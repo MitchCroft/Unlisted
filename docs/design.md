@@ -1,0 +1,840 @@
+# Unlisted: design doc
+
+Dec 29, 2026 · @Mitch
+
+> **Repository copy.** This file is the source of truth for requirements. It was exported from the research document (titled "Privacy request manager: design doc") and then adapted: the app is named **Unlisted**, the stack is TypeScript (see [Stack](#stack-decided) and [architecture/decisions](architecture/decisions)), and the two diagrams are in [diagrams.md](diagrams.md). Where this file and an architecture decision record disagree, the decision record is newer. The detailed upstream evidence is in [research/upstream-findings.md](research/upstream-findings.md); the owner's requests and decisions are in [research/requirements-log.md](research/requirements-log.md). Fix this file in the same pull request as any change that makes it wrong.
+
+## Summary and goals
+
+The app is a self-hostable, multi-user web front end around the open-source upstream tool [f\*ck\_data\_brokers](https://github.com/gary23w/f-ck_data_brokers) (MIT licence). It lets non-technical people send, track and chase data-broker deletion and opt-out requests without using a terminal. Upstream writes the legal letters, supplies the broker list and reads replies. The app adds accounts, onboarding, per-person isolation, review before sending, status tracking and alerts.
+
+The first deployment is one household on a home server. The design must not depend on that setup: anyone should be able to run it with one compose file and no required external service.
+
+### Goals
+
+1. **Usable by non-technical people.** A new user reaches a first batch of drafted letters through a guided wizard, with no terminal and no file editing. Target: under ten minutes, excluding the time to create a mailbox app password.
+2. **Isolated data per person.** No person's profile, letters, replies or credentials are readable or writable through another person's session, and no two people can collide on files or state.
+3. **Pluggable identity, mail and notifications.** Local accounts, any OIDC provider (with optional auto-creation of users), Gmail by default plus generic SMTP/IMAP, and in-app plus ntfy alerts, with room for more of each.
+4. **Review before sending by default.** Letters are drafted, shown to the user, and sent only after approval. Autopilot is an opt-in setting.
+5. **Clear status and next actions.** Every request shows where it stands and what, if anything, the user must do.
+6. **Upstream stays unmodified.** The app depends on a pinned upstream release and updates through a tested bump, never through a fork with patches.
+
+### Success criteria
+
+- A user created through any supported login method can finish onboarding and approve a first batch of letters unaided.
+- Automated tests prove that user A cannot read, change or trigger anything belonging to user B.
+- Bumping the pinned upstream version is a single pull request that passes the contract tests or fails clearly.
+- With only local accounts and the in-app inbox enabled, the app is fully functional.
+
+## Non-goals and constraints
+
+### Non-goals (version 1)
+
+- **No patched fork of upstream.** Features upstream declined (a browser GUI, unauthenticated mail relay) are built outside it.
+- **No CAPTCHA solving, ID submission or link clicking on the user's behalf.** Upstream refuses these deliberately, and the app keeps that behaviour.
+- **No collection of extra personal data.** Upstream sends only name, one or more email addresses and city/region/country. It never sends street address, birthday, phone number or ID. The app does not collect these either.
+- **No hosted service for the general public.** The target is self-hosters and families. Running it for strangers would make the operator custodian of their mailboxes and personal details.
+- **No Gmail API or Microsoft Graph transport in version 1.** Upstream already supports both through an app registration each person makes themselves, which is too hard for non-technical users. An operator-run OAuth flow that hands upstream short-lived access tokens is a later extension.
+- **No guarantee of deletion.** Upstream reports what brokers say, and the app must do the same ("they say deleted", never "deleted").
+- **No AI-written explanations of replies in version 1.** A local-model feature that explains broker replies is attractive, but it adds privacy risk and scope. Revisit it once the classifier and reply corpus are solid.
+- **No user-held encryption keys in version 1.** They would break unattended operation. Encryption at rest uses a server-held master key, and a locked mode is a later option.
+
+### Hard constraints
+
+- **Letters are sent From the profile's own email address.** Upstream builds the From header from the profile email. Only the login name can differ, through `FDB_SMTP_USER`. A person therefore needs a mailbox that may send as that address.
+- **Outlook.com, Hotmail and Live mailboxes do not work over SMTP and IMAP.** They accept only Microsoft's own sign-in. Upstream’s only route is Microsoft Graph, where each person registers an app of their own and signs in by device code, so most such users need another address, the manual send page, or an operator-run OAuth flow (see Mail providers).
+- **Upstream is a CLI with undocumented state.** It exposes no stable library API. Its MCP server returns JSON for most actions and `status` prints JSON, but per-request detail is available only in `state.json` and in the text of `list`. Per-person data lives in `state.json` under the folder named by `FDB_HOME`.
+- **Upstream reads its home folder from the process environment on every call.** The app must therefore run upstream as a separate process per job, with the environment set explicitly. Importing it into a multi-threaded web process would let users collide.
+- **Upstream's broker list comes from US registries** (California, Oregon, Texas), plus reviewed reports of brokers on no registry, each marked with the places it applies to. Its legal letters cover many jurisdictions, including Australia, the EU and the UK. For non-US users many US-registered brokers may not be legally bound, so the app should say so. Local brokers ship with upstream (12 restricted to Australia on 28 December: 8 by email and 4 by form) and more can be added through upstream's `add` command.
+- **Python 3.8 or newer, standard library only** for upstream itself.
+- **Upstream guards its own state.** It takes a file lock (`state.lock`) and gives up after ten seconds with a clear message, keeps the previous save as `state.bak`, and refuses to continue from a damaged `state.json`. `FDB_HOME` must be an absolute path with no symbolic links, owned by the running user and not writable by others.
+- **Mail settings are set from the CLI, and passwords come from the environment.** `setup --mail` writes `mail.json` (server names, security and user, never a password) into the person’s folder. Passwords and OAuth refresh tokens saved with `--remember` go to the operating system’s password manager, which a container does not have, so the app supplies passwords through environment variables for each job. The MCP server cannot set up mail.
+- **Releases are frequent and the version number barely moves.** Each broker-list update is a PyPI post-release (for example `1.0.0.post202612081119`) while the code reports `1.0.0`. Several outside contributors merged changes on 15 and 16 December.
+
+## Users, roles and scenarios
+
+The app has three kinds of actor. An **account** is a login. A **person** is someone whose data is being removed. One account can manage several people.
+
+| Actor | What they can do | What they cannot do |
+| --- | --- | --- |
+| Admin | Configure login providers, mail presets, notification backends and the pinned upstream version. Create, disable and invite accounts. See aggregate health (job failures, accounts count). | Read other people's letters, replies or mail credentials by default. |
+| User | Manage their own people: profile, mailbox, review and approve letters, see status, handle actions, set alerts. Share a person with another account. | See or touch any person they do not own or were not granted. |
+| Delegate | Access one specific person shared by an owner, with view or manage rights. | Anything outside the shared person. |
+
+### Key scenarios
+
+1. **Parent for a child.** One account manages two people, the parent and a child. The child has an email address the parent controls, and each person has a separate profile and mailbox connection.
+2. **Non-technical adult.** A relative is invited by the admin, signs in with their existing login, and is led step by step through mailbox setup. They approve the first batch and then switch on autopilot.
+3. **First-login user from an identity provider.** A person signs in through OIDC for the first time. The app creates their account automatically if that provider allows it, and starts the onboarding wizard.
+4. **Standalone install.** A stranger runs the compose file, creates the admin through the first-run wizard, and adds local-password users. No other service is running.
+5. **Broker replies.** A broker answers asking for ID. The user sees a clear card explaining the request, the refusal option and what happens next.
+6. **Credential failure.** A mailbox app password is revoked. The user is alerted and the person's jobs pause until they reconnect, instead of failing silently.
+
+## Upstream tool: what is known
+
+Upstream began as a single Python file (`fuck_data_brokers.py`) and is published on PyPI as `fuck-data-brokers`. The code now lives in a package of 38 modules under `src/fuck_data_brokers` (about 9,400 lines, no dependencies, Python 3.8 or newer), and the root file is a launcher. Facts below come from a full clone at commit `e60a35a` (28 Dec 2026, 14:15 UTC). Its 605 tests pass offline in about 40 seconds, and the commands and the MCP server were run in a sandbox against a local mail server, with all other network use blocked and logged. Read closely: `cli`, `storage`, `outbound`, `tracker`, `mcp_server`, `mailsettings` and `vault`. Read in part: `commands`, `person`, `inbound`, `roster`, `records` and `prompts`. Not read: `replies` (its behaviour was tested on sample text), `registry`, `laws` (constants only), `templates`, `regions`, `coverage`, `batch`, `formcheck`, `telecom`, `simplelogin`, `cloudmail`, `gmail` and `mailapi`. States written by upstream versions of 3, 9 and 16 Dec were loaded into the 28 Dec code for an upgrade test. **Everything marked unverified must be checked in the first spike** (see Risks and spike).
+
+### Verified
+
+- **What it does.** It builds a broker list from public registries (California, Oregon, Texas), writes jurisdiction-specific legal letters from the user's profile, sends them through the user's own mailbox or hands them over as drafts, reads replies, classifies them, writes answers, chases silence, and points to the regulator when a broker refuses.
+- **Profile.** Name, a first email, optional further emails (comma-separated), city, region, country, a jurisdiction key, and two privacy options: `reply_only` (the first address is new and made only for these requests, so letters give brokers only the other addresses) and `alias_domain` (a catch-all domain of the person’s own, so each broker is written from an address of its own; only the person can set it, through the interactive CLI). On 3 Dec there were 20 jurisdiction keys. By 28 Dec there were 77 (counted in the code’s places table), including South Korea, New Zealand, the Philippines, Thailand, the Netherlands and 19 US states. The 3 Dec keys were (`california`, `us_other`, `quebec`, `canada_other`, `eu`, `uk`, `brazil`, `australia`, `switzerland`, `mexico`, `south_africa`, `japan`, `chile`, `argentina`, `colombia`, `ecuador`, `peru`, `uruguay`, `israel`, `other`).
+- **State.** `state.json` inside the folder named by `FDB_HOME` (default `~/.fuck_data_brokers`), written atomically with owner-only permissions, with the previous save kept as `state.bak`. Top-level keys seen: `profile`, `brokers`, `requests`, `skip`, `mail`, `read`, `learned`. Newer keys include `to_read` (replies waiting for the person), `business` and `simplelogin`. Drafts are written to an `outbox` folder as `.eml` files, plus `send.html` and `forms.html`.
+- **Request record.** Fields seen: `ref` (like `req-1a2b3c4d`), `broker`, `law`, `state`, `subject`, `body`, `sent_at`, `due_at`, `answers`, `log` (dated lines), and optionally `their_ref`, `sent_ids`, `bounced_to`, `form_previous`, `via`, `draft`, `reminded`, `notice_due`.
+- **Request states seen.** `draft`, `form`, `sent`, `acknowledged`, `answered`, `done`, `no_record`, `refused`, `bounced`.
+- **Reply classes.** `bounced`, `done`, `click_link`, `wants_id`, `wants_details`, `no_record`, `moved`, `use_form`, `refused`, `received`, `unclear`. Classification is regular-expression based and is still being corrected by pull requests.
+- **Mail configuration** is by environment variable: `FDB_SMTP_HOST`, `FDB_SMTP_PORT` (465 means implicit TLS), `FDB_SMTP_SSL`, `FDB_SMTP_USER` (defaults to the profile email), `FDB_SMTP_PASS` (never stored), `FDB_IMAP_HOST`. Also `FDB_SMTP_SECURITY`, `FDB_IMAP_PORT`, `FDB_IMAP_USER`, `FDB_IMAP_PASS`, `FDB_IMAP_FOLDERS` (comma-separated folders to read, INBOX by default) and `FDB_MAIL_CA_FILE` (a custom certificate authority, for example for Proton Mail Bridge). Unencrypted mail is refused. Built-in server presets exist for Gmail, Yahoo and iCloud. Outlook.com, Hotmail and Live are refused over SMTP and IMAP with an explanation.
+- **Inbox reading** uses IMAP (or the Graph and Gmail APIs) in read-only mode and matches replies by the request reference, by the broker's own mail domain, or, for a few privacy-request platforms (Superset, Zendesk, Atlassian, ServiceTitan), by the reference quoted in the mail. It reads the folders named in `FDB_IMAP_FOLDERS` and reports any that do not exist. It checks the provider’s SPF, DKIM and DMARC results, and believes a bounce only if it carries a Message-ID the tool sent or comes from the provider or the broker. It acts only on mail from the broker's own domain; everything else is listed for the person.
+- **Network use seen:** the California registry CSV and the user's own mail servers or mail APIs. Commands the person runs by hand also contact PyPI (`update`), Have I Been Pwned (`password`, a leak check that sends five characters of a hash) and broker form pages (`checkform`). The app never runs the first two.
+- **Deliberate refusals:** it never sends street address, birthday or ID, never clicks links, never gets past CAPTCHAs, and writes to platform entries (social media, shops) only when named explicitly.
+- **Maintainer stance.** On 30 November the maintainer declined a browser GUI because the script was meant to stay one small terminal-menu file, and left out a relay-mode feature. By 16 December the code had been split into a package of modules and several outside contributors were merging changes, so the single-file reason no longer holds. A multi-user web mode still looks out of scope, because the same author sells a paid hosted service.
+- **More request states.** `id_wall` (their only form demands ID), `suppressed` (opted out, deletion unconfirmed), `form_blocked` (on hold: no email thread to follow up) and `form_followup`. `answer_waiting` is a display state for `answered` with an unsent answer.
+- **Saved mail settings and OAuth.** Transports are `smtp`, `graph` (Microsoft Graph) and `gmail` (Gmail API). The API transports need a client ID from an app registration the person makes, sign in by device code (Microsoft) and check that the signed-in mailbox matches the profile email. For unattended use an access token can be supplied in `FDB_GRAPH_ACCESS_TOKEN` or `FDB_GMAIL_ACCESS_TOKEN`.
+- **Mail queue and sending.** `send` and `auto --send` send everything in the queue: follow-ups first (answers, final notices, reminders), then first letters up to the limit. The only hold is for brokers an assistant added, which the tool will not send to by itself.
+- **Reply text is not stored.** Upstream keeps a reply’s class, the Message-IDs it has read and, for replies only the person can judge, a one-line summary (`to_read`, up to 50, shown by `status` as `read_yourself`).
+- **Machine-readable interface.** The MCP server (JSON over standard input and output) has 21 tools that return JSON, including `fdb_setup` (non-interactive profile setup), `fdb_status`, `fdb_write_letters`, `fdb_send`, `fdb_check_inbox`, `fdb_read_reply`, `fdb_routine`, `fdb_skip_brokers`, `fdb_mark_sent`, `fdb_form_problem`, `fdb_apps` and `fdb_business`. Each call runs under the file lock. It needs `FDB_SMTP_PASS` for sending and reading, refuses OAuth transports, and has no tool for per-request listings or for setting `alias_domain`.
+- **Broker data now includes local brokers.** `more_brokers.json` holds reviewed brokers that are on no registry, each with an evidence link and the places it applies to (`only`). A letter is written only to brokers that apply to the person’s place, or to every place when `only` is absent. A broker flagged `business` (sellers of work contact details) is skipped unless the person turns that class on, and platform entries (`app-*`) are written to only when named with `--match`.
+- **First launch.** In a terminal with no `state.json`, upstream plays a short ASCII animation and creates an `intro-seen` file. It makes no network call and is skipped when output is not a terminal, so jobs never see it.
+- **Package and releases.** The PyPI release `1.0.0.post202612281558` matches the git head file for file, except `__init__.py`, which carries the stamped version. The bundled data files are identical, and it installs with `pip install fuck-data-brokers==<version>` and no dependencies. PyPI holds 141 post-releases published between 2 and 28 Dec, up to nine in one day. There are no git tags, and `VERSION` stays `1.0.0`. The repository took 208 commits between 16 and 28 Dec. CI runs a type check (basedpyright) and the tests on every push, and publishes on each merge that changes code, plus weekly when the lists change.
+- **Setup is not scriptable from the CLI.** `setup` asks questions at a terminal. The MCP tool `fdb_setup` takes the profile as arguments, but it refuses to set `alias_domain` or `own_domain` (an assistant must not choose where replies go) and cannot set mail settings. Those need either a small upstream option or a helper that calls `person.set_profile` inside a subprocess. That worked in the sandbox, but it is an internal function with no stability promise.
+- **First-letter consent.** Before the first batch of first letters goes out, upstream wants a yes to this warning: “Some of these companies may not have you yet. This letter gives them your name and email.” The answer is stored as `letters_warning_accepted` in `state.json`. Without it, `letters` waits for typed input (it hung in the sandbox when stdin was not a terminal), `send` and `auto --send` send follow-ups but hold first letters, and MCP `fdb_send` holds them until it is called with `accept_warning` set to yes. A person who has already sent a letter counts as having answered. The app should show this warning itself, record the answer in its audit trail, and pass it on through `fdb_send` (SMTP only) or by writing the flag.
+- **What `send` and `auto --send` do (tested).** Both send the whole queue at once. In the sandbox, one `auto --send --limit 1` sent a queued answer refusing an ID demand together with three first letters. The `--limit` caps only newly written letters, because the send step uses at least 20, so every waiting first letter goes. Nothing lets the caller name which items to send; only the one-off regional batch (`optout-all`) has such a list. Letters leave two seconds apart, and each is recorded and saved the moment the server accepts it. Its Message-ID is kept in `sent_ids` (the last ten) so that a later bounce can be believed.
+- **Failure handling (tested).** A broker address that the mail server refuses with a permanent error turns the request into `form` (if the broker has a form page) or `bounced`, keeps the address in `bounced_to`, and the other letters still go. A temporary or sending-limit refusal stops the run and leaves the letter queued. A letter refused for another reason is marked `send_refused` and goes last next time, and three such refusals in a row stop the run. Not tested: a wrong password, a server that is down, and an interruption in the middle of a batch.
+- **Sending address (tested).** With `alias_domain` set, each letter was sent From a per-broker address at that domain (for example `01advertising@optout.example.net`), and the person’s own address was added as a hidden copy so the sent letter reaches the mailbox the app reads. Replies go to the alias domain, so its catch-all must forward to that mailbox, and mail from the alias domain is treated as the person’s own and ignored when reading replies. Whether a mail provider accepts such a From address was not tested.
+- **Machine-readable output.** Only `status` and the MCP tools print JSON. `list`, `find`, `chase` and the other commands print text for people, so per-request detail (state, dates, log, `sent_ids`, queued mail) has to be read from `state.json`. Exit codes seen are 0 for success and 1 for a handled error, such as an unknown reference or a busy lock. The totals in `status` use display words such as “letter written, not sent”, not the state keys.
+- **Locking (tested).** Every command except `update`, `password` and `optout` takes a lock on `state.lock` in the person’s folder, and each MCP call takes it too. A second command waits 10 seconds, then exits with code 1 and a message that another run is still working, and changes nothing. A lock held on one person’s folder did not delay a command on another folder (0.19 s).
+- **Network use per command (tested with all outside network blocked).** `status`, `list`, `letters`, `reply` and `send` (apart from the mail server) made no outside connection. `brokers` and `auto` tried to fetch the California registry at `cppa.ca.gov` and fell back to the list shipped in the package, which had 1,022 entries. Other commands refresh the list only when the shipped lists have changed since the last refresh (`state.json` key `lists`), never on a timer. `checkform` and `fdb_check_form` read broker form pages only when asked. `update` (PyPI) and `password` (Have I Been Pwned) are the remaining outside calls.
+- **Old states load (tested).** State files written by upstream at 3, 9 and 16 Dec, each holding a sent letter, an unsent letter and a queued answer, were loaded by the 28 Dec code. The requests, queued answer and sent dates were all kept, no request key was added or dropped, and the broker list grew from 892 to 977 entries to 1,023. The only new top-level key was `lists`. The state has no version field, so this holds only for the three versions tried.
+- **State size and speed (tested).** A person with 719 requests and the full broker list had a `state.json` of 2.0 MB (1.7 MB of it requests) and 698 draft files of 2.8 MB. Saving took about 10 ms and `status` took 0.2 s. Each person holds their own copy of the broker list.
+- **Reply reading (tested on text).** `reply` and `fdb_read_reply` read six of ten plain test replies as expected: deleted, received, nothing held, use our form, refused, and “we’ve removed you”. Three came back `unclear` (a verification link, “we have unsubscribed you”, and “we need a copy of your driver licence”), and an out-of-office message came back `received`. An ID demand worded as “government-issued photo ID” was read as `wants_id` and queued an answer refusing it. The app must therefore show every `unclear` reply to the person, whole.
+- **Jurisdiction data can be exported.** `laws.PLACES` maps 77 keys to a name and a law, and `DEADLINE_DAYS`, `REGULATOR` and `LAW_NAME` give each law’s response deadline and complaint route: 69 distinct laws, 30 days for 53 places and 45 days for 20, and no named regulator for 9 places (including `other`). The app can read these constants from the pinned package at build time instead of copying them.
+- **Upstream’s own security review.** `docs/security-analysis.md` (13 Dec) lists weaknesses the maintainers found. Among them, a “moved” reply could redirect a letter to another address on a shared mail domain, and a phrase taught with `teach` applies to every broker, so a hostile reply could mislead an assistant into teaching a harmful rule. Whether these have been fixed was not checked. The app should call `teach` only on the person’s own click and should treat reply text as hostile data: shown as plain text, never rendered or followed.
+
+### Commands relevant to the app
+
+| Command | Purpose | Notes |
+| --- | --- | --- |
+| `setup` | Set or edit the profile | Interactive. `setup --mail PROVIDER [--remember]` configures mail. For a non-interactive profile use MCP `fdb_setup`; `alias_domain` can only be set interactively |
+| `auto` | Refresh list, write next 20 letters and reminders, rebuild pages | `--send` also sends; `--inbox` also reads replies |
+| `send` | Send waiting mail through SMTP | Also sends queued answers and notices |
+| `inbox` | Read replies over IMAP | Read-only |
+| `reply` | Record a pasted reply and write the answer | Takes a request reference |
+| `sent REF` or `sent all` | Mark drafts as sent | The hook for external delivery |
+| `skip` | Leave a broker out, or set aside unsent mail for one request | Works by name text or by reference |
+| `find`, `letters --match` | Search the list, write letters for matching brokers only |  |
+| `forms`, `checkform`, `noid` | Handle brokers that insist on a web form or on ID | Submission stays manual |
+| `chase` | Write reminders for quiet brokers |  |
+| `add` | Add a broker by hand | Needed for local brokers |
+| `teach` | Teach a reply rule | Stored in `state.json` under `learned` |
+| `list`, `status` | Show requests | `status` prints JSON; `list` prints a text table (`--page`, `--hide`, `--theirs REF NUMBER`) |
+
+Other commands in current code: `update` (checks PyPI for a newer version), `password` (a leak check for a password, not used for mail), `business on|off` (sellers of work contact details), `apps on|off` (platform entries), `formproblem REF broken|details|retry`, `setup --mail clear`. The persona feature moved off the main branch on 15 December. The app must never run `update` or `password`.
+
+### Unverified
+
+- Reading a mailbox over IMAP. No IMAP server was available in the sandbox, so message matching, the spam folder (`FDB_IMAP_FOLDERS`) and the believed-bounce rules were read in the source but not run.
+- Gmail and Microsoft OAuth sending and reading, and the access-token variables. Both need an app registration of the person’s own, and neither was exercised.
+- Gmail with an app password: sending limits for a new account, and whether Gmail accepts the per-broker From address that `alias_domain` produces. Gmail may rewrite or refuse a From address that is not an alias on the account; this is an expectation, not a test.
+- `reply_only` end to end. `alias_domain` was tested; `reply_only` only as a profile option.
+- The modules not read (`replies`, `registry`, `laws`, `templates`, `regions`, `coverage`, `batch`, `formcheck`, `telecom`, `simplelogin`, `cloudmail`, `gmail`, `mailapi`), and the exact rules that classify a reply.
+- Whether the maintainers have fixed the four findings in `docs/security-analysis.md` (13 Dec): a moved reply on a shared mail domain, a taught phrase that closes other requests, a negative limit, and `http` form links. The MCP limit is clamped to 1 to 500 in the current code, so at least one is fixed.
+- Wrong-password, server-down and mid-batch interruption behaviour, and the file lock on a network or container volume (it was tested only on a local disk).
+- Whether state written by a future upstream version loads in the pinned version (only older states were tried), and whether upstream will ever add a state version field.
+
+## Architecture
+
+The app is one container with a web app, a worker and an adapter, plus a data volume. Provider plug-ins (auth, notifications, mail) attach to the part that uses them.
+
+*Diagram: Upstream runs only as a per-person subprocess behind one adapter. See [diagrams.md](diagrams.md#architecture).*
+
+People and admins\
+Reverse proxy: terminates TLS, the only way in\
+App container: one image, non-root user\
+Web app · Onboarding, review, dashboard · Access check on every call · Auth plug-ins: local, OIDC\
+Worker · Job queue and scheduler · One job per person at a time · Notify plug-ins: in-app, ntfy\
+Adapter · Only code that knows upstream · Builds each job's environment · Mail plug-ins: SMTP/IMAP\
+Upstream tool (pinned) · One subprocess per job · Clean environment, own folder\
+Web app and worker share state\
+only through the database\
+Data volume\
+App database (SQLite or Postgres) · Accounts, logins, people, jobs, events · Encrypted secrets and request read model\
+People folders · One private folder per person · state.json and letter drafts
+
+The web app never runs upstream. It writes a job to the database, the worker picks it up, and the adapter runs upstream as a subprocess in that person's folder.
+
+### Component rules
+
+1. **Web app:** serves the UI and API, handles login through auth plug-ins, enforces the central access check, and queues jobs. It holds no upstream knowledge.
+2. **Worker:** runs the scheduler and the job queue, takes the per-person lock, calls the adapter, turns state changes into events, and sends them through notify plug-ins.
+3. **Adapter:** the single module that knows upstream's commands, environment variables and `state.json` shape. It builds each job's environment from the person's decrypted mail settings, runs upstream, reads the result, updates the read model and reports what changed.
+4. **Upstream:** installed unmodified at a pinned version. It runs only as a short-lived subprocess with a scrubbed environment and the person's own folder as `FDB_HOME`.
+5. **Provider plug-ins:** registered by name, each with a settings schema and a `test()` action. Auth plug-ins turn a login into an external identity. Mail plug-ins prepare transport settings and, later, deliver mail. Notify plug-ins send an event to a target.
+6. **External systems** are reached by one part each: the identity provider by the web app, ntfy and other channels by the worker, and the user's mail servers and the broker registry by upstream.
+
+## Data model and isolation
+
+Two stores exist. The **app database** (SQLite by default, Postgres optional) holds accounts, logins, people, settings, jobs, events and encrypted credentials. Each person's **upstream folder** holds upstream's own files (`state.json`, `outbox`). Upstream's files stay the source of truth for requests. The database holds only a read model rebuilt from them.
+
+### Entities
+
+| Entity | Key fields | Purpose |
+| --- | --- | --- |
+| `account` | id (uuid), display name, email, role (`admin`, `user`), status, timestamps | A login |
+| `identity` | account id, provider id, issuer, subject, email at login, email verified | One way an account signs in. Unique on (issuer, subject). One account may have several. |
+| `auth_provider` | kind (`local`, `oidc`), config, enabled, auto-provision flag, allowed email domains, group rules, default role | Admin-managed login methods |
+| `person` | id (random uuid), owner account id, display name, jurisdiction, review mode, autopilot flag, status | Someone whose data is being removed. Names their upstream folder. |
+| `person_access` | person id, account id, rights (`view`, `manage`) | Sharing with delegates |
+| `mail_connection` | person id, kind, preset, non-secret settings, encrypted secret, last test time and result | How that person's letters are sent and replies read |
+| `notification_channel` | account id, kind, settings, encrypted secret, enabled, event filters | Where alerts go |
+| `job` | person id, kind, state, requested by, timestamps, exit code, log reference, attempt | A single upstream run |
+| `event` | person id, kind, severity, payload, timestamp | Something worth showing or notifying |
+| `notification` | account id, event id, read time | The in-app inbox |
+| `request_view` | person id, request ref, broker name, state, sent and due times, next action | Read model for the dashboard, rebuilt after each job |
+| `reply` | person id, request ref, received time, class, sender, subject, text | Stored text of matched broker replies, with a per-person off switch and a retention period |
+
+### Isolation rules
+
+1. **Folder per person.** `DATA_ROOT/people/<person uuid>/`, mode 0700, created by the app. The path is built only from a uuid that came out of a database lookup, never from request input. No endpoint accepts a path. Upstream requires `FDB_HOME` to be an absolute path with no symbolic links, owned by the running user and not writable by others, so the worker’s user must own the folder.
+2. **One authorisation function** decides every read and write: (account, person, required right). All handlers and workers call it. A test suite exercises it with two users on every endpoint.
+3. **Data is keyed by person, not by login.** Changing or adding a login method never orphans data. Deleting an account does not delete a person that has other owners or delegates.
+4. **One job at a time per person**, enforced by the app’s lock. Upstream also takes its own file lock (`state.lock`) and gives up after ten seconds with a clear message. Different people run in parallel. This prevents two processes rewriting the same `state.json`.
+5. **Minimal subprocess environment.** Each job starts with only `PATH`, locale, `FDB_HOME` and the mail variables it needs. It inherits none of the app's secrets. The working directory is the person's folder. Jobs have a timeout and run as a non-root user. A stronger sandbox, for example bubblewrap, is a later hardening step.
+6. **Credentials live only in the database, encrypted**, with a key supplied through an environment variable or secret file that is never stored with backups. They are decrypted just before a job and passed by environment variable. They never touch the person's folder, logs or the job record.
+7. **Backups cover the database and the people folders together** so that a restore is consistent. Losing state risks duplicate letters, because upstream would re-ask brokers it no longer remembers. Upstream also keeps `state.bak`, the previous save, and refuses to run from a damaged `state.json`; the app detects that message, pauses the person and offers a restore.
+8. **Deleting a person** removes their folder and rows and records a tombstone event. It requires confirmation.
+
+### Audit trail
+
+The app keeps an append-only **audit event** record per person: who (account), what, and when. Events cover logins and failed logins, mailbox connected, changed or removed, profile edits, batch approved, letter skipped, autopilot switched, sharing granted or revoked, export, delete, and admin actions. Entries never contain letter text, reply text or secrets. The owner sees their people's trail. The admin sees only aggregate counts. Retention is configurable.
+
+## Authentication
+
+Login methods are plug-ins behind one interface. Local accounts are built in and always available. Any number of OIDC providers can be added by the admin. No specific identity provider is required.
+
+### Provider interface
+
+Each provider declares a configuration schema, so the admin UI renders its settings form automatically, and implements two steps: start a login, and turn the callback into an **external identity** (issuer, subject, email, whether the email is verified, display name, groups). Everything after that, matching, provisioning and sessions, is shared code.
+
+### Local accounts
+
+- The first-run wizard creates the admin. To stop a stranger claiming an exposed fresh install, it requires a one-time setup token printed in the container log.
+- Passwords use argon2id with a minimum length. Failed logins are rate-limited per account and per address.
+- Optional TOTP second factor per account.
+- The admin creates users and sends single-use, expiring invite links, or turns on self-registration (off by default).
+- Password reset by email works only if a system mail sender is configured. Otherwise the admin issues a reset link.
+- At least one local admin always exists as break-glass access, even when OIDC is in use.
+
+### Generic OIDC
+
+- Authorization code flow with PKCE, using the provider's discovery document.
+- Admin settings: display name and button label, issuer URL, client id and secret, scopes, claim names for email, name and groups. The app shows the exact redirect URI to register: `{BASE_URL}/auth/oidc/<provider id>/callback`.
+- Several providers can be enabled at once.
+- A per-provider switch, **allow private or local issuer addresses**, is needed because self-hosted identity providers often resolve to LAN addresses, and many OIDC libraries refuse those by default.
+- This works with Authentik, Keycloak, Authelia, Google, Entra and similar. The docs should include a short worked example for Authentik: create an OAuth2/OpenID provider and application, set the redirect URI, scopes `openid profile email`, and bind a group policy.
+
+### Matching and auto-provisioning
+
+On every OIDC login the app looks up the identity by (issuer, subject), in this order:
+
+1. **Found:** sign in.
+2. **Not found, auto-provisioning on and allow rules pass:** create an account and identity with the provider's default role, then start onboarding.
+3. **Not found, but an admin-invited account exists with the same email,** and the provider reports the email as verified, and the admin enabled "link on verified email": link the identity to that account.
+4. **Otherwise:** deny, with a message telling the user to ask the admin.
+
+Rules that must hold:
+
+- Never link or match by an unverified email. That is an account takeover route.
+- Allow rules per provider: allowed email domains and an optional required group claim.
+- Admin rights are never granted from claims unless the admin explicitly maps a group to the admin role. Role sync on later logins is a separate opt-in.
+- Subject is the stable key. A changed email at the identity provider updates the stored email but does not change who the account is.
+
+### Sessions
+
+Server-side sessions in an HttpOnly, Secure, SameSite=Lax cookie, with CSRF tokens on state-changing requests and configurable idle and absolute timeouts. Disabling an account ends its sessions. Logout ends the local session, with optional provider logout.
+
+### Later extensions
+
+Trusted-header login behind a forward-auth proxy, only from allow-listed proxy addresses. SCIM or similar deprovisioning.
+
+### Testing
+
+CI runs the full login, provisioning and linking matrix against a mock OIDC provider container.
+
+## Mail providers
+
+Each person connects one mailbox. Gmail is the default. The design separates three things: **how letters leave** (transport), **how replies are read** (reader), and **the setup guide** shown to the user.
+
+### Transports
+
+| Transport | How it works | Status |
+| --- | --- | --- |
+| SMTP and IMAP with an app password | Upstream sends and reads itself. The app supplies host, port, user and password as environment variables for each job. | Version 1. Covers Gmail, Yahoo, iCloud, Fastmail, Zoho and self-hosted servers. |
+| Manual (send page) | No mailbox is connected. The app shows each approved letter with an "open in my mail app" link and copy buttons. The user presses send, then marks the batch sent. | Version 1 fallback. Needs no credentials. Replies must be pasted in. |
+| Delivery by the app | Upstream writes drafts as `.eml` files. The app delivers them over any channel (Gmail API, Microsoft Graph, a relay), then runs upstream's `sent` command so tracking stays correct. | Later. Upstream now has its own Microsoft Graph and Gmail API transports, so the app needs this only for an operator-run OAuth flow that passes short-lived access tokens to upstream in `FDB_GRAPH_ACCESS_TOKEN` or `FDB_GMAIL_ACCESS_TOKEN`. |
+
+The interface a transport implements: `test()` (log in and send nothing), `send(drafts)` and `read_replies(since)`. Version 1 transports are thin: they only assemble the upstream environment.
+
+### Presets
+
+Presets are plain data files, so anyone can add one without code:
+
+- Display name and the email domains it matches.
+- SMTP host and port, IMAP host, login username rule (full address or local part).
+- Whether an app password is required, and the link and step list for creating one.
+- Known limitations and a support status (`supported`, `unsupported`).
+- IMAP folders to read, for example the spam folder (Gmail’s is `[Gmail]/Spam` in English-language accounts), passed to upstream as `FDB_IMAP_FOLDERS`. Upstream reports folders that do not exist, and the wizard shows that as a setup problem.
+
+The wizard detects the preset from the profile email's domain and preselects it. Gmail is selected when nothing matches. There is also a "custom server" option with host, port, security mode and username fields.
+
+**Gmail setup guide** (the default path): turn on two-step verification, create an app password, copy the 16-character code, paste it into the app. Each step has a screenshot and a link to the right Google page. This is the highest-friction part of onboarding and deserves the most design effort.
+
+**Unsupported:** Outlook.com, Hotmail and Live over SMTP and IMAP (Microsoft allows only its own sign-in). The wizard shows a plain explanation and offers three choices: use a different address, create a free Gmail address for this purpose, or use the manual send page. Upstream’s Microsoft Graph mode needs an app registration of the person’s own, so it is left to advanced users and to the later OAuth extension.
+
+### Rules
+
+- The profile email and the connected mailbox must be the same address, or an alias the provider allows sending as. The wizard checks this and explains it. Upstream builds the From header from the profile email.
+- Upstream accepts several emails per profile (comma-separated after the first) and lists all of them in each letter. The wizard asks for them under a plain heading such as “Other addresses brokers may know you by”.
+- A **Test connection** step must succeed before a person can leave onboarding. It sends nothing.
+- If a later job fails to authenticate, the person's jobs pause, an alert is raised, and a reconnect prompt appears. The app never retries a failing login repeatedly.
+- Sending is rate-limited. Upstream already pauses between messages. The app adds a per-person daily cap, to avoid triggering provider abuse limits, with a conservative default to be tuned during the spike.
+- Credentials are encrypted at rest and decrypted only inside the worker, per job.
+
+### Connection health
+
+- A scheduled check (daily, off-peak, with random delay) runs each person's `test()` without sending anything. A revoked app password or changed provider setting then shows up as a reconnect prompt before a job runs into it.
+- The result is stored on the mail connection and shown on the dashboard. A failure raises `credentials_failed`.
+- After two consecutive failed logins the app stops trying until the user reconnects, because providers may lock an account after repeated bad logins.
+- The check also confirms that the connected address matches the profile email or an alias the provider allows sending as, and that the reply folders (inbox, plus spam or junk) can be read.
+
+### Which address to use
+
+Upstream sends From the profile email, and brokers match requests on it, so the choice matters. The wizard asks one plain question, "Use your everyday address or a separate one for this?", and explains the trade-offs:
+
+1. **Everyday address.** Best chance that a broker finds the record. Replies sit in the normal inbox, and the request confirms to the broker that the address is live. This is the default.
+2. **Separate address for removal requests.** Keeps replies apart and limits exposure of the everyday address. The broker may not hold it, so matching leans on name and location. Upstream supports this directly: with `reply_only` on, the new address sends the letters and is never given to brokers as a lookup address, letters list only the other addresses to find the person by, and brokers are asked not to add the sending address to their records.
+3. **Family-domain aliases.** One mailbox on a domain the family controls, with a send-as alias per person. The app logs in as the main mailbox (`FDB_SMTP_USER`) and the letter goes out From the alias. It needs a provider that allows send-as and lets the main mailbox read mail sent to the alias. Upstream has a stronger version of this idea: with `alias_domain` set to a catch-all domain of the person’s own, every broker is written from an address of its own on that domain, which also shows which broker leaked or sold an address. Only the person can set it, through the interactive CLI, and it needs a mail server that accepts any local part on the domain. Untested end to end, so verify it in the spike.
+
+For a child, the address must be one a parent controls.
+
+### Future: API transports
+
+Upstream already has Gmail API and Microsoft Graph transports, which remove app passwords, but it expects each person to make an app registration of their own, which non-technical users cannot do. An operator-run flow would hold one registration, sign people in through the browser and hand upstream short-lived access tokens in `FDB_GMAIL_ACCESS_TOKEN` or `FDB_GRAPH_ACCESS_TOKEN`. That is the biggest usability gain available. As far as is known, Google keeps OAuth refresh tokens for unverified apps in testing mode for only seven days, so this needs either app verification or an admin-run Google Cloud project, and should be treated as its own project.
+
+## Notifications
+
+The app turns state changes into typed **events**. Events become entries in the in-app inbox and, depending on each user's settings, messages on external channels. Channels are plug-ins behind one interface, `send(target, message)`, with a declared settings schema and a `test()` action.
+
+### Channels
+
+| Channel | Settings | Status |
+| --- | --- | --- |
+| In-app inbox | None. Always on. | Version 1, mandatory |
+| ntfy | Server URL, topic, optional access token or basic auth | Version 1 |
+| Email | Uses an optional admin-configured system sender, to the account's email | Version 1 if a system sender exists |
+| Generic webhook | URL, optional headers, JSON body template | Later |
+| Apprise | One Apprise URL per user, which opens up 100+ services such as Telegram, Discord and Pushover | Later |
+
+**ntfy specifics.** The admin sets a default server URL. Each user gets a long random topic by default, so topics cannot be guessed, and can override server, topic and token. Where the ntfy server enforces access control, the token must carry write rights to that topic. Mobile push reliability depends on the user's own ntfy setup, which is why the in-app inbox is mandatory.
+
+### Events
+
+| Event | Default severity | Meaning |
+| --- | --- | --- |
+| `letters_ready` | Info | A batch is drafted and awaits review |
+| `action_needed` | Warning | A broker needs something from the user: a form, an ID decision, a link to check, an unclear reply |
+| `reply_received` | Info | A broker answered and it was classified |
+| `request_overdue` | Info | A broker passed its deadline and a reminder was queued |
+| `batch_sent` | Info | A batch was sent |
+| `final_notice_due` | Warning | A broker refused twice and the regulator step is next |
+| `credentials_failed` | Critical | Mailbox login failed and the person's jobs are paused |
+| `job_failed` | Warning | An upstream run failed or timed out |
+| `weekly_digest` | Info | Summary of counts and open actions |
+
+### Behaviour
+
+- Users choose channels and which events go to each. Defaults: critical and warning events go to every enabled channel, the rest go only to the inbox.
+- Messages never contain letter text, broker reply text, email addresses or credentials. They carry a short summary and a link into the app, since ntfy and webhook messages leave the system.
+- Events are de-duplicated and rate-limited. A burst of replies becomes one grouped message.
+- A delivery failure on an external channel is recorded and shown to the user, but never blocks the job that raised the event.
+- A shared person notifies every account that has `manage` rights, unless that account turned the event off.
+
+## Jurisdictions and coverage
+
+Upstream supported 20 jurisdiction keys on 3 December, including an `other` fallback, and had 77 on 28 December (South Korea, New Zealand, the Philippines, Thailand and the Netherlands among the additions). The app must read the list from upstream at run time and treat jurisdiction as data, so every supported place gets the same quality of explanation and nothing is Australia-specific in code.
+
+### Principles
+
+1. **Jurisdiction comes from upstream.** The adapter reads the keys upstream supports and the app shows display names. A jurisdiction added upstream becomes selectable without app code changes, with generic fallback copy until a note is written.
+2. **Coverage notes are data files**, one per jurisdiction, that contributors can extend. Each states, in plain language: which law the letter cites (summarised from upstream's text, never invented), whether a general deletion right exists or only opt-out and marketing rights, the response deadline, the regulator and complaint route, and whether the shipped broker list is likely to be bound by that law. Each note carries source links and a last-checked date, and stale notes are flagged.
+3. **Honest expectations.** A coverage panel appears in onboarding and on the dashboard with a plain level: full right, limited right (opt-out or marketing only), or no statutory right (request made under the broker's own policy). It is read from the note, not guessed.
+4. **Steps beyond brokers.** For some jurisdictions upstream lists extra steps, such as do-not-call registers, credit-report access or bans, identity-theft help, a state deletion service, or browser privacy signals. The adapter surfaces them as an "Also do" checklist the person can tick off. Notes may add community-sourced steps with links.
+5. **Local broker packs.** Upstream already ships reviewed local brokers, each with an evidence link and the places it applies to, and writes a letter only to brokers that apply to the person’s place. An app pack covers gaps beyond that: a data file listing brokers for a jurisdiction with name, privacy email or page, an evidence link, and the places it applies to. The app applies a pack to each person's folder through upstream's `add` command before `prepare`. Applying is idempotent and versioned. A broker without evidence is never included. Packs can also be offered to upstream through its process for reporting brokers with evidence.
+6. **Moving.** A person's jurisdiction can change. The app warns that letters already sent keep the law they quoted.
+7. **Tests.** Letter snapshots exist per jurisdiction, coverage-note files are validated against a schema, and CI warns when upstream supports a key that has no note.
+8. **Count what is on offer.** For each person’s jurisdiction the coverage panel counts, from the broker list itself, how many brokers apply, how many have an email address and how many take only a form. For Australia that was 12 on 28 December (eight by email, four by form), next to the US-registry brokers that apply everywhere.
+9. **Two optional classes are off by default and belong in settings:** sellers of work contact details (`business on|off`) and platform entries such as social media and shops (`apps on|off`, and named only with `--match` even when on). The wizard explains both in plain language.
+
+### Worked example: Australia
+
+Upstream's Australian letter relies on Australian Privacy Principle 7.6 (stop direct marketing, name the source) and 11.2 (destroy or de-identify what is no longer needed), because Australia has no general deletion right. Many brokers on the US registries may not carry on business in Australia, so for them the letter is a request, not a demand. The note therefore shows "limited right". Upstream lists extra steps for Australia (Do Not Call Register, free credit reports, credit bans, IDCARE) and names the Office of the Australian Information Commissioner as the complaint route. On 28 December upstream ships 12 broker entries that apply only to Australia, and about 720 of the 903 brokers with an email address are eligible for a letter under an Australian profile (counted by running upstream’s own coverage check on its list). By email (8): Cotality Australia (formerly CoreLogic), Equifax Australia Marketing Services, Lead Lists, List Factory, Reverse Australia, Conexum, Data Solutions Australia and Thryv Australia. CompanyData.com, listed here earlier, has since been left out of the list because it says it holds no consumer records that a letter could match. By their removal forms: Experian Australia, smrtr, iD4me and Person Lookup. It also records Australian companies it checked and left out, with reasons: for example Quantium, which says it does not sell personal information, and Oracle Advertising, which closed in 2024. Credit reporting is outside upstream’s scope, so credit-report steps stay in the extra-steps checklist. Further local brokers can be added through a pack. Every other jurisdiction follows the same pattern.
+
+## Core workflows
+
+### 1. First run (admin)
+
+1. Open the app, enter the setup token from the container log, create the local admin.
+2. Set the public base URL, the data folder check and the encryption key check.
+3. Optionally add OIDC providers, a system mail sender and a default ntfy server.
+4. Invite users or enable auto-provisioning.
+
+### 2. Onboarding (per person)
+
+1. **Sign in** by any enabled method.
+2. **Consent.** Plain-language screen: letters are sent in the person's own name from their own mailbox, they are responsible for them, and the app is not legal advice. It lists what is sent (name, email addresses, city, region, country) and what is never sent (street address, birthday, phone, ID).
+3. **Profile.** Full first and last name (upstream requires both), one or more emails, city, region, country. The jurisdiction is suggested from the country and can be changed. Changing details later rewrites letters not yet sent; letters already sent keep what they said.
+4. **Mailbox.** Choose or confirm the preset, follow the guide, press Test connection. Alternatively choose the manual send page.
+5. **Choose brokers.** Default to a small starting set, likely people-search sites, with an option for all. Explain the trade-off: a letter tells a broker who the person is, and some brokers hold nothing until they get one. Per-broker exclusion is available, and two optional classes are explained here and off by default: sellers of work contact details, and platform entries such as social media and shops. For non-US jurisdictions, state that many listed brokers may not be bound by local law and show how many local brokers upstream already lists for their place.
+6. **Review mode and alerts.** Default: review every batch. Pick alert channels.
+7. **First run.** The app queues a `prepare` job and shows progress.
+
+### 3. Job cycle
+
+Every upstream run is a **job** with a kind. The app serialises jobs per person.
+
+| Job kind | Does | Upstream equivalent |
+| --- | --- | --- |
+| `prepare` | Refresh the broker list, write the next batch of letters and reminders. Never sends. | `auto` without `--send` |
+| `send_approved` | Send what has been approved. | `send` |
+| `read_replies` | Read the mailbox, classify replies, queue answers and notices. | `inbox` |
+| `chase` | Write reminders for brokers past their deadline. | `chase` |
+| `act` | Apply a user decision. | `sent`, `skip`, `noid`, `teach`, `reply` |
+
+Schedule: per person, default weekly, with a Run now button. Upstream writes 20 letters per `prepare`, so a full list takes several months.
+
+### 4. Review and send
+
+1. After `prepare`, the person sees a review screen listing each drafted letter: broker, law quoted, and full text.
+2. They approve all, approve selected, or skip individual brokers. Skipping runs upstream's `skip`. Letter text is not editable in version 1, because upstream generates it from legal templates.
+3. Upstream's `send` sends everything waiting, so the app must leave only approved items queued at that moment. Because jobs are serialised per person, nothing new can arrive between review and send.
+4. Approval triggers `send_approved`. A failure is reported without marking anything sent.
+
+**Two autopilot levels.** Level 1 auto-sends first letters and reminders. Level 2 also auto-sends answers and final notices. Level 2 is off by default and discouraged, because replies are classified by regular expressions and can be misread, so those messages normally wait for approval. Upstream’s `send` and `auto --send` send everything queued, answers and notices included, with no way to hold some kinds back. Level 1 therefore needs one of two things: an upstream option to send only chosen items, or an app rule that pauses automatic sending for a person while any answer or notice waits for review. Version 1 uses the second rule. The same limit decides review before sending: there is no per-request send, so approval works in one of three ways. (a) An upstream \`send --only\` option, which is the preferred long-term answer. (b) Approve-all-queued: the person approves the whole queue, and anything they do not want is set aside with \`skip\` first. (c) The app sends the letter itself and records it with \`sent REF\`, which loses upstream’s record of sent Message-IDs, and with it the believed-bounce checks. Version 1 uses (b). The autopilot job runs \`auto\` without \`--send\`, then sends through the adapter only when the pause rule allows.
+
+### 5. Replies and actions
+
+After each `read_replies`, the adapter compares the person's state before and after, emits events, and updates the read model. Each reply class maps to an **action card** written in friendly language by the app, not copied from upstream:
+
+| Reply class | What the user sees | User choices |
+| --- | --- | --- |
+| `use_form` and `form` state | The broker wants its web form. Link, copy buttons for name, email, city and request text, and a reminder to complete the CAPTCHA personally. | "I submitted it" runs `sent`. "It demands ID" runs `noid`. |
+| `wants_id` | The broker asked for ID. An answer refusing is drafted for review. | Approve or skip the answer |
+| `wants_details` | The broker asked for more details. | Approve the drafted answer |
+| `click_link` | The broker wants a link clicked. The app never clicks it. Explain how to check where it goes. | Mark handled |
+| `unclear` | Show the stored reply and ask what it means. | Pick a meaning, which runs `teach` |
+| `bounced` | The address is dead. | Use form if one exists, otherwise mark closed |
+| `refused` twice | Final notice drafted, then regulator steps shown. | Approve notice, later follow the complaint guide |
+| `done`, `no_record` | "They say deleted" or "they say they hold nothing". | None. Rechecks happen later. |
+
+Newer upstream states need cards too. `suppressed` means the broker says the person was opted out but deletion is unconfirmed: show that wording and keep chasing. `form_blocked` means on hold because no email thread exists: show the reason and a retry action. `id_wall` means their only form demands ID and no email address exists: show the complaint route. The person can also report a broken form or decline extra details, which drafts a follow-up for review (`formproblem`).
+
+### 6. Ongoing and end of life
+
+- Brokers that said "done" are asked again after upstream's re-ask interval, because they buy the same data again. The dashboard shows this as a recheck, not a failure.
+- A person can export their data as a zip of their upstream folder, or delete themselves, which removes the folder and rows.
+- If a user loses access to their mailbox, the person is paused and must reconnect.
+
+## Status model and dashboard
+
+The dashboard shows upstream's request states in plain language, grouped by who must act next. The app must say "they say" for broker claims and never "deleted" on its own authority.
+
+*Diagram: Three request states wait on you; the rest wait on the broker. See [diagrams.md](diagrams.md#request-lifecycle).*
+
+Form needed · form\
+They say deleted · done\
+Draft ready · draft\
+Sent and waiting · sent, acknowledged\
+They hold nothing · no\_record\
+Answer drafted · answered\
+Refused twice · refused\
+Complaint steps · from chase\
+send\
+they say it is done\
+they say nothing is held\
+wants form\
+you submit\
+needs an answer\
+You act · Waiting on the broker · They say it is resolved · Needs escalation
+
+A broker bounce with no form on file ends as `bounced`. Replies classed `click_link` or `unclear` also need the user, but they are reply classes, not request states, so they appear as action cards (see Core workflows). Brokers that said done or nothing held are asked again after upstream's re-ask interval, so those two states are not permanent. Newer states also need a place in the mapping below: `suppressed` (opted out, deletion unconfirmed), `form_blocked` (on hold, no email follow-up), `form_followup` and `id_wall` (their only form demands ID). A `sent` request may be a submitted form rather than an email, so the adapter must read `via` before saying “emailed”.
+
+### State mapping
+
+| Bucket | Upstream state | Shown as | Next step for the user |
+| --- | --- | --- | --- |
+| Needs you | `draft` (also `draft` with a form sheet) | Draft ready, or Form needed | Review and approve the letter, or complete the broker's form and mark it submitted |
+| Needs you | `form` | Form needed | Complete the form personally, then mark it submitted |
+| Needs you | `answered`, while the answer is still unsent | Answer drafted | Review the answer to the broker |
+| Waiting on broker | `sent`, `acknowledged`, and `answered` once sent | Sent and waiting | None. A reminder is written after the legal deadline, 30 or 45 days depending on the law. |
+| They say resolved | `done` | They say deleted | None. Asked again later. |
+| They say resolved | `no_record` | They hold nothing | None. Asked again later. |
+| Needs escalation | `refused` | Refused twice | Approve the final notice, then follow the complaint guide |
+| Closed | `bounced` | Address dead | Use the form if one exists, otherwise nothing more can be done |
+
+Whether an `answered` request needs the user depends on the mail queue, so the adapter must read the queue as well as the request state.
+
+### Dashboard requirements
+
+1. **Per-person overview** with a person switcher. A "Needs you" list sits at the top, ordered by urgency, with a one-tap path to each action. Below it are counts per bucket.
+2. **Request table:** broker, plain-language status, sent date, due date, last event. Sortable and filterable by bucket, with search by broker name.
+3. **Request detail:** a timeline built from upstream's dated `log` lines, the letter as sent, any stored replies, and the actions available.
+4. **Run history:** recent jobs per person with outcome, so a stalled person is obvious without reading logs.
+5. **Empty and error states** that explain what is happening and what to do. A paused person shows why and offers the fix.
+6. **Plain wording.** Upstream state names appear only in a details view.
+7. **Freshness.** The read model updates after every job, and the page shows when it was last updated.
+8. **Sent log:** for each person, every letter and notice actually sent, with recipient, date, subject and full text, taken from upstream's request records and the mail queue, so the user can see exactly what went out in their name.
+9. **Audit view:** the owner can see the audit trail for their people (logins, mailbox changes, approvals, sharing).
+
+## Security and privacy
+
+The app holds mailbox credentials and personal details for several people, which is a higher-stakes position than upstream's single-user local design. These requirements apply from the first release.
+
+### Trust model
+
+- The **operator** (whoever has host access) can read the database, the people folders and, with the key, the credentials. The app is for families and self-hosters who trust their operator. This must be stated plainly in the docs.
+- An **admin** in the UI cannot read other people's letters, replies or credentials by default.
+- A **user** can reach only the people they own or were given rights to.
+
+### Requirements
+
+| Area | Requirement |
+| --- | --- |
+| Authorisation | One central check for (account, person, right), used by every handler and worker. Cross-user tests on every endpoint in CI. |
+| Secrets | Mail and notification secrets encrypted at rest with a key from an environment variable or secret file. Replacing the key means users reconnect their mailboxes. Secrets never appear in logs, job records, error pages or person folders. |
+| Transport | Run behind TLS. Secure, HttpOnly, SameSite cookies. HSTS and a strict content security policy. |
+| Outbound URLs | Destinations that a user can set (ntfy, webhook, Apprise) are checked against private, loopback, link-local and cloud-metadata ranges and refused by default. The admin can allow-list LAN targets such as a home ntfy server. OIDC issuers on private addresses need the explicit per-provider switch. |
+| Untrusted content | Broker replies are untrusted input. Render as escaped plain text, cap sizes, never execute or auto-follow links, and show link domains in plain view. |
+| Abuse limits | Rate-limit logins, invite redemption, test-connection and run-now actions. Cap sends per person per day. |
+| Process isolation | Containers run as non-root with a read-only root filesystem where practical. Only the data volume is writable. No container-runtime socket is mounted. Jobs run as separate processes with a scrubbed environment. |
+| Logging | No letter text, reply text, addresses or secrets at normal log levels. Job logs are scrubbed and expire. |
+| Telemetry | None. The app does not phone home and does not check for updates by itself. |
+| Retention | Stored reply text has a configurable retention. Deleting a person deletes their folder, rows and queued notifications. |
+| Consent | Each person's onboarding records consent to send requests in their name. A parent or guardian gives it for a child. |
+
+### Encryption at rest
+
+**Decision for version 1: keep it simple.** The app encrypts secrets itself. Everything else relies on the host and the backups. The goal is protection against external leaks (stolen or leaked backups, volume snapshots, file-read bugs) while keeping unattended operation. It does not try to hide data from the operator.
+
+- **App-level encryption covers credentials only:** mail and notification secrets, using AES-256-GCM and one master key from a secret file or environment variable. The key is never on the data volume or in backups.
+- **One pair of functions** encrypts and decrypts a secret. The associated data names the person, so a value copied to another person fails to decrypt. The ciphertext starts with a version byte so the scheme can change later. Login identity is context here, not key material, because it is not secret.
+- **Everything else is plaintext on the volume**: the database, people folders and stored reply text. Upstream needs its files in the clear, and letters and replies hold similar information, so one rule covers them. Protection comes from owner-only permissions, host disk encryption (recommended in the docs), **encrypted backups** with a key kept apart from the data, and never exposing the volume directly.
+- **No rotation tooling in version 1.** Replacing or losing the master key means each person reconnects their mailbox, as described in the key-loss runbook.
+- **Not in version 1:** keys held only by the user. They would stop unattended jobs while the user is logged out. A locked mode with unlock windows is a later option, and keeping encryption behind those two functions leaves room for it.
+- **Tests:** a secret moved to another person fails to decrypt; a scan of the database file and a backup finds no credentials in plaintext; the app refuses to run jobs when the master key is missing.
+
+### Supply chain and upstream trust
+
+Upstream receives each person's mailbox password in its environment and talks to their mail server, so each version bump is a security event.
+
+- Pin upstream by exact version and hash. Review the diff on every bump.
+- CI runs upstream in a container with a recording or restricted network, and fails if it contacts any host other than the expected registry hosts, the test mail server and the broker form pages that `checkform` reads. The app never runs `update` (PyPI) or `password` (Have I Been Pwned), and CI fails if a job ever contacts those hosts.
+- Scan dependencies and images on a schedule, and publish an SBOM with releases.
+
+### Legal and privacy notes
+
+The app gives no legal advice and guarantees no outcome. Upstream's policy makes each user responsible for the letters they send, and the consent screen says so. An operator who hosts other people's data may carry data-protection duties under local law, for example in the EU, and the docs should say that without giving legal advice.
+
+## Upstream updates and testing
+
+Upstream moves fast: its maintainer merges contributions often (177 non-merge commits from 16 to 28 Dec, and 141 PyPI releases from 2 to 28 Dec, up to nine in one day) and a bot commits new brokers. The app absorbs this by treating upstream as a pinned, replaceable dependency behind one adapter, never by editing it.
+
+### Integration rules
+
+1. **Install upstream unmodified**, from PyPI (`fuck-data-brokers`) at an exact version recorded in a lock file. The wheel matches the git head file for file and has no dependencies, so the app image can simply install the pinned version with pip; there is no reason to vendor or fork it, and upstream has no git tags to pin instead. Upstream publishes every broker-list update as a PyPI post-release (for example `1.0.0.post202612081119`) while the code’s own `VERSION` stays 1.0.0, so the lock file records the full post-release string.
+2. **One adapter module** is the only code that knows upstream's command line, exit codes, environment variables and `state.json` shape. Everything else in the app talks to the adapter's own typed interface.
+3. **Adapter versions.** Each supported upstream version range maps to an adapter implementation or a set of compatibility shims. An unsupported version makes the app refuse to start jobs rather than guess.
+4. **Read state defensively.** The adapter reads `state.json` read-only, tolerates unknown fields and missing optional ones, and records the upstream version that produced it.
+5. **Never write upstream's files directly**, except by running its commands. This keeps its invariants (for example, never writing twice to one broker) intact.
+6. **Read model.** After each job the adapter turns `state.json` into `request_view` rows and diffs the result against the previous run to emit events.
+7. **Adapter transport (decided after testing).** Run upstream’s MCP server as a short-lived subprocess per job, with a scrubbed environment that holds only that person’s `FDB_HOME` and mail variables. It returns JSON for every action and takes the file lock for each call. Read `state.json` for per-request detail, because no command lists it as JSON. Mail settings can come from the `FDB_SMTP_*` and `FDB_IMAP_*` variables, so the app never has to write `mail.json`. Two things need more: the MCP server refuses the OAuth transports and the fields `alias_domain` and `own_domain`. Until upstream adds options for them (see Early upstream contributions), the app uses a small pinned helper script for those, and a contract test fails the build if the helper stops working.
+8. **Consent and sending rules live in the app.** Upstream sends its whole queue and holds first letters until the first-letter warning is answered. The app shows that warning itself, stores the answer in its audit trail, and passes it on. It never calls `auto --send` or `send` while any queued item still needs review; it sends only after the person approves what is queued, and until upstream can name items, an unapproved item is set aside with `skip` first.
+9. **Reply text is hostile data.** Replies are shown as plain text, never rendered or followed, and the app never calls `teach` unless the person clicks.
+
+### Update procedure
+
+1. A scheduled job checks PyPI once a day for the newest release and opens one pull request for it, not one per release. One per release would open about five a day.
+2. The job compares the new wheel with the pinned one. If only files under `data/` changed, it is a data-only release. If any `.py` file changed, it is a code release.
+3. CI runs the contract tests below against the new version.
+4. A data-only release that passes merges on its own. A code release waits for a human who reads the diff, with attention to network calls, credential handling and anything on the send path.
+5. The deployment rebuilds the image. Before any job runs on the new version, the app snapshots every person's folder, so a bad release can be rolled back.
+6. The first run after an upgrade is a dry run (`prepare` without sending) with a health check on the read model.
+
+### Contract tests
+
+- **CLI contract.** In a temporary `FDB_HOME`, run the commands the adapter uses and assert exit codes, files created and key output.
+- **State contract.** Load fixture `state.json` files from each supported upstream version and assert the adapter's view of them. Add a fixture for every new version.
+- **Mail contract.** Run `send` and `inbox` against a local test mail server (SMTP and IMAP, with TLS) and assert drafts, sent marks and reply classification.
+- **Isolation contract.** Run two people's jobs concurrently and assert neither touches the other's folder.
+- **Egress contract.** As described under supply chain: no unexpected outbound hosts.
+- **Reply corpus.** A growing set of anonymised real broker replies with expected classes, so classifier drift between versions is visible. Upstream fixes reply rules often (several on 16 December alone), so a bump can change how a recorded reply is classified; the test reports each change for review instead of failing the build.
+- **Consent and send-queue contract.** With `letters_warning_accepted` unset, `send` and `auto --send` send no first letter. With it set, one `auto --send` sends a queued answer together with every waiting first letter, whatever `--limit` says. This test guards the app’s own pause rule, and it must fail loudly the day upstream adds a way to name the items to send.
+- **Failure contract.** The test mail server refuses one recipient permanently: that request becomes `form` or `bounced`, the others still go. A temporary refusal stops the run and leaves the letter queued.
+- **Sending-address contract.** With an alias domain, each letter is sent From a per-broker address at that domain and the person’s address receives a hidden copy.
+- **Lock contract.** A second command on the same folder waits 10 seconds and exits with code 1, changing nothing; a command on another folder is not delayed.
+- **Upgrade contract.** The saved states from 3, 9 and 16 Dec load in the pinned version, with every request, queued answer and sent date kept and no request key dropped.
+
+### If upstream changes direction
+
+If upstream becomes unmaintained or its state format changes incompatibly, the fallback is to pin the last good version. A deeper fallback is to re-implement the narrow parts the app needs behind the same adapter interface. Contributions that would help every upstream user, such as a machine-readable output flag, are offered upstream as small pull requests instead of being kept as local patches.
+
+### Two kinds of upgrade
+
+Broker-list releases change only data files (the package’s `data` folder: broker lists and shared reply rules). Code releases change modules. The app tells them apart by diffing the package against the pinned one. Data-only releases may be applied automatically once the contract tests pass, because new brokers and corrected addresses are the point of staying current. They are the minority, though. Of 177 non-merge commits from 16 to 28 Dec, 94 changed only code, 24 changed code and data together, 23 changed only data and 36 touched neither (tests, documents, CI). Most daily or weekly diffs therefore include code, and the automatic path will seldom apply. Data and code also move together (fields such as \`only\` and \`business\` need code that reads them), so copying new data files into older code is not safe. Plan for a reviewed code upgrade about once a week, with an urgent path for a security fix. Code releases need the human review described above. Upstream refreshes the California registry live on each run, but the reviewed local brokers ship only inside the package, so they arrive only through upgrades.
+
+### Early upstream contributions
+
+Small changes that help every upstream user also shrink the adapter. Candidates:
+
+- machine-readable output for `list` and `status`, such as a `--json` flag
+- non-interactive `setup` flags
+- documented exit codes
+- a schema version field in `state.json`
+- an option to keep the text of replies
+- an option to send only chosen kinds of queued mail (first letters and reminders, but not answers or notices)
+- an option to send only named requests (`send --only REF`); upstream already has the mechanism for the one-off regional batch
+- a way to answer the first-letter warning without a terminal, and to set `alias_domain` and `own_domain` without prompts, for example `setup` reading a JSON file on standard input
+- an option to skip the California registry download in `brokers` and `auto`, for installations that allow no outside network access
+
+The maintainer has merged outside fixes, sometimes rebuilt on top of the latest code, while declining larger features. So: open an issue first, send one small change per pull request with tests, follow the package’s module layout and style, and expect it to be rewritten. The adapter must never depend on an unmerged change. It must work with the old behaviour and use the new behaviour when present.
+
+## Testing strategy
+
+Tests are written before the code they check, and every bug fix starts with a test that fails. The contract tests described under Upstream updates and testing are one layer of this strategy.
+
+### Principles
+
+1. **Failing test first.** For every new behaviour and every bug, write the test, run it, and confirm it fails for the stated reason before writing the implementation. A bug report becomes a permanent regression test named after the behaviour and linked to the issue.
+2. **Mimic observed behaviour with recorded data, not invented data.** Upstream's real behaviour is captured as characterization tests and fixtures. The world around the app (mail servers, identity provider, ntfy) is replaced by fakes that behave as the real services were observed to behave.
+3. **Tests run all the time.** A fast suite runs on every change. The full suite runs in CI on every pull request, and a failing test blocks the merge.
+4. **No real targets in CI.** Tests never use real mailboxes, real brokers or the live registry. Optional live smoke tests use a dedicated test mailbox and test brokers added with upstream's `add` command, and are run by hand before releases.
+5. **Synthetic people only.** Test data uses made-up names and reserved addresses (`example.org`, documentation IP ranges), as upstream's own tests do. A leak check scans the repository for real emails, phone numbers and keys.
+
+### Test layers
+
+| Layer | What it proves | Tools and fakes | When it runs |
+| --- | --- | --- | --- |
+| Unit | Pure logic: the access check, OIDC matching rules, preset detection, event de-duplication, state-to-status mapping | Vitest | Every change |
+| Adapter contract | Upstream's commands and `state.json` behave as the adapter expects, per supported version | Temporary `FDB_HOME`, recorded fixtures | Every pull request and every upstream bump |
+| Provider contract | Every auth, mail and notify plug-in passes the same shared suite for its interface, so a new plug-in is tested by construction | Shared suite plus fakes | Every pull request |
+| Integration | Web app, worker, database and adapter together complete one job end to end | Compose test stack with a test SMTP/IMAP server, a mock OIDC provider and a fake ntfy | Every pull request |
+| Isolation and security | User A cannot reach user B's data on any endpoint. No secrets in logs or folders. Private-address URLs refused. No unexpected outbound hosts. | Matrix generated from the app's route list | Every pull request |
+| End-to-end UI | Onboarding, review, approve, status and action cards work on a phone-sized screen | Playwright | Smoke on every pull request, full run nightly |
+| Replay | Reply classification and letter text match recorded expectations | Reply corpus, letter snapshots per jurisdiction | Every pull request |
+| Live smoke | Real Gmail sending and reading still behaves like the fake | Dedicated test mailbox | By hand before a release |
+
+### Characterization tests (mimicking observed behaviour)
+
+- In Phase 0, every behaviour seen while exploring upstream becomes a test: given this profile, state and command, these files, states and exit codes result. They record what upstream does today and fail loudly when a new version changes it.
+- The **reply corpus** holds anonymised real broker replies with the class they should receive, with names, addresses and ticket numbers removed. It grows whenever a misread is found.
+- **State fixtures:** one `state.json` per supported upstream version, plus fixtures for awkward cases (form states, bounced mail, queued answers).
+- **Fakes are checked against reality.** Each fake records how it was derived. The live smoke tests and a periodic opt-in job compare the fake's behaviour with the real service, so drift is noticed.
+
+### Red-green workflow for the implementing agent
+
+1. Reproduce the problem or state the new behaviour as a failing test, and keep the failure output.
+2. Check that it fails for the right reason: an assertion about behaviour, not an import error or typo.
+3. Make the smallest change that passes it.
+4. Run the new test, then the whole suite.
+5. Keep the test permanently, named for the behaviour, with a link to the issue or requirement.
+6. When a bug comes from real use, the first commit is the failing test.
+
+### Finding failing parts as development proceeds
+
+- **Requirement markers.** Each test carries a marker naming the requirement it covers, for example the isolation rule number or the reply class. CI groups failures by layer and marker, so a report reads "mail contract failed for the Gmail preset", not a wall of stack traces.
+- **Acceptance criteria are tests.** Each phase's acceptance criteria are written as tests before that phase's features.
+- **Endpoint coverage gate.** CI fails if any route is missing from the isolation matrix, so a new endpoint cannot skip the cross-user check.
+- **Flaky tests** are quarantined with an issue and a deadline. They are never silently ignored.
+- **Coverage** is a guide, not a goal. The gates are the required layers and the cross-user matrix. Mutation testing is optional for the access check and secret handling.
+
+## Deployment and packaging
+
+The default install is one container image and one compose file, with no required external service.
+
+### Packaging
+
+- **One image** contains the web app, the worker and the pinned upstream. A compose file starts it with a single data volume. A second service for Postgres is optional. SQLite is the default database.
+- **Configuration** by environment variables, with every secret also accepted as a file path: `BASE_URL`, `DATA_ROOT`, `SECRET_KEY_FILE`, `DATABASE_URL`, `SETUP_TOKEN` (auto-generated and logged if absent), optional system mail sender, default ntfy server, log level, time zone.
+- **Runs as a non-root user.** The only writable path is the data volume.
+- **Health:** a `/healthz` endpoint and a container health check.
+- **Scheduler** is built into the worker. No host cron is needed. Starts are jittered to avoid synchronised load.
+- **Migrations** are forward-only and run at start-up, after an automatic backup copy of the database.
+- **Install the pinned release with pip** in the image build, from a lock file that has the exact post-release string and a hash. The image should have no other upstream code.
+- **Plan for state size.** Upstream keeps a full copy of the broker list for each person: 719 requests and 1,023 brokers made a 2.0 MB `state.json` and 698 letter files of 2.8 MB. A family of five is about 10 MB of state and 15 MB of letters. This is small, but backups and the per-person folder snapshots before each upgrade must count it.
+- **Keep each person’s folder on a local disk.** The lock is a file lock with a 10 second wait; it was tested only on a local disk. Network and bind-mounted volumes are untested, and a lock that does not work there would allow two jobs to write one state file. Run one job at a time per person in the app as well, and do not rely only on upstream’s lock.
+
+### Network and reverse proxy
+
+- The app works behind any TLS-terminating reverse proxy (nginx-proxy with a companion certificate container, Traefik, Caddy). It trusts forwarded headers only from configured proxy addresses.
+- Default to **internal-only exposure**. Expose it publicly only with strong authentication (OIDC with MFA, or local TOTP), rate limiting and, where available, an intrusion-prevention tool reading the app's access logs. The access log format must be documented for that purpose.
+- Outbound access needed: the user's mail servers (SMTP and IMAP), the OIDC issuer and notification targets. Upstream adds `cppa.ca.gov` (the California registry; it falls back to the shipped list of 1,022 entries if the fetch fails), the broker form pages (`checkform` only), PyPI (`update`, which the app never runs) and Have I Been Pwned (`password`, never run). The app’s own image build needs PyPI, and nothing else does at run time. A strict egress allow-list is therefore practical: allow the mail hosts and `cppa.ca.gov`, and block everything else. Commands that read state only (`status`, `list`, `letters`, `reply`) make no outside connection.
+
+### Operations
+
+- **Backups:** the database and the people folders together, with the encryption key stored separately. Documented restore steps. A restore test belongs in the release checklist.
+- **Admin health page:** queue depth, last successful run per person (without content), failed jobs, upstream version, pending migrations.
+- **Logs:** structured, scrubbed. Optional metrics endpoint.
+- **Upgrades:** pull the new image. Snapshots are taken automatically before the first job on a new upstream version (see the update procedure).
+
+### Stack (decided)
+
+Decided on 29 December 2026 and recorded in [architecture/decisions](architecture/decisions). This replaces the earlier non-binding suggestion of Python, FastAPI and HTMX.
+
+- **Language:** TypeScript in strict mode on Node 22. The owner prefers strongly typed languages that do not use indentation for meaning.
+- **Server:** Fastify. **Web:** React with Vite, mobile-first.
+- **Database:** Drizzle ORM, SQLite by default and Postgres optional, forward-only plain SQL migrations.
+- **Dependency injection:** manual constructor injection with one composition root. No container library or decorators.
+- **Tests:** Vitest for unit and contract tests, Testing Library for components, Playwright for end-to-end flows. A shared `packages/testing` holds the fakes.
+- **Jobs:** a database-backed job queue with one worker loop, to avoid extra infrastructure.
+- **Monorepo:** npm workspaces (`apps/server`, `apps/web`, `packages/core`, `packages/upstream-adapter`, `packages/testing`, and more as tasks land). See [architecture/implementation-structure.md](architecture/implementation-structure.md).
+- **Image:** Node for the app and Python for the pinned upstream, which is installed with pip from a lock file.
+
+### UI requirements
+
+- Mobile-first and responsive, since many users will act from a phone.
+- Plain language throughout. Anything technical (jurisdiction keys, request references) is hidden behind a details toggle.
+- Accessible to WCAG 2.2 AA.
+- All user-facing strings are externalised for translation. English first.
+
+### Reference deployment
+
+The first install is a home server using an existing Docker host managed through a Git-backed stack, a reverse proxy, an OIDC identity provider, an ntfy server, and automated dependency updates. These are conveniences of that deployment, not requirements of the app.
+
+## Phases and acceptance criteria
+
+Each phase ends when its acceptance criteria pass in an automated test or a documented manual check.
+
+### Phase 0: spike (verify before building)
+
+Scope: run upstream in a scratch folder and settle every item under "Unverified" and in the spike checklist.
+
+Acceptance:
+
+- A short findings note records the CLI surface, exit codes, JSON availability, reply-text storage and state format for the chosen upstream version.
+- The adapter interface is drafted against those findings. A jurisdiction coverage matrix exists for every jurisdiction key upstream supports.
+- The way the app reads and stores reply text (its own read-only fetch, or an upstream contribution) is chosen, including which folders are searched and how spam or junk folders are handled.
+
+### Phase 1: minimum viable product
+
+Scope: local accounts and first-run wizard; one generic OIDC provider with auto-provisioning; people and the onboarding wizard; Gmail preset and generic SMTP/IMAP; manual send page; `prepare`, review and `send_approved`; dashboard from the read model; on-demand reply reading (a Check now button) that stores reply text and shows basic action cards for ID requests, requests for details, forms, bounces, done and nothing held; a jurisdiction coverage panel in onboarding; the sent log; in-app inbox and ntfy; container image and compose file.
+
+Acceptance:
+
+- A fresh install reaches a working admin login using only the compose file.
+- A user signs in through a mock OIDC provider, is auto-created, completes onboarding against a test mail server and approves a batch that is delivered.
+- Cross-user tests pass on every endpoint: user A cannot read or change user B's people, jobs, credentials or events.
+- Concurrent jobs for different people never touch each other's folders; two jobs for one person never overlap.
+- Credentials are absent from logs, job records and folders (checked by an automated scan).
+- Contract tests pass for the pinned upstream version. A broker reply delivered to the test mailbox is read, stored, classified and shown with its action card, and raises an event.
+
+### Phase 2: replies, actions and automation
+
+Scope: `read_replies` and `chase` jobs; action cards for every reply class; forms helper; `teach`; scheduler with autopilot level 1; email notifications and weekly digest; delegates and sharing; export and delete; admin health page; backup and restore documentation.
+
+Acceptance:
+
+- Every reply class in the reply corpus produces the correct card and event.
+- A revoked mailbox password pauses that person's jobs, raises a critical alert, and resumes after reconnection.
+- A restore from backup on a clean machine yields identical dashboards for every person.
+- An upstream version bump passes the update procedure end to end, including snapshot and dry run.
+
+### Phase 3: extensions
+
+Scope, in any order: webhook and Apprise channels; role sync and group rules for OIDC; trusted-header login; delivery by the app with Gmail API or Microsoft Graph; autopilot level 2 with safeguards; jurisdiction notes and broker packs beyond those shipped; stronger job sandboxing; an optional locked encryption mode with user-held keys and unlock windows; translations; optional Prometheus metrics.
+
+Acceptance is defined per extension, but none may weaken Phase 1 and 2 criteria or require changes to upstream's files.
+
+## Risks, open questions and spike
+
+### Risks
+
+| Risk | Effect | Mitigation |
+| --- | --- | --- |
+| Upstream changes its command line or `state.json` | Adapter breaks, jobs fail | Exact pinning, adapter versions, fixtures per version, contract tests, refuse unsupported versions |
+| Reply classifier misreads a broker | A wrong answer is sent in the user's name | Review by default, answers held even in autopilot level 1, reply corpus, `teach`, user can skip |
+| App-password setup is too hard | Users abandon onboarding | Step-by-step guide with screenshots, manual send page fallback, API transports later |
+| Mailbox provider flags bulk sending | Mailbox throttled or suspended | Small batches, per-person daily cap, upstream's pacing, advise a dedicated mailbox |
+| Replies land in a spam or other folder | Replies never read, requests look silent | Upstream can read extra folders through `FDB_IMAP_FOLDERS`, so each mail preset names the provider's spam or junk folder and the app passes it on; chase reminders cover silence |
+| Credential or personal data breach | Mailbox misuse, privacy harm | Encryption at rest, internal-only default, no telemetry, least-privilege containers, scrubbed logs |
+| Upstream abandoned or its direction changes | No security or broker-list fixes | Pin last good version, adapter boundary allows re-implementing narrow parts |
+| Legal coverage gaps outside the US | Users expect deletion that law does not require | Honest messaging per jurisdiction, local-broker support, report "they say", never "deleted" |
+| A letter tells a broker who the person is when it held nothing | Privacy cost of the request | Small starting set, per-broker exclusion, clear consent text |
+| State loss or restore error | Duplicate letters to brokers | Backups of database and folders together, pre-upgrade snapshots, restore test |
+| Hosting others' data | Operator duties under local law | Document the trust model and the duties, keep the scope to families and self-hosters |
+| Upstream sends the whole queue, with no per-request send | An unapproved answer or letter goes out with the approved ones | The app’s pause rule and approve-all-queued model; the consent and send-queue contract test; an upstream contribution for send --only |
+| Release rate: 141 PyPI releases in 27 days, most with code changes | Constant review load, or an upgrade that is left behind and lost | One pull request a day or week, data-only auto-merge, human review for code, an urgent path for security fixes |
+| First-letter warning blocks sending without a terminal | Autopilot appears to run but nothing is sent | The app shows and records the consent, passes accept\_warning, and shows held letters as a distinct status |
+
+### Open questions
+
+- **Decided: the app conforms to upstream's behaviour.** Where upstream cannot do something, the app works within that rather than around it. This covers the MCP server too.
+- **Decided: review before sending is approve-all-queued** (version 1). Upstream sends its whole queue, so the person approves everything queued and sets aside what they do not want with `skip`. A per-item send is an upstream contribution (`send --only`) to propose later, not a dependency.
+- **Decided: upstream's MCP server for actions, plus a small pinned helper** for the settings it refuses (`alias_domain`, `own_domain`, OAuth mail options). Each helper use is covered by a contract test and removed when upstream supports it.
+- **Decided: the app stores the text of matched broker replies** next to each request, so everything about a request is in one place. There is a per-person off switch and a retention period (proposed default 12 months, to confirm in the spike). The preferred capture route is a small upstream option to keep reply text, because upstream already does the matching and spoof checks (SPF, DKIM and DMARC results, and the Message-IDs of letters it sent). If that is not available when the feature is built, the app uses its own read-only mailbox fetch for messages that upstream has matched.
+- **Decided: email alerts are optional.** Notification channels (ntfy first, email and others later) are all opt-in per person. No system mail sender is required to run the app; email alerts appear only once an admin configures one.
+- **Decided: a person with no email address is handled by an adult.** The app collects the person’s details and an adult connects a working mailbox for them. Children are never expected to set anything up. Upstream requires an address, so a parent-controlled address is used.
+- **Decided: jurisdictions are a plain list.** Upstream generates each letter and knows each place’s law, deadline and regulator, so the app needs no per-jurisdiction instructions of its own. The person picks a place from a list built from upstream's own data (77 on 28 Dec), and the list refreshes when upstream is upgraded. The app shows upstream's deadline and regulator for the chosen place and the honest-wording rule from the Jurisdictions section, and nothing more. Australia is a test case, not a special path.
+- **Decided: letters are not editable** in version 1, since they are generated legal text.
+- **Decided: the app is called Unlisted.** The licence is MIT, the same as upstream's. The name does not imply that upstream endorses the app. Before the first public release, search for existing products and trademarks called Unlisted; the name is not yet checked for clashes.
+
+### Spike checklist
+
+Run these in a scratch folder, with a test mail server, before any app code is written.
+
+- [x] Read the source and note every difference from the root file. Done on 29 Dec for the main modules; the list of modules not read is under Unverified.
+- [x] Confirm the profile can be created non-interactively. The MCP tool `fdb_setup` does it, except `alias_domain`, `own_domain` and mail settings; CLI `setup` is prompt-driven.
+- [x] List every command and flag, with exit codes and any machine-readable output. Only `status` and the MCP tools give JSON; exit codes seen are 0 and 1.
+- [x] Confirm what `auto`, `auto --send` and `send` do with queued answers. They send the whole queue, answers included, and nothing selects items. The app needs its own pause rule or an upstream option.
+- [x] Run two `FDB_HOME` folders concurrently and confirm no cross-effects. A lock held on one folder did not delay the other.
+- [x] Find where reply text is stored. It is not stored; `reply` reads a file or pasted text.
+- [ ] Test Gmail with an app password: SMTP on 465 and 587, IMAP login, which folders are read, and observed sending limits.
+- [ ] Finish the failure modes. Dead address and refused letters are done (`form` or `bounced`, other letters continue). Still to run: wrong password, server down, mid-batch interruption.
+- [x] Record every network destination. Done per command with outside network blocked: only `cppa.ca.gov`, PyPI, Have I Been Pwned, broker form pages and the mail servers.
+- [x] Check performance and file size with several hundred requests. 719 requests gave a 2.0 MB state file, 10 ms saves and 0.2 s `status`.
+- [ ] For every jurisdiction key, generate a profile and read the letter, the deadline, the regulator route and the extra steps. The constants are exportable (77 keys); the letters themselves were not read.
+- [x] Capture fixture `state.json` files and fix the adapter's supported version range. Fixtures from 3, 9 and 16 Dec load in 28 Dec code; they must now be committed to the real repository with the pinned version.
+- [ ] Turn each observed behaviour into a characterization test, record the reply corpus, and build the test mail server, mock OIDC provider and fake ntfy. The sandbox harness (a fake SMTP server with STARTTLS, a tracing wrapper and an MCP driver) is the starting point for the first.
+- [x] Read the modules not yet read and anything committed after 16 Dec. Partly done; see Unverified for what remains.
+- [x] Decide the adapter transport. Use the MCP tools for actions and `state.json` for per-request detail, plus a pinned helper script only where MCP refuses a field. See the integration list in Upstream updates.
+- [ ] Test `reply_only` end to end. `alias_domain` is done: From is the per-broker alias, the person’s address gets a hidden copy, and replies need a catch-all that forwards.
+- [x] Check how `send` and `auto --send` treat queued answers. Done (see above).
+- [ ] Run with `FDB_IMAP_FOLDERS` set to a spam folder and confirm replies found there are read. Needs an IMAP test server.
+- [x] List the exact outbound hosts for every command the app runs. Done for the commands tried.
+- [ ] Try upstream’s Gmail and Graph transports with an access token in `FDB_GMAIL_ACCESS_TOKEN` or `FDB_GRAPH_ACCESS_TOKEN`.
+- [x] Capture `state.json` before and after an upgrade across a post-release. Nothing is migrated; new keys are added (`lists`).
+- [ ] Install the pinned package from PyPI inside the app image and run the whole contract suite against it. The wheel was installed and matched the git head; the suite does not exist yet.
+
+## Open-source readiness
+
+If the app is shared with others, these items need decisions before the first public release.
+
+- **Licence.** Decide before the first public commit. It must be compatible with upstream's MIT licence. Permissive licences (MIT, Apache-2.0) maximise reuse. AGPL-3.0 requires that changes to a network service be shared. Record the choice and include upstream's licence notice.
+- **Documentation set:** install guide, admin guide, user guide with the Gmail screenshots, trust model and security page, backup and restore, upgrade guide, troubleshooting, and the jurisdiction notes.
+- **Plug-in author guide:** the auth, mail and notify interfaces, the settings schema format, the shared contract test suite, the mail preset format, and the formats for jurisdiction notes and broker packs.
+- **Versioning and compatibility.** Semantic versioning for the app, a published matrix of app version, supported upstream versions and database migrations, and a deprecation policy for plug-in interfaces.
+- **Release process:** tagged releases, reproducible and signed image builds, an SBOM, a changelog with upgrade notes, a migration dry run, and a checklist that includes a restore test and the live smoke tests.
+- **Key-loss runbook.** If the encryption key is lost, stored mail and notification secrets cannot be recovered. People's folders and request history stay readable, and each person must reconnect their mailbox. The runbook covers backing up the key, replacing it, and what the app shows afterwards (every connection flagged "reconnect").
+- **Project hygiene:** a contributor guide that states the failing-test-first rule, issue and pull request templates, a security policy with a private disclosure route, a code of conduct, plain no-guarantee wording, and a rule that CI never sends real mail to real brokers.
+
+## Sources
+
+Snapshots of upstream pages taken between 28 November and 16 December 2026. Re-check them in the spike, since upstream changes daily.
+
+- [Upstream repository and README](https://github.com/gary23w/f-ck_data_brokers), snapshot 13 Dec 2026
+- [Main script](https://raw.githubusercontent.com/gary23w/f-ck_data_brokers/main/fuck_data_brokers.py), snapshot 3 Dec 2026, first 100,000 of 142,000 characters read
+- [Pull request 43: browser GUI, declined by the maintainer](https://github.com/gary23w/f-ck_data_brokers/pull/43)
+- [Pull request 38: own mail server, partly merged, relay mode declined](https://github.com/gary23w/f-ck_data_brokers/pull/38)
+- [Open pull requests](https://github.com/gary23w/f-ck_data_brokers/pulls), snapshot 3 Dec 2026
+- [Issues](https://github.com/gary23w/f-ck_data_brokers/issues), snapshot 28 Nov 2026
+- [Commit history](https://api.github.com/repos/gary23w/f-ck_data_brokers/commits?per_page=40), read 17 Dec 2026, newest commit 16 Dec 19:39 UTC
+- [Reviewed brokers file](https://raw.githubusercontent.com/gary23w/f-ck_data_brokers/main/more_brokers.json), stored copy of 3 Dec 2026
+- Package modules `storage`, `commands`, `mailsettings`, `cloudmail`, `inbound`, `tracker`, `mcp_server`, `intro` and `__init__` under [src/fuck\_data\_brokers](https://github.com/gary23w/f-ck_data_brokers/tree/main/src/fuck_data_brokers), stored copies of 16 Dec 2026, 06:49 UTC (superseded for the modules read on 29 Dec)
+- [Full clone of the upstream repository](https://github.com/gary23w/f-ck_data_brokers) at commit `e60a35a` (28 Dec 2026, 14:15 UTC), read on 29 Dec 2026: the 38 modules under `src/fuck_data_brokers` (the closely read ones are listed under Upstream tool), the data files, `docs/security-analysis.md` and the `.github/workflows` files. The full test suite (605 tests) was run offline, and the command line and MCP server were run in a sandbox against a local test mail server.
+- [PyPI release `1.0.0.post202612281558`](https://pypi.org/project/fuck-data-brokers/), compared file for file with that commit. Only `__init__.py` differs, by the version stamp.

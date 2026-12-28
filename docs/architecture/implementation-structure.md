@@ -1,0 +1,71 @@
+# Implementation structure
+
+How the design in [../design.md](../design.md) maps onto this repository. Agents: read this after the design doc and before choosing where code goes.
+
+## Layout
+
+```
+apps/
+  server/            Fastify HTTP API, worker loop, composition root (src/compose.ts, src/main.ts)
+  web/               React (Vite) single-page app
+packages/
+  core/              Pure domain: ids, ports (interfaces), access check, status mapping, events. No I/O.
+  upstream-adapter/  The ONLY code that knows upstream: environment, subprocess, MCP calls, state.json reading
+  testing/           Fakes and test helpers shared by every package (fake clock, fake gateway, recording logger)
+docs/                Design, research, architecture, agent workflow
+fixtures/            Recorded upstream states and the reply corpus (real behaviour, not invented)
+tools/reference-lab/ Python scripts from the research, kept as a reference for the TypeScript test helpers
+.github/             Issue and pull request templates, CI
+```
+
+Planned additions, each its own issue: `packages/db` (Drizzle schema, migrations, repositories), `packages/auth-local` and `packages/auth-oidc`, `packages/mail-presets`, `packages/notify-ntfy`, `packages/notify-inapp`, `packages/jobs` (queue, scheduler, per-person lock). A new package follows the same rules as the existing ones.
+
+## Dependency rules (enforced by lint)
+
+```
+apps/web ──► core
+apps/server ──► core, upstream-adapter, (db, auth-*, notify-*, mail-presets, jobs)
+upstream-adapter ──► core
+testing ──► core (types only)
+core ──► nothing
+```
+
+- `packages/core` is pure. It may not import Node built-ins, Fastify, React or the database. A rule in `eslint.config.js` fails the build if it does. Anything that touches the outside world is a **port** (an interface in `core/src/ports`) with an implementation elsewhere.
+- Only `packages/upstream-adapter` may start subprocesses or mention upstream's commands, environment variables or `state.json` shape.
+- Only `apps/server/src/compose.ts` (and `main.ts`) may choose concrete implementations. See [dependency-injection.md](dependency-injection.md).
+
+## Ports (interfaces in `packages/core/src/ports`)
+
+| Port               | Purpose                                                 | Real implementation                                         | Test double                 |
+| ------------------ | ------------------------------------------------------- | ----------------------------------------------------------- | --------------------------- |
+| `Clock`            | Current time                                            | `SystemClock` (server)                                      | `FakeClock`                 |
+| `Logger`           | Scrubbed structured logs                                | Console JSON logger (server)                                | `RecordingLogger`           |
+| `IdGenerator`      | New random ids; person folder names come only from here | `RandomUuidGenerator`                                       | `SequentialIdGenerator`     |
+| `SecretBox`        | Seal and open stored credentials                        | `AesGcmSecretBox` (AES-256-GCM)                             | Real class with a fixed key |
+| `AccessRepository` | Who owns a person, who has a grant                      | Database repository (planned)                               | `FakeAccessRepository`      |
+| `UpstreamGateway`  | Run upstream for a person                               | `SubprocessUpstreamGateway` (stub until Phase 0 tasks land) | `FakeUpstreamGateway`       |
+| `AuthProvider`     | Login method (local, OIDC)                              | Planned                                                     | Planned fake IdP            |
+| `NotifyChannel`    | In-app inbox, ntfy, later webhook                       | Planned                                                     | Planned fake ntfy           |
+
+Mail transports are not a separate port in version 1: the adapter only assembles the environment variables upstream needs (see `buildJobEnvironment`). A delivery-by-the-app transport is a later extension.
+
+## What exists already
+
+- `core`: branded ids, ports, `AccessService.authorise` (isolation rule 2), `mapStatus` (the state-mapping table, with `unmapped` for the four newer states), event kinds and severities.
+- `upstream-adapter`: `buildJobEnvironment` (isolation rule 5), the supported-version list, and a gateway stub.
+- `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`.
+- `web`: a placeholder shell that proves the shared types reach the browser.
+- `testing`: fakes for each existing port.
+
+## Build order
+
+Follow the phases in the design doc. The initial task issues are drafted in [../agents/backlog.md](../agents/backlog.md).
+
+1. **Phase 0 (spike):** settle every "not verified" item in [../research/upstream-findings.md](../research/upstream-findings.md), turn each observed upstream behaviour into a characterization test against recorded fixtures, and implement `SubprocessUpstreamGateway` against the MCP server.
+2. **Phase 1 (MVP):** database and migrations, local accounts and first-run wizard, one OIDC provider, people and onboarding, Gmail preset and generic SMTP/IMAP, `prepare`, review and send, dashboard, in-app inbox and ntfy, container image and compose file.
+3. **Phase 2:** replies and actions, scheduler and autopilot level 1, email notifications, delegates, export and delete, admin health, backup and restore.
+4. **Phase 3:** extensions in any order.
+
+## Module ownership for parallel work
+
+Agents work on separate branches in separate git worktrees. To avoid conflicts, each task names the paths it owns, and an agent does not edit paths owned by another open task. Shared files (`packages/core/src/index.ts`, `apps/server/src/compose.ts`, `package.json`) are the usual conflict points: change them in small commits and rebase often. If two tasks need the same new port, one agent adds the port interface in its own small pull request first.

@@ -1,0 +1,21 @@
+{
+  "name": "@unlisted/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@unlisted/core": "*",
+    "@unlisted/upstream-adapter": "*",
+    "fastify": "^5.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@unlisted/testing": "*",
+    "tsx": "^4.0.0"
+  }
+}
