@@ -1,0 +1,123 @@
+# Upstream findings (29 December 2026)
+
+What was learned by cloning and running the upstream tool, [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers) (MIT). This is the detailed record behind the "Upstream tool: what is known" section of [../design.md](../design.md). Read this before writing any code in `packages/upstream-adapter`.
+
+**Snapshot:** git commit `e60a35a` (28 Dec 2026, 14:15 UTC). PyPI release `1.0.0.post202612281558`, compared file for file with that commit: only `__init__.py` differs (the version stamp), and the bundled data files are identical.
+
+How each fact was established is in [method-and-lab.md](method-and-lab.md). Anything not tested is listed in [Not verified](#not-verified) and must be treated as unknown.
+
+## 1. The package
+
+- 38 Python modules under `src/fuck_data_brokers`, about 9,404 lines, no dependencies, Python 3.8 or newer. The root `fuck_data_brokers.py` is a launcher that inserts `src` on `sys.path`.
+- 605 tests, all pass offline in about 38 seconds (2 skipped). Upstream CI uses basedpyright.
+- Data files: `brokers.json`, `more_brokers.json`, `platforms.json`, `learned.json`, `batch_markets.json`, `broker_types.json`, `telecom.json`.
+- No git tags. The code's `VERSION` stays `1.0.0`. The identity of a release is the full PyPI post-release string.
+- 141 post-releases between 2 and 28 Dec, up to nine in one day. 208 commits between 16 and 28 Dec (177 non-merge). Of the 177 non-merge commits: 94 changed only code, 24 changed code and data, 23 changed only data, 36 touched neither (tests, documents, CI).
+- Workflows: `publish.yml` publishes on code merges and weekly when lists change. Others: check-addresses, update-brokers, remind-refresh, backup-codeberg, tests.
+- `pip install fuck-data-brokers==<exact>` works with no dependencies.
+- The persona and browser modules were moved off the main branch on 14 Dec.
+
+## 2. Command line and MCP surface
+
+CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`, `optout-all`, `control`, `find`, `types`, `list`, `skip`, `fix`, `business`, `registered`, `noid`, `formproblem`, `checkform`, `send`, `forms`, `update-list`, `sent`, `reply`, `chase`, `share`, `teach`, `auto`, `inbox`, `update`, `password`, `status`, `more`, `mcp`.
+
+- Only `status` and the MCP tools print JSON. `list`, `find` and the rest print text. A bad reply reference gives exit code 1. Exit codes seen are 0 and 1.
+- The MCP server has 25 `fdb_*` tools, including `fdb_optout`, `fdb_optout_all` and `fdb_telecom`. Its `limit` argument is clamped to 1 to 500.
+- `fdb_send` and `fdb_check_inbox` need `FDB_SMTP_PASS` and refuse OAuth transports.
+- `fdb_setup` cannot set `alias_domain` or `own_domain` (deliberate on upstream's part). It cannot set up mail at all.
+- `setup` is prompt-driven on the command line. Setup is not scriptable apart from `fdb_setup`.
+
+## 3. State and files
+
+- `FDB_HOME/state.json` is the main file. Beside it: `state.bak` (previous save), `state.lock` (flock, 10 second wait, then exit 1), `mail.json` and `outbox/`.
+- Keys include: `profile`, `brokers`, `requests`, `mail`, `lists`, `letters_warning_accepted`, `skip`, `to_read`, `business`, `simplelogin`, `registered`, `avoid_apps`.
+- **There is no schema version.** Nothing is migrated on upgrade; new keys are added (`lists` was the only new key between 3 Dec and 28 Dec).
+- A damaged `state.json` makes the tool refuse to run and say what to do.
+- `FDB_HOME` must be an absolute path with no symbolic links, owned by the running user and not world-writable.
+- Reply text is not stored. `to_read` holds up to 50 one-line summaries.
+- **State size:** 719 requests plus 1,023 brokers gave a 2.0 MB `state.json` (1.7 MB of it requests) and 698 `.eml` files totalling 2.8 MB. `status` took 0.2 s and a save about 10 ms. Each person holds a full copy of the broker list.
+- Old states load in new code: states written by the 3, 9 and 16 Dec versions loaded in the 28 Dec code with requests, answers and dates preserved, no request key changes, and the broker list refreshed to 1,023. Fixtures are in [../../fixtures/upstream-states](../../fixtures/upstream-states/README.md).
+
+## 4. First-letter consent gate
+
+The warning "Some of these companies may not have you yet. This letter gives them your name and email." is stored as `letters_warning_accepted`.
+
+- CLI `letters` prompts for it and **hangs without a terminal**.
+- `send` and `auto --send` hold first letters without consent but still send follow-ups.
+- MCP `fdb_send` with `accept_warning="yes"` sets the flag.
+- A person who has ever sent a letter (not by regional batch) counts as having answered.
+- Consequence for the app: it shows and records the consent itself, then passes it on. An autopilot that has not recorded consent appears to run and sends nothing, so the dashboard needs a distinct "held" status.
+
+## 5. Send behaviour
+
+- `send` and `auto --send` send the **whole queue**, with follow-ups and queued answers first. There is no per-request send option. `first_refs` exists only for the regional batch (`optout-all`).
+- In `auto --send`, the send limit is `max(limit, 20)`. A queued `wants_id` answer was sent together with three first letters by `auto --send --limit 1` (4 sent).
+- Letters go 2 seconds apart, and each is saved on server acceptance. `sent_ids` keeps the last 10 Message-IDs.
+- A **550 recipient refusal** turns the request into `form` (if the broker has a form) or `bounced`, with `bounced_to`. The other letters still go.
+- A 4xx refusal or a limit refusal raises and **stops the run**.
+- Other refusals set `send_refused`, and that letter is sent last next time. Three in a row stop the run.
+- Consequence for the app: review before sending is approve-all-queued. The person approves the whole queue, and anything they do not want is set aside with `skip` first. Autopilot runs `auto` without `--send` and sends through the adapter only when the app's pause rule allows. If the app sent a letter itself and recorded it with `sent REF`, upstream's `sent_ids` bounce believability would be lost.
+
+## 6. Sending address (`alias_domain`)
+
+- With `alias_domain`, each letter goes From `<broker-name>@alias_domain`, with the profile email added as a Bcc envelope copy. Mail from the alias domain is treated as the person's own and ignored when reading replies. Replies need a catch-all address that forwards.
+- Verified: From `01advertising@optout.example.net`, with the real address as a Bcc envelope recipient.
+- Not verified: whether Gmail accepts or rewrites such From addresses.
+- `own_domain` and `reply_only` exist; `reply_only` was not run end to end.
+
+## 7. Reply handling
+
+- `replies.classify(text)` is regex-based. Sample results seen: "government-issued photo ID" gave `wants_id` and queued an answer; "verification link" gave `unclear`; "unsubscribed" gave `unclear`; "driver licence" gave `unclear`; an out-of-office message gave `received`. 6 of 10 sample texts gave the expected class. A misread is therefore normal, which is why answers are held for review.
+- The classifier's internals (`replies`) were not read.
+- Newer request states exist beyond the first design: `suppressed`, `form_blocked`, `form_followup`, `id_wall`. They have no place in the status mapping yet (see `mapStatus`, which returns `unmapped`).
+
+## 8. Network use per command
+
+With outside network blocked and logged:
+
+- `brokers` and `auto` fetch the California registry at `cppa.ca.gov` and fall back to the shipped list (1,022 entries) when the fetch fails.
+- Other commands refresh only when `state['lists']` differs from the shipped lists.
+- `update` goes to PyPI and `password` to Have I Been Pwned. **The app never runs either.**
+- `checkform` reads broker form pages.
+- `status`, `list`, `letters`, `reply` and `send` (apart from mail) make no outside connection.
+- A strict egress allow-list is practical: the user's mail hosts and `cppa.ca.gov`.
+
+## 9. Mail transports and credentials
+
+- Mail settings can come from `FDB_SMTP_*` and `FDB_IMAP_*` environment variables. For the tests, `FDB_SMTP_HOST=localhost`, `FDB_SMTP_PORT=2587`, `FDB_SMTP_SECURITY=starttls` and `FDB_MAIL_CA_FILE` pointed at a self-signed certificate. The 3 Dec and 9 Dec versions lack `FDB_MAIL_CA_FILE`, so they could not send to the test server (certificate verify failed).
+- `FDB_IMAP_FOLDERS` lets upstream read extra folders such as a spam folder (not exercised).
+- Gmail and Microsoft Graph OAuth transports exist but need the person's own app registration. Access tokens go in `FDB_GMAIL_ACCESS_TOKEN` or `FDB_GRAPH_ACCESS_TOKEN`. Not exercised.
+- `vault` (the OS keychain) is not available in containers. Passwords must come from environment variables.
+- Mailbox credentials must never be stored in plaintext or logged. They are passed to each job through environment variables and encrypted at rest.
+
+## 10. Jurisdictions and Australia
+
+- `laws.PLACES` has 77 keys (20 on 3 Dec), with 69 distinct laws. 53 places have a 30-day deadline and 20 have 45 days. 9 places have no named regulator, including `other`. `DEADLINE_DAYS`, `REGULATOR` and `LAW_NAME` are exportable constants. Additions since 3 Dec include South Korea, New Zealand, the Philippines, Thailand, the Netherlands and 19 US states. `--language de` produces German letters.
+- The Australian key is `au_privacy`. There are **12 entries restricted to Australia**: 8 by email (Cotality, Equifax Australia Marketing Services, Lead Lists, List Factory, Reverse Australia, Conexum, Data Solutions Australia, Thryv Australia) and 4 by form (Experian Australia, smrtr, iD4me, Person Lookup). CompanyData.com was moved to `left_out` because it holds no matchable consumer records. About 724 of 903 brokers with an email address are eligible for an Australian profile.
+- The design needs no per-jurisdiction instructions of its own. The person picks from a list built from upstream's data. Reading a sample of the generated letters is on the spike checklist.
+
+## 11. Upstream's own security review
+
+`docs/security-analysis.md` (13 Dec) lists: a moved-reply redirect on shared mail domains, `teach` rules applying to all brokers, a negative-limit bug (now clamped), and `http` form links. Whether the others are fixed was not checked.
+
+## Not verified
+
+- Reading a mailbox over IMAP, including the spam folder (`FDB_IMAP_FOLDERS`). No IMAP server was available.
+- Gmail and Microsoft OAuth sending and reading.
+- Gmail with an app password: sending limits, and whether it accepts alias From addresses.
+- `reply_only` end to end.
+- Unread modules: `replies`, `registry`, `laws`, `templates`, `regions`, `coverage`, `batch`, `formcheck`, `telecom`, `simplelogin`, `cloudmail`, `gmail`, `mailapi`.
+- Whether upstream fixed the findings in its security analysis.
+- Wrong password, server down, mid-batch interruption.
+- The file lock on network or bind-mounted volumes (tested only on a local disk).
+- Whether state written by a newer upstream loads in the pinned version (only older states were tried), and whether upstream will add a state version field.
+- The text of the generated letter for each of the 77 jurisdictions.
+
+## Design consequences (already reflected in the design doc)
+
+1. No per-request send, so approval is approve-all-queued, with an upstream `send --only` contribution preferred.
+2. The app owns the first-letter consent UI and passes `accept_warning` on.
+3. Install pinned PyPI versions rather than vendoring. Classify each upgrade as data-only or code by diffing the `.py` files between versions. Batch updates, given 141 releases in 27 days.
+4. Contract tests cover: bounce to form, the consent gate, `auto` sending queued answers, alias From and Bcc, the lock exit code, loading of old states, `status` JSON, and the reply corpus including the unclear cases.
+5. Early upstream contribution candidates: `send --only`, non-interactive setup including alias and own domain, `list --json`, a no-network flag, a state schema version, an option to keep reply text, and a consent flag option.
+6. The adapter is upstream's MCP server for actions plus reading `state.json`, with a small pinned helper only where MCP refuses a field.

@@ -1,0 +1,4 @@
+[["fdb_send",{"limit":2}],
+ ["fdb_status",{}],
+ ["fdb_send",{"limit":2,"accept_warning":"yes"}],
+ ["fdb_status",{}]]

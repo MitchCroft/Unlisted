@@ -1,0 +1,5 @@
+[["fdb_setup",{"name":"Upgrade Tester","email":"upg@example.org","place":"australia","city":"Penrith","region":"NSW","country":"Australia"}],
+ ["fdb_import_brokers",{}],
+ ["fdb_write_letters",{"limit":3}],
+ ["fdb_send",{"limit":2,"accept_warning":"yes"}],
+ ["fdb_status",{}]]
