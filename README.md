@@ -19,7 +19,7 @@ It says what brokers say ("they say deleted") and never claims a deletion on its
 
 ## Development
 
-Needs Node 22 or newer.
+Development needs Node 22.18 or newer (or 24).
 
 ```
 npm install
