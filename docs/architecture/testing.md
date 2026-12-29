@@ -65,4 +65,41 @@ Shared fakes live in `packages/testing`. Add a new fake there rather than in a s
 
 ## Leak check
 
-Tests must not contain real email addresses, phone numbers, keys or passwords. A scan for these is part of CI (planned issue). Test fixtures from upstream use made-up people.
+Nothing in the repository may hold real email addresses, phone numbers, keys or passwords. `npm test` scans every file (`packages/repo-automation/src/checks/leak-scan.ts`) and fails with the file, the line and the kind of thing it found. It never shows the value, because CI logs are public. **If it finds something real that was already pushed, tell the owner. Deleting it in a new commit does not take it out of the history.**
+
+| Kind                  | What to write instead                                                                                                 |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `email-address`       | An address at `example.org`, `example.com` or `example.net`, or at a name ending in `.example`, `.test` or `.invalid` |
+| `phone-number`        | A number reserved for fiction: `+61 2 5550 1234`, `0491 570 156`, `+44 1632 960123` or `+1 212 555 0123`              |
+| `private-key`         | A key made while the test runs                                                                                        |
+| `access-token`        | Join it from parts in the test, as `leak-scan.test.ts` does                                                           |
+| `cannot-be-scanned`   | A text file saved as UTF-8. This is a file that is not text, such as a database or a PDF: make it while the test runs |
+| `host-without-domain` | In recorded texts only: `example.org` in place of an IP address or a machine's name                                   |
+| `outside-link`        | In recorded texts only: a link to `example.org`                                                                       |
+| `link-token`          | In recorded texts only: the link without its token                                                                    |
+
+Recorded texts are the JSON files in `fixtures/reply-corpus` and `fixtures/upstream-states`, where real data is most likely to slip in. There, any eight digits that are not a date also count as a phone number. A recorded state may repeat the addresses in its own `brokers` list, which holds published company addresses.
+
+**Known access tokens:** GitHub, AWS key ids, Slack, Google, npm, Anthropic, ntfy, SendGrid, Mailgun, Mailchimp, Brevo, Resend and MailerSend. Tokens of any other service pass. Postmark's do too, because they look like any other UUID.
+
+**A false alarm, or a value that has to stay:** first see whether the text can be written another way, for example long numbers with `_` or commas. Otherwise add an entry to `leak-scan-allowed.ts`: the file, the kind, that one value joined from parts, and the reason. For a private key or a file that cannot be scanned, the value is a SHA-256 hash, as the comment on `AllowedValue` says. A private key without its end line cannot be allowed. Review looks at each entry, and one that no longer matches anything fails the test. If a kind is often wrong, open an issue about the rule.
+
+**What it cannot see:**
+
+- names, street addresses, dates of birth, passwords, and tokens of services not listed above;
+- a value that is encoded, or split over several strings or lines;
+- anything inside an image or a font;
+- outside the recorded texts, short or local phone numbers, numbers in links, and a phone number that reads like a list of sizes, such as `250 500 1000` (a field called phone, mobile or fax finds it all the same);
+- in recorded texts, a web address without `http` in front (the reply corpus has its own test for those);
+- files in `node_modules`, `dist` and `coverage`, even if they were committed by force;
+- on your machine, what `.gitignore` keeps out, such as `.env` and `data/`. On GitHub it reads those too, because there they can only have been committed.
+
+## Licence check
+
+`npm test` reads the licence of every package in `package-lock.json` (`packages/repo-automation/src/checks/dependency-licences.ts`) and fails on one that is not on its list, or that states none. A package used only in development may have an exception with a reason in the same file; one that the app runs with may not. Ask the owner before adding a licence or an exception. It believes what each package says about itself, and what the lock file says about which ones are only for development. A package that the web app ships belongs under `dependencies`.
+
+## No connections to other machines
+
+Every package's Vitest config names `packages/testing/src/egress/setup.ts`, and a test fails if one does not. It refuses each connection to another machine before the name is looked up, and fails the test that tried, even if the code swallowed the error. Loopback and socket files work as usual, so use a local fake server.
+
+It covers TCP from the thread that runs the test, which includes `fetch` and TLS, and it trusts the name `localhost`. It does **not** cover processes a test starts (upstream's Python, or this repository's own code in a separate process), worker threads, UDP, or a name that is only looked up. In CI those have no way out either, because the tests run without a network (`.github/scripts/without-network.sh`). The steps before that one do have a network, and so does your machine.
