@@ -14,10 +14,69 @@ const notAllowedInCore = `^(?!${[
   ...packagesAllowedInCore.map((name) => `${name.replaceAll('.', '\\.')}$`),
 ].join('|')})|\\\\`;
 
+/** The language has a system clock and random numbers of its own, so no-undef does not refuse them. */
+const noClockMessage = 'packages/core must not read the system clock. Use the Clock port instead.';
+const noRandomMessage =
+  'packages/core must not make random values. Use the IdGenerator port, or add a port, instead.';
+
+/**
+ * The globals of Node and browsers that core is most likely to reach for. no-undef refuses every
+ * one there is, but says only that the name is not defined, so these also get the reason.
+ */
+const hostGlobals = [
+  'process',
+  'Buffer',
+  'global',
+  'require',
+  'window',
+  'document',
+  'console',
+  'fetch',
+  'crypto',
+  'performance',
+  'setTimeout',
+  'setInterval',
+  'setImmediate',
+];
+
 const subprocessMessage = 'Only packages/upstream-adapter may start subprocesses.';
 
 /** An esquery test for the names of the subprocess module, with and without the `node:` prefix. */
 const isSubprocessModule = '/^(node:)?child_process$/';
+
+/** The names of the functions that load any module by name, so that lint cannot follow them. */
+const isModuleLoader = '/^(createRequire|getBuiltinModule)$/';
+
+/** The rules that keep the subprocess module out of everything but the upstream adapter. */
+const noSubprocesses = {
+  'no-restricted-imports': [
+    'error',
+    {
+      paths: ['child_process', 'node:child_process'].map((name) => ({
+        name,
+        message: subprocessMessage,
+      })),
+    },
+  ],
+  // no-restricted-imports only looks at static imports. The other forms are matched by module name,
+  // because other dynamic imports are fine.
+  'no-restricted-syntax': [
+    'error',
+    ...[
+      `ImportExpression Literal[value=${isSubprocessModule}]`,
+      `ImportExpression TemplateElement[value.cooked=${isSubprocessModule}]`,
+      `TSImportType[source.value=${isSubprocessModule}]`,
+      `CallExpression[callee.property.name='require'] Literal[value=${isSubprocessModule}]`,
+      `CallExpression[callee.property.name='require'] TemplateElement[value.cooked=${isSubprocessModule}]`,
+    ].map((selector) => ({ selector, message: subprocessMessage })),
+    {
+      // An import names the function twice, so only the name it has in its module is matched there.
+      // The name can also be a string, as in `import { 'createRequire' as load }`.
+      selector: `:not(ImportSpecifier) > Identifier[name=${isModuleLoader}], ImportSpecifier[imported.name=${isModuleLoader}], Literal[value=${isModuleLoader}]`,
+      message: 'Use an import instead, so that lint can check which module is loaded.',
+    },
+  ],
+};
 
 /**
  * The purity rules for the TypeScript files in the folders that match `folders`, which are `depth`
@@ -53,11 +112,39 @@ function coreIsPure(folders, depth) {
           selector: 'ImportExpression, TSImportType',
           message: 'packages/core must use static imports, so that lint can check them.',
         },
+        {
+          // Without `new`, Date ignores its arguments and always returns the current time.
+          selector:
+            "NewExpression[callee.name='Date'][arguments.length=0], CallExpression[callee.name='Date']",
+          message: noClockMessage,
+        },
+        {
+          selector: "MetaProperty[meta.name='import']",
+          message:
+            'packages/core must stay pure: import.meta describes where the code runs. Add a port instead.',
+        },
       ],
+      'no-restricted-properties': [
+        'error',
+        { object: 'Date', property: 'now', message: noClockMessage },
+        { object: 'Temporal', property: 'Now', message: noClockMessage },
+        { object: 'Math', property: 'random', message: noRandomMessage },
+      ],
+      // Lint cannot see into code that is held in a string.
+      'no-eval': 'error',
+      'no-new-func': 'error',
       // ESLint knows the globals of the JavaScript language, and this config declares no others for
       // core, so this refuses everything that Node or a browser adds, such as `process` and `fetch`.
       'no-undef': ['error', { typeof: true }],
-      'no-restricted-globals': ['error', { name: 'globalThis', message: coreIsPureMessage }],
+      'no-restricted-globals': [
+        'error',
+        { name: 'globalThis', message: coreIsPureMessage },
+        ...hostGlobals.map((name) => ({
+          name,
+          message:
+            'packages/core must stay pure: the language does not define this, Node or a browser does. Add a port instead.',
+        })),
+      ],
     },
   };
 }
@@ -86,6 +173,19 @@ export default tseslint.config(
     files: ['**/*.js', '**/*.config.ts'],
     ...tseslint.configs.disableTypeChecked,
   },
+  // Only the adapter may know about upstream's command line, environment and state shape. In the
+  // apps this covers test files too. In the packages, tests may start this repository's own code as
+  // separate processes: only `*.test.ts` is exempt, because Vitest runs no other name there. These entries come before the core ones, which replace them with stricter
+  // settings for the same rules.
+  {
+    files: ['apps/**/src/**/*.{ts,tsx,mts,cts}'],
+    rules: noSubprocesses,
+  },
+  {
+    files: ['packages/**/src/**/*.{ts,tsx,mts,cts}'],
+    ignores: ['packages/upstream-adapter/**', '**/*.test.ts'],
+    rules: noSubprocesses,
+  },
   // Architecture boundary: the core package is pure. It may not depend on frameworks, the
   // filesystem, the network or any other workspace package except test fakes. The first entry covers
   // files three folders down and deeper; the later ones override it nearer the top. A file more than
@@ -95,31 +195,5 @@ export default tseslint.config(
   coreIsPure('*/*/', 2),
   coreIsPure('*/', 1),
   coreIsPure('', 0),
-  // Only the adapter may know about upstream's command line, environment and state shape.
-  {
-    files: ['apps/**/src/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: ['child_process', 'node:child_process'].map((name) => ({
-            name,
-            message: subprocessMessage,
-          })),
-        },
-      ],
-      // no-restricted-imports only looks at static imports. The other forms are matched by module
-      // name, because the apps may want other dynamic imports.
-      'no-restricted-syntax': [
-        'error',
-        ...[
-          `ImportExpression[source.value=${isSubprocessModule}]`,
-          `ImportExpression > TemplateLiteral.source > TemplateElement[value.cooked=${isSubprocessModule}]`,
-          `TSImportType[source.value=${isSubprocessModule}]`,
-          `CallExpression[callee.property.name='getBuiltinModule'][arguments.0.value=${isSubprocessModule}]`,
-        ].map((selector) => ({ selector, message: subprocessMessage })),
-      ],
-    },
-  },
   prettier,
 );

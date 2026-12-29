@@ -4,8 +4,9 @@ import { RecordingLogger } from '@unlisted/testing';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
+import { openDatabase } from './open-database.js';
 import { connectPostgres, preparePostgres, type PostgresConnection } from './postgres.js';
-import { addMigration, seedAccounts, withTempFolder } from './test-support.js';
+import { APP, addMigration, seedAccounts, withTempFolder } from './test-support.js';
 
 /**
  * Opt-in: needs a real Postgres server and a user that may create databases. Each test makes a
@@ -16,7 +17,7 @@ const serverUrl = process.env['UNLISTED_TEST_POSTGRES_URL'];
 const alice = asAccountId('account-alice');
 
 async function withServerDatabase(
-  run: (connect: () => PostgresConnection) => Promise<void>,
+  run: (connect: () => PostgresConnection, url: string) => Promise<void>,
 ): Promise<void> {
   const admin = new pg.Client({ connectionString: serverUrl });
   await admin.connect();
@@ -30,7 +31,7 @@ async function withServerDatabase(
       const connection = connectPostgres(url.href, new RecordingLogger());
       open.push(connection);
       return connection;
-    });
+    }, url.href);
   } finally {
     await Promise.all(open.map((connection) => connection.close()));
     await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
@@ -41,16 +42,16 @@ async function withServerDatabase(
 describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', () => {
   it('creates a new database once when several connections start together', async () => {
     await withServerDatabase(async (connect) => {
-      const starts = [connect(), connect(), connect()].map((one) => preparePostgres(one));
+      const starts = [connect(), connect(), connect()].map((one) => preparePostgres(one, APP));
       expect(await Promise.all(starts)).toHaveLength(3);
-      await preparePostgres(connect());
+      await preparePostgres(connect(), APP);
     });
   });
 
   it('applies a slow migration once when several connections start together', async () => {
     await withTempFolder(async (migrationsFolder) => {
       await withServerDatabase(async (connect) => {
-        const { db, schema } = await preparePostgres(connect());
+        const { db, schema } = await preparePostgres(connect(), APP);
         await db.insert(schema.account).values(seedAccounts([alice]));
         await cp(migrationsFolderFor('postgres'), migrationsFolder, { recursive: true });
         await addMigration(migrationsFolder, '0001_slow', [
@@ -64,12 +65,26 @@ describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', ()
         };
         const connections = [connect(), connect(), connect()];
         await Promise.all(
-          connections.map((one) => preparePostgres(one, { migrationsFolder, backup })),
+          connections.map((one) => preparePostgres(one, { ...APP, migrationsFolder, backup })),
         );
         const [account] = await db.select().from(schema.account);
         expect(account?.displayName).toBe(`${alice}+`);
         expect(backups).toBe(1);
       });
+    });
+  });
+
+  it('records the app version given to openDatabase', async () => {
+    await withServerDatabase(async (_connect, url) => {
+      const database = await openDatabase({ url, ...APP, logger: new RecordingLogger() });
+      try {
+        if (database.dialect !== 'postgres') throw new Error('expected Postgres');
+        const rows = await database.db.select().from(database.schema.databaseVersion);
+        expect(rows.length).toBeGreaterThan(0);
+        expect(new Set(rows.map((row) => row.appVersion))).toEqual(new Set([APP.appVersion]));
+      } finally {
+        await database.close();
+      }
     });
   });
 
@@ -80,7 +95,7 @@ describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', ()
         await db.execute('SELECT pg_terminate_backend(pg_backend_pid())');
       });
       await expect(cutOff).rejects.toThrow();
-      await expect(preparePostgres(connect())).resolves.toMatchObject({ dialect: 'postgres' });
+      await expect(preparePostgres(connect(), APP)).resolves.toMatchObject({ dialect: 'postgres' });
     });
   });
 });
