@@ -5,7 +5,19 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # Types must match the Node version we run (see .nvmrc), not the newest Node.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
     groups:
+      # Tools that must move together arrive as one pull request. A group takes the
+      # first matching entry, so these come before the general one.
+      vite-stack:
+        patterns: ['vite', '@vitejs/*', 'vitest', '@vitest/*']
+      eslint-stack:
+        patterns: ['eslint', '@eslint/*', 'typescript-eslint', '@typescript-eslint/*']
+      testing-library:
+        patterns: ['@testing-library/*', 'jsdom']
       dev-tooling:
         dependency-type: development
         update-types: [minor, patch]
