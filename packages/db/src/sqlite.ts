@@ -22,6 +22,7 @@ import {
   removeOldBackups,
   removeUnfinishedBackups,
 } from './sqlite-backups.js';
+import { keepValuesOutOfErrors, withoutValues } from './sqlite-errors.js';
 
 export interface SqliteAppDatabase {
   readonly dialect: 'sqlite';
@@ -107,7 +108,9 @@ function open(options: SqliteOptions): SqliteAppDatabase {
   try {
     client.pragma('busy_timeout = 5000');
     const db = drizzle(client, { schema });
-    const backupFile = migrateSafely(client, db, options);
+    // First, because it can refuse, and then the file must still be as it was.
+    keepValuesOutOfErrors(db);
+    const backupFile = migrateSafely(client, options);
     // Only now, because it is written into the file, and a database that is refused may belong to
     // another program.
     client.pragma('journal_mode = WAL');
@@ -128,11 +131,7 @@ function open(options: SqliteOptions): SqliteAppDatabase {
   }
 }
 
-function migrateSafely(
-  client: Database.Database,
-  db: BetterSQLite3Database<typeof schema>,
-  options: SqliteOptions,
-): string | undefined {
+function migrateSafely(client: Database.Database, options: SqliteOptions): string | undefined {
   const migrationsFolder = options.migrationsFolder ?? migrationsFolderFor('sqlite');
   const plan = planMigrations(migrationsFolder, recordedMigrations(client));
   let backupFile: string | undefined;
@@ -144,7 +143,7 @@ function migrateSafely(
     // table would delete every row that refers to it, and the setting cannot change in a transaction.
     client.pragma('foreign_keys = OFF');
     const rows = versionRows(plan, options.appVersion, options.clock.now());
-    applyMigrations(client, db, plan.pending, rows);
+    applyMigrations(client, plan.pending, rows);
   } else {
     // Checked at every start, so that the app never runs on data that something else has broken.
     const broken = brokenReferences(client);
@@ -166,7 +165,6 @@ function hasTables(client: Database.Database): boolean {
 /** The data, the history and the version number change together or not at all. */
 function applyMigrations(
   client: Database.Database,
-  db: BetterSQLite3Database<typeof schema>,
   steps: readonly MigrationStep[],
   rows: VersionRow[],
 ): void {
@@ -180,10 +178,11 @@ function applyMigrations(
         'INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)',
       );
       for (const step of steps) {
-        for (const statement of step.statements) client.exec(statement);
+        for (const statement of step.statements) runMigrationStatement(client, statement);
         record.run(step.hash, step.writtenAt);
       }
-      if (rows.length > 0) db.insert(schema.databaseVersion).values(rows).run();
+      // Its error is SQLite's own: these rows hold only version numbers and a time.
+      if (rows.length > 0) drizzle(client).insert(schema.databaseVersion).values(rows).run();
       // Before the commit, so that everything above is undone.
       const broken = brokenReferences(client);
       if (broken.length > 0) {
@@ -194,6 +193,15 @@ function applyMigrations(
       }
     })
     .immediate();
+}
+
+function runMigrationStatement(client: Database.Database, statement: string): void {
+  try {
+    client.exec(statement);
+  } catch (error) {
+    // The statement works on stored data, which SQLite can quote.
+    throw withoutValues(error, statement);
+  }
 }
 
 const VERSION_TABLE = getTableConfig(schema.databaseVersion);
