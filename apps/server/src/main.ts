@@ -47,6 +47,9 @@ async function main(): Promise<void> {
 /**
  * The first signal stops the server cleanly. A second one, or one during the start, ends the process
  * at once. That is safe for the data: both databases undo a change that was not finished.
+ *
+ * The exception is a start on SQLite. Opening and migrating it block the process, so a signal has no
+ * effect until that is over, which takes up to 5 minutes if another start holds the file.
  */
 function stop(_signal: string, signalNumber: number): void {
   if (server === undefined || stopping) process.exit(128 + signalNumber);
