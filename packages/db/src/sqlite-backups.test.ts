@@ -660,6 +660,110 @@ describe('[backup-retention] An upgrade on the same data as in an earlier copy',
   });
 });
 
+describe('[backup-retention] Comparing more copies than are kept', () => {
+  /** Whole copies of one version from the last days, newest first, of the same size with other data. */
+  function putWholeCopies(backups: string, count: number): string[] {
+    const names = Array.from({ length: count }, (_, position) => copyName(position + 1));
+    for (const [position, name] of names.entries()) {
+      writeCopy(join(backups, name), current);
+      change(join(backups, name), `INSERT INTO filler VALUES ('${String(position)}')`);
+    }
+    const sizes = names.map((name) => statSync(join(backups, name)).size);
+    expect(new Set(sizes).size).toBe(1);
+    return names;
+  }
+
+  /** Runs something while opening one of the copies fails, after the first few times. */
+  async function whileUnreadable(
+    name: string,
+    opensThatWork: number,
+    run: () => Promise<unknown>,
+  ): Promise<void> {
+    const { openSync: open } = await vi.importActual<typeof fs>('node:fs');
+    let opened = 0;
+    vi.mocked(openSync).mockImplementation((file, ...rest) => {
+      if (basename(String(file)) === name) {
+        opened += 1;
+        if (opened > opensThatWork) throw systemError('EACCES', String(file));
+      }
+      return open(file, ...rest);
+    });
+    try {
+      await run();
+    } finally {
+      vi.mocked(openSync).mockReset();
+    }
+  }
+
+  const warningsOf = (logger: RecordingLogger): unknown[] =>
+    logger.entries.filter(({ level }) => level === 'warn').map(({ fields }) => fields);
+
+  // The app looks inside each copy before it compares them.
+  it.each([
+    ['the newest cannot be read', 0, 0],
+    ['one in the middle cannot be read', 2, 0],
+    ['the newest can be looked into but not compared', 0, 1],
+    ['one in the middle can be looked into but not compared', 2, 1],
+  ])(
+    'removes nothing because of a failure and names the copy once, when %s',
+    async (_name, position, opensThatWork) => {
+      await withDatabase(async ({ path, backups, logger, restart, left }) => {
+        const names = putWholeCopies(backups, 5);
+        await whileUnreadable(names[position] ?? '', opensThatWork, restart);
+        // What goes is past the 3 newest that can be read.
+        expect(await left()).toEqual(sorted(...names.slice(0, opensThatWork === 0 ? 4 : 3)));
+        expect(warningsOf(logger)).toEqual([
+          { code: 'EACCES', version: current, takenAt: day(-position - 1).toISOString() },
+        ]);
+        expect(logger.contains(dirname(path))).toBe(false);
+      });
+    },
+  );
+
+  it('names a copy that cannot be read once in a start that upgrades', async () => {
+    await withDatabase(async (setup) => {
+      const { path, logger, left } = setup;
+      const { failAt, repair } = await breakUpgrades(setup);
+      for (const time of [1, 2, 3, 4]) {
+        setStatus(path, `state${String(time)}`);
+        await failAt(day(time));
+      }
+      await repair();
+      setStatus(path, 'state5');
+      // Compared with the database before the upgrade, and with the other copies after it.
+      await whileUnreadable(copyName(-3), 0, () => upgradeAt(setup, day(5)));
+      expect(warningsOf(logger)).toEqual([
+        { code: 'EACCES', version: current, takenAt: day(3).toISOString() },
+      ]);
+      expect(await left()).toEqual([-2, -3, -4, -5].map((days) => copyName(days)));
+    });
+  });
+
+  // Each start would otherwise read a large database several times.
+  it('does not compare them when none would go', async () => {
+    await withDatabase(async (setup) => {
+      const { path, backups, restart, left } = setup;
+      await upgradeAt(setup, day(1));
+      const { failAt, repair } = await breakUpgrades(setup);
+      for (const time of [2, 3, 4]) {
+        setStatus(path, `state${String(time)}`);
+        await failAt(day(time));
+      }
+      await repair();
+      const names = await left();
+      expect(names).toHaveLength(4);
+      vi.mocked(openSync).mockClear();
+      await restart();
+      const opened = vi.mocked(openSync).mock.calls.map(([file]) => String(file));
+      // Once each, to look inside.
+      expect(opened.filter((file) => dirname(file) === backups).sort()).toEqual(
+        names.map((name) => join(backups, name)),
+      );
+      expect(await left()).toEqual(names);
+    });
+  });
+});
+
 describe('[backup-retention] When the clock was wrong', () => {
   it('keeps the copy of an upgrade in 1970 once the clock is right', async () => {
     await withDatabase(async (setup) => {
