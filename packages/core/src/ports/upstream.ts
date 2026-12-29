@@ -2,6 +2,7 @@ import type { Secret } from '../credentials/secret.js';
 import type { PersonId, RequestRef } from '../ids.js';
 import type { StopSignal } from '../jobs/job-handler.js';
 import type { MailSettings } from '../mail/mail-settings.js';
+import type { AnswerProgress, ReminderProgress } from '../status/status-mapping.js';
 
 /**
  * The only boundary that knows about the upstream tool (fuck-data-brokers). The real implementation
@@ -184,6 +185,8 @@ export interface UpstreamRequest {
   /** Upstream's key for the broker. It stays the same when the broker's name changes. */
   readonly brokerKey: string;
   readonly brokerName: string;
+  /** The broker is the person's own phone company, which is asked for an opt-out only. */
+  readonly ownPhoneCompany: boolean;
   /** A `draft` with a `sentAt` went before, and its letter waits to go again. */
   readonly state: string;
   readonly via: 'email' | 'form' | 'unknown';
@@ -192,7 +195,23 @@ export interface UpstreamRequest {
   /** When the letter went or the form was submitted. A letter that goes again keeps it. */
   readonly sentAt?: Date;
   readonly dueAt?: Date;
-  /** When a reminder was written. It may still be waiting. */
+  /**
+   * The days from `sentAt` to `dueAt`, which is how long upstream waits before a reminder. It is read
+   * from the request and not from the place data by `law`, because upstream stops the count on some
+   * days: a letter of 29 December to New Zealand waits 52 days, and the number for the place is 35.
+   * After a letter that went again, it still counts from the first time.
+   *
+   * Left out while the record has no due date, which is so until the letter goes. No reminder comes
+   * without one, so a reader then names no number, and does not take the one for the place instead.
+   */
+  readonly reminderAfterDays?: number;
+  readonly answer: AnswerProgress;
+  /**
+   * Means nothing once the request has a result, such as `done`, `refused` or `no_record`. It can
+   * still be `not_written` then, although no reminder comes.
+   */
+  readonly reminder: ReminderProgress;
+  /** When a reminder was written, or when it went. Only `reminder` says which. */
   readonly remindedAt?: Date;
   readonly noticeDueAt?: Date;
   /**
