@@ -70,7 +70,10 @@ type Kept = RouteOptions & { schema: Record<string, unknown> };
 
 describe('[isolation-rule-1] a route whose input check changed after it was added stops the start', () => {
   const schema = () => ({
-    body: object({ name: text, to: object({ kind: { enum: ['a', 'b'] } }) }),
+    body: object({
+      name: { type: 'string', maxLength: 5 },
+      to: object({ kind: { enum: ['a', 'b'] } }),
+    }),
     querystring: object({ page: text }),
   });
   const accepting = () => () => true;
@@ -116,6 +119,23 @@ describe('[isolation-rule-1] a route whose input check changed after it was adde
       (route) => {
         const { to } = schemaPart(route, 'body').properties as { to: ReturnType<typeof object> };
         (to.properties as { kind: { enum: string[] } }).kind.enum.push('c');
+      },
+      'schema',
+    ],
+    [
+      'by losing the last keyword of a field',
+      (route) => {
+        const { name } = schemaPart(route, 'body').properties as { name: object };
+        Reflect.deleteProperty(name, 'maxLength');
+      },
+      'schema',
+    ],
+    [
+      'by getting another keyword with the same value',
+      (route) => {
+        const { name } = schemaPart(route, 'body').properties as { name: object };
+        Reflect.deleteProperty(name, 'maxLength');
+        Object.assign(name, { minLength: 5 });
       },
       'schema',
     ],
@@ -255,6 +275,26 @@ describe('[isolation-rule-1] a running route keeps the input check it was added 
     });
     expect(response.statusCode).toBe(400);
     expect(handler).toHaveBeenCalledOnce();
+  });
+
+  // Fastify builds its input checks before any onReady hook runs, which it does not promise. If an
+  // update builds them later, changes after the gate's start-up check count, and this test fails.
+  it.each<[string, Partial<RouteOptions>]>([
+    ['another validator', { validatorCompiler: () => () => true }],
+    ['attachValidation', { attachValidation: true }],
+  ])('when an onReady hook gives it %s after the start-up check', async (_name, change) => {
+    const { app, handler } = setup();
+    app.addHook('onRoute', (route) => {
+      app.addHook('onReady', (done) => {
+        Object.assign(route, change);
+        done();
+      });
+    });
+    app.post('/thing', { ...open, schema: { body: object({ name: text }) } }, handler);
+    expect(await startError(app)).toBe('started');
+    const response = await app.inject({ method: 'POST', url: '/thing', payload: { path: 'x' } });
+    expect(response.statusCode).toBe(400);
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it('when a handler adds a known field on a route that ignores unknown ones', async () => {
@@ -409,18 +449,21 @@ describe('[isolation-rule-2] the address and methods are the ones that are serve
     expect(listed(app)).toEqual(['POST /versioned "signed-in"', 'POST /versioned/ "signed-in"']);
   });
 
-  it('and a hook that hides behind the gate to move a route stops the start', async () => {
+  it.each<[string, Partial<RouteOptions>]>([
+    ['address', { url: '/people/:personId/raw' }],
+    ['methods', { method: 'PUT' }],
+  ])('and a hook that hides behind the gate to change its %s stops the start', async (what, to) => {
     const { app, handler } = setup();
     app.register((plugin, _options, done) => {
       plugin.addHook('onRoute', () => {
         plugin.addHook('onRoute', (route) => {
-          route.url = '/people/:personId/raw';
+          Object.assign(route, to);
         });
       });
       plugin.post('/a', signedIn, handler);
       done();
     });
-    expect(await startError(app)).toMatch(/POST \/a .*address.* changed after/);
+    expect(await startError(app)).toMatch(new RegExp(`POST /a .*${what}.* changed after`));
   });
 });
 

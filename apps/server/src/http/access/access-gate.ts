@@ -144,11 +144,7 @@ export function installAccessGate(
       const found = routeProblems({ url, access, schema: declared?.input.schema });
       if (declared !== undefined) {
         found.push(...openInputProblems({ url, methods, scope, ...declared }));
-        // A twin shares its route's options, so it need not be named again.
-        const changed = registered.has(entry)
-          ? [...changedAddress(entry), ...changedInput(route, declared.input)]
-          : [];
-        for (const what of changed) {
+        for (const what of [...changedAddress(entry), ...changedInput(route, declared.input)]) {
           found.push(
             `had its ${what} changed after it was added, when it no longer counts: set it with the route or in an onRoute hook`,
           );
