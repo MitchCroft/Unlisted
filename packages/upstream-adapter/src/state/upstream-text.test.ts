@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asUpstreamUses } from './upstream-text.js';
+import { asUpstreamUses, isShownWhole } from './upstream-text.js';
 
 // live-upstream.test.ts of the gateway compares a few of these with what the mail server gets.
 describe('[state-contract] a text as upstream uses it', () => {
@@ -25,5 +25,18 @@ describe('[state-contract] a text as upstream uses it', () => {
 
   it('keeps half a character as it is, so that it can be refused', () => {
     expect(asUpstreamUses('a\ud83d')).toBe('a\ud83d');
+  });
+});
+
+describe('[state-contract] whether a person sees all of an address', () => {
+  it.each(['\n', '\u0085', '\u200b', '\u202e', '\u2028', '\u2029', '\ue000', '\ud800'])(
+    'is false with the character %j in it',
+    (character) => {
+      expect(isShownWhole(`a${character}b@example.org`)).toBe(false);
+    },
+  );
+
+  it.each(['', ' ', 'é', '日本', '\u{1f600}', '\u0378'])('is true with %j in it', (text) => {
+    expect(isShownWhole(`a${text}b@example.org`)).toBe(true);
   });
 });

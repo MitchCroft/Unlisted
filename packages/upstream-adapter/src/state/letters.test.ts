@@ -212,6 +212,7 @@ describe('[read-state-defensively] a letter that waits, in a shape upstream does
       (_, { alpha }) => (alpha['email'] = 'a@\u202eb.example'),
     ],
     ['a recipient on two lines', (_, { bravo }) => (bravo['email'] = 'a@example.org\nb')],
+    ['a broker name with half a character', (_, { alpha }) => (alpha['name'] = 'Al\ud83d')],
     ['a first letter without a text', (_, { draft }) => delete draft['body']],
     ['a follow-up without a subject', (_, { answer }) => delete answer['subject']],
     ['a text that is a number', (_, { answer }) => (answer['body'] = 7)],

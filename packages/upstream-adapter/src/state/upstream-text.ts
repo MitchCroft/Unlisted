@@ -26,9 +26,9 @@ export function nameAsUpstreamUses(name: string): string {
 }
 
 /**
- * Whether a text that has to fit on one line, such as an address, is without characters that hide,
- * turn around or break it. One that Node does not know yet is fine: upstream's Python can be newer, and
- * takes any letter from a reply that names an address.
+ * Whether a text that has to fit on one line, such as an address, has none of the control and format
+ * characters that can hide, turn around or break it. A character that Node does not know yet is fine:
+ * upstream's Python can be newer, and takes any letter from a reply that names an address.
  */
 export const isShownWhole = (text: string): boolean =>
   !/[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}]/u.test(text);
