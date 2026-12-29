@@ -32,5 +32,3 @@ jobs:
       # Runs upstream's code, so it has no network and comes last: no later step can use what it left.
       - name: Test without a network
         run: bash .github/scripts/without-network.sh npm test
-        env:
-          UNLISTED_UPSTREAM_DIR: ${{ runner.temp }}/upstream
