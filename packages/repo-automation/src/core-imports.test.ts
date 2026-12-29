@@ -30,11 +30,9 @@ async function lintInCore(
  * packages/core/src. The file need not exist, so this reaches folder depths core does not use yet.
  */
 async function lintAsCorePath(path: string, source: string): Promise<readonly (string | null)[]> {
-  const config = (await eslint.calculateConfigForFile(
-    `packages/core/src/${path}`,
-  )) as Linter.Config;
+  const config = await eslint.calculateConfigForFile(`packages/core/src/${path}`);
   const rules = Object.fromEntries(
-    Object.entries(config.rules ?? {}).filter(([ruleId]) => purityRules.includes(ruleId)),
+    Object.entries(config?.rules ?? {}).filter(([ruleId]) => purityRules.includes(ruleId)),
   );
   return new Linter().verify(source, { rules }).map((message) => message.ruleId);
 }
