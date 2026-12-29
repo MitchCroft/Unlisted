@@ -3,46 +3,91 @@
 #
 #   bash .github/scripts/without-network.sh npm test
 #
-# Needs Linux and sudo. The command and everything it starts:
+# Needs sudo and Linux with systemd, on an x86-64 processor. The command and everything it starts:
 #
 # - have no network except a loopback of their own;
+# - can make only Unix, IPv4, IPv6 and netlink sockets. Others, such as those that connect a virtual
+#   machine to its host, do not belong to the separated network;
 # - cannot see other processes, or gain rights through sudo or a group such as docker;
 # - find /run, /tmp, /var, /snap and the Android tools empty. Services leave socket files in the first
 #   three, and a socket file works without a network, so it could be used to ask a service outside to
-#   connect for them. The rest of the machine is searched for socket files;
-# - can read the rest of the disk but change only node_modules folders, shared memory and the job
-#   summary, so that nothing they leave behind runs in a later step. Everything in /run and /tmp is
-#   gone when the command ends.
+#   connect for them. The rest of the machine is searched for socket files, and for named pipes, which
+#   can be written to even on a read-only disk;
+# - have a /dev of their own with a few harmless devices, and shared memory of their own;
+# - can read the rest of the disk but change only node_modules folders and the job summary, so that
+#   nothing they leave behind runs in a later step. Everything in /run, /tmp and shared memory is gone
+#   when the command ends.
 #
 # Before the command starts, the script checks this, and stops if a check fails or cannot be made. It
 # is not a virtual machine: it does not protect against a flaw in the kernel.
 set -euo pipefail
 
+# Whose shared memory this is: the number of the IPC namespace and of the file systems. The script notes
+# them outside, and inside none may be the same.
+memory() {
+  readlink /proc/self/ns/ipc && stat --dereference --format 'device %d' /dev /dev/shm
+}
+
 if [ "${1:-}" != --inside ]; then
   # The environment goes through standard input, because the sudo on GitHub's machines drops it even
   # when told to keep it. A test that no longer knows it runs in CI would skip instead of failing.
-  env --null | sudo --non-interactive unshare --net --mount --pid --fork --mount-proc -- bash -c '
+  #
+  # systemd sets the limits on system calls. io_uring is refused because it can make a socket without
+  # the system call that is limited, and 32-bit calls because the limit does not cover them.
+  memory_outside=$(memory)
+  env --null | sudo --non-interactive systemd-run --quiet --pipe --wait --collect --expand-environment=no \
+    --working-directory="$PWD" \
+    --property='RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK' \
+    --property=SystemCallArchitectures=native \
+    --property='SystemCallFilter=~io_uring_setup io_uring_enter io_uring_register' \
+    --property=SystemCallErrorNumber=EPERM \
+    -- unshare --net --mount --pid --ipc --fork --mount-proc -- bash -c '
     set -euo pipefail
     mapfile -d "" -t environment
+    as_user=(setpriv --reuid "$2" --regid "$3" --clear-groups --no-new-privs)
     ip link set lo up
     for writable in node_modules */*/node_modules "$1"; do
       if [ -e "$writable" ]; then mount --bind "$writable" "$writable"; fi
     done
     mount -t tmpfs tmpfs /run
     mount -t tmpfs tmpfs /tmp
-    # Not needed by any test. /var, and on some GitHub machines /snap, hold folders that cannot be
-    # listed, which would stop the check below. The Android tools are slow to search.
+    # The command gets a /dev of its own. "cp --archive" makes the same devices again.
+    mkdir /run/dev
+    mount -t tmpfs -o mode=755,nosuid tmpfs /run/dev
+    cp --archive /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty /run/dev
+    mkdir /run/dev/pts
+    mkdir --mode=1777 /run/dev/shm
+    mount -t devpts -o newinstance,nosuid,noexec,ptmxmode=666,mode=620 devpts /run/dev/pts
+    ln -s pts/ptmx /run/dev/ptmx
+    ln -s /proc/self/fd /run/dev/fd
+    for stream in 0:stdin 1:stdout 2:stderr; do
+      ln -s "/proc/self/fd/${stream%:*}" "/run/dev/${stream#*:}"
+    done
+    mount --move /run/dev /dev
+    rmdir /run/dev
+
+    # Not needed by any test, and slow to search.
     for hidden in /var /snap /usr/local/lib/android; do
       if [ -d "$hidden" ]; then mount -t tmpfs -o mode=755 tmpfs "$hidden"; fi
     done
+    # Folders that the command can enter or open but not list differ from machine to machine. Each is
+    # covered with an empty one. The check below stops if one is left.
+    "${as_user[@]}" find / -ignore_readdir_race -path /proc -prune -o \
+      -type d ! \( -readable -executable \) -prune \( -executable -o -uid "$2" \) -print0 > /run/unlistable
+    mapfile -d "" -t unlistable < /run/unlistable
+    rm /run/unlistable
+    for folder in "${unlistable[@]}"; do
+      printf "Covered with an empty folder, because it cannot be listed: %q\n" "$folder"
+      mount -t tmpfs -o mode=755 tmpfs "$folder"
+    done
     mount -o remount,bind,ro /
-    exec setpriv --reuid "$2" --regid "$3" --clear-groups --no-new-privs \
-      env --ignore-environment "${environment[@]}" bash "$4" --inside "${@:5}"
-  ' bash "${GITHUB_STEP_SUMMARY:-}" "$(id -u)" "$(id -g)" "$0" "${GITHUB_ACTIONS:-}" "$@"
+    exec "${as_user[@]}" env --ignore-environment "${environment[@]}" bash "$4" --inside "${@:5}"
+  ' bash "${GITHUB_STEP_SUMMARY:-}" "$(id -u)" "$(id -g)" "$0" "${GITHUB_ACTIONS:-}" "$memory_outside" "$@"
   exit
 fi
 expected_github_actions=$2
-shift 2
+memory_outside=$3
+shift 3
 
 fail() {
   echo "without-network.sh: $1" >&2
@@ -73,22 +118,80 @@ for host in pypi.org 192.0.2.1; do
   esac
 done
 
+# Asks for each kind of socket, and for the ways around that limit. A refused kind gives one certain
+# error, whatever its type. The other calls are harmless: one has no valid arguments, and two only ask
+# for the number of the process. The kernel or the limits may end a process that makes those two.
+calls=$(
+  python3 -I - <<'END'
+import ctypes, errno, mmap, os, platform, socket, sys
+
+if platform.machine() != "x86_64":
+    sys.exit("the check of system calls is written for x86-64 only")
+
+possible = []
+for family in range(256):
+    if family in (socket.AF_UNIX, socket.AF_INET, socket.AF_INET6, socket.AF_NETLINK):
+        continue
+    try:
+        socket.socket(family, socket.SOCK_DGRAM).close()
+    except OSError as error:
+        if error.errno == errno.EAFNOSUPPORT:
+            continue
+    possible.append(f"make a socket of family {family}")
+
+library = ctypes.CDLL(None, use_errno=True)
+IO_URING_SETUP = 425
+if library.syscall(IO_URING_SETUP, 0, None) != -1 or ctypes.get_errno() not in (errno.EPERM, errno.ENOSYS):
+    possible.append("use io_uring")
+
+
+def works(call):
+    child = os.fork()
+    if child == 0:
+        os._exit(0 if call() > 0 else 1)
+    return os.waitpid(child, 0)[1] == 0
+
+
+code = mmap.mmap(-1, mmap.PAGESIZE, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
+code.write(b"\xb8\x14\x00\x00\x00\xcd\x80\xc3")  # mov eax, 20 (getpid); int 0x80; ret
+if works(ctypes.CFUNCTYPE(ctypes.c_int)(ctypes.addressof(ctypes.c_char.from_buffer(code)))):
+    possible.append("make 32-bit system calls")
+X32_GETPID = 0x40000000 + 39
+if works(lambda: library.syscall(X32_GETPID)):
+    possible.append("make x32 system calls")
+
+print(", ".join(possible) or "refused")
+END
+) || fail 'could not tell which sockets can be made'
+[ -n "$calls" ] || fail 'could not tell which sockets can be made'
+[ "$calls" = refused ] || fail "the command can still $calls"
+
 # The real disk could be changed through the /proc of the processes outside. There, /proc/self is not
 # the number this process has here. A subshell prints its own number and then becomes readlink.
 numbers=$(echo "$BASHPID" && exec readlink /proc/self) || fail 'could not tell whose processes /proc shows'
 [[ $numbers =~ ^([0-9]+)$'\n'([0-9]+)$ ]] || fail 'could not tell whose processes /proc shows'
 [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] || fail '/proc shows processes outside'
 
+memory_inside=$(memory) || fail 'could not tell whose shared memory this is'
+[[ $memory_inside =~ ^ipc:[^$'\n']+$'\n'device\ [0-9]+$'\n'device\ [0-9]+$ ]] || fail 'could not tell whose shared memory this is'
+while read -r number; do
+  [[ $'\n'$memory_outside$'\n' != *$'\n'"$number"$'\n'* ]] || fail "shared memory or /dev is the machine's own: $number"
+done <<<"$memory_inside"
+
 # Everywhere the command can go, on every file system; /proc holds no files of its own. A folder it can
 # enter but not list could hide a socket file, and so could a closed one of its own, which it can open.
-sockets=$(
+ways_out=$(
   find / -ignore_readdir_race -path /proc -prune -o \
     -type s -printf '%p (a socket file)\n' -o \
+    -type p -printf '%p (a named pipe)\n' -o \
+    \( -type b -o -type c \) \
+    ! -path /dev/null ! -path /dev/zero ! -path /dev/full ! -path /dev/random ! -path /dev/urandom \
+    ! -path /dev/tty ! -path /dev/pts/ptmx -printf '%p (a device)\n' -o \
     -type d ! \( -readable -executable \) -prune \( -executable -o -uid "$(id -u)" \) \
     -printf '%p (a folder that cannot be searched)\n'
-) || fail 'could not look for socket files'
-[ -z "$sockets" ] || fail "there are, or could be, socket files: $sockets
-If no test needs what is there, add the folder to \"hidden\" in this script. Do not skip the check."
+) || fail 'could not look for socket files, named pipes and devices'
+[ -z "$ways_out" ] || fail "there are, or could be, socket files, named pipes or devices: $ways_out
+If no test needs what is there, add its folder to \"hidden\" in this script. Do not skip the check."
 
 grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status || fail 'the command could gain rights'
 grep -q '^CapEff:[[:space:]]*0*$' /proc/self/status || fail 'the command has rights of its own'
@@ -96,6 +199,6 @@ for place in . "$HOME" "${GITHUB_PATH:-.}"; do
   [ ! -w "$place" ] || fail "$place can be changed"
 done
 [ "$$" = 1 ] || fail 'processes outside can be seen'
-echo 'No network: only loopback is up, nothing outside can be reached, no socket files, no way to gain rights, and the disk is read-only except node_modules, shared memory and the job summary.'
+echo 'No network: only loopback is up, nothing outside can be reached, no unusual sockets, no socket files, named pipes or devices that lead out, shared memory and /dev are its own, no way to gain rights, and the disk is read-only except node_modules and the job summary.'
 
 "$@"
