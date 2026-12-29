@@ -1,5 +1,5 @@
 import { inspect } from 'node:util';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildJobEnvironment, type MailEnvironment, type MailVariable } from './job-environment.js';
 
 const build = (mail: MailEnvironment): Record<string, string> =>
@@ -18,6 +18,35 @@ function errorOf(work: () => unknown): Error {
   }
   throw new Error('Expected an error');
 }
+
+// Unusual characters, and a part on each side of the one that is refused.
+const PARTS = ['v\u00f6r-%s-$&', '\u{1f511}-n\u00e4ch-{}'] as const;
+
+function expectNothingRepeated(error: Error): void {
+  const shown = [
+    error.message,
+    error.stack,
+    String(error.cause),
+    JSON.stringify(error),
+    inspect(error, { showHidden: true, depth: null }),
+  ].join('\n');
+  for (const part of PARTS) expect(shown).not.toContain(part);
+  expect(error.cause).toBeUndefined();
+}
+
+const HIDDEN_CHARACTERS = [
+  '\0',
+  '\n',
+  '\r',
+  '\r\nFDB_HOME=/data/people/p2',
+  '\t',
+  '\u001b',
+  '\u007f',
+  '\u0085',
+  '\u2028',
+  '\u2029',
+  '\ud800',
+];
 
 describe('[isolation-rule-5] buildJobEnvironment', () => {
   it('contains only FDB_HOME, the allowed inherited variables and the mail variables', () => {
@@ -46,6 +75,127 @@ describe('[isolation-rule-5] buildJobEnvironment', () => {
     expect(() => buildJobEnvironment({ home: 'people/p1', mail: {}, inherited: {} })).toThrow(
       /absolute/,
     );
+  });
+});
+
+describe("[isolation-rule-5] variables from the app's own environment", () => {
+  const buildWith = (inherited: NodeJS.ProcessEnv): Record<string, string> =>
+    buildJobEnvironment({ home: '/data/people/p1', mail: {}, inherited });
+  const LISTED = {
+    PATH: '/usr/local/bin:/opt/caf\u00e9 tools/bin',
+    LANG: 'en_AU.UTF-8',
+    LC_ALL: 'C.UTF-8',
+    TZ: 'Australia/Sydney',
+  };
+
+  it('passes on the four listed ones exactly as they are', () => {
+    expect(buildWith(LISTED)).toEqual({ FDB_HOME: '/data/people/p1', ...LISTED });
+  });
+
+  it.each([
+    'SECRET_KEY',
+    'DATABASE_URL',
+    'FDB_HOME',
+    'FDB_SMTP_HOST',
+    'FDB_SMTP_PORT',
+    'FDB_SMTP_SECURITY',
+    'FDB_SMTP_USER',
+    'FDB_SMTP_PASS',
+    'FDB_IMAP_HOST',
+    'FDB_IMAP_PORT',
+    'FDB_IMAP_SECURITY',
+    'FDB_IMAP_FOLDERS',
+    'FDB_MAIL_CA_FILE',
+    'FDB_IMAP_USER',
+    'FDB_IMAP_PASS',
+    'FDB_SMTP_SSL',
+    'FDB_GMAIL_ACCESS_TOKEN',
+    'FDB_SIMPLELOGIN_API_KEY',
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'https_proxy',
+    'ALL_PROXY',
+    'PYTHONPATH',
+    'PYTHONHOME',
+    'PYTHONSTARTUP',
+    'LD_PRELOAD',
+    'LD_LIBRARY_PATH',
+    'NODE_OPTIONS',
+    'SSL_CERT_FILE',
+    'HOME',
+    'path',
+    'PATH ',
+    'LC_ALL\0',
+    'constructor',
+    '__proto__',
+  ])('leaves out %j without an error, also when its value could not be passed on', (name) => {
+    // JSON.parse makes __proto__ a name like any other.
+    const other = JSON.parse(`{${JSON.stringify(name)}:"synthetic\\u0000"}`) as NodeJS.ProcessEnv;
+    const env = buildWith({ ...LISTED, ...other });
+    expect(env).toEqual({ FDB_HOME: '/data/people/p1', ...LISTED });
+    expect(Object.getPrototypeOf(env)).toBe(Object.prototype);
+  });
+
+  it("can be given the app's whole environment, and the job gets no secret", () => {
+    vi.stubEnv('SECRET_KEY', 'synthetic-key');
+    vi.stubEnv('TZ', 'Australia/Sydney');
+    vi.stubEnv('LC_ALL', undefined);
+    try {
+      const env = buildWith(process.env);
+      expect(env).toMatchObject({ PATH: process.env['PATH'], TZ: 'Australia/Sydney' });
+      expect(env).not.toHaveProperty('LC_ALL');
+      const allowed = ['FDB_HOME', 'PATH', 'LANG', 'LC_ALL', 'TZ'];
+      expect(Object.keys(env).filter((name) => !allowed.includes(name))).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('leaves out a listed one that has no value', () => {
+    expect(buildWith({ ...LISTED, TZ: undefined })).not.toHaveProperty('TZ');
+  });
+
+  it('does not let one replace the home folder or a mail setting', () => {
+    const env = buildJobEnvironment({
+      home: '/data/people/p1',
+      mail: { FDB_SMTP_HOST: 'smtp.example.org' },
+      inherited: { FDB_HOME: '/data/people/p2', FDB_SMTP_HOST: 'other.example.org' } as object,
+    });
+    expect(env).toEqual({ FDB_HOME: '/data/people/p1', FDB_SMTP_HOST: 'smtp.example.org' });
+  });
+
+  describe.each(Object.keys(LISTED))('%s', (name) => {
+    it.each(HIDDEN_CHARACTERS)('is refused with %j in it, without its value', (character) => {
+      const error = errorOf(() => buildWith({ [name]: PARTS.join(character) }));
+      expect(error.message).toBe(
+        `${name} must be text without line breaks or other control characters`,
+      );
+      expectNothingRepeated(error);
+    });
+  });
+});
+
+describe('[isolation-rule-5] the home folder', () => {
+  const buildAt = (home: unknown): (() => unknown) => {
+    return () => buildJobEnvironment({ home: home as string, mail: {}, inherited: {} });
+  };
+
+  it.each(HIDDEN_CHARACTERS)('is refused with %j in it, without its value', (character) => {
+    const error = errorOf(buildAt(`/data/${PARTS.join(character)}`));
+    expect(error.message).toBe(
+      'FDB_HOME must be text without line breaks or other control characters',
+    );
+    expectNothingRepeated(error);
+  });
+
+  it.each([undefined, null, 993, [PARTS[0]]])('is refused when it is not text (%j)', (home) => {
+    const error = errorOf(buildAt(home));
+    expect(error.message).toMatch(/^FDB_HOME must be text/);
+    expectNothingRepeated(error);
+  });
+
+  it('is not repeated when it is relative', () => {
+    expectNothingRepeated(errorOf(buildAt(PARTS.join('/'))));
   });
 });
 
@@ -156,39 +306,15 @@ describe('[isolation-rule-5] every mail setting', () => {
     expect(build(VALID)).toEqual({ FDB_HOME: '/data/people/p1', ...VALID });
   });
 
-  // Unusual characters, and a part on each side of the one that is refused.
-  const PARTS = ['v\u00f6r-%s-$&', '\u{1f511}-n\u00e4ch-{}'] as const;
-
-  function expectNothingRepeated(error: Error): void {
-    const shown = [
-      error.message,
-      error.stack,
-      String(error.cause),
-      JSON.stringify(error),
-      inspect(error, { showHidden: true, depth: null }),
-    ].join('\n');
-    for (const part of PARTS) expect(shown).not.toContain(part);
-    expect(error.cause).toBeUndefined();
-  }
-
   describe.each(NAMES)('%s', (name) => {
-    it.each([
-      '\0',
-      '\n',
-      '\r',
-      '\r\nFDB_HOME=/data/people/p2',
-      '\t',
-      '\u001b',
-      '\u007f',
-      '\u0085',
-      '\u2028',
-      '\u2029',
-      '\ud800',
-    ])('is refused with %j in it, by an error that names it and not its value', (character) => {
-      const error = errorOf(buildUnchecked(name, PARTS.join(character)));
-      expect(error.message).toMatch(new RegExp(`^${name} must `));
-      expectNothingRepeated(error);
-    });
+    it.each(HIDDEN_CHARACTERS)(
+      'is refused with %j in it, by an error that names it and not its value',
+      (character) => {
+        const error = errorOf(buildUnchecked(name, PARTS.join(character)));
+        expect(error.message).toMatch(new RegExp(`^${name} must `));
+        expectNothingRepeated(error);
+      },
+    );
 
     it.each(['\0', '\n'])('is refused with %j at the end of a good value', (character) => {
       expect(buildUnchecked(name, `${VALID[name]}${character}`)).toThrow(`${name} must `);
@@ -210,6 +336,13 @@ describe('[isolation-rule-5] every mail setting', () => {
       expect(buildUnchecked('FDB_IMAP_FOLDERS', folders)).toThrow(
         /^FDB_IMAP_FOLDERS must name at least one folder, or be left out$/,
       );
+    },
+  );
+
+  it.each(['INBOX,', ',INBOX', 'INBOX, ,Junk'])(
+    'accepts the folders %j, because upstream skips the empty name',
+    (folders) => {
+      expect(build({ FDB_IMAP_FOLDERS: folders })).toMatchObject({ FDB_IMAP_FOLDERS: folders });
     },
   );
 
