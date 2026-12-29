@@ -1,5 +1,6 @@
 import { inspect } from 'node:util';
 import { eq, sql } from 'drizzle-orm';
+import { pgMaterializedView, text } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 import { preparePostgres, type PostgresAppDatabase } from './postgres.js';
 import { APP, START, connectPglite, sharedPostgres } from './test-support.js';
@@ -60,20 +61,43 @@ describe('[logging] stored values stay out of Postgres errors', () => {
     expect(error).toMatchObject({ code: '23514', constraint: 'account_role_check' });
   });
 
+  it('names the column that must not be empty, without the row that Postgres adds', async () => {
+    const { db } = await openPostgres();
+    const error = await failureOf(
+      db.execute(
+        sql`insert into account values ('x', null, ${MARKER}, 'user', 'active', now(), now())`,
+      ),
+    );
+    expect(printed(error)).not.toContain(MARKER);
+    expect(error).toMatchObject({ code: '23502', table: 'account', column: 'display_name' });
+  });
+
   it('keeps out a value that Postgres quotes in its message', async () => {
     const { db, schema } = await openPostgres();
     const notANumber = sql`${MARKER}::text::integer = 1`;
+    const numbers = pgMaterializedView('numbers', { displayName: text('display_name') }).existing();
     const failures = [
       () => db.select().from(schema.account).where(notANumber),
       () => db.query.account.findFirst({ where: notANumber }),
       () => db.update(schema.account).set({ status: 'x' }).where(notANumber).returning(),
+      () => db.update(schema.account).set({ status: 'x' }).where(notANumber),
       () => db.delete(schema.account).where(notANumber),
+      () => db.delete(schema.account).where(notANumber).returning(),
+      () => db.query.account.findMany({ where: notANumber }),
+      () => db.selectDistinct().from(schema.account).where(notANumber),
+      () => db.insert(schema.account).select(db.select().from(schema.account).where(notANumber)),
+      () => db.execute(sql`select 1 where ${notANumber}`),
+      () => db.refreshMaterializedView(numbers),
       () => db.$count(schema.account, notANumber),
       () => db.select().from(schema.account).where(notANumber).prepare('named').execute(),
       () => db._.session.all(sql`select 1 where ${notANumber}`),
     ];
     // An empty table would not evaluate the condition.
     await db.insert(schema.account).values(markedAccount);
+    // Filling this view reads the stored name as a number, which fails.
+    await db.execute(
+      'CREATE MATERIALIZED VIEW numbers AS SELECT display_name::integer FROM account WITH NO DATA',
+    );
     for (const failure of failures) {
       const error = await failureOf(failure());
       expect(printed(error)).not.toContain(MARKER);
@@ -115,6 +139,21 @@ describe('[logging] stored values stay out of Postgres errors', () => {
       expect(printed(error)).not.toContain(MARKER);
       expect(error).toMatchObject({ code: '23505' });
     }
+  });
+
+  it('passes the settings of a transaction on', async () => {
+    const { db } = await openPostgres();
+    const settings = await db.transaction(
+      (transaction) =>
+        transaction
+          .select({
+            isolation: sql`current_setting('transaction_isolation')`,
+            readOnly: sql`current_setting('transaction_read_only')`,
+          })
+          .from(sql`(select 1) as one`),
+      { isolationLevel: 'serializable', accessMode: 'read only' },
+    );
+    expect(settings).toEqual([{ isolation: 'serializable', readOnly: 'on' }]);
   });
 
   it("leaves the app's own errors, and results, as they are", async () => {

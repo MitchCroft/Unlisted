@@ -103,8 +103,32 @@ describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', ()
 });
 
 describe.skipIf(serverUrl === undefined)('[logging] real Postgres server', () => {
+  const marker = 'marker-5f1c';
+
+  // Migrations run on a session of their own, which the in-process Postgres does not have.
+  it('keeps stored values out of the error of a failed migration', async () => {
+    await withTempFolder(async (migrationsFolder) => {
+      await withServerDatabase(async (connect) => {
+        const { db, schema } = await preparePostgres(connect(), APP);
+        await db.insert(schema.account).values(seedAccounts([asAccountId(marker)]));
+        await cp(migrationsFolderFor('postgres'), migrationsFolder, { recursive: true });
+        await addMigration(migrationsFolder, '9999_broken', [
+          'ALTER TABLE account ALTER display_name TYPE integer USING display_name::integer',
+        ]);
+        const backup = (): Promise<void> => Promise.resolve();
+        const error: unknown = await preparePostgres(connect(), {
+          ...APP,
+          migrationsFolder,
+          backup,
+        }).catch((reason: unknown) => reason);
+        expect(inspect(error, { depth: null, showHidden: true })).not.toContain(marker);
+        expect(error).toMatchObject({ code: '22P02' });
+        expect(String(error)).toContain('ALTER TABLE account');
+      });
+    });
+  });
+
   it('keeps stored values out of errors, in and out of a transaction', async () => {
-    const marker = 'marker-5f1c';
     await withServerDatabase(async (connect) => {
       const { db } = await preparePostgres(connect(), APP);
       await db.execute('CREATE TABLE late (value text UNIQUE DEFERRABLE INITIALLY DEFERRED)');
