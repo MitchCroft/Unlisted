@@ -167,6 +167,18 @@ describe('[upstream-contract] setProfile starts one job', () => {
     },
   );
 
+  it.each(['a@example.org,b@example.org', ' '])(
+    'not at all when "%s" is one of the other addresses',
+    async (address) => {
+      const error = await failureOf(
+        gateway().setProfile(person, { ...PROFILE, otherEmails: ['c@example.org', address] }),
+      );
+      expect(error).toMatchObject({ problem: 'refused' });
+      expect(String(error)).not.toContain('example');
+      expect(jobs).toEqual([]);
+    },
+  );
+
   it('passes on an error that is not about upstream', async () => {
     answer = () => Promise.reject(new TypeError('A mistake in the app'));
     await expect(gateway().setProfile(person, PROFILE)).rejects.toThrow(TypeError);
