@@ -87,6 +87,7 @@ export class FakeJobRepository implements JobRepository {
     next.job = { ...next.job, state: 'running', startedAt };
     next.sequence = this.nextSequence();
     next.mark = mark;
+    next.beat = 0;
     return Promise.resolve(structuredClone(next.job));
   }
 

@@ -43,6 +43,21 @@ export interface JobEnd {
 }
 
 /**
+ * A job was claimed, and its record cannot be read back, for example because it is damaged. The job is
+ * marked as running, and whoever claimed it has to end it. Holds no stored value.
+ */
+export class UnreadableJobError extends Error {
+  constructor(
+    readonly jobId: JobId,
+    /** The damaged column, when that is known. */
+    readonly column: string | undefined,
+    options: { readonly cause: unknown },
+  ) {
+    super('The record of a job cannot be read', options);
+  }
+}
+
+/**
  * The job queue, shared by every process that uses the database. A person never has two running jobs:
  * the database itself refuses the second (docs/design.md, isolation rule 4).
  *
@@ -64,7 +79,8 @@ export interface JobRepository {
    * Marks the next waiting job as running and returns it. Each job is returned only once, whoever
    * asks. A person's jobs come in the order they were added, one at a time, and people take turns:
    * first whoever has had no job yet, then whoever's last one started longest ago. No clock plays a
-   * part. Undefined when nothing can start now.
+   * part. Undefined when nothing can start now. Fails with an `UnreadableJobError` when the job is
+   * marked as running and its record cannot be read.
    */
   claimNext(claim: JobClaim): Promise<Job | undefined>;
   listRunning(): Promise<readonly RunningJob[]>;

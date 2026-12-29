@@ -1,3 +1,4 @@
+import { JOB_KINDS } from '@unlisted/core';
 import type {
   Job,
   JobHold,
@@ -8,6 +9,7 @@ import type {
   Timers,
 } from '@unlisted/core';
 import type { AnswerLimit } from './answer-limit.js';
+import { describeError } from './describe-error.js';
 import { GIVE_UP_AFTER_BEATS, type JobLimits } from './job-limits.js';
 
 export type StopReason = 'time-limit' | 'shutdown' | 'no-contact' | 'taken-away';
@@ -39,9 +41,17 @@ export interface HeldJobParts {
  * process may have taken the job for abandoned in between.
  */
 export class HeldJob implements JobHold {
+  /** What the log says about the job. The kind comes from the database, where it can be anything. */
+  readonly logFields: Readonly<Record<string, string>>;
   private readonly controller = new AbortController();
-  private readonly stopped: Promise<undefined>;
+  /** Settles when the job is told to stop, or has ended. */
+  private readonly over: Promise<undefined>;
+  private setOver: () => void = () => undefined;
   private hasEnded = false;
+  /** Until the database says yes for the first time, only when this began. Nothing runs before that. */
+  private confirmedAt: number;
+  /** Why the last sign of life was not confirmed, for the log. */
+  private lastFailure: Readonly<Record<string, string>> = {};
   private cancelBeat: () => void;
   private cancelDeadline: () => void = () => undefined;
   private cancelAlarm: () => void = () => undefined;
@@ -50,13 +60,14 @@ export class HeldJob implements JobHold {
     private readonly parts: HeldJobParts,
     readonly job: Job,
     readonly start: JobStart,
-    /** When the claim was sent, by `Timers`. */
-    private confirmedAt: number,
   ) {
-    this.stopped = new Promise((resolve) => {
-      this.controller.signal.addEventListener('abort', () => {
+    const kind = JOB_KINDS.find((known) => known === job.kind) ?? 'unknown';
+    this.logFields = { jobId: job.id, kind };
+    this.confirmedAt = parts.timers.now();
+    this.over = new Promise((resolve) => {
+      this.setOver = () => {
         resolve(undefined);
-      });
+      };
     });
     this.cancelBeat = this.scheduleBeat();
     this.setDeadline();
@@ -68,13 +79,13 @@ export class HeldJob implements JobHold {
 
   async confirm(): Promise<boolean> {
     const { timers, limits } = this.parts;
-    while (!this.isToldToStop()) {
-      if (await this.unlessStopped(this.giveSignOfLife())) return !this.isToldToStop();
+    while (!this.isOver()) {
+      if (await this.unlessOver(this.giveSignOfLife())) return !this.isOver();
       let cancel: () => void = () => undefined;
       const pause = new Promise<void>((resolve) => {
         cancel = timers.after(limits.pollEveryMs, resolve);
       });
-      await this.unlessStopped(pause);
+      await this.unlessOver(pause);
       cancel();
     }
     return false;
@@ -86,27 +97,31 @@ export class HeldJob implements JobHold {
 
   /** Whether it takes one of the places for running jobs. One that does not stop must not block them. */
   takesPlace(): boolean {
-    return !this.hasEnded && !this.isToldToStop();
+    return !this.isOver();
   }
 
   tellToStop(reason: StopReason): void {
-    if (this.hasEnded || this.isToldToStop()) return;
+    if (this.isOver()) return;
     const { logger, timers } = this.parts;
-    const fields = { jobId: this.job.id, kind: this.job.kind };
-    logger.warn(`A job was told to stop: ${WHY[reason]}`, fields);
+    logger.warn(`A job was told to stop: ${WHY[reason]}`, {
+      ...this.logFields,
+      ...(reason === 'no-contact' ? this.lastFailure : {}),
+    });
     this.cancelAlarm = timers.after(SLOW_TO_STOP_MS, () => {
       logger.error(
         'A job goes on although it was told to stop. The person it is for has to wait until it ' +
           'ends. If it does not, start the app again',
-        fields,
+        this.logFields,
       );
     });
     this.controller.abort();
+    this.setOver();
   }
 
   /** Nothing of the job is running any more. The signs of life go on until `release`. */
   ended(): void {
     this.hasEnded = true;
+    this.setOver();
     this.cancelAlarm();
     this.cancelDeadline();
   }
@@ -116,9 +131,13 @@ export class HeldJob implements JobHold {
     this.cancelBeat();
   }
 
-  /** Undefined as soon as the job is told to stop, whatever the work does. */
-  private unlessStopped<T>(work: Promise<T>): Promise<T | undefined> {
-    return Promise.race([work, this.stopped]);
+  private isOver(): boolean {
+    return this.hasEnded || this.isToldToStop();
+  }
+
+  /** Undefined as soon as the job is over, whatever the work does. */
+  private unlessOver<T>(work: Promise<T>): Promise<T | undefined> {
+    return Promise.race([work, this.over]);
   }
 
   private scheduleBeat(): () => void {
@@ -143,16 +162,22 @@ export class HeldJob implements JobHold {
   /** True when the database has just confirmed that the job is ours. Never fails. */
   private async giveSignOfLife(): Promise<boolean> {
     const { repository, timers, answers } = this.parts;
-    const sentAt = timers.now();
+    let sentAt = timers.now();
+    const send = (): Promise<boolean> => {
+      sentAt = timers.now();
+      return repository.beat(this.start);
+    };
     try {
-      if (!(await answers.within(repository.beat(this.start)))) {
+      if (!(await answers.ask(send))) {
         this.tellToStop('taken-away');
         return false;
       }
-    } catch {
-      // It stays unconfirmed. That is what counts, whatever the reason.
+    } catch (error) {
+      // One that fails does no harm, so it is in the log only if the job has to stop because of it.
+      this.lastFailure = describeError(error);
       return false;
     }
+    this.lastFailure = {};
     if (sentAt > this.confirmedAt) {
       this.confirmedAt = sentAt;
       this.setDeadline();

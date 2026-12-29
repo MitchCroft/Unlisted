@@ -88,9 +88,16 @@ const CHECKS = new Map<string, (value: unknown) => boolean>(
 
 /**
  * Throws a `JobArgumentError` for anything that `JobArguments` does not allow. Every `JobRepository`
- * calls it before it saves a job, so no caller can go around it.
+ * calls it before it saves a job, so no caller can go around it. It is called again before a job
+ * starts: a newer version of the app may have saved something that this one does not know, such as a
+ * limit, and must not ignore.
  */
 export function checkJobArguments(given: JobArguments): void {
+  // From a database it can be anything, whatever its type says.
+  const value: unknown = given;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new JobArgumentError();
+  }
   for (const [name, value] of Object.entries(given) as [string, unknown][]) {
     if (value !== undefined && CHECKS.get(name)?.(value) !== true) throw new JobArgumentError();
   }

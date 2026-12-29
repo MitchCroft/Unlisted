@@ -14,7 +14,7 @@ import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { PostgresQueryError } from '../postgres-errors.js';
 import type { PostgresDatabase } from '../postgres.js';
 import * as schema from '../schema/postgres.js';
-import { ended, fromRow, nextInTurn, queued, started } from './job-row.js';
+import { counted, ended, fromRow, nextInTurn, queued, started } from './job-row.js';
 
 const { job } = schema;
 
@@ -35,7 +35,8 @@ export class PostgresJobRepository implements JobRepository {
 
   async claimNext(claim: JobClaim): Promise<Job | undefined> {
     try {
-      // A job that another process is claiming right now is skipped, not waited for.
+      // A job that another process is claiming right now is skipped, not waited for. Postgres refuses a
+      // damaged value when it is written, so the row can always be read back.
       const [row] = await this.db
         .update(job)
         .set(started(claim))
@@ -50,7 +51,7 @@ export class PostgresJobRepository implements JobRepository {
 
   async listRunning(): Promise<readonly RunningJob[]> {
     const rows = await this.db
-      .select({ id: job.id, mark: job.mark, beat: job.beat })
+      .select({ id: job.id, mark: job.mark, beat: counted(job.beat) })
       .from(job)
       .where(eq(job.state, 'running'));
     return rows.map(({ id, ...row }) => ({ id: asJobId(id), ...row }));
@@ -59,7 +60,7 @@ export class PostgresJobRepository implements JobRepository {
   async beat(start: JobStart): Promise<boolean> {
     const updated = await this.db
       .update(job)
-      .set({ beat: sql`${job.beat} + 1` })
+      .set({ beat: sql`${counted(job.beat)} + 1` })
       .where(running(start))
       .returning({ id: job.id });
     return updated.length > 0;
@@ -71,7 +72,7 @@ export class PostgresJobRepository implements JobRepository {
 
   async failAbandoned(abandoned: RunningJob, finishedAt: Date): Promise<boolean> {
     const end = { state: 'failed', exitCode: undefined, finishedAt } as const;
-    return this.end(and(running(abandoned), eq(job.beat, abandoned.beat)), end);
+    return this.end(and(running(abandoned), eq(counted(job.beat), abandoned.beat)), end);
   }
 
   private async end(which: SQL | undefined, end: JobEnd): Promise<boolean> {

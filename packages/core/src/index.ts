@@ -18,5 +18,5 @@ export type * from './ports/notify-channel.js';
 export type * from './ports/auth-provider.js';
 export type * from './ports/upstream.js';
 export * from './ports/person-folders.js';
-export type * from './ports/job-repository.js';
+export * from './ports/job-repository.js';
 export type * from './ports/timers.js';

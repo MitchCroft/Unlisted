@@ -13,9 +13,14 @@ export interface JobLimits {
    */
   readonly answerWithinMs: number;
   /**
-   * How long `stop` waits for the jobs that it told to stop. It has to be longer than the 5 seconds
-   * that upstream gets to end by itself (`stopGraceMs` in packages/upstream-adapter): a job that ends
-   * later stays marked as running, and its person has to wait.
+   * How many calls to the database may be without an answer at the same time. Each keeps a connection,
+   * and the app has ten of them for everything it does.
+   */
+  readonly callsAtOnce: number;
+  /**
+   * How long `stop` waits for the jobs that it told to stop. It has to be longer than upstream gets to
+   * end by itself (`stopGraceMs` in packages/upstream-adapter): a job that ends later stays marked as
+   * running, and its person has to wait.
    */
   readonly stopWithinMs: number;
 }
@@ -27,6 +32,7 @@ export const JOB_LIMITS: JobLimits = {
   pollEveryMs: 2_000,
   beatEveryMs: 15_000,
   answerWithinMs: 10_000,
+  callsAtOnce: 3,
   // As long as the server gives its requests to end, so that both can be waited for side by side.
   stopWithinMs: 6_500,
 };
@@ -43,3 +49,13 @@ export const GIVE_UP_AFTER_BEATS = 4;
  * has ended before the person's next one can start.
  */
 export const ABANDONED_AFTER_LOOKS = 8;
+
+/**
+ * After a claim without an answer the next one waits, first as long as an answer may take, then twice
+ * as long each time, up to this. It may have been saved, and if the answer never comes, that costs a
+ * job that then fails without having run.
+ */
+export const LONGEST_WAIT_TO_CLAIM_MS = 5 * 60_000;
+
+/** After this long without the database, the log says that the queue stands still. */
+export const STANDS_STILL_AFTER_MS = 5 * 60_000;

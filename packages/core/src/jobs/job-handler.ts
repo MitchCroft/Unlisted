@@ -23,7 +23,7 @@ export interface JobHold {
    * lost its job without knowing it, and somebody else may be working in the same folder.
    *
    * While the database does not answer, this goes on asking. It gives up when the job is told to stop,
-   * so false always means: call nothing more, and end.
+   * or has ended, so false always means: call nothing more, and end.
    */
   confirm(): Promise<boolean>;
 }

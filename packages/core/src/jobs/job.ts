@@ -2,8 +2,15 @@ import type { AccountId, JobId, PersonId } from '../ids.js';
 import type { JobArguments } from './job-arguments.js';
 
 /** What a job does (docs/design.md, Job cycle). `update_profile` hands changed details to upstream. */
-export type JobKind =
-  'update_profile' | 'prepare' | 'send_approved' | 'read_replies' | 'chase' | 'act';
+export const JOB_KINDS = [
+  'update_profile',
+  'prepare',
+  'send_approved',
+  'read_replies',
+  'chase',
+  'act',
+] as const;
+export type JobKind = (typeof JOB_KINDS)[number];
 
 /**
  * A job goes from `queued` to `running` once, and from there to `done` or `failed` once. It never
