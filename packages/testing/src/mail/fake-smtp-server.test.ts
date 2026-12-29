@@ -1,0 +1,171 @@
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { FakeSmtpServer } from './fake-smtp-server.js';
+import { createSelfSignedCertificate } from './self-signed-certificate.js';
+import { describeSmtpServerContract } from './smtp-server-contract.js';
+import type { SmtpTestServer, SmtpTestServerOptions } from './smtp-test-server.js';
+import { SmtpTestClient, plainLogin } from './test-clients.js';
+
+describeSmtpServerContract('FakeSmtpServer', (options) => FakeSmtpServer.start(options));
+
+describe('[mail-contract] FakeSmtpServer', () => {
+  const servers: SmtpTestServer[] = [];
+
+  async function start(options?: SmtpTestServerOptions): Promise<SmtpTestServer> {
+    const server = await FakeSmtpServer.start(options);
+    servers.push(server);
+    return server;
+  }
+
+  afterEach(async () => {
+    await Promise.all(servers.splice(0).map((server) => server.stop()));
+  });
+
+  const letter = {
+    from: 'person@example.org',
+    to: ['privacy@broker.example.org'],
+    raw: 'Subject: Removal request\n\nSynthetic letter.',
+  };
+
+  it('gives each server its own free port', async () => {
+    const [first, second] = [await start(), await start()];
+
+    expect(first.port).toBeGreaterThan(0);
+    expect(second.port).not.toBe(first.port);
+  });
+
+  it('refuses login and mail until the connection is encrypted', async () => {
+    const client = await SmtpTestClient.connect(await start());
+    await client.command('EHLO client.example.org');
+
+    expect(await client.command(plainLogin('person@example.org', 'x'))).toMatch(/^530 /);
+    expect(await client.command('MAIL FROM:<person@example.org>')).toMatch(/^530 /);
+  });
+
+  it('refuses mail without a login', async () => {
+    const server = await start();
+    const client = await SmtpTestClient.connect(server);
+    await client.startTls(server.certificatePem);
+    await client.command('EHLO client.example.org');
+
+    expect(await client.command('MAIL FROM:<person@example.org>')).toMatch(/^530 /);
+  });
+
+  it('is rejected by a client that trusts a different certificate', async () => {
+    const client = await SmtpTestClient.connect(await start());
+
+    await expect(client.startTls(createSelfSignedCertificate().certificatePem)).rejects.toThrow(
+      /certificate/,
+    );
+  });
+
+  it('accepts AUTH LOGIN and AUTH PLAIN sent in a second step', async () => {
+    const server = await start({ login: { username: 'person@example.org', password: 'right' } });
+    const base64 = (text: string): string => Buffer.from(text).toString('base64');
+    const client = await SmtpTestClient.connect(server);
+    await client.startTls(server.certificatePem);
+
+    expect(await client.command('AUTH LOGIN')).toMatch(/^334 /);
+    expect(await client.command(base64('person@example.org'))).toMatch(/^334 /);
+    expect(await client.command(base64('right'))).toMatch(/^235 /);
+    expect(await client.command('AUTH PLAIN')).toMatch(/^334/);
+    expect(await client.command(base64('\0person@example.org\0right'))).toMatch(/^235 /);
+  });
+
+  it('refuses a wrong password when a login is set', async () => {
+    const server = await start({ login: { username: 'person@example.org', password: 'right' } });
+    const client = await SmtpTestClient.connect(server);
+    await client.startTls(server.certificatePem);
+
+    expect(await client.command(plainLogin('person@example.org', 'wrong'))).toMatch(/^535 /);
+    expect(await client.command('MAIL FROM:<person@example.org>')).toMatch(/^530 /);
+  });
+
+  it('numbers letters and records every envelope recipient, including blind copies', async () => {
+    const server = await start();
+    const client = await SmtpTestClient.connectAndLogIn(server);
+    await client.send(letter);
+    await client.send({
+      ...letter,
+      from: 'broker@alias.example.org',
+      to: [...letter.to, 'person@example.org'],
+    });
+
+    expect(server.messages).toEqual([
+      {
+        number: 1,
+        envelopeFrom: 'person@example.org',
+        envelopeTo: ['privacy@broker.example.org'],
+        raw: 'Subject: Removal request\r\n\r\nSynthetic letter.\r\n',
+      },
+      expect.objectContaining({
+        number: 2,
+        envelopeFrom: 'broker@alias.example.org',
+        envelopeTo: ['privacy@broker.example.org', 'person@example.org'],
+      }),
+    ]);
+  });
+
+  it('keeps lines that start with a dot and text outside ASCII', async () => {
+    const server = await start();
+    const client = await SmtpTestClient.connectAndLogIn(server);
+    await client.send({ ...letter, raw: 'Subject: x\n\n.\n..two\nLöschung' });
+
+    expect(server.messages[0]?.raw).toBe('Subject: x\r\n\r\n.\r\n..two\r\nLöschung\r\n');
+  });
+
+  it('limits by the Subject alone, folded or encoded, and not by the body', async () => {
+    const server = await start({ limitSubjectsContaining: 'Löschung bitte' });
+    const client = await SmtpTestClient.connectAndLogIn(server);
+    const encoded = Buffer.from('Löschung').toString('base64');
+
+    expect(
+      await client.send({ ...letter, raw: `Subject: =?utf-8?B?${encoded}?=\n bitte\n\nx` }),
+    ).toMatch(/^452 /);
+    expect(
+      await client.send({ ...letter, raw: 'Subject: =?utf-8?q?L=C3=B6schung_bitte?=\n\nx' }),
+    ).toMatch(/^452 /);
+    expect(await client.send({ ...letter, raw: 'Subject: x\n\nLöschung bitte' })).toMatch(/^250 /);
+  });
+
+  it('writes numbered .eml files when given a directory', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'fake-smtp-'));
+    try {
+      const client = await SmtpTestClient.connectAndLogIn(
+        await start({ saveDirectory: directory }),
+      );
+      await client.send(letter);
+      await client.send(letter);
+
+      expect((await readdir(directory)).sort()).toEqual(['001.eml', '002.eml']);
+      expect(await readFile(join(directory, '001.eml'), 'utf8')).toBe(
+        'X-Envelope-To: privacy@broker.example.org\r\nX-Envelope-From: person@example.org\r\n' +
+          'Subject: Removal request\r\n\r\nSynthetic letter.\r\n',
+      );
+    } finally {
+      await rm(directory, { recursive: true });
+    }
+  });
+
+  it('answers commands it does not know or that come out of order', async () => {
+    const client = await SmtpTestClient.connectAndLogIn(await start());
+
+    expect(await client.command('VRFY person')).toMatch(/^502 /);
+    expect(await client.command('RCPT TO:<privacy@broker.example.org>')).toMatch(/^503 /);
+    expect(await client.command('DATA')).toMatch(/^503 /);
+    expect(await client.command('MAIL FROM:nobody')).toMatch(/^501 /);
+    expect(await client.command('QUIT')).toMatch(/^221 /);
+  });
+
+  it('stops while a client is still connected', async () => {
+    const server = await start();
+    const client = await SmtpTestClient.connectAndLogIn(server);
+
+    await server.stop();
+
+    await expect(client.command('NOOP')).rejects.toThrow('closed');
+    await expect(SmtpTestClient.connect(server)).rejects.toThrow('closed');
+  });
+});
