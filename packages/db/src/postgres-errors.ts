@@ -179,9 +179,12 @@ function guard<Schema extends Record<string, unknown>, Tables extends TablesRela
   // example at the commit; what the app itself throws is passed on as it is.
   session.transaction = async (work, config) => {
     let thrownByWork: { readonly error: unknown } | undefined;
+    // It can fail before anything is sent, when it gets no connection.
+    let query: string | undefined = 'begin';
     let committing = false;
     try {
       return await original.transaction(async (transaction) => {
+        query = undefined;
         const own = transaction._.session;
         guard(own);
         // Not `session`, which other queries can be using outside this transaction.
@@ -199,7 +202,7 @@ function guard<Schema extends Record<string, unknown>, Tables extends TablesRela
       }, config);
     } catch (error) {
       if (thrownByWork?.error === error) throw error;
-      throw withoutValues(error, committing);
+      throw withoutValues(error, committing, query);
     }
   };
 }
