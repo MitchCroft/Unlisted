@@ -1,11 +1,17 @@
+import { networkInterfaces } from 'node:os';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { JURISDICTION_EXPORT } from './jurisdictions.js';
 import { compareKeys } from './matrix.js';
 import { runProbe, type ProbeResult } from './run-probe.js';
 
 // The directory of an unpacked upstream wheel. Set it to compare the export with the real package:
-// see docs/research/jurisdiction-coverage.md. CI does not install upstream yet (issue #51).
-const upstreamDirectory = process.env['UNLISTED_UPSTREAM_DIR'];
+// see docs/research/jurisdiction-coverage.md.
+const upstreamDirectory = liveUpstreamDirectory('the jurisdiction export check', {
+  environment: process.env,
+  networkInterfaces: networkInterfaces(),
+  warn: console.warn,
+});
 
 describe.skipIf(upstreamDirectory === undefined)(
   '[jurisdictions] real upstream package (skipped unless UNLISTED_UPSTREAM_DIR is set)',
