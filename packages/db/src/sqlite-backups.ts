@@ -95,6 +95,9 @@ export function backUp(
  * When an earlier start already made the same copy, that one is used, so that a migration which fails
  * at every restart does not fill the disk. The only sure sign that nothing has changed is that a
  * fresh copy is the same byte for byte, which also shows that the earlier one is not damaged.
+ *
+ * But not when a copy with other data has a later date: a later start would take that one for the
+ * copy of this upgrade, and remove the one that was used.
  */
 function makeOrFindCopy(
   client: Database.Database,
@@ -110,10 +113,10 @@ function makeOrFindCopy(
   createOwnerOnly(partial);
   try {
     client.prepare('VACUUM INTO ?').run(partial);
-    const same = copiesOf(path).find(
-      (copy) => copy.version === version && haveSameContent(copy.file, partial),
-    );
-    if (same !== undefined) {
+    const earlier = copiesOf(path).filter((copy) => copy.version === version);
+    // The newest one that is the same, so any between it and now has other data.
+    const same = earlier.find((copy) => isSameAs(partial, copy, logger));
+    if (same !== undefined && !hasWholeCopyBetween(earlier, same, startedAt)) {
       discard(partial, logger);
       return same.file;
     }
@@ -126,6 +129,17 @@ function makeOrFindCopy(
     throw error;
   }
   return file;
+}
+
+/**
+ * A copy dated after `startedAt` does not matter, because its date contradicts the time recorded for
+ * the upgrade, and then every copy of the version stays. One that will not count later does not either.
+ */
+function hasWholeCopyBetween(copies: readonly Copy[], from: Copy, startedAt: Date): boolean {
+  return copies.some(
+    ({ file, version, takenAt }) =>
+      takenAt > from.takenAt && takenAt <= startedAt.getTime() && versionInside(file) === version,
+  );
 }
 
 /** Removes a copy this start was writing, wherever `backups` leads, so that failures cannot add up. */
@@ -296,8 +310,8 @@ function neededOf<T extends Copy>(copies: readonly T[], situation: Situation): T
 
 /**
  * Several copies of one version are left by upgrades that failed first. The copy of an upgrade has
- * the time recorded for that upgrade, unless it used an earlier copy again. So a copy dated after it
- * shows that the dates cannot be trusted, and then it may be any.
+ * the time recorded for that upgrade, or it was used again and is the newest up to that time. So a
+ * copy dated after it shows that the dates cannot be trusted, and then it may be any.
  */
 function mayBeLastOfItsVersion(
   copy: Copy,
@@ -398,6 +412,19 @@ function logFailure(error: unknown, logger: Logger | undefined): void {
 }
 
 /** False when either cannot be read, so that the caller makes a copy of its own. */
+function isSameAs(fresh: string, copy: Copy, logger: Logger | undefined): boolean {
+  try {
+    return haveSameContent(copy.file, fresh);
+  } catch (error) {
+    logger?.warn('Could not compare the database with an earlier copy, so that one is not used', {
+      code: codeOf(error) ?? 'unknown',
+      version: copy.version,
+      takenAt: new Date(copy.takenAt).toISOString(),
+    });
+    return false;
+  }
+}
+
 function haveSameContent(one: string, other: string): boolean {
   const handles: number[] = [];
   try {
@@ -412,8 +439,6 @@ function haveSameContent(one: string, other: string): boolean {
       if (length === 0) return true;
       if (!left.subarray(0, length).equals(right.subarray(0, length))) return false;
     }
-  } catch {
-    return false;
   } finally {
     for (const handle of handles) closeSync(handle);
   }
