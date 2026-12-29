@@ -1,0 +1,111 @@
+import type { PersonId, RequestRef } from '../ids.js';
+import type { KeptLetter, KnownRequest, RequestSummary } from '../requests/request.js';
+import type { WaitingLetter } from './upstream.js';
+
+/** A stored value that is damaged: where it is, and never what it is. */
+export interface Damage {
+  /** The request that it belongs to. Undefined where that is damaged as well. */
+  readonly ref: RequestRef | undefined;
+  /** The table and the column, for example `request_view.state`. */
+  readonly place: string;
+}
+
+/** Something stored about the requests of a person is damaged. Holds no stored value. */
+export class UnreadableRequestError extends Error {
+  constructor(
+    readonly personId: PersonId,
+    readonly damage: Damage,
+  ) {
+    super('What is stored about a request cannot be read');
+  }
+}
+
+export interface RequestList {
+  /** When upstream's record was read last. Undefined when it never was, or that is damaged. */
+  readonly readAt: Date | undefined;
+  /** In the order of their references. The status is not among it: `statusOf` works that out. */
+  readonly requests: readonly RequestSummary[];
+  /** What is not in the list because it cannot be read. The next rebuild repairs it. */
+  readonly damaged: readonly Damage[];
+}
+
+/** One request with everything there is to show about it. */
+export interface RequestWithLetters {
+  readonly request: KnownRequest;
+  /** In the order in which they go. */
+  readonly waiting: readonly WaitingLetter[];
+  /** What went, oldest first. A letter that is damaged cannot be repaired, but it did go. */
+  readonly sent: readonly (KeptLetter | 'unreadable')[];
+  readonly damaged: readonly Damage[];
+}
+
+/** Everything that is stored about the requests of a person, for a rebuild. */
+export interface StoredRequests {
+  /** Another one after each change. It says nothing else, and is empty when nothing is stored. */
+  readonly version: string;
+  readonly readAt: Date | undefined;
+  /** `UpstreamRecord.fingerprint` of that read. */
+  readonly fingerprint: string | undefined;
+  readonly requests: readonly KnownRequest[];
+  readonly waiting: readonly WaitingLetter[];
+  /** What went, oldest first. */
+  readonly sent: readonly KeptLetter[];
+  /** What is left out above because it cannot be read. */
+  readonly damaged: {
+    readonly requests: readonly Damage[];
+    readonly waiting: readonly Damage[];
+    readonly sent: readonly Damage[];
+  };
+}
+
+/** What one read of upstream's record changes. Everything that is not named here stays as it is. */
+export interface RequestChanges {
+  readonly readAt: Date;
+  readonly fingerprint: string | undefined;
+  /** New requests, and what takes the place of the ones stored under the same references. */
+  readonly changed: readonly KnownRequest[];
+  /** Requests that upstream no longer has. `all` empties the list before `changed` is written. */
+  readonly removed: readonly RequestRef[] | 'all';
+  /** The whole list, in the order in which they go. Undefined when it is still the same. */
+  readonly waiting: readonly WaitingLetter[] | undefined;
+  /** Letters to keep besides those that are there. */
+  readonly sent: readonly KeptLetter[];
+}
+
+/**
+ * The requests and letters that the app shows. `RequestReadModel` copies them from upstream's record,
+ * which stays the source of truth. Only the letters that went are more than a copy: they are never
+ * replaced or removed, because upstream forgets some of them.
+ *
+ * It does not check who may see what: ask `AccessService` first. Every method names one person, and
+ * nothing of another one is ever read or changed. References are unique only within a person. Each
+ * method reads one state of the database, and saves all of its change or nothing. Everything here goes
+ * when the person is deleted. Errors never repeat a stored value.
+ */
+export interface RequestRepository {
+  /**
+   * What a list shows of all requests of a person, without letters and history. A damaged request does
+   * not keep the others from being read.
+   */
+  list(personId: PersonId): Promise<RequestList>;
+  /** Fails with an `UnreadableRequestError` when the request itself is damaged. */
+  find(personId: PersonId, ref: RequestRef): Promise<RequestWithLetters | undefined>;
+  /**
+   * Every letter that waits, in the order in which they go. Fails with an `UnreadableRequestError` when
+   * one is damaged, because nobody can approve a list that lacks one.
+   */
+  listWaiting(personId: PersonId): Promise<readonly WaitingLetter[]>;
+  /** For `RequestReadModel`. */
+  load(personId: PersonId): Promise<StoredRequests>;
+  /**
+   * Saves the changes to what has the version `basedOn`. False, with nothing changed, when it has
+   * another one by now or there is no such person.
+   */
+  save(personId: PersonId, basedOn: string, changes: RequestChanges): Promise<boolean>;
+  /**
+   * Keeps letters that have just gone, in this order, with what only the app knows of them: the
+   * address and the time. A rebuild then does not keep them a second time. False when there is no such
+   * person.
+   */
+  addSent(personId: PersonId, letters: readonly KeptLetter[]): Promise<boolean>;
+}
