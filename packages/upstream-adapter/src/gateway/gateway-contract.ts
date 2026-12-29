@@ -1,4 +1,10 @@
-import type { PersonId, RequestRef, UpstreamGateway, WaitingLetter } from '@unlisted/core';
+import type {
+  PersonId,
+  RequestRef,
+  UpstreamGateway,
+  UpstreamRequest,
+  WaitingLetter,
+} from '@unlisted/core';
 import { describeFolderContract } from './folder-contract.js';
 import { describeReadRecordContract } from './read-record-contract.js';
 import { describeSetProfileContract } from './set-profile-contract.js';
@@ -20,8 +26,13 @@ export interface GatewayHarness {
   readonly writeLetters: () => Promise<void>;
   /** Records that this first letter went. */
   readonly letterWent: (ref: RequestRef) => Promise<void>;
-  /** The broker answers a letter. */
-  readonly brokerAsksFor: (what: 'an ID' | 'their form', ref: RequestRef) => Promise<void>;
+  /** The broker answers a letter. The last one names another address of theirs, `dpo@...`. */
+  readonly brokerAsksFor: (
+    what: 'an ID' | 'their form' | 'another address',
+    ref: RequestRef,
+  ) => Promise<void>;
+  /** Does this when the next job has begun, before it changes anything. */
+  readonly whileNextJobRuns: (doThis: () => void) => void;
 }
 
 /** `cleanUp` is given what removes everything again. */
@@ -37,6 +48,16 @@ export function describeGatewayContract(create: CreateGatewayHarness): void {
   describeFolderContract(create);
   describeSetProfileContract(create);
   describeReadRecordContract(create);
+}
+
+/** What is read of one request. */
+export async function requestIn(
+  { gateway, person }: GatewayHarness,
+  ref: RequestRef,
+): Promise<UpstreamRequest> {
+  const found = (await gateway.readRecord(person)).requests.find((each) => each.ref === ref);
+  if (found === undefined) throw new Error('No such request');
+  return found;
 }
 
 /** The two first letters, as they are read. */

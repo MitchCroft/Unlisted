@@ -1,5 +1,5 @@
 import type { PersonId, UpstreamGateway } from '@unlisted/core';
-import { FakeUpstreamGateway } from '@unlisted/testing';
+import { FakeUpstreamGateway, NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { EVERY_JOB } from '../gateway/every-method.test-helper.js';
 import type { InstalledVersionReader } from './installed-version.js';
@@ -39,6 +39,7 @@ describe('[upstream-pinning] VersionCheckedGateway', () => {
       expect(await run(gateway, person)).toBe(await run(direct.gateway, person));
       expect(checked.calls).toEqual(direct.calls);
       expect(checked.calls.map((call) => call.slice(0, 2))).toEqual([[method, person]]);
+      expect(checked.calls[0]?.at(-1)).toBe(NEVER_STOPS);
     },
   );
 
@@ -58,14 +59,16 @@ describe('[upstream-pinning] VersionCheckedGateway', () => {
   ])('refuses a version that is the pinned one with %s', async (_difference, version) => {
     const upstream = new FakeUpstreamGateway();
     const gateway = new VersionCheckedGateway(upstream, installed(version));
-    await expect(gateway.prepare(person, all)).rejects.toThrow(UnsupportedUpstreamVersionError);
+    await expect(gateway.prepare(person, all, NEVER_STOPS)).rejects.toThrow(
+      UnsupportedUpstreamVersionError,
+    );
     expect(upstream.calls).toEqual([]);
   });
 
   it('refuses to start a job when upstream is not installed', async () => {
     const upstream = new FakeUpstreamGateway();
     const gateway = new VersionCheckedGateway(upstream, installed(undefined));
-    await expect(gateway.prepare(person, all)).rejects.toThrow(/not installed/);
+    await expect(gateway.prepare(person, all, NEVER_STOPS)).rejects.toThrow(/not installed/);
     expect(upstream.calls).toEqual([]);
   });
 
@@ -74,7 +77,7 @@ describe('[upstream-pinning] VersionCheckedGateway', () => {
     const gateway = new VersionCheckedGateway(upstream, {
       read: () => Promise.reject(new Error('no python')),
     });
-    await expect(gateway.prepare(person, all)).rejects.toThrow('no python');
+    await expect(gateway.prepare(person, all, NEVER_STOPS)).rejects.toThrow('no python');
     expect(upstream.calls).toEqual([]);
   });
 
@@ -84,10 +87,26 @@ describe('[upstream-pinning] VersionCheckedGateway', () => {
     const gateway = new VersionCheckedGateway(upstream, {
       read: () => Promise.resolve(versions.shift()),
     });
-    await gateway.prepare(person, all);
-    await expect(gateway.prepare(person, all)).rejects.toThrow(UnsupportedUpstreamVersionError);
+    await gateway.prepare(person, all, NEVER_STOPS);
+    await expect(gateway.prepare(person, all, NEVER_STOPS)).rejects.toThrow(
+      UnsupportedUpstreamVersionError,
+    );
     expect(calls).toHaveLength(1);
   });
+
+  it.each(EVERY_JOB)(
+    'does not even look for the version before %s when it was told to stop',
+    async (method, run) => {
+      const { gateway: upstream, calls } = recordingGateway();
+      const gateway = new VersionCheckedGateway(upstream, {
+        read: () => Promise.reject(new Error('It looked for the version')),
+      });
+      const stop = AbortSignal.abort();
+      // The inner one starts nothing either, and says so.
+      expect(await run(gateway, person, stop)).toBe(`the answer of ${method}`);
+      expect(calls.map((call) => call.at(-1))).toEqual([stop]);
+    },
+  );
 
   it('still reads the record, which is a file and starts no job', async () => {
     const upstream = new FakeUpstreamGateway();

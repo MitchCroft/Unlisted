@@ -1,7 +1,14 @@
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { asPersonId, PersonFolderError, UpstreamError, type PersonProfile } from '@unlisted/core';
+import {
+  asPersonId,
+  PersonFolderError,
+  UpstreamError,
+  type PersonProfile,
+  type StopSignal,
+} from '@unlisted/core';
+import { NEVER_STOPS } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EVERY_METHOD } from './gateway/every-method.test-helper.js';
 import { stubUpstreamGateway } from './gateway/stub.js';
@@ -17,6 +24,7 @@ const gone = (): PersonFolderError => new PersonFolderError('missing', 'It is go
 let home: string;
 let opened: number;
 let jobs: JobEnvironmentInput[];
+let signals: StopSignal[];
 let calls: { tool: string; args: ToolArguments | undefined }[];
 let answer: () => Promise<ToolResult>;
 let open: () => Promise<string>;
@@ -25,6 +33,7 @@ beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-gateway-')));
   opened = 0;
   jobs = [];
+  signals = [];
   calls = [];
   answer = () => Promise.resolve({ ok: true, value: {} });
   open = () => Promise.resolve(home);
@@ -43,8 +52,9 @@ const gateway = (): SubprocessUpstreamGateway =>
       },
     },
     client: {
-      withSession: (job, work) => {
+      withSession: (job, work, stop) => {
         jobs.push(job);
+        signals.push(stop);
         return work({
           listTools: () => Promise.resolve([]),
           callTool: (tool, args) => {
@@ -105,18 +115,22 @@ describe('[isolation-rule-1] the folder of the real gateway', () => {
   it('that goes away before upstream starts is reported as gone', async () => {
     answer = () => Promise.reject(new UpstreamMcpError('folder', 'not there'));
     open = () => (opened === 1 ? Promise.resolve(home) : Promise.reject(gone()));
-    await expect(gateway().setProfile(person, PROFILE)).rejects.toEqual(gone());
+    await expect(gateway().setProfile(person, PROFILE, NEVER_STOPS)).rejects.toEqual(gone());
   });
 });
 
 describe('[upstream-contract] setProfile starts one job', () => {
   it('in the person’s folder, without any mail setting', async () => {
-    await gateway().setProfile(person, {
-      ...PROFILE,
-      otherEmails: ['a@example.org', 'b@example.org'],
-      replyOnly: true,
-      city: 'Hobart',
-    });
+    await gateway().setProfile(
+      person,
+      {
+        ...PROFILE,
+        otherEmails: ['a@example.org', 'b@example.org'],
+        replyOnly: true,
+        city: 'Hobart',
+      },
+      NEVER_STOPS,
+    );
     expect(jobs).toEqual([{ home, mail: {}, inherited: { PATH: '/usr/bin' } }]);
     expect(calls).toEqual([
       {
@@ -149,18 +163,18 @@ describe('[upstream-contract] setProfile starts one job', () => {
     ['not-finished', "It failed: 'marker'"],
   ])('gives %s for its answer "%s", without the words', async (problem, reason) => {
     answer = () => Promise.resolve({ ok: false, reason });
-    const error = await failureOf(gateway().setProfile(person, PROFILE));
+    const error = await failureOf(gateway().setProfile(person, PROFILE, NEVER_STOPS));
     expect(error).toBeInstanceOf(UpstreamError);
     expect(error).toMatchObject({ problem });
     expect(String(error)).not.toMatch(/marker/);
     expect(error).not.toHaveProperty('cause');
   });
 
-  it.each(['folder', 'start', 'timeout', 'stopped', 'protocol'] as const)(
+  it.each(['folder', 'start', 'timeout', 'stopped', 'protocol', 'cancelled'] as const)(
     'gives not-finished when the process fails (%s)',
     async (failure) => {
       answer = () => Promise.reject(new UpstreamMcpError(failure, 'What went wrong'));
-      const error = await failureOf(gateway().setProfile(person, PROFILE));
+      const error = await failureOf(gateway().setProfile(person, PROFILE, NEVER_STOPS));
       expect(error).toBeInstanceOf(UpstreamError);
       expect(error).toMatchObject({ problem: 'not-finished' });
       expect(String(error)).toContain('What went wrong');
@@ -171,7 +185,11 @@ describe('[upstream-contract] setProfile starts one job', () => {
     'not at all when "%s" is one of the other addresses',
     async (address) => {
       const error = await failureOf(
-        gateway().setProfile(person, { ...PROFILE, otherEmails: ['c@example.org', address] }),
+        gateway().setProfile(
+          person,
+          { ...PROFILE, otherEmails: ['c@example.org', address] },
+          NEVER_STOPS,
+        ),
       );
       expect(error).toMatchObject({ problem: 'refused' });
       expect(String(error)).not.toContain('example');
@@ -179,9 +197,34 @@ describe('[upstream-contract] setProfile starts one job', () => {
     },
   );
 
+  it('with the signal it was given', async () => {
+    const stop = new AbortController().signal;
+    await gateway().setProfile(person, PROFILE, stop);
+    expect(signals).toEqual([stop]);
+    expect(signals[0]).toBe(stop);
+  });
+
+  // Upstream starts over from these as for a new person, and would write to every broker again.
+  it.each<readonly [string, Readonly<Record<string, string>>]>([
+    ['is damaged', { 'state.json': '{"requests":{' }],
+    ['has no requests', { 'state.json': '{"profile":null,"brokers":{}}' }],
+    ['is gone, and only the copy of an earlier save is there', { 'state.bak': '{}' }],
+  ])('not at all when the record %s', async (_what, files) => {
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(home, name), text);
+    const refused = { problem: 'unreadable-record' };
+    await expect(gateway().setProfile(person, PROFILE, NEVER_STOPS)).rejects.toMatchObject(refused);
+    expect(jobs).toEqual([]);
+    expect(readdirSync(home)).toEqual(Object.keys(files));
+
+    // Unless the folder itself is gone since.
+    open = () => (opened === 3 ? Promise.resolve(home) : Promise.reject(gone()));
+    await expect(gateway().setProfile(person, PROFILE, NEVER_STOPS)).rejects.toEqual(gone());
+    expect(jobs).toEqual([]);
+  });
+
   it('passes on an error that is not about upstream', async () => {
     answer = () => Promise.reject(new TypeError('A mistake in the app'));
-    await expect(gateway().setProfile(person, PROFILE)).rejects.toThrow(TypeError);
+    await expect(gateway().setProfile(person, PROFILE, NEVER_STOPS)).rejects.toThrow(TypeError);
   });
 });
 

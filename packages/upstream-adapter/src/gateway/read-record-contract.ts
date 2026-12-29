@@ -1,5 +1,6 @@
+import { NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
-import { twoLetters, type CreateGatewayHarness } from './gateway-contract.js';
+import { requestIn, twoLetters, type CreateGatewayHarness } from './gateway-contract.js';
 
 export function describeReadRecordContract(create: CreateGatewayHarness): void {
   describe('[state-contract] readRecord', () => {
@@ -74,6 +75,64 @@ export function describeReadRecordContract(create: CreateGatewayHarness): void {
         formText: expect.stringContaining(letter.ref) as string,
       });
       expect(request?.formText).not.toBe(letter.text);
+    });
+
+    it('gives the letter that went, and the same one as waiting, when the broker names another address', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const [letter] = await twoLetters(harness);
+      await harness.letterWent(letter.ref);
+      await harness.brokerAsksFor('another address', letter.ref);
+      const { waiting } = await harness.gateway.readRecord(harness.person);
+      expect(waiting).toContainEqual({ ...letter, to: 'dpo@alpha.example.org' });
+      expect(await requestIn(harness, letter.ref)).toMatchObject({
+        state: 'draft',
+        sentAt: expect.any(Date) as Date,
+        sentLetter: { subject: letter.subject, text: letter.text },
+      });
+    });
+
+    it('gives the letter that went without a subject while a new letter waits in its place', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const [letter] = await twoLetters(harness);
+      await harness.letterWent(letter.ref);
+      await harness.brokerAsksFor('their form', letter.ref);
+      await harness.brokerAsksFor('another address', letter.ref);
+      expect(await requestIn(harness, letter.ref)).toMatchObject({ state: 'draft', via: 'email' });
+      expect((await requestIn(harness, letter.ref)).sentLetter).toEqual({ text: letter.text });
+    });
+
+    it('does not give a new letter as the one that went', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person } = harness;
+      const [letter] = await twoLetters(harness);
+      await harness.letterWent(letter.ref);
+      await harness.brokerAsksFor('their form', letter.ref);
+      await harness.letterWent(letter.ref); // the form went, and upstream drops the letter
+      expect((await requestIn(harness, letter.ref)).sentLetter).toBe('unknown');
+
+      await gateway.setProfile(
+        person,
+        {
+          name: 'Zoë Newname',
+          email: 'zoe@example.net',
+          place: 'australia',
+        },
+        NEVER_STOPS,
+      );
+      await harness.brokerAsksFor('another address', letter.ref);
+
+      const written = (await gateway.readRecord(person)).waiting.find((l) => l.ref === letter.ref);
+      expect(written?.text).toContain('Zoë Newname');
+      expect(await requestIn(harness, letter.ref)).toMatchObject({
+        state: 'draft',
+        sentLetter: 'unknown',
+      });
+
+      await harness.letterWent(letter.ref);
+      expect((await requestIn(harness, letter.ref)).sentLetter).toEqual({
+        subject: written?.subject,
+        text: written?.text,
+      });
     });
 
     it('gives an answer that waits before the first letters, under a name of its own', async (test) => {

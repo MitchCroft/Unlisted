@@ -54,6 +54,7 @@ const request = (ref: string, broker: string, name: string, more: Json): Json =>
   ref,
   broker,
   state: name,
+  sent_at: 0,
   answers: [],
   ...more,
 });
@@ -266,10 +267,9 @@ describe('[state-contract] the letter that went', () => {
     );
   });
 
-  it('has no subject when upstream wrote another letter since', () => {
-    const rewritten = state((_, { answered }) => {
-      Object.assign(answered, { subject: 'New', body: 'New text', email_body: 'Old text' });
-    });
-    expect(sentLetter(rewritten, 'req-2')).toEqual({ text: 'Old text' });
+  // sent-letter.test.ts has the rest.
+  it('is unknown when the history does not say that it went', () => {
+    const text = state((_, { answered }) => Object.assign(answered, { subject: 'A', body: 'B' }));
+    expect(sentLetter(text, 'req-2')).toBe('unknown');
   });
 });

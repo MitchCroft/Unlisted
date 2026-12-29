@@ -1,6 +1,7 @@
 import type { PersonProfile } from '@unlisted/core';
+import { NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
-import { twoLetters, type CreateGatewayHarness } from './gateway-contract.js';
+import { requestIn, twoLetters, type CreateGatewayHarness } from './gateway-contract.js';
 
 const PROFILE: PersonProfile = {
   name: 'Zoë Newname',
@@ -18,7 +19,7 @@ export function describeSetProfileContract(create: CreateGatewayHarness): void {
   describe('[upstream-contract] setProfile', () => {
     it('is used for the next letters, with the other addresses and what the first one is for', async (test) => {
       const harness = await create(test.onTestFinished);
-      await harness.gateway.setProfile(harness.person, PROFILE);
+      await harness.gateway.setProfile(harness.person, PROFILE, NEVER_STOPS);
       for (const { subject, text } of await twoLetters(harness)) {
         expect(subject).toContain('Zoë Newname');
         expect(text).toContain('Full legal name: Zoë Newname\n');
@@ -31,11 +32,15 @@ export function describeSetProfileContract(create: CreateGatewayHarness): void {
 
     it('gives brokers the first address to search by when it is an ordinary one', async (test) => {
       const harness = await create(test.onTestFinished);
-      await harness.gateway.setProfile(harness.person, {
-        name: 'Zoë Newname',
-        email: 'zoe@example.net',
-        place: 'australia',
-      });
+      await harness.gateway.setProfile(
+        harness.person,
+        {
+          name: 'Zoë Newname',
+          email: 'zoe@example.net',
+          place: 'australia',
+        },
+        NEVER_STOPS,
+      );
       for (const { text } of await twoLetters(harness)) {
         expect(text).toContain('Email address: zoe@example.net\n');
         expect(text).not.toContain('Other email address');
@@ -46,7 +51,7 @@ export function describeSetProfileContract(create: CreateGatewayHarness): void {
 
     it('makes the record of a new person', async (test) => {
       const { gateway, newPerson } = await create(test.onTestFinished);
-      await gateway.setProfile(newPerson, PROFILE);
+      await gateway.setProfile(newPerson, PROFILE, NEVER_STOPS);
       const record = await gateway.readRecord(newPerson);
       expect(record.fingerprint).toEqual(expect.any(String));
       expect(record.requests).toEqual([]);
@@ -60,7 +65,7 @@ export function describeSetProfileContract(create: CreateGatewayHarness): void {
       await harness.brokerAsksFor('an ID', went.ref);
       const before = await gateway.readRecord(person);
 
-      await gateway.setProfile(person, PROFILE);
+      await gateway.setProfile(person, PROFILE, NEVER_STOPS);
 
       const after = await gateway.readRecord(person);
       expect(after.requests.find(({ ref }) => ref === went.ref)).toEqual(
@@ -76,6 +81,48 @@ export function describeSetProfileContract(create: CreateGatewayHarness): void {
       expect(rewritten?.text).toContain('Email address: zoe@example.net\n');
     });
 
+    it('leaves alone a form text and a letter that goes again, when a letter went before', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person } = harness;
+      const [viaForm, again] = await twoLetters(harness);
+      for (const { ref } of [viaForm, again]) await harness.letterWent(ref);
+      await harness.brokerAsksFor('their form', viaForm.ref);
+      await harness.brokerAsksFor('another address', again.ref);
+      const before = await gateway.readRecord(person);
+      expect(before.waiting).toEqual([{ ...again, to: 'dpo@bravo.example.org' }]);
+
+      await gateway.setProfile(person, PROFILE, NEVER_STOPS);
+
+      const after = await gateway.readRecord(person);
+      expect(after.requests).toEqual(before.requests);
+      expect(after.waiting).toEqual(before.waiting);
+      expect((await requestIn(harness, viaForm.ref)).formText).not.toContain('Newname');
+    });
+
+    it.for(['before it began', 'while it runs'])(
+      'changes nothing when it is told to stop %s',
+      async (when, test) => {
+        const { gateway, person, whileNextJobRuns } = await create(test.onTestFinished);
+        const before = await gateway.readRecord(person);
+        const controller = new AbortController();
+        if (when === 'while it runs') {
+          whileNextJobRuns(() => {
+            controller.abort();
+          });
+        } else {
+          controller.abort();
+        }
+        await expect(gateway.setProfile(person, PROFILE, controller.signal)).rejects.toMatchObject({
+          name: 'UpstreamError',
+          problem: 'not-finished',
+        });
+        expect(controller.signal.aborted).toBe(true);
+        expect(await gateway.readRecord(person)).toEqual(before);
+        // The folder is free again.
+        await gateway.setProfile(person, PROFILE, new AbortController().signal);
+      },
+    );
+
     it.for<readonly [string, Partial<PersonProfile>]>([
       ['a name without letters', { name: '123' }],
       ['an address that is none', { email: 'marker.example.org' }],
@@ -89,10 +136,12 @@ export function describeSetProfileContract(create: CreateGatewayHarness): void {
     ])('refuses %s, says nothing of it, and changes nothing', async ([, change], test) => {
       const { gateway, person } = await create(test.onTestFinished);
       const before = await gateway.readRecord(person);
-      const error: unknown = await gateway.setProfile(person, { ...PROFILE, ...change }).then(
-        () => undefined,
-        (reason: unknown) => reason,
-      );
+      const error: unknown = await gateway
+        .setProfile(person, { ...PROFILE, ...change }, NEVER_STOPS)
+        .then(
+          () => undefined,
+          (reason: unknown) => reason,
+        );
       expect(error).toMatchObject({ name: 'UpstreamError', problem: 'refused' });
       expect(String(error)).not.toMatch(/marker|requests@|Zoë/i);
       expect(error).not.toHaveProperty('cause');

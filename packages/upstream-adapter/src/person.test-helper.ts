@@ -16,6 +16,7 @@ import { connect } from 'node:tls';
 import {
   FakeImapServer,
   FakeSmtpServer,
+  NEVER_STOPS,
   RecordingLogger,
   type SmtpTestServerOptions,
 } from '@unlisted/testing';
@@ -123,6 +124,7 @@ export interface PersonOptions {
 export interface RawState {
   profile: Record<string, unknown>;
   requests: Record<string, Record<string, unknown>>;
+  brokers: Record<string, Record<string, unknown>>;
   letters_warning_accepted?: boolean;
 }
 
@@ -353,7 +355,7 @@ export class Person {
     return new UpstreamMcpClient({
       command: { program: '/usr/bin/env', args: [...variables, program, ...programArgs] },
       logger: new RecordingLogger(),
-    }).withSession(this.job, (session) => session.callTool(name, args, options));
+    }).withSession(this.job, (session) => session.callTool(name, args, options), NEVER_STOPS);
   }
 
   private get job(): JobEnvironmentInput {

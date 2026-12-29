@@ -3,7 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asPersonId, type PersonId, type RequestRef, type WaitingLetter } from '@unlisted/core';
-import { FakeKnownPeople, FakePersonFolders, RecordingLogger } from '@unlisted/testing';
+import {
+  FakeKnownPeople,
+  FakePersonFolders,
+  RecordingLogger,
+  NEVER_STOPS,
+} from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient, upstreamMcpCommand } from '../mcp/index.js';
@@ -81,7 +86,12 @@ describe
           open: () => Promise.resolve(),
         },
         python = upstream.python,
+        whenStarted: () => void = () => undefined,
       ): SubprocessUpstreamGateway {
+        const client = new UpstreamMcpClient({
+          command: upstreamMcpCommand(python),
+          logger: new RecordingLogger(),
+        });
         return new SubprocessUpstreamGateway({
           folders: {
             open: async (personId) => {
@@ -89,10 +99,17 @@ describe
               return paths[personId] ?? '';
             },
           },
-          client: new UpstreamMcpClient({
-            command: upstreamMcpCommand(python),
-            logger: new RecordingLogger(),
-          }),
+          client: {
+            withSession: (job, work, stop) =>
+              client.withSession(
+                job,
+                (session) => {
+                  whenStarted();
+                  return work(session);
+                },
+                stop,
+              ),
+          },
           inherited: { PATH: '/usr/bin:/bin' },
         });
       }
@@ -117,8 +134,15 @@ describe
         await folders.create(newPerson);
         const reply = (ref: RequestRef, text: string): Promise<unknown> =>
           zoe.call('fdb_read_reply', { ref, text });
+        let onStart: (() => void) | undefined;
         return {
-          gateway: gatewayFor(paths, folders),
+          gateway: gatewayFor(paths, folders, undefined, () => {
+            onStart?.();
+            onStart = undefined;
+          }),
+          whileNextJobRuns: (doThis) => {
+            onStart = doThis;
+          },
           person,
           newPerson,
           personWithoutFolder,
@@ -134,11 +158,17 @@ describe
             await zoe.call('fdb_mark_sent', { refs: ref });
           },
           brokerAsksFor: async (what, ref) => {
+            const { requests, brokers } = zoe.rawState();
+            const domain = String(brokers[String(requests[ref]?.['broker'])]?.['email']).split(
+              '@',
+            )[1];
             await reply(
               ref,
-              what === 'an ID'
-                ? 'Please send a copy of your government-issued photo ID.'
-                : 'Please use our online form to submit your request.',
+              {
+                'an ID': 'Please send a copy of your government-issued photo ID.',
+                'their form': 'Please use our online form to submit your request.',
+                'another address': `Please send your request to dpo@${domain ?? ''} instead.`,
+              }[what],
             );
           },
         };
@@ -215,7 +245,7 @@ describe
         ]);
 
         // The record does not show that upstream now keeps the letter back.
-        await gateway.setProfile(person, { ...PROFILE, place: 'hong_kong' });
+        await gateway.setProfile(person, { ...PROFILE, place: 'hong_kong' }, NEVER_STOPS);
         expect((await gateway.readRecord(person)).waiting).toEqual(waiting);
         await zoe.call('fdb_send', { accept_warning: 'yes' });
         expect(zoe.delivered).toEqual([]);
@@ -267,7 +297,7 @@ describe
         }, 10_000);
         const before = zoe.savedState;
         await expect(
-          gatewayFor({ [person]: zoe.home }).setProfile(person, PROFILE),
+          gatewayFor({ [person]: zoe.home }).setProfile(person, PROFILE, NEVER_STOPS),
         ).rejects.toMatchObject({ name: 'UpstreamError', problem: 'busy' });
         expect(zoe.savedState).toBe(before);
         letters.closeInput();
@@ -278,20 +308,141 @@ describe
         const zoe = await personWith(test.onTestFinished, ALPHA);
         const before = zoe.savedState;
         const gateway = gatewayFor({ [person]: zoe.home }, undefined, onFullDisk.python);
-        await expect(gateway.setProfile(person, PROFILE)).rejects.toMatchObject({
+        await expect(gateway.setProfile(person, PROFILE, NEVER_STOPS)).rejects.toMatchObject({
           name: 'UpstreamError',
           problem: 'disk',
         });
         expect(zoe.savedState).toBe(before);
       });
 
+      it('[upstream-contract] setProfile that is told to stop while it waits for another run ends its process', async (test) => {
+        const zoe = await personWith(test.onTestFinished, ALPHA);
+        const letters = zoe.start('letters');
+        await vi.waitFor(() => {
+          expect(letters.output()).toContain('Write to them anyway? (y/N)');
+        }, 10_000);
+        const before = zoe.savedState;
+        const controller = new AbortController();
+        const gateway = gatewayFor({ [person]: zoe.home }, undefined, undefined, () => {
+          setTimeout(() => {
+            controller.abort();
+          }, 200);
+        });
+        // Not "busy", which is what upstream says when it has waited long enough.
+        await expect(gateway.setProfile(person, PROFILE, controller.signal)).rejects.toMatchObject({
+          name: 'UpstreamError',
+          problem: 'not-finished',
+          message: expect.stringContaining('told to stop') as string,
+        });
+        expect(controller.signal.aborted).toBe(true);
+        expect(zoe.savedState).toBe(before);
+        letters.closeInput();
+        await letters.finished;
+      });
+
+      it('[state-contract] any reply makes upstream count a letter that waits as sent, though nobody sent it', async (test) => {
+        const zoe = await personWith(test.onTestFinished, ALPHA, BRAVO);
+        const gateway = gatewayFor({ [person]: zoe.home });
+        const [alpha, bravo] = await zoe.writeLetters();
+        if (!alpha || !bravo) throw new Error('Expected 2 letters');
+        await zoe.call('fdb_read_reply', { ref: alpha.ref, text: 'We received your request.' });
+        expect((await gateway.readRecord(person)).requests[0]).toMatchObject({
+          state: 'acknowledged',
+          sentAt: expect.any(Date) as Date,
+        });
+
+        // In one look at the mailbox: a new address, and then another mail about the same request.
+        await zoe.call('fdb_mark_sent', { refs: bravo.ref });
+        const from = 'privacy@bravo.example.org';
+        const subject = `Re: ${bravo.ref}`;
+        const moved = 'Please send your request to dpo@bravo.example.org instead.';
+        zoe.receive({ from, subject, body: moved });
+        zoe.receive({ from, subject, body: 'We received your request.' });
+        expect(await zoe.checkInbox()).toMatchObject({
+          replies: [
+            { ref: bravo.ref, kind: 'moved' },
+            { ref: bravo.ref, kind: 'received' },
+          ],
+        });
+        const record = await gateway.readRecord(person);
+        expect(record.waiting).toEqual([]);
+        expect(record.requests[1]).toMatchObject({ state: 'acknowledged' });
+        expect(zoe.delivered).toEqual([]);
+      });
+
+      it('[state-contract] after a change of details, upstream gives the new name beside a form text with the old one, and a move can set an answer aside', async (test) => {
+        const zoe = await personWith(test.onTestFinished, ALPHA, BRAVO);
+        const gateway = gatewayFor({ [person]: zoe.home });
+        const [alpha, bravo] = await zoe.recordLetters();
+        if (!alpha || !bravo) throw new Error('Expected 2 letters');
+        const text = 'Please use our online form to submit your request.';
+        await zoe.call('fdb_read_reply', { ref: alpha.ref, text });
+        await zoe.receiveIdDemand(bravo);
+
+        await gateway.setProfile(person, PROFILE, NEVER_STOPS);
+        const { requests, waiting } = await gateway.readRecord(person);
+        expect(requests[0]?.formText).toContain('Zoë Example');
+        const forms = JSON.stringify(await zoe.call('fdb_forms'));
+        expect(forms).toContain('Zoë Example');
+        expect(forms).toContain('Zoë Newname');
+        expect(waiting).toMatchObject([{ ref: bravo.ref, kind: 'answer' }]);
+
+        await gateway.setProfile(person, { ...PROFILE, place: 'hong_kong' }, NEVER_STOPS);
+        expect((await gateway.readRecord(person)).waiting).toEqual([]);
+      });
+
+      it('[state-contract] upstream has no way to set aside a letter that waits to go again', async (test) => {
+        const zoe = await personWith(test.onTestFinished, ALPHA);
+        const gateway = gatewayFor({ [person]: zoe.home });
+        const [letter] = await zoe.recordLetters();
+        const ref = letter?.ref ?? '';
+        const text = 'Please send your request to dpo@alpha.example.org instead.';
+        await zoe.call('fdb_read_reply', { ref, text });
+        const { waiting } = await gateway.readRecord(person);
+        expect(waiting).toHaveLength(1);
+        expect(await zoe.call('fdb_skip_brokers', { text: ref })).toMatchObject({ set_aside: [] });
+        // Nor by leaving out the broker.
+        expect(await zoe.call('fdb_skip_brokers', { text: 'Alpha' })).toMatchObject({
+          brokers: ['Alpha Synthetic'],
+        });
+        expect((await gateway.readRecord(person)).waiting).toEqual(waiting);
+        await zoe.call('fdb_send', { accept_warning: 'yes' });
+        expect(zoe.delivered).toEqual(['dpo@alpha.example.org']);
+      });
+
+      it.for([
+        ['is without its requests', { 'state.json': '{"profile":null,"brokers":{}}' }],
+        ['is gone, with only the copy of an earlier save', { 'state.bak': undefined }],
+      ] as const)(
+        '[state-contract] upstream starts over from a record that %s, so the gateway does not start it',
+        async ([_what, files], test) => {
+          const zoe = await personWith(test.onTestFinished, ALPHA);
+          const gateway = gatewayFor({ [person]: zoe.home });
+          await zoe.recordLetters();
+          const record = join(zoe.home, 'state.json');
+          if ('state.json' in files) writeFileSync(record, files['state.json']);
+          else rmSync(record);
+          expect(existsSync(join(zoe.home, 'state.bak'))).toBe(true);
+          const before = zoe.savedState;
+          await expect(gateway.setProfile(person, PROFILE, NEVER_STOPS)).rejects.toMatchObject({
+            problem: 'unreadable-record',
+          });
+          expect(zoe.savedState).toBe(before);
+
+          expect(await zoe.call('fdb_status')).toMatchObject({ you: '', requests: 0 });
+        },
+      );
+
       it('[upstream-contract] upstream refuses a damaged record too, so no job starts over from it', async (test) => {
         const zoe = await personWith(test.onTestFinished, ALPHA);
         const gateway = gatewayFor({ [person]: zoe.home });
         const broken = zoe.savedState.slice(0, -10);
         writeFileSync(join(zoe.home, 'state.json'), broken);
+        expect(await zoe.refusal('fdb_status')).toContain('cannot be read');
         const refused = { problem: 'unreadable-record' };
-        await expect(gateway.setProfile(person, PROFILE)).rejects.toMatchObject(refused);
+        await expect(gateway.setProfile(person, PROFILE, NEVER_STOPS)).rejects.toMatchObject(
+          refused,
+        );
         await expect(gateway.readRecord(person)).rejects.toMatchObject(refused);
         expect(zoe.savedState).toBe(broken);
       });
