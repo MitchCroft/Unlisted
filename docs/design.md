@@ -280,7 +280,7 @@ Presets are plain data files, so anyone can add one without code:
 - Known limitations and a support status (`supported`, `unsupported`).
 - IMAP folders to read, for example the spam folder (Gmail’s is `[Gmail]/Spam` in English-language accounts), passed to upstream as `FDB_IMAP_FOLDERS`. The list replaces upstream’s own choice, so it always includes `INBOX`. With no folders to name, the app leaves the variable out: an empty value makes upstream read nothing. It is needed only where the server does not mark its junk folder, because upstream reads a marked one by itself. Upstream reports folders that do not exist, and the wizard shows that as a setup problem.
 
-The wizard detects the preset from the profile email's domain and preselects it. Gmail is selected when nothing matches. There is also a "custom server" option with host, port, security mode and username fields.
+The wizard detects the preset from the profile email's domain and preselects it. Gmail is selected when nothing matches. There is also a "custom server" option with host, port, security mode and username fields. Sending and reading each have their own host, port and security mode (implicit TLS or STARTTLS, never unencrypted), and share one username and password.
 
 **Gmail setup guide** (the default path): turn on two-step verification, create an app password, copy the 16-character code, paste it into the app. Each step has a screenshot and a link to the right Google page. This is the highest-friction part of onboarding and deserves the most design effort.
 
@@ -511,7 +511,8 @@ The app holds mailbox credentials and personal details for several people, which
 | Untrusted content | Broker replies are untrusted input. Render as escaped plain text, cap sizes, never execute or auto-follow links, and show link domains in plain view. |
 | Abuse limits | Rate-limit logins, invite redemption, test-connection and run-now actions. Cap sends per person per day. |
 | Process isolation | Containers run as non-root with a read-only root filesystem where practical. Only the data volume is writable. No container-runtime socket is mounted. Jobs run as separate processes with a scrubbed environment. |
-| Logging | No letter text, reply text, addresses or secrets at normal log levels. Job logs are scrubbed and expire. |
+| Error replies | One handler answers every error in the server's own words (`apps/server/src/http/errors.ts`). A reply never holds an error's message, a stored value, SQL, a stack trace or what the person sent. Input that fails its check is answered with the name of the field and what is wrong with it. |
+| Logging | No letter text, reply text, addresses or secrets at normal log levels. Job logs are scrubbed and expire. A request that fails with a 5xx status is logged with its method, the route's pattern, and the class and code of the error, nothing else. |
 | Telemetry | None. The app does not phone home and does not check for updates by itself. |
 | Retention | Stored reply text has a configurable retention. Deleting a person deletes their folder, rows and queued notifications. |
 | Consent | Each person's onboarding records consent to send requests in their name. A parent or guardian gives it for a child. |
