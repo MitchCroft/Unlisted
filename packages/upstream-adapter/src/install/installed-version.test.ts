@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { PersonId } from '@unlisted/core';
-import { FakeUpstreamGateway } from '@unlisted/testing';
+import { FakeUpstreamGateway, NEVER_STOPS } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PackageFolderVersionReader } from './installed-version.js';
 import { UPSTREAM_LOCK } from './upstream-lock.js';
@@ -85,7 +85,9 @@ function read(folder = packages): Promise<string | undefined> {
 /** Starts a job behind the check that the app makes before each one. */
 async function startJob(upstream = new FakeUpstreamGateway()): Promise<void> {
   const reader = new PackageFolderVersionReader(packages);
-  await new VersionCheckedGateway(upstream, reader).prepare('p1' as PersonId);
+  const profile = { name: 'Zoë', email: 'zoe@example.org', place: 'australia' };
+  const gateway = new VersionCheckedGateway(upstream, reader);
+  await gateway.setProfile('p1' as PersonId, profile, NEVER_STOPS);
 }
 
 async function expectJobRefused(reason: RegExp): Promise<void> {

@@ -8,6 +8,7 @@ const root = fileURLToPath(new URL('../../../../fixtures/upstream-states/', impo
 export interface RawState {
   readonly requests: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly mail: readonly Readonly<Record<string, unknown>>[];
+  readonly brokers: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
 }
 
 export const fixtureNames = (): string[] =>
