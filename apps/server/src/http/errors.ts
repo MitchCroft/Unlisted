@@ -20,6 +20,9 @@ export function errorReplies(logger: Logger): ErrorReplies {
   const answer = (error: unknown, request: FastifyRequest, reply: FastifyReply): void => {
     useLastResort(request, reply, logger);
     const statusCode = statusOf(error);
+    // Logged first, because sending the reply can throw.
+    // Anything below 500 is about the request, not a fault of the server.
+    if (statusCode >= 500) logger.error('A request failed', describe(error, request));
     for (const name of ABOUT_THE_ABANDONED_BODY) {
       reply.removeHeader(name);
       // A stream that failed has its headers here already.
@@ -31,8 +34,6 @@ export function errorReplies(logger: Logger): ErrorReplies {
       // The route may have a response schema or a serializer that does not fit this reply.
       .serializer((body) => JSON.stringify(body))
       .send(replyBody(statusCode, statusCode === 400 ? explainInput(error) : undefined));
-    // Anything below 500 is about the request, not a fault of the server.
-    if (statusCode >= 500) logger.error('A request failed', describe(error, request));
   };
   return {
     beforeRouting: answer,
@@ -162,10 +163,15 @@ function describe(error: unknown, request: FastifyRequest) {
   return {
     method: request.method,
     route: request.routeOptions.url,
-    // The name of its class comes from code. Its `name` can be set to anything.
-    error: error instanceof Error ? error.constructor.name : typeof error,
+    error: error instanceof Error ? classOf(error) : typeof error,
     code: codeOf(error),
   };
+}
+
+/** Comes from the class itself. What is set on the error, such as `name`, can be anything. */
+function classOf(error: Error): string {
+  const type = property(Object.getPrototypeOf(error), 'constructor');
+  return typeof type === 'function' ? type.name : 'Error';
 }
 
 /** Such as `ENOENT`, `FST_ERR_VALIDATION` or `23505`, which is how Postgres writes one. */
@@ -177,13 +183,17 @@ function codeOf(error: unknown): string | undefined {
   for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
     const code = property(current, 'code');
     if (typeof code === 'string' && CODE.test(code)) return code;
-    current = current.cause;
+    current = property(current, 'cause');
   }
   return undefined;
 }
 
+/** Undefined too if reading it throws, so that an odd error is still answered and logged. */
 function property(value: unknown, name: string): unknown {
-  return typeof value === 'object' && value !== null
-    ? (Reflect.get(value, name) as unknown)
-    : undefined;
+  if (typeof value !== 'object' || value === null) return undefined;
+  try {
+    return Reflect.get(value, name) as unknown;
+  } catch {
+    return undefined;
+  }
 }
