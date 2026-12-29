@@ -4,7 +4,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeSmtpServer, RecordingLogger } from '@unlisted/testing';
-import { PythonInstalledVersionReader } from '../install/index.js';
+import { PackageFolderVersionReader } from '../install/index.js';
 import type { MailEnvironment } from '../job-environment.js';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { installUpstream, type Installation } from '../person.test-helper.js';
@@ -100,7 +100,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       (await readUpstreamState(home)).requests.map((request) => request.state);
 
     it('is the pinned version, and offers the tools the adapter needs', async () => {
-      expect(await new PythonInstalledVersionReader(upstream.python).read()).toBe(
+      expect(await new PackageFolderVersionReader(upstreamDirectory ?? '').read()).toBe(
         SUPPORTED_UPSTREAM_VERSIONS[0],
       );
       const tools = await run((session) => session.listTools());
