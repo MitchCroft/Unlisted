@@ -113,6 +113,13 @@ export class JsonRpcProcess {
     this.write({ jsonrpc: '2.0', method });
   }
 
+  /** Stops the process now, whatever it is doing. A request that waits fails. */
+  cancel(): void {
+    this.fail(
+      new UpstreamMcpError('cancelled', 'Upstream was told to stop before it had finished'),
+    );
+  }
+
   /** Lets the process finish, or stops it if it takes too long. Never throws. */
   async close(): Promise<void> {
     this.child.stdin.end();

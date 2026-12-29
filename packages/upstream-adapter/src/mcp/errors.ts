@@ -1,4 +1,11 @@
-export type UpstreamMcpFailure = 'folder' | 'start' | 'timeout' | 'stopped' | 'protocol';
+export type UpstreamMcpFailure =
+  | 'folder'
+  | 'start'
+  | 'timeout'
+  | 'stopped'
+  | 'protocol'
+  /** The app told the job to stop. */
+  | 'cancelled';
 
 /**
  * Upstream's MCP server could not be used. The message never holds anything upstream printed,
