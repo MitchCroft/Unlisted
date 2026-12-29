@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FakeAccessRepository } from '@unlisted/testing';
-import { asAccountId, asPersonId } from '../ids.js';
+import { asAccountId, asPersonId, type AccountId, type PersonId } from '../ids.js';
+import type { AccessRepository, PersonRight } from '../ports/access-repository.js';
 import { AccessService, type Actor } from './authorise.js';
 
 const alice: Actor = { accountId: asAccountId('alice'), role: 'user' };
@@ -61,5 +62,67 @@ describe('[isolation-rule-2] AccessService.authorise', () => {
       allowed: false,
       reason: 'no_such_person',
     });
+  });
+
+  it('refuses a missing person even if a grant for it was left behind', async () => {
+    const { access, repo } = service();
+    const missing = asPersonId('missing');
+    repo.grant(missing, bob.accountId, 'manage');
+    expect(await access.authorise(bob, missing, 'view')).toEqual({
+      allowed: false,
+      reason: 'no_such_person',
+    });
+  });
+
+  it('does not reduce the rights of an owner who also has a view grant', async () => {
+    const { access, repo } = service();
+    repo.grant(person, alice.accountId, 'view');
+    expect(await access.authorise(alice, person, 'manage')).toEqual({
+      allowed: true,
+      via: 'owner',
+    });
+  });
+});
+
+/** Records which lookups the access check makes, in order. */
+class RecordingAccessRepository implements AccessRepository {
+  readonly lookups: string[] = [];
+
+  constructor(private readonly inner: AccessRepository) {}
+
+  findOwner(personId: PersonId): Promise<AccountId | undefined> {
+    this.lookups.push('findOwner');
+    return this.inner.findOwner(personId);
+  }
+
+  findGrant(personId: PersonId, accountId: AccountId): Promise<PersonRight | undefined> {
+    this.lookups.push('findGrant');
+    return this.inner.findGrant(personId, accountId);
+  }
+}
+
+describe('[isolation-rule-2] AccessService.authorise lookups', () => {
+  async function lookupsFor(actor: Actor, personId: PersonId): Promise<readonly string[]> {
+    const { repo } = service();
+    repo.grant(person, asAccountId('carol'), 'view');
+    const recording = new RecordingAccessRepository(repo);
+    await new AccessService(recording).authorise(actor, personId, 'manage');
+    return recording.lookups;
+  }
+
+  it("makes the same lookups for a stranger's person as for a missing one", async () => {
+    const strangers = await lookupsFor(bob, person);
+    const missing = await lookupsFor(bob, asPersonId('missing'));
+    expect(missing).toEqual(strangers);
+  });
+
+  it.each([
+    ['the owner', alice, person],
+    ['a delegate', { accountId: asAccountId('carol'), role: 'user' } satisfies Actor, person],
+    ['a stranger', bob, person],
+    ['an admin', admin, person],
+    ['anyone asking for a missing person', bob, asPersonId('missing')],
+  ])('makes both lookups once for %s', async (_who, actor, personId) => {
+    expect(await lookupsFor(actor, personId)).toEqual(['findOwner', 'findGrant']);
   });
 });
