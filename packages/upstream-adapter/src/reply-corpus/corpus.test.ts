@@ -16,7 +16,7 @@ function corpusOf(...entries: unknown[]): unknown {
 
 describe('[reply-corpus] parseReplyCorpus', () => {
   it('reads an entry with and without an expected class', () => {
-    const judged = { ...entry, id: 'a-2', expectedClass: 'no_record' };
+    const judged = { ...entry, id: 'a-2', expectedClass: 'no_record', text: 'Not found.' };
     expect(parseReplyCorpus(corpusOf(entry, judged))).toEqual(corpusOf(entry, judged));
   });
 
