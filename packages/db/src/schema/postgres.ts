@@ -11,7 +11,16 @@ import {
   timestamp,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
-import type { AccountRole, AppEvent, EventKind, EventSeverity, PersonRight } from '@unlisted/core';
+import type {
+  AccountRole,
+  AppEvent,
+  EventKind,
+  EventSeverity,
+  JobArguments,
+  JobKind,
+  JobState,
+  PersonRight,
+} from '@unlisted/core';
 import type { AuditDetails, AuthProviderKind, Settings } from './types.js';
 
 /**
@@ -154,8 +163,9 @@ export const job = pgTable(
     personId: text('person_id')
       .notNull()
       .references(() => person.id, { onDelete: 'cascade' }),
-    kind: text('kind').notNull(),
-    state: text('state').notNull(),
+    kind: text('kind').$type<JobKind>().notNull(),
+    state: text('state').$type<JobState>().notNull(),
+    arguments: json('arguments').$type<JobArguments>().notNull().default({}),
     requestedBy: text('requested_by').references(() => account.id, { onDelete: 'set null' }),
     createdAt: time('created_at').notNull(),
     startedAt: time('started_at'),
@@ -163,10 +173,16 @@ export const job = pgTable(
     exitCode: integer('exit_code'),
     logRef: text('log_ref'),
     attempt: integer('attempt').notNull().default(1),
+    sequence: integer('sequence').notNull().default(0),
+    mark: text('mark').notNull().default(''),
+    beat: integer('beat').notNull().default(0),
   },
   (table) => [
     index('job_person_idx').on(table.personId, table.createdAt),
     index('job_state_idx').on(table.state, table.createdAt),
+    uniqueIndex('job_one_running_per_person')
+      .on(table.personId)
+      .where(sql`${table.state} = 'running'`),
   ],
 );
 

@@ -1,8 +1,9 @@
-import { mapStatus } from '@unlisted/core';
+import { mapStatus, type UpstreamRequest } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import { DamagedStateError } from './errors.js';
 import { fixtureNames, fixtureText, rawFixture } from './fixtures.test-helper.js';
 import { parseUpstreamState } from './parse-state.js';
+import { parseUpstreamRecord } from './record.js';
 import type { RequestView, UpstreamStateView } from './state-view.js';
 
 /** [ref, broker, state, via, sent at, due at], in file order. Times are upstream's epoch seconds. */
@@ -152,7 +153,8 @@ describe('[state-contract] every recorded upstream state', () => {
         ]),
       );
       expect(view.queuedMail.map((mail) => [mail.ref, mail.label])).toEqual(expected.queued);
-      expect(view.requests.filter((r) => r.answerQueued).map((r) => r.ref)).toEqual(
+      const { requests } = parseUpstreamRecord(fixtureText(name));
+      expect(requests.filter((r) => r.answer === 'queued').map((r) => r.ref)).toEqual(
         expected.queued.filter(([, label]) => label.startsWith('answer-')).map(([ref]) => ref),
       );
     },
@@ -191,22 +193,24 @@ describe('[state-contract] every recorded upstream state', () => {
 
 describe('[status-mapping] states read from upstream', () => {
   const statuses = (name: string): Map<string, ReturnType<typeof mapStatus>> => {
-    const view = parseUpstreamState(fixtureText(name));
-    return new Map(
-      view.requests.map((request) => [
-        request.ref,
-        mapStatus({
-          upstreamState: request.state,
-          hasFormSheet: request.hasFormSheet,
-          ownPhoneCompany: request.brokerKey.startsWith('tel-'),
-          answer: request.answerQueued ? 'queued' : 'not_sent',
-          reminder: 'not_written',
-          reminderAfterDays: 30,
-          regulator: null,
-        }),
-      ]),
-    );
+    const { requests } = parseUpstreamRecord(fixtureText(name));
+    return new Map(requests.map((request) => [request.ref, statusOf(request)]));
   };
+  /** All but the last three is what the reader gives. Upstream does not know those. */
+  const statusOf = (request: UpstreamRequest): ReturnType<typeof mapStatus> =>
+    mapStatus({
+      upstreamState: request.state,
+      hasFormSheet: request.via === 'form',
+      ownPhoneCompany: request.ownPhoneCompany,
+      byHandOnly: false,
+      answer: request.answer,
+      reminder: request.reminder,
+      reminderAfterDays: request.reminderAfterDays,
+      remindedAt: request.remindedAt,
+      regulator: null,
+      autopilotSendsIt: false,
+      now: new Date('2027-01-05T12:00:00Z'),
+    });
 
   it.each(fixtureNames())('has a place for every request in %s', (name) => {
     const all = [...statuses(name).values()];
@@ -228,6 +232,29 @@ describe('[status-mapping] states read from upstream', () => {
     ['req-9be50a2d', 'needs_escalation', 'Their only form demands ID'],
   ])('gives %s the inputs that make it %s / "%s"', (ref, bucket, label) => {
     expect(statuses('v1228').get(ref)).toMatchObject({ kind: 'mapped', bucket, label });
+  });
+
+  it('says how long we wait for each request that waits', () => {
+    const waiting = fixtureNames()
+      .flatMap((name) => [...statuses(name).values()])
+      .filter((status) => status.kind === 'mapped' && status.bucket === 'waiting_on_broker');
+    expect(waiting).toHaveLength(11);
+    for (const status of waiting) {
+      expect(status).toHaveProperty('note', 'We wait 30 days before a reminder.');
+    }
+  });
+
+  it('puts an answer that waits after an opt-out in front of the person', () => {
+    const state = JSON.parse(fixtureText('v1228')) as {
+      requests: Record<string, Record<string, unknown>>;
+    };
+    // The one whose answer waits. Then the broker reports the opt-out, as in the live tests.
+    Object.assign(state.requests['req-55598c7a'] ?? {}, { state: 'suppressed' });
+    const request = parseUpstreamRecord(JSON.stringify(state)).requests.find(
+      ({ ref }) => ref === 'req-55598c7a',
+    );
+    if (request === undefined) throw new Error('Expected the request');
+    expect(statusOf(request)).toMatchObject({ bucket: 'needs_you', label: 'Answer drafted' });
   });
 });
 
@@ -258,7 +285,6 @@ describe('[read-state-defensively] parseUpstreamState', () => {
       log: [],
       sentIds: [],
       sendRefused: false,
-      answerQueued: false,
       hasFormSheet: false,
       extra: {},
     });
@@ -289,15 +315,6 @@ describe('[read-state-defensively] parseUpstreamState', () => {
     expect(seconds(request.remindedAt)).toBe(MARKED);
     expect(request.sendRefused).toBe(true);
     expect(request.extra).toEqual({});
-  });
-
-  it('counts only an answer as a queued answer, not a reminder or a final notice', () => {
-    const queued = (label: string): boolean =>
-      only(stateWith({}, { mail: [{ ref: 'req-1', label }] })).answerQueued;
-
-    expect(queued('answer-wants_details')).toBe(true);
-    expect(queued('reminder')).toBe(false);
-    expect(queued('final-notice')).toBe(false);
   });
 
   it('reads a state with no requests yet', () => {

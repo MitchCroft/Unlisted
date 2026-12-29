@@ -1,7 +1,6 @@
 import type {
   AddReplyResult,
   FormProblem,
-  LetterId,
   MailboxLogin,
   PastedReply,
   PersonId,
@@ -12,6 +11,7 @@ import type {
   RequestRef,
   SendOptions,
   SendResult,
+  ShownLetter,
   StopSignal,
   UpstreamGateway,
   UpstreamRecord,
@@ -59,14 +59,14 @@ export class VersionCheckedGateway implements UpstreamGateway {
     return this.inner.prepare(personId, what, stop);
   }
 
-  async setAside(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void> {
+  async setAside(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void> {
     await this.requireSupportedVersion(stop);
-    return this.inner.setAside(personId, letter, stop);
+    return this.inner.setAside(personId, shown, stop);
   }
 
-  async markSent(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void> {
+  async markSent(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void> {
     await this.requireSupportedVersion(stop);
-    return this.inner.markSent(personId, letter, stop);
+    return this.inner.markSent(personId, shown, stop);
   }
 
   async listForms(personId: PersonId, stop: StopSignal): Promise<readonly WaitingForm[]> {

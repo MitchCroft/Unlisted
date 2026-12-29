@@ -1,6 +1,6 @@
 import { access, constants, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import type { Logger, StopSignal } from '@unlisted/core';
+import { UpstreamError, type Logger, type StopSignal } from '@unlisted/core';
 import { buildJobEnvironment, type JobEnvironmentInput } from '../job-environment.js';
 import { UpstreamMcpError } from './errors.js';
 import { JsonRpcProcess, type McpCommand } from './json-rpc-process.js';
@@ -19,8 +19,8 @@ export function upstreamMcpCommand(python: string): McpCommand {
 }
 
 /**
- * How long a server gets to stop by itself before it is killed. When the app stops, it gives a job 5
- * seconds to end, and this has to leave some of that over.
+ * How long a server gets to stop by itself before it is killed. When the app stops, it gives a job 6.5
+ * seconds to end (`stopWithinMs` in packages/jobs), and this has to leave some of that over.
  */
 export const STOP_GRACE_MS = 3_000;
 
@@ -76,9 +76,10 @@ export class UpstreamMcpClient {
     try {
       return await this.runSession(job, work, stop);
     } catch (error) {
-      if (error instanceof UpstreamMcpError) {
+      // Neither message has anything from upstream or from a library in it.
+      if (error instanceof UpstreamMcpError || error instanceof UpstreamError) {
         this.options.logger.warn('Upstream job failed', {
-          failure: error.failure,
+          failure: error instanceof UpstreamError ? error.problem : error.failure,
           reason: error.message,
         });
       }
