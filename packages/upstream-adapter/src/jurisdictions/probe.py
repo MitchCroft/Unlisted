@@ -1,11 +1,14 @@
 """Ask an installed upstream package what it knows about every place it supports, and print it as JSON.
 
-Usage: python3 -I -B probe.py UPSTREAM_DIRECTORY AS_OF
+Usage: python3 -I -B probe.py UPSTREAM_DIRECTORY AS_OF [PLACE ...]
 
 UPSTREAM_DIRECTORY holds the unpacked `fuck_data_brokers` package. AS_OF (YYYY-MM-DD) is the date upstream is told it
 is. Nothing leaves this machine: every connection that is not to the machine itself is refused and reported, and proxies
 are ignored, because one on this machine would pass a request on. Upstream is imported
 and used as it is; the person is made up and lives in a temporary folder that is deleted afterwards.
+
+With places, it prints something else: how many letters and forms upstream really makes for local brokers in each, which
+takes much longer and checks the numbers in the export.
 """
 
 import calendar
@@ -109,6 +112,23 @@ def change_dates(laws, set_day, law, first_day, days):
     return changes
 
 
+def written_to_local(run_tool, storage, place):
+    """Has upstream make every first letter and form for a new person in this place, and counts those to local brokers."""
+    with tempfile.TemporaryDirectory(prefix='unlisted-probe-') as home:
+        os.environ['FDB_HOME'] = home
+        run_tool('fdb_setup', {**PERSON, 'place': place})
+        run_tool('fdb_import_brokers', {})
+        while run_tool('fdb_write_letters', {'limit': 500, 'accept_warning': 'yes'})['letters']:
+            pass
+        run_tool('fdb_forms', {'limit': 500})
+        state = storage.load()
+        counts = {'email': 0, 'form': 0}
+        for request in state['requests'].values():
+            if 'only' in state['brokers'][request['broker']]:
+                counts['form' if request.get('via') == 'form' else 'email'] += 1
+        return counts
+
+
 def count_local(laws, regions, place, brokers):
     """Brokers that upstream lists for this place and not for every place. Sellers of work contacts are counted apart,
     because upstream writes to none of them until the person asks for it."""
@@ -188,6 +208,10 @@ def main():
     first_day = calendar.timegm(time.strptime(as_of, '%Y-%m-%d')) + DAY // 2
     now = [first_day]
     clock.now = lambda: now[0]
+
+    if sys.argv[3:]:
+        print(json.dumps({place: written_to_local(run_tool, storage, place) for place in sys.argv[3:]}))
+        return
 
     def set_day(stamp):
         now[0] = stamp

@@ -19,6 +19,7 @@ const list: PlaceList = {
     { key: 'panama', countries: ['PA'] },
     { key: 'uruguay', countries: ['UY'] },
     { key: 'hong_kong', countries: ['HK'] },
+    { key: 'china', countries: ['CN'] },
     { key: 'other', countries: 'any' },
   ],
   countries: [
@@ -35,12 +36,16 @@ const list: PlaceList = {
     { code: 'PA', name: 'Panama', otherNames: [] },
     { code: 'UY', name: 'Uruguay', otherNames: [] },
     { code: 'HK', name: 'Hong Kong', otherNames: ['hk', 'hongkongchina', '香港'] },
+    { code: 'CN', name: 'Mainland China', otherNames: ['china'] },
+    { code: 'NA', name: 'Namibia', otherNames: [] },
     { code: 'GE', name: 'Georgia', otherNames: [] },
     { code: 'KE', name: 'Kenya', otherNames: [] },
   ],
   regions: [
     { country: 'US', code: 'CO', name: 'Colorado', place: 'colorado' },
     { country: 'US', code: 'TX', name: 'Texas', place: 'texas' },
+    { country: 'US', code: 'DC', name: 'District of Columbia', place: 'us_other' },
+    { country: 'US', code: 'WA', name: 'Washington', place: 'us_other' },
     { country: 'US', code: 'FL', name: 'Florida', place: 'us_other' },
     { country: 'US', code: 'GA', name: 'Georgia', place: 'us_other' },
     { country: 'US', code: 'MT', name: 'Montana', place: 'montana' },
@@ -68,10 +73,12 @@ describe('[jurisdictions] a place that the rest of the address contradicts stops
     ['colorado', 'United States', 'Ohio', 'region-elsewhere', 'us_other'],
     ['us_other', 'United States', 'Colorado', 'region-elsewhere', 'colorado'],
     ['canada_other', 'Canada', 'Québec', 'region-elsewhere', 'quebec'],
-    ['australia', 'Australia', 'Hong Kong', 'region-elsewhere', 'hong_kong'],
-    ['australia', 'Australia', 'Kowloon, Hong Kong', 'region-elsewhere', 'hong_kong'],
-    ['eu', 'Bulgaria', 'Montana', 'region-elsewhere', 'montana'],
-    ['australia', 'Australia', 'Texas', 'region-elsewhere', 'texas'],
+    ['australia', 'Australia', 'Hong Kong', 'region-elsewhere', null],
+    ['australia', 'Australia', 'Kowloon, Hong Kong', 'region-elsewhere', null],
+    ['eu', 'Bulgaria', 'Montana', 'region-elsewhere', null],
+    ['australia', 'Australia', 'Texas', 'region-elsewhere', null],
+    ['colorado', 'United States', 'El Paso, TX 79901', 'region-elsewhere', 'texas'],
+    ['canada_other', 'Canada', 'Montréal QC H2X 1Y4', 'region-elsewhere', 'quebec'],
   ])('%s with country "%s" and region "%s"', (place, country, region, reason, suggested) => {
     expect(check(place, country, region)).toEqual({ outcome: 'stop', reason, suggested });
   });
@@ -81,6 +88,18 @@ describe('[jurisdictions] a place that the rest of the address contradicts stops
       outcome: 'stop',
       reason: 'country-elsewhere',
       suggested: 'australia',
+    });
+  });
+
+  // Upstream refuses both, so suggesting the one for the other would send the person in a circle.
+  it.each([
+    ['hong_kong', 'country-elsewhere'],
+    ['china', 'region-elsewhere'],
+  ])('suggests nothing for %s when no place fits the address as it is written', (place, reason) => {
+    expect(check(place, 'China', 'Hong Kong')).toEqual({
+      outcome: 'stop',
+      reason,
+      suggested: null,
     });
   });
 
@@ -108,6 +127,7 @@ describe('[jurisdictions] a place that the rest of the address contradicts stops
 describe('[jurisdictions] an unclear address asks the person to confirm', () => {
   it.each([
     ['a country nobody recognises', 'australia', 'Down under', '', 'country-unclear'],
+    ['"N/A", which is not Namibia', 'other', 'N/A', '', 'country-unclear'],
     ['two countries at once', 'australia', 'Australia / Kenya', '', 'country-unclear'],
     [
       'a region that is no known state',
@@ -123,6 +143,14 @@ describe('[jurisdictions] an unclear address asks the person to confirm', () => 
       'australia',
       'Australia',
       'Kowloon Hong Kong',
+      'region-unclear',
+    ],
+    ['the same with an accent', 'australia', 'Australia', 'Kowloon Hóng Kong', 'region-unclear'],
+    [
+      'a small word that is also a code',
+      'colorado',
+      'United States',
+      'living in co',
       'region-unclear',
     ],
     ['a town named after a state', 'australia', 'Australia', 'Texas, Queensland', 'region-unclear'],
@@ -147,6 +175,9 @@ describe('[jurisdictions] an address that fits its place goes on', () => {
     ['colorado', 'usa', 'co'],
     ['colorado', 'United States', 'Denver, CO'],
     ['colorado', 'United States', ''],
+    ['colorado', 'United States', 'Denver CO 80202-1234'],
+    ['us_other', 'United States', 'Washington DC'],
+    ['us_other', 'United States', 'Seattle WA'],
     ['us_other', 'United States', 'Georgia'],
     ['quebec', 'Canada', 'QC'],
     ['canada_other', 'Canada', 'Ontario'],
@@ -157,6 +188,8 @@ describe('[jurisdictions] an address that fits its place goes on', () => {
     ['australia', 'Australia', 'New South Wales'],
     ['australia', 'Australia', 'South Australia'],
     ['australia', 'AU', 'WA'],
+    ['australia', 'Australia', 'N/A'],
+    ['other', 'NA', ''],
     ['hong_kong', 'Hong Kong, China', 'Kowloon'],
     ['other', 'Kenya', 'Nairobi'],
     ['other', 'Georgia', 'Georgia'],

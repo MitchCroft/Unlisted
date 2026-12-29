@@ -164,7 +164,12 @@ describe('[jurisdictions] recorded facts for 1.0.0.post202612281558', () => {
   });
 
   it('has these numbers of local brokers', () => {
-    expect(place('australia').localBrokers).toEqual({ email: 8, form: 4, workContacts: 0 });
+    const numbers = (key: string): unknown => place(key).localBrokers;
+    expect(numbers('australia')).toEqual({ email: 8, form: 4, workContacts: 0 });
+    expect(numbers('uk')).toEqual({ email: 38, form: 3, workContacts: 3 });
+    expect(numbers('canada_other')).toEqual({ email: 3, form: 1, workContacts: 1 });
+    expect(numbers('quebec')).toEqual({ email: 3, form: 1, workContacts: 1 });
+    expect(numbers('colorado')).toEqual({ email: 8, form: 18, workContacts: 1 });
     expect(place('india').localBrokers.workContacts).toBe(3);
     const none = keysWhere(({ localBrokers: { email, form, workContacts } }) => {
       return email + form + workContacts === 0;
