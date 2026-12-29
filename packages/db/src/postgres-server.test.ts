@@ -1,6 +1,8 @@
 import { cp } from 'node:fs/promises';
+import { inspect } from 'node:util';
 import { asAccountId } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
+import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
@@ -96,6 +98,34 @@ describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', ()
       });
       await expect(cutOff).rejects.toThrow();
       await expect(preparePostgres(connect(), APP)).resolves.toMatchObject({ dialect: 'postgres' });
+    });
+  });
+});
+
+describe.skipIf(serverUrl === undefined)('[logging] real Postgres server', () => {
+  it('keeps stored values out of errors, in and out of a transaction', async () => {
+    const marker = 'marker-5f1c';
+    await withServerDatabase(async (connect) => {
+      const { db } = await preparePostgres(connect(), APP);
+      await db.execute('CREATE TABLE late (value text UNIQUE DEFERRABLE INITIALLY DEFERRED)');
+      const insertTwice = sql`insert into late values (${marker}), (${marker})`;
+      const failures = [
+        () => db.execute(insertTwice),
+        () => db.transaction((transaction) => transaction.execute(insertTwice)),
+        () =>
+          db.transaction((transaction) =>
+            transaction.execute(sql`select ${marker}::text::integer`),
+          ),
+      ];
+      const codes: unknown[] = [];
+      for (const failure of failures) {
+        const error: unknown = await failure().catch((reason: unknown) => reason);
+        const printed = inspect(error, { depth: null, showHidden: true });
+        expect(printed).toContain('Postgres query failed');
+        expect(printed).not.toContain(marker);
+        codes.push(error instanceof Error && 'code' in error ? error.code : undefined);
+      }
+      expect(codes).toEqual(['23505', '23505', '22P02']);
     });
   });
 });
