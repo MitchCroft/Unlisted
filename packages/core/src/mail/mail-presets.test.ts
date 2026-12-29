@@ -7,48 +7,58 @@ import {
   type SupportedMailPreset,
 } from './mail-presets.js';
 
+const MADE_UP_NAME = 'made-up-person';
+
+/** Put together here, because a whole address at a real provider could be somebody's. */
+const at = (domain: string): string => `${MADE_UP_NAME}@${domain}`;
+
 describe('[mail-presets] the preset that is offered first', () => {
-  it.each(['zoe@gmail.com', 'zoe@googlemail.com', ' Zoe@GMail.com '])(
-    'is Gmail for the Gmail address %j',
-    (address) => {
-      expect(presetForAddress(address).id).toBe('gmail');
+  it.each(['gmail.com', 'googlemail.com', 'GMail.com '])(
+    'is Gmail for a Gmail address at %j',
+    (domain) => {
+      expect(presetForAddress(` ${at(domain)}`).id).toBe('gmail');
     },
   );
 
   it.each([
-    'zoe@example.org',
-    'zoe@gmail.com.example.org',
-    'zoe@nothotmail.com',
-    'hotmail.com@example.org',
-    'zoe@live.example.org',
-    'hotmail.com',
-    '',
-  ])('is Gmail when nothing matches, as for %j', (address) => {
-    expect(presetForAddress(address).id).toBe('gmail');
+    'example.org',
+    'gmail.com.example.org',
+    'hotmail.com.example.org',
+    'live.example.org',
+    'nothotmail.com',
+  ])('is Gmail when nothing matches, as at %j', (domain) => {
+    expect(presetForAddress(at(domain)).id).toBe('gmail');
   });
+
+  it.each(['hotmail.com@example.org', 'hotmail.com', ''])(
+    'is Gmail when only the text before the @ matches, or there is no address, as for %j',
+    (address) => {
+      expect(presetForAddress(address).id).toBe('gmail');
+    },
+  );
 });
 
 describe('[mail-presets] addresses that Microsoft gives to people', () => {
   it.each([
-    'zoe@outlook.com',
-    'zoe@hotmail.com',
-    'zoe@live.com',
-    'ZOE@HOTMAIL.COM',
-    ' zoe@hotmail.com ',
-    'zoe@hotmail.com.',
-    'zoe@hotmail.co.uk',
-    'zoe@live.com.au',
-    'zoe@outlook.fr',
-    'zoe@msn.com',
-  ])('refuses %j, says why, and says what to do instead', (address) => {
-    const preset = presetForAddress(address);
+    'outlook.com',
+    'hotmail.com',
+    'live.com',
+    'HOTMAIL.COM',
+    'hotmail.com ',
+    'hotmail.com.',
+    'hotmail.co.uk',
+    'live.com.au',
+    'outlook.fr',
+    'msn.com',
+  ])('refuses an address at %j, says why, and says what to do instead', (domain) => {
+    const preset = presetForAddress(at(domain));
     expect(preset.status).toBe('unsupported');
     if (preset.status !== 'unsupported') return;
     expect(preset.reason).toMatch(/Microsoft/);
     expect(preset.reason).toMatch(/different address/);
     expect(preset.reason).toMatch(/Gmail/);
     expect(preset.reason).toMatch(/send page/);
-    expect(preset.reason).not.toContain(address.trim());
+    expect(preset.reason).not.toContain(MADE_UP_NAME);
   });
 });
 
@@ -60,8 +70,8 @@ describe('[mail-presets] the settings of a preset', () => {
   };
 
   it('fills in everything for Gmail, with the whole address as the user name', () => {
-    expect(mailSettingsFor(find('gmail'), 'zoe@gmail.com')).toEqual({
-      username: 'zoe@gmail.com',
+    expect(mailSettingsFor(find('gmail'), at('gmail.com'))).toEqual({
+      username: at('gmail.com'),
       sending: { host: 'smtp.gmail.com', port: 587, security: 'starttls' },
       reading: { host: 'imap.gmail.com', port: 993, security: 'ssl' },
     });
