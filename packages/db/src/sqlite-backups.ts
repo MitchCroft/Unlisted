@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { Clock, Logger } from '@unlisted/core';
-import type Database from 'better-sqlite3';
+import Database from 'better-sqlite3';
 
 /** The owner's decision in issue #61: at most this many copies, and none older than this. */
 const COPIES_TO_KEEP = 3;
@@ -67,7 +67,7 @@ function copiesOf(path: string): Copy[] {
 
 /**
  * Makes sure `backups/` beside the database holds a complete copy of it as it is now, named after
- * the version it holds. The copy gets its final name only when it is finished, and an existing backup
+ * the version it holds and the time this start will record for the upgrade. The copy gets its final name only when it is finished, and an existing backup
  * is never replaced. The caller holds the start lock, so no other process can take the name in
  * between.
  *
@@ -79,9 +79,10 @@ export function backUp(
   client: Database.Database,
   path: string,
   version: number,
-  { clock, logger }: { readonly clock: Clock; readonly logger?: Logger | undefined },
+  startedAt: Date,
+  logger: Logger | undefined,
 ): string {
-  const stamp = clock.now().toISOString().replace(/[:.]/g, '-');
+  const stamp = startedAt.toISOString().replace(/[:.]/g, '-');
   const name = join(backupFolder(path), `${basename(path)}.v${String(version)}.${stamp}`);
   const file = `${name}${BACKUP_SUFFIX}`;
   const partial = `${name}${PARTIAL_SUFFIX}`;
@@ -112,20 +113,43 @@ function discard(partial: string, logger: Logger | undefined): void {
 
 /** A start that was cut off leaves part of a copy, which holds personal data and helps nobody. */
 export function removeUnfinishedBackups(path: string, logger: Logger | undefined): void {
-  removeFiles(path, logger, () =>
+  const choose = (): string[] =>
     filesOf(path)
       .filter(({ rest }) => PARTIAL.test(rest))
-      .map(({ file }) => file),
-  );
+      .map(({ file }) => file);
+  // Said here and not again where old copies are removed, so that each start says it once.
+  removeFiles(path, logger, choose, () => {
+    logger?.warn(
+      'Old copies of the database are not removed, because "backups" beside it is not a real folder',
+    );
+  });
+}
+
+/** What the database says about one of its upgrades. */
+export interface RecordedUpgrade {
+  /** The version the upgrade reached. */
+  readonly version: number;
+  /** In milliseconds. Null for an upgrade from before times were recorded; damaged data can be anything. */
+  readonly appliedAt: unknown;
+}
+
+interface Situation {
+  readonly now: number;
+  readonly upgradeTimes: ReadonlyMap<number, number>;
+  /** The version the database had before its latest upgrade. */
+  readonly latestUpgradeFrom: number | undefined;
+  /** The copy this start relied on. */
+  readonly justUsed: string | undefined;
 }
 
 /**
  * Removes the copies that are no longer needed. Only for a start that has succeeded: after a failed
  * one, any of them may be what the operator needs.
  *
- * The newest copy always stays, whatever its age, and so does the one this start relied on. A copy
- * dated in the future is left alone and not counted, because either its date or the clock is wrong
- * and its age cannot be known.
+ * The clock may be wrong now or may have been wrong when a copy was made, so a copy stays whenever
+ * that is in doubt. A copy dated in the future is left alone and not counted, because either its
+ * date or the clock is wrong and its age cannot be known. So is one that holds another version than
+ * its name says: the app never makes one, so somebody has renamed it.
  */
 export function removeOldBackups(
   path: string,
@@ -133,43 +157,192 @@ export function removeOldBackups(
     clock,
     logger,
     justUsed,
+    readUpgrades,
   }: {
     readonly clock: Clock;
     readonly logger?: Logger | undefined;
     readonly justUsed: string | undefined;
+    /** The upgrades the open database has recorded. */
+    readonly readUpgrades: () => readonly RecordedUpgrade[];
   },
 ): void {
   const now = clock.now().getTime();
   const removed = removeFiles(path, logger, () => {
-    const datable = copiesOf(path).filter(({ takenAt }) => takenAt <= now);
-    const needed = datable.filter(({ file }, place) => place === 0 || file === justUsed);
-    const others = datable.filter((copy) => !needed.includes(copy));
-    return others
-      .filter(
-        ({ takenAt }, place) =>
-          needed.length + place >= COPIES_TO_KEEP || now - takenAt > DAYS_TO_KEEP * DAY_MS,
-      )
-      .map(({ file }) => file);
+    const upgrades = readUpgrades();
+    const upgradeTimes = timesOf(upgrades);
+    const situation = {
+      now,
+      upgradeTimes,
+      latestUpgradeFrom: latestUpgradeFrom(upgradeTimes),
+      justUsed,
+    };
+    const datable = copiesOf(path)
+      .filter(({ takenAt }) => takenAt <= now)
+      .map((copy) => ({ ...copy, holds: versionInside(copy.file) }))
+      .filter(({ version, holds }) => holds === undefined || holds === version);
+    // Twice, so that a damaged copy never takes the place of a whole one, and is not removed sooner
+    // than a whole one either: part of it may still be of use.
+    const needed = new Set([
+      ...neededOf(datable, situation),
+      ...neededOf(
+        datable.filter(({ holds }) => holds !== undefined),
+        situation,
+      ),
+    ]);
+    const old = datable.filter((copy) => !needed.has(copy)).map(({ file }) => file);
+    const doubt = doubtAboutClock(upgrades, now);
+    if (old.length > 0 && doubt !== undefined) {
+      logger?.warn(doubt.message, { kept: old.length, ...doubt.fields });
+      return [];
+    }
+    return old;
   });
   if (removed > 0) logger?.info('Removed old copies of the database', { removed });
 }
 
+function timesOf(upgrades: readonly RecordedUpgrade[]): Map<number, number> {
+  return new Map(
+    upgrades.flatMap(({ version, appliedAt }) =>
+      isTime(appliedAt) ? [[version, appliedAt] as const] : [],
+    ),
+  );
+}
+
+/** One upgrade can take several steps, which all have the same time. */
+function latestUpgradeFrom(times: ReadonlyMap<number, number>): number | undefined {
+  const reached = Math.max(...times.keys());
+  const steps = [...times].filter(([, time]) => time === times.get(reached));
+  return steps.length === 0 ? undefined : Math.min(...steps.map(([version]) => version)) - 1;
+}
+
+/** False for damaged data, also for a number too large to be a date. */
+function isTime(value: unknown): value is number {
+  return typeof value === 'number' && !Number.isNaN(new Date(value).getTime());
+}
+
+/**
+ * Why no copy may be removed now, and what the operator can do. Undefined when the clock is no
+ * earlier than any recorded upgrade.
+ */
+function doubtAboutClock(
+  upgrades: readonly RecordedUpgrade[],
+  now: number,
+): { message: string; fields: Record<string, string> } | undefined {
+  const byHand =
+    'You can delete the ones you do not need by hand, in the "backups" folder beside the database.';
+  const recorded = upgrades.map(({ appliedAt }) => appliedAt).filter((time) => time !== null);
+  const times = recorded.filter(isTime);
+  if (times.length < recorded.length) {
+    return {
+      message:
+        'Old copies of the database are not removed, because the recorded time of an upgrade is ' +
+        `damaged. This lasts until that record is repaired. ${byHand}`,
+      fields: {},
+    };
+  }
+  const latest = Math.max(...times);
+  if (latest <= now) return undefined;
+  return {
+    message:
+      'Old copies of the database are not removed, because the clock is earlier than an upgrade ' +
+      `this database has recorded. This lasts until the clock reaches the time in "until". ${byHand}`,
+    fields: { until: new Date(latest).toISOString() },
+  };
+}
+
+/**
+ * The newest copies, and the one from just before the latest upgrade. That one is told by its
+ * version as well as by its date, because an upgrade with the clock far behind gives it an old date.
+ * The highest version is not always it: after a restore, copies of later versions can remain.
+ */
+function neededOf<T extends Copy>(copies: readonly T[], situation: Situation): T[] {
+  const { now, upgradeTimes, latestUpgradeFrom: from, justUsed } = situation;
+  const newest = Math.max(...copies.map(({ takenAt }) => takenAt));
+  const highest = Math.max(...copies.map(({ version }) => version));
+  return copies.filter((copy) => {
+    // Copies with the same time all count as the newer one, because their order is unknown.
+    const newer = copies.filter(({ takenAt }) => takenAt > copy.takenAt);
+    return (
+      copy.takenAt === newest ||
+      copy.file === justUsed ||
+      (newer.length < COPIES_TO_KEEP && now - copy.takenAt <= DAYS_TO_KEEP * DAY_MS) ||
+      ((copy.version === highest || copy.version === from) &&
+        mayBeLastOfItsVersion(copy, copies, upgradeTimes.get(copy.version + 1)))
+    );
+  });
+}
+
+/**
+ * Several copies of one version are left by upgrades that failed first. The copy of an upgrade has
+ * the time recorded for that upgrade, unless it used an earlier copy again. So a copy dated after it
+ * shows that the dates cannot be trusted, and then it may be any.
+ */
+function mayBeLastOfItsVersion(
+  copy: Copy,
+  copies: readonly Copy[],
+  upgradedAt: number | undefined,
+): boolean {
+  const newest = Math.max(
+    ...copies.filter(({ version }) => version === copy.version).map(({ takenAt }) => takenAt),
+  );
+  return copy.takenAt === newest || (upgradedAt !== undefined && newest > upgradedAt);
+}
+
+/**
+ * The version of the database in a copy, or undefined when the copy is cut short or cannot be read.
+ * Reads only its first pages, so damage further on is not noticed.
+ */
+function versionInside(file: string): number | undefined {
+  let client: Database.Database | undefined;
+  try {
+    // SQLite would leave files beside a copy that somebody has switched to a write-ahead log.
+    if (usesWriteAheadLog(file)) return undefined;
+    client = new Database(file, { readonly: true, fileMustExist: true, timeout: 0 });
+    const pages = client.pragma('page_count', { simple: true });
+    const pageSize = client.pragma('page_size', { simple: true });
+    if (Number(pages) * Number(pageSize) !== statSync(file).size) return undefined;
+    const tables = client
+      .prepare<[], string>(`SELECT name FROM sqlite_master WHERE type = 'table'`)
+      .pluck()
+      .all();
+    // The app copies only databases with tables. SQLite takes an empty file for one with none.
+    if (tables.length === 0) return undefined;
+    if (!tables.includes('__drizzle_migrations')) return 0;
+    return client.prepare<[], number>('SELECT count(*) FROM __drizzle_migrations').pluck().get();
+  } catch {
+    return undefined;
+  } finally {
+    client?.close();
+  }
+}
+
+function usesWriteAheadLog(file: string): boolean {
+  const handle = openSync(file, 'r');
+  try {
+    // The file format's "write version" and "read version": 2 stands for a write-ahead log.
+    const versions = Buffer.alloc(2);
+    readSync(handle, versions, 0, 2, 18);
+    return versions.includes(2);
+  } finally {
+    closeSync(handle);
+  }
+}
+
 /**
  * Removes the files `choose` names from the database's own folder and returns how many went. When
- * `backups` is a link, nothing in the folder it leads to is touched.
+ * `backups` is a link, nothing in the folder it leads to is touched and `onLink` is called.
  */
 function removeFiles(
   path: string,
   logger: Logger | undefined,
   choose: () => readonly string[],
+  onLink?: () => void,
 ): number {
   try {
     const folder = lstatSync(backupFolder(path), { throwIfNoEntry: false });
     if (folder === undefined) return 0;
     if (!folder.isDirectory()) {
-      logger?.warn(
-        'Old copies of the database are not removed, because "backups" beside it is not a real folder',
-      );
+      onLink?.();
       return 0;
     }
     return unlinkEach(choose(), logger);
