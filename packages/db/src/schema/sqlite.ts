@@ -11,12 +11,14 @@ import {
 import type {
   AccountRole,
   AppEvent,
+  ConsentFor,
   EventKind,
   EventSeverity,
   JobArguments,
   JobKind,
   JobState,
   PersonRight,
+  StartingSet,
 } from '@unlisted/core';
 import type { AuditDetails, AuthProviderKind, Settings } from './types.js';
 
@@ -93,6 +95,10 @@ export const identity = sqliteTable(
   ],
 );
 
+/**
+ * A migration that rebuilds this table has to drop the trigger `consent_not_deleted` first, and make it
+ * again at the end (docs/architecture/decisions, 0010).
+ */
 export const person = sqliteTable(
   'person',
   {
@@ -103,13 +109,59 @@ export const person = sqliteTable(
       .notNull()
       .references(() => account.id, { onDelete: 'restrict' }),
     displayName: text('display_name').notNull(),
-    /** Null until onboarding has asked where the person lives. */
+    /**
+     * What letters state about the person (`PersonProfile`), from here to `jurisdiction`, which is the
+     * place. Without a value there is nothing to state. Every change of one of them adds one to
+     * `profileVersion`; 0 means that nobody has filled them in.
+     */
+    fullName: text('full_name'),
+    email: text('email'),
+    otherEmails: json('other_emails').$type<readonly string[]>().notNull().default([]),
+    replyOnly: flag('reply_only').notNull().default(false),
+    city: text('city'),
+    region: text('region'),
+    country: text('country'),
     jurisdiction: text('jurisdiction'),
+    profileVersion: integer('profile_version').notNull().default(0),
+    startingSet: text('starting_set').$type<StartingSet>().notNull().default('people-search'),
     reviewMode: text('review_mode').notNull(),
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),
+    /**
+     * When the person's folder was made. Only `KnownPeople.recordFolder` fills it, and nothing ever
+     * empties it: a person without it is given a new, empty folder, and brokers are written to again.
+     */
+    folderMadeAt: time('folder_made_at'),
   },
   (table) => [index('person_owner_idx').on(table.ownerAccountId)],
+);
+
+/**
+ * Every consent that was given for a person. Rows are only added: triggers in the migration refuse a
+ * change, and a consent goes only together with the person. The one that counts is the last, if it was
+ * given for the details as they are now.
+ */
+export const consent = sqliteTable(
+  'consent',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    /** 1, 2, 3 and so on for each person, in the order in which they were given. */
+    number: integer('number').notNull(),
+    /** `person.profile_version` of the details it was given for. */
+    profileVersion: integer('profile_version').notNull(),
+    /** No foreign key, as in `audit_event`: it stays known when the account is deleted. */
+    givenBy: text('given_by').notNull(),
+    givenAt: time('given_at').notNull(),
+    givenFor: text('given_for').$type<ConsentFor>().notNull(),
+    /** All of the text that was agreed to. It is the same for everybody, so it says nothing personal. */
+    wording: text('wording').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'consent_pk', columns: [table.personId, table.number] }),
+    check('consent_given_for_check', sql`${table.givenFor} in ('self', 'guardian')`),
+  ],
 );
 
 export const personAccess = sqliteTable(

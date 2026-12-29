@@ -1,3 +1,4 @@
 export * from './open-database.js';
 export * from './credentials/index.js';
 export * from './jobs/index.js';
+export * from './people/index.js';
