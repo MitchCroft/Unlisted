@@ -17,12 +17,7 @@ export interface ProbeResult {
 
 /** Runs probe.py against an unpacked upstream package. Takes about ten seconds. */
 export async function runProbe(upstreamDirectory: string, asOf: string): Promise<ProbeResult> {
-  const { stdout } = await promisify(execFile)(
-    'python3',
-    ['-I', '-B', PROBE, upstreamDirectory, asOf],
-    { env: ENVIRONMENT, timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
-  );
-  const result: unknown = JSON.parse(stdout);
+  const result = await runScript([upstreamDirectory, asOf]);
   if (
     typeof result !== 'object' ||
     result === null ||
@@ -36,4 +31,22 @@ export async function runProbe(upstreamDirectory: string, asOf: string): Promise
     export: parseJurisdictionExport(result.export),
     blockedHosts: result.blockedHosts.map(String),
   };
+}
+
+/** The first letters and forms that upstream really makes for local brokers, for each place. */
+export async function countWritten(
+  upstreamDirectory: string,
+  asOf: string,
+  places: readonly string[],
+): Promise<unknown> {
+  return runScript([upstreamDirectory, asOf, ...places]);
+}
+
+async function runScript(args: readonly string[]): Promise<unknown> {
+  const { stdout } = await promisify(execFile)('python3', ['-I', '-B', PROBE, ...args], {
+    env: ENVIRONMENT,
+    timeout: TIMEOUT_MS,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return JSON.parse(stdout) as unknown;
 }
