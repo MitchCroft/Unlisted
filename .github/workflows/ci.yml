@@ -38,7 +38,7 @@ jobs:
       # output is thrown away, so it cannot change that search, and it does no harm if it is still running.
       - name: Read the disk in advance
         run: |
-          nohup bash -c 'date +"%T start"; find / "(" -path /proc -o -path /var -o -path /usr/local/lib/android ")" -prune -o -type s -print; date +"%T end"' > "$RUNNER_TEMP/read.log" 2>/dev/null < /dev/null &
+          nohup bash -c 'date +"%T start"; find / -mindepth 1 -maxdepth 4 "(" -path /proc -o -path /var -o -path /usr/local/lib/android ")" -prune -o -type d -print0 | xargs -0 -n 20 -P 16 sh -c '"'"'for d; do case $d in /*/*/*/*) find "$d" -type s;; esac; done'"'"' sh; date +"%T end"' > "$RUNNER_TEMP/read.log" 2>/dev/null < /dev/null &
       # The last step runs upstream's code, so this job keeps no token on disk and saves no npm cache:
       # other workflows, with more rights, would use that cache.
       - uses: actions/checkout@v7
