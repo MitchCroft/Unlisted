@@ -26,12 +26,17 @@ import type { Logger } from '@unlisted/core';
  *   `throw undefined`
  * - an `onListen` hook or a trailer that rejects with nothing. The trailer also sends the word
  *   "undefined"
+ * - work that stops because a handler of ours cut the connection, when that handler passed on the
+ *   error of another connection that was lost: see `closedFromOutside`
  *
  * Fastify tells nobody about these. The tests notice if that changes, but not if a later Fastify
  * starts to drop something else.
  *
- * Work that waits on `request.signal` and stops because the person left has not failed, so that is
- * not logged either.
+ * Work that waits on `request.signal`, or reads an upload as a stream from `request.raw`, and stops
+ * because the person left has not failed, so that is not logged either. But the person leaving is
+ * logged as a failure if the handler hides that it is the cause. So let the error of an upload through
+ * as it is and not inside another one, and pass the reason on to an `AbortController` of your own, as
+ * in `own.abort(signal.reason)`.
  *
  * Also know this before you use one of these:
  *
@@ -148,48 +153,74 @@ const CLOSED_EARLY = 'ERR_STREAM_PREMATURE_CLOSE';
 /**
  * Whether the error only says that the person closed the page or lost the connection. A stream that
  * stops too early gives the same code. But then the connection is still there, or was closed by us
- * because of that error, which the socket remembers. And once the whole answer was sent, nobody left
- * it early: Node calls it destroyed then too.
+ * because of that error, which the socket remembers, or the request lost its socket to a `pipeline`
+ * that failed. And once the whole answer was sent, nobody left it early: Node calls it destroyed then
+ * too.
  */
 function personLeft(error: unknown, reply: FastifyReply): boolean {
+  const socket = socketOf(reply);
   return (
     property(error, 'code') === CLOSED_EARLY &&
     reply.raw.destroyed &&
     !reply.raw.writableFinished &&
-    property(property(reply.request.raw.socket, 'errored'), 'code') !== CLOSED_EARLY
+    socket !== null &&
+    property(property(socket, 'errored'), 'code') !== CLOSED_EARLY
   );
 }
 
 /**
- * Whether the error only passes on that `request.signal` aborted because the person closed the page
- * or lost the connection. The signal has other reasons to abort, and those are failures even if the
- * person leaves later: a time limit, which it names; a connection that we cut; and a request that was
- * read to its end, which Fastify does for one with a body before the handler runs.
+ * Whether the error only passes on that the person closed the page or lost the connection, as work
+ * learns it from `request.signal` or from an upload that it reads as a stream. Both can break off for
+ * other reasons too, and those are failures even if the person leaves later: a time limit, which the
+ * signal names; a connection that we cut; and a request that was read to its end, which Fastify does
+ * for one with a body before the handler runs.
  */
 function stoppedForLeaving(error: unknown, reply: FastifyReply): boolean {
-  if (!isAbort(error)) return false;
-  const { raw, signal } = reply.request;
+  const { raw } = reply.request;
+  return (
+    raw.readableAborted &&
+    (error === raw.errored || isAbortOf(reply.request.signal, error)) &&
+    closedFromOutside(reply)
+  );
+}
+
+function isAbortOf(signal: AbortSignal, error: unknown): boolean {
   const reason: unknown = signal.reason;
   return (
-    isAbort(reason) &&
-    (error === reason || property(error, 'cause') === reason) &&
-    raw.readableAborted &&
-    closedFromOutside(reply)
+    isAbort(error) && isAbort(reason) && (error === reason || property(error, 'cause') === reason)
   );
 }
 
 const isAbort = (error: unknown) => property(error, 'name') === 'AbortError';
 
+/** None once a `pipeline` that read the request has failed: Node takes the socket away then. */
+const socketOf = ({ request }: FastifyReply): object | null => request.raw.socket;
+
+/** What the system says of a connection that the other side reset, or that was lost. */
+const LOST = new Set<unknown>(['ECONNRESET', 'EPIPE', 'ETIMEDOUT']);
+
 /**
  * Whether the other side closed the connection, or it broke. Not if we cut it: then its end was never
  * read, and an error on it is the one that the answer or the request was destroyed with, if any. That
  * can be about another connection, such as one to a database.
+ *
+ * Two cuts of ours do count as the person leaving, because nothing on the socket tells them apart. In
+ * both, a handler cuts the connection with the error of another one that was lost, such as an
+ * `ECONNRESET` from a database:
+ *
+ * - with `request.raw.socket.destroy(error)`. So log that error or throw it, or destroy the request or
+ *   the answer with it instead.
+ * - in any way, for the second of several requests that were sent at once over one connection
+ *   (pipelining), as the error is not its own. Browsers do not send requests like that.
  */
-function closedFromOutside({ raw, request }: FastifyReply): boolean {
-  const { readableEnded, errored } = request.raw.socket;
-  if (readableEnded) return true;
-  const isOurs = errored === raw.errored || errored === request.raw.errored;
-  return !isOurs && property(errored, 'syscall') !== undefined;
+function closedFromOutside(reply: FastifyReply): boolean {
+  const socket = socketOf(reply);
+  if (property(socket, 'readableEnded') === true) return true;
+  const errored = property(socket, 'errored');
+  const isOurs = errored === reply.raw.errored || errored === reply.request.raw.errored;
+  return (
+    !isOurs && property(errored, 'syscall') !== undefined && LOST.has(property(errored, 'code'))
+  );
 }
 
 /** Fastify tells only this object about these errors. Its own logger, which is off, gets the rest. */
