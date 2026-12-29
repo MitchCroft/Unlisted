@@ -41,7 +41,8 @@ The report is printed, and added to the job summary in GitHub Actions. Replies t
 
 - **Another version than the recorded one:** the test passes whatever changed. Read the report.
 - **The recorded version:** any difference fails, because then the corpus itself is wrong.
-- **`UNLISTED_UPSTREAM_DIR` not set:** the test is skipped and says so in the log. That includes CI until [#51](https://github.com/MitchCroft/Unlisted/issues/51) is done.
+- **`UNLISTED_UPSTREAM_DIR` not set:** the test is skipped and says so in the log. In CI it is always set, and the test fails if it is not.
+- **This machine can reach another one:** the test fails before it starts upstream.
 
 ## After reviewing a new version
 

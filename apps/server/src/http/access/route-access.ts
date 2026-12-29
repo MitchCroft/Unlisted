@@ -15,6 +15,8 @@ export interface DeclaredRoute {
   readonly method: string;
   readonly url: string;
   readonly access: RouteAccess;
+  /** Whether it drops query fields it does not declare, instead of refusing the request. */
+  readonly ignoresUnknownQuery: boolean;
 }
 
 /** The parts of a registered route that the start-up check looks at. */
