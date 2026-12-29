@@ -441,8 +441,8 @@ export type MailProblem =
   /** What waits is not what the person agreed to. Nothing more was tried. */
   | 'letters-changed'
   /**
-   * Upstream did not get to the end of the mailbox: it took too long, or ended with an error of its own.
-   * That can happen each time, so only a person starts it again.
+   * Upstream did not get to the end of the mailbox: it was over the time limit, or ended with an error
+   * of its own. As with every other reason, only a person starts it again.
    */
   | 'mailbox-not-read'
   /** Any other reason, or it was cut off. */
