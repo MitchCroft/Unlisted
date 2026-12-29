@@ -7,9 +7,9 @@
 #
 # - have no network except a loopback of their own;
 # - cannot see other processes, or gain rights through sudo or a group such as docker;
-# - find /run, /tmp, /var and the Android tools empty. Services leave socket files there, and a socket
-#   file works without a network, so it could be used to ask a service outside to connect for them.
-#   The rest of the machine is searched for socket files;
+# - find /run, /tmp, /var, /snap and the Android tools empty. Services leave socket files in the first
+#   three, and a socket file works without a network, so it could be used to ask a service outside to
+#   connect for them. The rest of the machine is searched for socket files;
 # - can read the rest of the disk but change only node_modules folders, shared memory and the job
 #   summary, so that nothing they leave behind runs in a later step. Everything in /run and /tmp is
 #   gone when the command ends.
@@ -30,8 +30,9 @@ if [ "${1:-}" != --inside ]; then
     done
     mount -t tmpfs tmpfs /run
     mount -t tmpfs tmpfs /tmp
-    # The Android tools on GitHub machines are not needed, and slow to search for socket files.
-    for hidden in /var /usr/local/lib/android; do
+    # Not needed by any test. /var, and on some GitHub machines /snap, hold folders that cannot be
+    # listed, which would stop the check below. The Android tools are slow to search.
+    for hidden in /var /snap /usr/local/lib/android; do
       if [ -d "$hidden" ]; then mount -t tmpfs -o mode=755 tmpfs "$hidden"; fi
     done
     mount -o remount,bind,ro /
