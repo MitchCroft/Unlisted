@@ -15,13 +15,13 @@ npx tsx packages/upstream-adapter/src/jurisdictions/generate.ts <upstream direct
 npx prettier --write packages/upstream-adapter/src/jurisdictions/jurisdictions.generated.json
 ```
 
-Then compare the export with the real package:
+Then compare the export with the real package, with networking removed (`unshare -rn` on Linux):
 
 ```
-UNLISTED_UPSTREAM_DIR=<upstream directory> npx vitest run packages/upstream-adapter
+UNLISTED_UPSTREAM_DIR=<upstream directory> unshare -rn npx vitest run packages/upstream-adapter/src/jurisdictions/live-upstream.test.ts
 ```
 
-That test is skipped when the variable is not set, which includes CI until [#51](https://github.com/MitchCroft/Unlisted/issues/51) is done. The generator gives upstream a made-up person and a temporary folder for each place, tells it a fixed date, and refuses every connection to another machine. It sends nothing.
+That test is skipped when the variable is not set, except in CI, which always runs it. It fails if this machine can reach another one. The generator gives upstream a made-up person and a temporary folder for each place, tells it a fixed date, and refuses every connection to another machine. It sends nothing.
 
 Read the difference before you commit it. A new digest means that the wording of that place's letter changed (or that the sample letter went to a different broker), so read the letter again.
 
