@@ -42,8 +42,13 @@ export type FolderStatus =
  * `PersonFolders` does both by itself, so no caller can forget.
  *
  * The order makes a crash harmless: the folder is made, then recorded, and not opened before that.
- * Without the record nothing was ever sent from the folder, so it is safe to make it (again). With the
+ * Without the record nothing was sent from the folder, so it is safe to make it (again). With the
  * record something may have been, so an empty folder in its place would be wrong.
+ *
+ * The exception is a record that was lost later, for example by restoring an older database. Then the
+ * folder may hold a record of letters, so `create` keeps everything in a folder that is there. If the
+ * folder is gone as well, nothing shows that the person had one: they get an empty one, and brokers are
+ * written to again.
  */
 export interface KnownPeople {
   folderStatus(personId: PersonId): Promise<FolderStatus>;

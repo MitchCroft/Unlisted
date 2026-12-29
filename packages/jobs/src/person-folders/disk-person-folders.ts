@@ -151,9 +151,9 @@ export class DiskPersonFolders implements PersonFolders {
   }
 
   /**
-   * Makes a folder that was never used. One that is there already is what an earlier call left, or
-   * another one at the same time. It is taken over, and never removed: that other call may already
-   * have recorded it.
+   * Makes a folder that is not recorded. One that is there already is mostly what an earlier call
+   * left, or another one at the same time. It is taken over, and never removed or emptied: that other
+   * call may already have recorded it, and after restoring an older database it can be full of letters.
    */
   private async make(path: string, level: Level): Promise<void> {
     try {

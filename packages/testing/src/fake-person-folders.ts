@@ -10,8 +10,11 @@ import {
 export class FakeKnownPeople implements KnownPeople {
   private readonly people = new Map<PersonId, 'never-made' | 'made'>();
 
+  /** Adding a person again changes nothing: a folder that was recorded stays recorded. */
   add(...personIds: readonly PersonId[]): this {
-    for (const personId of personIds) this.people.set(personId, 'never-made');
+    for (const personId of personIds) {
+      if (!this.people.has(personId)) this.people.set(personId, 'never-made');
+    }
     return this;
   }
 
@@ -32,7 +35,8 @@ export class FakeKnownPeople implements KnownPeople {
 
 interface Place {
   isSetUp: boolean;
-  readonly folders: Set<PersonId>;
+  /** The record of letters in each folder. A new folder has none. */
+  readonly folders: Map<PersonId, string | undefined>;
 }
 
 /**
@@ -44,14 +48,24 @@ interface Place {
 export class FakePersonFolders implements PersonFolders {
   /** Set to false for a disk that is not mounted. */
   mounted = true;
-  private readonly disk: Place = { isSetUp: false, folders: new Set() };
-  private readonly mountPoint: Place = { isSetUp: false, folders: new Set() };
+  private readonly disk: Place = { isSetUp: false, folders: new Map() };
+  private readonly mountPoint: Place = { isSetUp: false, folders: new Map() };
 
   constructor(private readonly people: KnownPeople) {}
 
   /** The person's folder is gone, for example because a restore left it out. */
   lose(personId: PersonId): void {
     this.place.folders.delete(personId);
+  }
+
+  /** Puts a record of letters into the person's folder, as a job does. */
+  writeLetters(personId: PersonId, letters: string): void {
+    if (!this.place.folders.has(personId)) throw new Error('There is no such folder');
+    this.place.folders.set(personId, letters);
+  }
+
+  readLetters(personId: PersonId): string | undefined {
+    return this.place.folders.get(personId);
   }
 
   async setUp(): Promise<void> {
@@ -65,7 +79,7 @@ export class FakePersonFolders implements PersonFolders {
       throw new PersonFolderError('already-made', 'The person had a folder before', 'this-person');
     }
     if (!this.place.isSetUp) throw noData();
-    this.place.folders.add(personId);
+    if (!this.place.folders.has(personId)) this.place.folders.set(personId, undefined);
     await this.people.recordFolder(personId);
   }
 
