@@ -381,7 +381,8 @@ const doesNotFit = (error: PostgresQueryError): Error =>
       `${firstLine(error.query)}. The upgrade was undone, so the database is as it was. Another ` +
       'program may have a table that the search path finds before one of Unlisted: then correct ' +
       'the search path. Or it may have something with a name that Unlisted needs: then use a ' +
-      'database of its own for Unlisted.',
+      'database of its own for Unlisted. Or a table of Unlisted was moved out of the schema ' +
+      'public: then move it back.',
     { cause: error },
   );
 
@@ -400,7 +401,10 @@ function isPermissionDenied(error: unknown): error is PostgresQueryError {
 const UNFITTING = ['42703', '42809', '42P07'];
 
 function isUnfitting(error: unknown): error is PostgresQueryError {
-  return error instanceof PostgresQueryError && UNFITTING.includes(error.code ?? '');
+  if (!(error instanceof PostgresQueryError)) return false;
+  // Steps look in `public` for the tables that new ones refer to, wherever the others are found.
+  const movedOut = error.code === '42P01' && error.query?.includes('"public".') === true;
+  return movedOut || UNFITTING.includes(error.code ?? '');
 }
 
 async function recordedMigrations(db: PostgresDatabase): Promise<RecordedMigrations> {

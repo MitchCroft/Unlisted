@@ -214,32 +214,38 @@ export function planMigrations(
 
 /**
  * Leaves out names that may be free by the time they are needed, because an upgrade that would work
- * must not be refused: those the app has had before, also by a rename, and those a waiting step drops.
+ * must not be refused: those the app has had before, also by a rename, and those that an earlier
+ * waiting step drops. An index goes with its table, whoever made it, so none is looked for after that.
  */
 function newNames(applied: readonly MigrationStep[], pending: readonly MigrationStep[]): NewName[] {
-  const namesAfter = (words: string, steps: readonly MigrationStep[]): string[] =>
-    steps
-      .flatMap(({ statements }) => statements)
-      .flatMap((statement) => [
-        ...statement.matchAll(
-          new RegExp(`\\b(?:${words})\\s+(?:IF (?:NOT )?EXISTS\\s+)?["\`]?(\\w+)`, 'gi'),
-        ),
-      ])
-      .flatMap((match) => match[1] ?? []);
-  const mayBeFree = new Set([
-    ...namesAfter('TABLE|INDEX|TO', applied),
-    ...namesAfter('DROP TABLE|DROP INDEX', pending),
-  ]);
+  const namesAfter = (words: string, statement: string): string[] =>
+    [
+      ...statement.matchAll(
+        new RegExp(`\\b(?:${words})\\s+(?:IF (?:NOT )?EXISTS\\s+)?["\`]?(\\w+)`, 'gi'),
+      ),
+    ].flatMap((match) => match[1] ?? []);
+  const statementsOf = (steps: readonly MigrationStep[]): string[] =>
+    steps.flatMap(({ statements }) => statements);
+  const mayBeFree = new Set(
+    statementsOf(applied).flatMap((one) => namesAfter('TABLE|INDEX|CONSTRAINT|TO', one)),
+  );
   // Not with IF NOT EXISTS, which accepts what is there.
   const making = /^\s*CREATE (?:TABLE ["`](\w+)|(?:UNIQUE )?INDEX ["`](\w+)["`] ON ["`](\w+))/;
-  return pending
-    .flatMap(({ statements }) => statements)
-    .flatMap((statement): NewName[] => {
-      const [, newTable, index, table] = making.exec(statement) ?? [];
-      if (newTable !== undefined) return [{ name: newTable }];
-      return index === undefined || table === undefined ? [] : [{ name: index, table }];
-    })
-    .filter(({ name }) => !mayBeFree.has(name));
+  const dropped = new Set<string>();
+  const found: NewName[] = [];
+  for (const statement of statementsOf(pending)) {
+    const [, newTable, index, table] = making.exec(statement) ?? [];
+    const name = newTable ?? index;
+    if (name !== undefined && !mayBeFree.has(name) && !dropped.has(table ?? '')) {
+      found.push(table === undefined ? { name } : { name, table });
+      mayBeFree.add(name);
+    }
+    for (const gone of namesAfter('DROP (?:TABLE|INDEX)', statement)) {
+      mayBeFree.add(gone);
+      dropped.add(gone);
+    }
+  }
+  return found;
 }
 
 /** The rows to add to `database_version` in the transaction that runs the plan. */
