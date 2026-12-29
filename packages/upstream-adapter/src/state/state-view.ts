@@ -10,7 +10,11 @@ export interface UpstreamStateView {
   readonly queuedMail: readonly QueuedMail[];
 }
 
-export interface RequestView extends Omit<UpstreamRequest, 'sentLetter' | 'formText'> {
+/** What the state file says of a request. The rest of `UpstreamRequest` is worked out in `record.ts`. */
+export interface RequestView extends Omit<
+  UpstreamRequest,
+  'sentLetter' | 'formText' | 'answer' | 'reminder' | 'reminderAfterDays' | 'ownPhoneCompany'
+> {
   readonly subject?: string;
   readonly body?: string;
   /** The emailed letter, kept by upstream when `body` was replaced by text for the broker's form. */
@@ -19,10 +23,8 @@ export interface RequestView extends Omit<UpstreamRequest, 'sentLetter' | 'formT
   /** What has been answered so far, for example `wants_id` or `final_notice`. */
   readonly answers: readonly string[];
   readonly sentIds: readonly string[];
-  /** The state to return to, while `form_blocked` or `form_followup`. */
+  /** The state to return to, while `form_blocked` or `form_followup`. In any other it is out of date. */
   readonly formPrevious?: string;
-  /** True while an answer to this broker is written but not sent (input to `mapStatus`). */
-  readonly answerQueued: boolean;
   /** True when the request goes through the broker's form (input to `mapStatus`). */
   readonly hasFormSheet: boolean;
   /** Every key the reader does not know, or whose value has an unexpected type, untouched. */

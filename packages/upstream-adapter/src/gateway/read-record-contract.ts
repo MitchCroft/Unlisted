@@ -165,5 +165,22 @@ export function describeReadRecordContract(create: CreateGatewayHarness): void {
         other,
       ]);
     });
+
+    it('says what became of the answer and the reminder, and how long upstream waits', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const [letter] = await twoLetters(harness);
+      const nothing = { ownPhoneCompany: false, answer: 'not_sent', reminder: 'none' };
+      expect(await requestIn(harness, letter.ref)).toMatchObject(nothing);
+      expect(await requestIn(harness, letter.ref)).not.toHaveProperty('reminderAfterDays');
+
+      await harness.letterWent(letter.ref);
+      const waits = { ...nothing, reminder: 'not_written', reminderAfterDays: 30 };
+      expect(await requestIn(harness, letter.ref)).toMatchObject(waits);
+      await harness.brokerAsksFor('an ID', letter.ref);
+      expect(await requestIn(harness, letter.ref)).toMatchObject({ ...waits, answer: 'queued' });
+      // The answer is out of date now, so it never went.
+      await harness.brokerAsksFor('their form', letter.ref);
+      expect(await requestIn(harness, letter.ref)).toMatchObject({ ...waits, answer: 'set_aside' });
+    });
   });
 }
