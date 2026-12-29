@@ -39,16 +39,17 @@ core ──► nothing
 
 ## Ports (interfaces in `packages/core/src/ports`)
 
-| Port               | Purpose                                                 | Real implementation                                         | Test double                 |
-| ------------------ | ------------------------------------------------------- | ----------------------------------------------------------- | --------------------------- |
-| `Clock`            | Current time                                            | `SystemClock` (server)                                      | `FakeClock`                 |
-| `Logger`           | Scrubbed structured logs                                | Console JSON logger (server)                                | `RecordingLogger`           |
-| `IdGenerator`      | New random ids; person folder names come only from here | `RandomUuidGenerator`                                       | `SequentialIdGenerator`     |
-| `SecretBox`        | Seal and open stored credentials                        | `AesGcmSecretBox` (AES-256-GCM)                             | Real class with a fixed key |
-| `AccessRepository` | Who owns a person, who has a grant                      | `SqliteAccessRepository`, `PostgresAccessRepository` (db)   | `FakeAccessRepository`      |
-| `UpstreamGateway`  | Run upstream for a person                               | `SubprocessUpstreamGateway` (stub until Phase 0 tasks land) | `FakeUpstreamGateway`       |
-| `AuthProvider`     | Login method (local, OIDC)                              | Planned                                                     | Planned fake IdP            |
-| `NotifyChannel`    | In-app inbox, ntfy, later webhook                       | Planned                                                     | Planned fake ntfy           |
+| Port                   | Purpose                                                     | Real implementation                                               | Test double                 |
+| ---------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------- |
+| `Clock`                | Current time                                                | `SystemClock` (server)                                            | `FakeClock`                 |
+| `Logger`               | Scrubbed structured logs                                    | Console JSON logger (server)                                      | `RecordingLogger`           |
+| `IdGenerator`          | New random ids; person folder names come only from here     | `RandomUuidGenerator`                                             | `SequentialIdGenerator`     |
+| `SecretBox`            | Seal and open stored credentials                            | `AesGcmSecretBox` (AES-256-GCM)                                   | Real class with a fixed key |
+| `AccessRepository`     | Who owns a person, who has a grant                          | `SqliteAccessRepository`, `PostgresAccessRepository` (db)         | `FakeAccessRepository`      |
+| `CredentialRepository` | Mailboxes, and the sealed secrets of mailboxes and channels | `SqliteCredentialRepository`, `PostgresCredentialRepository` (db) | `FakeCredentialRepository`  |
+| `UpstreamGateway`      | Run upstream for a person                                   | `SubprocessUpstreamGateway` (stub until Phase 0 tasks land)       | `FakeUpstreamGateway`       |
+| `AuthProvider`         | Login method (local, OIDC)                                  | Planned                                                           | Planned fake IdP            |
+| `NotifyChannel`        | In-app inbox, ntfy, later webhook                           | Planned                                                           | Planned fake ntfy           |
 
 Mail transports are not a separate port in version 1: the adapter only assembles the environment variables upstream needs (see `buildJobEnvironment`). A delivery-by-the-app transport is a later extension.
 
