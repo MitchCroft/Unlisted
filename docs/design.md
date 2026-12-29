@@ -12,6 +12,8 @@ The first deployment is one household on a home server. The design must not depe
 
 ### Goals
 
+**The guiding principle:** Unlisted is an interface around upstream. It makes it easier for non-technical people to enter and access the information that upstream uses. Upstream handles the legal and regulatory requirements of the process, and the app adds none of its own unless there is a critical flaw that needs resolving ([decision 0007](architecture/decisions/0007-upstream-handles-legal-requirements.md)).
+
 1. **Usable by non-technical people.** A new user reaches a first batch of drafted letters through a guided wizard, with no terminal and no file editing. Target: under ten minutes, excluding the time to create a mailbox app password.
 2. **Isolated data per person.** No person's profile, letters, replies or credentials are readable or writable through another person's session, and no two people can collide on files or state.
 3. **Pluggable identity, mail and notifications.** Local accounts, any OIDC provider (with optional auto-creation of users), Gmail by default plus generic SMTP/IMAP, and in-app plus ntfy alerts, with room for more of each.
@@ -83,7 +85,7 @@ Upstream began as a single Python file (`fuck_data_brokers.py`) and is published
 - **Request states seen.** `draft`, `form`, `sent`, `acknowledged`, `answered`, `done`, `no_record`, `refused`, `bounced`.
 - **Reply classes.** `bounced`, `done`, `click_link`, `wants_id`, `wants_details`, `no_record`, `moved`, `use_form`, `refused`, `received`, `suppressed`, `unclear`. Classification is regular-expression based and is still being corrected by pull requests.
 - **Mail configuration** is by environment variable: `FDB_SMTP_HOST`, `FDB_SMTP_PORT` (465 means implicit TLS), `FDB_SMTP_SSL`, `FDB_SMTP_USER` (defaults to the profile email), `FDB_SMTP_PASS` (never stored), `FDB_IMAP_HOST`. Also `FDB_SMTP_SECURITY`, `FDB_IMAP_PORT`, `FDB_IMAP_USER`, `FDB_IMAP_PASS`, `FDB_IMAP_FOLDERS` (comma-separated folders to read; by default INBOX and every folder the server marks as junk) and `FDB_MAIL_CA_FILE` (a custom certificate authority, for example for Proton Mail Bridge). Unencrypted mail is refused. Built-in server presets exist for Gmail, Yahoo and iCloud. Outlook.com, Hotmail and Live are refused over SMTP and IMAP with an explanation.
-- **Inbox reading** uses IMAP (or the Graph and Gmail APIs) in read-only mode and matches replies by the request reference, by a domain on the broker's record (its mail address, website or privacy page), or, for nine privacy-request platforms (such as Zendesk and OneTrust), by the reference quoted in the mail. It reads the folders named in `FDB_IMAP_FOLDERS`, and only those, and reports any that do not exist. It checks the provider’s SPF, DKIM and DMARC results, and believes a bounce only if it carries a Message-ID the tool sent or comes from the provider or the broker. It acts only on mail from those domains and platforms that names the request; other mail that names a request is listed for the person.
+- **Inbox reading** uses IMAP (or the Graph and Gmail APIs) in read-only mode and matches replies by the request reference, by a domain on the broker's record (its mail address, website or privacy page), or, for nine privacy-request platforms (such as Zendesk and OneTrust), by the reference quoted in the mail. It reads the folders named in `FDB_IMAP_FOLDERS`, and only those, and reports any that do not exist. It checks the provider’s SPF, DKIM and DMARC results, and believes a bounce only if it carries a Message-ID the tool sent or comes from the provider or the broker. It acts only on mail from those domains and platforms that names the request; other mail that names a request, and mail from the broker that names none, is listed for the person.
 - **Network use seen:** the California registry CSV and the user's own mail servers or mail APIs. Commands the person runs by hand also contact PyPI (`update`), Have I Been Pwned (`password`, a leak check that sends five characters of a hash) and broker form pages (`checkform`). The app never runs the first two.
 - **Deliberate refusals:** it never sends street address, birthday or ID, never clicks links, never gets past CAPTCHAs, and writes to platform entries (social media, shops) only when named explicitly.
 - **Maintainer stance.** On 30 November the maintainer declined a browser GUI because the script was meant to stay one small terminal-menu file, and left out a relay-mode feature. By 16 December the code had been split into a package of modules and several outside contributors were merging changes, so the single-file reason no longer holds. A multi-user web mode still looks out of scope, because the same author sells a paid hosted service.
@@ -106,7 +108,7 @@ Upstream began as a single Python file (`fuck_data_brokers.py`) and is published
 - **Old states load (tested).** State files written by upstream at 3, 9 and 16 Dec, each holding a sent letter, an unsent letter and a queued answer, were loaded by the 28 Dec code. The requests, queued answer and sent dates were all kept, no request key was added or dropped, and the broker list grew from 892 to 977 entries to 1,023. The only new top-level key was `lists`. The state has no version field, so this holds only for the three versions tried.
 - **State size and speed (tested).** A person with 719 requests and the full broker list had a `state.json` of 2.0 MB (1.7 MB of it requests) and 698 draft files of 2.8 MB. Saving took about 10 ms and `status` took 0.2 s. Each person holds their own copy of the broker list.
 - **Reply reading (tested on text).** `reply` and `fdb_read_reply` read six of ten plain test replies as expected: deleted, received, nothing held, use our form, refused, and “we’ve removed you”. Three came back `unclear` (a verification link, “we have unsubscribed you”, and “we need a copy of your driver licence”), and an out-of-office message came back `received`. An ID demand worded as “government-issued photo ID” was read as `wants_id` and queued an answer refusing it. The app must therefore show every `unclear` reply to the person, whole.
-- **Jurisdiction data can be exported.** `laws.PLACES` maps 77 keys to a name and a law, and `DEADLINE_DAYS`, `REGULATOR` and `LAW_NAME` give each law’s response deadline and complaint route: 69 distinct laws, 30 days for 53 places and 45 days for 20, and no named regulator for 9 places (including `other`). The app can read these constants from the pinned package at build time instead of copying them.
+- **Jurisdiction data can be exported.** `laws.PLACES` maps 77 keys to a name and a law, and `DEADLINE_DAYS`, `REGULATOR` and `LAW_NAME` give upstream’s waiting time before a reminder and the complaint route for each law: 69 distinct laws, 30 days for 53 places and 45 days for 20, and no named regulator for 9 places (including `other`). The app can read these constants from the pinned package at build time instead of copying them.
 - **Upstream’s own security review.** `docs/security-analysis.md` (13 Dec) lists weaknesses the maintainers found. Among them, a “moved” reply could redirect a letter to another address on a shared mail domain, and a phrase taught with `teach` applies to every broker, so a hostile reply could mislead an assistant into teaching a harmful rule. In the pinned release the first is fixed for the shared mail domains on upstream's list, and a taught phrase no longer closes a request whose reply also asks for something, but it still applies to every broker. The app should call `teach` only on the person’s own click and should treat reply text as hostile data: shown as plain text, never rendered or followed.
 
 ### Commands relevant to the app
@@ -185,7 +187,7 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | `event` | person id, kind, severity, payload, timestamp | Something worth showing or notifying |
 | `notification` | account id, event id, read time | The in-app inbox |
 | `request_view` | person id, request ref, broker name, state, sent and due times, next action | Read model for the dashboard, rebuilt after each job |
-| `reply` | person id, request ref, received time, class, sender, subject, text | Stored text of matched broker replies, with a per-person off switch and a retention period |
+| `reply` | person id, request ref, received time, class, sender, subject, text | Stored text of matched broker replies, never their attachments, with a per-person off switch and a retention period |
 
 ### Isolation rules
 
@@ -339,7 +341,7 @@ The app turns state changes into typed **events**. Events become entries in the 
 | `letters_ready` | Info | A batch is drafted and awaits review |
 | `action_needed` | Warning | A broker needs something from the user: a form, an ID decision, a link to check, an unclear reply |
 | `reply_received` | Info | A broker answered and it was classified |
-| `request_overdue` | Info | A broker passed its deadline and a reminder was queued |
+| `request_overdue` | Info | A broker did not answer within upstream's waiting time and a reminder was queued |
 | `batch_sent` | Info | A batch was sent |
 | `final_notice_due` | Warning | A broker refused twice and the regulator step is next |
 | `credentials_failed` | Critical | Mailbox login failed and the person's jobs are paused |
@@ -358,10 +360,12 @@ The app turns state changes into typed **events**. Events become entries in the 
 
 Upstream supported 20 jurisdiction keys on 3 December, including an `other` fallback, and had 77 on 28 December (South Korea, New Zealand, the Philippines, Thailand and the Netherlands among the additions). The app must read the list from upstream at run time and treat jurisdiction as data, so every supported place gets the same quality of explanation and nothing is Australia-specific in code.
 
+**Not decided yet ([#189](https://github.com/MitchCroft/Unlisted/issues/189)):** whether the app writes the coverage notes, their levels and its own broker packs described in this section. Do not build them before that decision.
+
 ### Principles
 
 1. **Jurisdiction comes from upstream.** The adapter reads the keys upstream supports and the app shows display names. A jurisdiction added upstream becomes selectable without app code changes, with generic fallback copy until a note is written.
-2. **Coverage notes are data files**, one per jurisdiction, that contributors can extend. Each states, in plain language: which law the letter cites (summarised from upstream's text, never invented), whether a general deletion right exists or only opt-out and marketing rights, the response deadline, the regulator and complaint route, and whether the shipped broker list is likely to be bound by that law. Each note carries source links and a last-checked date, and stale notes are flagged.
+2. **Coverage notes are data files**, one per jurisdiction, that contributors can extend. Each states, in plain language: which law the letter cites (summarised from upstream's text, never invented), whether a general deletion right exists or only opt-out and marketing rights, how long upstream waits before a reminder, the regulator and complaint route, and whether the shipped broker list is likely to be bound by that law. Each note carries source links and a last-checked date, and stale notes are flagged.
 3. **Honest expectations.** A coverage panel appears in onboarding and on the dashboard with a plain level: full right, limited right (opt-out or marketing only), or no statutory right (request made under the broker's own policy). It is read from the note, not guessed.
 4. **Steps beyond brokers.** For some jurisdictions upstream lists extra steps, such as do-not-call registers, credit-report access or bans, identity-theft help, a state deletion service, or browser privacy signals. The adapter surfaces them as an "Also do" checklist the person can tick off. Notes may add community-sourced steps with links.
 5. **Local broker packs.** Upstream already ships reviewed local brokers, each with an evidence link and the places it applies to, and writes a letter only to brokers that apply to the person’s place. An app pack covers gaps beyond that: a data file listing brokers for a jurisdiction with name, privacy email or page, an evidence link, and the places it applies to. The app applies a pack to each person's folder through upstream's `add` command before `prepare`. Applying is idempotent and versioned. A broker without evidence is never included. Packs can also be offered to upstream through its process for reporting brokers with evidence.
@@ -386,8 +390,11 @@ Upstream's Australian letter relies on Australian Privacy Principle 7.6 (stop di
 ### 2. Onboarding (per person)
 
 1. **Sign in** by any enabled method.
-2. **Consent.** Plain-language screen: letters are sent in the person's own name from their own mailbox, they are responsible for them, and the app is not legal advice. It lists what is sent (name, email addresses, city, region, country) and what is never sent (street address, birthday, phone, ID).
-3. **Profile.** Full first and last name (upstream requires both), one or more emails, city, region, country. The jurisdiction is suggested from the country and can be changed. Changing details later rewrites letters not yet sent; letters already sent keep what they said.
+2. **Consent.** Plain-language screen: letters are sent in the person's own name from their own mailbox, they are responsible for them, and the app is not legal advice. It lists what is sent (name, email addresses, city, region, country) and what is never sent (street address, birthday, phone, ID). It tells everyone that a broker may send back a copy of what it holds about them, which can be more than the letter gave. When the person is a child, it shows the parent or guardian the sentence that upstream's English letters use, “This is my own request about my own personal information”, before they consent.
+3. **Profile.** Full legal name, as the letters call it (upstream also accepts a single word), one or more emails, city, region, country. The jurisdiction is suggested from the country and can be changed.
+   - **Where the person lives.** The wizard asks for the place they live in now and says that the letter will state it. It stops when the country differs from the chosen place's country, or when the region is the name of another place on the list. If it cannot tell, it asks the person to confirm. Upstream itself refuses only some of these contradictions, and the wizard explains such a refusal in plain words.
+   - **China, Hong Kong, Macao and Taiwan** are on the list, with an explanation that automatic letters are not available there yet. No job is started for them.
+   - **Later changes.** Changing details later rewrites letters not yet sent; letters already sent keep what they said.
 4. **Mailbox.** Choose or confirm the preset, follow the guide, press Test connection. Alternatively choose the manual send page.
 5. **Choose brokers.** Default to a small starting set, likely people-search sites, with an option for all. Explain the trade-off: a letter tells a broker who the person is, and some brokers hold nothing until they get one. Per-broker exclusion is available, and two optional classes are explained here and off by default: sellers of work contact details, and platform entries such as social media and shops. For non-US jurisdictions, state that many listed brokers may not be bound by local law and show how many local brokers upstream already lists for their place.
 6. **Review mode and alerts.** Default: review every batch. Pick alert channels.
@@ -402,7 +409,7 @@ Every upstream run is a **job** with a kind. The app serialises jobs per person.
 | `prepare` | Refresh the broker list, write the next batch of letters and reminders. Never sends. | `auto` without `--send` |
 | `send_approved` | Send what has been approved. | `send` |
 | `read_replies` | Read the mailbox, classify replies, queue answers and notices. | `inbox` |
-| `chase` | Write reminders for brokers past their deadline. | `chase` |
+| `chase` | Write reminders for brokers that have not answered within upstream's waiting time. | `chase` |
 | `act` | Apply a user decision. | `sent`, `skip`, `noid`, `teach`, `reply` |
 
 Schedule: per person, default weekly, with a Run now button. Upstream writes 20 letters per `prepare`, so a full list takes several months.
@@ -470,7 +477,7 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 | Needs you | `draft` (also `draft` with a form sheet) | Draft ready, or Form needed | Review and approve the letter, or complete the broker's form and mark it submitted |
 | Needs you | `form` | Form needed | Complete the form personally, then mark it submitted |
 | Needs you | `answered`, while the answer is still unsent | Answer drafted | Review the answer to the broker |
-| Waiting on broker | `sent`, `acknowledged`, and `answered` once sent | Sent and waiting | None. A reminder is written after the legal deadline, 30 or 45 days depending on the law. |
+| Waiting on broker | `sent`, `acknowledged`, and `answered` once sent | Sent and waiting | None. Until the reminder has gone, shown as “we wait N days before a reminder”. Upstream reminds once. After that the request says that the reminder has gone; if 14 more days pass without a result, upstream names the regulator, where the place has one. N is upstream's number for the place, usually 30 or 45, and is never called a legal deadline: the letter gives the legal time where it has one. |
 | They say resolved | `done` | They say deleted | None. Asked again later. |
 | They say resolved | `no_record` | They hold nothing | None. Asked again later. |
 | Needs escalation | `refused` | Refused twice | Approve the final notice, then follow the complaint guide |
@@ -481,7 +488,7 @@ Whether an `answered` request needs the user depends on the mail queue, so the a
 ### Dashboard requirements
 
 1. **Per-person overview** with a person switcher. A "Needs you" list sits at the top, ordered by urgency, with a one-tap path to each action. Below it are counts per bucket.
-2. **Request table:** broker, plain-language status, sent date, due date, last event. Sortable and filterable by bucket, with search by broker name.
+2. **Request table:** broker, plain-language status, sent date, reminder date, last event. Sortable and filterable by bucket, with search by broker name.
 3. **Request detail:** a timeline built from upstream's dated `log` lines, the letter as sent, any stored replies, and the actions available.
 4. **Run history:** recent jobs per person with outcome, so a stalled person is obvious without reading logs.
 5. **Empty and error states** that explain what is happening and what to do. A paused person shows why and offers the fix.
@@ -514,7 +521,7 @@ The app holds mailbox credentials and personal details for several people, which
 | Error replies | One handler answers every error in the server's own words (`apps/server/src/http/errors.ts`). A reply never holds an error's message, a stored value, SQL, a stack trace or what the person sent. Input that fails its check is answered with the name of the field and what is wrong with it. |
 | Logging | No letter text, reply text, addresses or secrets at normal log levels. Job logs are scrubbed and expire. A request that fails with a 5xx status is logged with its method, the route's pattern, and the class and code of the error, nothing else. |
 | Telemetry | None. The app does not phone home and does not check for updates by itself. |
-| Retention | Stored reply text has a configurable retention. Deleting a person deletes their folder, rows and queued notifications. |
+| Retention | Stored reply text has a configurable retention. Attachments are never stored: the app points to the mailbox for them. Deleting a person deletes their folder, rows and queued notifications. |
 | Consent | Each person's onboarding records consent to send requests in their name. A parent or guardian gives it for a child. |
 
 ### Encryption at rest
@@ -537,6 +544,8 @@ Upstream receives each person's mailbox password in its environment and talks to
 - Scan dependencies and images on a schedule, and publish an SBOM with releases.
 
 ### Legal and privacy notes
+
+Upstream handles the legal and regulatory requirements of the process: what each letter says, which law it cites, when it reminds a broker and where to complain. The app shows what upstream provides and does not add legal requirements of its own, unless there is a critical flaw that needs resolving. Improvements to the wording of a letter are suggested to upstream, not made in the app.
 
 The app gives no legal advice and guarantees no outcome. Upstream's policy makes each user responsible for the letters they send, and the consent screen says so. An operator who hosts other people's data may carry data-protection duties under local law, for example in the EU, and the docs should say that without giving legal advice.
 
@@ -623,7 +632,7 @@ Tests are written before the code they check, and every bug fix starts with a te
 | Adapter contract | Upstream's commands and `state.json` behave as the adapter expects, per supported version | Temporary `FDB_HOME`, recorded fixtures | Every pull request and every upstream bump |
 | Provider contract | Every auth, mail and notify plug-in passes the same shared suite for its interface, so a new plug-in is tested by construction | Shared suite plus fakes | Every pull request |
 | Integration | Web app, worker, database and adapter together complete one job end to end | Compose test stack with a test SMTP/IMAP server, a mock OIDC provider and a fake ntfy | Every pull request |
-| Real Postgres server | What the in-process Postgres cannot show, because it has one session: starts that overlap take turns | A Postgres container beside the CI job, tests in `packages/db` | Every pull request |
+| Real Postgres server | What the in-process Postgres cannot show, because it has one session: starts that overlap take turns | Postgres 16 and 19 containers beside the CI job, the oldest and newest supported versions; tests in `packages/db` | Every pull request |
 | Isolation and security | User A cannot reach user B's data on any endpoint. No secrets in logs or folders. Private-address URLs refused. No unexpected outbound hosts. | Matrix generated from the app's route list | Every pull request |
 | End-to-end UI | Onboarding, review, approve, status and action cards work on a phone-sized screen | Playwright | Smoke on every pull request, full run nightly |
 | Replay | Reply classification and letter text match recorded expectations | Reply corpus, letter snapshots per jurisdiction | Every pull request |
@@ -778,10 +787,10 @@ Acceptance is defined per extension, but none may weaken Phase 1 and 2 criteria 
 - **Decided: the app conforms to upstream's behaviour.** Where upstream cannot do something, the app works within that rather than around it. This covers the MCP server too.
 - **Decided: review before sending is approve-all-queued** (version 1). Upstream sends its whole queue, so the person approves everything queued and sets aside what they do not want with `skip`. A per-item send is an upstream contribution (`send --only`) to propose later, not a dependency.
 - **Decided: upstream's MCP server for actions, plus a small pinned helper** for the settings it refuses (`alias_domain`, `own_domain`, OAuth mail options). Each helper use is covered by a contract test and removed when upstream supports it.
-- **Decided: the app stores the text of matched broker replies** next to each request, so everything about a request is in one place. There is a per-person off switch and a retention period (proposed default 12 months, to confirm in the spike). The preferred capture route is a small upstream option to keep reply text, because upstream already does the matching and spoof checks (SPF, DKIM and DMARC results, and the Message-IDs of letters it sent). If that is not available when the feature is built, the app uses its own read-only mailbox fetch for messages that upstream has matched.
+- **Decided: the app stores the text of matched broker replies** next to each request, so everything about a request is in one place. There is a per-person off switch and a retention period (12 months by default). Attachments are never stored: the app says that there is one and points to the mailbox. The preferred capture route is a small upstream option to keep reply text, because upstream already does the matching and spoof checks (SPF, DKIM and DMARC results, and the Message-IDs of letters it sent). If that is not available when the feature is built, the app uses its own read-only mailbox fetch for messages that upstream has matched.
 - **Decided: email alerts are optional.** Notification channels (ntfy first, email and others later) are all opt-in per person. No system mail sender is required to run the app; email alerts appear only once an admin configures one.
-- **Decided: a person with no email address is handled by an adult.** The app collects the person’s details and an adult connects a working mailbox for them. Children are never expected to set anything up. Upstream requires an address, so a parent-controlled address is used.
-- **Decided: jurisdictions are a plain list.** Upstream generates each letter and knows each place’s law, deadline and regulator, so the app needs no per-jurisdiction instructions of its own. The person picks a place from a list built from upstream's own data (77 on 28 Dec), and the list refreshes when upstream is upgraded. The app shows upstream's deadline and regulator for the chosen place and the honest-wording rule from the Jurisdictions section, and nothing more. Australia is a test case, not a special path.
+- **Decided: a person with no email address is handled by an adult.** The app collects the person’s details and an adult connects a working mailbox for them. Children are never expected to set anything up. Upstream requires an address, so a parent-controlled address is used. Upstream's letters say that the request is the person's own, so the guardian sees that sentence before consenting. A [wording for guardians](upstream/proposals/12-guardian-wording.md) is drafted for upstream and has not been sent.
+- **Decided: jurisdictions are a plain list.** Upstream generates each letter and knows each place’s law, waiting time and regulator, so the app needs no per-jurisdiction instructions of its own. The person picks a place from a list built from upstream's own data (77 on 28 Dec), and the list refreshes when upstream is upgraded. The app shows upstream's waiting time (“we wait N days before a reminder”, never a legal deadline) and regulator for the chosen place and the honest-wording rule from the Jurisdictions section, and nothing more. Australia is a test case, not a special path.
 - **Decided: letters are not editable** in version 1, since they are generated legal text.
 - **Decided: the app is called Unlisted.** The licence is MIT, the same as upstream's. The name does not imply that upstream endorses the app. Before the first public release, search for existing products and trademarks called Unlisted; the name is not yet checked for clashes.
 
@@ -799,10 +808,10 @@ Run these in a scratch folder, with a test mail server, before any app code is w
 - [x] Finish the failure modes. Dead address and refused letters are done (`form` or `bounced`, other letters continue). An interrupted batch is done too (one letter can go twice). A wrong password or a server that is down changes nothing.
 - [x] Record every network destination. Done per command with outside network blocked: only `cppa.ca.gov`, PyPI, Have I Been Pwned, broker form pages and the mail servers.
 - [x] Check performance and file size with several hundred requests. 719 requests gave a 2.0 MB state file, 10 ms saves and 0.2 s `status`.
-- [ ] For every jurisdiction key, generate a profile and read the letter, the deadline, the regulator route and the extra steps. The constants are exportable (77 keys); the letters themselves were not read.
+- [ ] For every jurisdiction key, generate a profile and read the letter, the waiting time, the regulator route and the extra steps. The constants are exportable (77 keys), and all 73 ordinary letters have been read (see [research/jurisdiction-coverage.md](research/jurisdiction-coverage.md)). There is no record that the extra steps were read.
 - [x] Capture fixture `state.json` files and fix the adapter's supported version range. Fixtures from 3, 9 and 16 Dec load in 28 Dec code; they must now be committed to the real repository with the pinned version.
 - [ ] Turn each observed behaviour into a characterization test, record the reply corpus, and build the test mail server, mock OIDC provider and fake ntfy. The sandbox harness (a fake SMTP server with STARTTLS, a tracing wrapper and an MCP driver) is the starting point for the first.
-- [x] Read the modules not yet read and anything committed after 16 Dec, as it is in the pinned release. The findings name the modules (section 7). The letter texts in `laws` are left to #125.
+- [x] Read the modules not yet read and anything committed after 16 Dec, as it is in the pinned release. The findings name the modules (section 7). All 73 letter texts have been read too (#125).
 - [x] Decide the adapter transport. Use the MCP tools for actions and `state.json` for per-request detail, plus a pinned helper script only where MCP refuses a field. See the integration list in Upstream updates.
 - [x] Test `reply_only` end to end. Letters go from the new address and name only the known ones, and replies are read. `alias_domain` is done: From is the per-broker alias, the person’s address gets a hidden copy, and replies need a catch-all that forwards.
 - [x] Check how `send` and `auto --send` treat queued answers. Done (see above).
