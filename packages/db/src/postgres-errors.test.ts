@@ -1,8 +1,11 @@
+import { createServer, type AddressInfo } from 'node:net';
 import { inspect } from 'node:util';
+import { RecordingLogger } from '@unlisted/testing';
 import { eq, sql } from 'drizzle-orm';
 import { pgMaterializedView, text } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
-import { preparePostgres, type PostgresAppDatabase } from './postgres.js';
+import { keepValuesOutOfErrors } from './postgres-errors.js';
+import { connectPostgres, preparePostgres, type PostgresAppDatabase } from './postgres.js';
 import { APP, START, connectPglite, sharedPostgres } from './test-support.js';
 
 const emptyPostgres = sharedPostgres();
@@ -172,5 +175,36 @@ describe('[logging] stored values stay out of Postgres errors', () => {
     expect(
       await db.select().from(schema.account).where(eq(schema.account.displayName, MARKER)),
     ).toEqual([markedAccount]);
+  });
+});
+
+describe('[connection-refused] a Postgres server that cannot be reached', () => {
+  /** A port that was free a moment ago, so that nothing listens on it. */
+  async function unusedPort(): Promise<number> {
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    await new Promise((resolve) => server.close(resolve));
+    return port;
+  }
+
+  it('names the step at which a transaction failed when it never began', async () => {
+    const url = `postgres://user@127.0.0.1:${String(await unusedPort())}/name`;
+    const connection = connectPostgres(url, new RecordingLogger());
+    try {
+      keepValuesOutOfErrors(connection.db);
+      let began = false;
+      const error = await failureOf(
+        connection.db.transaction(() => {
+          began = true;
+          return Promise.resolve();
+        }),
+      );
+      expect(began).toBe(false);
+      expect(error).toMatchObject({ code: 'ECONNREFUSED', query: 'begin', outcomeUnknown: false });
+      expect(String(error)).not.toContain('unknown query');
+    } finally {
+      await connection.close();
+    }
   });
 });
