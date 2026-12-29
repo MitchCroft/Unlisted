@@ -1268,3 +1268,48 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
     });
   });
 });
+
+describe.skipIf(serverUrl === undefined)('[postgres-durability] real Postgres server', () => {
+  const setting = (value: string): string => `-c synchronous_commit=${value}`;
+
+  it('warns when the setting is off for the database or the connection, whichever counts', async () => {
+    await withServerDatabase(async (connect, url) => {
+      const warnings = async (options?: string): Promise<string[]> => {
+        const address = new URL(url);
+        if (options !== undefined) address.searchParams.set('options', options);
+        const logger = new RecordingLogger();
+        await (await openDatabase({ url: address.href, ...APP, logger })).close();
+        expect(logger.contains(address.pathname.slice(1))).toBe(false);
+        return logger.entries.map(({ level, message }) => `${level}: ${message}`);
+      };
+      expect(await warnings()).toEqual([]);
+      expect(await warnings(setting('off'))).toEqual([
+        expect.stringMatching(/^warn: .*for the connection, in the options of DATABASE_URL/),
+      ]);
+
+      await connect().db.execute(
+        `ALTER DATABASE ${new URL(url).pathname.slice(1)} SET synchronous_commit = off`,
+      );
+      expect(await warnings()).toEqual([expect.stringMatching(/^warn: .*for the database\./)]);
+      expect(await warnings(setting('on'))).toEqual([]);
+    });
+  });
+
+  it.each([
+    ['', 'the database user'],
+    ['IN DATABASE', 'the database user in this database'],
+  ])('warns when the setting is off for its user %s', async (scope, place) => {
+    await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+      const { rows } = await admin.query<{ name: string }>('SELECT current_database() AS name');
+      const database = scope === '' ? '' : (rows[0]?.name ?? '');
+      await admin.query(`GRANT CREATE ON SCHEMA public TO ${user};
+        ALTER ROLE ${user} ${scope} ${database} SET synchronous_commit = off`);
+      const logger = new RecordingLogger();
+      await preparePostgres(connectAsUser(), { ...APP, logger });
+      expect(logger.entries.map(({ message }) => message)).toEqual([
+        expect.stringContaining(`for ${place}.`),
+      ]);
+      expect(logger.contains(user)).toBe(false);
+    });
+  });
+});

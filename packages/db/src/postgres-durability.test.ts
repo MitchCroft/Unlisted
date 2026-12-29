@@ -1,0 +1,78 @@
+import type { PGlite } from '@electric-sql/pglite';
+import { RecordingLogger, type LogEntry } from '@unlisted/testing';
+import { describe, expect, it } from 'vitest';
+import { preparePostgres } from './postgres.js';
+import { APP, connectPglite, sharedPostgres } from './test-support.js';
+
+const emptyPostgres = sharedPostgres();
+
+async function logOfAStart(client: PGlite): Promise<readonly LogEntry[]> {
+  const logger = new RecordingLogger();
+  await expect(preparePostgres(connectPglite(client), { ...APP, logger })).resolves.toMatchObject({
+    dialect: 'postgres',
+  });
+  return logger.entries;
+}
+
+/** The same Postgres, except that it answers the question for the setting in this way. */
+const answering = (client: PGlite, answer: () => Promise<unknown>): PGlite =>
+  new Proxy(client, {
+    get: (target, property) => {
+      const value: unknown = Reflect.get(target, property);
+      if (typeof value !== 'function') return value;
+      return (...values: unknown[]): unknown =>
+        property === 'query' && String(values[0]).includes('synchronous_commit')
+          ? answer()
+          : Reflect.apply(value, target, values);
+    },
+  });
+
+describe('[postgres-durability] a start on Postgres', () => {
+  it('warns once, with what can happen and what helps, when Postgres may lose its last changes', async () => {
+    const client = await emptyPostgres();
+    await client.exec('SET synchronous_commit = off');
+    const entries = await logOfAStart(client);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.level).toBe('warn');
+    expect(entries[0]?.message).toContain('synchronous_commit is off');
+    expect(entries[0]?.message).toContain('can run a second time');
+    expect(entries[0]?.message).toContain('Set it to on');
+  });
+
+  it.each(['on', 'local', 'remote_write', 'remote_apply'])(
+    'does not warn when the setting is %s',
+    async (value) => {
+      const client = await emptyPostgres();
+      await client.exec(`SET synchronous_commit = ${value}`);
+      expect(await logOfAStart(client)).toEqual([]);
+    },
+  );
+
+  it('says that the setting could not be read, without the text of the error', async () => {
+    const failure = Object.assign(new Error('marker-5f1c one@example.org'), {
+      code: '42501',
+      severity: 'ERROR',
+      detail: 'marker-5f1c',
+    });
+    const client = answering(await emptyPostgres(), () => Promise.reject(failure));
+    const entries = await logOfAStart(client);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      level: 'warn',
+      fields: { error: 'PostgresQueryError', code: '42501' },
+    });
+    expect(entries[0]?.message).toContain('could not be read');
+    expect(entries[0]?.message).toContain('Check that synchronous_commit is not off');
+    expect(JSON.stringify(entries)).not.toMatch(/marker|example/);
+  });
+
+  it('says so as well when Postgres does not know the setting', async () => {
+    const client = answering(await emptyPostgres(), () =>
+      Promise.resolve({ rows: [], fields: [] }),
+    );
+    const entries = await logOfAStart(client);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.message).toContain('could not be read');
+    expect(entries[0]?.fields).toEqual({});
+  });
+});
