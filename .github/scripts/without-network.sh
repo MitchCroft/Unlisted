@@ -223,7 +223,8 @@ for place in "$(pwd -P)"/{,*/*/}node_modules /run /tmp /dev/shm; do
 done
 changeable=$(
   find / -ignore_readdir_race -path '/proc/[0-9]*' -prune -o \
-    \( -type f -o -type d \) -writable "${own[@]}" ! -path "${GITHUB_STEP_SUMMARY:-}" -prune -print
+    \( -type f -o -type d \) -writable "${own[@]}" ! -path "${GITHUB_STEP_SUMMARY:-}" -prune -print -o \
+    -type d ! \( -readable -executable \) -prune
 ) || fail 'could not look for what the command can change'
 [ -z "$changeable" ] || fail "the command can change more than it should: $changeable
 If no test needs what is there, add its folder to \"hidden\" in this script. Do not skip the check."

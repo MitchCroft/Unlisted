@@ -26,8 +26,8 @@ sudo umount /opt/w; sudo rmdir /opt/w
 for change in '1s/$/ /' '/DefaultDependencies=no \\/d'; do
   say "DEPENDENCIES with $change"
   sed "$change" $S > $C
-  bash $C sleep 25 > /dev/null 2>&1 & 
-  sleep 12
+  bash $C sleep 40 > /dev/null 2>&1 & 
+  sleep 22
   u=$(units | awk '{print $1}'); echo "unit $u"
   systemctl show "$u" -p DefaultDependencies,Requires,Wants,After,Conflicts,RuntimeMaxUSec,KillSignal
   wait
@@ -35,11 +35,11 @@ done
 
 say 'END systemd-run only'
 bash $S sleep 300 > /dev/null 2>&1 & p=$!
-sleep 12; units; sudo pkill -KILL -x systemd-run; wait $p; echo "status $?"; sleep 1; say after; units; pgrep -a sleep
+sleep 22; units; sudo pkill -KILL -x systemd-run; wait $p; echo "status $?"; sleep 1; say after; units; pgrep -a sleep
 for signal in INT TERM; do
   say "SIGNAL $signal to the script"
   setsid bash -c "trap - INT; exec bash $S sleep 300" > /dev/null 2>&1 & 
-  sleep 12; units; p=$(pgrep -f "^bash $S sleep 300" | head -1); kill -$signal "$p"; sleep 3; say after; units; pgrep -a sleep
+  sleep 22; units; p=$(pgrep -f "^bash $S sleep 300" | head -1); kill -$signal "$p"; sleep 3; say after; units; pgrep -a sleep
 done
 say 'OLD script, systemd-run ended'
 git show origin/main:$S > $C 2>/dev/null || { git fetch -q --depth 1 origin main; git show FETCH_HEAD:$S > $C; }
@@ -48,7 +48,7 @@ sleep 10; sudo pkill -KILL -x systemd-run; wait $p; sleep 1; pgrep -a sleep; sle
 say 'TIME LIMIT, script killed'
 sed 's/RuntimeMaxSec=30min/RuntimeMaxSec=15s/' $S > $C
 bash $C sleep 300 > /dev/null 2>&1 & p=$!
-sleep 10; units; kill -KILL $p; sudo pkill -KILL -x systemd-run; sleep 1; say 'still there'; units; sleep 8; say after; units; pgrep -a sleep
+sleep 5; units; kill -KILL $p; sudo pkill -KILL -x systemd-run; sleep 1; say 'still there'; units; sleep 8; say after; units; pgrep -a sleep
 say 'TIME LIMIT, status'
 bash $C sleep 300; echo "status $?"
 
