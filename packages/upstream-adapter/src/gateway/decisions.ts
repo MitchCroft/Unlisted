@@ -24,8 +24,9 @@ export async function setAside(job: PersonJob, letter: LetterId): Promise<void> 
       throw refused('something of another request waits for the same broker');
     }
     const answer = await ask(upstream, 'fdb_skip_brokers', { text });
+    const brokers = own(answer, 'brokers');
     const isDone = isFirst
-      ? isStrings(own(answer, 'brokers')) && own(answer, 'skipped_now') === true
+      ? isStrings(brokers) && brokers.length === 1
       : isOnly(own(answer, 'set_aside'), nameInAnswer(letter));
     if (!isDone) throw unexpected('fdb_skip_brokers');
   });

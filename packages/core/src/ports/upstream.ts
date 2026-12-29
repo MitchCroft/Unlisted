@@ -31,19 +31,26 @@ export interface UpstreamGateway {
    * upstream set follow-ups aside.
    */
   setProfile(personId: PersonId, profile: PersonProfile, stop: StopSignal): Promise<void>;
-  /** Refreshes the broker list and writes the next letters, forms and reminders. Never sends. */
+  /**
+   * Refreshes the broker list and writes the next letters, forms and reminders. Never sends. When it
+   * fails, what it wrote until then waits like the rest, and the next time goes on from there.
+   */
   prepare(personId: PersonId, what: PrepareOptions, stop: StopSignal): Promise<PrepareResult>;
   /**
    * Throws a waiting letter away. For a first letter this also leaves the broker out from now on. For
    * a follow-up the request stays as it is. `refused` if the letter does not wait, and for a letter that
-   * goes again (its request has a `sentAt`): upstream has no way to set that aside.
+   * goes again (its request has a `sentAt`): upstream has no way to set that aside. Also for a first
+   * letter while something of another request waits for the same broker, which would go with it.
    */
   setAside(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void>;
-  /** The person sent this letter by hand, or submitted the form of this request. */
+  /**
+   * The person sent this letter by hand, or submitted the form of this request. `refused` if it does
+   * not wait, so doing it twice changes nothing.
+   */
   markSent(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void>;
   /** The forms that wait for the person, with the page of each. Writes no new ones. */
   listForms(personId: PersonId, stop: StopSignal): Promise<readonly WaitingForm[]>;
-  /** What went wrong with a broker's form. This can write a follow-up. */
+  /** What went wrong with a broker's form. This can write a follow-up, or a letter in its place. */
   reportForm(
     personId: PersonId,
     ref: RequestRef,
@@ -220,7 +227,7 @@ export interface SentLetter {
 export interface WaitingForm {
   readonly ref: RequestRef;
   readonly brokerName: string;
-  /** Its address, from the broker list or from the broker's own reply. */
+  /** Its address, from the broker list or from the broker's own reply. Empty if there is none. */
   readonly page: string;
   /** What to fill in, by upstream's name for the field. Empty if the person has to decide first. */
   readonly enter: Readonly<Record<string, string>>;
@@ -247,7 +254,10 @@ export interface PastedReply {
 
 export type AddReplyResult =
   | { readonly recorded: true; readonly reply: BrokerReply }
-  /** Nothing was recorded: the person has to say which request it answers. */
+  /**
+   * Nothing was recorded: the person has to say which request it answers. If they did, the text names
+   * only requests to other brokers, which are then in `mayAnswer`.
+   */
   | {
       readonly recorded: false;
       readonly because: 'which-request';

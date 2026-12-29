@@ -20,6 +20,7 @@ const REASONS: readonly (readonly [begins: string, means: string])[] = [
   ['You already reported this problem', 'the broker was told about this problem before'],
   ['This request already has mail waiting', 'another letter waits for this request'],
   ['That reply is empty', 'the reply has no text'],
+  ['The saved mail settings', 'the folder has mail settings of upstream that it cannot use'],
 ];
 
 /** What a tool answered, as `accepted` gives it. A refusal says which of the known reasons it was. */

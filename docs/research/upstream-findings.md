@@ -121,6 +121,20 @@ Each point here and in section 5, and the alias From and Bcc in section 6, has a
 - **While another run holds the lock**, an MCP call is refused after the same 10 seconds as a command. The refusal is an ordinary one ("Another run of this tool is still working"), and nothing is sent or changed.
 - Consequence for the app: review before sending is approve-all-queued. The person approves the whole queue, and anything they do not want is set aside with `skip` first. Autopilot runs `auto` without `--send` and sends through the adapter only when the app's pause rule allows. If the app sent a letter itself and recorded it with `sent REF`, upstream's `sent_ids` bounce believability would be lost.
 
+### Leaving out, marking as sent, and forms
+
+What the app has to know before it changes one letter. Covered by the contract suite and `decisions-live-upstream.test.ts` in `packages/upstream-adapter/src/gateway`, except where it says "read".
+
+- **`fdb_skip_brokers` takes any text.** A text that is not a reference in the record is looked for in the names of all brokers, so a reference that is gone, or `alpha`, can leave out companies that nobody meant.
+- **The reference of a first letter leaves out its broker, with all that waits for it.** Upstream throws away each unsent first letter to it and sets aside the follow-ups of its other requests (read). A form that the broker asked for in another request is no longer listed. So the app refuses while something else waits for the same broker. The reference of a request that something went for sets aside its follow-up instead, and `REF:LABEL` names one.
+- **`fdb_mark_sent` takes a list, and `all`.** Marking a first letter also records every follow-up of its request as sent (`tracker.mark_sent`, read).
+- **Neither repeats itself for a reference that is done.** A second `fdb_mark_sent` with the reference alone would take a follow-up that waits by now. So the app sends the label along, and only after it saw in the record that exactly this letter waits.
+- **An update of the lists can make a letter that went wait again,** when the new list says that nobody reads its address. That happens inside whichever call comes first after an upgrade. If that is `fdb_read_reply`, upstream takes the reply as proof that the letter to the new address went, and it never goes. So the app calls `fdb_status` first, and reads the record then.
+- **`fdb_forms` cannot only list:** each call also writes new form sheets, at least one. It writes none when `match` fits no name, and lists all forms that wait all the same. The app uses a control character, which a name cannot have.
+- **`fdb_import_brokers` makes a record for somebody without details,** with `profile: null` and the whole list. The other tools then refuse with "Tell me who you are first".
+- **Each of these tools saves once, at its end.** A job that was stopped at any moment left the record as it was before the call or as it is after it, and never in between.
+- **Only `cppa.ca.gov` is asked.** Writing letters, forms and reminders, both decisions, form reports and pasted replies looked up no other server, also with mail settings of upstream itself in the folder. It waits up to 60 seconds for each address of that server (read), so the first call of a job needs more time than the others.
+
 ## 6. Sending address (`alias_domain`)
 
 - With `alias_domain`, each letter goes From `<broker-name>@alias_domain`, with the profile email added as a Bcc envelope copy. Mail from the alias domain is treated as the person's own and ignored when reading replies. Replies need a catch-all address that forwards.
