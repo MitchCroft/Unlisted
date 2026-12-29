@@ -1,0 +1,85 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { asAccountId, asPersonId } from '@unlisted/core';
+import type { AccessRepository, AccountId, PersonId, PersonRight } from '@unlisted/core';
+
+/** What the suite needs from one implementation: the repository, and a way to put data behind it. */
+export interface AccessRepositoryHarness {
+  readonly repository: AccessRepository;
+  addPerson(personId: PersonId, owner: AccountId): Promise<void>;
+  grant(personId: PersonId, accountId: AccountId, right: PersonRight): Promise<void>;
+  close(): Promise<void>;
+}
+
+const alice = asAccountId('account-alice');
+const bob = asAccountId('account-bob');
+const carol = asAccountId('account-carol');
+const first = asPersonId('person-1');
+const second = asPersonId('person-2');
+
+/** Accounts the suite uses. A harness with real foreign keys creates them first. */
+export const CONTRACT_ACCOUNTS: readonly AccountId[] = [alice, bob, carol];
+
+/** The behaviour every `AccessRepository` must have, whether a fake or a real database. */
+export function describeAccessRepositoryContract(
+  implementation: string,
+  createHarness: () => Promise<AccessRepositoryHarness>,
+): void {
+  describe(`[isolation-rule-2] AccessRepository contract: ${implementation}`, () => {
+    let harness: AccessRepositoryHarness | undefined;
+    let repository: AccessRepository;
+
+    beforeEach(async () => {
+      harness = await createHarness();
+      repository = harness.repository;
+      await harness.addPerson(first, alice);
+      await harness.addPerson(second, bob);
+    });
+
+    afterEach(async () => {
+      await harness?.close();
+      harness = undefined;
+    });
+
+    it('finds the owner of each person', async () => {
+      expect(await repository.findOwner(first)).toBe(alice);
+      expect(await repository.findOwner(second)).toBe(bob);
+    });
+
+    it('returns undefined for the owner of an unknown person', async () => {
+      expect(await repository.findOwner(asPersonId('missing'))).toBeUndefined();
+    });
+
+    it.each(['view', 'manage'] as const)('finds a %s grant', async (right) => {
+      await harness?.grant(first, bob, right);
+      expect(await repository.findGrant(first, bob)).toBe(right);
+    });
+
+    it('returns undefined when there is no grant', async () => {
+      expect(await repository.findGrant(first, bob)).toBeUndefined();
+      expect(await repository.findGrant(asPersonId('missing'), bob)).toBeUndefined();
+    });
+
+    it('does not report ownership as a grant', async () => {
+      expect(await repository.findGrant(first, alice)).toBeUndefined();
+    });
+
+    it('keeps a grant to the one person and the one account it names', async () => {
+      await harness?.grant(first, carol, 'manage');
+      expect(await repository.findGrant(second, carol)).toBeUndefined();
+      expect(await repository.findGrant(first, bob)).toBeUndefined();
+    });
+
+    it('keeps different rights for different accounts on one person', async () => {
+      await harness?.grant(first, bob, 'view');
+      await harness?.grant(first, carol, 'manage');
+      expect(await repository.findGrant(first, bob)).toBe('view');
+      expect(await repository.findGrant(first, carol)).toBe('manage');
+    });
+
+    it('treats ids as plain values, not as query text', async () => {
+      const hostile = "' OR '1'='1";
+      expect(await repository.findOwner(asPersonId(hostile))).toBeUndefined();
+      expect(await repository.findGrant(first, asAccountId(hostile))).toBeUndefined();
+    });
+  });
+}

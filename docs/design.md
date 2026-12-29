@@ -180,7 +180,7 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | --- | --- | --- |
 | `account` | id (uuid), display name, email, role (`admin`, `user`), status, timestamps | A login |
 | `identity` | account id, provider id, issuer, subject, email at login, email verified | One way an account signs in. Unique on (issuer, subject). One account may have several. |
-| `auth_provider` | kind (`local`, `oidc`), config, enabled, auto-provision flag, allowed email domains, group rules, default role | Admin-managed login methods |
+| `auth_provider` | kind (`local`, `oidc`), non-secret config, encrypted secret (an OIDC client secret), enabled, auto-provision flag, allowed email domains, group rules, default role | Admin-managed login methods |
 | `person` | id (random uuid), owner account id, display name, jurisdiction, review mode, autopilot flag, status | Someone whose data is being removed. Names their upstream folder. |
 | `person_access` | person id, account id, rights (`view`, `manage`) | Sharing with delegates |
 | `mail_connection` | person id, kind, preset, non-secret settings, encrypted secret, last test time and result | How that person's letters are sent and replies read |
