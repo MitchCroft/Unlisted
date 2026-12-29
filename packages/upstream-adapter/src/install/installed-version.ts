@@ -33,9 +33,11 @@ const MAX_FILE_BYTES = 1024 * 1024;
  * The folder is the one that upstream was installed into: what `pip install --target` was given, or
  * the `site-packages` folder of a virtual environment. Jobs must load upstream from that same folder.
  *
- * What is in the folder is not trusted. Anything other than what pip leaves there gives an error,
- * not a guess, and nothing in it can make the check wait or use much memory. A package can still lie
- * about its version: only the hash that pip checks when it installs shows that it is the real one.
+ * It opens two files: METADATA, and the code's `__init__.py`, which repeats the version. Neither is
+ * trusted. If one is missing, is not an ordinary file or does not agree with the other, that is an
+ * error, not a guess, and neither can make the check wait or use much memory. It does not look at the
+ * package's other files, so it would not notice if somebody mixed those. A package can also lie about
+ * its version: only the hash that pip checks when it installs shows that it is the real one.
  */
 export class PackageFolderVersionReader implements InstalledVersionReader {
   constructor(private readonly folder: string) {
