@@ -7,7 +7,12 @@ import {
   type Actor,
   type Logger,
 } from '@unlisted/core';
-import { openInputProblems, undeclaredInput } from './declared-input.js';
+import {
+  dropIgnoredQuery,
+  openInputProblems,
+  undeclaredInput,
+  type UnknownQuery,
+} from './declared-input.js';
 import {
   parseAccess,
   routeProblems,
@@ -26,6 +31,7 @@ export const nobodySignedIn: ActorSource = { actorFor: () => Promise.resolve(und
 declare module 'fastify' {
   interface FastifyContextConfig {
     access?: RouteAccess;
+    unknownQuery?: UnknownQuery;
   }
   interface FastifyRequest {
     /** The account asking. Null on public routes, which do not look it up. */
@@ -89,9 +95,12 @@ export function installAccessGate(
         ...openInputProblems(route, scope),
       ];
       const declared = parseAccess(access);
+      const ignoresUnknownQuery = route.config?.unknownQuery === 'ignore';
       for (const method of methods) {
         problems.push(...found.map((problem) => `${method} ${url} ${problem}`));
-        if (declared !== undefined) declaredRoutes.push({ method, url, access: declared });
+        if (declared !== undefined) {
+          declaredRoutes.push({ method, url, access: declared, ignoresUnknownQuery });
+        }
       }
     }
     done(
@@ -205,6 +214,7 @@ async function check(
 
 /** Fastify checks input against a route's schema. This covers the parts that have no schema. */
 function checkInput(request: FastifyRequest): Refusal | undefined {
+  dropIgnoredQuery(request);
   const undeclared = undeclaredInput(request);
   if (undeclared === undefined) return undefined;
   return undeclared === 'query' ? REFUSALS.undeclaredQuery : REFUSALS.undeclaredBody;

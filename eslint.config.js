@@ -19,6 +19,38 @@ const subprocessMessage = 'Only packages/upstream-adapter may start subprocesses
 /** An esquery test for the names of the subprocess module, with and without the `node:` prefix. */
 const isSubprocessModule = '/^(node:)?child_process$/';
 
+/** The names of the functions that load any module by name, so that lint cannot follow them. */
+const isModuleLoader = '/^(createRequire|getBuiltinModule)$/';
+
+/** The rules that keep the subprocess module out of everything but the upstream adapter. */
+const noSubprocesses = {
+  'no-restricted-imports': [
+    'error',
+    {
+      paths: ['child_process', 'node:child_process'].map((name) => ({
+        name,
+        message: subprocessMessage,
+      })),
+    },
+  ],
+  // no-restricted-imports only looks at static imports. The other forms are matched by module name,
+  // because other dynamic imports are fine.
+  'no-restricted-syntax': [
+    'error',
+    ...[
+      `ImportExpression Literal[value=${isSubprocessModule}]`,
+      `ImportExpression TemplateElement[value.cooked=${isSubprocessModule}]`,
+      `TSImportType[source.value=${isSubprocessModule}]`,
+      `CallExpression[callee.property.name='require'][arguments.0.value=${isSubprocessModule}]`,
+    ].map((selector) => ({ selector, message: subprocessMessage })),
+    {
+      // An import names the function twice, so only the name it has in its module is matched there.
+      selector: `:not(ImportSpecifier) > Identifier[name=${isModuleLoader}], ImportSpecifier[imported.name=${isModuleLoader}]`,
+      message: 'Use an import instead, so that lint can check which module is loaded.',
+    },
+  ],
+};
+
 /**
  * The purity rules for the TypeScript files in the folders that match `folders`, which are `depth`
  * folders below packages/core/src. The depth decides how many `../` a relative path needs to leave
@@ -86,6 +118,19 @@ export default tseslint.config(
     files: ['**/*.js', '**/*.config.ts'],
     ...tseslint.configs.disableTypeChecked,
   },
+  // Only the adapter may know about upstream's command line, environment and state shape. In the
+  // apps this covers test files too. In the packages, tests may start this repository's own code as
+  // separate processes. These entries come before the core ones, which replace them with stricter
+  // settings for the same rules.
+  {
+    files: ['apps/**/src/**/*.{ts,tsx,mts,cts}'],
+    rules: noSubprocesses,
+  },
+  {
+    files: ['packages/**/src/**/*.{ts,tsx,mts,cts}'],
+    ignores: ['packages/upstream-adapter/**', '**/*.test.{ts,tsx,mts,cts}'],
+    rules: noSubprocesses,
+  },
   // Architecture boundary: the core package is pure. It may not depend on frameworks, the
   // filesystem, the network or any other workspace package except test fakes. The first entry covers
   // files three folders down and deeper; the later ones override it nearer the top. A file more than
@@ -95,31 +140,5 @@ export default tseslint.config(
   coreIsPure('*/*/', 2),
   coreIsPure('*/', 1),
   coreIsPure('', 0),
-  // Only the adapter may know about upstream's command line, environment and state shape.
-  {
-    files: ['apps/**/src/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: ['child_process', 'node:child_process'].map((name) => ({
-            name,
-            message: subprocessMessage,
-          })),
-        },
-      ],
-      // no-restricted-imports only looks at static imports. The other forms are matched by module
-      // name, because the apps may want other dynamic imports.
-      'no-restricted-syntax': [
-        'error',
-        ...[
-          `ImportExpression[source.value=${isSubprocessModule}]`,
-          `ImportExpression > TemplateLiteral.source > TemplateElement[value.cooked=${isSubprocessModule}]`,
-          `TSImportType[source.value=${isSubprocessModule}]`,
-          `CallExpression[callee.property.name='getBuiltinModule'][arguments.0.value=${isSubprocessModule}]`,
-        ].map((selector) => ({ selector, message: subprocessMessage })),
-      ],
-    },
-  },
   prettier,
 );
