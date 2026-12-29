@@ -1,5 +1,5 @@
-import { asAccountId, asJobId, asPersonId } from '@unlisted/core';
-import type { Job, JobEnd, NewJob } from '@unlisted/core';
+import { asAccountId, asJobId, asPersonId, checkJobArguments } from '@unlisted/core';
+import type { Job, JobClaim, JobEnd, NewJob } from '@unlisted/core';
 import { sql, type SQL } from 'drizzle-orm';
 import type * as schema from '../schema/sqlite.js';
 
@@ -12,22 +12,27 @@ type Row = typeof schema.job.$inferSelect;
  */
 const nextSequence = sql<number>`(select coalesce(max(sequence), 0) + 1 from job)`;
 
-/** The id of the job whose turn it is, as `JobRepository.claimNext` describes. */
-export const nextInTurn = (lock?: SQL): SQL => sql`(
+/**
+ * The id of the job whose turn it is, as `JobRepository.claimNext` describes. Two conditions, not one
+ * with `or`: SQLite would then read everything the person ever did, once for each waiting job.
+ */
+export const nextInTurn = (except: readonly string[], lock?: SQL): SQL => sql`(
   select waiting.id from job as waiting
-  where waiting.state = 'queued' and not exists (
-    select 1 from job as other
-    where other.person_id = waiting.person_id and (
-      other.state = 'running' or (
-        other.state = 'queued' and
-        (other.sequence, other.id) < (waiting.sequence, waiting.id)
-      )
-    )
+  where waiting.state = 'queued'
+  ${except.length === 0 ? undefined : sql`and waiting.person_id not in ${except}`}
+  and not exists (
+    select 1 from job as current
+    where current.person_id = waiting.person_id and current.state = 'running'
+  )
+  and not exists (
+    select 1 from job as earlier
+    where earlier.person_id = waiting.person_id and earlier.state = 'queued'
+    and (earlier.sequence, earlier.id) < (waiting.sequence, waiting.id)
   )
   order by
     (
-      select coalesce(max(earlier.sequence), 0) from job as earlier
-      where earlier.person_id = waiting.person_id and earlier.state <> 'queued'
+      select coalesce(max(former.sequence), 0) from job as former
+      where former.person_id = waiting.person_id and former.state <> 'queued'
     ),
     waiting.sequence,
     waiting.id
@@ -35,16 +40,19 @@ export const nextInTurn = (lock?: SQL): SQL => sql`(
   ${lock}
 )`;
 
+/** Every new row comes from here, so nothing is saved that `checkJobArguments` refuses. */
 export function queued(job: NewJob): NewJob & { state: 'queued'; sequence: SQL<number> } {
+  checkJobArguments(job.arguments);
   return { ...job, state: 'queued', sequence: nextSequence };
 }
 
-export function started(startedAt: Date): {
+export function started({ mark, startedAt }: JobClaim): {
   state: 'running';
   startedAt: Date;
+  mark: string;
   sequence: SQL<number>;
 } {
-  return { state: 'running', startedAt, sequence: nextSequence };
+  return { state: 'running', startedAt, mark, sequence: nextSequence };
 }
 
 export function ended({ state, exitCode, finishedAt }: JobEnd): {

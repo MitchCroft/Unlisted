@@ -191,6 +191,8 @@ export const job = sqliteTable(
      * queued and again when it starts.
      */
     sequence: integer('sequence').notNull().default(0),
+    /** Random, and new for each start. It tells two starts of one job apart. Empty before the first. */
+    mark: text('mark').notNull().default(''),
     /** Signs of life of a running job. The number stands still when the app that ran it is gone. */
     beat: integer('beat').notNull().default(0),
   },

@@ -1,8 +1,10 @@
 import type {
   Job,
+  JobClaim,
   JobEnd,
   JobId,
   JobRepository,
+  JobStart,
   NewJob,
   PersonId,
   RunningJob,
@@ -31,13 +33,13 @@ export class PostgresJobRepository implements JobRepository {
     return row === undefined ? undefined : fromRow(row);
   }
 
-  async claimNext(startedAt: Date): Promise<Job | undefined> {
+  async claimNext(claim: JobClaim): Promise<Job | undefined> {
     try {
       // A job that another process is claiming right now is skipped, not waited for.
       const [row] = await this.db
         .update(job)
-        .set(started(startedAt))
-        .where(eq(job.id, nextInTurn(sql`for update of waiting skip locked`)))
+        .set(started(claim))
+        .where(eq(job.id, nextInTurn(claim.except, sql`for update of waiting skip locked`)))
         .returning();
       return row === undefined ? undefined : fromRow(row);
     } catch (error) {
@@ -48,28 +50,28 @@ export class PostgresJobRepository implements JobRepository {
 
   async listRunning(): Promise<readonly RunningJob[]> {
     const rows = await this.db
-      .select({ id: job.id, beat: job.beat })
+      .select({ id: job.id, mark: job.mark, beat: job.beat })
       .from(job)
       .where(eq(job.state, 'running'));
-    return rows.map(({ id, beat }) => ({ id: asJobId(id), beat }));
+    return rows.map(({ id, ...row }) => ({ id: asJobId(id), ...row }));
   }
 
-  async beat(jobId: JobId): Promise<boolean> {
+  async beat(start: JobStart): Promise<boolean> {
     const updated = await this.db
       .update(job)
       .set({ beat: sql`${job.beat} + 1` })
-      .where(running(jobId))
+      .where(running(start))
       .returning({ id: job.id });
     return updated.length > 0;
   }
 
-  async finish(jobId: JobId, end: JobEnd): Promise<boolean> {
-    return this.end(running(jobId), end);
+  async finish(start: JobStart, end: JobEnd): Promise<boolean> {
+    return this.end(running(start), end);
   }
 
-  async failAbandoned({ id, beat }: RunningJob, finishedAt: Date): Promise<boolean> {
+  async failAbandoned(abandoned: RunningJob, finishedAt: Date): Promise<boolean> {
     const end = { state: 'failed', exitCode: undefined, finishedAt } as const;
-    return this.end(and(running(id), eq(job.beat, beat)), end);
+    return this.end(and(running(abandoned), eq(job.beat, abandoned.beat)), end);
   }
 
   private async end(which: SQL | undefined, end: JobEnd): Promise<boolean> {
@@ -82,8 +84,8 @@ export class PostgresJobRepository implements JobRepository {
   }
 }
 
-function running(jobId: JobId): SQL | undefined {
-  return and(eq(job.id, jobId), eq(job.state, 'running'));
+function running({ id, mark }: JobStart): SQL | undefined {
+  return and(eq(job.id, id), eq(job.state, 'running'), eq(job.mark, mark));
 }
 
 /**

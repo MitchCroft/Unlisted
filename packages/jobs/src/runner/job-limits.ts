@@ -7,7 +7,16 @@ export interface JobLimits {
   readonly pollEveryMs: number;
   /** How often a running job gives a sign of life. Every process on one database has to use the same. */
   readonly beatEveryMs: number;
-  /** How long `stop` waits for the jobs that it told to stop. */
+  /**
+   * How long to wait for the answer of the database to one call. It has to be shorter than
+   * `beatEveryMs`, so that a few calls can fail before a job has to stop.
+   */
+  readonly answerWithinMs: number;
+  /**
+   * How long `stop` waits for the jobs that it told to stop. It has to be longer than the 5 seconds
+   * that upstream gets to end by itself (`stopGraceMs` in packages/upstream-adapter): a job that ends
+   * later stays marked as running, and its person has to wait.
+   */
   readonly stopWithinMs: number;
 }
 
@@ -17,7 +26,9 @@ export const JOB_LIMITS: JobLimits = {
   timeoutMs: 30 * 60_000,
   pollEveryMs: 2_000,
   beatEveryMs: 15_000,
-  stopWithinMs: 5_000,
+  answerWithinMs: 10_000,
+  // As long as the server gives its requests to end, so that both can be waited for side by side.
+  stopWithinMs: 6_500,
 };
 
 /**

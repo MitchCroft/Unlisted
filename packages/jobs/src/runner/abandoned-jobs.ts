@@ -1,4 +1,5 @@
-import type { Clock, JobId, JobRepository, Logger } from '@unlisted/core';
+import type { Clock, JobRepository, Logger } from '@unlisted/core';
+import type { AnswerLimit } from './answer-limit.js';
 import { ABANDONED_AFTER_LOOKS } from './job-limits.js';
 
 /**
@@ -10,27 +11,30 @@ import { ABANDONED_AFTER_LOOKS } from './job-limits.js';
  * again whether the job has given a new sign of life, and counts the looks.
  */
 export class AbandonedJobs {
-  private readonly seen = new Map<JobId, { readonly beat: number; readonly looks: number }>();
+  /** By the mark, because a job can have been started again. */
+  private readonly seen = new Map<string, { readonly beat: number; readonly looks: number }>();
 
   constructor(
     private readonly repository: JobRepository,
     private readonly clock: Clock,
     private readonly logger: Logger,
+    private readonly answers: AnswerLimit,
   ) {}
 
-  /** Call this once in each interval between signs of life. `isOurs` names the jobs held here. */
-  async look(isOurs: (jobId: JobId) => boolean): Promise<void> {
-    const running = await this.repository.listRunning();
-    const others = running.filter(({ id }) => !isOurs(id));
-    const stillThere = new Set(others.map(({ id }) => id));
-    for (const id of this.seen.keys()) if (!stillThere.has(id)) this.seen.delete(id);
+  /** Call this once in each interval between signs of life. `isOurs` knows the marks held here. */
+  async look(isOurs: (mark: string) => boolean): Promise<void> {
+    const running = await this.answers.within(this.repository.listRunning());
+    const others = running.filter(({ mark }) => !isOurs(mark));
+    const stillThere = new Set(others.map(({ mark }) => mark));
+    for (const mark of this.seen.keys()) if (!stillThere.has(mark)) this.seen.delete(mark);
 
     for (const job of others) {
-      const before = this.seen.get(job.id);
+      const before = this.seen.get(job.mark);
       const looks = before?.beat === job.beat ? before.looks + 1 : 0;
-      this.seen.set(job.id, { beat: job.beat, looks });
+      this.seen.set(job.mark, { beat: job.beat, looks });
       if (looks < ABANDONED_AFTER_LOOKS) continue;
-      if (await this.repository.failAbandoned(job, this.clock.now())) {
+      const failed = this.repository.failAbandoned(job, this.clock.now());
+      if (await this.answers.within(failed)) {
         this.logger.warn(
           'A job was cut off: the app that ran it gave no sign of life any more. It counts as failed',
           { jobId: job.id },

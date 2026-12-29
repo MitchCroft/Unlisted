@@ -1,4 +1,4 @@
-import { asJobId, checkJobArguments } from '@unlisted/core';
+import { asJobId } from '@unlisted/core';
 import type {
   AccessDecision,
   AccessService,
@@ -32,7 +32,7 @@ export class JobQueue {
    * Queues a job in the name of somebody who may manage the person. The runner checks that again when
    * the job runs. It does not limit how many jobs somebody queues, and does not join equal ones.
    *
-   * Throws `JobArgumentError` when `about` holds anything but references and fingerprints.
+   * Throws a `JobArgumentError` when `about` could hold personal data.
    */
   async add(
     actor: Actor,
@@ -40,7 +40,6 @@ export class JobQueue {
     kind: JobKind,
     about: JobArguments = {},
   ): Promise<QueueResult> {
-    checkJobArguments(about);
     const decision = await this.access.authorise(actor, personId, 'manage');
     if (!decision.allowed) return { queued: false, reason: decision.reason };
     const jobId = asJobId(this.ids.newId());

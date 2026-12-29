@@ -1,9 +1,12 @@
+import { checkJobArguments } from '@unlisted/core';
 import type {
   AccountId,
   Job,
+  JobClaim,
   JobEnd,
   JobId,
   JobRepository,
+  JobStart,
   NewJob,
   PersonId,
   RunningJob,
@@ -13,6 +16,8 @@ interface Entry {
   job: Job;
   /** Set when the job is queued, and again when it starts. */
   sequence: number;
+  /** Of the latest start. */
+  mark: string;
   beat: number;
 }
 
@@ -22,7 +27,7 @@ interface Entry {
  * share one, as processes share a database.
  */
 export class FakeJobRepository implements JobRepository {
-  private readonly entries = new Map<JobId, Entry>();
+  private entries = new Map<JobId, Entry>();
   private lastSequence = 0;
 
   /** The database deletes the jobs of a deleted person. */
@@ -41,8 +46,22 @@ export class FakeJobRepository implements JobRepository {
     }
   }
 
-  add(job: NewJob): Promise<void> {
-    if (this.entries.has(job.id)) return Promise.reject(new Error('This id is already taken'));
+  /**
+   * Remembers everything as it is now. The function it returns brings that back, as when a database
+   * loses the changes that it confirmed since: after a failover to a copy that was behind, or a crash
+   * of a server that does not wait for its disk.
+   */
+  remember(): () => void {
+    const saved = structuredClone(this.entries);
+    return () => {
+      this.entries = structuredClone(saved);
+    };
+  }
+
+  // Async, so that a refused argument is a rejection as with the real ones.
+  async add(job: NewJob): Promise<void> {
+    checkJobArguments(job.arguments);
+    if (this.entries.has(job.id)) throw new Error('This id is already taken');
     const waiting: Job = {
       ...structuredClone(job),
       state: 'queued',
@@ -50,8 +69,8 @@ export class FakeJobRepository implements JobRepository {
       finishedAt: undefined,
       exitCode: undefined,
     };
-    this.entries.set(job.id, { job: waiting, sequence: this.nextSequence(), beat: 0 });
-    return Promise.resolve();
+    this.entries.set(job.id, { job: waiting, sequence: this.nextSequence(), mark: '', beat: 0 });
+    await Promise.resolve();
   }
 
   find(personId: PersonId, jobId: JobId): Promise<Job | undefined> {
@@ -59,13 +78,15 @@ export class FakeJobRepository implements JobRepository {
     return Promise.resolve(job?.personId === personId ? structuredClone(job) : undefined);
   }
 
-  claimNext(startedAt: Date): Promise<Job | undefined> {
+  claimNext({ mark, startedAt, except }: JobClaim): Promise<Job | undefined> {
     const [next] = [...this.entries.values()]
-      .filter((entry) => entry.job.state === 'queued' && this.isFirstOfPerson(entry))
+      .filter(({ job }) => job.state === 'queued' && !except.includes(job.personId))
+      .filter((entry) => this.isFirstOfPerson(entry))
       .sort((a, b) => this.lastTurn(a) - this.lastTurn(b) || a.sequence - b.sequence);
     if (next === undefined) return Promise.resolve(undefined);
     next.job = { ...next.job, state: 'running', startedAt };
     next.sequence = this.nextSequence();
+    next.mark = mark;
     return Promise.resolve(structuredClone(next.job));
   }
 
@@ -73,30 +94,30 @@ export class FakeJobRepository implements JobRepository {
     return Promise.resolve(
       [...this.entries.values()]
         .filter(({ job }) => job.state === 'running')
-        .map(({ job, beat }) => ({ id: job.id, beat })),
+        .map(({ job, mark, beat }) => ({ id: job.id, mark, beat })),
     );
   }
 
-  beat(jobId: JobId): Promise<boolean> {
-    const entry = this.running(jobId);
+  beat(start: JobStart): Promise<boolean> {
+    const entry = this.running(start);
     if (entry !== undefined) entry.beat += 1;
     return Promise.resolve(entry !== undefined);
   }
 
-  finish(jobId: JobId, end: JobEnd): Promise<boolean> {
-    const entry = this.running(jobId);
+  finish(start: JobStart, end: JobEnd): Promise<boolean> {
+    const entry = this.running(start);
     if (entry !== undefined) entry.job = { ...entry.job, ...end };
     return Promise.resolve(entry !== undefined);
   }
 
-  failAbandoned({ id, beat }: RunningJob, finishedAt: Date): Promise<boolean> {
-    if (this.running(id)?.beat !== beat) return Promise.resolve(false);
-    return this.finish(id, { state: 'failed', exitCode: undefined, finishedAt });
+  failAbandoned(job: RunningJob, finishedAt: Date): Promise<boolean> {
+    if (this.running(job)?.beat !== job.beat) return Promise.resolve(false);
+    return this.finish(job, { state: 'failed', exitCode: undefined, finishedAt });
   }
 
-  private running(jobId: JobId): Entry | undefined {
-    const entry = this.entries.get(jobId);
-    return entry?.job.state === 'running' ? entry : undefined;
+  private running({ id, mark }: JobStart): Entry | undefined {
+    const entry = this.entries.get(id);
+    return entry?.job.state === 'running' && entry.mark === mark ? entry : undefined;
   }
 
   private nextSequence(): number {

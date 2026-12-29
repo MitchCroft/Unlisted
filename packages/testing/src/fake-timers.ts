@@ -10,11 +10,15 @@ interface Waiting {
  * when they were set. Unlike Node, they never call late.
  */
 export class FakeTimers implements Timers {
-  private now = 0;
+  private elapsed = 0;
   private readonly waiting = new Set<Waiting>();
 
+  now(): number {
+    return this.elapsed;
+  }
+
   after(milliseconds: number, callback: () => void): () => void {
-    const timer = { due: this.now + milliseconds, callback };
+    const timer = { due: this.elapsed + milliseconds, callback };
     this.waiting.add(timer);
     return () => {
       this.waiting.delete(timer);
@@ -31,16 +35,16 @@ export class FakeTimers implements Timers {
    * next one is called, as long as it waits only for promises and for these timers.
    */
   async advance(milliseconds: number): Promise<void> {
-    const end = this.now + milliseconds;
+    const end = this.elapsed + milliseconds;
     for (;;) {
       await settle();
       const [next] = [...this.waiting].sort((a, b) => a.due - b.due);
       if (next === undefined || next.due > end) break;
-      this.now = Math.max(this.now, next.due);
+      this.elapsed = Math.max(this.elapsed, next.due);
       this.waiting.delete(next);
       next.callback();
     }
-    this.now = end;
+    this.elapsed = end;
     await settle();
   }
 }

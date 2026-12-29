@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "8081960f-6647-4dbd-81a4-e1732690dbc6",
+  "id": "500702c5-d45c-4830-8204-cac449660877",
   "prevId": "67b126c8-5cb4-4597-816c-9799b7d7171f",
   "tables": {
     "account": {
@@ -505,6 +505,14 @@
           "notNull": true,
           "autoincrement": false,
           "default": 0
+        },
+        "mark": {
+          "name": "mark",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
         },
         "beat": {
           "name": "beat",

@@ -11,16 +11,35 @@ export interface NewJob {
   readonly createdAt: Date;
 }
 
+export interface JobClaim {
+  /** A new random value for each claim. See `JobStart`. */
+  readonly mark: string;
+  readonly startedAt: Date;
+  /**
+   * People whose jobs must stay in the queue, because the caller still works for them. The database
+   * may not know that: another process may have ended their job, or the start of it was forgotten.
+   */
+  readonly except: readonly PersonId[];
+}
+
+/**
+ * One start of a job. Its mark tells it from any other start of the same job, which there can be when
+ * a database lost a change that it had confirmed. Whoever has the old mark is refused then.
+ */
+export interface JobStart {
+  readonly id: JobId;
+  readonly mark: string;
+}
+
+/** A running job, and how many signs of life it has given. */
+export interface RunningJob extends JobStart {
+  readonly beat: number;
+}
+
 export interface JobEnd {
   readonly state: 'done' | 'failed';
   readonly exitCode: number | undefined;
   readonly finishedAt: Date;
-}
-
-/** A running job, and how many signs of life it has given. */
-export interface RunningJob {
-  readonly id: JobId;
-  readonly beat: number;
 }
 
 /**
@@ -34,7 +53,10 @@ export interface RunningJob {
  * Errors never repeat a stored value.
  */
 export interface JobRepository {
-  /** Adds a waiting job, behind the person's others. Fails when the id is taken. */
+  /**
+   * Adds a waiting job, behind the person's others. Fails when the id is taken, and throws a
+   * `JobArgumentError` when the arguments could hold personal data.
+   */
   add(job: NewJob): Promise<void>;
   /** Undefined when this person has no such job. */
   find(personId: PersonId, jobId: JobId): Promise<Job | undefined>;
@@ -44,15 +66,18 @@ export interface JobRepository {
    * first whoever has had no job yet, then whoever's last one started longest ago. No clock plays a
    * part. Undefined when nothing can start now.
    */
-  claimNext(startedAt: Date): Promise<Job | undefined>;
+  claimNext(claim: JobClaim): Promise<Job | undefined>;
   listRunning(): Promise<readonly RunningJob[]>;
-  /** Gives a sign of life for a running job. False when it is not running any more, or not there. */
-  beat(jobId: JobId): Promise<boolean>;
   /**
-   * Ends a running job, which lets the person's next one start. False, with nothing changed, when it
-   * is not running any more: it was ended before, or removed with its person.
+   * Gives a sign of life. False when this start of the job is not running any more: it was ended,
+   * removed with its person, or forgotten.
    */
-  finish(jobId: JobId, end: JobEnd): Promise<boolean>;
+  beat(start: JobStart): Promise<boolean>;
+  /**
+   * Ends a running job, which lets the person's next one start. False, with nothing changed, when this
+   * start of it is not running any more.
+   */
+  finish(start: JobStart, end: JobEnd): Promise<boolean>;
   /** Ends a running job as failed, if it has given no sign of life since it was listed. */
   failAbandoned(job: RunningJob, finishedAt: Date): Promise<boolean>;
 }

@@ -174,6 +174,7 @@ export const job = pgTable(
     logRef: text('log_ref'),
     attempt: integer('attempt').notNull().default(1),
     sequence: integer('sequence').notNull().default(0),
+    mark: text('mark').notNull().default(''),
     beat: integer('beat').notNull().default(0),
   },
   (table) => [
