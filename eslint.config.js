@@ -47,8 +47,13 @@ function coreIsPure(glob, depth) {
               message: 'packages/core must not depend on other workspace packages.',
             },
             {
-              regex: `^(?:\\./)*(?:\\.\\./){${String(depth + 1)}}`,
+              regex: `^(?:\\./+)*(?:\\.\\.(?:/+|$)(?:\\./+)*){${String(depth + 1)}}`,
               message: 'packages/core must not reach outside its own src folder.',
+            },
+            {
+              // A `..` after a folder name, as in `./access/../../../db`, would get past the count.
+              regex: '(?:^|/)(?!\\.{1,2}/)[^/]+/(?:.*/)?\\.\\.(?:/|$)',
+              message: 'Write the path without going into a folder and back out of it.',
             },
           ],
         },
@@ -91,7 +96,9 @@ export default tseslint.config(
   },
   // Architecture boundary: the core package is pure. It may not depend on frameworks, the
   // filesystem, the network or any other workspace package except test fakes. The first entry covers
-  // every depth; the later ones tighten the relative-path limit for the folders nearer the top.
+  // files three folders down and deeper; the later ones override it nearer the top. A file more than
+  // three folders down may still go up only three, which is stricter than it needs to be: add an
+  // entry for that depth if core ever has one.
   coreIsPure('**/*.ts', 3),
   coreIsPure('*/*/*.ts', 2),
   coreIsPure('*/*.ts', 1),
