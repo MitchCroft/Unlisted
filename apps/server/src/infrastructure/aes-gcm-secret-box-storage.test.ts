@@ -225,7 +225,7 @@ describe('[encryption-at-rest] secrets stored with AesGcmSecretBox', () => {
         })
         .catch((caught: unknown) => caught);
       const shown = inspect(error, { depth: null, showHidden: true });
-      expect(shown).toContain('stopped here');
+      expect(shown).toContain('SQLITE_CONSTRAINT_TRIGGER');
       expect(shown).not.toMatch(/marker|v1\.|example\.org/);
     });
   });
