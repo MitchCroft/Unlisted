@@ -40,13 +40,21 @@ const OWN_DATABASE =
   'Use a database of its own for Unlisted, or restore a backup if no other program uses this one.';
 
 /** For something of the app. On Postgres, the database can also hold the data of other programs. */
-const RESTORE =
+export const RESTORE =
   'Restore a backup, into a database of its own if another program uses this one too.';
 
 const nameTaken = (name: string): Error =>
   new Error(
     `The name ${name} is already used by something else in this database, such as a view, ` +
       `an index or a table spelled with capitals. Another program may have made it. ${OWN_DATABASE}`,
+  );
+
+/** For a database without a history in which something has the names of the app's tables. */
+export const tableNamesTaken = (names: readonly string[]): Error =>
+  new Error(
+    'Unlisted has to make its tables, but their names are already used in this database: ' +
+      `${names.join(', ')}. If they are the tables of Unlisted, its migration history is gone. ` +
+      `${RESTORE} If another program made them, use a database of its own for Unlisted.`,
   );
 
 /** What has a name in the database. Only a `table` can be read and added to. */
@@ -148,8 +156,8 @@ export function planMigrations(
     throw new Error(
       `The database's version number does not match its migration history (versions recorded: ` +
         `${recorded}; migrations recorded: ${String(version)}). ` +
-        // Before that version the app has not made the table, so another program may have.
-        (version < FIRST_NUMBERED_VERSION ? OWN_DATABASE : RESTORE),
+        // With all the columns it is the app's own table, so the history was changed or is gone.
+        (changed.length === 0 ? RESTORE : OWN_DATABASE),
     );
   }
   if (version > known.length) {

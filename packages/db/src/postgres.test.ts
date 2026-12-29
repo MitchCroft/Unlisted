@@ -9,6 +9,7 @@ import {
   APP,
   OWN_DATABASE_ADVICE,
   POSTGRES_NAMES_IN_USE,
+  TABLE_NAMES_IN_USE,
   addMigration,
   connectPglite,
   seedAccounts,
@@ -247,6 +248,33 @@ describe('[database-version] Postgres database in which a name of the app is in 
       expect(await wholeDatabase(client)).toEqual(before);
     },
   );
+
+  it.each([
+    ...TABLE_NAMES_IN_USE,
+    ['a type', `CREATE TYPE reply AS ENUM ('one')`, 'reply'] as const,
+  ])('is refused when %s has the name of another of its tables', async (_case, create, names) => {
+    const client = await emptyPostgres();
+    await client.exec(create);
+    const before = await wholeDatabase(client);
+    const error: unknown = await preparePostgres(connectPglite(client), {
+      ...APP,
+      backup: noBackup,
+    }).catch((reason: unknown) => reason);
+    expect(String(error)).toContain(`already used in this database: ${names}.`);
+    expect(String(error)).not.toContain('marker');
+    expect(await wholeDatabase(client)).toEqual(before);
+  });
+
+  it('is refused, with the advice to restore a backup first, when all of its history is gone', async () => {
+    await withPendingMigration(async ({ client, connection }) => {
+      await client.exec('DROP SCHEMA drizzle CASCADE; DROP TABLE database_version');
+      const before = await wholeDatabase(client);
+      await expect(preparePostgres(connection, { ...APP, backup: noBackup })).rejects.toThrow(
+        'If they are the tables of Unlisted, its migration history is gone. Restore a backup',
+      );
+      expect(await wholeDatabase(client)).toEqual(before);
+    });
+  });
 
   it.each([
     ['hash is missing', 'DROP hash'],

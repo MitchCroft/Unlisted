@@ -189,6 +189,22 @@ export const POSTGRES_NAMES_IN_USE: readonly (readonly [string, string, string])
   ],
 ];
 
+/** What another program may have made with the name of one of the app's other tables. */
+export const TABLE_NAMES_IN_USE: readonly (readonly [string, string, string])[] = [
+  [
+    'a table',
+    `CREATE TABLE account (label text); INSERT INTO account VALUES ('marker-5f1c')`,
+    'account',
+  ],
+  ['a view', 'CREATE VIEW job AS SELECT 1 AS label', 'job'],
+  ['an index', 'CREATE TABLE other (label text); CREATE INDEX person ON other (label)', 'person'],
+  [
+    'each of two tables',
+    'CREATE TABLE event (label text); CREATE TABLE account (label text)',
+    'account, event',
+  ],
+];
+
 export function seedAccounts(ids: readonly AccountId[]): {
   id: AccountId;
   displayName: string;

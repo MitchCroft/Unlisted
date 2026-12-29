@@ -1,18 +1,26 @@
 import type { AccessRepository, Clock, Logger } from '@unlisted/core';
-import { sql, type SQL } from 'drizzle-orm';
+import { is, sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { getTableConfig, type PgDatabase, type PgQueryResultHKT } from 'drizzle-orm/pg-core';
+import {
+  PgTable,
+  getTableConfig,
+  type PgDatabase,
+  type PgQueryResultHKT,
+} from 'drizzle-orm/pg-core';
 import pg from 'pg';
 import { PostgresAccessRepository } from './access/postgres-access-repository.js';
 import {
   FIRST_NUMBERED_VERSION,
+  RESTORE,
   changedColumns,
   hasHistory,
   migrationsFolderFor,
   planMigrations,
+  tableNamesTaken,
   versionRows,
   type Column,
   type Holder,
+  type MigrationPlan,
   type MigrationStep,
   type RecordedMigrations,
   type VersionRow,
@@ -180,6 +188,7 @@ export async function preparePostgres(
     keepValuesOutOfErrors(db);
     const plan = planMigrations(migrationsFolder, await recordedMigrations(db));
     if (plan.pending.length === 0) return;
+    await checkBeforeMigrating(db, plan);
     if (await hasAnyTable(db)) {
       if (options.backup === undefined) {
         throw new Error(
@@ -189,7 +198,17 @@ export async function preparePostgres(
       await options.backup();
     }
     const rows = versionRows(plan, options.appVersion, options.clock.now());
-    await applyMigrations(db, plan.pending, rows);
+    try {
+      await applyMigrations(db, plan.pending, rows);
+    } catch (error) {
+      if (!isPermissionDenied(error)) throw error;
+      // The check before knows only the rights that every upgrade needs.
+      throw missingRights(
+        `It was refused at: ${firstLine(error.query)}. The upgrade was undone, so the ` +
+          'database is as it was',
+        error,
+      );
+    }
   });
   const { db } = connection;
   keepValuesOutOfErrors(db);
@@ -231,14 +250,147 @@ const HISTORY_COLUMNS: readonly Column[] = [
   { name: 'created_at', type: 'bigint' },
 ];
 
-const PERMISSION_DENIED = '42501';
+const TABLES = Object.values(schema)
+  .filter((value) => is(value, PgTable))
+  .map((table) => getTableConfig(table).name)
+  .sort();
+
+/**
+ * Refuses what would make the upgrade fail, before anything is copied or changed. Each check is for
+ * something that the upgrade always needs, because one that would work must not be refused. There is
+ * one exception, on purpose: without a history, with the tables of an earlier app in `public`, a
+ * start in another schema would work and show an empty app beside the old data.
+ */
+async function checkBeforeMigrating(db: PostgresDatabase, plan: MigrationPlan): Promise<void> {
+  const [place] = await db.select({ schema: sql`current_schema()` }).from(sql`(select 1) as one`);
+  const makesTablesInPublic = place?.schema === 'public';
+  if (plan.version === 0) {
+    if (!makesTablesInPublic) {
+      throw new Error(
+        'This database has no migration history, so Unlisted has to make its tables. Its tables ' +
+          'have to be in the schema public, but the connection would not make them there: another ' +
+          'schema comes first in its search path, such as one with the name of its Postgres user, ' +
+          'or the user may not use public. Put public first in the search path, and give the user ' +
+          'the rights to it. If Unlisted has used this database before, do not start it like that: ' +
+          RESTORE,
+      );
+    }
+    const taken = await namesInPublic(db, TABLES);
+    if (taken.length > 0) throw tableNamesTaken(taken);
+  }
+  const outOfSight: string[] = [];
+  for (const table of alteredTables(plan.pending)) {
+    if ((await holderOf(db, table, FOUND_BY_QUERIES)) === 'nothing') outOfSight.push(table);
+  }
+  if (outOfSight.length > 0) {
+    throw new Error(
+      `This database has a migration history (migrations recorded: ${String(plan.version)}), but the ` +
+        `connection does not find the tables that this upgrade changes: ${outOfSight.join(', ')}. ` +
+        'They are in a schema that is not in its search path, or that its Postgres user may not ' +
+        'use, and so may be the other tables of Unlisted. Correct the search path ' +
+        `or the rights of the user. If the tables are gone: ${RESTORE}`,
+    );
+  }
+  const missing = await rightsMissingFor(db, plan, makesTablesInPublic);
+  if (missing.length > 0) throw missingRights(`It lacks: ${missing.join(', ')}`);
+}
+
+/** The names that something in `public` has: a table, a view, an index or a type. */
+async function namesInPublic(db: PostgresDatabase, names: readonly string[]): Promise<string[]> {
+  const rows = await db
+    .select({ name: sql<string>`name` })
+    .from(
+      sql`(
+        select relname as name, relnamespace as schema from pg_catalog.pg_class
+        union
+        select typname, typnamespace from pg_catalog.pg_type
+      ) as holder`,
+    )
+    .where(sql`schema = 'public'::regnamespace`);
+  const found = new Set(rows.map((row) => row.name));
+  return names.filter((name) => found.has(name));
+}
+
+/** The rights that the upgrade certainly needs and its user does not have. */
+async function rightsMissingFor(
+  db: PostgresDatabase,
+  { version, pending }: MigrationPlan,
+  makesTablesInPublic: boolean,
+): Promise<string[]> {
+  const needed: Record<string, SQL> = {
+    // Postgres asks for the first two also when the schema and the table are already there.
+    'CREATE on the database': sql`has_database_privilege(current_database(), 'CREATE')`,
+    'CREATE on the schema drizzle': sql`(
+      select has_schema_privilege(oid, 'CREATE') from pg_catalog.pg_namespace where nspname = 'drizzle'
+    )`,
+    [`INSERT on ${HISTORY_TABLE}`]: mayInsertInto(HISTORY_TABLE),
+  };
+  if (version >= FIRST_NUMBERED_VERSION) {
+    needed['INSERT on database_version'] = mayInsertInto('database_version');
+  }
+  for (const table of alteredTables(pending)) {
+    // Only the owner may alter a table.
+    needed[`ownership of the table ${table}`] = sql`(
+      select pg_has_role(relowner, 'USAGE') from pg_catalog.pg_class
+        where oid = to_regclass(${`"${table}"`})
+    )`;
+  }
+  if (tablesAfter('CREATE TABLE', pending).length > 0) {
+    // The name of another schema stays out of the message, because it may be of another program.
+    const schemaOfNewTables = makesTablesInPublic
+      ? 'schema public'
+      : 'first schema of its search path';
+    needed[`CREATE on the ${schemaOfNewTables}`] =
+      sql`has_schema_privilege(current_schema(), 'CREATE')`;
+  }
+  const [answers] = await db.select(needed).from(sql`(select 1) as one`);
+  // The answer is null for something that is not there yet, and that this user will own.
+  return Object.keys(needed).filter((right) => answers?.[right] === false);
+}
+
+/** Also true for a right to some of the columns, which can be enough. */
+const mayInsertInto = (table: string): SQL =>
+  sql`has_any_column_privilege(to_regclass(${table}), 'INSERT')`;
+
+/** The tables that the steps alter, without those that they make themselves. */
+function alteredTables(steps: readonly MigrationStep[]): string[] {
+  const made = new Set(tablesAfter('CREATE TABLE', steps));
+  return [...new Set(tablesAfter('ALTER TABLE', steps))].filter((name) => !made.has(name)).sort();
+}
+
+const tablesAfter = (words: string, steps: readonly MigrationStep[]): string[] =>
+  steps
+    .flatMap((step) => step.statements)
+    .flatMap((one) => new RegExp(`^\\s*${words} "(\\w+)"`).exec(one)?.[1] ?? []);
+
+function missingRights(what: string, cause?: PostgresQueryError): Error {
+  return new Error(
+    `The Postgres user that Unlisted connects as may not do what this upgrade needs. ${what}. ` +
+      'Give the user the missing rights, for example as the owner of the tables of Unlisted and of ' +
+      'the schemas they are in, with CREATE on the database, or use a database of its own for ' +
+      'Unlisted. If its search path finds a table of another program before one of Unlisted, ' +
+      'correct the search path instead.',
+    { cause },
+  );
+}
+
+/**
+ * A step of the upgrade is text of the app's own, and can be long. Without quotes, because the server
+ * takes a message with quotes for one of a library and does not show it.
+ */
+const firstLine = (statement = 'an unknown step'): string =>
+  statement.trim().replace(/\n.*/s, '').replace(/;$/, '').replaceAll('"', '');
+
+function isPermissionDenied(error: unknown): error is PostgresQueryError {
+  return error instanceof PostgresQueryError && error.code === '42501';
+}
 
 async function recordedMigrations(db: PostgresDatabase): Promise<RecordedMigrations> {
   try {
     const history = await recordedHistory(db);
     return { history, ...(await recordedVersions(db, history.length)) };
   } catch (error) {
-    if (!(error instanceof PostgresQueryError) || error.code !== PERMISSION_DENIED) throw error;
+    if (!isPermissionDenied(error)) throw error;
     throw new Error(
       'The Postgres user that Unlisted connects as may not read the tables in which Unlisted ' +
         `records its upgrades (${HISTORY_TABLE} and database_version). Another user or program may ` +
@@ -300,17 +452,21 @@ function columnsOf(db: PostgresDatabase, table: string): Promise<Column[]> {
 
 /**
  * What is in the way of `database_version` before the app has made it: anything in the schema where
- * the app will, and a table beside the app's own tables, which means that the history was lost. A new
- * app has none yet, but its migrations need them in `public`. The connection can look in other
- * schemas as well, where a table of another program does no harm.
+ * the app will, and a table in `public`, where the app's other tables are. The connection can look in
+ * other schemas as well, where a table of another program does no harm.
  */
 const IN_THE_WAY = sql`(
   schema = (select oid from pg_catalog.pg_namespace where nspname = current_schema())
-  or relation and schema in (
-    select oid from pg_catalog.pg_namespace where nspname = 'public'
-    union all
-    select relnamespace from pg_catalog.pg_class where oid = to_regclass('account')
-  )
+  or relation and schema = (select oid from pg_catalog.pg_namespace where nspname = 'public')
+)`;
+
+/**
+ * Without a history, a table with all of the app's columns also counts beside an `account`, in any
+ * schema. The app's tables were then moved there, and a start would show an empty app beside them.
+ */
+const OF_A_MOVED_APP = sql`(
+  ${IN_THE_WAY}
+  or relation and schema in (select relnamespace from pg_catalog.pg_class where relname = 'account')
 )`;
 
 /** Once the app has made it, it is what the queries of the app find, in whichever schema that is. */
@@ -323,17 +479,18 @@ async function recordedVersions(
   const { databaseVersion } = schema;
   const { name, columns: expected } = getTableConfig(databaseVersion);
   const made = version >= FIRST_NUMBERED_VERSION;
-  const holder = await holderOf(db, name, made ? FOUND_BY_QUERIES : IN_THE_WAY);
-  if (holder === 'nothing') {
-    const outOfSight = made && (await isTableAnywhere(db, name));
-    return { versions: outOfSight ? 'out-of-sight' : 'absent', changedColumns: [] };
-  }
-  if (holder === 'something-else') return { versions: 'name-taken', changedColumns: [] };
   const columns = await columnsOf(db, name);
   const changed = changedColumns(
     expected.map((column) => ({ name: column.name, type: column.getSQLType() })),
     columns,
   );
+  const relevantBeforeMade = version === 0 && changed.length === 0 ? OF_A_MOVED_APP : IN_THE_WAY;
+  const holder = await holderOf(db, name, made ? FOUND_BY_QUERIES : relevantBeforeMade);
+  if (holder === 'nothing') {
+    const outOfSight = made && (await isTableAnywhere(db, name));
+    return { versions: outOfSight ? 'out-of-sight' : 'absent', changedColumns: [] };
+  }
+  if (holder === 'something-else') return { versions: 'name-taken', changedColumns: [] };
   if (!columns.some((column) => column.name === 'version')) {
     return { versions: 'unreadable', changedColumns: changed };
   }
