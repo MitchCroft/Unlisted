@@ -487,7 +487,7 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 
 | Bucket | Upstream state | Shown as | Next step for the user |
 | --- | --- | --- | --- |
-| Needs you | `draft` (also `draft` with a form sheet) | Draft ready, or Form needed | Review and approve the letter, or complete the broker's form and mark it submitted |
+| Needs you | `draft` (also `draft` with a form sheet) | Draft ready, or Form needed | Review and approve the letter, and send it where it goes by hand only. Or complete the broker's form and mark it submitted |
 | Needs you | `form` | Form needed | Complete the form personally, then mark it submitted |
 | Needs you | `form_blocked` | Form problem: try again, or find a different way | The form failed, or the person declined to give it more details, and there is no email thread to follow up on. Try the form again, or look for another route |
 | Needs you | `form_followup`, and `answered` or `suppressed` while an answer waits to be sent | Answer drafted | Review the answer to the broker, and send it where it goes by hand only |
@@ -503,7 +503,7 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 | They say resolved | `done` | They say deleted | None. Asked again later. |
 | They say resolved | `done`, from the person's own phone company | They say it is done | None. That letter asks the company to keep the account, so nobody claims a deletion |
 | They say resolved | `no_record` | They say they hold nothing | None. Asked again later. |
-| Needs escalation | `refused` | Refused twice | Approve the final notice, then follow the complaint guide |
+| Needs escalation | `refused` | Refused twice | Approve the final notice, or send it where it goes by hand only, then follow the complaint guide |
 | Needs escalation | `id_wall` | Their only form demands ID | Follow the complaint guide |
 | Needs escalation | A waiting request, more than 14 days after its reminder went, where the place has a regulator | No result after the reminder | Follow the complaint guide |
 | Closed | `bounced` | Their email address does not work | Use the form if one exists, otherwise nothing more can be done |
@@ -523,7 +523,14 @@ Each waiting request has a note that says what happens next. Upstream reminds **
 
 The notes about a waiting reminder also stand beside “Answer not sent” and “Answer may not have gone”.
 
-**Some letters go by hand only.** Upstream sends nothing to a broker that an assistant added and nobody has looked at yet, so approving a letter does not send it, and autopilot does not either. The person has to send it. “Answer drafted” then has the note “This answer does not go by itself: you have to send it yourself.”
+**Some letters go by hand only.** Upstream sends nothing to a broker that an assistant added and nobody has looked at yet, so approving a letter does not send it, and autopilot does not either. The person has to send it, and the note says so:
+
+| Shown as | Note where it goes by hand only |
+| --- | --- |
+| Draft ready | “This letter does not go by itself: you have to send it yourself.” |
+| Answer drafted | “This answer does not go by itself: you have to send it yourself.” |
+| Reminder ready | “A reminder is written. This one does not go by itself: you have to send it yourself.” |
+| Refused twice, while the final notice waits | “A final notice is written. This one does not go by itself: you have to send it yourself.” |
 
 **The reminder can take a waiting request to another list:** see “Reminder ready” and “No result after the reminder” above. Whether autopilot will send the reminder is for the caller to say: it will not while an answer waits for review or while the person is paused. The 14 days are 14 times 24 hours from the moment the reminder went, as upstream counts them, so they are the same in every time zone. A reply that settles nothing, such as a receipt, does not start them again. Upstream saves nothing when they are over, so the list has to be worked out from the time now and not only after a job. A request with an answer to send, or with one that could not go, stays under “Needs you”.
 

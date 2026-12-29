@@ -91,6 +91,7 @@ export type StatusInput = RequestFacts & ReminderFacts;
 export const DAYS_AFTER_REMINDER = 14;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
+const GOES_BY_HAND = 'does not go by itself: you have to send it yourself.';
 const ONLY_OPTED_OUT = 'So far they say only that you are opted out.';
 
 export function mapStatus(input: StatusInput): StatusView {
@@ -98,7 +99,11 @@ export function mapStatus(input: StatusInput): StatusView {
     case 'draft':
       return input.hasFormSheet
         ? mapped('needs_you', 'Form needed')
-        : mapped('needs_you', 'Draft ready');
+        : mapped(
+            'needs_you',
+            'Draft ready',
+            input.byHandOnly ? `This letter ${GOES_BY_HAND}` : undefined,
+          );
     case 'form':
       return mapped('needs_you', 'Form needed');
     case 'form_blocked':
@@ -128,7 +133,7 @@ export function mapStatus(input: StatusInput): StatusView {
     case 'no_record':
       return mapped('they_say_resolved', 'They say they hold nothing');
     case 'refused':
-      return mapped('needs_escalation', 'Refused twice');
+      return mapped('needs_escalation', 'Refused twice', noticeByHand(input));
     case 'id_wall':
       return mapped('needs_escalation', 'Their only form demands ID');
     case 'bounced':
@@ -154,12 +159,21 @@ function optedOut(input: StatusInput): StatusView {
   );
 }
 
+/**
+ * After a second refusal, what waits is the final notice. If an answer or a reminder waits, it could
+ * be that one, so this says nothing.
+ */
+function noticeByHand(input: StatusInput): string | undefined {
+  const another = input.answer === 'queued' || input.reminder === 'queued';
+  return input.byHandOnly && !another
+    ? `A final notice is written. This one ${GOES_BY_HAND}`
+    : undefined;
+}
+
 /** `known` is what the label does not say about the broker. */
 function answerDrafted(input: StatusInput, known?: string): StatusView {
   const byHand =
-    input.answer === 'queued' && input.byHandOnly
-      ? 'This answer does not go by itself: you have to send it yourself.'
-      : undefined;
+    input.answer === 'queued' && input.byHandOnly ? `This answer ${GOES_BY_HAND}` : undefined;
   return mapped('needs_you', 'Answer drafted', joined(known, byHand));
 }
 
@@ -237,7 +251,7 @@ function complaint(input: StatusInput): string | undefined {
 
 function reminderWaits(input: Extract<StatusInput, { reminder: 'queued' }>): string {
   if (input.byHandOnly) {
-    return 'A reminder is written. This one does not go by itself: you have to send it yourself.';
+    return `A reminder is written. This one ${GOES_BY_HAND}`;
   }
   const waits = 'A reminder is written and waits to be sent.';
   return input.autopilotSendsIt ? waits : `${waits} You have to approve it first.`;
