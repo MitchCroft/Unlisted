@@ -1219,21 +1219,33 @@ describe('[error-replies] a failure once the answer is on its way', () => {
     expect(entries).toEqual([entry('A request failed', aborted)]);
   });
 
-  it('is logged when a time limit stops the work, although the person leaves later', async () => {
-    const work: Work = async ({ raw, signal }, reply) => {
-      const closed = until(raw, 'close');
-      signal.addEventListener('abort', () => {
-        reply.hijack();
-        reply.raw.writeHead(200).write('first');
-      });
-      await closed;
-      throw signal.reason;
-    };
-    const { entries } = await leaveAtWork(work, { hook: { handlerTimeout: 20 }, when: 'during' });
-    expect(entries).toEqual([entry(afterAnswer, timedOut)]);
-  });
+  it.each<[string, (signal: AbortSignal) => unknown, object]>([
+    [
+      'the reason of the signal',
+      (signal) => {
+        throw signal.reason;
+      },
+      timedOut,
+    ],
+    ['the error of the work', waitOn, aborted],
+  ])(
+    'is logged as %s when a time limit stops the work and the person leaves later',
+    async (_name, fail, fields) => {
+      const work: Work = async ({ raw, signal }, reply) => {
+        const closed = until(raw, 'close');
+        signal.addEventListener('abort', () => {
+          reply.hijack();
+          reply.raw.writeHead(200).write('first');
+        });
+        await closed;
+        return fail(signal);
+      };
+      const { entries } = await leaveAtWork(work, { hook: { handlerTimeout: 20 }, when: 'during' });
+      expect(entries).toEqual([entry(afterAnswer, fields)]);
+    },
+  );
 
-  // Once Fastify has read the body, it aborts the signal although the person is still there.
+  // Once Fastify has read the body, it aborts a signal that is in use, although the person is still there.
   it('is logged once when that stops the work of a request with a body', async () => {
     const hook = { schema: { body: { type: 'string' } } };
     const { app, logger } = setup();
@@ -1274,7 +1286,7 @@ describe('[error-replies] a failure once the answer is on its way', () => {
     await logged(entries, [entry(afterAnswer, aborted)]);
   });
 
-  // The signal has aborted before the hook runs, so the clean-up that it is for never happens.
+  // The signal aborts when the hook runs, so the clean-up that it is for never happens.
   it('is logged once when an onRequestAbort hook waits on a signal that was in use', async () => {
     const onRequestAbort = ({ signal }: FastifyRequest) => waitOn(signal);
     const entries = await leave({ onRequestAbort }, ({ signal }) => {
