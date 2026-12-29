@@ -6,6 +6,11 @@ import tseslint from 'typescript-eslint';
 const coreIsPureMessage =
   'packages/core must stay pure: no Node, framework or database imports. Add a port instead.';
 
+const subprocessMessage = 'Only packages/upstream-adapter may start subprocesses.';
+
+/** An esquery test for the names of the subprocess module, with and without the `node:` prefix. */
+const isSubprocessModule = '/^(node:)?child_process$/';
+
 /**
  * The import rules for the files in packages/core/src that match `glob`, which sit `depth` folders
  * below src. The depth decides how many `../` a relative path needs to leave src.
@@ -110,13 +115,22 @@ export default tseslint.config(
       'no-restricted-imports': [
         'error',
         {
-          paths: [
-            {
-              name: 'node:child_process',
-              message: 'Only packages/upstream-adapter may start subprocesses.',
-            },
-          ],
+          paths: ['child_process', 'node:child_process'].map((name) => ({
+            name,
+            message: subprocessMessage,
+          })),
         },
+      ],
+      // no-restricted-imports only looks at static imports. The other forms are matched by module
+      // name, because the apps may want other dynamic imports.
+      'no-restricted-syntax': [
+        'error',
+        ...[
+          `ImportExpression[source.value=${isSubprocessModule}]`,
+          `ImportExpression > TemplateLiteral.source > TemplateElement[value.cooked=${isSubprocessModule}]`,
+          `TSImportType[source.value=${isSubprocessModule}]`,
+          `CallExpression[callee.property.name='getBuiltinModule'][arguments.0.value=${isSubprocessModule}]`,
+        ].map((selector) => ({ selector, message: subprocessMessage })),
       ],
     },
   },
