@@ -213,6 +213,8 @@ describe('[logging] stored values stay out of SQLite errors', () => {
     const { db } = await openTestSqlite();
     const missing = await failureOf(() => db.run(sql`select * from nowhere`));
     expect(String(missing)).toContain('no such table: nowhere');
+    const taken = await failureOf(() => db.run(sql`create table account (id text)`));
+    expect(String(taken)).toContain('table account already exists');
 
     // A text search reads the part before a colon as a column.
     db.run(sql`create virtual table search using fts5(body)`);
@@ -275,7 +277,28 @@ describe('[logging] stored values stay out of SQLite errors', () => {
     });
   });
 
-  it("leaves the app's own errors, the driver's advice, settings and results as they are", async () => {
+  it('passes the settings of a transaction on', async () => {
+    await withTempFolder(async (folder) => {
+      const path = join(folder, 'unlisted.db');
+      const database = await openSqlite({ path, ...APP });
+      const other = new Database(path, { timeout: 0 });
+      const write = (): void => {
+        other.exec('BEGIN IMMEDIATE; ROLLBACK');
+      };
+      // Nothing is written yet, so only the setting can make the other connection wait.
+      database.db.transaction(
+        () => {
+          expect(write).toThrow('database is locked');
+        },
+        { behavior: 'immediate' },
+      );
+      expect(write).not.toThrow();
+      other.close();
+      await database.close();
+    });
+  });
+
+  it("leaves the app's own errors, the driver's advice, and results as they are", async () => {
     const { db } = await openTestSqlite();
     const own = new Error('the app changed its mind');
     const thrown = await failureOf(() =>
@@ -290,10 +313,7 @@ describe('[logging] stored values stay out of SQLite errors', () => {
     const asynchronous = await failureOf(() => db.transaction(() => Promise.resolve()));
     expect(String(asynchronous)).toContain('cannot return a promise');
 
-    db.transaction(
-      (transaction) => transaction.insert(schema.account).values(markedAccount).run(),
-      { behavior: 'immediate' },
-    );
+    db.transaction((transaction) => transaction.insert(schema.account).values(markedAccount).run());
     expect(
       await db.select().from(schema.account).where(eq(schema.account.displayName, MARKER)),
     ).toEqual([markedAccount]);
