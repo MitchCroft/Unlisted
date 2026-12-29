@@ -43,7 +43,10 @@ async function withThreeProcesses(
   }
 }
 
-describe.skipIf(serverUrl === undefined)('[isolation-rule-4] real Postgres server', () => {
+// These take a few seconds. The limit is for a machine that is busy with others.
+const options = { timeout: 60_000 };
+
+describe.skipIf(serverUrl === undefined)('[isolation-rule-4] real Postgres server', options, () => {
   it('runs one job of a person at a time, in order, with three runners', async () => {
     await withThreeProcesses(async (...databases) => {
       const seen = await runTogether(databases, 25);

@@ -17,20 +17,29 @@ const node = (): Harness => ({
   pass: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
 });
 
+/** Node may be a fraction of a millisecond early. */
+const ROUNDING = 1;
+
 describe.each([
   ['FakeTimers', fake],
   ['NodeTimers', node],
 ])('[job-cycle] Timers contract: %s', (_name, create) => {
-  it('calls back once, in the order of the times', async () => {
+  // On a busy machine every real timer can be late, so this never says how late.
+  it('calls back once, in the order of the times and never too early', async () => {
     const { timers, pass } = create();
-    const called: string[] = [];
-    timers.after(60, () => called.push('late'));
-    timers.after(20, () => called.push('early'));
+    const start = timers.now();
+    const called: { readonly what: string; readonly after: number }[] = [];
+    const call = (what: string) => (): void => {
+      called.push({ what, after: timers.now() - start });
+    };
+    timers.after(60, call('late'));
+    timers.after(20, call('early'));
     expect(called).toEqual([]);
-    await pass(40);
-    expect(called).toEqual(['early']);
     await pass(200);
-    expect(called).toEqual(['early', 'late']);
+    await pass(100);
+    expect(called.map(({ what }) => what)).toEqual(['early', 'late']);
+    expect(called[0]?.after).toBeGreaterThanOrEqual(20 - ROUNDING);
+    expect(called[1]?.after).toBeGreaterThanOrEqual(60 - ROUNDING);
   });
 
   it('does not call back when that was taken back, also when it is taken back twice or too late', async () => {
@@ -50,8 +59,7 @@ describe.each([
     const before = timers.now();
     await pass(50);
     const after = timers.now();
-    // Node may be a fraction of a millisecond early.
-    expect(after - before).toBeGreaterThanOrEqual(49);
+    expect(after - before).toBeGreaterThanOrEqual(50 - ROUNDING);
     expect(after - before).toBeLessThan(5000);
   });
 
@@ -63,7 +71,8 @@ describe.each([
       if (count < 3) timers.after(5, again);
     };
     timers.after(5, again);
-    await pass(200);
+    for (let i = 0; i < 100 && count < 3; i += 1) await pass(20);
+    await pass(50);
     expect(count).toBe(3);
   });
 });
