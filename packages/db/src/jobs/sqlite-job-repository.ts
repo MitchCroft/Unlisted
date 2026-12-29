@@ -1,0 +1,81 @@
+import type {
+  Job,
+  JobEnd,
+  JobId,
+  JobRepository,
+  NewJob,
+  PersonId,
+  RunningJob,
+} from '@unlisted/core';
+import { asJobId } from '@unlisted/core';
+import { and, eq, sql, type SQL } from 'drizzle-orm';
+import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
+import * as schema from '../schema/sqlite.js';
+import { ended, fromRow, nextInTurn, queued, started } from './job-row.js';
+
+const { job } = schema;
+
+export class SqliteJobRepository implements JobRepository {
+  constructor(private readonly db: BetterSQLite3Database<typeof schema>) {}
+
+  async add(added: NewJob): Promise<void> {
+    await this.db.insert(job).values(queued(added));
+  }
+
+  async find(personId: PersonId, jobId: JobId): Promise<Job | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(job)
+      .where(and(eq(job.id, jobId), eq(job.personId, personId)));
+    return row === undefined ? undefined : fromRow(row);
+  }
+
+  async claimNext(startedAt: Date): Promise<Job | undefined> {
+    // One statement, so no other process can write between finding the job and marking it.
+    const [row] = await this.db
+      .update(job)
+      .set(started(startedAt))
+      .where(eq(job.id, nextInTurn()))
+      .returning();
+    return row === undefined ? undefined : fromRow(row);
+  }
+
+  async listRunning(): Promise<readonly RunningJob[]> {
+    const rows = await this.db
+      .select({ id: job.id, beat: job.beat })
+      .from(job)
+      .where(eq(job.state, 'running'));
+    return rows.map(({ id, beat }) => ({ id: asJobId(id), beat }));
+  }
+
+  async beat(jobId: JobId): Promise<boolean> {
+    const updated = await this.db
+      .update(job)
+      .set({ beat: sql`${job.beat} + 1` })
+      .where(running(jobId))
+      .returning({ id: job.id });
+    return updated.length > 0;
+  }
+
+  async finish(jobId: JobId, end: JobEnd): Promise<boolean> {
+    return this.end(running(jobId), end);
+  }
+
+  async failAbandoned({ id, beat }: RunningJob, finishedAt: Date): Promise<boolean> {
+    const end = { state: 'failed', exitCode: undefined, finishedAt } as const;
+    return this.end(and(running(id), eq(job.beat, beat)), end);
+  }
+
+  private async end(which: SQL | undefined, end: JobEnd): Promise<boolean> {
+    const updated = await this.db
+      .update(job)
+      .set(ended(end))
+      .where(which)
+      .returning({ id: job.id });
+    return updated.length > 0;
+  }
+}
+
+function running(jobId: JobId): SQL | undefined {
+  return and(eq(job.id, jobId), eq(job.state, 'running'));
+}

@@ -8,7 +8,16 @@ import {
   text,
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
-import type { AccountRole, AppEvent, EventKind, EventSeverity, PersonRight } from '@unlisted/core';
+import type {
+  AccountRole,
+  AppEvent,
+  EventKind,
+  EventSeverity,
+  JobArguments,
+  JobKind,
+  JobState,
+  PersonRight,
+} from '@unlisted/core';
 import type { AuditDetails, AuthProviderKind, Settings } from './types.js';
 
 /**
@@ -16,8 +25,8 @@ import type { AuditDetails, AuthProviderKind, Settings } from './types.js';
  * with `postgres.ts`; a test compares the two. After a change run `npm run generate -w @unlisted/db`
  * and commit the new migration. Never edit a migration that is already on `main`.
  *
- * Columns whose allowed values the design does not list yet (statuses, job kinds and states) are
- * plain text; the feature that defines the values narrows them.
+ * Columns whose allowed values the design does not list yet (statuses) are plain text; the feature
+ * that defines the values narrows them.
  */
 
 const time = (name: string) => integer(name, { mode: 'timestamp_ms' });
@@ -165,9 +174,11 @@ export const job = sqliteTable(
     personId: text('person_id')
       .notNull()
       .references(() => person.id, { onDelete: 'cascade' }),
-    kind: text('kind').notNull(),
-    state: text('state').notNull(),
-    /** Null when the app itself asked for the job, or the account has since been deleted. */
+    kind: text('kind').$type<JobKind>().notNull(),
+    state: text('state').$type<JobState>().notNull(),
+    /** What the job is about: references and fingerprints, never text or personal data. */
+    arguments: json('arguments').$type<JobArguments>().notNull().default({}),
+    /** Null when the account has since been deleted. Such a job does not run. */
     requestedBy: text('requested_by').references(() => account.id, { onDelete: 'set null' }),
     createdAt: time('created_at').notNull(),
     startedAt: time('started_at'),
@@ -175,10 +186,21 @@ export const job = sqliteTable(
     exitCode: integer('exit_code'),
     logRef: text('log_ref'),
     attempt: integer('attempt').notNull().default(1),
+    /**
+     * The order of jobs, without a clock, which can be set back. A job gets the next number when it is
+     * queued and again when it starts.
+     */
+    sequence: integer('sequence').notNull().default(0),
+    /** Signs of life of a running job. The number stands still when the app that ran it is gone. */
+    beat: integer('beat').notNull().default(0),
   },
   (table) => [
     index('job_person_idx').on(table.personId, table.createdAt),
     index('job_state_idx').on(table.state, table.createdAt),
+    /** The lock of isolation rule 4. It holds against every process that uses the database. */
+    uniqueIndex('job_one_running_per_person')
+      .on(table.personId)
+      .where(sql`${table.state} = 'running'`),
   ],
 );
 

@@ -15,6 +15,13 @@
       "when": 1798512794751,
       "tag": "0001_database_version",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798544406761,
+      "tag": "0002_job_queue",
+      "breakpoints": true
     }
   ]
 }
