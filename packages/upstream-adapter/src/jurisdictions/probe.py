@@ -3,8 +3,9 @@
 Usage: python3 -I -B probe.py UPSTREAM_DIRECTORY AS_OF
 
 UPSTREAM_DIRECTORY holds the unpacked `fuck_data_brokers` package. AS_OF (YYYY-MM-DD) is the date upstream is told it
-is. Nothing leaves this machine: every connection that is not to the machine itself is refused and reported. Upstream
-is imported and used as it is; the person is made up and lives in a temporary folder that is deleted afterwards.
+is. Nothing leaves this machine: every connection that is not to the machine itself is refused and reported, and proxies
+are ignored, because one on this machine would pass a request on. Upstream is imported
+and used as it is; the person is made up and lives in a temporary folder that is deleted afterwards.
 """
 
 import calendar
@@ -15,6 +16,7 @@ import socket
 import sys
 import tempfile
 import time
+import urllib.request
 
 DAY = 86400
 YEARS_CHECKED = 3
@@ -27,6 +29,12 @@ PERSON = {
     'country': '',
 }
 SAME_REFERENCE = 'req-00000000'
+
+
+def forget_surroundings():
+    """Drop everything inherited, proxies and mailbox settings included, however this script was started."""
+    os.environ.clear()
+    urllib.request.getproxies = dict  # without this, macOS and Windows fall back to the system's proxy settings
 
 
 def block_network(blocked):
@@ -55,12 +63,19 @@ def block_network(blocked):
         def sendto(self, data, *rest):
             return super().sendto(data, *rest) if self.is_local(rest[-1]) else refuse(rest[-1][0])
 
+        def sendmsg(self, buffers, ancdata=(), flags=0, address=None):
+            if address is None:  # already connected, which was checked
+                return super().sendmsg(buffers, ancdata, flags)
+            return super().sendmsg(buffers, ancdata, flags, address) if self.is_local(address) else refuse(address[0])
+
         def is_local(self, address):
             return self.family == getattr(socket, 'AF_UNIX', None) or address[0] in LOOPBACK
 
     socket.socket = GuardedSocket
     socket.getaddrinfo = guard(socket.getaddrinfo, lambda host, *_, **__: host)
-    socket.gethostbyname = guard(socket.gethostbyname, lambda host: host)
+    for lookup in ('gethostbyname', 'gethostbyname_ex', 'gethostbyaddr'):
+        setattr(socket, lookup, guard(getattr(socket, lookup), lambda host: host))
+    socket.getnameinfo = guard(socket.getnameinfo, lambda address, flags: address[0])
     socket.create_connection = guard(socket.create_connection, lambda address, *_, **__: address[0])
 
 
@@ -95,6 +110,7 @@ def change_dates(laws, set_day, law, first_day, days):
 def main():
     upstream, as_of = sys.argv[1], sys.argv[2]
     blocked = set()
+    forget_surroundings()
     block_network(blocked)
     sys.path.insert(0, upstream)
     import fuck_data_brokers
