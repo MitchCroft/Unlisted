@@ -39,6 +39,18 @@ describe('[upstream-pinning] VersionCheckedGateway', () => {
     expect(upstream.calls).toEqual([]);
   });
 
+  it.each([
+    ['an extra digit', `${UPSTREAM_LOCK.version}0`],
+    ['a local part', `${UPSTREAM_LOCK.version}+local`],
+    ['a missing digit', UPSTREAM_LOCK.version.slice(0, -1)],
+    ['text in front', `0${UPSTREAM_LOCK.version}`],
+  ])('refuses a version that is the pinned one with %s', async (_difference, version) => {
+    const upstream = new FakeUpstreamGateway();
+    const gateway = new VersionCheckedGateway(upstream, installed(version));
+    await expect(gateway.prepare(person)).rejects.toThrow(UnsupportedUpstreamVersionError);
+    expect(upstream.calls).toEqual([]);
+  });
+
   it('refuses to start a job when upstream is not installed', async () => {
     const upstream = new FakeUpstreamGateway();
     const gateway = new VersionCheckedGateway(upstream, installed(undefined));
