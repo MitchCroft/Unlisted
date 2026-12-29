@@ -1,5 +1,6 @@
-import type { AccessRepository } from '@unlisted/core';
+import type { AccessRepository, Logger } from '@unlisted/core';
 import type { DatabaseOptions } from '@unlisted/db';
+import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
 import { compose, type Adapters, type Container } from './compose.js';
 import type { AppConfig } from './config.js';
@@ -25,17 +26,26 @@ export interface StopLimits {
   readonly closeMs: number;
 }
 
+/** At most 8 seconds in all, because containers are usually killed 10 seconds after the signal. */
+const STOP_LIMITS: StopLimits = { requestsMs: 5_000, closeMs: 1_500 };
+
 export interface RunningServer {
   readonly container: Container;
   /** Where the server answers, for example `http://127.0.0.1:3000`. */
   readonly address: string;
+  /** Always settles within the stop limits. Call it once. */
   readonly stop: () => Promise<void>;
 }
 
 /** Opens the database, then answers requests. If any step fails, nothing is left open. */
 export async function startServer(config: AppConfig, parts: ServerParts): Promise<RunningServer> {
-  const { openDatabase, appVersion, ...adapters } = parts;
+  const { openDatabase, appVersion, stopLimits = STOP_LIMITS, ...adapters } = parts;
   const { clock, logger } = adapters;
+  // Said beforehand, because waiting for a SQLite file blocks the process, timers included.
+  logger.info(
+    'Opening the database. This can take a while if another start is using it, if it has to be ' +
+      'migrated, or if its server does not answer',
+  );
   const database = await openDatabase({
     url: config.databaseUrl,
     clock,
@@ -55,10 +65,9 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       address,
       stop: async () => {
         try {
-          // Resolves once the requests in progress are answered, so none of them loses the database.
-          await app.close();
+          await closeApp(app, stopLimits, logger);
         } finally {
-          await database.close();
+          await closeDatabase(database, stopLimits);
         }
       },
     };
@@ -67,6 +76,38 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       logger.warn('Could not close the database after a failed start');
     });
     throw error;
+  }
+}
+
+/** Stops accepting, lets the requests in progress finish, and cuts what is left after the limit. */
+async function closeApp(
+  app: FastifyInstance,
+  { requestsMs, closeMs }: StopLimits,
+  logger: Logger,
+): Promise<void> {
+  const closing = app.close();
+  if (await settlesWithin(requestsMs, closing)) return;
+  logger.warn('Cut the connections that were still open when the server had to stop');
+  app.server.closeAllConnections();
+  await settlesWithin(closeMs, closing);
+}
+
+async function closeDatabase(database: OpenDatabase, { closeMs }: StopLimits): Promise<void> {
+  if (!(await settlesWithin(closeMs, database.close()))) {
+    throw new Error('The database did not close in time');
+  }
+}
+
+/** False when the time runs out first. A failure of the work is passed on. */
+async function settlesWithin(limitMs: number, work: Promise<unknown>): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeUp = new Promise<false>((resolve) => {
+    timer = setTimeout(resolve, limitMs, false);
+  });
+  try {
+    return await Promise.race([work.then(() => true), timeUp]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -93,6 +134,8 @@ function isWrittenForTheOperator(error: unknown, url: string): error is Error {
     error.constructor === Error &&
     !('code' in error) &&
     !PATH.test(error.message) &&
+    // The driver quotes a setting it does not accept. Our own messages quote nothing.
+    !error.message.includes('"') &&
     (url === '' || !error.message.includes(url))
   );
 }

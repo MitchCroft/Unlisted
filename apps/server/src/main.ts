@@ -27,8 +27,14 @@ class ConsoleLogger implements Logger {
 
 const logger = new ConsoleLogger();
 
+let server: RunningServer | undefined;
+let stopping = false;
+
 async function main(): Promise<void> {
-  const server = await startServer(loadConfig(process.env), {
+  // Set explicitly, because the first process in a container ignores signals that have no handler.
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+  server = await startServer(loadConfig(process.env), {
     clock: new SystemClock(),
     logger,
     ids: new RandomUuidGenerator(),
@@ -36,25 +42,25 @@ async function main(): Promise<void> {
     appVersion: packageJson.version,
     openDatabase,
   });
-  stopOnSignal(server);
 }
 
-/** The first signal stops the server cleanly. A second one ends the process at once. */
-function stopOnSignal(server: RunningServer): void {
-  const signals = ['SIGTERM', 'SIGINT'] as const;
-  const stop = (): void => {
-    for (const signal of signals) process.off(signal, stop);
-    server.stop().then(
-      () => {
-        logger.info('Unlisted server stopped');
-      },
-      () => {
-        logger.error('Unlisted server did not stop cleanly');
-        process.exitCode = 1;
-      },
-    );
-  };
-  for (const signal of signals) process.on(signal, stop);
+/**
+ * The first signal stops the server cleanly. A second one, or one during the start, ends the process
+ * at once. That is safe for the data: both databases undo a change that was not finished.
+ */
+function stop(_signal: string, signalNumber: number): void {
+  if (server === undefined || stopping) process.exit(128 + signalNumber);
+  stopping = true;
+  server.stop().then(
+    () => {
+      logger.info('Unlisted server stopped');
+      process.exit(0);
+    },
+    () => {
+      logger.error('Unlisted server did not stop cleanly');
+      process.exit(1);
+    },
+  );
 }
 
 main().catch((error: unknown) => {
