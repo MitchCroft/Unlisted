@@ -19,7 +19,7 @@ The principles are in [../design.md](../design.md), Testing strategy. This is th
 | Adapter contract       | Vitest against a temporary `FDB_HOME` and the pinned upstream                                       | `packages/upstream-adapter` (planned, needs the pinned upstream installed) |
 | Provider contract      | One shared suite per port, run against each implementation                                          | Beside the port in `packages/testing` (planned)                            |
 | Integration            | Server, worker, database and adapter with a test SMTP/IMAP server, mock OIDC provider and fake ntfy | `apps/server` (planned)                                                    |
-| Isolation and security | Matrix generated from the route list; fails if a route is missing                                   | `apps/server` (planned)                                                    |
+| Isolation and security | Start-up gate: every route declares its access. Matrix from the route list (planned)                | `apps/server/src/http/access`, `http/isolation` (planned)                  |
 | End-to-end UI          | Playwright, phone-sized screen                                                                      | `apps/web` (planned)                                                       |
 | Replay                 | Reply corpus and letter snapshots                                                                   | `fixtures/reply-corpus` and `packages/upstream-adapter` (planned)          |
 
