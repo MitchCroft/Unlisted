@@ -63,6 +63,25 @@ describe('[isolation-rule-2] AccessService.authorise', () => {
       reason: 'no_such_person',
     });
   });
+
+  it('refuses a missing person even if a grant for it was left behind', async () => {
+    const { access, repo } = service();
+    const missing = asPersonId('missing');
+    repo.grant(missing, bob.accountId, 'manage');
+    expect(await access.authorise(bob, missing, 'view')).toEqual({
+      allowed: false,
+      reason: 'no_such_person',
+    });
+  });
+
+  it('does not reduce the rights of an owner who also has a view grant', async () => {
+    const { access, repo } = service();
+    repo.grant(person, alice.accountId, 'view');
+    expect(await access.authorise(alice, person, 'manage')).toEqual({
+      allowed: true,
+      via: 'owner',
+    });
+  });
 });
 
 /** Records which lookups the access check makes, in order. */

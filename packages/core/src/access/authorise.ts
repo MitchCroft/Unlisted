@@ -28,11 +28,13 @@ export class AccessService {
     personId: PersonId,
     required: PersonRight,
   ): Promise<AccessDecision> {
+    // Always make both lookups before deciding. Stopping early for a missing person would let a
+    // stranger tell it apart, by timing, from a person that belongs to someone else.
     const owner = await this.repository.findOwner(personId);
+    const grant = await this.repository.findGrant(personId, actor.accountId);
+
     if (owner === undefined) return { allowed: false, reason: 'no_such_person' };
     if (owner === actor.accountId) return { allowed: true, via: 'owner' };
-
-    const grant = await this.repository.findGrant(personId, actor.accountId);
     if (grant === undefined) return { allowed: false, reason: 'no_access' };
     if (required === 'manage' && grant === 'view') {
       return { allowed: false, reason: 'insufficient_right' };
