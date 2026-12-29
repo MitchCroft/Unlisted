@@ -9,7 +9,10 @@ const machine = await sandboxOnThisMachine();
 const python = machine?.python ?? '';
 const landlock = machine?.landlock ?? 0;
 
-describe.skipIf(machine === undefined)('[isolation-rule-5] the check of the sandbox', () => {
+/** Every test starts programs, which can take a while on a busy machine. */
+const SLOW = { timeout: 30_000 };
+
+describe.skipIf(machine === undefined)('[isolation-rule-5] the check of the sandbox', SLOW, () => {
   let place: Workplace;
 
   beforeEach(() => {

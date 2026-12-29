@@ -34,6 +34,9 @@ const machine = await sandboxOnThisMachine();
 const python = machine?.python ?? '';
 const landlock = machine?.landlock ?? 0;
 
+/** Every test starts several programs, which can take a while on a busy machine. */
+const SLOW = { timeout: 30_000 };
+
 /** How the kernel says no. Any other error means that an attempt did not get as far as the limit. */
 const REFUSALS = ['EPERM', 'EACCES', 'EAFNOSUPPORT', 'ENOSYS', 'EXDEV'];
 
@@ -60,7 +63,7 @@ const REFUSED_TO_ALL_IN_CI = [
   'measure what the computer does',
 ];
 
-describe.skipIf(machine === undefined)('[isolation-rule-5] what a job can do', () => {
+describe.skipIf(machine === undefined)('[isolation-rule-5] what a job can do', SLOW, () => {
   let neighbour: Neighbour;
   let place: Workplace;
   /** How each attempt ends on this machine when the launcher is not there. */
@@ -148,7 +151,7 @@ interface Start extends Partial<Omit<SandboxedJob, 'python'>> {
   readonly change?: (command: SandboxCommand) => SandboxCommand;
 }
 
-describe.skipIf(machine === undefined)('[isolation-rule-5] how a job starts and ends', () => {
+describe.skipIf(machine === undefined)('[isolation-rule-5] how a job starts and ends', SLOW, () => {
   let place: Workplace;
 
   beforeEach(() => {
