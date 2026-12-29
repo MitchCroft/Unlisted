@@ -1,3 +1,4 @@
+import { checkPlace, suggestPlace } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import { SUPPORTED_UPSTREAM_VERSIONS } from '../supported-versions.js';
 import { parseJurisdictionExport } from './export-format.js';
@@ -71,6 +72,76 @@ describe('[jurisdictions] every row is complete', () => {
   });
 });
 
+describe('[jurisdictions] countries and regions', () => {
+  const { countries, regions, places } = JURISDICTION_EXPORT;
+  const codes = countries.map((country) => country.code);
+
+  it('gives every place its country, several countries, or any', () => {
+    expect(keysWhere((row) => row.countries.length === 0)).toEqual([]);
+    expect(keysWhere((row) => row.countries === 'any')).toEqual(['other']);
+    expect(keysWhere((row) => row.countries !== 'any' && row.countries.length > 1)).toEqual(['eu']);
+  });
+
+  it('describes every country and place that it refers to, once', () => {
+    expect(new Set(codes).size).toBe(codes.length);
+    const used = places.flatMap((row) => (row.countries === 'any' ? [] : row.countries));
+    expect(used.filter((code) => !codes.includes(code))).toEqual([]);
+    expect(regions.filter((region) => !codes.includes(region.country))).toEqual([]);
+    expect(regions.map((region) => region.place).filter((key) => place(key).key !== key)).toEqual(
+      [],
+    );
+  });
+
+  it('never gives one name to two countries', () => {
+    const plain = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    const names = countries.flatMap(({ code, name, otherNames }) => [
+      ...new Set([code, name, ...otherNames].map(plain)),
+    ]);
+    expect(names.filter((name, index) => names.indexOf(name) !== index)).toEqual([]);
+  });
+
+  it.each([
+    ['colorado', 'Canada', '', { outcome: 'stop', reason: 'country-elsewhere' }],
+    ['colorado', 'United States', 'Texas', { outcome: 'stop', reason: 'region-elsewhere' }],
+    ['colorado', 'United States', 'Front Range', { outcome: 'confirm', reason: 'region-unclear' }],
+    ['australia', 'Australia', 'Hong Kong', { outcome: 'stop', reason: 'region-elsewhere' }],
+    ['australia', 'Kowloon, Hong Kong', '', { outcome: 'stop', reason: 'country-elsewhere' }],
+    ['us_other', 'USA', 'Ohio', { outcome: 'ok' }],
+    ['quebec', 'Canada', 'QC', { outcome: 'ok' }],
+    ['china', 'China', '', { outcome: 'ok' }],
+  ])('checks %s with country "%s" and region "%s"', (key, country, region, expected) => {
+    expect(checkPlace(JURISDICTION_EXPORT, { place: key, country, region })).toMatchObject(
+      expected,
+    );
+  });
+
+  it('accepts every place with each of its own countries, and suggests one that is accepted', () => {
+    const wrong = places.flatMap((row) =>
+      (row.countries === 'any' ? ['KE'] : row.countries).filter((code) => {
+        const country = countries.find((item) => item.code === code)?.name ?? '';
+        const { options } = suggestPlace(JURISDICTION_EXPORT, { country, region: '' });
+        const { outcome } = checkPlace(JURISDICTION_EXPORT, {
+          place: row.key,
+          country,
+          region: '',
+        });
+        return outcome !== 'ok' || !options.includes(row.key);
+      }),
+    );
+    expect(wrong).toEqual([]);
+  });
+
+  it('suggests a place from the country, and leaves the choice open where there are several', () => {
+    const suggested = (country: string): string | null =>
+      suggestPlace(JURISDICTION_EXPORT, { country, region: '' }).place;
+    expect(suggested('Australia')).toBe('australia');
+    expect(suggested('Germany')).toBe('eu');
+    expect(suggested('Spain')).toBe('spain');
+    expect(suggested('Kenya')).toBe('other');
+    expect(suggested('United States')).toBeNull();
+  });
+});
+
 describe('[jurisdictions] recorded facts for 1.0.0.post202612281558', () => {
   it('has 77 places and 69 laws', () => {
     expect(listJurisdictions()).toHaveLength(77);
@@ -83,6 +154,39 @@ describe('[jurisdictions] recorded facts for 1.0.0.post202612281558', () => {
       counts[deadlineDays] = (counts[deadlineDays] ?? 0) + 1;
     }
     expect(counts).toEqual({ 21: 1, 30: 53, 35: 1, 40: 1, 45: 20, 90: 1 });
+  });
+
+  it('knows 250 countries and 52 regions, and 30 countries in the EU choice', () => {
+    expect(JURISDICTION_EXPORT.countries).toHaveLength(250);
+    expect(JURISDICTION_EXPORT.regions).toHaveLength(52);
+    expect(place('eu').countries).toHaveLength(30);
+    expect(place('australia').countries).toEqual(['AU']);
+  });
+
+  it('has these numbers of local brokers', () => {
+    expect(place('australia').localBrokers).toEqual({ email: 8, form: 4, workContacts: 0 });
+    expect(place('india').localBrokers.workContacts).toBe(3);
+    const none = keysWhere(({ localBrokers: { email, form, workContacts } }) => {
+      return email + form + workContacts === 0;
+    });
+    expect(none).toEqual([
+      'albania',
+      'bosnia_herzegovina',
+      'colombia',
+      'ecuador',
+      'israel',
+      'moldova',
+      'montenegro',
+      'north_macedonia',
+      'other',
+      'peru',
+      'philippines',
+      'serbia',
+      'south_korea',
+      'turkey',
+      'ukraine',
+      'uruguay',
+    ]);
   });
 
   it('names no regulator for nine places', () => {
@@ -135,8 +239,16 @@ describe('[jurisdictions] parseJurisdictionExport', () => {
     letterSha256: null,
     dateDependent: false,
     letterChangesOn: [],
+    countries: ['TL'],
+    localBrokers: { email: 1, form: 0, workContacts: 2 },
   };
-  const header = { upstreamVersion: '1', asOf: '2026-12-28', datesCheckedUntil: '2029-12-28' };
+  const header = {
+    upstreamVersion: '1',
+    asOf: '2026-12-28',
+    datesCheckedUntil: '2029-12-28',
+    countries: [{ code: 'TL', name: 'Testland', otherNames: ['testia'] }],
+    regions: [{ country: 'TL', code: 'TS', name: 'Test State', place: 'testland' }],
+  };
 
   it('returns a well-formed export unchanged', () => {
     expect(parseJurisdictionExport({ ...header, places: [row] })).toEqual({
@@ -145,7 +257,19 @@ describe('[jurisdictions] parseJurisdictionExport', () => {
     });
   });
 
+  it('returns a place that covers any country', () => {
+    const places = [{ ...row, countries: 'any' }];
+    expect(parseJurisdictionExport({ ...header, places }).places).toEqual(places);
+  });
+
   it.each([
+    ['no countries for a place', { ...header, places: [{ ...row, countries: [] }] }, 'countries'],
+    ['an unknown word', { ...header, places: [{ ...row, countries: 'some' }] }, 'countries'],
+    [
+      'a broker number that is not whole',
+      { ...header, places: [{ ...row, localBrokers: { ...row.localBrokers, form: 0.5 } }] },
+      'localBrokers.form',
+    ],
     ['a missing header field', { places: [row] }, 'upstreamVersion'],
     ['no list of places', header, 'places'],
     ['a row that is not an object', { ...header, places: ['testland'] }, 'places[0]'],

@@ -12,6 +12,8 @@ const twoPlaces: JurisdictionExport = {
   upstreamVersion: '1.0.0.post1',
   asOf: '2026-12-28',
   datesCheckedUntil: '2029-12-28',
+  countries: [{ code: 'TL', name: 'Testland', otherNames: [] }],
+  regions: [],
   places: ['testland', 'exampleland'].map((key) => ({
     key,
     name: `The ${key}`,
@@ -25,6 +27,8 @@ const twoPlaces: JurisdictionExport = {
     letterSha256: null,
     dateDependent: false,
     letterChangesOn: [],
+    countries: key === 'testland' ? ['TL'] : 'any',
+    localBrokers: { email: 1, form: 2, workContacts: key === 'testland' ? 3 : 0 },
   })),
 };
 
@@ -48,6 +52,21 @@ describe('[jurisdictions] compareKeys', () => {
       missing: [],
       removed: [],
     });
+  });
+});
+
+describe('[jurisdictions] countries and local brokers in the matrix', () => {
+  it('names the country, or says that the place covers any or several', () => {
+    const rows = renderMatrix(twoPlaces);
+    expect(rows).toMatch(/`testland` *\| Testland *\|/);
+    expect(rows).toMatch(/`exampleland` *\| Any *\|/);
+    expect(renderMatrix(JURISDICTION_EXPORT)).toMatch(/`eu` *\| 30 countries *\|/);
+  });
+
+  it('counts sellers of work contacts apart from the brokers written to by default', () => {
+    const rows = renderMatrix(twoPlaces);
+    expect(rows).toContain('| 1 by email, 2 by form, 3 work contacts |');
+    expect(rows).toMatch(/\| 1 by email, 2 by form *\|/);
   });
 });
 
