@@ -37,12 +37,12 @@ describe('[subprocess-only-in-adapter] lint rule for child_process in the apps',
 
   it.each(
     names.flatMap((name) => [
-      ['the server', serverFile, name],
-      ['the web app', webFile, name],
+      { app: 'the server', filePath: serverFile, name },
+      { app: 'the web app', filePath: webFile, name },
     ]),
   )(
-    'refuses, in %s, a static import, a re-export and a dynamic import (%s, %s)',
-    async (_app, filePath, name) => {
+    'refuses, in $app, a static import, a re-export and a dynamic import of $name',
+    async ({ filePath, name }) => {
       expect(await lintInApp(`import * as s from '${name}';\nvoid s;\n`, filePath)).toEqual([
         'no-restricted-imports',
       ]);
