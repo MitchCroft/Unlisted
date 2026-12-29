@@ -85,7 +85,13 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       const harness = await create(test.onTestFinished);
       const { gateway, person } = harness;
       const [late, waits] = await twoLetters(harness);
+      expect(await requestIn(harness, late.ref)).toMatchObject({ reminder: 'none' });
+      expect(await requestIn(harness, late.ref)).not.toHaveProperty('reminderAfterDays');
       await harness.letterWent(late.ref);
+      expect(await requestIn(harness, late.ref)).toMatchObject({
+        reminder: 'not_written',
+        reminderAfterDays: 30,
+      });
       const nothingNew = { brokers: 'all', letters: 0, forms: 0 } as const;
       expect(await gateway.prepare(person, nothingNew, NEVER_STOPS)).toMatchObject({
         reminders: 0,
@@ -106,10 +112,96 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
         }) as unknown,
         waits,
       ]);
-      expect((await requestIn(harness, late.ref)).remindedAt).toEqual(expect.any(Date));
+      expect(await requestIn(harness, late.ref)).toMatchObject({
+        reminder: 'queued',
+        reminderAfterDays: 30,
+        remindedAt: expect.any(Date) as Date,
+      });
       expect(await gateway.prepare(person, nothingNew, NEVER_STOPS)).toMatchObject({
         reminders: 0,
       });
+    });
+
+    it('makes the reminder a form when the broker has no address, and that can only be submitted', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person } = harness;
+      harness.publishBrokerList();
+      await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 1 }, NEVER_STOPS);
+      const [first] = (await gateway.readRecord(person)).requests;
+      if (first?.formText === undefined) throw new Error('Expected a form');
+      const { ref, formText } = first;
+      await gateway.markSent(person, { ref, formText }, NEVER_STOPS);
+      expect(await requestIn(harness, ref)).toMatchObject({
+        reminder: 'not_written',
+        reminderAfterDays: 30,
+      });
+
+      harness.waitingTimeIsOver();
+      const nothingNew = { brokers: 'all', letters: 0, forms: 0 } as const;
+      expect(await gateway.prepare(person, nothingNew, NEVER_STOPS)).toMatchObject({
+        reminders: 1,
+      });
+      const reminded = await requestIn(harness, ref);
+      expect(reminded).toMatchObject({
+        state: 'form',
+        via: 'form',
+        reminder: 'queued',
+        remindedAt: expect.any(Date) as Date,
+      });
+      expect((await gateway.readRecord(person)).waiting).toEqual([]);
+      expect(await gateway.listForms(person, NEVER_STOPS)).toMatchObject([{ ref }]);
+      const form = { ref, formText: reminded.formText ?? '' };
+      expect(form.formText).not.toBe(formText);
+      // The person sees another text than the first time, so the first form is not this one.
+      for (const [decide, shown] of [
+        ['markSent', { ref, formText }],
+        ['setAside', form],
+      ] as const) {
+        await expect(gateway[decide](person, shown, NEVER_STOPS)).rejects.toMatchObject(REFUSED);
+      }
+      expect(await requestIn(harness, ref)).toEqual(reminded);
+
+      // It still waits while the person has a problem with it.
+      await gateway.reportForm(person, ref, 'broken', NEVER_STOPS);
+      expect(await requestIn(harness, ref)).toMatchObject({
+        state: 'form_blocked',
+        reminder: 'queued',
+      });
+      await expect(gateway.markSent(person, form, NEVER_STOPS)).rejects.toMatchObject(REFUSED);
+      await gateway.reportForm(person, ref, 'try-again', NEVER_STOPS);
+
+      await gateway.markSent(person, form, NEVER_STOPS);
+      expect(await requestIn(harness, ref)).toMatchObject({
+        state: 'sent',
+        sentAt: first.sentAt ?? (expect.any(Date) as Date),
+        reminder: 'sent',
+        // Upstream gives the broker 14 days after a reminder, and counts from the first form.
+        reminderAfterDays: 54,
+      });
+      expect(await gateway.prepare(person, nothingNew, NEVER_STOPS)).toMatchObject({
+        reminders: 0,
+      });
+    });
+
+    it('says that no reminder comes when the broker answers before its form was submitted', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person } = harness;
+      harness.publishBrokerList();
+      await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 1 }, NEVER_STOPS);
+      const [first] = (await gateway.readRecord(person)).requests;
+      if (first?.formText === undefined) throw new Error('Expected a form');
+      const { ref, formText } = first;
+      await gateway.markSent(person, { ref, formText }, NEVER_STOPS);
+      harness.waitingTimeIsOver();
+      await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+      const reminded = await requestIn(harness, ref);
+      expect(reminded.reminder).toBe('queued');
+
+      await harness.brokerAsksFor('an ID', ref);
+      expect(await requestIn(harness, ref)).toMatchObject({ state: 'answered', reminder: 'none' });
+      expect(await gateway.listForms(person, NEVER_STOPS)).toEqual([]);
+      const form = { ref, formText: reminded.formText ?? '' };
+      await expect(gateway.markSent(person, form, NEVER_STOPS)).rejects.toMatchObject(REFUSED);
     });
 
     it('refuses a person without details, and makes no record of them', async (test) => {

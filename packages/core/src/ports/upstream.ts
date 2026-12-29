@@ -39,19 +39,26 @@ export interface UpstreamGateway {
   prepare(personId: PersonId, what: PrepareOptions, stop: StopSignal): Promise<PrepareResult>;
   /**
    * Throws a waiting letter away. For a first letter this also leaves the broker out from now on. For
-   * a follow-up the request stays as it is. `refused` if the letter does not wait, and for a letter that
-   * goes again (its request has a `sentAt`): upstream has no way to set that aside. Also for a first
-   * letter while something of another request waits for the same broker, which would go with it.
+   * an answer the request stays, and no new one comes before the broker writes again. A reminder is
+   * written again by the next `prepare`.
+   *
+   * `refused` if it does not wait, or not as it was `shown`. Also for what upstream has no way to set
+   * aside: a letter that goes again (its request has a `sentAt`), a form that the broker asked for or
+   * that a reminder became, and a first letter while something of another request waits for the same
+   * broker, which would go with it.
    */
-  setAside(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void>;
+  setAside(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void>;
   /**
    * The person sent this letter by hand, or submitted the form of this request. `refused` if it does
-   * not wait, so doing it twice changes nothing.
+   * not wait, or not as it was `shown`, so doing it twice changes nothing.
    */
-  markSent(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void>;
+  markSent(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void>;
   /** The forms that wait for the person, with the page of each. Writes no new ones. */
   listForms(personId: PersonId, stop: StopSignal): Promise<readonly WaitingForm[]>;
-  /** What went wrong with a broker's form. This can write a follow-up, or a letter in its place. */
+  /**
+   * What went wrong with a broker's form. This can write a follow-up, or a letter in its place.
+   * `refused` if upstream's new broker list changed what waits for the request in the same moment.
+   */
   reportForm(
     personId: PersonId,
     ref: RequestRef,
@@ -135,6 +142,23 @@ export interface WaitingLetter extends LetterId {
   /** `sendQueued` leaves it out, because upstream wants the person to look at the address first. */
   readonly byHandOnly: boolean;
 }
+
+/** A form that waits for the person, with the text for it: `formText` of its request. */
+export interface ShownForm {
+  readonly ref: RequestRef;
+  readonly formText: string;
+}
+
+/**
+ * What a person decides about, as they were shown it: one of `waiting`, or a form. It can be another
+ * one by the time the decision is carried out, because the person's details changed, or because
+ * upstream had a new broker list, which it also takes in at the start of a decision. Then the decision
+ * is not about what waits now, and the person has to look again.
+ *
+ * A job record cannot keep a letter. A job that keeps a hash of it compares that with the record when
+ * it runs, and passes the letter that it read there.
+ */
+export type ShownLetter = WaitingLetter | ShownForm;
 
 /** Fails to compile when `WaitingLetter` has a field that is not here. */
 const LETTER_FIELDS: Readonly<Record<keyof WaitingLetter, true>> = {

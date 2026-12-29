@@ -87,6 +87,26 @@ describe('[job-cycle] prepare', () => {
     expect(upstream.jobs).toBe(0);
   });
 
+  // No release does this. Without a limit, the job would go on until it is told to stop.
+  it.each([
+    ['fdb_write_letters', { letters: Infinity, forms: 0 }],
+    ['fdb_forms', { letters: 0, forms: Infinity }],
+  ])(
+    'gives up when %s goes on for more brokers than there are, and says so',
+    async (tool, brokers) => {
+      const upstream = writingFor(brokers);
+      const error = await failureOf(
+        upstream.gateway.prepare(person, { brokers: 'all' }, NEVER_STOPS),
+      );
+      expect(error).toMatchObject({
+        name: 'UpstreamError',
+        problem: 'not-finished',
+        message: expect.stringContaining(`20 calls to ${tool}`) as string,
+      });
+      expect(callsOf(upstream, tool)).toHaveLength(20);
+    },
+  );
+
   it.each<readonly [string, wrong: unknown]>([
     ['fdb_import_brokers', 'MARKER'],
     ['fdb_write_letters', { letters: 'MARKER' }],

@@ -1,12 +1,14 @@
-import type { PrepareOptions, PrepareResult } from '@unlisted/core';
+import { UpstreamError, type PrepareOptions, type PrepareResult } from '@unlisted/core';
 import type { McpSession, ToolArguments } from '../mcp/index.js';
 import { isRecord, isString, own } from '../state/json.js';
-import { ask, requireRecord, UPDATES_LIST } from './decisions-upstream.js';
+import { ask, askFirst, requireRecord } from './decisions-upstream.js';
 import { refused, unexpected } from './decisions-refusal.js';
 import type { PersonJob } from './job.js';
 
 /** The most that upstream writes in one call. */
 const AT_ONCE = 500;
+/** With `AT_ONCE` in each, that is letters for 10,000 brokers. There are about a thousand. */
+const MOST_CALLS = 20;
 
 /**
  * Letters that are written stay when a later part fails: they wait like any other, and the next time
@@ -22,11 +24,12 @@ export async function prepare(
     const { requests } = await requireRecord(job);
     const known = new Set<string>(requests.map(({ ref }) => ref));
     // A new person has no list of brokers until this is called, so nobody would get a letter.
-    await ask(upstream, 'fdb_import_brokers', {}, UPDATES_LIST);
+    await askFirst(upstream, 'fdb_import_brokers');
 
     /** Calls the tool until it wrote as many as asked, or finds no more brokers to write to. */
     const write = async (tool: string, key: string, most: number): Promise<number> => {
-      for (let written = 0; ;) {
+      let written = 0;
+      for (let call = 0; call < MOST_CALLS; call += 1) {
         const limit = Math.min(most - written, AT_ONCE);
         if (limit === 0) return written;
         const refs = await listed(upstream, tool, key, { limit: String(limit), type });
@@ -36,6 +39,10 @@ export async function prepare(
         written += added.length;
         if (added.length < limit) return written;
       }
+      throw new UpstreamError(
+        'not-finished',
+        `Upstream still wrote more after ${String(MOST_CALLS)} calls to ${tool}, for more brokers than there are`,
+      );
     };
     return {
       letters: await write('fdb_write_letters', 'letters', letters),

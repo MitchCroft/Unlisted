@@ -11,7 +11,8 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   asPersonId,
-  type LetterId,
+  asRequestRef,
+  type Logger,
   type UpstreamGateway,
   type UpstreamRecord,
   type WaitingLetter,
@@ -19,8 +20,14 @@ import {
 import { NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
-import { UpstreamMcpClient, upstreamMcpCommand } from '../mcp/index.js';
-import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
+import { UpstreamMcpClient, upstreamMcpCommand, type CallOptions } from '../mcp/index.js';
+import {
+  installUpstream,
+  Person,
+  type Broker,
+  type Installation,
+  type Letter,
+} from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { BROKER_WRITES } from './gateway-contract.js';
 
@@ -72,17 +79,19 @@ def replace(*_, **__):
 os.replace = replace
 `;
 
+/** The registry takes the question and never answers. */
+const SILENT_REGISTRY = `
+import time, urllib.request
+
+urllib.request.urlopen = lambda *_, **__: time.sleep(600)
+`;
+
 /** The person's record with the folder and the times left out, which are never the same twice. */
 function comparable({ home, savedState }: Person): unknown {
   return JSON.parse(savedState.replaceAll(home, 'HOME'), (_key, value: unknown) =>
     typeof value === 'number' && value > 1_000_000_000 ? 'a time' : value,
   );
 }
-
-const nameOf = ({ ref, followUp }: LetterId): LetterId => ({
-  ref,
-  ...(followUp === undefined ? {} : { followUp }),
-});
 
 describe
   .skipIf(upstreamDirectory === undefined)
@@ -92,6 +101,7 @@ describe
     () => {
       let upstream: Installation;
       let onFullDisk: Installation;
+      let withoutRegistry: Installation;
       let watched: Installation;
       let logs: string;
 
@@ -100,22 +110,24 @@ describe
         logs = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-watch-')));
         upstream = installUpstream(directory);
         onFullDisk = installUpstream(directory, DISK_FULL);
+        withoutRegistry = installUpstream(directory, SILENT_REGISTRY);
         watched = installUpstream(directory, watching(join(logs, 'asked')));
       });
       afterAll(() => {
-        for (const { remove } of [upstream, onFullDisk, watched]) remove();
+        for (const { remove } of [upstream, onFullDisk, withoutRegistry, watched]) remove();
         rmSync(logs, { recursive: true });
       });
 
-      /** `onCall` is told about each call to upstream just after it began. */
+      /** `onCall` is told about each call to upstream just after it began, and can end it earlier. */
       function gatewayFor(
         { home }: Person,
         { python } = upstream,
         onCall: (tool: string) => void = () => undefined,
+        { logger = new RecordingLogger(), ...limit }: CallOptions & { logger?: Logger } = {},
       ): UpstreamGateway {
         const client = new UpstreamMcpClient({
           command: upstreamMcpCommand(python),
-          logger: new RecordingLogger(),
+          logger,
         });
         return new SubprocessUpstreamGateway({
           folders: { open: () => Promise.resolve(home) },
@@ -127,7 +139,7 @@ describe
                   work({
                     listTools: () => session.listTools(),
                     callTool: (tool, args, options) => {
-                      const answer = session.callTool(tool, args, options);
+                      const answer = session.callTool(tool, args, { ...options, ...limit });
                       onCall(tool);
                       return answer;
                     },
@@ -139,15 +151,19 @@ describe
         });
       }
 
-      /** The next call finds a new list, which says that nobody reads the addresses used until now. */
-      function updateList(zoe: Person): void {
+      /** The next call finds a new list. */
+      const outdate = (zoe: Person): void => {
+        zoe.editState((state) => Object.assign(state, { lists: 'of an older version' }));
+      };
+
+      /** The person's list is from before anybody knew that these addresses are not read. */
+      function useDeadAddresses(zoe: Person): void {
         const data = join(upstreamDirectory ?? '', 'fuck_data_brokers/data/more_brokers.json');
         const { dead } = JSON.parse(readFileSync(data, 'utf8')) as { dead: Record<string, string> };
         zoe.editState((state) => {
           for (const { broker } of Object.values(state.requests)) {
             Object.assign(state.brokers[String(broker)] ?? {}, { email: Object.keys(dead)[0] });
           }
-          Object.assign(state, { lists: 'of an older version' });
         });
       }
 
@@ -180,14 +196,11 @@ describe
         await gateway.prepare(person, all, NEVER_STOPS);
         const [first, second] = (await gateway.readRecord(person)).waiting;
         if (first === undefined || second === undefined) throw new Error('Expected letters');
-        const outdate = (): void => {
-          zoe.editState((state) => Object.assign(state, { lists: 'of an older version' }));
-        };
-        outdate();
-        await gateway.setAside(person, nameOf(first), NEVER_STOPS);
-        outdate();
-        await gateway.markSent(person, nameOf(second), NEVER_STOPS);
-        outdate();
+        outdate(zoe);
+        await gateway.setAside(person, first, NEVER_STOPS);
+        outdate(zoe);
+        await gateway.markSent(person, second, NEVER_STOPS);
+        outdate(zoe);
         const [form] = await gateway.listForms(person, NEVER_STOPS);
         if (form === undefined) throw new Error('Expected a form');
         for (const problem of ['broken', 'try-again', 'demands-id'] as const) {
@@ -217,7 +230,7 @@ describe
           });
           const byHand = await Person.create(upstream.python, test.onTestFinished);
           const [answer, first] = await answerAndLetter(zoe);
-          const letter = nameOf(what === 'a follow-up' ? answer : first);
+          const letter = what === 'a follow-up' ? answer : first;
           cpSync(zoe.home, byHand.home, { recursive: true, force: true });
           byHand.editState(() => undefined);
           writeFileSync(
@@ -248,7 +261,7 @@ describe
           if (letter === undefined) throw new Error('Expected a letter');
           const before = zoe.savedState;
           await expect(
-            gatewayFor(zoe, onFullDisk)[decide](person, nameOf(letter), NEVER_STOPS),
+            gatewayFor(zoe, onFullDisk)[decide](person, letter, NEVER_STOPS),
           ).rejects.toMatchObject({ name: 'UpstreamError', problem: 'disk' });
           expect(zoe.savedState).toBe(before);
         },
@@ -268,7 +281,7 @@ describe
               controller.abort();
             }, wait);
           });
-          const stopped = await gateway[decide](person, nameOf(letter), controller.signal).then(
+          const stopped = await gateway[decide](person, letter, controller.signal).then(
             () => undefined,
             (error: unknown) => error,
           );
@@ -281,7 +294,7 @@ describe
           if (isDone) expect(after.waiting).toEqual([answer]);
           else expect(after).toEqual(before);
           // Asked for again, it is done now or was done before.
-          const again = gatewayFor(zoe)[decide](person, nameOf(letter), NEVER_STOPS);
+          const again = gatewayFor(zoe)[decide](person, letter, NEVER_STOPS);
           if (isDone) await expect(again).rejects.toMatchObject({ problem: 'refused' });
           else await again;
           await zoe.call('fdb_send', { accept_warning: 'yes' });
@@ -289,15 +302,110 @@ describe
         },
       );
 
+      /** What the list said when the letter or form was written, and what it says since the upgrade. */
+      const NEW_LISTS = [
+        ['another address', { from: 'letter', before: 'privacy@old.example.org', to: 'letter' }],
+        ['only a form', { from: 'form', before: 'privacy@old.example.org', to: 'form' }],
+        ['an address in place of the form', { from: 'letter', before: '', to: 'letter' }],
+      ] as const;
+      it.for(
+        NEW_LISTS.flatMap(([gives, how]) =>
+          DECISIONS.map((decide) => [decide, gives, how] as const),
+        ),
+      )(
+        '%s is refused, and nothing is lost, when the new list gives %s',
+        async ([decide, , { from, before, to }], test) => {
+          const zoe = await Person.create(upstream.python, test.onTestFinished);
+          const gateway = gatewayFor(zoe);
+          const count = from === 'form' ? { letters: 0, forms: 1 } : { letters: 1, forms: 0 };
+          await gateway.prepare(person, { brokers: 'all', ...count }, NEVER_STOPS);
+          // One that the list of the pinned release has, as an older list had it.
+          const [listed] = (await gateway.readRecord(person)).requests;
+          if (listed === undefined) throw new Error('Expected a request');
+          zoe.editState(({ requests, brokers }) => {
+            Reflect.deleteProperty(requests, listed.ref);
+            Object.assign(brokers[listed.brokerKey] ?? {}, { email: before });
+          });
+          const one = { limit: '1', match: listed.brokerName };
+          await zoe.call(before === '' ? 'fdb_forms' : 'fdb_write_letters', one);
+          const { requests, waiting } = await gateway.readRecord(person);
+          const [request] = requests;
+          if (request === undefined) throw new Error('Expected a request');
+          const { ref, formText = '' } = request;
+          const shown = waiting[0] ?? { ref, formText };
+          expect('formText' in shown).toBe(before === '');
+          outdate(zoe);
+
+          await expect(gateway[decide](person, shown, NEVER_STOPS)).rejects.toMatchObject({
+            name: 'UpstreamError',
+            problem: 'refused',
+          });
+
+          const after = await gateway.readRecord(person);
+          const { sentAt, state, via } = after.requests[0] ?? {};
+          expect({ ref: after.requests[0]?.ref, sentAt, state }).toEqual({ ref, state: 'draft' });
+          expect(via).toBe(to === 'form' ? 'form' : 'email');
+          const stillWaits = after.waiting[0] ?? {
+            ref,
+            formText: after.requests[0]?.formText ?? '',
+          };
+          expect('formText' in stillWaits).toBe(to === 'form');
+          expect(stillWaits).not.toEqual(shown);
+          // Once the person has seen that, it can be done.
+          await gateway[decide](person, stillWaits, NEVER_STOPS);
+          expect((await gateway.readRecord(person)).waiting).toEqual([]);
+          expect(await gateway.listForms(person, NEVER_STOPS)).toEqual([]);
+        },
+      );
+
+      it.for([...DECISIONS, 'prepare'] as const)(
+        '%s says so when the public registry does not answer, and changes nothing',
+        async (method, test) => {
+          const zoe = await Person.create(upstream.python, test.onTestFinished, {
+            brokers: [ALPHA],
+          });
+          await gatewayFor(zoe).prepare(
+            person,
+            { brokers: 'all', letters: 1, forms: 0 },
+            NEVER_STOPS,
+          );
+          const [letter] = (await gatewayFor(zoe).readRecord(person)).waiting;
+          if (letter === undefined) throw new Error('Expected a letter');
+          const act = (gateway: UpstreamGateway): Promise<unknown> =>
+            method === 'prepare'
+              ? gateway.prepare(person, { brokers: 'all', letters: 1, forms: 0 }, NEVER_STOPS)
+              : gateway[method](person, letter, NEVER_STOPS);
+          outdate(zoe);
+          const before = zoe.savedState;
+
+          await expect(
+            act(gatewayFor(zoe, withoutRegistry, undefined, { timeoutMs: 3_000 })),
+          ).rejects.toMatchObject({
+            name: 'UpstreamError',
+            problem: 'not-finished',
+            message: expect.stringContaining('cppa.ca.gov') as string,
+          });
+          expect(zoe.savedState).toBe(before);
+          // It works once the registry answers, or says that it cannot be reached.
+          await act(gatewayFor(zoe));
+          expect(zoe.savedState).not.toBe(before);
+        },
+      );
+
       it('a letter that upstream’s new list sends on in the same call is not lost to a reply, and can be marked as sent', async (test) => {
         const zoe = await Person.create(upstream.python, test.onTestFinished);
         const gateway = gatewayFor(zoe);
         await gateway.prepare(person, { brokers: 'all', letters: 1, forms: 0 }, NEVER_STOPS);
+        useDeadAddresses(zoe);
         const [letter] = (await gateway.readRecord(person)).waiting;
         if (letter === undefined) throw new Error('Expected a letter');
-        await gateway.markSent(person, nameOf(letter), NEVER_STOPS);
-        updateList(zoe);
+        await gateway.markSent(person, letter, NEVER_STOPS);
+        outdate(zoe);
         expect((await gateway.readRecord(person)).waiting).toEqual([]);
+        // Asked for again, because the app does not know that it was done before the upgrade.
+        await expect(gateway.markSent(person, letter, NEVER_STOPS)).rejects.toMatchObject({
+          problem: 'refused',
+        });
 
         const text = BROKER_WRITES['says it is deleted'];
         expect(await gateway.addReply(person, { ref: letter.ref, text }, NEVER_STOPS)).toEqual({
@@ -306,16 +414,125 @@ describe
           ref: letter.ref,
         });
 
-        // The same letter waits to go to the address of the new list.
-        expect((await gateway.readRecord(person)).waiting).toEqual([letter]);
-        await expect(gateway.setAside(person, nameOf(letter), NEVER_STOPS)).rejects.toMatchObject({
-          problem: 'refused',
-        });
-        await gateway.markSent(person, nameOf(letter), NEVER_STOPS);
+        // The same letter waits to go to the address of the new list, and the answer above is still no.
+        const { waiting } = await gateway.readRecord(person);
+        const [again] = waiting;
+        if (again === undefined) throw new Error('Expected it again');
+        expect(waiting).toEqual([{ ...letter, to: again.to }]);
+        expect(again.to).not.toBe(letter.to);
+        for (const [decide, shown] of [
+          ['markSent', letter],
+          ['setAside', letter],
+          ['setAside', again],
+        ] as const) {
+          await expect(gateway[decide](person, shown, NEVER_STOPS)).rejects.toMatchObject({
+            problem: 'refused',
+          });
+        }
+        expect((await gateway.readRecord(person)).waiting).toEqual(waiting);
+        await gateway.markSent(person, again, NEVER_STOPS);
         expect((await gateway.readRecord(person)).waiting).toEqual([]);
         await zoe.call('fdb_send', { accept_warning: 'yes' });
         expect(zoe.delivered).toEqual([]);
         expect(existsSync(join(zoe.home, 'mail.json'))).toBe(false);
+      });
+
+      it('[logging] a decision that was not carried out leaves one entry, which says why and names nobody', async (test) => {
+        const marked = { name: 'Marker Broker', email: 'marker@marker.example.org' };
+        const zoe = await Person.create(upstream.python, test.onTestFinished, {
+          brokers: [marked],
+          profile: { name: 'Marker Person' },
+        });
+        await zoe.writeLetters();
+        const logger = new RecordingLogger();
+        const gateway = gatewayFor(zoe, upstream, undefined, { logger });
+        const [letter] = (await gateway.readRecord(person)).waiting;
+        if (letter === undefined) throw new Error('Expected a letter');
+        const { ref } = letter;
+        const seen = { ...letter, text: 'Marker of an old text' };
+        const unknown = asRequestRef('req-00000000');
+        const FAILS: readonly (readonly [() => Promise<unknown>, reason: string])[] = [
+          [() => gateway.markSent(person, seen, NEVER_STOPS), 'is not what the person was shown'],
+          [() => gateway.setAside(person, seen, NEVER_STOPS), 'is not what the person was shown'],
+          [
+            () => gateway.markSent(person, { ref: unknown, formText: 'Marker' }, NEVER_STOPS),
+            'no such request',
+          ],
+          [() => gateway.reportForm(person, ref, 'broken', NEVER_STOPS), 'no form waits'],
+          [
+            () => gateway.addReply(person, { ref: unknown, text: 'Marker' }, NEVER_STOPS),
+            'no such request',
+          ],
+        ];
+        for (const [attempt, reason] of FAILS) {
+          logger.entries.length = 0;
+          await expect(attempt()).rejects.toMatchObject({ problem: 'refused' });
+          expect(logger.entries.filter(({ level }) => level !== 'info')).toEqual([
+            {
+              level: 'warn',
+              message: 'Upstream job failed',
+              fields: {
+                failure: 'refused',
+                reason: expect.stringMatching(`^Not done: .*${reason}`) as string,
+              },
+            },
+          ]);
+          const text = JSON.stringify(logger.entries);
+          expect(text).not.toMatch(/marker/i);
+          for (const personal of [zoe.home, ref, unknown, 'example.org']) {
+            expect(text).not.toContain(personal);
+          }
+        }
+      });
+
+      it('a form in place of a letter that bounced can be submitted, and not left out', async (test) => {
+        const zoe = await Person.create(upstream.python, test.onTestFinished, { brokers: [ALPHA] });
+        await zoe.replaceSmtp({ refuseRecipientsContaining: ALPHA.email });
+        await zoe.writeLetters();
+        await zoe.call('fdb_send', { accept_warning: 'yes' });
+        const gateway = gatewayFor(zoe);
+        const [request] = (await gateway.readRecord(person)).requests;
+        if (request?.formText === undefined) throw new Error('Expected a form');
+        const { ref, formText } = request;
+        expect(request).toMatchObject({ state: 'form', bouncedTo: ALPHA.email });
+        expect(request.sentAt).toBeUndefined();
+
+        await expect(
+          gateway.setAside(person, { ref, formText }, NEVER_STOPS),
+        ).rejects.toMatchObject({
+          problem: 'refused',
+          message: expect.stringContaining('a form that it wrote') as string,
+        });
+        expect(await zoe.call('fdb_skip_brokers', { text: ref })).toEqual({ set_aside: [] });
+        expect((await gateway.readRecord(person)).requests).toEqual([request]);
+
+        await gateway.markSent(person, { ref, formText }, NEVER_STOPS);
+        expect((await gateway.readRecord(person)).requests).toMatchObject([
+          { ref, state: 'sent', via: 'form' },
+        ]);
+      });
+
+      it('[upstream-contract] upstream has no way to leave out a form that the broker asked for, or that a reminder became', async (test) => {
+        const zoe = await Person.create(upstream.python, test.onTestFinished);
+        await zoe.call('fdb_import_brokers');
+        const { forms } = (await zoe.call('fdb_forms', { limit: '1' })) as { forms: Letter[] };
+        const [letter] = await zoe.writeLetters({ limit: '1' });
+        const [form] = forms;
+        if (form === undefined || letter === undefined) throw new Error('Expected both');
+        await zoe.call('fdb_mark_sent', { refs: `${form.ref},${letter.ref}` });
+        const text = 'Please use our online form to submit your request.';
+        await zoe.call('fdb_read_reply', { ref: letter.ref, text });
+        zoe.editState(({ requests }) => {
+          Object.assign(requests[form.ref] ?? {}, { sent_at: 1, due_at: 2 });
+        });
+        await zoe.call('fdb_chase');
+        expect(await zoe.states([form, letter])).toEqual(['form', 'form']);
+
+        const before = zoe.savedState;
+        for (const { ref } of [form, letter]) {
+          expect(await zoe.call('fdb_skip_brokers', { text: ref })).toEqual({ set_aside: [] });
+        }
+        expect(zoe.savedState).toBe(before);
       });
 
       // What the gateway has to look out for. If one of these changes, it can become simpler.
@@ -335,13 +552,29 @@ describe
         expect(await zoe.refusal('fdb_mark_sent', { refs: letter.ref })).toContain(
           'No request with reference',
         );
+        // Only the name takes that back, for every broker that has it, and the letter is a new one.
+        expect(await zoe.call('fdb_skip_brokers', { text: letter.ref, undo: 'yes' })).toMatchObject(
+          {
+            brokers: [],
+          },
+        );
+        expect(await zoe.writeLetters()).toEqual([]);
+        expect(await zoe.call('fdb_skip_brokers', { text: 'synthetic', undo: 'yes' })).toEqual({
+          brokers: [ALPHA.name, BRAVO.name],
+          skipped_now: false,
+        });
+        const [anew, ...more] = await zoe.writeLetters();
+        expect(more).toEqual([]);
+        expect(anew?.to).toBe(letter.to);
+        expect(anew?.ref).not.toBe(letter.ref);
 
         const other = await Person.create(upstream.python, test.onTestFinished);
         await other.call('fdb_import_brokers');
         const [went] = await other.writeLetters({ limit: '1' });
         if (went === undefined) throw new Error('Expected a letter');
         await other.call('fdb_mark_sent', { refs: went.ref });
-        updateList(other);
+        useDeadAddresses(other);
+        outdate(other);
         const text = BROKER_WRITES['says it is deleted'];
         const reply = await other.call('fdb_read_reply', { ref: went.ref, text });
         expect(reply).toMatchObject({ kind: 'done' });

@@ -1,4 +1,4 @@
-import { asPersonId, type RequestRef, type UpstreamRecord } from '@unlisted/core';
+import { asPersonId, type RequestRef, type ShownLetter, type UpstreamRecord } from '@unlisted/core';
 import {
   FakeClock,
   FakeKnownPeople,
@@ -99,7 +99,13 @@ async function createHarness(): Promise<FakeHarness> {
     writeLetters: async () => {
       await gateway.prepare(person, { brokers: 'all' }, NEVER_STOPS);
     },
-    letterWent: (ref) => gateway.markSent(person, { ref }, NEVER_STOPS),
+    letterWent: async (ref) => {
+      const { waiting, requests } = await gateway.readRecord(person);
+      const letter = waiting.find((each) => each.ref === ref && each.followUp === undefined);
+      const { formText = '' } = requests.find((each) => each.ref === ref) ?? {};
+      const shown: ShownLetter = letter ?? { ref, formText };
+      await gateway.markSent(person, shown, NEVER_STOPS);
+    },
     brokerAsksFor: (what, ref) => receive(ref, KIND[what]),
     whileNextJobRuns: (doThis) => {
       gateway.whileRunning = () => {
@@ -262,8 +268,11 @@ describe('[contract-tests] the fake gateway', () => {
     const went = clock.now();
     await gateway.markSent(person, letter, NEVER_STOPS);
     clock.advanceMs(1_000);
-    expect((await read('moved')).requests).toMatchObject([{ state: 'draft', sentAt: went }]);
-    await gateway.markSent(person, letter, NEVER_STOPS);
+    const moved = await read('moved');
+    expect(moved.requests).toMatchObject([{ state: 'draft', sentAt: went }]);
+    const [again] = moved.waiting;
+    if (again === undefined) throw new Error('Expected it again');
+    await gateway.markSent(person, again, NEVER_STOPS);
     const { requests, waiting } = await read('wants_id', 'received');
     expect(requests).toMatchObject([{ sentAt: went }]);
     expect(waiting).toMatchObject([{ ref, kind: 'answer' }]);
@@ -283,7 +292,9 @@ describe('[contract-tests] the fake gateway', () => {
     expect((await requestIn(harness, first.ref)).state).toBe('draft');
     await harness.letterWent(first.ref);
     await harness.brokerAsksFor('another address', first.ref);
-    await expect(gateway.setAside(person, first, NEVER_STOPS)).rejects.toMatchObject({
+    const [again] = (await gateway.readRecord(person)).waiting;
+    if (again === undefined) throw new Error('Expected it again');
+    await expect(gateway.setAside(person, again, NEVER_STOPS)).rejects.toMatchObject({
       problem: 'refused',
     });
   });

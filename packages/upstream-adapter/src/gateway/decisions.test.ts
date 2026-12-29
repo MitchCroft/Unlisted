@@ -3,16 +3,19 @@ import {
   UpstreamError,
   type FormProblem,
   type LetterId,
+  type ShownLetter,
   type UpstreamGateway,
 } from '@unlisted/core';
 import { NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
+import { UpstreamMcpError } from '../mcp/index.js';
 import {
   answers,
   failureOf,
   person,
   says,
   ScriptedUpstream,
+  type EditedState,
 } from './scripted-upstream.test-helper.js';
 
 const scripted = (tools?: ConstructorParameters<typeof ScriptedUpstream>[1]): ScriptedUpstream =>
@@ -25,15 +28,27 @@ const ANSWERED = asRequestRef('req-55598c7a');
 const FORM = asRequestRef('req-4c443394');
 const ANSWER: LetterId = { ref: ANSWERED, followUp: 'answer-wants_id' };
 
+/** What a person sees: the letter or form that the record has now, or one that is gone by now. */
+async function shownAs(gateway: UpstreamGateway, name: LetterId): Promise<ShownLetter> {
+  const { waiting, requests } = await gateway.readRecord(person);
+  const { ref, followUp } = name;
+  const letter = waiting.find((each) => each.ref === ref && each.followUp === followUp);
+  if (letter !== undefined) return letter;
+  const formText = requests.find((each) => each.ref === ref)?.formText;
+  if (formText !== undefined) return { ref, formText };
+  const gone = { brokerName: 'A name', to: '', subject: '', text: '', byHandOnly: false };
+  return { kind: 'other', ...gone, ...name };
+}
+
 type Decision = (gateway: UpstreamGateway) => Promise<unknown>;
 const setAside =
   (letter: LetterId): Decision =>
-  (gateway) =>
-    gateway.setAside(person, letter, NEVER_STOPS);
+  async (gateway) =>
+    gateway.setAside(person, await shownAs(gateway, letter), NEVER_STOPS);
 const markSent =
   (letter: LetterId): Decision =>
-  (gateway) =>
-    gateway.markSent(person, letter, NEVER_STOPS);
+  async (gateway) =>
+    gateway.markSent(person, await shownAs(gateway, letter), NEVER_STOPS);
 const reportForm: Decision = (gateway) => gateway.reportForm(person, FORM, 'broken', NEVER_STOPS);
 const addReply: Decision = (gateway) =>
   gateway.addReply(person, { ref: SENT, text: 'Dear Zoë' }, NEVER_STOPS);
@@ -86,21 +101,134 @@ describe('[review-approve] a decision about one letter', () => {
     },
   );
 
-  it.each([setAside({ ref: WAITING }), markSent({ ref: WAITING })])(
-    'is refused when an update of the list took the letter away',
-    async (decide) => {
-      const upstream = scripted({
-        fdb_status: (_args, { edit }) => {
-          edit(({ requests }) => {
-            Reflect.deleteProperty(requests, WAITING);
-          });
-          return { ok: true, value: {} };
-        },
+  // The person decided about what was there before.
+  const brokerOf = ({ requests, brokers }: EditedState, ref: string): Record<string, unknown> =>
+    brokers[String(requests[ref]?.['broker'])] ?? {};
+  const NEW_LISTS: readonly (readonly [string, ref: string, (state: EditedState) => void])[] = [
+    [
+      'took the letter away',
+      WAITING,
+      ({ requests }) => {
+        Reflect.deleteProperty(requests, WAITING);
+      },
+    ],
+    [
+      'gives another address',
+      WAITING,
+      (state) => {
+        brokerOf(state, WAITING)['email'] = 'privacy@new.example.org';
+      },
+    ],
+    [
+      'changed the text',
+      WAITING,
+      ({ requests }) => {
+        Object.assign(requests[WAITING] ?? {}, { body: 'Another text' });
+      },
+    ],
+    [
+      'gives only a form',
+      WAITING,
+      ({ requests }) => {
+        Object.assign(requests[WAITING] ?? {}, { via: 'form' });
+      },
+    ],
+    [
+      'gives an address in place of the form',
+      FORM,
+      (state) => {
+        Reflect.deleteProperty(state.requests[FORM] ?? {}, 'via');
+        brokerOf(state, FORM)['email'] = 'privacy@new.example.org';
+      },
+    ],
+    [
+      'gives another text for the form',
+      FORM,
+      ({ requests }) => {
+        Object.assign(requests[FORM] ?? {}, { body: 'Another text' });
+      },
+    ],
+  ];
+  it.each(
+    NEW_LISTS.flatMap(([what, ref, change]) =>
+      [setAside, markSent].map((decide) => [decide.name, what, decide, ref, change] as const),
+    ),
+  )('%s is refused when a new list %s', async (_name, _what, decide, ref, change) => {
+    const upstream = scripted({ fdb_status: ScriptedUpstream.newList(change) });
+    await expect(decide({ ref: asRequestRef(ref) })(upstream.gateway)).rejects.toMatchObject({
+      problem: 'refused',
+    });
+    expect(upstream.calls).toEqual([['fdb_status', {}]]);
+  });
+
+  // The person's details changed in the meantime, or an earlier job took in a new list.
+  it.each<readonly [string, ref: string, change: (now: ShownLetter) => ShownLetter]>([
+    ['letter to another address', WAITING, (now) => ({ ...now, to: 'old@example.org' })],
+    ['letter with another subject', WAITING, (now) => ({ ...now, subject: 'An old subject' })],
+    ['letter with another text', WAITING, (now) => ({ ...now, text: 'An old text' })],
+    ['form in place of the letter', WAITING, ({ ref }) => ({ ref, formText: 'An old text' })],
+    ['form with another text', FORM, ({ ref }) => ({ ref, formText: 'An old text' })],
+  ])('is refused when the person was shown a %s', async (_what, ref, change) => {
+    const upstream = scripted();
+    const now = await shownAs(upstream.gateway, { ref: asRequestRef(ref) });
+    expect('formText' in now).toBe(ref === FORM);
+    for (const decide of ['setAside', 'markSent'] as const) {
+      await expect(
+        upstream.gateway[decide](person, change(now), NEVER_STOPS),
+      ).rejects.toMatchObject({
+        problem: 'refused',
+        message: expect.stringContaining('not what the person was shown') as string,
       });
-      await expect(decide(upstream.gateway)).rejects.toMatchObject({ problem: 'refused' });
-      expect(upstream.calls).toEqual([['fdb_status', {}]]);
-    },
-  );
+    }
+    expect(upstream.calls).toEqual([]);
+  });
+
+  it('is refused when a new list changed anything else about the request', async () => {
+    const upstream = scripted({
+      fdb_status: ScriptedUpstream.newList(({ mail }) => {
+        mail.push({ ...mail[0], ref: ANSWERED, label: 'reminder' });
+      }),
+    });
+    await expect(markSent(ANSWER)(upstream.gateway)).rejects.toMatchObject({
+      problem: 'refused',
+      message: expect.stringContaining('new broker list') as string,
+    });
+    expect(upstream.calls).toEqual([['fdb_status', {}]]);
+  });
+
+  // A decision that was carried out, and is asked for again after an update of upstream.
+  it.each([
+    ['letter', SENT],
+    ['form', asRequestRef(FORM)],
+  ])('is refused before upstream looks for a new list when the %s went', async (_what, ref) => {
+    const upstream = scripted();
+    upstream.edit(({ requests }) => {
+      Object.assign(requests[FORM] ?? {}, { state: 'sent', sent_at: 1, due_at: 2 });
+    });
+    for (const decide of [setAside, markSent]) {
+      await expect(decide({ ref })(upstream.gateway)).rejects.toMatchObject({
+        problem: 'refused',
+        message: expect.stringContaining('does not wait') as string,
+      });
+    }
+    expect(upstream.calls).toEqual([]);
+  });
+
+  it.each<readonly [string, Record<string, unknown>, reason: RegExp]>([
+    ['a letter that bounced', { state: 'form', via: 'form' }, /a form that it wrote/],
+    ['a letter that went', { state: 'form', via: 'form', sent_at: 1 }, /a form that it wrote/],
+    ['a letter that goes again', { state: 'draft', sent_at: 1 }, /a letter .* went before/],
+  ])('says why it cannot set aside what waits after %s', async (_what, fields, reason) => {
+    const upstream = scripted();
+    upstream.edit(({ requests }) => {
+      Object.assign(requests[WAITING] ?? {}, fields);
+    });
+    await expect(setAside({ ref: WAITING })(upstream.gateway)).rejects.toMatchObject({
+      problem: 'refused',
+      message: expect.stringMatching(reason) as string,
+    });
+    expect(upstream.calls).toEqual([['fdb_status', {}]]);
+  });
 
   // Upstream leaves out a broker with all that waits for it.
   it.each<readonly [string, Record<string, unknown>]>([
@@ -132,6 +260,8 @@ describe('[review-approve] a decision about one letter', () => {
       upstream.edit(({ mail }) => {
         mail.push({ ...mail[0], label: followUp });
       });
+      const { waiting } = await upstream.gateway.readRecord(person);
+      expect(waiting.map((letter) => letter.followUp)).toContain(followUp);
       for (const decide of [setAside, markSent]) {
         await expect(decide({ ref: ANSWERED, followUp })(upstream.gateway)).rejects.toMatchObject({
           problem: 'refused',
@@ -199,6 +329,42 @@ describe('[upstream-contract] what goes wrong in a decision', () => {
       expect(upstream.calls).toEqual([]);
     },
   );
+
+  it.each<readonly [string, Decision, tool: string]>([
+    ['setAside', setAside({ ref: WAITING }), 'fdb_status'],
+    ['addReply', addReply, 'fdb_status'],
+    ['listForms', listForms, 'fdb_forms'],
+    [
+      'prepare',
+      (gateway) => gateway.prepare(person, { brokers: 'all' }, NEVER_STOPS),
+      'fdb_import_brokers',
+    ],
+  ])(
+    'tells the operator in %s that the public registry may be out of reach',
+    async (_method, decide, tool) => {
+      const upstream = scripted({
+        [tool]: () => {
+          throw new UpstreamMcpError('timeout', `Upstream did not finish ${tool}`);
+        },
+      });
+      await expect(decide(upstream.gateway)).rejects.toMatchObject({
+        name: 'UpstreamError',
+        problem: 'not-finished',
+        message: expect.stringContaining('public registry at cppa.ca.gov') as string,
+      });
+      expect(upstream.calls).toHaveLength(1);
+    },
+  );
+
+  it('says nothing about the registry when something else went wrong', async () => {
+    const upstream = scripted({
+      fdb_status: () => {
+        throw new UpstreamMcpError('stopped', 'Upstream stopped');
+      },
+    });
+    const error = await failureOf(markSent({ ref: WAITING })(upstream.gateway));
+    expect(error).toMatchObject({ problem: 'not-finished', message: 'Upstream stopped' });
+  });
 
   it('names a different reason for each refusal that is known', async () => {
     const messages = await Promise.all(
@@ -301,6 +467,19 @@ describe('[action-cards] reportForm', () => {
     await expect(
       upstream.gateway.reportForm(person, padded, 'broken', NEVER_STOPS),
     ).rejects.toMatchObject({ problem: 'refused' });
+    expect(upstream.calls).toEqual([]);
+  });
+
+  it('is refused when a new list changed the form in the same moment', async () => {
+    const upstream = scripted({
+      fdb_status: ScriptedUpstream.newList(({ requests }) => {
+        Reflect.deleteProperty(requests[FORM] ?? {}, 'via');
+      }),
+    });
+    await expect(reportForm(upstream.gateway)).rejects.toMatchObject({
+      problem: 'refused',
+      message: expect.stringContaining('new broker list') as string,
+    });
     expect(upstream.calls).toEqual([['fdb_status', {}]]);
   });
 });
@@ -311,12 +490,9 @@ describe('[reply-classes] addReply', () => {
     'does not take a reply as proof of a letter that waits again since the list was updated (%o)',
     async (more) => {
       const upstream = scripted({
-        fdb_status: (_args, { edit }) => {
-          edit(({ requests }) => {
-            Object.assign(requests[SENT] ?? {}, { state: 'draft', ...more });
-          });
-          return { ok: true, value: {} };
-        },
+        fdb_status: ScriptedUpstream.newList(({ requests }) => {
+          Object.assign(requests[SENT] ?? {}, { state: 'draft', ...more });
+        }),
       });
       expect(await addReply(upstream.gateway)).toEqual({
         recorded: false,

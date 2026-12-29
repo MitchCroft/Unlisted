@@ -194,7 +194,9 @@ describe
           waitingTimeIsOver: () => {
             zoe.editState(({ requests }) => {
               for (const request of Object.values(requests)) {
-                if (request['due_at'] !== 0) request['due_at'] = 1;
+                for (const time of ['sent_at', 'due_at', 'reminded', 'notice_due']) {
+                  if (request[time]) request[time] = Number(request[time]) - 40 * 24 * 60 * 60;
+                }
               }
             });
           },

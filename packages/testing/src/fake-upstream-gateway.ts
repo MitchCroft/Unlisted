@@ -18,10 +18,12 @@ import {
   type PrepareOptions,
   type PrepareResult,
   type ReadRepliesResult,
+  type ReminderProgress,
   type RequestRef,
   type SendOptions,
   type SendResult,
   type SentLetter,
+  type ShownLetter,
   type StopSignal,
   type UpstreamGateway,
   type UpstreamRecord,
@@ -133,11 +135,12 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     return { letters: letters.length, forms: forms.length, reminders: late.length };
   }
 
-  async setAside(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void> {
+  async setAside(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void> {
     const person = await this.begin('setAside', personId, stop);
-    const request = requestOf(person, letter.ref);
-    if (letter.followUp !== undefined) {
-      setAside(person, letter);
+    checkShown(person, shown);
+    const request = requestOf(person, shown.ref);
+    if ('followUp' in shown) {
+      setAside(person, shown);
     } else {
       if (request.state !== 'draft' || request.sentAt !== undefined) throw refused();
       person.requests.splice(person.requests.indexOf(request), 1);
@@ -145,9 +148,10 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     }
   }
 
-  async markSent(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void> {
+  async markSent(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void> {
     const person = await this.begin('markSent', personId, stop);
-    markSent(person, letter, this.clock.now());
+    checkShown(person, shown);
+    markSent(person, shown, this.clock.now());
   }
 
   async listForms(personId: PersonId, stop: StopSignal): Promise<readonly WaitingForm[]> {
@@ -385,6 +389,8 @@ interface FakeRequest {
   sentAt?: Date;
   dueAt?: Date;
   remindedAt?: Date;
+  /** Its reminder went, by mail or through the form. */
+  reminderSent?: boolean;
   sentLetter?: SentLetter | 'unknown';
   /** Its letter, while `text` is for the form that the broker asked for. */
   letterText?: string;
@@ -404,6 +410,11 @@ const DAY = 24 * 60 * 60 * 1000;
 /** After these replies, what waits for the broker stays. */
 const CHANGES_NOTHING: readonly string[] = ['received', 'unclear', 'click_link', 'suppressed'];
 
+/** After a result, these are most likely automatic mail. */
+const TOO_LATE: readonly string[] = ['wants_id', 'use_form', 'refused', 'suppressed'];
+const hasResult = ({ state, via }: FakeRequest): boolean =>
+  ['done', 'no_record'].includes(state) || (state === 'suppressed' && via === 'form');
+
 const refused = (): UpstreamError =>
   new UpstreamError('refused', 'Upstream does not accept what it was given');
 
@@ -417,6 +428,19 @@ function requestOf(person: FakePerson, ref: RequestRef): FakeRequest {
   const request = person.requests.find((candidate) => candidate.ref === ref);
   if (request === undefined) throw refused();
   return request;
+}
+
+/** A decision is only about what still waits, as the person saw it. */
+function checkShown(person: FakePerson, shown: ShownLetter): void {
+  if ('formText' in shown) {
+    const request = requestOf(person, shown.ref);
+    if (!isFormWaiting(request) || request.text !== shown.formText) throw refused();
+    return;
+  }
+  const waiting = waitingFor(person).filter(
+    ({ ref, followUp }) => ref === shown.ref && followUp === shown.followUp,
+  );
+  if (!areSameLetters(waiting, [shown])) throw refused();
 }
 
 function checkProfile({ otherEmails = [], ...profile }: PersonProfile): void {
@@ -531,7 +555,8 @@ function markSent(person: FakePerson, letter: LetterId, now: Date): void {
   const request = requestOf(person, letter.ref);
   if (letter.followUp !== undefined) {
     takeFollowUp(person, letter, 'sent');
-    if (letter.followUp === 'reminder') request.remindedAt = now;
+    if (letter.followUp === 'reminder')
+      Object.assign(request, { remindedAt: now, reminderSent: true });
     if (letter.followUp.startsWith('answer-form_')) {
       if (request.stateBefore === 'form' && request.letterText !== undefined) {
         // It goes on by mail.
@@ -550,9 +575,12 @@ function markSent(person: FakePerson, letter: LetterId, now: Date): void {
     // Upstream forgets the letter once the form went.
     request.sentLetter = 'unknown';
   }
+  const isReminder = request.remindedAt !== undefined;
+  if (isReminder) request.remindedAt = now;
+  if (isReminder && request.via === 'form') request.reminderSent = true;
   request.state = 'sent';
   request.sentAt ??= now;
-  request.dueAt = new Date(now.getTime() + 30 * DAY);
+  request.dueAt = new Date(now.getTime() + (isReminder ? 14 : 30) * DAY);
 }
 
 /**
@@ -567,6 +595,7 @@ function answer(person: FakePerson, reply: BrokerReply): BrokerReply {
     // What waits for the broker is out of date now.
     for (const mail of person.followUps.filter((each) => each.ref === ref)) setAside(person, mail);
   }
+  if (hasResult(request) && TOO_LATE.includes(kind)) return reply;
   if (kind === 'use_form' && request.broker.form !== undefined) {
     request.state = 'form';
     if (request.via === 'email') request.letterText = request.text;
@@ -594,7 +623,7 @@ function answer(person: FakePerson, reply: BrokerReply): BrokerReply {
     person.followUps.push({ ref, followUp: 'answer-wants_id', kind: 'answer', ...written });
   } else if (['done', 'no_record', 'refused', 'suppressed', 'bounced'].includes(kind)) {
     request.state = kind;
-  } else if (kind === 'received') {
+  } else if (kind === 'received' && request.state === 'sent') {
     request.state = 'acknowledged';
   }
   return reply;
@@ -622,6 +651,16 @@ function waitingFor(person: FakePerson): WaitingLetter[] {
   });
 }
 
+/** What became of a reminder that does not wait as a mail. */
+function reminderOf(request: FakeRequest): ReminderProgress {
+  const { dueAt, remindedAt, reminderSent = false, state, stateBefore } = request;
+  if (remindedAt === undefined) return dueAt === undefined ? 'none' : 'not_written';
+  if (reminderSent) return 'sent';
+  // It is a form. That waits, or the person has a problem with it, or nothing sends it any more.
+  const isOnHold = ['form_blocked', 'form_followup'].includes(state) && stateBefore === 'form';
+  return state === 'form' || isOnHold ? 'queued' : 'none';
+}
+
 function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
   const { ref, broker, state, via, sentAt, dueAt, remindedAt, sentLetter } = request;
   const waits = (kind: WaitingLetter['kind']): boolean =>
@@ -636,9 +675,12 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     log: [...request.log],
     sendRefused: false,
     answer: waits('answer') ? 'queued' : (request.answer ?? 'not_sent'),
-    reminder: sentAt === undefined ? 'none' : 'not_written',
-    ...(sentAt === undefined ? {} : { sentAt, reminderAfterDays: 30 }),
+    reminder: waits('reminder') ? 'queued' : reminderOf(request),
+    ...(sentAt === undefined ? {} : { sentAt }),
     ...(dueAt === undefined ? {} : { dueAt }),
+    ...(sentAt === undefined || dueAt === undefined
+      ? {}
+      : { reminderAfterDays: Math.round((dueAt.getTime() - sentAt.getTime()) / DAY) }),
     ...(remindedAt === undefined ? {} : { remindedAt }),
     ...(sentLetter === undefined ? {} : { sentLetter }),
     ...(via === 'form' ? { formText: request.text } : {}),

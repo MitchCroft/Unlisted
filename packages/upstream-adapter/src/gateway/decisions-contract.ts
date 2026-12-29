@@ -2,6 +2,8 @@ import {
   asRequestRef,
   type LetterId,
   type RequestRef,
+  type ShownForm,
+  type ShownLetter,
   type UpstreamRecord,
   type WaitingForm,
   type WaitingLetter,
@@ -22,10 +24,6 @@ const BOTH_ORDERS = DECISIONS.flatMap((first) =>
   DECISIONS.map((second) => [first, second] as const),
 );
 
-const nameOf = ({ ref, followUp }: LetterId): LetterId => ({
-  ref,
-  ...(followUp === undefined ? {} : { followUp }),
-});
 /** The requests that a decision about another one has to leave alone. */
 const others = ({ requests }: UpstreamRecord, ref: RequestRef): unknown =>
   requests.filter((request) => request.ref !== ref);
@@ -57,6 +55,24 @@ async function formsOf(harness: GatewayHarness, forms: number): Promise<WaitingF
   return [...listed];
 }
 
+/** The form of a request, as the person is shown it. */
+async function shownForm(harness: GatewayHarness, ref: RequestRef): Promise<ShownForm> {
+  const { formText } = await requestIn(harness, ref);
+  if (formText === undefined) throw new Error('Expected a form');
+  return { ref, formText };
+}
+
+/** An answer that waits, as the person is shown it. */
+async function shownFollowUp(
+  { gateway, person }: GatewayHarness,
+  { ref, followUp }: LetterId,
+): Promise<WaitingLetter> {
+  const { waiting } = await gateway.readRecord(person);
+  const letter = waiting.find((each) => each.ref === ref && each.followUp === followUp);
+  if (letter === undefined) throw new Error('Expected a follow-up');
+  return letter;
+}
+
 export function describeDecisionsContract(create: CreateGatewayHarness): void {
   describe('[review-approve] setAside and markSent', () => {
     it.for(DECISIONS)(
@@ -71,7 +87,7 @@ export function describeDecisionsContract(create: CreateGatewayHarness): void {
         const letter = before.waiting.find(({ brokerName }) => brokerName === 'Synthetic');
         if (letter === undefined) throw new Error('Expected its letter');
 
-        await gateway[decide](person, nameOf(letter), NEVER_STOPS);
+        await gateway[decide](person, letter, NEVER_STOPS);
 
         const after = await gateway.readRecord(person);
         expect(after.waiting).toEqual(before.waiting.filter(({ ref }) => ref !== letter.ref));
@@ -101,7 +117,7 @@ export function describeDecisionsContract(create: CreateGatewayHarness): void {
         const [answer, reminder, first] = await answerAndReminder(harness);
         const before = await gateway.readRecord(person);
 
-        await gateway[decide](person, nameOf(answer), NEVER_STOPS);
+        await gateway[decide](person, answer, NEVER_STOPS);
 
         const between = await gateway.readRecord(person);
         expect(between.waiting).toEqual([reminder, first]);
@@ -114,11 +130,16 @@ export function describeDecisionsContract(create: CreateGatewayHarness): void {
           state: 'answered',
         });
 
-        await gateway[decide](person, nameOf(reminder), NEVER_STOPS);
+        await gateway[decide](person, reminder, NEVER_STOPS);
         expect((await gateway.readRecord(person)).waiting).toEqual([first]);
         // A reminder that did not go does not count as one.
-        const { remindedAt } = await requestIn(harness, answer.ref);
-        expect(remindedAt !== undefined).toBe(decide === 'markSent');
+        const request = await requestIn(harness, answer.ref);
+        expect(request.remindedAt !== undefined).toBe(decide === 'markSent');
+        expect(request).toMatchObject(
+          decide === 'markSent'
+            ? { answer: 'sent', reminder: 'sent' }
+            : { answer: 'set_aside', reminder: 'not_written' },
+        );
         expect(await harness.sendAll()).toEqual([first.to]);
       },
     );
@@ -131,10 +152,13 @@ export function describeDecisionsContract(create: CreateGatewayHarness): void {
         const [asked, letter] = await twoLetters(harness);
         await harness.letterWent(asked.ref);
         await harness.brokerAsksFor('an ID', asked.ref);
-        const answer = { ref: asked.ref, followUp: 'answer-wants_id' };
+        const answer = await shownFollowUp(harness, {
+          ref: asked.ref,
+          followUp: 'answer-wants_id',
+        });
         for (const [each, left] of [
           [answer, [letter]],
-          [nameOf(letter), []],
+          [letter, []],
         ] as const) {
           await gateway[first](person, each, NEVER_STOPS);
           const after = await gateway.readRecord(person);
@@ -155,9 +179,7 @@ export function describeDecisionsContract(create: CreateGatewayHarness): void {
         await harness.letterWent(letter.ref);
         await harness.brokerAsksFor('an ID', letter.ref);
         const before = await gateway.readRecord(person);
-        await expect(gateway[decide](person, nameOf(letter), NEVER_STOPS)).rejects.toMatchObject(
-          REFUSED,
-        );
+        await expect(gateway[decide](person, letter, NEVER_STOPS)).rejects.toMatchObject(REFUSED);
         expect(await gateway.readRecord(person)).toEqual(before);
       },
     );
@@ -183,33 +205,86 @@ export function describeDecisionsContract(create: CreateGatewayHarness): void {
       ];
       for (const name of wrong) {
         await expect(
-          gateway[decide](person, name, NEVER_STOPS),
+          gateway[decide](person, { ...one, ...name }, NEVER_STOPS),
           JSON.stringify(name),
         ).rejects.toMatchObject(REFUSED);
       }
       expect(await gateway.readRecord(person)).toEqual(before);
     });
 
+    it.for(DECISIONS)(
+      '%s takes a letter, an answer or a form only as the person was shown it',
+      async (decide, test) => {
+        const harness = await create(test.onTestFinished);
+        const { gateway, person } = harness;
+        const [asked, letter] = await twoLetters(harness);
+        await harness.letterWent(asked.ref);
+        await harness.brokerAsksFor('an ID', asked.ref);
+        const answer = await shownFollowUp(harness, {
+          ref: asked.ref,
+          followUp: 'answer-wants_id',
+        });
+        const [listed] = await formsOf(harness, 1);
+        if (listed === undefined) throw new Error('Expected a form');
+        const form = await shownForm(harness, listed.ref);
+        const before = await gateway.readRecord(person);
+        const others: readonly ShownLetter[] = [
+          { ...letter, to: 'privacy@old.example.org' },
+          { ...letter, subject: `${letter.subject}.` },
+          { ...letter, text: letter.text.replace('Zoë', 'Zoe') },
+          { ...answer, text: `${answer.text}\n` },
+          { ref: letter.ref, formText: letter.text },
+          { ref: letter.ref, formText: form.formText },
+          { ...form, formText: `${form.formText}.` },
+          { ...letter, ref: form.ref },
+          { ...letter, ref: form.ref, text: form.formText },
+        ];
+        for (const other of others) {
+          await expect(
+            gateway[decide](person, other, NEVER_STOPS),
+            JSON.stringify(other),
+          ).rejects.toMatchObject(REFUSED);
+        }
+        expect(await gateway.readRecord(person)).toEqual(before);
+
+        // As it came back from a browser, with its fields in another order.
+        const sameLetter = Object.fromEntries(Object.entries(letter).reverse()) as WaitingLetter;
+        for (const same of [sameLetter, answer, form]) {
+          await gateway[decide](person, same, NEVER_STOPS);
+        }
+        expect((await gateway.readRecord(person)).waiting).toEqual([]);
+        expect(await gateway.listForms(person, NEVER_STOPS)).toEqual([]);
+      },
+    );
+
     it('a letter that goes again cannot be set aside, and can be marked as sent', async (test) => {
       const harness = await create(test.onTestFinished);
       const { gateway, person } = harness;
       const [letter, other] = await twoLetters(harness);
       await harness.letterWent(letter.ref);
+      harness.waitingTimeIsOver();
       await harness.brokerAsksFor('another address', letter.ref);
       const before = await gateway.readRecord(person);
       const { sentAt, sentLetter } = await requestIn(harness, letter.ref);
 
-      await expect(gateway.setAside(person, nameOf(letter), NEVER_STOPS)).rejects.toMatchObject(
-        REFUSED,
-      );
+      const again = before.waiting.find(({ ref }) => ref === letter.ref);
+      if (again === undefined) throw new Error('Expected it again');
+      expect(again).toEqual({ ...letter, to: expect.stringMatching(/^dpo@/) as string });
+
+      // What went to the first address is not what waits.
+      await expect(gateway.markSent(person, letter, NEVER_STOPS)).rejects.toMatchObject(REFUSED);
+      await expect(gateway.setAside(person, again, NEVER_STOPS)).rejects.toMatchObject(REFUSED);
       expect(await gateway.readRecord(person)).toEqual(before);
 
-      await gateway.markSent(person, nameOf(letter), NEVER_STOPS);
+      await gateway.markSent(person, again, NEVER_STOPS);
       expect((await gateway.readRecord(person)).waiting).toEqual([other]);
       expect(await requestIn(harness, letter.ref)).toMatchObject({
         state: 'sent',
         sentAt,
         sentLetter,
+        reminder: 'not_written',
+        // Upstream gives the broker 30 days more, and the first letter keeps its time.
+        reminderAfterDays: 70,
       });
     });
 
@@ -218,9 +293,13 @@ export function describeDecisionsContract(create: CreateGatewayHarness): void {
       const { gateway, person } = harness;
       const [one, two] = await formsOf(harness, 2);
       if (one === undefined || two === undefined) throw new Error('Expected 2 forms');
-      await gateway.setAside(person, { ref: one.ref }, NEVER_STOPS);
+      const [first, second] = [
+        await shownForm(harness, one.ref),
+        await shownForm(harness, two.ref),
+      ];
+      await gateway.setAside(person, first, NEVER_STOPS);
       expect(await gateway.listForms(person, NEVER_STOPS)).toEqual([two]);
-      await gateway.markSent(person, { ref: two.ref }, NEVER_STOPS);
+      await gateway.markSent(person, second, NEVER_STOPS);
       expect(await gateway.listForms(person, NEVER_STOPS)).toEqual([]);
       const { requests } = await gateway.readRecord(person);
       expect(requests).toMatchObject([
@@ -248,12 +327,13 @@ export function describeDecisionsContract(create: CreateGatewayHarness): void {
       };
       if (when === 'while it runs') harness.whileNextJobRuns(abort);
       else abort();
-      await expect(
-        gateway[decide](person, nameOf(letter), controller.signal),
-      ).rejects.toMatchObject({ name: 'UpstreamError', problem: 'not-finished' });
+      await expect(gateway[decide](person, letter, controller.signal)).rejects.toMatchObject({
+        name: 'UpstreamError',
+        problem: 'not-finished',
+      });
       expect(await gateway.readRecord(person)).toEqual(before);
       // It can be done again.
-      await gateway[decide](person, nameOf(letter), NEVER_STOPS);
+      await gateway[decide](person, letter, NEVER_STOPS);
       expect((await gateway.readRecord(person)).waiting).toHaveLength(1);
     });
   });
@@ -370,7 +450,8 @@ export function describeDecisionsContract(create: CreateGatewayHarness): void {
         expect(await requestIn(harness, letter.ref)).toMatchObject({ state });
         expect(await gateway.listForms(person, NEVER_STOPS)).toEqual([]);
 
-        await gateway.setAside(person, { ref: letter.ref, followUp }, NEVER_STOPS);
+        const written = await shownFollowUp(harness, { ref: letter.ref, followUp });
+        await gateway.setAside(person, written, NEVER_STOPS);
         expect((await gateway.readRecord(person)).waiting).toEqual([other]);
         // The form is back when the answer was about how it works.
         expect(await gateway.listForms(person, NEVER_STOPS)).toEqual(
@@ -424,13 +505,36 @@ export function describeDecisionsContract(create: CreateGatewayHarness): void {
       ]);
     });
 
+    it.for(['asks for an ID', 'has received it', 'asks for its form'] as const)(
+      'changes nothing when a broker that deleted it %s after that, as an automatic mail does',
+      async (what, test) => {
+        const harness = await create(test.onTestFinished);
+        const { gateway, person } = harness;
+        const [{ ref }] = await twoLetters(harness);
+        await harness.letterWent(ref);
+        const add = (text: string): Promise<unknown> =>
+          gateway.addReply(person, { ref, text }, NEVER_STOPS);
+        await add(BROKER_WRITES['says it is deleted']);
+        const before = await gateway.readRecord(person);
+
+        expect(await add(BROKER_WRITES[what])).toMatchObject({ recorded: true });
+
+        const after = await gateway.readRecord(person);
+        expect(after.waiting).toEqual(before.waiting);
+        expect({ ...(await requestIn(harness, ref)), log: [] }).toEqual({
+          ...before.requests.find((request) => request.ref === ref),
+          log: [],
+        });
+      },
+    );
+
     it('gives the answer that waits nowhere, because the broker has no address', async (test) => {
       const harness = await create(test.onTestFinished);
       const { gateway, person } = harness;
       const [form] = await formsOf(harness, 1);
       if (form === undefined) throw new Error('Expected a form');
       const { ref } = form;
-      await gateway.markSent(person, { ref }, NEVER_STOPS);
+      await gateway.markSent(person, await shownForm(harness, ref), NEVER_STOPS);
       expect(
         await gateway.addReply(person, { ref, text: BROKER_WRITES['asks for an ID'] }, NEVER_STOPS),
       ).toEqual({

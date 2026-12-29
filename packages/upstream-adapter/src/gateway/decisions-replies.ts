@@ -18,7 +18,7 @@ export async function addReply(
   job: PersonJob,
   { text, ref: given }: PastedReply,
 ): Promise<AddReplyResult> {
-  return decide(job, async (upstream, record): Promise<AddReplyResult> => {
+  return decide(job, nothingThatWaits, async (upstream, record): Promise<AddReplyResult> => {
     const named = refsIn(text, record);
     const ref = given ?? named[0];
     if (ref === undefined) return whichRequest(upstream, text, record);
@@ -34,6 +34,9 @@ export async function addReply(
     return { recorded: true, reply: toReply(ref, await ask(upstream, TOOL, { ref, text })) };
   });
 }
+
+/** A reply is about a letter that went. If the new list makes it wait again, that is the answer. */
+const nothingThatWaits = (): undefined => undefined;
 
 /** A letter that went, and would go again to a broker that is off the list by now, does not wait. */
 const stillWaits = ({ waiting }: UpstreamRecord, request: UpstreamRequest): boolean =>

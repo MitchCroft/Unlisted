@@ -8,7 +8,7 @@ import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 
 export const person = asPersonId('11111111-1111-4111-8111-111111111111');
 
-interface EditedState {
+export interface EditedState {
   requests: Record<string, Record<string, unknown>>;
   mail: Record<string, unknown>[];
   brokers: Record<string, Record<string, unknown>>;
@@ -57,6 +57,14 @@ export class ScriptedUpstream {
       inherited: {},
     });
   }
+
+  /** For `fdb_status`: a new broker list changes the record. */
+  static readonly newList =
+    (change: (state: EditedState) => void): Answers =>
+    (_args, { edit }) => {
+      edit(change);
+      return { ok: true, value: {} };
+    };
 
   /** Changes the record by hand. */
   readonly edit = (change: (state: EditedState) => void): void => {

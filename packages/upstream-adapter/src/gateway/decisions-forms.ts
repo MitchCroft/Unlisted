@@ -1,7 +1,7 @@
 import { asRequestRef, type FormProblem, type RequestRef, type WaitingForm } from '@unlisted/core';
 import { isRecord, isString, own } from '../state/json.js';
 import { unexpected } from './decisions-refusal.js';
-import { ask, decide, requestOf, requireRecord, UPDATES_LIST } from './decisions-upstream.js';
+import { ask, askFirst, decide, requestWithLetters, requireRecord } from './decisions-upstream.js';
 import type { PersonJob } from './job.js';
 
 /**
@@ -13,7 +13,7 @@ const NO_BROKER = 'none\u0007';
 export async function listForms(job: PersonJob): Promise<readonly WaitingForm[]> {
   return job.run(async (upstream) => {
     await requireRecord(job);
-    const answer = await ask(upstream, 'fdb_forms', { limit: '1', match: NO_BROKER }, UPDATES_LIST);
+    const answer = await askFirst(upstream, 'fdb_forms', { limit: '1', match: NO_BROKER });
     const forms = own(answer, 'forms');
     if (!Array.isArray(forms)) throw unexpected('fdb_forms');
     return forms.map(toForm);
@@ -59,9 +59,12 @@ export async function reportForm(
   problem: FormProblem,
 ): Promise<void> {
   const [tool, args] = REPORTS[problem];
-  await decide(job, async (upstream, record) => {
-    requestOf(record, ref);
-    const answer = await ask(upstream, tool, { ref, ...args });
-    if (own(answer, 'ref') !== ref) throw unexpected(tool);
-  });
+  await decide(
+    job,
+    (record) => requestWithLetters(record, ref),
+    async (upstream) => {
+      const answer = await ask(upstream, tool, { ref, ...args });
+      if (own(answer, 'ref') !== ref) throw unexpected(tool);
+    },
+  );
 }
