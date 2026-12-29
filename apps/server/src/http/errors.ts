@@ -207,8 +207,9 @@ function logTimeLimits(app: FastifyInstance, log: FailureLog): void {
         // Another listener may still end the answer. This comes before what the cut itself causes.
         process.nextTick(() => {
           // An answer that had not started becomes an error reply, and is logged there.
-          const { headersSent, writableEnded } = reply.raw;
-          if (headersSent && !writableEnded) log.once(BROKE_OFF, signal.reason, request, reply);
+          // Fastify too leaves an answer alone that was ended or taken over by then.
+          if (!reply.raw.headersSent || reply.sent) return;
+          log.once(BROKE_OFF, signal.reason, request, reply);
         });
       });
     }
