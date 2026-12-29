@@ -1,0 +1,120 @@
+/** One place upstream lets a person choose, with what upstream says about the law it uses there. */
+export interface Jurisdiction {
+  /** Upstream's own key, which is what a profile stores. */
+  readonly key: string;
+  /** Display name, in English. */
+  readonly name: string;
+  /** Upstream's id for the place's law. `lawName`, `deadlineDays` and the regulator fields describe it. */
+  readonly law: string;
+  readonly lawName: string;
+  /**
+   * The law a letter written on the export's `asOf` date relies on. When it differs from `law`, that
+   * law has not started yet: do not tell the person that their letter cites it, or offer its
+   * regulator. The reverse does not hold: a letter can still be worded around the broker's own policy
+   * while the two are equal (India until its date in `letterChangesOn`).
+   */
+  readonly lawInEffect: string;
+  readonly deadlineDays: number;
+  /** Null when upstream names nobody to complain to. */
+  readonly regulator: string | null;
+  /** Upstream's own explanation of how to complain, word for word. */
+  readonly regulatorRoute: string;
+  /** Whether upstream's ordinary letter command writes anything for a person living here. */
+  readonly letter: 'written' | 'none';
+  /** Digest of the sample letter, so a change of wording shows without copying the letter. */
+  readonly letterSha256: string | null;
+  /** Whether the letter's legal wording changes on a known date after `asOf`. */
+  readonly dateDependent: boolean;
+  /** Those dates (YYYY-MM-DD), up to the export's `datesCheckedUntil`. */
+  readonly letterChangesOn: readonly string[];
+}
+
+export interface JurisdictionExport {
+  /** The full post-release string of the upstream package the export was made from. */
+  readonly upstreamVersion: string;
+  /** The date upstream was told it was, so that regenerating gives the same result on any day. */
+  readonly asOf: string;
+  readonly datesCheckedUntil: string;
+  readonly places: readonly Jurisdiction[];
+}
+
+/** Checks the shape of an export, whether read from the committed file or fresh from the probe. */
+export function parseJurisdictionExport(value: unknown): JurisdictionExport {
+  const header = new Fields(value, 'export');
+  return {
+    upstreamVersion: header.text('upstreamVersion'),
+    asOf: header.text('asOf'),
+    datesCheckedUntil: header.text('datesCheckedUntil'),
+    places: header.list('places').map((row, index) => {
+      const fields = new Fields(row, `places[${String(index)}]`);
+      return {
+        key: fields.text('key'),
+        name: fields.text('name'),
+        law: fields.text('law'),
+        lawName: fields.text('lawName'),
+        lawInEffect: fields.text('lawInEffect'),
+        deadlineDays: fields.number('deadlineDays'),
+        regulator: fields.textOrNull('regulator'),
+        regulatorRoute: fields.text('regulatorRoute'),
+        letter: fields.letter('letter'),
+        letterSha256: fields.textOrNull('letterSha256'),
+        dateDependent: fields.flag('dateDependent'),
+        letterChangesOn: fields.texts('letterChangesOn'),
+      };
+    }),
+  };
+}
+
+/** Reads typed fields from untyped JSON, naming the field in the error when one is wrong. */
+class Fields {
+  private readonly fields: ReadonlyMap<string, unknown>;
+
+  constructor(
+    value: unknown,
+    private readonly where: string,
+  ) {
+    if (typeof value !== 'object' || value === null) {
+      throw new Error(`Jurisdiction export: ${where} is not an object`);
+    }
+    this.fields = new Map<string, unknown>(Object.entries(value));
+  }
+
+  text(name: string): string {
+    const value = this.fields.get(name);
+    return typeof value === 'string' ? value : this.refuse(name, 'text');
+  }
+
+  textOrNull(name: string): string | null {
+    return this.fields.get(name) === null ? null : this.text(name);
+  }
+
+  number(name: string): number {
+    const value = this.fields.get(name);
+    return typeof value === 'number' ? value : this.refuse(name, 'a number');
+  }
+
+  flag(name: string): boolean {
+    const value = this.fields.get(name);
+    return typeof value === 'boolean' ? value : this.refuse(name, 'true or false');
+  }
+
+  letter(name: string): 'written' | 'none' {
+    const value = this.fields.get(name);
+    return value === 'written' || value === 'none' ? value : this.refuse(name, 'written or none');
+  }
+
+  list(name: string): readonly unknown[] {
+    const value = this.fields.get(name);
+    return Array.isArray(value) ? value : this.refuse(name, 'a list');
+  }
+
+  texts(name: string): readonly string[] {
+    return this.list(name).map((item) =>
+      typeof item === 'string' ? item : this.refuse(name, 'a list of text'),
+    );
+  }
+
+  private refuse(name: string, expected: string): never {
+    throw new Error(`Jurisdiction export: ${this.where}.${name} should be ${expected}`);
+  }
+}

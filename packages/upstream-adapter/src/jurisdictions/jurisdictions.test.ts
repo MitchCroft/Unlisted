@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SUPPORTED_UPSTREAM_VERSIONS } from '../supported-versions.js';
-import {
-  JURISDICTION_EXPORT,
-  listJurisdictions,
-  parseJurisdictionExport,
-  type Jurisdiction,
-} from './jurisdictions.js';
+import { parseJurisdictionExport } from './export-format.js';
+import { JURISDICTION_EXPORT, listJurisdictions, type Jurisdiction } from './jurisdictions.js';
 
 function place(key: string): Jurisdiction {
   const found = listJurisdictions().find((row) => row.key === key);
