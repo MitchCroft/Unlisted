@@ -148,6 +148,8 @@ describe
               ),
           },
           inherited: { PATH: '/usr/bin:/bin' },
+          logger,
+          mailCertificates: '/etc/ssl/certs/ca-certificates.crt',
         });
       }
 
@@ -182,15 +184,6 @@ describe
 
       it('[upstream-contract] nothing here asks a mail server or the site of a broker, only the public registry', async (test) => {
         const zoe = await Person.create(upstream.python, test.onTestFinished, { brokers: [ALPHA] });
-        // Settings that a person could have made with upstream's own menu.
-        const server = { server: 'mail.example.org', security: 'ssl' };
-        const settings = {
-          email: 'zoe@example.org',
-          transport: 'smtp',
-          SMTP: server,
-          IMAP: server,
-        };
-        writeFileSync(join(zoe.home, 'mail.json'), JSON.stringify(settings));
         const gateway = gatewayFor(zoe, watched);
         const all = { brokers: 'all', letters: 3, forms: 2 } as const;
         await gateway.prepare(person, all, NEVER_STOPS);

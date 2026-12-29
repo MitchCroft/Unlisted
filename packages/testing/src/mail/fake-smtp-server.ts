@@ -160,13 +160,15 @@ class SmtpSession {
       this.reply('504 5.5.4 Unsupported authentication mechanism');
       return;
     }
-    const expected = this.options.login;
+    const { login: expected, loginAnswer } = this.options;
     this.loggedIn =
-      expected === undefined || (username === expected.username && password === expected.password);
+      loginAnswer === undefined &&
+      (expected === undefined ||
+        (username === expected.username && password === expected.password));
     this.reply(
       this.loggedIn
         ? '235 2.7.0 Authentication successful'
-        : '535 5.7.8 Username and password not accepted',
+        : (loginAnswer ?? '535 5.7.8 Username and password not accepted'),
     );
   }
 

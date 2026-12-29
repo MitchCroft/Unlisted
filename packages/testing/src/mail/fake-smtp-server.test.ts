@@ -104,6 +104,18 @@ describe('[mail-contract] FakeSmtpServer', () => {
     expect(await client.command('MAIL FROM:<person@example.org>')).toMatch(/^530 /);
   });
 
+  it('refuses even the right password with the answer that a test chose', async () => {
+    const server = await start({
+      login: { username: 'person@example.org', password: 'right' },
+      loginAnswer: '454 4.7.0 Try again later',
+    });
+    const client = await SmtpTestClient.connect(server);
+    await client.startTls(server.certificatePem);
+
+    expect(await client.command(plainLogin('person@example.org', 'right'))).toMatch(/^454 /);
+    expect(await client.command('MAIL FROM:<person@example.org>')).toMatch(/^530 /);
+  });
+
   it('numbers letters and records every envelope recipient, including blind copies', async () => {
     const server = await start();
     const client = await SmtpTestClient.connectAndLogIn(server);

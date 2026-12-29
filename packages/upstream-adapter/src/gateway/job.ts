@@ -1,4 +1,10 @@
-import { UpstreamError, type PersonFolders, type PersonId, type StopSignal } from '@unlisted/core';
+import {
+  UpstreamError,
+  type Logger,
+  type PersonFolders,
+  type PersonId,
+  type StopSignal,
+} from '@unlisted/core';
 import type { JobEnvironmentInput, MailEnvironment } from '../job-environment.js';
 import { UpstreamMcpError, type McpSession, type UpstreamMcpClient } from '../mcp/index.js';
 import { readUpstreamRecord } from '../state/index.js';
@@ -9,6 +15,13 @@ export interface GatewayParts {
   readonly client: Pick<UpstreamMcpClient, 'withSession'>;
   /** The app's own environment. `buildJobEnvironment` picks what a job gets of it. */
   readonly inherited: JobEnvironmentInput['inherited'];
+  /** For failures that end up in a result. One that is thrown is logged by whoever handles it. */
+  readonly logger: Logger;
+  /**
+   * The absolute path of a file with the certificates that mail servers are checked against, beside
+   * those of the system. It can be the system's own.
+   */
+  readonly mailCertificates: string;
 }
 
 /**
@@ -50,6 +63,10 @@ export class PersonJob {
     stop: StopSignal,
   ): Promise<PersonJob> {
     return new PersonJob(await OpenedFolder.open(personId, parts.folders), parts, stop);
+  }
+
+  get logger(): Logger {
+    return this.parts.logger;
   }
 
   /**

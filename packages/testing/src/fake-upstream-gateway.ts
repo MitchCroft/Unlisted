@@ -8,6 +8,7 @@ import {
   type BrokerReply,
   type Clock,
   type FormProblem,
+  type JobHold,
   type LetterId,
   type MailboxLogin,
   type MailProblem,
@@ -69,7 +70,10 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   ];
   /** What a pasted reply means, in upstream's own words, such as `done` or `wants_id`. */
   classify: (text: string) => string = () => 'unclear';
-  /** While it is set, sending and reading mail stop with it before they do anything. */
+  /**
+   * While it is set, sending and reading mail stop with it before they do anything. After
+   * `interrupted`, one letter may have gone.
+   */
   mailProblem: MailProblem | undefined;
   /**
    * While it is set, a send ends right after the mail server took the first letter, before that is
@@ -244,13 +248,15 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     personId: PersonId,
     _mailbox: MailboxLogin,
     { approved, acceptFirstLetterWarning, limit = Infinity }: SendOptions,
-    stop: StopSignal,
+    hold: JobHold,
   ): Promise<SendResult> {
     const person = await this.arrive('sendQueued', personId);
     const nothing = { sent: [], bounced: [], refused: [], heldForConsent: 0 } as const;
-    if (await this.wasStopped(stop)) {
+    if (limit < 1) throw refused();
+    if (await this.hasEnded(hold)) {
       return { ...nothing, stopped: 'interrupted', mayHaveGone: 'none' };
     }
+    profileOf(person);
     const waiting = waitingFor(person);
     if (!areSameLetters(waiting, approved)) {
       return { ...nothing, stopped: 'letters-changed', mayHaveGone: 'none' };
@@ -262,8 +268,8 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       return { ...nothing, heldForConsent: first.length, mayHaveGone: 'none' };
     }
     if (this.mailProblem !== undefined) {
-      const isUnclear = ['server-unreachable', 'interrupted'].includes(this.mailProblem);
-      return { ...nothing, stopped: this.mailProblem, mayHaveGone: isUnclear ? 'one' : 'none' };
+      const mayHaveGone = this.mailProblem === 'interrupted' ? 'one' : 'none';
+      return { ...nothing, stopped: this.mailProblem, mayHaveGone };
     }
     const going = [
       ...waiting.filter(({ followUp }) => followUp !== undefined),
@@ -272,16 +278,14 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     for (const letter of going) {
       this.delivered.push({ personId, letter });
       if (this.cutOff !== undefined) {
-        return { ...nothing, stopped: 'interrupted', mayHaveGone: this.cutOff };
+        const stoppedAt = this.cutOff === 'one' ? { stoppedAt: idOf(letter) } : {};
+        return { ...nothing, stopped: 'interrupted', mayHaveGone: this.cutOff, ...stoppedAt };
       }
       markSent(person, letter, this.clock.now());
     }
     return {
       ...nothing,
-      sent: going.map(({ ref, followUp }) => ({
-        ref,
-        ...(followUp === undefined ? {} : { followUp }),
-      })),
+      sent: going.map(idOf),
       mayHaveGone: 'none',
     };
   }
@@ -289,11 +293,12 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   async readReplies(
     personId: PersonId,
     _mailbox: MailboxLogin,
-    stop: StopSignal,
+    hold: JobHold,
   ): Promise<ReadRepliesResult> {
     const person = await this.arrive('readReplies', personId);
     const nothing = { replies: [], unconfirmed: [], takenAsSent: [], foldersNotFound: [] };
-    if (await this.wasStopped(stop)) return { ...nothing, stopped: 'interrupted' };
+    if (await this.hasEnded(hold)) return { ...nothing, stopped: 'interrupted' };
+    profileOf(person);
     if (this.mailProblem !== undefined) return { ...nothing, stopped: this.mailProblem };
     const replies: BrokerReply[] = [];
     const takenAsSent: RequestRef[] = [];
@@ -345,6 +350,10 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   private async wasStopped(stop: StopSignal): Promise<boolean> {
     if (!stop.aborted) await this.whileRunning?.();
     return stop.aborted;
+  }
+
+  private async hasEnded(hold: JobHold): Promise<boolean> {
+    return (await this.wasStopped(hold.stop)) || !(await hold.confirm());
   }
 
   private async begin(
@@ -464,6 +473,11 @@ const whichRequest = (requests: readonly FakeRequest[]): AddReplyResult => ({
   recorded: false,
   because: 'which-request',
   mayAnswer: requests.map(({ ref }) => ref),
+});
+
+const idOf = ({ ref, followUp }: LetterId): LetterId => ({
+  ref,
+  ...(followUp === undefined ? {} : { followUp }),
 });
 
 const addressOf = ({ movedTo, broker }: FakeRequest): string | undefined => movedTo ?? broker.email;

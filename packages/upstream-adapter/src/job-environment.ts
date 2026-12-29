@@ -11,6 +11,7 @@ export type MailVariable =
   | 'FDB_IMAP_HOST'
   | 'FDB_IMAP_PORT'
   | 'FDB_IMAP_SECURITY'
+  | 'FDB_IMAP_USER'
   | 'FDB_IMAP_FOLDERS'
   | 'FDB_MAIL_CA_FILE';
 
@@ -90,6 +91,7 @@ const MAIL_RULES: Readonly<Record<MailVariable, Rule>> = {
   FDB_IMAP_HOST: ANY_TEXT,
   FDB_IMAP_PORT: PORT,
   FDB_IMAP_SECURITY: SECURITY,
+  FDB_IMAP_USER: ANY_TEXT,
   FDB_IMAP_FOLDERS: FOLDERS,
   FDB_MAIL_CA_FILE: ANY_TEXT,
 };

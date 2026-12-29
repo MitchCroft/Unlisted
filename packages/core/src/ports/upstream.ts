@@ -1,6 +1,6 @@
 import type { Secret } from '../credentials/secret.js';
 import type { PersonId, RequestRef } from '../ids.js';
-import type { StopSignal } from '../jobs/job-handler.js';
+import type { JobHold, StopSignal } from '../jobs/job-handler.js';
 import type { MailSettings } from '../mail/mail-settings.js';
 import type { AnswerProgress, ReminderProgress } from '../status/status-mapping.js';
 
@@ -22,6 +22,9 @@ import type { AnswerProgress, ReminderProgress } from '../status/status-mapping.
  * stop. It settles only when upstream's process has really ended, also after `stop`, and starts none
  * when it was told before. It is then `not-finished`, or `interrupted` for sending and reading mail.
  * What was done until then may be saved.
+ *
+ * Sending and reading mail call upstream more than once, so they get the whole `JobHold` and ask it to
+ * confirm before each call. For the other methods, their caller does that.
  */
 export interface UpstreamGateway {
   /**
@@ -68,22 +71,25 @@ export interface UpstreamGateway {
   /** Reads a reply that the person pasted, and writes an answer if one is needed. */
   addReply(personId: PersonId, reply: PastedReply, stop: StopSignal): Promise<AddReplyResult>;
   /**
-   * Sends what waits. Upstream sends its whole queue; there is no per-request send. Throws only when
-   * no letter was tried. After that, whatever goes wrong is part of the result, also when the person's
-   * folder or record is gone since.
+   * Sends what waits. Upstream sends its whole queue; there is no per-request send. It goes in batches,
+   * and before each one this looks again whether what waits is what the person agreed to, and whether
+   * there is room to record what goes. It stops at the first failure and tries nothing again: only a
+   * person decides about that.
+   *
+   * Throws only when no letter was tried. After that, whatever goes wrong is part of the result, also
+   * when the person's folder or record is gone since.
    */
   sendQueued(
     personId: PersonId,
     mailbox: MailboxLogin,
     what: SendOptions,
-    stop: StopSignal,
+    hold: JobHold,
   ): Promise<SendResult>;
-  /** Reads the mailbox, classifies replies, writes answers and notices. */
-  readReplies(
-    personId: PersonId,
-    mailbox: MailboxLogin,
-    stop: StopSignal,
-  ): Promise<ReadRepliesResult>;
+  /**
+   * Reads the mailbox, classifies replies, writes answers and notices. Sends nothing. Throws only when
+   * the mailbox was not opened.
+   */
+  readReplies(personId: PersonId, mailbox: MailboxLogin, hold: JobHold): Promise<ReadRepliesResult>;
   /** Everything upstream has recorded about the person. Reads a file, and runs nothing. */
   readRecord(personId: PersonId): Promise<UpstreamRecord>;
 }
@@ -343,16 +349,22 @@ export interface SendOptions {
    * no way to send follow-ups alone.
    */
   readonly acceptFirstLetterWarning: boolean;
-  /** At most this many first letters. Follow-ups always go. */
+  /** At most this many first letters, and at least 1. Follow-ups always go. */
   readonly limit?: number;
 }
 
 export interface SendResult {
   /** In the order they went. */
   readonly sent: readonly LetterId[];
-  /** The mail server said that these addresses do not exist. */
+  /**
+   * The mail server said that the address does not exist. This also names what else waited for the same
+   * request: upstream then takes it off its queue.
+   */
   readonly bounced: readonly LetterId[];
-  /** The mail server did not take these. They still wait. */
+  /**
+   * The mail server did not take these. They still wait, with one exception: when a first letter goes,
+   * upstream also counts the follow-ups of its request as sent that the mail server refused before.
+   */
   readonly refused: readonly LetterId[];
   /** First letters that wait for the person to accept the warning. If there are any, nothing went. */
   readonly heldForConsent: number;
@@ -367,6 +379,13 @@ export interface SendResult {
    * - `any`: it began, and the person's record cannot be read since. Any approved letter may have gone.
    */
   readonly mayHaveGone: 'none' | 'one' | 'any';
+  /**
+   * The letter that it was at when it stopped, if that is known. With `mayHaveGone: 'one'` it is the one
+   * that may have gone. It is left out when the trouble was not with one letter, for example a wrong
+   * password. Letters go in the same order each time, so the next send comes to this one again. If it
+   * stops there each time, the others go once the person leaves this one out or sends it by hand.
+   */
+  readonly stoppedAt?: LetterId;
 }
 
 export interface ReadRepliesResult {
@@ -380,7 +399,13 @@ export interface ReadRepliesResult {
   readonly takenAsSent: readonly RequestRef[];
   /** Mailboxes in the settings that do not exist. The others were read. */
   readonly foldersNotFound: readonly string[];
-  /** Why it stopped early. What it read before is in `replies` all the same. */
+  /**
+   * Why it stopped early. Upstream saves what it read only once, at the end. Usually nothing was saved
+   * then, `replies` is empty, and the next time reads the same mail again.
+   *
+   * When it stopped after the save, that mail is not read again. `replies` then has what the record
+   * tells about it, without an `unsendableAnswer`, and `unconfirmed` cannot be told at all.
+   */
   readonly stopped?: MailProblem;
 }
 
@@ -391,20 +416,35 @@ export interface UnconfirmedMail {
 
 /** Why sending or reading mail stopped early. */
 export type MailProblem =
+  /** The mail server refused the login. */
   | 'wrong-password'
+  /**
+   * The mail server does not answer, went away in the middle, or does not offer the encryption and the
+   * login that the settings ask for. It says nothing about the password.
+   */
   | 'server-unreachable'
   | 'bad-certificate'
   /** The person's mail provider takes no more letters for now. */
   | 'sending-limit'
-  /** Another run holds the person's folder. Nothing was tried. */
+  /**
+   * The mail server cannot send to the address of the letter in `stoppedAt`, or, when that is left out,
+   * from the person's own.
+   */
+  | 'address-not-supported'
+  /** Another run holds the person's folder. Nothing more was tried. */
   | 'busy'
   /**
-   * There is no room to record what goes, for example because the disk is full. Nothing was tried:
-   * upstream would send the same letter again with every further send.
+   * There is no room to record what goes or what was read, for example because the disk is full. Without
+   * it, upstream would send the same letter again with every further send, so nothing more was tried.
    */
   | 'disk-full'
-  /** What waits is not what the person agreed to. Nothing was tried. */
+  /** What waits is not what the person agreed to. Nothing more was tried. */
   | 'letters-changed'
+  /**
+   * Upstream did not get to the end of the mailbox: it took too long, or ended with an error of its own.
+   * That can happen each time, so only a person starts it again.
+   */
+  | 'mailbox-not-read'
   /** Any other reason, or it was cut off. */
   | 'interrupted';
 
@@ -421,6 +461,11 @@ export type UpstreamProblem =
    * file. No job can run until somebody puts it right. It never means that nothing was sent.
    */
   | 'unreadable-record'
+  /**
+   * The person's folder has mail settings of upstream's own, which the app never makes. Jobs get their
+   * settings from the app alone, so none can run until somebody takes that file away.
+   */
+  | 'other-mail-settings'
   /**
    * The system did not read or save something, for example because the disk is full. Part of the work
    * may be saved.

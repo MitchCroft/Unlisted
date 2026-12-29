@@ -1,4 +1,5 @@
 import type {
+  MailboxLogin,
   PersonId,
   RequestRef,
   UpstreamGateway,
@@ -9,6 +10,8 @@ import { describeDecisionsContract } from './decisions-contract.js';
 import { describeFolderContract } from './folder-contract.js';
 import { describePrepareContract } from './prepare-contract.js';
 import { describeReadRecordContract } from './read-record-contract.js';
+import { describeReadRepliesContract } from './read-replies-contract.js';
+import { describeSendContract } from './send-contract.js';
 import { describeSetProfileContract } from './set-profile-contract.js';
 
 /** One gateway, and what the suite needs to do behind its back. */
@@ -45,6 +48,14 @@ export interface GatewayHarness {
   readonly waitingTimeIsOver: () => void;
   /** Sends what waits, and gives who got a letter, in that order. */
   readonly sendAll: () => Promise<readonly string[]>;
+  /** The login to the person's mailbox, as the app has it. */
+  readonly mailbox: () => MailboxLogin;
+  /** From now on both mail servers are down, or the login that the app has is an old one. */
+  readonly mailFails: (how: 'server-unreachable' | 'wrong-password') => Promise<void>;
+  /** Who got a letter until now, in that order. */
+  readonly delivered: () => readonly string[];
+  /** The broker of this request writes to the person's mailbox. */
+  readonly brokerWrites: (what: keyof typeof BROKER_MAILS, ref: RequestRef) => void;
 }
 
 /** What a broker writes, in words that upstream understands. */
@@ -53,6 +64,14 @@ export const BROKER_WRITES = {
   'asks for its form': 'Please use our online form to submit your request.',
   'says it is deleted': 'We have deleted your personal information.',
   'has received it': 'We received your request.',
+} as const;
+
+/** The same in a mail, by what upstream makes of it. */
+export const BROKER_MAILS = {
+  wants_id: BROKER_WRITES['asks for an ID'],
+  received: BROKER_WRITES['has received it'],
+  done: BROKER_WRITES['says it is deleted'],
+  moved: 'Please send your request to dpo@alpha.example.org instead.',
 } as const;
 
 /** `cleanUp` is given what removes everything again. */
@@ -70,6 +89,8 @@ export function describeGatewayContract(create: CreateGatewayHarness): void {
   describeReadRecordContract(create);
   describePrepareContract(create);
   describeDecisionsContract(create);
+  describeSendContract(create);
+  describeReadRepliesContract(create);
 }
 
 /** What is read of one request. */

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi, type TestContext } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import {
+  diskFullAfter,
   EMAIL,
   installUpstream,
   Person,
@@ -51,13 +52,20 @@ describe
     { timeout: 60_000 },
     () => {
       let upstream: Installation;
+      /** The disk is full from the moment that the mail server took a letter. */
+      let onFullDisk: Installation;
 
       beforeAll(() => {
         upstream = installUpstream(upstreamDirectory ?? '');
+        onFullDisk = installUpstream(
+          upstreamDirectory ?? '',
+          diskFullAfter('smtplib.SMTP', 'sendmail'),
+        );
       });
 
       afterAll(() => {
         upstream.remove();
+        onFullDisk.remove();
       });
 
       // Tests that run side by side have to use their own onTestFinished, not the global one.
@@ -478,6 +486,24 @@ describe
         person.settings = {};
         await person.call('fdb_send');
         expect(person.delivered).toEqual([ALPHA.email, BRAVO.email, BRAVO.email]);
+      });
+
+      it('a letter that upstream could not record: every further send repeats it', async (test) => {
+        const person = await Person.create(onFullDisk.python, test.onTestFinished, {
+          brokers: [ALPHA, BRAVO],
+          profile: { country: 'Australia' },
+        });
+        const letters = await twoLetters(person);
+        const before = person.savedState;
+        for (const times of [1, 2, 3]) {
+          expect(await person.refusal('fdb_send', { accept_warning: 'yes' })).toContain(
+            'No space left on device',
+          );
+          expect(person.delivered).toEqual(Array(times).fill(ALPHA.email));
+        }
+        // Nothing tells that it went, and the letters after it do not go at all.
+        expect(person.savedState).toBe(before);
+        expect(await person.states(letters)).toEqual(['draft', 'draft']);
       });
 
       it('alias_domain: each letter goes From an address for that broker, with a hidden copy to the person', async (test) => {

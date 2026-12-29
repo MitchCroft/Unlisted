@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect } from 'node:tls';
+import { Secret, type MailboxLogin } from '@unlisted/core';
 import {
   FakeImapServer,
   FakeSmtpServer,
@@ -64,6 +65,25 @@ export function installUpstream(directory: string, startUp?: string): Installati
     },
   };
 }
+
+/**
+ * For `installUpstream`: the disk is full from the moment that this method of a mail connection is done,
+ * for example `sendmail` of `smtplib.SMTP`.
+ */
+export const diskFullAfter = (name: string, method: string): string => `
+import errno, os, ${name.split('.')[0] ?? ''}
+work = ${name}.${method}
+
+def then_full(*args, **more):
+    answer = work(*args, **more)
+    os.replace = full
+    return answer
+
+def full(*_, **__):
+    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), 'marker')
+
+${name}.${method} = then_full
+`;
 
 export interface Broker {
   readonly name: string;
@@ -189,6 +209,18 @@ export class Person {
     await this.smtpServer.stop();
     this.smtpServer = await FakeSmtpServer.start({ ...options, login: LOGIN });
     this.trustServers();
+  }
+
+  /** The login that both mail servers take, as the app has it. */
+  get mailbox(): MailboxLogin {
+    return {
+      settings: {
+        username: EMAIL,
+        sending: { host: 'localhost', port: this.smtp.port, security: 'starttls' },
+        reading: { host: 'localhost', port: this.imap.port, security: 'ssl' },
+      },
+      password: new Secret(PASSWORD),
+    };
   }
 
   /** Who each letter went to, in the order the mail server took them. */
@@ -383,7 +415,8 @@ export class Person {
     writeFileSync(this.certificates, this.smtp.certificatePem + this.imap.certificatePem);
   }
 
-  private get certificates(): string {
+  /** The file with the certificates of both mail servers. */
+  get certificates(): string {
     return join(this.home, '..', 'ca.pem');
   }
 

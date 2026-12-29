@@ -21,6 +21,8 @@ export interface SmtpTestServerOptions {
   readonly limitAnswer?: `${4 | 5}${string}`;
   /** When set, any other login is refused. By default every login is accepted. */
   readonly login?: MailLogin;
+  /** When set, every login gets this one-line refusal, for example "454 4.7.0 Try again later". */
+  readonly loginAnswer?: `${4 | 5}${string}`;
   /** When set, each accepted letter is also written here as 001.eml, 002.eml and so on. */
   readonly saveDirectory?: string;
 }

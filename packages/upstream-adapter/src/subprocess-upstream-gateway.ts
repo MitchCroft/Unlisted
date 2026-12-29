@@ -1,6 +1,8 @@
+import { isAbsolute } from 'node:path';
 import type {
   AddReplyResult,
   FormProblem,
+  JobHold,
   MailboxLogin,
   PastedReply,
   PersonId,
@@ -34,7 +36,12 @@ import { setProfile } from './gateway/set-profile.js';
  * person's lock (its caller does).
  */
 export class SubprocessUpstreamGateway implements UpstreamGateway {
-  constructor(private readonly parts: GatewayParts) {}
+  constructor(private readonly parts: GatewayParts) {
+    // Jobs run in a person's folder, so any other path would be looked for there.
+    if (!isAbsolute(parts.mailCertificates)) {
+      throw new Error('The path of the certificates for mail servers must be an absolute path');
+    }
+  }
 
   async setProfile(personId: PersonId, profile: PersonProfile, stop: StopSignal): Promise<void> {
     return setProfile(await this.jobFor(personId, stop), profile);
@@ -74,16 +81,16 @@ export class SubprocessUpstreamGateway implements UpstreamGateway {
     personId: PersonId,
     mailbox: MailboxLogin,
     what: SendOptions,
-    stop: StopSignal,
+    hold: JobHold,
   ): Promise<SendResult> {
-    return sendQueued(await this.jobFor(personId, stop), mailbox, what);
+    return sendQueued(await this.jobFor(personId, hold.stop), mailbox, what, hold);
   }
   async readReplies(
     personId: PersonId,
     mailbox: MailboxLogin,
-    stop: StopSignal,
+    hold: JobHold,
   ): Promise<ReadRepliesResult> {
-    return readReplies(await this.jobFor(personId, stop), mailbox);
+    return readReplies(await this.jobFor(personId, hold.stop), mailbox, hold);
   }
   async readRecord(personId: PersonId): Promise<UpstreamRecord> {
     return readRecord(await OpenedFolder.open(personId, this.parts.folders));

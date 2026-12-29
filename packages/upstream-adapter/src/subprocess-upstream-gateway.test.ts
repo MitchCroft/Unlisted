@@ -8,7 +8,7 @@ import {
   type PersonProfile,
   type StopSignal,
 } from '@unlisted/core';
-import { NEVER_STOPS } from '@unlisted/testing';
+import { NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EVERY_METHOD } from './gateway/every-method.test-helper.js';
 import { stubUpstreamGateway } from './gateway/stub.js';
@@ -42,7 +42,7 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-const gateway = (): SubprocessUpstreamGateway =>
+const gateway = (mailCertificates = '/dev/null'): SubprocessUpstreamGateway =>
   new SubprocessUpstreamGateway({
     folders: {
       open: (personId) => {
@@ -65,6 +65,8 @@ const gateway = (): SubprocessUpstreamGateway =>
       },
     },
     inherited: { PATH: '/usr/bin' },
+    logger: new RecordingLogger(),
+    mailCertificates,
   });
 
 async function failureOf(work: Promise<unknown>): Promise<unknown> {
@@ -73,6 +75,12 @@ async function failureOf(work: Promise<unknown>): Promise<unknown> {
     (reason: unknown) => reason,
   );
 }
+
+describe('[isolation-rule-5] the certificates for mail servers', () => {
+  it('have to have an absolute path, because jobs run in the folder of a person', () => {
+    expect(() => gateway('ca.pem')).toThrow('must be an absolute path');
+  });
+});
 
 describe('[isolation-rule-1] the folder of the real gateway', () => {
   it.each(EVERY_METHOD)(

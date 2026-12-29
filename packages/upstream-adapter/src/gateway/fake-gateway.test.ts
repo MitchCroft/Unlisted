@@ -4,11 +4,13 @@ import {
   FakeKnownPeople,
   FakePersonFolders,
   FakeUpstreamGateway,
+  HELD,
+  heldUntil,
   NEVER_STOPS,
   type FakeBroker,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
-import { EVERY_JOB, MAILBOX, MARKER_PASSWORD } from './every-method.test-helper.js';
+import { EVERY_JOB, isMailMethod, MAILBOX, MARKER_PASSWORD } from './every-method.test-helper.js';
 import {
   BROKER_WRITES,
   describeGatewayContract,
@@ -16,7 +18,6 @@ import {
   twoLetters,
   type GatewayHarness,
 } from './gateway-contract.js';
-import { describeSendContract } from './send-contract.js';
 
 const person = asPersonId('11111111-1111-4111-8111-111111111111');
 const newPerson = asPersonId('22222222-2222-4222-8222-222222222222');
@@ -84,7 +85,7 @@ async function createHarness(): Promise<FakeHarness> {
   );
   const receive = async (ref: RequestRef, kind: string): Promise<void> => {
     gateway.receive(person, { ref, kind });
-    await gateway.readReplies(person, MAILBOX, NEVER_STOPS);
+    await gateway.readReplies(person, MAILBOX, HELD);
   };
   return {
     gateway,
@@ -130,23 +131,31 @@ async function createHarness(): Promise<FakeHarness> {
       const before = gateway.delivered.length;
       const { waiting } = await gateway.readRecord(person);
       const what = { approved: waiting, acceptFirstLetterWarning: true };
-      await gateway.sendQueued(person, MAILBOX, what, NEVER_STOPS);
+      await gateway.sendQueued(person, MAILBOX, what, HELD);
       return gateway.delivered.slice(before).map(({ letter }) => letter.to);
+    },
+    mailbox: () => MAILBOX,
+    mailFails: (how) => {
+      gateway.mailProblem = how;
+      return Promise.resolve();
+    },
+    delivered: () => gateway.delivered.map(({ letter }) => letter.to),
+    brokerWrites: (kind, ref) => {
+      gateway.receive(person, { ref, kind });
     },
   };
 }
 
 describe('[contract-tests] the fake gateway', () => {
   describeGatewayContract(createHarness);
-  describeSendContract(createHarness);
 
   it.each(EVERY_JOB)('does nothing in %s when it was told to stop before', async (method, call) => {
     const harness = await createHarness();
     const { gateway } = harness;
     await harness.writeLetters();
     const before = await gateway.readRecord(person);
-    const stopped = call(gateway, person, AbortSignal.abort());
-    if (method === 'sendQueued' || method === 'readReplies') {
+    const stopped = call(gateway, person, heldUntil(AbortSignal.abort()));
+    if (isMailMethod(method)) {
       expect(await stopped).toMatchObject({ stopped: 'interrupted' });
     } else {
       await expect(stopped).rejects.toMatchObject({ problem: 'not-finished' });
@@ -165,7 +174,7 @@ describe('[contract-tests] the fake gateway', () => {
       { name: 'Zoë', email: 'zoe@example.org', place: 'australia' },
       NEVER_STOPS,
     );
-    expect(await gateway.sendQueued(person, MAILBOX, options, NEVER_STOPS)).toMatchObject({
+    expect(await gateway.sendQueued(person, MAILBOX, options, HELD)).toMatchObject({
       sent: [],
       stopped: 'letters-changed',
     });
@@ -180,7 +189,7 @@ describe('[contract-tests] the fake gateway', () => {
         approved: waiting,
         limit: 1,
       },
-      NEVER_STOPS,
+      HELD,
     );
     expect(result).toEqual({
       sent: [{ ref: first.ref }],
@@ -202,12 +211,7 @@ describe('[contract-tests] the fake gateway', () => {
       .reverse();
     expect(JSON.stringify(approved)).not.toBe(JSON.stringify(letters.slice().reverse()));
     expect(
-      await gateway.sendQueued(
-        person,
-        MAILBOX,
-        { approved, acceptFirstLetterWarning: true },
-        NEVER_STOPS,
-      ),
+      await gateway.sendQueued(person, MAILBOX, { approved, acceptFirstLetterWarning: true }, HELD),
     ).toMatchObject({ sent: letters.map(({ ref }) => ({ ref })) });
   });
 
@@ -223,9 +227,17 @@ describe('[contract-tests] the fake gateway', () => {
           person,
           MAILBOX,
           { approved, acceptFirstLetterWarning: true },
-          NEVER_STOPS,
+          HELD,
         ),
-      ).toMatchObject({ sent: [], stopped: 'interrupted', mayHaveGone });
+      ).toEqual({
+        sent: [],
+        bounced: [],
+        refused: [],
+        heldForConsent: 0,
+        stopped: 'interrupted',
+        mayHaveGone,
+        ...(mayHaveGone === 'one' ? { stoppedAt: { ref: approved[0].ref } } : {}),
+      });
       expect(gateway.delivered).toHaveLength(1);
       expect((await gateway.readRecord(person)).waiting).toEqual(approved);
     },
@@ -240,7 +252,7 @@ describe('[contract-tests] the fake gateway', () => {
     gateway.receive(person, { ref: first.ref, kind: 'received' });
     // Nothing went for this one, so upstream does not look for its mail.
     gateway.receive(person, { ref: second.ref, kind: 'received' });
-    expect(await gateway.readReplies(person, MAILBOX, NEVER_STOPS)).toMatchObject({
+    expect(await gateway.readReplies(person, MAILBOX, HELD)).toMatchObject({
       replies: [{ kind: 'moved' }, { kind: 'received' }],
       takenAsSent: [first.ref],
     });
@@ -262,7 +274,7 @@ describe('[contract-tests] the fake gateway', () => {
     const { ref } = letter;
     const read = async (...kinds: string[]): Promise<UpstreamRecord> => {
       for (const kind of kinds) gateway.receive(person, { ref, kind });
-      await gateway.readReplies(person, MAILBOX, NEVER_STOPS);
+      await gateway.readReplies(person, MAILBOX, HELD);
       return gateway.readRecord(person);
     };
     const went = clock.now();
@@ -305,14 +317,9 @@ describe('[contract-tests] the fake gateway', () => {
     const approved = await twoLetters(harness);
     gateway.mailProblem = 'server-unreachable';
     expect(
-      await gateway.sendQueued(
-        person,
-        MAILBOX,
-        { approved, acceptFirstLetterWarning: true },
-        NEVER_STOPS,
-      ),
-    ).toMatchObject({ sent: [], stopped: 'server-unreachable', mayHaveGone: 'one' });
-    expect(await gateway.readReplies(person, MAILBOX, NEVER_STOPS)).toMatchObject({
+      await gateway.sendQueued(person, MAILBOX, { approved, acceptFirstLetterWarning: true }, HELD),
+    ).toMatchObject({ sent: [], stopped: 'server-unreachable', mayHaveGone: 'none' });
+    expect(await gateway.readReplies(person, MAILBOX, HELD)).toMatchObject({
       replies: [],
       stopped: 'server-unreachable',
     });
