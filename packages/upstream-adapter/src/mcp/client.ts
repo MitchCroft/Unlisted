@@ -1,17 +1,21 @@
-import { stat } from 'node:fs/promises';
-import { resolve, sep } from 'node:path';
+import { access, constants, stat } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import type { Logger } from '@unlisted/core';
 import { buildJobEnvironment, type JobEnvironmentInput } from '../job-environment.js';
 import { UpstreamMcpError } from './errors.js';
 import { JsonRpcProcess, type McpCommand } from './json-rpc-process.js';
 import { parseToolList, parseToolResult, type McpTool, type ToolResult } from './messages.js';
 
-/** How to start upstream's MCP server with the Python that has upstream installed. */
+/**
+ * How to start upstream's MCP server with the Python that has upstream installed. The path must be
+ * absolute: jobs start in a person's folder, so any other could run a program found there.
+ */
 export function upstreamMcpCommand(python: string): McpCommand {
+  if (!isAbsolute(python)) {
+    throw new Error(`The path to upstream's Python must be an absolute path, not "${python}"`);
+  }
   // -I keeps the current folder and Python's own environment variables from replacing the package.
-  // Jobs run in a person's folder, so a relative path is settled here, not looked up there.
-  const program = python.includes(sep) ? resolve(python) : python;
-  return { program, args: ['-I', '-m', 'fuck_data_brokers', 'mcp'] };
+  return { program: python, args: ['-I', '-m', 'fuck_data_brokers', 'mcp'] };
 }
 
 /** Every upstream tool takes text, also for numbers ("20") and choices ("yes"). */
@@ -59,10 +63,26 @@ export class UpstreamMcpClient {
     job: JobEnvironmentInput,
     work: (session: McpSession) => Promise<T>,
   ): Promise<T> {
+    try {
+      return await this.runSession(job, work);
+    } catch (error) {
+      if (error instanceof UpstreamMcpError) {
+        this.options.logger.warn('Upstream job failed', {
+          failure: error.failure,
+          reason: error.message,
+        });
+      }
+      throw error;
+    }
+  }
+
+  private async runSession<T>(
+    job: JobEnvironmentInput,
+    work: (session: McpSession) => Promise<T>,
+  ): Promise<T> {
     const { command, logger } = this.options;
     const environment = buildJobEnvironment(job);
-    const folder = await stat(job.home).catch(() => undefined);
-    if (folder?.isDirectory() !== true) {
+    if (!(await canEnter(job.home))) {
       // The path names the person, so it is left out.
       throw new UpstreamMcpError(
         'folder',
@@ -99,13 +119,17 @@ export class UpstreamMcpClient {
           return result;
         },
       });
-    } catch (error) {
-      if (error instanceof UpstreamMcpError) {
-        logger.warn('Upstream job failed', { failure: error.failure, reason: error.message });
-      }
-      throw error;
     } finally {
       await server.close();
     }
+  }
+}
+
+async function canEnter(folder: string): Promise<boolean> {
+  try {
+    await access(folder, constants.X_OK);
+    return (await stat(folder)).isDirectory();
+  } catch {
+    return false;
   }
 }
