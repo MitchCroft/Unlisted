@@ -572,3 +572,263 @@ describe('[isolation-rule-1] a schema the check cannot read is refused', () => {
     expect(message).toContain('cannot be checked');
   });
 });
+
+describe('[isolation-rule-2] a declaration is fixed when its route is added', () => {
+  /** What a route option holds before anyone reads it. The tests change it as careless code would. */
+  interface Config {
+    access: unknown;
+    unknownQuery?: unknown;
+    url?: unknown;
+  }
+  const options = (config: Config) => ({ config: config as never });
+  const listed = (app: FastifyInstance, url: string) =>
+    app.declaredRoutes.filter((route) => route.url === url).map((route) => route.access);
+  const status = (app: FastifyInstance, url: string, actor?: Actor) =>
+    app.inject({ url, headers: actor ? as(actor) : {} }).then((response) => response.statusCode);
+
+  it.each(['before', 'after'])(
+    'so changing the config object %s the start has no effect',
+    async (when) => {
+      const { app } = setup();
+      const config: Config = { access: 'admin' };
+      app.get('/admin', options(config), () => 'x');
+      if (when === 'after') await app.ready();
+      config.access = 'public';
+      await app.ready();
+      expect(listed(app, '/admin')).toEqual(['admin', 'admin']);
+      expect(await status(app, '/admin')).toBe(401);
+      expect(await status(app, '/admin', owner)).toBe(403);
+      expect(await status(app, '/admin', admin)).toBe(200);
+    },
+  );
+
+  it.each(['before', 'after'])(
+    'so changing the right inside it %s the start has no effect',
+    async (when) => {
+      const { app } = setup();
+      const access = { person: 'manage' };
+      app.get('/people/:personId', options({ access }), () => 'x');
+      if (when === 'after') await app.ready();
+      access.person = 'view';
+      await app.ready();
+      expect(listed(app, '/people/:personId')).toEqual([
+        { person: 'manage' },
+        { person: 'manage' },
+      ]);
+      expect(await status(app, `/people/${PERSON}`, viewer)).toBe(403);
+      expect(await status(app, `/people/${PERSON}`, manager)).toBe(200);
+    },
+  );
+
+  it('so two routes that share a config object each keep what it said at the time', async () => {
+    const { app } = setup();
+    const config: Config = { access: 'admin' };
+    app.get('/first', options(config), () => 'x');
+    config.access = 'public';
+    app.get('/second', options(config), () => 'x');
+    await app.ready();
+    expect(listed(app, '/first')).toEqual(['admin', 'admin']);
+    expect(listed(app, '/second')).toEqual(['public', 'public']);
+    expect(await status(app, '/first')).toBe(401);
+    expect(await status(app, '/second')).toBe(200);
+  });
+
+  it.each<[string, (route: { config?: unknown }) => void]>([
+    [
+      'changes its config',
+      (route) => {
+        (route.config as Config).access = 'public';
+      },
+    ],
+    [
+      'gives it another config',
+      (route) => {
+        route.config = { access: 'public' };
+      },
+    ],
+    [
+      'takes its config away',
+      (route) => {
+        delete route.config;
+      },
+    ],
+  ])('so a plug-in that keeps the route and later %s has no effect', async (_name, change) => {
+    const { app } = setup();
+    app.register((plugin, _options, done) => {
+      const kept: { config?: unknown }[] = [];
+      plugin.addHook('onRoute', (route) => {
+        kept.push(route);
+      });
+      plugin.get('/admin', options({ access: 'admin' }), () => 'x');
+      kept.forEach(change);
+      done();
+    });
+    expect(await startError(app)).toBe('started');
+    expect(listed(app, '/admin')).toEqual(['admin', 'admin']);
+    expect(await status(app, '/admin')).toBe(401);
+    expect(await status(app, '/admin', admin)).toBe(200);
+  });
+
+  it.each<[string, (config: Config, open: Config) => void]>([
+    [
+      'the declaration',
+      (config) => {
+        config.access = 'public';
+      },
+    ],
+    [
+      'the address, as if it were no route',
+      (config) => {
+        config.url = undefined;
+      },
+    ],
+    [
+      'everything, copied from an open route',
+      (config, open) => {
+        Object.assign(config, open);
+      },
+    ],
+    [
+      'everything, by removing it',
+      (config) => {
+        for (const key of Reflect.ownKeys(config)) Reflect.deleteProperty(config, key);
+      },
+    ],
+  ])('so a request that changes %s has no effect on the next one', async (_name, change) => {
+    const { app } = setup();
+    let open: Config = { access: 'public' };
+    app.get('/open', options(open), (request) => {
+      open = request.routeOptions.config as Config;
+      return 'x';
+    });
+    app.get('/admin', options({ access: 'admin' }), (request) => {
+      change(request.routeOptions.config as Config, open);
+      return 'x';
+    });
+    expect(await status(app, '/open')).toBe(200);
+    expect(await status(app, '/admin', admin)).toBe(200);
+    expect(await status(app, '/admin')).toBe(401);
+    expect(await status(app, '/admin', owner)).toBe(403);
+    expect(await status(app, '/admin', admin)).toBe(200);
+    expect(listed(app, '/admin')).toEqual(['admin', 'admin']);
+  });
+
+  it('so a request that changes the right inside it has no effect on the next one', async () => {
+    const { app } = setup();
+    app.get('/people/:personId', options({ access: { person: 'manage' } }), (request) => {
+      (request.routeOptions.config.access as { person: string }).person = 'view';
+      return 'x';
+    });
+    expect(await status(app, `/people/${PERSON}`, manager)).toBe(200);
+    expect(await status(app, `/people/${PERSON}`, viewer)).toBe(403);
+  });
+
+  it('so the route list cannot be used to change it', async () => {
+    const { app } = setup();
+    app.get('/people/:personId', options({ access: { person: 'manage' } }), () => 'x');
+    await app.ready();
+    const routes = app.declaredRoutes.filter((route) => route.url === '/people/:personId');
+    expect(routes).toHaveLength(2);
+    for (const route of routes) {
+      expect(Reflect.set(route.access as object, 'person', 'view')).toBe(false);
+      expect(Reflect.set(route, 'access', 'public')).toBe(false);
+    }
+    expect(await status(app, `/people/${PERSON}`, viewer)).toBe(403);
+  });
+
+  it('for the trailing-slash twin of a route too', async () => {
+    const { app } = setup();
+    const access = { person: 'manage' };
+    app.register(
+      (plugin, _options, done) => {
+        plugin.get('/', options({ access }), () => 'x');
+        access.person = 'view';
+        done();
+      },
+      { prefix: '/people/:personId' },
+    );
+    await app.ready();
+    expect(listed(app, '/people/:personId/')).toEqual([{ person: 'manage' }, { person: 'manage' }]);
+    for (const url of [`/people/${PERSON}`, `/people/${PERSON}/`]) {
+      expect(await status(app, url, viewer)).toBe(403);
+      expect(await status(app, url, manager)).toBe(200);
+    }
+  });
+
+  it('for its setting for unknown query fields too', async () => {
+    const { app } = setup();
+    const config: Config = { access: 'public' };
+    app.get('/strict', options(config), (request) => {
+      (request.routeOptions.config as Config).unknownQuery = 'ignore';
+      return 'x';
+    });
+    config.unknownQuery = 'ignore';
+    await app.ready();
+    expect(app.declaredRoutes.some((route) => route.ignoresUnknownQuery)).toBe(false);
+    expect(await status(app, '/strict')).toBe(200);
+    expect(await status(app, '/strict?other=x')).toBe(400);
+  });
+});
+
+describe('[isolation-rule-2] a hook may declare a route while it is being added', () => {
+  it.each<[string, (route: { config?: object }) => void]>([
+    [
+      'by changing its config',
+      (route) => {
+        Object.assign(route.config ?? {}, { access: 'admin' });
+      },
+    ],
+    [
+      'by giving it another',
+      (route) => {
+        route.config = { access: 'admin' };
+      },
+    ],
+    [
+      'by giving it one that cannot change',
+      (route) => {
+        route.config = Object.freeze({ access: 'admin' });
+      },
+    ],
+  ])('%s', async (_name, declare) => {
+    const { app } = setup();
+    app.register((plugin, _options, done) => {
+      plugin.addHook('onRoute', declare);
+      plugin.get('/first', { config: { access: 'public' } }, () => 'x');
+      plugin.get('/second', { config: { access: 'public' } }, () => 'x');
+      done();
+    });
+    expect(await startError(app)).toBe('started');
+    for (const url of ['/first', '/second']) {
+      const access = app.declaredRoutes.filter((r) => r.url === url).map((r) => r.access);
+      expect(access).toEqual(['admin', 'admin']);
+      expect((await app.inject(url)).statusCode).toBe(401);
+      expect((await app.inject({ url, headers: as(admin) })).statusCode).toBe(200);
+    }
+  });
+
+  it.each([
+    ['changes the config', true, 401, 200],
+    ['replaces the config, so the gate no longer knows the route', false, 403, 403],
+  ])(
+    'but a hook that hides behind the gate and %s opens nothing',
+    async (_name, keep, nobody, asAdmin) => {
+      const { app } = setup();
+      app.register((plugin, _options, done) => {
+        plugin.addHook('onRoute', () => {
+          plugin.addHook('onRoute', (route) => {
+            route.config = { ...(keep && route.config), access: 'public' };
+          });
+        });
+        plugin.get('/admin', { config: { access: 'admin' } }, () => 'x');
+        done();
+      });
+      await app.ready();
+      const listed = app.declaredRoutes.find((route) => route.url === '/admin');
+      expect(listed?.access).toBe('admin');
+      expect((await app.inject('/admin')).statusCode).toBe(nobody);
+      const response = await app.inject({ url: '/admin', headers: as(admin) });
+      expect(response.statusCode).toBe(asAdmin);
+    },
+  );
+});
