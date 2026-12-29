@@ -449,7 +449,7 @@ After each `read_replies`, the adapter compares the person's state before and af
 | `unclear` | Show the stored reply and ask what it means. | Pick a meaning, which runs `teach` |
 | `bounced` | The address is dead. | Use form if one exists, otherwise mark closed |
 | `refused` twice | Final notice drafted, then regulator steps shown. | Approve notice, later follow the complaint guide |
-| `done`, `no_record` | "They say deleted" or "they say they hold nothing". | None. Rechecks happen later. |
+| `done`, `no_record` | "They say deleted" or "they say they hold nothing". For `done` from the person's own phone company: "They say it is done", because that letter asks the company to keep the account. | None. Rechecks happen later. |
 
 Newer upstream states need cards too. `suppressed` means the broker says the person was opted out but deletion is unconfirmed: show that wording and keep chasing. `form_blocked` means on hold because no email thread exists: show the reason and a retry action. `id_wall` means their only form demands ID and no email address exists: show the complaint route. The person can also report a broken form or decline extra details, which drafts a follow-up for review (`formproblem`).
 
@@ -466,7 +466,7 @@ The dashboard shows upstream's request states in plain language, grouped by who 
 *Diagram: Three request states wait on you; the rest wait on the broker. See [diagrams.md](diagrams.md#request-lifecycle).*
 
 Form needed · form\
-They say deleted · done\
+They say deleted, or They say it is done (own phone company) · done\
 Draft ready · draft\
 Sent and waiting · sent, acknowledged\
 They say they hold nothing · no\_record\

@@ -1,14 +1,16 @@
-import { asPersonId, type RequestRef, type UpstreamRecord } from '@unlisted/core';
+import { asPersonId, type RequestRef, type ShownLetter, type UpstreamRecord } from '@unlisted/core';
 import {
   FakeClock,
   FakeKnownPeople,
   FakePersonFolders,
   FakeUpstreamGateway,
   NEVER_STOPS,
+  type FakeBroker,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { EVERY_JOB, MAILBOX, MARKER_PASSWORD } from './every-method.test-helper.js';
 import {
+  BROKER_WRITES,
   describeGatewayContract,
   requestIn,
   twoLetters,
@@ -26,6 +28,28 @@ const KIND = {
   'another address': 'moved',
 } as const;
 
+/** What upstream makes of each text. */
+const READ_AS: readonly (readonly [text: string, kind: string])[] = [
+  [BROKER_WRITES['asks for an ID'], 'wants_id'],
+  [BROKER_WRITES['asks for its form'], 'use_form'],
+  [BROKER_WRITES['says it is deleted'], 'done'],
+  [BROKER_WRITES['has received it'], 'received'],
+];
+
+const listed = (name: string, more: Partial<FakeBroker>): FakeBroker => ({
+  key: `list-${name}`,
+  name: `Listed ${name}`,
+  ...more,
+});
+const BROKER_LIST: readonly FakeBroker[] = [
+  listed('Charlie', { email: 'privacy@charlie.example.org', peopleSearch: true }),
+  listed('Delta', { email: 'privacy@delta.example.org', peopleSearch: true }),
+  listed('Echo', { form: 'https://echo.example.org', peopleSearch: true }),
+  listed('Foxtrot', { email: 'privacy@foxtrot.example.org' }),
+  listed('Golf', { form: 'https://golf.example.org' }),
+  listed('Hotel', { form: 'https://hotel.example.org' }),
+];
+
 interface FakeHarness extends GatewayHarness {
   readonly gateway: FakeUpstreamGateway;
 }
@@ -37,7 +61,9 @@ async function createHarness(): Promise<FakeHarness> {
   await folders.setUp();
   await folders.create(person);
   await folders.create(newPerson);
-  const gateway = new FakeUpstreamGateway(folders);
+  const clock = new FakeClock();
+  const gateway = new FakeUpstreamGateway(folders, clock);
+  gateway.classify = (text) => READ_AS.find(([words]) => text.includes(words))?.[1] ?? 'unclear';
   gateway.brokers = [
     {
       key: 'a',
@@ -73,13 +99,39 @@ async function createHarness(): Promise<FakeHarness> {
     writeLetters: async () => {
       await gateway.prepare(person, { brokers: 'all' }, NEVER_STOPS);
     },
-    letterWent: (ref) => gateway.markSent(person, { ref }, NEVER_STOPS),
+    letterWent: async (ref) => {
+      const { waiting, requests } = await gateway.readRecord(person);
+      const letter = waiting.find((each) => each.ref === ref && each.followUp === undefined);
+      const { formText = '' } = requests.find((each) => each.ref === ref) ?? {};
+      const shown: ShownLetter = letter ?? { ref, formText };
+      await gateway.markSent(person, shown, NEVER_STOPS);
+    },
     brokerAsksFor: (what, ref) => receive(ref, KIND[what]),
     whileNextJobRuns: (doThis) => {
       gateway.whileRunning = () => {
         gateway.whileRunning = undefined;
         doThis();
       };
+    },
+    addBroker: (name) => {
+      const domain = `${name.toLowerCase().replaceAll(' ', '-')}.example.org`;
+      gateway.brokers = [...gateway.brokers, { key: name, name, email: `privacy@${domain}` }];
+      return Promise.resolve();
+    },
+    publishBrokerList: () => {
+      gateway.brokers = [...gateway.brokers, ...BROKER_LIST];
+    },
+    isPeopleSearch: (brokerKey) =>
+      gateway.brokers.some(({ key, peopleSearch }) => key === brokerKey && peopleSearch),
+    waitingTimeIsOver: () => {
+      clock.advanceMs(40 * 24 * 60 * 60 * 1000);
+    },
+    sendAll: async () => {
+      const before = gateway.delivered.length;
+      const { waiting } = await gateway.readRecord(person);
+      const what = { approved: waiting, acceptFirstLetterWarning: true };
+      await gateway.sendQueued(person, MAILBOX, what, NEVER_STOPS);
+      return gateway.delivered.slice(before).map(({ letter }) => letter.to);
     },
   };
 }
@@ -216,8 +268,11 @@ describe('[contract-tests] the fake gateway', () => {
     const went = clock.now();
     await gateway.markSent(person, letter, NEVER_STOPS);
     clock.advanceMs(1_000);
-    expect((await read('moved')).requests).toMatchObject([{ state: 'draft', sentAt: went }]);
-    await gateway.markSent(person, letter, NEVER_STOPS);
+    const moved = await read('moved');
+    expect(moved.requests).toMatchObject([{ state: 'draft', sentAt: went }]);
+    const [again] = moved.waiting;
+    if (again === undefined) throw new Error('Expected it again');
+    await gateway.markSent(person, again, NEVER_STOPS);
     const { requests, waiting } = await read('wants_id', 'received');
     expect(requests).toMatchObject([{ sentAt: went }]);
     expect(waiting).toMatchObject([{ ref, kind: 'answer' }]);
@@ -237,7 +292,9 @@ describe('[contract-tests] the fake gateway', () => {
     expect((await requestIn(harness, first.ref)).state).toBe('draft');
     await harness.letterWent(first.ref);
     await harness.brokerAsksFor('another address', first.ref);
-    await expect(gateway.setAside(person, first, NEVER_STOPS)).rejects.toMatchObject({
+    const [again] = (await gateway.readRecord(person)).waiting;
+    if (again === undefined) throw new Error('Expected it again');
+    await expect(gateway.setAside(person, again, NEVER_STOPS)).rejects.toMatchObject({
       problem: 'refused',
     });
   });
@@ -322,11 +379,17 @@ describe('[contract-tests] the fake gateway', () => {
     const [first] = await twoLetters(harness);
     await harness.letterWent(first.ref);
     gateway.classify = (text) => (text.includes('deleted') ? 'done' : 'unclear');
-    expect(await gateway.addReply(person, { text: 'We deleted it.' }, NEVER_STOPS)).toEqual({
-      recorded: false,
-      because: 'which-request',
-      mayAnswer: [first.ref],
-    });
+    // As upstream does, it goes by the name of the company, and has none to offer without it.
+    for (const [text, mayAnswer] of [
+      ['We deleted it.', []],
+      ['We at Alpha Synthetic deleted it.', [first.ref]],
+    ] as const) {
+      expect(await gateway.addReply(person, { text }, NEVER_STOPS)).toEqual({
+        recorded: false,
+        because: 'which-request',
+        mayAnswer,
+      });
+    }
     expect(
       await gateway.addReply(person, { text: 'We deleted it.', ref: first.ref }, NEVER_STOPS),
     ).toEqual({
