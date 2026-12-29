@@ -19,20 +19,19 @@ export function asUpstreamUses(text: string): string {
 const isControl = (unit = 0): boolean =>
   (unit < 0x20 && unit !== 0x09 && unit !== 0x0a) || (unit >= 0x7f && unit <= 0x9f);
 
-/**
- * In characters, for a broker's name and address. The longest on upstream's list has 68. Each is given
- * with every request and letter of the broker, so a very long one would take all of the app's memory.
- */
-export const LONGEST_NAME = 500;
-
 /** The same for a broker's name, which upstream then also puts on one line. */
 export function nameAsUpstreamUses(name: string): string {
   const used = asUpstreamUses(name);
   return used === name ? name : used.trim().split(/\s+/).join(' ');
 }
 
-/** Whether a person would see all of a text that has to fit on one line, such as an address. */
-export const isShownWhole = (text: string): boolean => !/[\p{C}\p{Zl}\p{Zp}]/u.test(text);
+/**
+ * Whether a text that has to fit on one line, such as an address, is without characters that hide,
+ * turn around or break it. One that Node does not know yet is fine: upstream's Python can be newer, and
+ * takes any letter from a reply that names an address.
+ */
+export const isShownWhole = (text: string): boolean =>
+  !/[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}]/u.test(text);
 
 /** A text with half a character in it cannot be sent, and would be shown as something else. */
 export const isWhole = (text: string): boolean => !/\p{Cs}/u.test(text);

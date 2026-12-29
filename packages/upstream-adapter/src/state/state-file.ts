@@ -6,16 +6,17 @@ import { DamagedStateError } from './errors.js';
 
 /**
  * A record with a request for each of the 743 brokers on the list that a person can write to, all of
- * them answered, has 2.1 MB and 37 thousand parts. Upstream asks each broker again after half a year,
- * which adds up to 1.8 MB and 29 thousand parts. So both limits leave room for about eight years of the
- * most that a person can do.
+ * them answered, has 2.1 MB. Upstream asks each broker again after half a year, which adds up to
+ * 1.8 MB. So this leaves room for about eight years of the most that a person can do. Mail can fill it
+ * sooner: upstream keeps the Message-ID of each mail it reads, whole.
  */
 export const LARGEST_RECORD = 32 * 1024 * 1024;
 
 /**
- * How many `{`, `[` and `,` a record can have, about one for each value. A small value takes far more
- * time and memory than its bytes. The slowest file found within both limits holds up the app for about
- * 1.5 seconds and takes 300 MB; nothing but a file made for that comes near it.
+ * How many records, lists and fields a record can have: `{`, `[` and `:` outside its texts. They take
+ * far more time and memory than their bytes. A real record as large as the limit above has about half
+ * as many. Commas do not count, because a list gets longer with each mail, and no mail may lead to a
+ * record that is refused here.
  */
 export const MOST_PARTS = 500_000;
 
@@ -84,10 +85,18 @@ export async function readWhole(file: OpenFile): Promise<Buffer> {
   return bytes.subarray(0, size);
 }
 
-/** Also counts what is inside a text, which only makes the limit stricter. */
+const [QUOTE, BACKSLASH, COLON, BRACKET, BRACE] = Buffer.from('"\\:[{');
+
+/** Counts nothing inside a text: whoever writes a mail decides what some of them hold. */
 function notCrowded(bytes: Buffer): Buffer {
   let parts = 0;
-  for (const byte of bytes) if (byte === 0x2c || byte === 0x5b || byte === 0x7b) parts += 1;
+  let inText = false;
+  for (let at = 0; at < bytes.length; at += 1) {
+    const byte = bytes[at];
+    if (byte === QUOTE) inText = !inText;
+    else if (inText) at += byte === BACKSLASH ? 1 : 0;
+    else if (byte === COLON || byte === BRACKET || byte === BRACE) parts += 1;
+  }
   if (parts > MOST_PARTS) throw new DamagedStateError('it has too many parts');
   return bytes;
 }

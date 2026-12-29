@@ -2,7 +2,7 @@ import type { WaitingLetter } from '@unlisted/core';
 import { DamagedStateError } from './errors.js';
 import { flag, isRecord, isString, own, type JsonRecord } from './json.js';
 import type { RequestView, UpstreamStateView } from './state-view.js';
-import { asUpstreamUses, isShownWhole, isWhole, LONGEST_NAME } from './upstream-text.js';
+import { asUpstreamUses, isShownWhole, isWhole } from './upstream-text.js';
 
 /**
  * The letters that wait, in the order upstream sends them: as `records.unsent` and
@@ -88,7 +88,7 @@ function findRecipient(broker: unknown, brokerName: string): Recipient | undefin
   if (!isRecord(broker)) throw new DamagedStateError('a letter waits for an unknown broker');
   const to = own(broker, 'email') ?? '';
   if (to === '' || flag(broker, 'left_out', 'a broker')) return undefined;
-  if (!isString(to) || to.length > LONGEST_NAME || !isShownWhole(to) || !isWhole(brokerName)) {
+  if (!isString(to) || !isShownWhole(to) || !isWhole(brokerName)) {
     throw new DamagedStateError('a letter waits for a broker without a usable name or address');
   }
   return { brokerName, to, byHandOnly: flag(broker, 'unseen', 'a broker') };

@@ -2,7 +2,7 @@ import { asRequestRef } from '@unlisted/core';
 import { DamagedStateError } from './errors.js';
 import { isRecord, isString, isStrings, own, parseJsonRecord, type JsonRecord } from './json.js';
 import type { QueuedMail, RequestView, UpstreamStateView } from './state-view.js';
-import { LONGEST_NAME, nameAsUpstreamUses } from './upstream-text.js';
+import { nameAsUpstreamUses } from './upstream-text.js';
 
 /**
  * Reads the text of upstream's `state.json`. Unknown keys and missing optional ones are normal. A
@@ -137,10 +137,7 @@ function present<K extends string, V>(key: K, value: V | undefined): Partial<Rec
 
 function brokerName(broker: unknown): string | undefined {
   const name = isRecord(broker) ? own(broker, 'name') : undefined;
-  if (!isString(name)) return undefined;
-  if (name.length > LONGEST_NAME)
-    throw new DamagedStateError('a broker has a name that is too long');
-  return nameAsUpstreamUses(name);
+  return isString(name) ? nameAsUpstreamUses(name) : undefined;
 }
 
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
