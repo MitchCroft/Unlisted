@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import {
   existsSync,
   mkdirSync,
@@ -11,6 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { connect } from 'node:tls';
 import { FakeImapServer, FakeSmtpServer, RecordingLogger } from '@unlisted/testing';
 import {
   buildJobEnvironment,
@@ -66,6 +68,9 @@ export interface Broker {
 export interface Letter {
   readonly ref: string;
   readonly to: string;
+}
+
+export interface SentLetter extends Letter {
   readonly messageId: string;
 }
 
@@ -153,16 +158,30 @@ export class Person {
     return person;
   }
 
-  /** Writes a first letter to every broker, in the order they were added, and sends them. */
-  async sendLetters(): Promise<Letter[]> {
-    const { letters } = (await this.call('fdb_write_letters')) as { letters: Letter[] };
+  /** Writes a first letter to every broker that has none, in the order they were added. */
+  async writeLetters(args: ToolArguments = {}): Promise<Letter[]> {
+    const { letters } = (await this.call('fdb_write_letters', args)) as { letters: Letter[] };
+    return letters.map(({ ref, to }) => ({ ref, to }));
+  }
+
+  /**
+   * Writes the letters and says that the person sent them by hand. That is quicker than sending,
+   * because upstream waits two seconds between letters, but upstream then knows no Message-ID.
+   */
+  async recordLetters(): Promise<Letter[]> {
+    const letters = await this.writeLetters();
+    await this.call('fdb_mark_sent', { refs: letters.map(({ ref }) => ref).join(',') });
+    return letters;
+  }
+
+  /** Writes one letter and sends it. */
+  async sendLetter(): Promise<SentLetter> {
+    const [letter] = await this.writeLetters({ limit: '1' });
     await this.call('fdb_send', { accept_warning: 'yes' });
-    return letters.map(({ ref, to }) => {
-      const raw = this.smtp.messages.find((sent) => sent.envelopeTo[0] === to)?.raw ?? '';
-      const messageId = /^Message-ID:\s*(<[^>]*>)/im.exec(raw)?.[1];
-      if (messageId === undefined) throw new Error('The mail server did not get the letter');
-      return { ref, to, messageId };
-    });
+    const raw = this.smtp.messages[0]?.raw ?? '';
+    const messageId = /^Message-ID:\s*(<[^>]*>)/im.exec(raw)?.[1];
+    if (letter === undefined || messageId === undefined) throw new Error('No letter was sent');
+    return { ...letter, messageId };
   }
 
   /** Puts a mail in the person's mailbox. */
@@ -185,6 +204,24 @@ export class Person {
     });
   }
   private received = 0;
+
+  /** How many mails in the inbox no mail program has marked as read. */
+  async unread(): Promise<number> {
+    const socket = connect({
+      port: this.imap.port,
+      host: this.imap.host,
+      ca: this.imap.certificatePem,
+    });
+    let answer = '';
+    socket.setEncoding('utf8').on('data', (text: string) => {
+      answer += text;
+    });
+    socket.write(`a LOGIN "${EMAIL}" "${PASSWORD}"\r\nb STATUS INBOX (UNSEEN)\r\nc LOGOUT\r\n`);
+    await once(socket, 'close');
+    const count = /\(UNSEEN (\d+)\)/.exec(answer)?.[1];
+    if (count === undefined) throw new Error('The mailbox did not say how many mails are unread');
+    return Number(count);
+  }
 
   async checkInbox(options?: CallOptions): Promise<InboxAnswer> {
     return (await this.call('fdb_check_inbox', {}, options)) as InboxAnswer;

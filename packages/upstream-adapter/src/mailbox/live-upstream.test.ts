@@ -1,0 +1,362 @@
+import { connect, createServer, type AddressInfo } from 'node:net';
+import { networkInterfaces } from 'node:os';
+import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
+import type { MailEnvironment } from '../job-environment.js';
+import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import {
+  EMAIL,
+  installUpstream,
+  Person,
+  type Broker,
+  type Installation,
+  type Letter,
+  type PersonOptions,
+  type SentLetter,
+} from './person.test-helper.js';
+
+// How upstream reads replies, and what it does when a mail server refuses or disappears
+// (docs/research/upstream-findings.md, sections 6, 7 and 9), on the real pinned release: see
+// docs/upstream/versioning.md. Interrupted sending is covered beside the MCP client.
+const upstreamDirectory = liveUpstreamDirectory('the mailbox contract test', {
+  environment: process.env,
+  networkInterfaces: networkInterfaces(),
+  warn: console.warn,
+});
+
+const ALPHA: Broker = { name: 'Alpha Synthetic', email: 'privacy@alpha.example.net' };
+const BRAVO: Broker = { name: 'Bravo Synthetic', email: 'privacy@bravo.example.net' };
+const RECEIVED = 'We have received your request.';
+const DELETED = 'Your personal data has been deleted.';
+const ID_DEMAND = 'Please send a copy of your government-issued photo ID.';
+
+describe
+  .skipIf(upstreamDirectory === undefined)
+  .concurrent(
+    '[contract-tests] upstream mailbox (skipped unless UNLISTED_UPSTREAM_DIR is set)',
+    { timeout: 60_000 },
+    () => {
+      let upstream: Installation;
+
+      beforeAll(() => {
+        upstream = installUpstream(upstreamDirectory ?? '');
+      });
+      afterAll(() => {
+        upstream.remove();
+      });
+
+      // Tests that run side by side have to use their own onTestFinished, not the global one.
+      const create = (test: TestContext, options?: PersonOptions): Promise<Person> =>
+        Person.create(upstream.python, test.onTestFinished, options);
+
+      /** A person who has written to Alpha. */
+      async function writtenToAlpha(
+        test: TestContext,
+        profile?: PersonOptions['profile'],
+      ): Promise<{ person: Person; letter: SentLetter }> {
+        const person = await create(test, {
+          brokers: [ALPHA],
+          ...(profile === undefined ? {} : { profile }),
+        });
+        return { person, letter: await person.sendLetter() };
+      }
+
+      describe('which mail counts', () => {
+        it('acts on a reply that quotes the reference, once, and gives neither its text nor its ID', async (test) => {
+          const { person, letter } = await writtenToAlpha(test);
+          person.receive({ from: ALPHA.email, subject: `Re: [${letter.ref}]`, body: ID_DEMAND });
+
+          const { replies, ...rest } = await person.checkInbox();
+          expect(rest).toMatchObject({ new_replies: 1 });
+          expect(replies).toMatchObject([
+            { ref: letter.ref, kind: 'wants_id', answer: { kind: 'wants_id' } },
+          ]);
+          expect(Object.keys(replies[0] ?? {}).sort()).toEqual([
+            'answer',
+            'broker',
+            'kind',
+            'meaning',
+            'ref',
+          ]);
+          expect(JSON.stringify(replies)).not.toContain(ID_DEMAND);
+          expect(await person.request(letter)).toMatchObject({ state: 'answered' });
+          expect(person.smtp.messages).toHaveLength(1);
+
+          expect(await person.checkInbox()).toMatchObject({ new_replies: 0, replies: [] });
+          expect(await person.unread()).toBe(1);
+        });
+
+        it('acts on a reply that only answers the Message-ID of the letter', async (test) => {
+          const { person, letter } = await writtenToAlpha(test);
+          person.receive({
+            from: ALPHA.email,
+            body: DELETED,
+            headers: [`In-Reply-To: ${letter.messageId}`],
+          });
+          expect((await person.checkInbox()).replies).toMatchObject([
+            { ref: letter.ref, kind: 'done' },
+          ]);
+          expect(await person.states([letter])).toEqual(['done']);
+        });
+
+        it.for([
+          ['the broker, without a reference', ALPHA.email, false, [], 'unconfirmed'],
+          ['someone else, with the reference', 'someone@example.com', true, [], 'stranger'],
+          [
+            'the broker, but the provider found it forged',
+            ALPHA.email,
+            true,
+            ['Authentication-Results: mx.example.org; dmarc=fail header.from=alpha.example.net'],
+            'unconfirmed',
+          ],
+        ] as const)(
+          'lists mail from %s, and changes nothing',
+          async ([, from, quoted, headers, kind], test) => {
+            const { person, letter } = await writtenToAlpha(test);
+            const subject = quoted ? `Re: [${letter.ref}]` : 'Your data';
+            person.receive({ from, subject, body: DELETED, headers });
+            expect((await person.checkInbox()).replies).toMatchObject([
+              { ref: letter.ref, kind, answer: null },
+            ]);
+            expect(await person.states([letter])).toEqual(['sent']);
+          },
+        );
+
+        it.for([
+          ['believes one from the provider of the person', 'example.org', false, 'bounced'],
+          ['believes one with the Message-ID of the letter', 'example.com', true, 'bounced'],
+          ['does not believe any other', 'example.com', false, 'sent'],
+        ] as const)('bounces: %s', async ([, domain, withId, state], test) => {
+          const { person, letter } = await writtenToAlpha(test);
+          person.receive({
+            from: `mailer-daemon@${domain}`,
+            subject: 'Undelivered Mail Returned to Sender',
+            body: [
+              `Delivery to ${letter.to} failed: user unknown.`,
+              `Subject: [${letter.ref}]`,
+              ...(withId ? [`Message-ID: ${letter.messageId}`] : []),
+            ].join('\n'),
+          });
+          expect((await person.checkInbox()).replies).toMatchObject([
+            { ref: letter.ref, kind: state === 'sent' ? 'unconfirmed' : 'bounced' },
+          ]);
+          expect(await person.states([letter])).toEqual([state]);
+        });
+
+        it('says nothing about other mail, or a copy of a letter sent from an alias', async (test) => {
+          const person = await create(test, { brokers: [ALPHA] });
+          person.editState((state) => {
+            Object.assign(state['profile'] as object, { alias_domain: 'optout.example.com' });
+          });
+          const letter = await person.sendLetter();
+          expect(person.smtp.messages[0]?.envelopeFrom).toBe('alpha-synthetic@optout.example.com');
+          const copy = { from: 'alpha-synthetic@optout.example.com', body: DELETED };
+          person.receive({ ...copy, subject: `[${letter.ref}]` });
+          person.receive({ from: 'friend@example.com', body: DELETED });
+
+          expect(await person.checkInbox()).toMatchObject({ new_replies: 0, replies: [] });
+          expect(await person.states([letter])).toEqual(['sent']);
+        });
+      });
+
+      describe('folders', () => {
+        // One reply in the inbox and one in the folder that the server marks as junk.
+        it.for([
+          ['no choice: the inbox and the junk folder', undefined, ['acknowledged', 'done'], []],
+          ['only the spam folder: not the inbox', '[Gmail]/Spam', ['sent', 'done'], []],
+          ['both: both', 'INBOX, [Gmail]/Spam', ['acknowledged', 'done'], []],
+          [
+            'one that does not exist: it is named',
+            'INBOX,Nope',
+            ['acknowledged', 'sent'],
+            ['Nope'],
+          ],
+        ] as const)('%s', async ([, folders, states, missing], test) => {
+          const person = await create(test, { brokers: [ALPHA, BRAVO] });
+          const letters = await person.recordLetters();
+          const [alpha, bravo] = letters;
+          person.receive({ from: ALPHA.email, subject: `[${alpha?.ref ?? ''}]`, body: RECEIVED });
+          person.receive(
+            { from: BRAVO.email, subject: `[${bravo?.ref ?? ''}]`, body: DELETED },
+            person.imap.spamFolder,
+          );
+          if (folders !== undefined) person.settings = { FDB_IMAP_FOLDERS: folders };
+
+          expect((await person.checkInbox()).folders_not_found ?? []).toEqual(missing);
+          expect(await person.states(letters)).toEqual(states);
+        });
+
+        it('logs in and checks the folders before any letter was sent, and reads no mail', async (test) => {
+          const person = await create(test);
+          person.receive({ from: ALPHA.email, body: DELETED });
+          person.settings = { FDB_IMAP_FOLDERS: 'INBOX,Nope' };
+          expect(await person.checkInbox()).toEqual({
+            new_replies: 0,
+            replies: [],
+            folders_not_found: ['Nope'],
+          });
+          person.settings = { FDB_SMTP_PASS: 'wrong' };
+          expect(await person.refusal('fdb_check_inbox')).toContain('Your mailbox said no');
+        });
+      });
+
+      describe('reply_only', () => {
+        const KNOWN = 'zoe.known@example.com';
+        const profile = { email2: KNOWN, reply_only: 'yes' };
+
+        it('is refused without an address that brokers know', async (test) => {
+          const person = await create(test);
+          const setup = { name: 'Zoë Example', email: EMAIL, place: 'australia' };
+          expect(await person.refusal('fdb_setup', { ...setup, reply_only: 'yes' })).toContain(
+            'needs the address brokers know',
+          );
+        });
+
+        it('sends from the new address, names only the known one, and reads the reply', async (test) => {
+          const { person, letter } = await writtenToAlpha(test, profile);
+          const sent = person.smtp.messages[0];
+          expect(sent?.envelopeFrom).toBe(EMAIL);
+          expect(sent?.raw).toMatch(new RegExp(`^From: ${EMAIL}\r$`, 'm'));
+          const { body } = await person.request(letter);
+          expect(body).toContain(`Email address: ${KNOWN}`);
+          expect(body).not.toContain(`mail address: ${EMAIL}`);
+          expect(body).toContain(`I am writing from ${EMAIL}, an address I use only for`);
+
+          // A search by the new address finds nothing, whatever they hold.
+          person.receive({
+            from: ALPHA.email,
+            subject: `Re: [${letter.ref}]`,
+            body: 'We found no data associated with your email address.',
+          });
+          const [reply] = (await person.checkInbox()).replies;
+          expect(reply).toMatchObject({ kind: 'no_record', answer: { kind: 'partial' } });
+          expect(reply?.answer?.body).toContain(KNOWN);
+          expect(await person.states([letter])).toEqual(['answered']);
+        });
+      });
+
+      describe('failures', () => {
+        const CLOSED = '1';
+        it.for<[string, MailEnvironment, string, string]>([
+          [
+            'a wrong password',
+            { FDB_SMTP_PASS: 'wrong' },
+            '535',
+            'Your mailbox said no ([AUTHENTICATIONFAILED]',
+          ],
+          [
+            'a server that is down',
+            { FDB_SMTP_PORT: CLOSED, FDB_IMAP_HOST: `localhost:${CLOSED}` },
+            'Connection refused',
+            'Connection refused',
+          ],
+          [
+            'a certificate that is not trusted',
+            { FDB_MAIL_CA_FILE: '' },
+            'certificate verify failed',
+            'Could not verify the mail server certificate',
+          ],
+        ])(
+          '%s is refused with a reason, changes nothing, and works again once put right',
+          async ([, settings, sending, reading], test) => {
+            const person = await create(test, { brokers: [ALPHA, BRAVO] });
+            const letters = await person.writeLetters({ limit: '1' });
+            const before = person.savedState;
+            person.settings = settings;
+            expect(await person.refusal('fdb_send', { accept_warning: 'yes' })).toContain(sending);
+            expect(await person.refusal('fdb_check_inbox')).toContain(reading);
+            expect(person.savedState).toBe(before);
+            expect(person.smtp.messages).toEqual([]);
+
+            person.settings = {};
+            await person.call('fdb_send', { accept_warning: 'yes' });
+            expect(await person.states(letters)).toEqual(['sent']);
+            expect(await person.checkInbox()).toMatchObject({ new_replies: 0 });
+          },
+        );
+
+        it('a command says what is wrong and exits with 1', async (test) => {
+          const { person } = await writtenToAlpha(test);
+          person.settings = { FDB_SMTP_PASS: 'wrong' };
+          expect(await person.command('inbox')).toEqual({
+            code: 1,
+            output: expect.stringContaining('It wants an app password') as string,
+          });
+        });
+
+        /** Two replies: the second is long, and the connection fails in the middle of it. */
+        async function interruptedRead(
+          test: TestContext,
+          failure: 'drops' | 'stalls',
+        ): Promise<{ person: Person; letters: Letter[]; reconnect: () => void }> {
+          const person = await create(test, { brokers: [ALPHA, BRAVO] });
+          const letters = await person.recordLetters();
+          for (const [index, body] of [
+            DELETED,
+            `${RECEIVED}\n${`${'x'.repeat(70)}\n`.repeat(6_000)}`,
+          ].entries()) {
+            const letter = letters[index];
+            person.receive({ from: letter?.to ?? '', subject: `[${letter?.ref ?? ''}]`, body });
+          }
+          const relay = createServer((client) => {
+            const server = connect(person.imap.port, person.imap.host);
+            let passed = 0;
+            client.pipe(server);
+            server.on('data', (data) => {
+              passed += data.length;
+              if (passed < 100_000) client.write(data);
+              else if (failure === 'drops') client.destroy();
+            });
+            client.on('error', () => server.destroy());
+            client.on('close', () => server.destroy());
+            server.on('error', () => client.destroy());
+            server.on('close', () => client.destroy());
+          });
+          await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
+          test.onTestFinished(() => {
+            relay.close();
+          });
+          const { port } = relay.address() as AddressInfo;
+          person.settings = { FDB_IMAP_HOST: `localhost:${String(port)}` };
+          return {
+            person,
+            letters,
+            reconnect: () => {
+              person.settings = {};
+            },
+          };
+        }
+
+        it.for([
+          ['drops', undefined, { message: expect.stringContaining('was refused') as string }],
+          // Upstream would wait two minutes for a silent server, so the app's own limit comes first.
+          ['stalls', { timeoutMs: 3_000 }, { failure: 'timeout' }],
+        ] as const)(
+          'a read over a connection that %s keeps nothing over MCP, so the next one reads it all',
+          async ([failure, options, error], test) => {
+            const { person, letters, reconnect } = await interruptedRead(test, failure);
+            const before = person.savedState;
+            await expect(person.checkInbox(options)).rejects.toMatchObject(error);
+            expect(person.savedState).toBe(before);
+
+            reconnect();
+            expect(await person.checkInbox()).toMatchObject({ new_replies: 2 });
+            expect(await person.states(letters)).toEqual(['done', 'acknowledged']);
+          },
+        );
+
+        it('the inbox command keeps what it read, and never shows it', async (test) => {
+          const { person, letters, reconnect } = await interruptedRead(test, 'drops');
+          const broken = await person.command('inbox');
+          expect(broken.code).toBe(1);
+          expect(broken.output).not.toContain(ALPHA.name);
+          expect(await person.states(letters)).toEqual(['done', 'sent']);
+
+          reconnect();
+          const next = await person.command('inbox');
+          expect(next.output).toContain(BRAVO.name);
+          expect(next.output).not.toContain(ALPHA.name);
+          expect(await person.states(letters)).toEqual(['done', 'acknowledged']);
+        });
+      });
+    },
+  );
