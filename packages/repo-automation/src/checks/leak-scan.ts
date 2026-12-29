@@ -30,9 +30,9 @@ export interface AllowedValue {
   readonly file: string;
   readonly rule: LeakRule;
   /**
-   * What the rule finds. For a private key that is its first line and the next one, and for a file
-   * that cannot be scanned it is the SHA-256 of the file. Join it from parts, because the scan reads
-   * the list of these too.
+   * What the rule finds, joined from parts, because the scan reads the list of these too. For a file
+   * that cannot be scanned it is the SHA-256 of the file. For a private key it is the SHA-256 of the
+   * whole key, from the first dash to the last, without a line break at the end.
    */
   readonly value: string;
   readonly reason: string;
@@ -52,7 +52,19 @@ const NAMED_TOKEN = /[?&](?:token|key|code|auth|sig|signature|id)=[^&#]/i;
 const hasOpaquePart = (path: string): boolean =>
   path.split(/[^\w-]+/).some((part) => part.length >= 16 && /\d/.test(part) && /[a-z]/i.test(part));
 
-const PRIVATE_KEY = /-----BEGIN (?:[A-Z\d]+ )*PRIVATE KEY(?: BLOCK)?-----.*/;
+const PRIVATE_KEY = /-----BEGIN ((?:[A-Z\d]+ )*PRIVATE KEY(?: BLOCK)?-----)/g;
+
+const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
+
+/** The key at the start of a text, up to its own end line, or undefined if it has none. */
+function wholeKey(text: string, label: string): string | undefined {
+  const end = `-----END ${label}`;
+  const length = text.indexOf(end);
+  const next = text.indexOf('-----BEGIN ', 1);
+  if (length < 0 || (next >= 0 && next < length)) return undefined;
+  return text.slice(0, length + end.length);
+}
+
 /** The services whose tokens are known, for docs/architecture/testing.md: keep the two in step. */
 const ACCESS_TOKEN = new RegExp(
   [
@@ -91,9 +103,13 @@ const PHONE_SHAPES = [
   String.raw`${BEFORE}\(?0[1-9]${digits(8, 9)}${AFTER}`,
   // North American, only when split in the usual way.
   String.raw`${BEFORE}(?:\([2-9]\d\d\) ?|[2-9]\d\d[ .\u00a0-])\d{3}[ .\u00a0-]\d{4}${AFTER}`,
-  // In a field that says so, any eight digits.
-  String.raw`(?<=(?:phone|mobile|(?:\b|_)tel)(?:_?(?:number|no))?["']?\s*[:=]\s*["']?)\(?\d${digits(7, 14)}(?!\w)`,
 ].map((shape) => new RegExp(shape, 'gi'));
+
+/** Any eight digits in a field that says it holds a phone number. */
+const PHONE_FIELD = new RegExp(
+  String.raw`(?<=(?:phone|mobile|fax|(?:\b|_)tel)(?:_?(?:number|no))?["']?\s{0,9}[:=]\s{0,9}["']?)\(?\d${digits(7, 14)}(?!\w)`,
+  'gi',
+);
 
 /** Any eight digits. Only for recorded texts: elsewhere most of these are something else. */
 const EIGHT_DIGITS = new RegExp(String.raw`(?<!\w|\w-)\+?\(?\d${digits(7, 30)}(?!\w)`, 'g');
@@ -143,15 +159,19 @@ function isOrdinary(value: string, before: string, after: string): boolean {
   const groups = value.split(' ');
   if (groups.length < 3 || !groups.every((group) => /^\d+$/.test(group))) return false;
   if (groups.every((group) => group.length === 1)) return true;
+  const arePairs = groups.every((group) => group.length === 2);
+  // Sizes do not start with a zero, and many phone numbers do. Bytes can, but come in pairs.
+  const mayBeSizes = !groups.some((group) => group.startsWith('0'));
   const numbers = groups.map(Number);
   const steps = numbers.slice(1).map((number, index) => number - (numbers[index] ?? 0));
-  if (steps.every((step) => step === steps[0])) return true;
-  if (steps.every((step) => step > 0)) {
+  if (arePairs || mayBeSizes) {
+    if (steps[0] !== 0 && steps.every((step) => step === steps[0])) return true;
+  }
+  if (mayBeSizes && steps.every((step) => step > 0)) {
     if ([8, 10].some((unit) => numbers.every((number) => number % unit === 0))) return true;
   }
   return (
-    groups.every((group) => group.length === 2) &&
-    (/(?:\b[\da-f]{2} ){2}$/i.test(before) || /^(?: [\da-f]{2}\b){2}/i.test(after))
+    arePairs && (/(?:\b[\da-f]{2} ){2}$/i.test(before) || /^(?: [\da-f]{2}\b){2}/i.test(after))
   );
 }
 
@@ -195,15 +215,15 @@ export function scanText(
   allowed: readonly AllowedValue[] = [],
 ): { findings: Finding[]; used: Set<AllowedValue> } {
   const used = new Set<AllowedValue>();
-  const lines = text.split('\n');
-  const recorded = recordedLines(file, lines);
+  const rawLines = text.split('\n');
+  const lines = rawLines.map(unescape);
+  const recorded = recordedLines(file, rawLines);
   const companies = STATE.test(file) ? companyAddresses(text) : new Set<string>();
 
-  const findings = lines.flatMap((rawLine, index) => {
-    const line = unescape(rawLine);
+  const findings = lines.flatMap((line, index) => {
     const isRecorded = recorded[index] ?? false;
     const rules = new Set<LeakRule>();
-    const report = (rule: LeakRule, value: string): void => {
+    const report = (rule: LeakRule, value: string | undefined): void => {
       if (!isAllowed(allowed, file, rule, value, used)) rules.add(rule);
     };
 
@@ -218,9 +238,10 @@ export function scanText(
         report('email-address', address);
       }
     }
-    const [privateKey] = PRIVATE_KEY.exec(line) ?? [];
-    if (privateKey !== undefined) {
-      report('private-key', `${privateKey}\n${lines[index + 1] ?? ''}`.replaceAll('\r', '').trim());
+    for (const { index: start, 1: label = '' } of line.matchAll(PRIVATE_KEY)) {
+      const rest = [line.slice(start), ...lines.slice(index + 1)].join('\n');
+      const key = wholeKey(rest.replaceAll('\r', ''), label);
+      report('private-key', key === undefined ? undefined : sha256(key));
     }
     for (const [token] of line.matchAll(ACCESS_TOKEN)) report('access-token', token);
 
@@ -235,6 +256,7 @@ export function scanText(
       for (const [value] of phoneNumbers(rest, [EIGHT_DIGITS])) report('phone-number', value);
     } else {
       const rest = plain.replace(LINK, '|').replace(DATE, '|');
+      for (const [value] of phoneNumbers(rest, [PHONE_FIELD])) report('phone-number', value);
       for (const { 0: value, index: start } of phoneNumbers(rest, PHONE_SHAPES)) {
         const end = start + value.length;
         // Enough of the line around it to see two bytes, so that long lines stay quick to read.
@@ -252,14 +274,15 @@ export function scanText(
   return { findings, used };
 }
 
-/** Whether the list allows a value. Notes the entry that does. */
+/** Whether the list allows a value, and notes the entry that does. A key without an end has no value, and is never allowed. */
 function isAllowed(
   allowed: readonly AllowedValue[],
   file: string,
   rule: LeakRule,
-  value: string,
+  value: string | undefined,
   used: Set<AllowedValue>,
 ): boolean {
+  if (value === undefined) return false;
   const entry = allowed.find(
     (one) =>
       one.file === file && one.rule === rule && sameForm(rule, one.value) === sameForm(rule, value),
@@ -290,9 +313,9 @@ function decode(bytes: Buffer): string | undefined {
 /** Folders of installed or built files, and copies of other branches. */
 const NOT_OURS = /(?:^|\/)(?:node_modules|dist|coverage|\.git|\.worktrees|\.claude\/worktrees)$/;
 
-/** What .gitignore keeps out of the repository: real data and keys belong there. */
+/** What .gitignore keeps out of the repository: real data and keys, and what computers add. */
 const PRIVATE_TO_A_MACHINE =
-  /(?:^|\/)(?:data|secrets|tmp|\.env(?:\.(?!example$)[^/]*)?|[^/]*\.(?:key|pem))$/;
+  /(?:^|\/)(?:data|secrets|tmp|\.DS_Store|Thumbs\.db|\.env(?:\.(?!example$)[^/]*)?|[^/]*\.(?:key|pem))$/;
 
 function listFiles(root: string, skip: (path: string) => boolean, folder = ''): string[] {
   return readdirSync(join(root, folder), { withFileTypes: true }).flatMap((entry) => {
@@ -320,10 +343,9 @@ export function scanRepository(
     const text = decode(bytes);
     if (text === undefined) {
       const rule = 'cannot-be-scanned';
-      const hash = createHash('sha256').update(bytes).digest('hex');
       if (
         !NOT_TEXT.has(extname(file).toLowerCase()) &&
-        !isAllowed(options.allowed, file, rule, hash, used)
+        !isAllowed(options.allowed, file, rule, sha256(bytes), used)
       ) {
         findings.push({ file, line: 1, rule });
       }

@@ -82,14 +82,14 @@ Recorded texts are the JSON files in `fixtures/reply-corpus` and `fixtures/upstr
 
 **Known access tokens:** GitHub, AWS key ids, Slack, Google, npm, Anthropic, ntfy, SendGrid, Mailgun, Mailchimp, Brevo, Resend and MailerSend. Tokens of any other service pass. Postmark's do too, because they look like any other UUID.
 
-**A false alarm, or a value that has to stay:** first see whether the text can be written another way, for example long numbers with `_` or commas. Otherwise add an entry to `leak-scan-allowed.ts`: the file, the kind, that one value joined from parts, and the reason. Review looks at each entry, and one that no longer matches anything fails the test. If a kind is often wrong, open an issue about the rule.
+**A false alarm, or a value that has to stay:** first see whether the text can be written another way, for example long numbers with `_` or commas. Otherwise add an entry to `leak-scan-allowed.ts`: the file, the kind, that one value joined from parts, and the reason. For a private key or a file that cannot be scanned, the value is a SHA-256 hash, as the comment on `AllowedValue` says. A private key without its end line cannot be allowed. Review looks at each entry, and one that no longer matches anything fails the test. If a kind is often wrong, open an issue about the rule.
 
 **What it cannot see:**
 
 - names, street addresses, dates of birth, passwords, and tokens of services not listed above;
 - a value that is encoded, or split over several strings or lines;
 - anything inside an image or a font;
-- outside the recorded texts, short or local phone numbers, and numbers in links;
+- outside the recorded texts, short or local phone numbers, numbers in links, and a phone number that reads like a list of sizes, such as `250 500 1000` (a field called phone, mobile or fax finds it all the same);
 - in recorded texts, a web address without `http` in front (the reply corpus has its own test for those);
 - files in `node_modules`, `dist` and `coverage`, even if they were committed by force;
 - on your machine, what `.gitignore` keeps out, such as `.env` and `data/`. On GitHub it reads those too, because there they can only have been committed.
