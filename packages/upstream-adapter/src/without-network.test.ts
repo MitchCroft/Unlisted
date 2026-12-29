@@ -396,7 +396,9 @@ esac
       async (signal) => {
         const script = start(`echo $$ > ${asked}.pid; exec sleep 30`);
         const exit = once(script, 'exit');
-        await vi.waitFor(() => { expect(existsSync(`${asked}.pid`)).toBe(true); }, 5000);
+        await vi.waitFor(() => {
+          expect(existsSync(`${asked}.pid`)).toBe(true);
+        }, 5000);
         script.kill(signal);
         const [status] = (await exit) as [number];
         expect(status).toBe(1);
