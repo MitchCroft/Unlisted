@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { allowedAddresses } from './leak-scan-allowed.js';
-import { scanRepository, scanText } from './leak-scan.js';
+import { allowedValues } from './leak-scan-allowed.js';
+import { scanRepository, scanText, type LeakRule } from './leak-scan.js';
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
 
@@ -13,6 +14,7 @@ const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
 const outsideAddress = ['someone', 'mail.zz'].join('@');
 const realShapedNumber = ['+61', '3', '9123', '4567'].join(' ');
 const letters = (length: number): string => 'aB3dE6gH9k'.repeat(10).slice(0, length);
+const hex = (length: number): string => '3fa94c07be'.repeat(10).slice(0, length);
 
 const rulesIn = (text: string, file = 'src/sample.ts'): string[] =>
   scanText(file, text).findings.map((finding) => finding.rule);
@@ -43,10 +45,20 @@ describe('[leak-scan] every file', () => {
     ['a number with non-breaking spaces', ['0412', '345', '678'].join('\u00a0')],
     ['an American number', ['212', '867', '5309'].join('-')],
     ['an American number in brackets', ['(212)', '867-5309'].join(' ')],
+    ['a mobile split by pairs', ['06', '12', '34', '56', '78'].join(' ')],
+    ['a number after a date', `2026-01-02 ${['0412', '345', '678'].join(' ')}`],
+    ['a number with parts like a date', ['+61', '4', '12', '1999', '12'].join('-')],
     ['a short number in a field that says so', `phone: '${['9123', '4567'].join(' ')}'`],
   ])('finds %s', (_what, text) => {
     expect(rulesIn(`Call ${text} today`)).toEqual(['phone-number']);
   });
+
+  it.each(['phone_number', 'phoneNumber', 'workPhone', 'mobile_no', 'home_tel', '"telephone"'])(
+    'finds a short number in the field %s',
+    (field) => {
+      expect(rulesIn(`${field}: '${['9123', '4567'].join(' ')}'`)).toEqual(['phone-number']);
+    },
+  );
 
   it.each([
     ['a private key', ['-----BEGIN', 'PRIVATE KEY-----'].join(' ')],
@@ -66,6 +78,16 @@ describe('[leak-scan] every file', () => {
     ['Slack', `xoxb-${letters(24)}`],
     ['a Slack webhook', `https://hooks.slack.com/services/T${letters(8)}/B${letters(8)}/x`],
     ['Google', `AIza${letters(35)}`],
+    ['Google, for an app', `GOCSPX-${letters(28)}`],
+    ['Anthropic', `sk-ant-${letters(40)}`],
+    ['SendGrid', `SG.${letters(22)}.${letters(43)}`],
+    ['Mailgun', `key-${hex(32)}`],
+    ['Mailgun, newer', `${hex(32)}-${hex(8)}-${hex(8)}`],
+    ['Mailchimp', `${hex(32)}-us21`],
+    ['Brevo', `xkeysib-${hex(64)}-${letters(16)}`],
+    ['Brevo, for SMTP', `xsmtpsib-${hex(64)}-${letters(16)}`],
+    ['Resend', `re_${letters(8)}_${letters(24)}`],
+    ['MailerSend', `mlsn.${hex(64)}`],
     ['npm', `npm_${letters(36)}`],
     ['ntfy', `tk_${letters(29).toLowerCase()}`],
   ])('finds an access token of %s', (_what, token) => {
@@ -99,6 +121,11 @@ describe('[leak-scan] every file', () => {
     'Mont. Code 30-14-2808, Va. Code 59.1-575, Lei 7593/2025, 0.0123456789',
     'fetch https://example.org/articles/0412345678-how-to',
     'const phone = profile.phone; const phoneDigits = 12;',
+    "const digits = '0123456789'; const back = '9876543210';",
+    '01/02/2026 10:30, 01-02-2026 10:30:15, 2026-01-02 03:04:05, 29.12.2026 07:15',
+    '01 02 03 04 05, 10 20 30 40 50 and 0 1 0 1 1 0 0 1 0 1',
+    '00 61 73 01 23 45 67 89 01 00 00',
+    'sizes 256 512 1024, 480 720 1080 and 300 600 1200',
     'port 5432, 1_000_000, 10000000 bytes, #0412345678ab',
   ])('leaves ordinary numbers alone: %s', (text) => {
     expect(rulesIn(text)).toEqual([]);
@@ -139,6 +166,18 @@ describe('[leak-scan] recorded replies and letters', () => {
   ])('finds %s', (_what, text, rule) => {
     expect(rulesIn(text, corpus)).toEqual([rule]);
     expect(rulesIn(text)).toEqual([]);
+  });
+
+  it.each(['0123456789', '01 02 03 04 05', '256 512 1024'])(
+    'finds a run of digits that is ordinary elsewhere: %s',
+    (text) => {
+      expect(rulesIn(text, corpus)).toEqual(['phone-number']);
+    },
+  );
+
+  // Trying every start of a long part took minutes. Now the test's own time limit is plenty.
+  it('reads a very long link quickly', () => {
+    expect(rulesIn(`https://example.org/${'a'.repeat(400_000)}`, corpus)).toEqual([]);
   });
 
   it.each([
@@ -251,27 +290,86 @@ describe('[leak-scan] the repository', () => {
     expect(scan([], true).findings.map((finding) => finding.file)).toEqual(paths);
   });
 
-  it('accepts an allowed domain only in its own file, and reports an entry that matches nothing', () => {
-    write('a.md', outsideAddress);
+  it.each([
+    ['a database', 'app.db', Buffer.from('SQLite format 3\0')],
+    ['a document', 'a.pdf', Buffer.from([0x25, 0x50, 0x44, 0x46, 0xe2, 0xe3])],
+    ['wide text without its mark', 'a.txt', Buffer.from('hello', 'utf16le')],
+  ])('says so when it cannot read %s', (_what, file, bytes) => {
+    write(file, bytes);
+    expect(scan().findings).toEqual([{ file, line: 1, rule: 'cannot-be-scanned' }]);
+  });
+
+  it.each(['utf16le', 'utf16be'])('reads text saved as %s', (encoding) => {
+    const bytes = Buffer.from(`\ufeffone\n${outsideAddress}`, 'utf16le');
+    write('a.txt', encoding === 'utf16be' ? bytes.swap16() : bytes);
+    expect(scan().findings).toEqual([{ file: 'a.txt', line: 2, rule: 'email-address' }]);
+  });
+
+  it('allows one value of one kind in one file, and nothing else', () => {
+    const other = ['other', 'mail.zz'].join('@');
+    write('a.md', `${outsideAddress}\n${other}`);
     write('b.md', outsideAddress);
-    const used = { file: 'a.md', domain: 'mail.zz', reason: 'made up' };
-    const unused = { file: 'a.md', domain: 'gone.zz', reason: 'made up' };
-    expect(scan([used, unused])).toEqual({
-      findings: [{ file: 'b.md', line: 1, rule: 'email-address' }],
-      unusedAllowed: [unused],
+    const entry = { file: 'a.md', rule: 'email-address', reason: 'made up' } as const;
+    expect(scan([{ ...entry, value: outsideAddress.toUpperCase() }])).toEqual({
+      findings: [
+        { file: 'a.md', line: 2, rule: 'email-address' },
+        { file: 'b.md', line: 1, rule: 'email-address' },
+      ],
+      unusedAllowed: [],
     });
+    expect(scan([{ ...entry, rule: 'phone-number', value: outsideAddress }]).findings).toHaveLength(
+      3,
+    );
+  });
+
+  it('reports an entry that matches nothing, without its value', () => {
+    write('a.md', 'nothing');
+    const entry = { file: 'a.md', rule: 'email-address', reason: 'made up' } as const;
+    expect(scan([{ ...entry, value: outsideAddress }]).unusedAllowed).toEqual([entry]);
+  });
+
+  const token = `ghp_${letters(40)}`;
+  const key = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ');
+  it.each<[LeakRule, string, string, string]>([
+    ['phone-number', 'a.md', `Call ${realShapedNumber}.`, realShapedNumber.replaceAll(' ', '')],
+    ['access-token', 'a.md', token, token],
+    ['private-key', 'a.md', `${key}\nabc\n`, `${key}\nabc`],
+    ['link-token', corpus, 'https://example.org/r?token=abc', 'https://example.org/r?token=abc'],
+    ['outside-link', corpus, 'https://broker.zz/a', 'https://broker.zz/a'],
+    ['host-without-domain', corpus, 'http://intranet/x', 'http://intranet/x'],
+    ['host-without-domain', corpus, 'x@localhost', 'x@localhost'],
+    ['cannot-be-scanned', 'a.db', 'a\0b', createHash('sha256').update('a\0b').digest('hex')],
+  ])('can allow one value of the kind %s', (rule, file, text, value) => {
+    write(file, text);
+    const entry = { file, rule, reason: 'made up' };
+    expect(scan([{ ...entry, value }])).toEqual({ findings: [], unusedAllowed: [] });
+    expect(scan([{ ...entry, value: `${value}0` }]).findings).toEqual([{ file, line: 1, rule }]);
+  });
+
+  it('does not let one allowed private key hide another', () => {
+    write('a.md', `${key}\nabc\n${key}\ndef\n`);
+    const allowed = {
+      file: 'a.md',
+      rule: 'private-key',
+      value: `${key}\nabc`,
+      reason: 'x',
+    } as const;
+    expect(scan([allowed]).findings).toEqual([{ file: 'a.md', line: 3, rule: 'private-key' }]);
   });
 
   it('gives a reason for everything it allows', () => {
-    expect(allowedAddresses.filter(({ reason }) => reason.trim() === '')).toEqual([]);
+    expect(allowedValues.filter(({ reason }) => reason.trim() === '')).toEqual([]);
   });
 
   // On GitHub the checkout holds only committed files, so nothing there is private to a machine.
   it('finds nothing in this repository', () => {
     const result = scanRepository(repoRoot, {
-      allowed: allowedAddresses,
+      allowed: allowedValues,
       onlyCommittedFiles: process.env['GITHUB_ACTIONS'] === 'true',
     });
-    expect(result).toEqual({ findings: [], unusedAllowed: [] });
+    expect(result, 'What to do: "Leak check" in docs/architecture/testing.md').toEqual({
+      findings: [],
+      unusedAllowed: [],
+    });
   });
 });

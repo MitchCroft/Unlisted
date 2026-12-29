@@ -100,9 +100,10 @@ describe('[test-egress] connections to other machines', () => {
     server.listen(path);
     await once(server, 'listening');
     try {
-      const socket = connect(path);
-      await once(socket, 'connect');
-      socket.destroy();
+      for (const socket of [connect(path), connect({ path })]) {
+        await once(socket, 'connect');
+        socket.destroy();
+      }
       guard.check();
     } finally {
       server.close();
