@@ -9,7 +9,12 @@ const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const topLevelFile = fileURLToPath(new URL('../../core/src/index.ts', import.meta.url));
 const nestedFile = fileURLToPath(new URL('../../core/src/access/authorise.ts', import.meta.url));
 
-const purityRules = ['no-restricted-imports', 'no-restricted-syntax'];
+const purityRules = [
+  'no-restricted-imports',
+  'no-restricted-syntax',
+  'no-restricted-globals',
+  'no-undef',
+];
 
 const eslint = new ESLint({
   cwd: repoRoot,
@@ -46,6 +51,10 @@ describe('[core-is-pure] lint rule for imports in packages/core', () => {
     'pg',
     '@electric-sql/pglite',
     '@unlisted/db',
+    '@unlisted/auth-local',
+    '@unlisted/testing',
+    'a-package-nobody-has-named',
+    '#subpath',
     'node:fs',
     'fs',
     'fs/promises',
@@ -89,8 +98,14 @@ describe('[core-is-pure] lint rule for imports in packages/core', () => {
     [topLevelFile, './access/../../../testing/src/index.js'],
     [topLevelFile, './access/./../../../testing/src/index.js'],
     [nestedFile, '../events/../../../testing/src/index.js'],
+    [topLevelFile, '..\\..\\testing\\src\\index.js'],
+    [topLevelFile, './access\\..\\..\\..\\testing\\src\\index.js'],
+    [topLevelFile, '/srv/unlisted/packages/testing/src/index.js'],
+    [topLevelFile, 'C:/unlisted/packages/testing/src/index.js'],
+    [topLevelFile, 'C:\\unlisted\\packages\\testing\\src\\index.js'],
+    [topLevelFile, 'file:///srv/unlisted/packages/testing/src/index.js'],
   ])(
-    'refuses, in %s, the relative path %s into another package',
+    'refuses, in %s, the path %s into another package',
     async (filePath, name) => {
       const source = `import * as sample from '${name}';\nvoid sample;\n`;
       expect(await lintInCore(source, filePath)).toEqual(['no-restricted-imports']);
@@ -108,6 +123,64 @@ describe('[core-is-pure] lint rule for imports in packages/core', () => {
     async (filePath, name) => {
       const source = `import * as sample from '${name}';\nvoid sample;\n`;
       expect(await lintInCore(source, filePath)).toEqual([]);
+    },
+    timeout,
+  );
+
+  it.each([
+    ['process.env', 'no-undef'],
+    ["process.getBuiltinModule('fs')", 'no-undef'],
+    ["Buffer.from('sample')", 'no-undef'],
+    ["fetch('https://example.org')", 'no-undef'],
+    ["require('fs')", 'no-undef'],
+    ['global', 'no-undef'],
+    ['typeof process', 'no-undef'],
+    ['globalThis.process', 'no-restricted-globals'],
+    ["globalThis['fetch']", 'no-restricted-globals'],
+  ])(
+    'refuses the global in %s',
+    async (expression, rule) => {
+      expect(await lintInCore(`export const sample: unknown = ${expression};\n`)).toEqual([rule]);
+    },
+    timeout,
+  );
+
+  it(
+    'refuses a type that only Node declares',
+    async () => {
+      expect(await lintInCore('export type Sample = Buffer;\n')).toEqual(['no-undef']);
+    },
+    timeout,
+  );
+
+  it(
+    'still allows the globals and types of the language itself',
+    async () => {
+      const source = [
+        'export type Sample = Readonly<Record<string, Promise<Date>>>;',
+        'export const sample: ReadonlyMap<string, number> = new Map([["a", Math.max(1, 2)]]);',
+        '',
+      ].join('\n');
+      expect(await lintInCore(source)).toEqual([]);
+    },
+    timeout,
+  );
+
+  it.each(['none.tsx', 'none.mts', 'none.cts', 'a/none.tsx', 'a/b/none.mts', 'a/b/c/none.cts'])(
+    'applies the rules to %s',
+    async (path) => {
+      expect(await lintAsCorePath(path, "import 'fs';\n")).toEqual(['no-restricted-imports']);
+      expect(await lintAsCorePath(path, "void import('pg');\n")).toEqual(['no-restricted-syntax']);
+      expect(await lintAsCorePath(path, 'void process.env;\n')).toEqual(['no-undef']);
+      expect(await lintAsCorePath(path, 'void globalThis;\n')).toEqual(['no-restricted-globals']);
+    },
+    timeout,
+  );
+
+  it.each(['none.test.ts', 'a/none.test.tsx', 'a/none.test.mts'])(
+    'leaves the test file %s free to import the test tools',
+    async (path) => {
+      expect(await lintAsCorePath(path, "import '@unlisted/testing';\n")).toEqual([]);
     },
     timeout,
   );
