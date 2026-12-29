@@ -550,7 +550,7 @@ describe('[error-replies] a failure once the answer is on its way', () => {
   });
   const brokenOff = 'An answer broke off halfway';
   const afterAnswer = 'A request failed after it was answered';
-  const stopped = { error: 'NodeError', code: 'ERR_STREAM_PREMATURE_CLOSE' };
+  const stopped = { error: 'Error', code: 'ERR_STREAM_PREMATURE_CLOSE' };
 
   const answersAndThrows: RouteHandlerMethod = (_request, reply) => {
     void reply.send('done');
