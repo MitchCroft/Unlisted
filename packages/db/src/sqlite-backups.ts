@@ -351,7 +351,7 @@ function mayBeLastOfItsVersion(
 interface Inside {
   /** The version of the database in the copy. Undefined when the copy does not count as a whole one. */
   readonly holds: number | undefined;
-  /** Why it cannot be used, as a code: that of the error, or one of the app's own. */
+  /** Why the app does not count on it, as a code: that of the error, or one of the app's own. */
   readonly problem?: unknown;
 }
 
@@ -359,19 +359,22 @@ type SeenCopy = Copy & Inside;
 
 /**
  * The finished copies of this database with what is in them, newest first. One warning names all that
- * cannot be used to go back, except those that this start has named before.
+ * are damaged or cannot be read, except those that this start has named before. The app cannot always
+ * tell the two apart, so the warning must not call a copy useless: somebody might delete a good one.
  */
 function lookAtCopies(path: string, named: Set<string>, logger: Logger | undefined): SeenCopy[] {
   const copies = copiesOf(path).map((copy) => ({ ...copy, ...lookInside(copy.file) }));
-  const unusable = copies.filter(({ file, problem }) => problem !== undefined && !named.has(file));
-  if (unusable.length > 0) {
-    for (const { file } of unusable) named.add(file);
+  const doubtful = copies.filter(({ file, problem }) => problem !== undefined && !named.has(file));
+  if (doubtful.length > 0) {
+    for (const { file } of doubtful) named.add(file);
     logger?.warn(
-      'Some copies of the database from before an upgrade are damaged or cannot be read, so they ' +
-        'cannot be used to go back. They are in the "backups" folder beside the database.',
+      'Some copies of the database from before an upgrade are damaged or could not be read at this ' +
+        'start, so the app does not count on them. One that could not be read, for example because ' +
+        'another program had locked it, may still be good: check it before you delete it. They are ' +
+        'in the "backups" folder beside the database.',
       {
-        count: unusable.length,
-        copies: unusable.map((copy) => ({ ...forLog(copy), code: copy.problem })),
+        count: doubtful.length,
+        copies: doubtful.map((copy) => ({ ...forLog(copy), code: copy.problem })),
       },
     );
   }
