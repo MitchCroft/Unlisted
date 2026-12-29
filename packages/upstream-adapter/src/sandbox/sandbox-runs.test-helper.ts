@@ -1,0 +1,173 @@
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sandboxedCommand, type SandboxCommand, type SandboxedJob } from './command.js';
+
+const helper = (name: string) =>
+  fileURLToPath(new URL(`./${name}.test-helper.py`, import.meta.url));
+
+export interface Ended {
+  readonly code: number | null;
+  readonly signal: string | null;
+  readonly output: string;
+  readonly problem: string;
+}
+
+/** Runs a command to its end, with nothing in its environment but what is given. */
+export function runToEnd(
+  command: SandboxCommand,
+  environment: Readonly<Record<string, string>>,
+  options: { readonly folder?: string; readonly alsoOpen?: number } = {},
+): Promise<Ended> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command.program, command.args, {
+      env: environment,
+      cwd: options.folder,
+      stdio: ['ignore', 'pipe', 'pipe', options.alsoOpen ?? 'ignore'],
+      timeout: 60_000,
+      killSignal: 'SIGKILL',
+    });
+    let output = '';
+    let problem = '';
+    child.stdout?.setEncoding('utf8').on('data', (text: string) => (output += text));
+    child.stderr?.setEncoding('utf8').on('data', (text: string) => (problem += text));
+    child.on('error', reject);
+    child.on('close', (code, signal) => {
+      resolve({ code, signal, output, problem });
+    });
+  });
+}
+
+/** The folders of one run. All of it is made for the test, and removed with it. */
+export class Workplace {
+  private readonly root = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-sandbox-')));
+  /** The job's own folder. */
+  readonly own = join(this.root, 'own');
+  /** Beside it, with files that the job has no business with. */
+  readonly outside = join(this.root, 'outside');
+  /** What the job is given to read. */
+  readonly readable = join(this.root, 'readable');
+
+  constructor() {
+    mkdirSync(this.own, { mode: 0o700 });
+    mkdirSync(this.outside);
+    mkdirSync(this.readable);
+    for (const name of ['file', 'short', 'add', 'replace', 'remove', 'move-in']) {
+      writeFileSync(join(this.outside, name), 'made-up');
+    }
+    writeFileSync(join(this.readable, 'readable_module.py'), 'ANSWER = 42\n');
+  }
+
+  /** Writes a script that only this test uses, among what the job may read. */
+  script(source: string): string {
+    const path = join(this.readable, 'script.py');
+    writeFileSync(path, source);
+    return path;
+  }
+
+  remove(): void {
+    rmSync(this.root, { recursive: true, force: true });
+  }
+}
+
+/** A second program that the job has no business with: see neighbour.test-helper.py. */
+export class Neighbour {
+  private constructor(
+    /** Where its secret and its sockets are. */
+    readonly found: Readonly<Record<string, unknown>> & { readonly jobPort: number },
+    readonly stop: () => Promise<void>,
+  ) {}
+
+  static async start(python: string, folder: string): Promise<Neighbour> {
+    const child = spawn(python, ['-I', '-S', helper('neighbour'), folder], {
+      env: { SECRET: 'made-up secret in the environment' },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    const ended = new Promise<void>((resolve) => {
+      child.on('close', () => {
+        resolve();
+      });
+    });
+    const line = await new Promise<string>((resolve, reject) => {
+      child.stdout.setEncoding('utf8').once('data', resolve);
+      child.on('error', reject).on('close', () => {
+        reject(new Error('The second program ended'));
+      });
+    });
+    return new Neighbour(JSON.parse(line) as Neighbour['found'], () => {
+      child.stdin.end();
+      return ended;
+    });
+  }
+}
+
+/** What the kernel should answer: see kernel.test-helper.py. */
+export interface OtherKernel {
+  readonly landlock?: number;
+  readonly answers?: readonly {
+    readonly call: string;
+    readonly answer: number;
+    readonly argument?: readonly [position: number, value: number];
+  }[];
+}
+
+export function onOtherKernel(
+  python: string,
+  kernel: OtherKernel,
+  command: SandboxCommand,
+): SandboxCommand {
+  const args = ['-I', helper('kernel'), JSON.stringify(kernel), command.program, ...command.args];
+  return { program: python, args };
+}
+
+export const GROUPS = ['needed', 'files', 'ports', 'udp', 'calls'] as const;
+
+/** For each attempt, "done" or the name of the error: see attempts.test-helper.py. */
+export type Attempts = Readonly<Record<(typeof GROUPS)[number], Readonly<Record<string, string>>>>;
+
+/** How to run the attempts: through the launcher with these limits, or on their own. */
+export type Through =
+  ({ readonly kernel?: OtherKernel } & Partial<Pick<SandboxedJob, 'acceptWeaker'>>) | 'nothing';
+
+/** Runs every attempt once, in folders of its own. */
+export async function tryEverything(
+  python: string,
+  neighbour: Neighbour,
+  through: Through,
+): Promise<Attempts> {
+  const place = new Workplace();
+  try {
+    const { outside, readable, own } = place;
+    const description = join(readable, 'there.json');
+    writeFileSync(description, JSON.stringify({ ...neighbour.found, outside, readable }));
+    const script = helper('attempts');
+    let command: SandboxCommand;
+    if (through === 'nothing') {
+      const start = `import runpy, sys; sys.path.append(${JSON.stringify(readable)}); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name="__main__")`;
+      command = { program: python, args: ['-I', '-S', '-B', '-c', start, script, description] };
+    } else {
+      command = sandboxedCommand({
+        python,
+        run: { kind: 'script', name: script, arguments: [description] },
+        readable: [readable],
+        ports: [neighbour.found.jobPort, 53],
+        acceptWeaker: through.acceptWeaker ?? false,
+      });
+      if (through.kernel !== undefined) command = onOtherKernel(python, through.kernel, command);
+    }
+    const { code, signal, output, problem } = await runToEnd(
+      command,
+      { FDB_HOME: own },
+      // Only the launcher goes to the job's folder by itself.
+      through === 'nothing' ? { folder: own } : {},
+    );
+    if (code !== 0) {
+      throw new Error(`The attempts ended with ${String(code ?? signal)}: ${problem}`);
+    }
+    return JSON.parse(output) as Attempts;
+  } finally {
+    place.remove();
+  }
+}
