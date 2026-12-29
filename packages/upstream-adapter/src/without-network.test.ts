@@ -1,10 +1,19 @@
-import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const SCRIPT = fileURLToPath(
   new URL('../../../.github/scripts/without-network.sh', import.meta.url),
@@ -28,6 +37,10 @@ const MEMORY_OUTSIDE = 'ipc:[1]\ndevice 5\ndevice 6';
 // system of its own inside /dev, so a search that kept to one file system would miss it here too.
 const SEARCH_DEV =
   '[ "$1" = / ] || { echo "searched only $*"; exit; }\nshift\nexec /usr/bin/find /dev "$@"';
+
+// Really searches for what can be changed, but only one folder, and by a name that is not expected.
+const searchForChangeable = (folder: string) =>
+  `case "$*" in *-writable*) shift; exec /usr/bin/find ${folder} "$@";; esac`;
 
 // Runs the script's own Python, but first changes what Python sees. In CI these tests already run cut
 // off, and on another machine they do not, so without this the answer would depend on the machine.
@@ -156,6 +169,16 @@ describe.skipIf(process.platform !== 'linux')(
       ],
       ['there is a socket file', { find: 'echo /run/some.sock' }, 'or devices: /run/some.sock'],
       ['socket files cannot be looked for', { find: 'exit 1' }, 'could not look for socket files'],
+      [
+        'a place outside the expected ones can be changed',
+        { find: 'case "$*" in *-writable*) echo /sys/fs/cgroup/some.max;; esac' },
+        'the command can change more than it should: /sys/fs/cgroup/some.max',
+      ],
+      [
+        'it cannot be told what can be changed',
+        { find: 'case "$*" in *-writable*) exit 1;; esac' },
+        'could not look for what the command can change',
+      ],
     ])('stops before the command when %s', (_name, tools, message) => {
       const { status, stdout, stderr } = check(tools);
       expect(stderr).toContain(message);
@@ -195,12 +218,47 @@ describe.skipIf(process.platform !== 'linux')(
         'os.waitpid = lambda *_: (0, 0)',
         'make 32-bit system calls, make x32 system calls',
       ],
+      [
+        'the key store of the kernel, which belongs to the user and not to a namespace, is available',
+        'class Library:\n  def syscall(self, *call):\n    ctypes.set_errno(errno.EFAULT)\n    return -1\nctypes.CDLL = lambda *_, **__: Library()',
+        'use add_key, use request_key, use keyctl',
+      ],
     ])('stops when %s', (_name, change, message) => {
       const { status, stdout, stderr } = check({ python3: pythonAfter(change) });
       expect(stderr).toContain('the command can still ');
       expect(stderr).toContain(message);
       expect(status).toBe(1);
       expect(stdout).toBe('');
+    });
+
+    it('stops on a processor for which the check of system calls was not written', () => {
+      const { status, stdout, stderr } = check({
+        python3: pythonAfter('import platform\nplatform.machine = lambda: "aarch64"'),
+      });
+      expect(stderr).toContain('written for x86-64 only');
+      expect(stderr).toContain('could not tell which sockets can be made');
+      expect(status).toBe(1);
+      expect(stdout).toBe('');
+    });
+
+    it('stops when a file or a folder that is not expected can really be changed', () => {
+      const folder = `/proc/self/root${sharedMemory}`;
+      writeFileSync(join(sharedMemory, 'some.max'), '');
+      const { status, stdout, stderr } = check({ find: searchForChangeable(folder) });
+      expect(stderr).toContain(`the command can change more than it should: ${folder}\n`);
+      expect(status).toBe(1);
+      expect(stdout).toBe('');
+
+      const file = check({ find: searchForChangeable(`${folder}/some.max`) });
+      expect(file.stderr).toContain(`more than it should: ${folder}/some.max\n`);
+      expect(file.status).toBe(1);
+    });
+
+    it('accepts that shared memory of its own can be changed', () => {
+      writeFileSync(join(sharedMemory, 'some.file'), '');
+      const { stderr } = check({ find: searchForChangeable(sharedMemory) });
+      expect(stderr).not.toContain('more than it should');
+      expect(stderr).toMatch(/could gain rights|has rights of its own|can be changed/);
     });
 
     it('stops when there is a named pipe in shared memory', () => {
@@ -272,5 +330,80 @@ describe.skipIf(process.platform !== 'linux')(
       expect(status).toBe(1);
       expect(stdout).toBe('');
     });
+  },
+);
+
+// Runs only the part of the script that asks systemd for the run. A stand-in for sudo notes what it is
+// asked and starts nothing: never let a test start a real systemd, which can run boot-time clean-up.
+describe.skipIf(process.platform !== 'linux')(
+  '[contract-tests] what without-network.sh asks of systemd',
+  () => {
+    let directory: string;
+    let asked: string;
+
+    beforeEach(() => {
+      directory = mkdtempSync(join(tmpdir(), 'unlisted-sudo-'));
+      asked = join(directory, 'asked');
+    });
+
+    afterEach(() => {
+      rmSync(directory, { recursive: true });
+    });
+
+    function start(systemdRun: string) {
+      const path = join(directory, 'sudo');
+      writeFileSync(
+        path,
+        `#!/bin/sh
+case "$*" in
+  *systemd-run*) cat > /dev/null; printf '%s\\n' "$@" > ${asked}; ${systemdRun};;
+  *) echo "$*" >> ${asked}.stop; [ ! -e ${asked}.pid ] || kill "$(cat ${asked}.pid)";;
+esac
+`,
+      );
+      chmodSync(path, 0o755);
+      return spawn('bash', [SCRIPT, 'echo', 'the command'], {
+        stdio: 'ignore',
+        env: { PATH: `${directory}${delimiter}/usr/bin:/bin`, HOME: directory },
+      });
+    }
+
+    const unit = () => /^--unit=(.+)$/m.exec(readFileSync(asked, 'utf8'))?.[1];
+    const stopped = () => readFileSync(`${asked}.stop`, 'utf8');
+
+    it('starts no other unit, has a time limit and refuses the key store', async () => {
+      const [status] = (await once(start('exit 0'), 'exit')) as [number];
+      expect(status).toBe(0);
+      const options = readFileSync(asked, 'utf8').split('\n');
+      expect(options).toContain('--property=DefaultDependencies=no');
+      expect(options).toContain('--property=RuntimeMaxSec=30min');
+      expect(options).toContain('--property=KillSignal=SIGKILL');
+      const refused = options.find((option) => option.startsWith('--property=SystemCallFilter=~'));
+      expect(refused?.split(/[ ~]/)).toEqual(
+        expect.arrayContaining(['add_key', 'request_key', 'keyctl', 'io_uring_setup']),
+      );
+    });
+
+    it('stops the run when systemd-run ends early, and passes its status on', async () => {
+      const [status] = (await once(start('exit 7'), 'exit')) as [number];
+      expect(status).toBe(7);
+      expect(unit()).toBeTruthy();
+      expect(stopped()).toBe(`--non-interactive systemctl stop ${unit() ?? ''}\n`);
+    });
+
+    it.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)(
+      'stops the run at once when the script gets %s',
+      async (signal) => {
+        const script = start(`echo $$ > ${asked}.pid; exec sleep 30`);
+        const exit = once(script, 'exit');
+        await vi.waitFor(() => {
+          expect(existsSync(`${asked}.pid`)).toBe(true);
+        }, 5000);
+        script.kill(signal);
+        const [status] = (await exit) as [number];
+        expect(status).toBe(1);
+        expect(stopped()).toBe(`--non-interactive systemctl stop ${unit() ?? ''}\n`);
+      },
+    );
   },
 );

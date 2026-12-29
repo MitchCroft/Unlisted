@@ -1,6 +1,6 @@
 import type { MailSettingsField } from './mail-settings.js';
 
-/** What a person reads about mail settings. No text here may take in a value that was typed. */
+/** What a person reads about mail settings and the password. No text here may take in a value that was typed. */
 
 export const FIELD_NAMES: Readonly<Record<MailSettingsField, string>> = {
   settings: 'Mail settings',
@@ -32,6 +32,16 @@ export const PROBLEMS = {
     'Name at least one mailbox, or leave out the list to read the inbox and the spam folder.',
   mailboxName: 'Each mailbox needs a name, without a comma in it.',
   noInbox: 'Add INBOX to the list. Without it, most replies would not be read.',
+} as const;
+
+export const PASSWORD_PROBLEMS = {
+  noPassword:
+    'Enter the password of your mailbox. Some mail providers, such as Gmail, need an app password here instead of your usual one.',
+  passwordCharacters:
+    'The app cannot log in with this password. Only the letters a to z, small or capital, digits, spaces and common signs such as ! and @ work. ' +
+    'If you pasted it, a hidden character may have come along, so clear the field and type it. ' +
+    'If your password has a letter with an accent, an emoji or a sign such as the euro in it, ' +
+    'create an app password at your mail provider or change your password there, and enter the new one.',
 } as const;
 
 export const MICROSOFT_REASON =

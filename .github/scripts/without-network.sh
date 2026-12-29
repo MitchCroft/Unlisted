@@ -8,15 +8,17 @@
 # - have no network except a loopback of their own;
 # - can make only Unix, IPv4, IPv6 and netlink sockets. Others, such as those that connect a virtual
 #   machine to its host, do not belong to the separated network;
+# - cannot use the key store of the kernel, which belongs to the user and is shared with the machine;
 # - cannot see other processes, or gain rights through sudo or a group such as docker;
-# - find /run, /tmp, /var, /snap and the Android tools empty. Services leave socket files in the first
-#   three, and a socket file works without a network, so it could be used to ask a service outside to
-#   connect for them. The rest of the machine is searched for socket files, and for named pipes, which
-#   can be written to even on a read-only disk;
+# - find /run, /tmp, /var, /snap, /boot, /sys and the Android tools empty. Services leave socket files in
+#   the first three, and a socket file works without a network, so it could be used to ask a service
+#   outside to connect for them. The rest of the machine is searched for socket files, and for named
+#   pipes, which can be written to even on a read-only disk;
 # - have a /dev of their own with a few harmless devices, and shared memory of their own;
 # - can read the rest of the disk but change only node_modules folders and the job summary, so that
 #   nothing they leave behind runs in a later step. Everything in /run, /tmp and shared memory is gone
-#   when the command ends.
+#   when the command ends;
+# - are ended together with this script, or after 30 minutes if the script is killed and cannot do that.
 #
 # Before the command starts, the script checks this, and stops if a check fails or cannot be made. It
 # is not a virtual machine: it does not protect against a flaw in the kernel.
@@ -33,13 +35,30 @@ if [ "${1:-}" != --inside ]; then
   # when told to keep it. A test that no longer knows it runs in CI would skip instead of failing.
   #
   # systemd sets the limits on system calls. io_uring is refused because it can make a socket without
-  # the system call that is limited, and 32-bit calls because the limit does not cover them.
+  # the system call that is limited, and 32-bit calls because the limit does not cover them. The limit
+  # does not cover socketpair() either. That call stays, because Node needs it to start programs: it only
+  # makes two sockets that are connected to each other. On GitHub's machines it gives none of an unusual
+  # kind, but the kernel may load its own code for that kind.
+  #
+  # Without DefaultDependencies=no, systemd would first start whatever belongs to a normal start of the
+  # machine and is not running, such as the clean-up that empties /tmp.
+  #
+  # systemd does not end the run when systemd-run is ended, so this script does. The time limit is for
+  # when the script cannot. The run is waited for in the background, because bash handles a signal only
+  # after a program in the foreground has ended.
   memory_outside=$(memory)
+  unit=without-network-$$
+  trap 'sudo --non-interactive systemctl stop "$unit" 2> /dev/null || true' EXIT
+  trap 'exit 1' HUP INT TERM
   env --null | sudo --non-interactive systemd-run --quiet --pipe --wait --collect --expand-environment=no \
+    --unit="$unit" \
     --working-directory="$PWD" \
+    --property=DefaultDependencies=no \
+    --property=RuntimeMaxSec=30min \
+    --property=KillSignal=SIGKILL \
     --property='RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK' \
     --property=SystemCallArchitectures=native \
-    --property='SystemCallFilter=~io_uring_setup io_uring_enter io_uring_register' \
+    --property='SystemCallFilter=~io_uring_setup io_uring_enter io_uring_register add_key request_key keyctl' \
     --property=SystemCallErrorNumber=EPERM \
     -- unshare --net --mount --pid --ipc --fork --mount-proc -- bash -c '
     set -euo pipefail
@@ -67,8 +86,10 @@ if [ "${1:-}" != --inside ]; then
     rmdir /run/dev
 
     # Not needed by any test. The first two hold much of what services leave, the Android tools are slow
-    # to search, and the kernel keeps a device of its own in /sys/kernel/security.
-    for hidden in /var /snap /usr/local/lib/android /sys/kernel/security; do
+    # to search, /boot can be a disk of its own, which would not become read-only below, in /sys the user
+    # may change the resource limits of its other programs, and through /proc/pressure anyone may ask the
+    # kernel to watch the load of the whole machine.
+    for hidden in /var /snap /usr/local/lib/android /boot /sys /proc/pressure; do
       if [ -d "$hidden" ]; then mount -t tmpfs -o mode=755 tmpfs "$hidden"; fi
     done
     # Folders that the command can enter or open but not list differ from machine to machine. Each is
@@ -84,7 +105,8 @@ if [ "${1:-}" != --inside ]; then
     # Without "none", mount would look for the disk of /etc/fstab, whose device is no longer there.
     mount -o remount,bind,ro none /
     exec "${as_user[@]}" env --ignore-environment "${environment[@]}" bash "$4" --inside "${@:5}"
-  ' bash "${GITHUB_STEP_SUMMARY:-}" "$(id -u)" "$(id -g)" "$0" "${GITHUB_ACTIONS:-}" "$memory_outside" "$@"
+  ' bash "${GITHUB_STEP_SUMMARY:-}" "$(id -u)" "$(id -g)" "$0" "${GITHUB_ACTIONS:-}" "$memory_outside" "$@" &
+  wait "$!"
   exit
 fi
 expected_github_actions=$2
@@ -121,8 +143,8 @@ for host in pypi.org 192.0.2.1; do
 done
 
 # Asks for each kind of socket, and for the ways around that limit. A refused kind gives one certain
-# error, whatever its type. The other calls are harmless: one has no valid arguments, and two only ask
-# for the number of the process. The kernel or the limits may end a process that makes those two.
+# error, whatever its type. The other calls are harmless: those by number have no valid arguments, and two
+# only ask for the number of the process. The kernel or the limits may end a process that makes those two.
 calls=$(
   python3 -I - <<'END'
 import ctypes, errno, mmap, os, platform, socket, sys
@@ -142,9 +164,9 @@ for family in range(256):
     possible.append(f"make a socket of family {family}")
 
 library = ctypes.CDLL(None, use_errno=True)
-IO_URING_SETUP = 425
-if library.syscall(IO_URING_SETUP, 0, None) != -1 or ctypes.get_errno() not in (errno.EPERM, errno.ENOSYS):
-    possible.append("use io_uring")
+for number, name in ((425, "io_uring"), (248, "add_key"), (249, "request_key"), (250, "keyctl")):
+    if library.syscall(number, -1, None, None, 0, 0) != -1 or ctypes.get_errno() not in (errno.EPERM, errno.ENOSYS):
+        possible.append(f"use {name}")
 
 
 def works(call):
@@ -195,12 +217,29 @@ ways_out=$(
 [ -z "$ways_out" ] || fail "there are, or could be, socket files, named pipes or devices: $ways_out
 If no test needs what is there, add its folder to \"hidden\" in this script. Do not skip the check."
 
+# What the command can change, asked of the kernel for each file and folder. Devices were looked at above,
+# and a link only leads to something that is looked at itself. In /proc, what belongs to the command's
+# own processes is left out, and the file with the last process number, which counts only those. This
+# would miss a file of its own that it must first give itself the right to change. That is possible only
+# on a disk that is neither covered nor read-only, and GitHub's machines have none.
+own=(! -path /proc/sys/kernel/ns_last_pid)
+for place in "$(pwd -P)"/{,*/*/}node_modules /run /tmp /dev/shm; do
+  if [ -e "$place" ]; then own+=(! -path "$place" ! -path "$place/*"); fi
+done
+changeable=$(
+  find / -ignore_readdir_race -path '/proc/[0-9]*' -prune -o \
+    \( -type f -o -type d \) -writable "${own[@]}" ! -path "${GITHUB_STEP_SUMMARY:-}" -prune -print -o \
+    -type d ! \( -readable -executable \) -prune
+) || fail 'could not look for what the command can change'
+[ -z "$changeable" ] || fail "the command can change more than it should: $changeable
+If no test needs what is there, add its folder to \"hidden\" in this script. Do not skip the check."
+
 grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status || fail 'the command could gain rights'
 grep -q '^CapEff:[[:space:]]*0*$' /proc/self/status || fail 'the command has rights of its own'
 for place in . "$HOME" "${GITHUB_PATH:-.}"; do
   [ ! -w "$place" ] || fail "$place can be changed"
 done
 [ "$$" = 1 ] || fail 'processes outside can be seen'
-echo 'No network: only loopback is up, nothing outside can be reached, no unusual sockets, no socket files, named pipes or devices that lead out, shared memory and /dev are its own, no way to gain rights, and the disk is read-only except node_modules and the job summary.'
+echo 'No network: only loopback is up, nothing outside can be reached, no unusual sockets, no key store, no socket files, named pipes or devices that lead out, shared memory and /dev are its own, no way to gain rights, and nothing can be changed except node_modules, the job summary and folders of its own.'
 
 "$@"

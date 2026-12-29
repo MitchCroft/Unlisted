@@ -1,6 +1,7 @@
 import { chmodSync, realpathSync, statSync } from 'node:fs';
 import type { AccessRepository, Clock, Logger } from '@unlisted/core';
 import Database from 'better-sqlite3';
+import { sql } from 'drizzle-orm';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { getTableConfig } from 'drizzle-orm/sqlite-core';
 import { SqliteAccessRepository } from './access/sqlite-access-repository.js';
@@ -21,6 +22,7 @@ import {
   createOwnerOnly,
   removeOldBackups,
   removeUnfinishedBackups,
+  type RecordedUpgrade,
 } from './sqlite-backups.js';
 import { keepValuesOutOfErrors, withoutValues } from './sqlite-errors.js';
 
@@ -41,7 +43,7 @@ export interface SqliteOptions {
   readonly appVersion: string;
   /** Defaults to the migrations this package ships. Tests add later ones. */
   readonly migrationsFolder?: string;
-  /** Told which old copies could not be removed, which does not stop the start. */
+  /** Told when old copies are removed, or cannot be, which does not stop the start. */
   readonly logger?: Logger;
   /** How long to wait for another process that is starting on the same file. */
   readonly lockTimeoutMs?: number;
@@ -72,7 +74,11 @@ function openFile(options: SqliteOptions): SqliteAppDatabase {
     removeUnfinishedBackups(path, options.logger);
     const database = open({ ...options, path });
     // Only now: a start that failed throws before this, and leaves every copy where it is.
-    removeOldBackups(path, { ...options, justUsed: database.backupFile });
+    removeOldBackups(path, {
+      ...options,
+      justUsed: database.backupFile,
+      readUpgrades: () => recordedUpgrades(database.db),
+    });
     return database;
   } finally {
     release();
@@ -136,13 +142,16 @@ function migrateSafely(client: Database.Database, options: SqliteOptions): strin
   const plan = planMigrations(migrationsFolder, recordedMigrations(client));
   let backupFile: string | undefined;
   if (plan.pending.length > 0) {
+    // Read once, for the name of the copy and the record of the upgrade. If the clock is corrected
+    // in between, two readings would hide that this copy is older by name than one made before it.
+    const startedAt = options.clock.now();
     if (options.path !== IN_MEMORY && hasTables(client)) {
-      backupFile = backUp(client, options.path, plan.version, options);
+      backupFile = backUp(client, options.path, plan.version, startedAt, options.logger);
     }
     // SQLite changes most things by rebuilding the table. With foreign keys on, dropping the old
     // table would delete every row that refers to it, and the setting cannot change in a transaction.
     client.pragma('foreign_keys = OFF');
-    const rows = versionRows(plan, options.appVersion, options.clock.now());
+    const rows = versionRows(plan, options.appVersion, startedAt);
     applyMigrations(client, plan.pending, rows);
   } else {
     // Checked at every start, so that the app never runs on data that something else has broken.
@@ -241,6 +250,11 @@ function recordedVersions(
       : 'unreadable',
     changedColumns: changedColumns(expected, columns),
   };
+}
+
+/** Read without the schema, which would turn a damaged time into an invalid date. */
+function recordedUpgrades(db: SqliteAppDatabase['db']): RecordedUpgrade[] {
+  return db.all(sql`SELECT version, applied_at AS "appliedAt" FROM database_version`);
 }
 
 function hasTable(client: Database.Database, name: string): boolean {
