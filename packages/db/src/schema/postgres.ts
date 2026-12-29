@@ -1,0 +1,255 @@
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
+import type { AccountRole, AppEvent, EventKind, EventSeverity, PersonRight } from '@unlisted/core';
+import type { AuditDetails, AuthProviderKind, Settings } from './types.js';
+
+/**
+ * The Postgres schema. It mirrors `sqlite.ts`, which carries the comments on each column; a test
+ * fails if the two differ. After a change run `npm run generate -w @unlisted/db`.
+ */
+
+const time = (name: string) => timestamp(name, { withTimezone: true, precision: 3 });
+const flag = boolean;
+const json = jsonb;
+
+export const account = pgTable(
+  'account',
+  {
+    id: text('id').primaryKey(),
+    displayName: text('display_name').notNull(),
+    email: text('email').notNull(),
+    role: text('role').$type<AccountRole>().notNull(),
+    status: text('status').notNull(),
+    createdAt: time('created_at').notNull(),
+    updatedAt: time('updated_at').notNull(),
+  },
+  (table) => [
+    index('account_email_idx').on(table.email),
+    check('account_role_check', sql`${table.role} in ('admin', 'user')`),
+  ],
+);
+
+export const authProvider = pgTable(
+  'auth_provider',
+  {
+    id: text('id').primaryKey(),
+    kind: text('kind').$type<AuthProviderKind>().notNull(),
+    config: json('config').$type<Settings>().notNull(),
+    encryptedSecret: text('encrypted_secret'),
+    enabled: flag('enabled').notNull(),
+    autoProvision: flag('auto_provision').notNull().default(false),
+    allowedEmailDomains: json('allowed_email_domains').$type<readonly string[]>().notNull(),
+    groupRules: json('group_rules').$type<Settings>().notNull(),
+    defaultRole: text('default_role').$type<AccountRole>().notNull().default('user'),
+  },
+  (table) => [
+    check('auth_provider_kind_check', sql`${table.kind} in ('local', 'oidc')`),
+    check('auth_provider_default_role_check', sql`${table.defaultRole} in ('admin', 'user')`),
+  ],
+);
+
+export const identity = pgTable(
+  'identity',
+  {
+    id: text('id').primaryKey(),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => account.id, { onDelete: 'cascade' }),
+    providerId: text('provider_id')
+      .notNull()
+      .references(() => authProvider.id, { onDelete: 'restrict' }),
+    issuer: text('issuer').notNull(),
+    subject: text('subject').notNull(),
+    emailAtLogin: text('email_at_login').notNull(),
+    emailVerified: flag('email_verified').notNull(),
+  },
+  (table) => [
+    uniqueIndex('identity_issuer_subject_idx').on(table.issuer, table.subject),
+    index('identity_account_idx').on(table.accountId),
+  ],
+);
+
+export const person = pgTable(
+  'person',
+  {
+    id: text('id').primaryKey(),
+    ownerAccountId: text('owner_account_id')
+      .notNull()
+      .references(() => account.id, { onDelete: 'restrict' }),
+    displayName: text('display_name').notNull(),
+    jurisdiction: text('jurisdiction'),
+    reviewMode: text('review_mode').notNull(),
+    autopilot: flag('autopilot').notNull().default(false),
+    status: text('status').notNull(),
+  },
+  (table) => [index('person_owner_idx').on(table.ownerAccountId)],
+);
+
+export const personAccess = pgTable(
+  'person_access',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => account.id, { onDelete: 'cascade' }),
+    rights: text('rights').$type<PersonRight>().notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'person_access_pk', columns: [table.personId, table.accountId] }),
+    index('person_access_account_idx').on(table.accountId),
+    check('person_access_rights_check', sql`${table.rights} in ('view', 'manage')`),
+  ],
+);
+
+export const mailConnection = pgTable(
+  'mail_connection',
+  {
+    id: text('id').primaryKey(),
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    preset: text('preset'),
+    settings: json('settings').$type<Settings>().notNull(),
+    encryptedSecret: text('encrypted_secret'),
+    lastTestAt: time('last_test_at'),
+    lastTestResult: text('last_test_result'),
+  },
+  (table) => [index('mail_connection_person_idx').on(table.personId)],
+);
+
+export const notificationChannel = pgTable(
+  'notification_channel',
+  {
+    id: text('id').primaryKey(),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => account.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    settings: json('settings').$type<Settings>().notNull(),
+    encryptedSecret: text('encrypted_secret'),
+    enabled: flag('enabled').notNull(),
+    eventFilters: json('event_filters').$type<readonly EventKind[]>().notNull(),
+  },
+  (table) => [index('notification_channel_account_idx').on(table.accountId)],
+);
+
+export const job = pgTable(
+  'job',
+  {
+    id: text('id').primaryKey(),
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    state: text('state').notNull(),
+    requestedBy: text('requested_by').references(() => account.id, { onDelete: 'set null' }),
+    createdAt: time('created_at').notNull(),
+    startedAt: time('started_at'),
+    finishedAt: time('finished_at'),
+    exitCode: integer('exit_code'),
+    logRef: text('log_ref'),
+    attempt: integer('attempt').notNull().default(1),
+  },
+  (table) => [
+    index('job_person_idx').on(table.personId, table.createdAt),
+    index('job_state_idx').on(table.state, table.createdAt),
+  ],
+);
+
+export const event = pgTable(
+  'event',
+  {
+    id: text('id').primaryKey(),
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<EventKind>().notNull(),
+    severity: text('severity').$type<EventSeverity>().notNull(),
+    payload: json('payload').$type<AppEvent['payload']>().notNull(),
+    occurredAt: time('occurred_at').notNull(),
+  },
+  (table) => [index('event_person_idx').on(table.personId, table.occurredAt)],
+);
+
+export const notification = pgTable(
+  'notification',
+  {
+    accountId: text('account_id')
+      .notNull()
+      .references(() => account.id, { onDelete: 'cascade' }),
+    eventId: text('event_id')
+      .notNull()
+      .references(() => event.id, { onDelete: 'cascade' }),
+    readAt: time('read_at'),
+  },
+  (table) => [
+    primaryKey({ name: 'notification_pk', columns: [table.accountId, table.eventId] }),
+    index('notification_event_idx').on(table.eventId),
+  ],
+);
+
+export const requestView = pgTable(
+  'request_view',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    brokerName: text('broker_name').notNull(),
+    state: text('state').notNull(),
+    sentAt: time('sent_at'),
+    dueAt: time('due_at'),
+    nextAction: text('next_action'),
+  },
+  (table) => [primaryKey({ name: 'request_view_pk', columns: [table.personId, table.requestRef] })],
+);
+
+export const reply = pgTable(
+  'reply',
+  {
+    id: text('id').primaryKey(),
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    receivedAt: time('received_at').notNull(),
+    class: text('class').notNull(),
+    sender: text('sender').notNull(),
+    subject: text('subject').notNull(),
+    text: text('text').notNull(),
+  },
+  (table) => [
+    index('reply_request_idx').on(table.personId, table.requestRef),
+    index('reply_received_idx').on(table.receivedAt),
+  ],
+);
+
+export const auditEvent = pgTable(
+  'audit_event',
+  {
+    id: text('id').primaryKey(),
+    personId: text('person_id'),
+    accountId: text('account_id'),
+    action: text('action').notNull(),
+    details: json('details').$type<AuditDetails>().notNull(),
+    occurredAt: time('occurred_at').notNull(),
+  },
+  (table) => [
+    index('audit_event_person_idx').on(table.personId, table.occurredAt),
+    index('audit_event_occurred_idx').on(table.occurredAt),
+  ],
+);

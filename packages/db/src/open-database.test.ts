@@ -1,0 +1,61 @@
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { FakeClock, RecordingLogger } from '@unlisted/testing';
+import { describe, expect, it } from 'vitest';
+import { openDatabase, parseDatabaseUrl, type AppDatabase } from './open-database.js';
+import { START, withTempFolder } from './test-support.js';
+
+const open = (url: string): Promise<AppDatabase> =>
+  openDatabase({ url, clock: new FakeClock(START), logger: new RecordingLogger() });
+
+describe('[configuration] DATABASE_URL', () => {
+  it.each([
+    ['sqlite:./data/unlisted.db', { dialect: 'sqlite', path: './data/unlisted.db' }],
+    ['sqlite:/data/unlisted.db', { dialect: 'sqlite', path: '/data/unlisted.db' }],
+    ['sqlite:///data/unlisted.db', { dialect: 'sqlite', path: '/data/unlisted.db' }],
+    ['sqlite::memory:', { dialect: 'sqlite', path: ':memory:' }],
+    [
+      'postgres://db.example.org/unlisted',
+      { dialect: 'postgres', connectionString: 'postgres://db.example.org/unlisted' },
+    ],
+    [
+      'postgresql://db.example.org/unlisted',
+      { dialect: 'postgres', connectionString: 'postgresql://db.example.org/unlisted' },
+    ],
+  ])('reads %s', (url, expected) => {
+    expect(parseDatabaseUrl(url)).toEqual(expected);
+  });
+
+  it.each(['', 'sqlite:', 'sqlite://data/unlisted.db', 'mysql://user:synthetic-pass@db/x'])(
+    'refuses %j without repeating it, because it may hold a password',
+    (url) => {
+      let message = '';
+      try {
+        parseDatabaseUrl(url);
+      } catch (error) {
+        message = String(error);
+      }
+      expect(message).toContain('DATABASE_URL must be');
+      expect(message).not.toContain('synthetic-pass');
+    },
+  );
+
+  it('opens the SQLite file the URL names', async () => {
+    await withTempFolder(async (folder) => {
+      const path = join(folder, 'unlisted.db');
+      const database = await open(`sqlite:${path}`);
+      expect(database.dialect).toBe('sqlite');
+      expect((await stat(path)).isFile()).toBe(true);
+      await database.close();
+    });
+  });
+
+  it('fails when Postgres cannot be reached, without revealing the password', async () => {
+    const error: unknown = await open('postgres://user:synthetic-pass@127.0.0.1:1/x').catch(
+      (reason: unknown) => reason,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).toContain('ECONNREFUSED');
+    expect(String(error)).not.toContain('synthetic-pass');
+  });
+});
