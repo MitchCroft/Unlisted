@@ -399,6 +399,26 @@ describe('[backup-retention] While a migration keeps failing', () => {
   });
 });
 
+describe('[backup-retention] The copy that an upgrade used again', () => {
+  it('stays for that start, also when another of the same version is newer', async () => {
+    await withDatabase(async (setup) => {
+      const { path, clock, migrationsFolder, restart, left } = setup;
+      const good = `${migrationsFolder}-good`;
+      await cp(migrationsFolder, good, { recursive: true });
+      await addMigration(migrationsFolder, 'broken', ['DROP TABLE no_such_table']);
+      await expect(restart()).rejects.toThrow('no_such_table');
+      change(path, `UPDATE account SET status = 'ACTIVE'`);
+      setClock(clock, day(1));
+      await expect(restart()).rejects.toThrow('no_such_table');
+      change(path, `UPDATE account SET status = 'active'`);
+      await rename(migrationsFolder, `${migrationsFolder}-broken`);
+      await rename(good, migrationsFolder);
+      expect(await upgradeAt(setup, day(60))).toBe(copyName(0));
+      expect(await left()).toEqual(sorted(copyName(0), copyName(-1)));
+    });
+  });
+});
+
 describe('[backup-retention] When the clock was wrong', () => {
   it('keeps the copy of an upgrade in 1970 once the clock is right', async () => {
     await withDatabase(async (setup) => {
@@ -551,11 +571,22 @@ describe('[backup-retention] A copy that is not what its name says', () => {
       await truncate(join(backups, half), length / 2);
       await writeFile(join(backups, empty), '');
       await put(copyName(50, { version: 5 }));
-      const old = copyName(41, { version: 2 });
-      writeCopy(join(backups, old), 2);
+      // Neither is needed: a whole one that is older, and an empty one past 30 days.
+      writeCopy(join(backups, copyName(41, { version: 2 })), 2);
+      await writeFile(join(backups, copyName(70, { version: 4 })), '');
       await restart();
       // The damaged copies stay as long as they would have: they may still be of some use.
       expect(await left()).toEqual(sorted(whole, cut, half, empty, copyName(50, { version: 5 })));
+    });
+  });
+
+  it('does not take the place of a whole one from before the first migration', async () => {
+    await withDatabase(async ({ backups, restart, put, left }) => {
+      const whole = copyName(40, { version: 0 });
+      change(join(backups, whole), 'CREATE TABLE made_by_another_program (id integer)');
+      await put(copyName(1, { version: 1 }));
+      await restart();
+      expect(await left()).toEqual(sorted(whole, copyName(1, { version: 1 })));
     });
   });
 
