@@ -11,3 +11,6 @@ Closes #
 - [ ] Docs updated where behaviour or structure changed (including `docs/research/` for anything learned about upstream)
 - [ ] Stayed inside the paths the issue owns
 - [ ] Anything left undone is a new issue
+- [ ] Anything noticed outside this issue is recorded as a "Found during other work" issue
+
+Unblocks: #

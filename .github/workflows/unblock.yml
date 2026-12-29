@@ -1,0 +1,33 @@
+name: Mark unblocked issues ready
+
+# When an issue closes, any open issue whose "Depends on" issues are all closed gets the `ready`
+# label. The daily run is a backstop in case a close event did not trigger it.
+on:
+  issues:
+    types: [closed]
+  schedule:
+    - cron: '17 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: unblock
+  cancel-in-progress: false
+
+jobs:
+  unblock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run unblock -w @unlisted/repo-automation
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}

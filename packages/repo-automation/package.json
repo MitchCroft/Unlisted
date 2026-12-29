@@ -1,0 +1,17 @@
+{
+  "name": "@unlisted/repo-automation",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Repository housekeeping that runs in GitHub Actions: marks issues ready when their dependencies close.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "unblock": "tsx src/cli.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0"
+  }
+}

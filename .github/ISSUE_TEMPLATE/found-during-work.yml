@@ -1,0 +1,44 @@
+name: Found during other work
+description: Something an agent or person noticed while working on a different task
+labels: [found-during-work]
+body:
+  - type: input
+    id: origin
+    attributes:
+      label: Found while working on
+      description: The issue or pull request you were on, for example `#12`.
+    validations:
+      required: true
+  - type: textarea
+    id: finding
+    attributes:
+      label: What you found
+      description: What is wrong or missing, where (file and line, or screen), and how you know. Do not paste real personal data, letters, replies or credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested fix, if you have one
+  - type: dropdown
+    id: triage
+    attributes:
+      label: Triage
+      description: Simple means an obvious fix that changes nothing a user or operator would notice and is not security-sensitive. See docs/agents/workflow.md. Add the matching label (`ready` or `needs-owner`).
+      options:
+        - Simple, self-triaged (label ready)
+        - Needs an owner decision (label needs-owner)
+    validations:
+      required: true
+  - type: input
+    id: why
+    attributes:
+      label: Why that triage
+      description: One line.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: How to tell it is fixed
+      description: The first commit of the fix is a failing test. Say what that test shows.

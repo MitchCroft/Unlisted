@@ -1,0 +1,30 @@
+name: Release checklist
+description: Track the steps for one release
+title: 'Release vX.Y.Z'
+labels: [docs]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: For example `v0.3.0` or `v0.3.0-rc.1`
+    validations:
+      required: true
+  - type: input
+    id: milestone
+    attributes:
+      label: Milestone
+  - type: textarea
+    id: checklist
+    attributes:
+      label: Checklist
+      value: |
+        - [ ] Milestone issues closed or moved, `main` is green
+        - [ ] Release pull request: package versions bumped, top section written, `CHANGELOG.md` updated, labelled `skip-changelog`
+        - [ ] Upgrade notes, migrations and pinned upstream version stated (or "none")
+        - [ ] Owner merged the release pull request and pushed the tag
+        - [ ] Release workflow succeeded: image published, scan clean, GitHub release created with compose assets
+        - [ ] Released compose file run on a clean machine with synthetic data
+        - [ ] Milestone closed
+    validations:
+      required: true
