@@ -1,0 +1,259 @@
+import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { networkInterfaces, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { asPersonId, type PersonId, type RequestRef, type WaitingLetter } from '@unlisted/core';
+import { FakeKnownPeople, FakePersonFolders, RecordingLogger } from '@unlisted/testing';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { UpstreamMcpClient, upstreamMcpCommand } from '../mcp/index.js';
+import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
+import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
+import { describeGatewayContract, type GatewayHarness } from './gateway-contract.js';
+
+// The gateway on the real pinned release: the same suite that the fake passes, and what a fake
+// cannot show (docs/research/upstream-findings.md, sections 3 and 5).
+const upstreamDirectory = liveUpstreamDirectory('the gateway contract test', {
+  environment: process.env,
+  networkInterfaces: networkInterfaces(),
+  warn: console.warn,
+});
+
+const ALPHA: Broker = {
+  name: 'Alpha Synthetic',
+  email: 'privacy@alpha.example.org',
+  website: 'https://alpha.example.org',
+};
+const BRAVO: Broker = { name: 'Bravo Synthetic', email: 'privacy@bravo.example.org' };
+const CHARLIE: Broker = { name: 'Charlie Synthetic', email: 'privacy@charlie.example.org' };
+const DELTA: Broker = { name: 'Delta Synthetic', email: 'privacy@delta.example.org' };
+const ECHO: Broker = { name: 'Echo Synthetic', email: 'privacy@echo.example.org' };
+
+const person = asPersonId('11111111-1111-4111-8111-111111111111');
+const newPerson = asPersonId('22222222-2222-4222-8222-222222222222');
+const personWithoutFolder = asPersonId('33333333-3333-4333-8333-333333333333');
+const PROFILE = { name: 'Zoë Newname', email: 'zoe@example.net', place: 'australia' };
+
+/** A disk without room: the state is written beside the old one and then moved over it. */
+const DISK_FULL = `
+import errno, os
+
+def replace(*_, **__):
+    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), 'marker')
+
+os.replace = replace
+`;
+
+/** What a mail program shows of a message. */
+const READ_MAIL = `
+import email, email.policy, json, sys
+mail = email.message_from_bytes(sys.stdin.buffer.read(), policy=email.policy.default)
+print(json.dumps({'to': mail['To'], 'subject': mail['Subject'], 'text': mail.get_content()}))
+`;
+
+type Cleanup = Parameters<Parameters<typeof describeGatewayContract>[0]>[0];
+
+describe
+  .skipIf(upstreamDirectory === undefined)
+  .concurrent(
+    '[contract-tests] the gateway on real upstream (skipped unless UNLISTED_UPSTREAM_DIR is set)',
+    { timeout: 60_000 },
+    () => {
+      let upstream: Installation;
+      let onFullDisk: Installation;
+
+      beforeAll(() => {
+        upstream = installUpstream(upstreamDirectory ?? '');
+        onFullDisk = installUpstream(upstreamDirectory ?? '', DISK_FULL);
+      });
+      afterAll(() => {
+        upstream.remove();
+        onFullDisk.remove();
+      });
+
+      const personWith = (cleanUp: Cleanup, ...brokers: Broker[]): Promise<Person> =>
+        Person.create(upstream.python, cleanUp, { brokers });
+
+      function gatewayFor(
+        paths: Partial<Record<PersonId, string>>,
+        folders: { open(personId: PersonId): Promise<unknown> } = {
+          open: () => Promise.resolve(),
+        },
+        python = upstream.python,
+      ): SubprocessUpstreamGateway {
+        return new SubprocessUpstreamGateway({
+          folders: {
+            open: async (personId) => {
+              await folders.open(personId);
+              return paths[personId] ?? '';
+            },
+          },
+          client: new UpstreamMcpClient({
+            command: upstreamMcpCommand(python),
+            logger: new RecordingLogger(),
+          }),
+          inherited: { PATH: '/usr/bin:/bin' },
+        });
+      }
+
+      describeGatewayContract(async (cleanUp): Promise<GatewayHarness> => {
+        const zoe = await personWith(cleanUp, ALPHA, BRAVO);
+        const root = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-people-')));
+        cleanUp(() => {
+          rmSync(root, { recursive: true });
+        });
+        const paths: Record<PersonId, string> = {
+          [person]: zoe.home,
+          [newPerson]: join(root, 'new'),
+          [personWithoutFolder]: join(root, 'none'),
+        };
+        mkdirSync(join(root, 'new'), { mode: 0o700 });
+        const folders = new FakePersonFolders(
+          new FakeKnownPeople().add(person, newPerson, personWithoutFolder),
+        );
+        await folders.setUp();
+        await folders.create(person);
+        await folders.create(newPerson);
+        const reply = (ref: RequestRef, text: string): Promise<unknown> =>
+          zoe.call('fdb_read_reply', { ref, text });
+        return {
+          gateway: gatewayFor(paths, folders),
+          person,
+          newPerson,
+          personWithoutFolder,
+          loseFolder: () => {
+            folders.lose(person);
+            rmSync(zoe.home, { recursive: true });
+          },
+          hasFolder: (personId) => existsSync(paths[personId] ?? ''),
+          writeLetters: async () => {
+            await zoe.writeLetters();
+          },
+          letterWent: async (ref) => {
+            await zoe.call('fdb_mark_sent', { refs: ref });
+          },
+          brokerAsksFor: async (what, ref) => {
+            await reply(
+              ref,
+              what === 'an ID'
+                ? 'Please send a copy of your government-issued photo ID.'
+                : 'Please use our online form to submit your request.',
+            );
+          },
+        };
+      });
+
+      it('[state-contract] what is read is what the mail server gets, in the same order', async (test) => {
+        const zoe = await personWith(test.onTestFinished, ALPHA, BRAVO, CHARLIE, DELTA, ECHO);
+        const [alpha, bravo, charlie, delta, echo] = await zoe.writeLetters();
+        if (!alpha || !bravo || !charlie || !delta || !echo) throw new Error('Expected 5 letters');
+        await zoe.receiveIdDemand(alpha);
+        await zoe.receiveIdDemand(bravo);
+        zoe.editState((state) => {
+          const { requests, brokers } = state as typeof state & {
+            brokers: Record<string, Record<string, unknown>>;
+          };
+          const brokerOf = ({ ref }: { ref: string }): Record<string, unknown> =>
+            brokers[String(requests[ref]?.['broker'])] ?? {};
+          // Its answer waits, and then upstream takes the broker off its list.
+          brokerOf(bravo)['left_out'] = true;
+          // Written while the list had another address, and with hidden characters in a name.
+          brokerOf(charlie)['email'] = 'new-address@charlie.example.org';
+          Object.assign(requests[charlie.ref] ?? {}, {
+            subject: 'F\u202eirst\u0007 – Zoë',
+            body: `Dear\r\n\tCh\u2066arlie\u0085\u{1f600}\n\n${'long '.repeat(300)}\n.\n  end  \n`,
+          });
+          brokerOf(delta)['unseen'] = true;
+          (requests[echo.ref] ?? {})['send_refused'] = true;
+        });
+
+        const { waiting } = await gatewayFor({ [person]: zoe.home }).readRecord(person);
+        await zoe.call('fdb_send', { accept_warning: 'yes' });
+
+        const went = zoe.smtp.messages.map(
+          ({ raw }) =>
+            JSON.parse(
+              execFileSync('python3', ['-I', '-c', READ_MAIL], { input: raw, encoding: 'utf8' }),
+            ) as Pick<WaitingLetter, 'to' | 'subject' | 'text'>,
+        );
+        expect(waiting.map(({ ref }) => ref)).toEqual([
+          alpha.ref,
+          charlie.ref,
+          delta.ref,
+          echo.ref,
+        ]);
+        expect(waiting.find(({ ref }) => ref === charlie.ref)?.to).toContain('new-address@');
+        expect(waiting.filter(({ byHandOnly }) => byHandOnly).map(({ ref }) => ref)).toEqual([
+          delta.ref,
+        ]);
+        // A mail always ends with a line break.
+        const withEnd = (text: string): string => (text.endsWith('\n') ? text : `${text}\n`);
+        expect(went).toEqual(
+          waiting
+            .filter(({ byHandOnly }) => !byHandOnly)
+            .map(({ to, subject, text }) => ({ to, subject, text: withEnd(text) })),
+        );
+      });
+
+      it('[isolation-rule-1] upstream itself makes a folder that is missing, and says nothing', async (test) => {
+        const zoe = await personWith(test.onTestFinished);
+        const parent = join(zoe.home, '..', 'not-mounted');
+        const missing = join(parent, 'person');
+        zoe.refusedByTheApp = { FDB_HOME: missing };
+        expect(await zoe.call('fdb_status')).toMatchObject({ you: '', requests: 0 });
+        expect(existsSync(join(missing, 'state.json'))).toBe(true);
+
+        const beside = join(parent, 'somebody-else');
+        zoe.refusedByTheApp = { FDB_HOME: beside };
+        expect(await zoe.call('fdb_status')).toMatchObject({ you: '', requests: 0 });
+        expect(existsSync(beside)).toBe(true);
+      });
+
+      it('[upstream-contract] setProfile says when another run holds the folder, and changes nothing', async (test) => {
+        const zoe = await personWith(test.onTestFinished, ALPHA);
+        const letters = zoe.start('letters');
+        await vi.waitFor(() => {
+          expect(letters.output()).toContain('Write to them anyway? (y/N)');
+        }, 10_000);
+        const before = zoe.savedState;
+        await expect(
+          gatewayFor({ [person]: zoe.home }).setProfile(person, PROFILE),
+        ).rejects.toMatchObject({ name: 'UpstreamError', problem: 'busy' });
+        expect(zoe.savedState).toBe(before);
+        letters.closeInput();
+        await letters.finished;
+      });
+
+      it('[upstream-contract] setProfile says when the disk is full, and the old details stay', async (test) => {
+        const zoe = await personWith(test.onTestFinished, ALPHA);
+        const before = zoe.savedState;
+        const gateway = gatewayFor({ [person]: zoe.home }, undefined, onFullDisk.python);
+        await expect(gateway.setProfile(person, PROFILE)).rejects.toMatchObject({
+          name: 'UpstreamError',
+          problem: 'disk',
+        });
+        expect(zoe.savedState).toBe(before);
+      });
+
+      it('[upstream-contract] upstream refuses a damaged record too, so no job starts over from it', async (test) => {
+        const zoe = await personWith(test.onTestFinished, ALPHA);
+        const gateway = gatewayFor({ [person]: zoe.home });
+        const broken = zoe.savedState.slice(0, -10);
+        writeFileSync(join(zoe.home, 'state.json'), broken);
+        for (const work of [gateway.setProfile(person, PROFILE), gateway.readRecord(person)]) {
+          await expect(work).rejects.toMatchObject({
+            name: 'UpstreamError',
+            problem: 'unreadable-record',
+          });
+        }
+        expect(zoe.savedState).toBe(broken);
+      });
+    },
+  );
