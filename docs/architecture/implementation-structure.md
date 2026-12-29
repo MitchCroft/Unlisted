@@ -11,6 +11,7 @@ apps/
 packages/
   core/              Pure domain: ids, ports (interfaces), access check, status mapping, events. No I/O.
   upstream-adapter/  The ONLY code that knows upstream: environment, subprocess, MCP calls, state.json reading
+  db/                Database: Drizzle schema and migrations for SQLite and Postgres, backup before migrating, repositories
   testing/           Fakes and test helpers shared by every package (fake clock, fake gateway, recording logger)
   repo-automation/   Repository housekeeping run by GitHub Actions (marks issues ready when their dependencies close); depends on nothing else
 docs/                Design, research, architecture, agent workflow
@@ -19,7 +20,7 @@ tools/reference-lab/ Python scripts from the research, kept as a reference for t
 .github/             Issue and pull request templates, CI
 ```
 
-Planned additions, each its own issue: `packages/db` (Drizzle schema, migrations, repositories), `packages/auth-local` and `packages/auth-oidc`, `packages/mail-presets`, `packages/notify-ntfy`, `packages/notify-inapp`, `packages/jobs` (queue, scheduler, per-person lock). A new package follows the same rules as the existing ones.
+Planned additions, each its own issue: `packages/auth-local` and `packages/auth-oidc`, `packages/mail-presets`, `packages/notify-ntfy`, `packages/notify-inapp`, `packages/jobs` (queue, scheduler, per-person lock). A new package follows the same rules as the existing ones.
 
 ## Dependency rules (enforced by lint)
 
@@ -27,6 +28,7 @@ Planned additions, each its own issue: `packages/db` (Drizzle schema, migrations
 apps/web ──► core
 apps/server ──► core, upstream-adapter, (db, auth-*, notify-*, mail-presets, jobs)
 upstream-adapter ──► core
+db ──► core
 testing ──► core (types only)
 core ──► nothing
 ```
@@ -43,7 +45,7 @@ core ──► nothing
 | `Logger`           | Scrubbed structured logs                                | Console JSON logger (server)                                | `RecordingLogger`           |
 | `IdGenerator`      | New random ids; person folder names come only from here | `RandomUuidGenerator`                                       | `SequentialIdGenerator`     |
 | `SecretBox`        | Seal and open stored credentials                        | `AesGcmSecretBox` (AES-256-GCM)                             | Real class with a fixed key |
-| `AccessRepository` | Who owns a person, who has a grant                      | Database repository (planned)                               | `FakeAccessRepository`      |
+| `AccessRepository` | Who owns a person, who has a grant                      | `SqliteAccessRepository`, `PostgresAccessRepository` (db)   | `FakeAccessRepository`      |
 | `UpstreamGateway`  | Run upstream for a person                               | `SubprocessUpstreamGateway` (stub until Phase 0 tasks land) | `FakeUpstreamGateway`       |
 | `AuthProvider`     | Login method (local, OIDC)                              | Planned                                                     | Planned fake IdP            |
 | `NotifyChannel`    | In-app inbox, ntfy, later webhook                       | Planned                                                     | Planned fake ntfy           |
@@ -56,6 +58,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `upstream-adapter`: `buildJobEnvironment` (isolation rule 5), the supported-version list, and a gateway stub.
 - `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`.
 - `web`: a placeholder shell that proves the shared types reach the browser.
+- `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories. The server does not use it yet.
 - `testing`: fakes for each existing port.
 - `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow.
 

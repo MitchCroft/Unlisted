@@ -126,6 +126,17 @@ describe('[migrations] SQLite start-up', () => {
     });
   });
 
+  it('never replaces an existing backup', async () => {
+    await withDatabaseFile(async (setup) => {
+      await createWithData(setup);
+      await addMigration(setup.migrationsFolder, '0001_broken', ['DROP TABLE no_such_table']);
+      await expect(setup.open()).rejects.toThrow('no_such_table');
+      // The clock has not moved, so the second attempt picks the same name.
+      await expect(setup.open()).rejects.toThrow('EEXIST');
+      expect(await readdir(join(setup.path, '..', 'backups'))).toHaveLength(1);
+    });
+  });
+
   it('leaves the database as it was when a migration fails', async () => {
     await withDatabaseFile(async (setup) => {
       await createWithData(setup);

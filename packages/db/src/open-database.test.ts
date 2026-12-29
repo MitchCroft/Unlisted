@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import { FakeClock, RecordingLogger } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { openDatabase, parseDatabaseUrl, type AppDatabase } from './open-database.js';
@@ -55,7 +56,9 @@ describe('[configuration] DATABASE_URL', () => {
       (reason: unknown) => reason,
     );
     expect(error).toBeInstanceOf(Error);
-    expect(String(error)).toContain('ECONNREFUSED');
-    expect(String(error)).not.toContain('synthetic-pass');
+    // What a console prints, including the cause and every property.
+    const printed = inspect(error, { depth: null, showHidden: true });
+    expect(printed).toContain('ECONNREFUSED');
+    expect(printed).not.toContain('synthetic-pass');
   });
 });

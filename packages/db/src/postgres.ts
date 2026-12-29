@@ -1,6 +1,11 @@
-import type { AccessRepository } from '@unlisted/core';
+import type { AccessRepository, Logger } from '@unlisted/core';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
-import { migrationsFolderFor } from './migrations.js';
+import pg from 'pg';
+import { PostgresAccessRepository } from './access/postgres-access-repository.js';
+import { countPendingMigrations, migrationsFolderFor } from './migrations.js';
 import * as schema from './schema/postgres.js';
 
 export type PostgresDatabase = PgDatabase<PgQueryResultHKT, typeof schema>;
@@ -21,23 +26,68 @@ export interface PostgresConnection {
 }
 
 export interface PostgresPrepareOptions {
+  /** Defaults to the migrations this package ships. Tests add later ones. */
   readonly migrationsFolder?: string;
+  /**
+   * Takes a backup, and resolves only once it is complete. The app cannot copy a Postgres server's
+   * data itself, so without this step a database that already holds data is not migrated.
+   */
   readonly backup?: () => Promise<void>;
 }
 
+export function connectPostgres(connectionString: string, logger: Logger): PostgresConnection {
+  const pool = new pg.Pool({ connectionString });
+  // Without a listener, losing an idle connection would stop the whole process.
+  pool.on('error', () => {
+    logger.warn('Lost an idle Postgres connection');
+  });
+  const db = drizzle(pool, { schema });
+  return {
+    db,
+    applyMigrations: (migrationsFolder) => migrate(db, { migrationsFolder }),
+    close: () => pool.end(),
+  };
+}
+
+/** Migrates the database if it has to change. On failure the connection is left for the caller. */
 export async function preparePostgres(
   connection: PostgresConnection,
   options: PostgresPrepareOptions = {},
 ): Promise<PostgresAppDatabase> {
-  await connection.applyMigrations(options.migrationsFolder ?? migrationsFolderFor('postgres'));
+  const { db } = connection;
+  const migrationsFolder = options.migrationsFolder ?? migrationsFolderFor('postgres');
+  const applied = await appliedMigrations(db);
+  if (countPendingMigrations(migrationsFolder, applied) > 0) {
+    if (applied.length > 0) {
+      if (options.backup === undefined) {
+        throw new Error(
+          'The Postgres database must be backed up before it is migrated, and no backup step is configured.',
+        );
+      }
+      await options.backup();
+    }
+    await connection.applyMigrations(migrationsFolder);
+  }
   return {
     dialect: 'postgres',
-    db: connection.db,
+    db,
     schema,
-    accessRepository: {
-      findOwner: () => Promise.resolve(undefined),
-      findGrant: () => Promise.resolve(undefined),
-    },
+    accessRepository: new PostgresAccessRepository(db),
     close: connection.close,
   };
+}
+
+async function appliedMigrations(db: PostgresDatabase): Promise<string[]> {
+  const migrations = sql`drizzle.__drizzle_migrations`;
+  const [table] = await db
+    .select({
+      exists: sql<boolean>`to_regclass('drizzle.__drizzle_migrations') is not null`,
+    })
+    .from(sql`(select 1) as one`);
+  if (table?.exists !== true) return [];
+  const rows = await db
+    .select({ hash: sql<string>`hash` })
+    .from(migrations)
+    .orderBy(sql`created_at`);
+  return rows.map((row) => row.hash);
 }

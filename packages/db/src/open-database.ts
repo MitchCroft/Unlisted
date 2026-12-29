@@ -1,5 +1,5 @@
 import type { Clock, Logger } from '@unlisted/core';
-import type { PostgresAppDatabase } from './postgres.js';
+import { connectPostgres, preparePostgres, type PostgresAppDatabase } from './postgres.js';
 import { openSqlite, type SqliteAppDatabase } from './sqlite.js';
 
 export type { PostgresAppDatabase, SqliteAppDatabase };
@@ -7,13 +7,30 @@ export type { PostgresAppDatabase, SqliteAppDatabase };
 export type AppDatabase = SqliteAppDatabase | PostgresAppDatabase;
 
 export interface DatabaseOptions {
+  /** The `DATABASE_URL` setting. It may hold a password, so it is never logged or put in an error. */
   readonly url: string;
   readonly clock: Clock;
   readonly logger: Logger;
+  /** Takes a Postgres backup. Required before an existing Postgres database can be migrated. */
+  readonly backupPostgres?: () => Promise<void>;
 }
 
-export function openDatabase(options: DatabaseOptions): Promise<AppDatabase> {
-  return openSqlite({ path: options.url.slice('sqlite:'.length), clock: options.clock });
+/** Opens the configured database, migrated and ready to use. For the composition root only. */
+export async function openDatabase(options: DatabaseOptions): Promise<AppDatabase> {
+  const target = parseDatabaseUrl(options.url);
+  if (target.dialect === 'sqlite') {
+    return openSqlite({ path: target.path, clock: options.clock });
+  }
+  const connection = connectPostgres(target.connectionString, options.logger);
+  try {
+    return await preparePostgres(
+      connection,
+      options.backupPostgres === undefined ? {} : { backup: options.backupPostgres },
+    );
+  } catch (error) {
+    await connection.close();
+    throw error;
+  }
 }
 
 export type DatabaseTarget =
@@ -21,5 +38,12 @@ export type DatabaseTarget =
   | { readonly dialect: 'postgres'; readonly connectionString: string };
 
 export function parseDatabaseUrl(url: string): DatabaseTarget {
-  return { dialect: 'sqlite', path: url };
+  if (/^postgres(ql)?:\/\//.test(url)) return { dialect: 'postgres', connectionString: url };
+  // `sqlite:<path>`, or `sqlite:///<absolute path>`. With two slashes the first folder would be read
+  // as a host name by some tools and as a folder by others, so it is refused.
+  const path = /^sqlite:(?:\/\/(?=\/))?((?!\/\/).+)$/.exec(url)?.[1];
+  if (path === undefined) {
+    throw new Error('DATABASE_URL must be sqlite:<path> or postgres://<host>/<database>');
+  }
+  return { dialect: 'sqlite', path };
 }
