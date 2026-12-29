@@ -14,4 +14,4 @@ export const heldUntil = (stop: StopSignal): JobHold => ({
 });
 
 /** For a caller that never stops its job and never loses it. */
-export const HELD: JobHold = heldUntil(NEVER_STOPS);
+export const HELD = heldUntil(NEVER_STOPS);
