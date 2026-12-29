@@ -1,6 +1,6 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, cp, mkdir, readdir, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { asAccountId, asPersonId } from '@unlisted/core';
@@ -214,6 +214,20 @@ describe('[migrations] SQLite files left by an earlier run', () => {
       expect(await mode(backups)).toBe(0o700);
       await database.close();
       other.close();
+    });
+  });
+
+  it('treats a link to the database as the file itself', async () => {
+    await withDatabaseFile(async (setup) => {
+      await createWithData(setup);
+      await addMigration(setup.migrationsFolder, '0001_later', ['DELETE FROM person_access']);
+      const link = join(setup.path, '..', '..', 'link.db');
+      await symlink(setup.path, link);
+      const { migrationsFolder } = setup;
+      const clock = new FakeClock(START);
+      const database = await openSqlite({ path: link, clock, migrationsFolder });
+      expect(database.backupFile).toContain(join(setup.path, '..', 'backups'));
+      await database.close();
     });
   });
 

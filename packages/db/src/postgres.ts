@@ -44,17 +44,35 @@ export interface PostgresPrepareOptions {
   readonly backup?: () => Promise<void>;
 }
 
+/** Any fixed number will do, as long as every version of the app uses the same one. */
+const START_LOCK = 7_112_026;
+
 export function connectPostgres(connectionString: string, logger: Logger): PostgresConnection {
   const pool = new pg.Pool({ connectionString });
   // Without a listener, losing an idle connection would stop the whole process.
-  pool.on('error', () => {
-    logger.warn('Lost an idle Postgres connection');
-  });
+  const reportLoss = (): void => {
+    logger.warn('Lost a Postgres connection');
+  };
+  pool.on('error', reportLoss);
   const db = drizzle(pool, { schema });
   return {
     db,
-    exclusively: (work) =>
-      work({ db, applyMigrations: (migrationsFolder) => migrate(db, { migrationsFolder }) }),
+    exclusively: async (work) => {
+      const client = await pool.connect();
+      // The pool only listens while a connection is idle; a failed query reports the loss itself.
+      client.on('error', reportLoss);
+      try {
+        await client.query('SELECT pg_advisory_lock($1)', [START_LOCK]);
+        const session = drizzle(client, { schema });
+        return await work({
+          db: session,
+          applyMigrations: (migrationsFolder) => migrate(session, { migrationsFolder }),
+        });
+      } finally {
+        // Closing the session, rather than returning it to the pool, is what frees the lock.
+        client.release(true);
+      }
+    },
     close: () => pool.end(),
   };
 }
@@ -64,11 +82,11 @@ export async function preparePostgres(
   connection: PostgresConnection,
   options: PostgresPrepareOptions = {},
 ): Promise<PostgresAppDatabase> {
-  const { db } = connection;
   const migrationsFolder = options.migrationsFolder ?? migrationsFolderFor('postgres');
-  const applied = await appliedMigrations(db);
-  if (countPendingMigrations(migrationsFolder, applied) > 0) {
-    if (applied.length > 0) {
+  // The history is read inside the lock, so a start that had to wait sees what the other one did.
+  await connection.exclusively(async ({ db, applyMigrations }) => {
+    if (countPendingMigrations(migrationsFolder, await appliedMigrations(db)) === 0) return;
+    if (await holdsData(db)) {
       if (options.backup === undefined) {
         throw new Error(
           'The Postgres database must be backed up before it is migrated, and no backup step is configured.',
@@ -76,8 +94,9 @@ export async function preparePostgres(
       }
       await options.backup();
     }
-    await connection.exclusively((session) => session.applyMigrations(migrationsFolder));
-  }
+    await applyMigrations(migrationsFolder);
+  });
+  const { db } = connection;
   return {
     dialect: 'postgres',
     db,
@@ -100,4 +119,20 @@ async function appliedMigrations(db: PostgresDatabase): Promise<string[]> {
     .from(migrations)
     .orderBy(sql`created_at`);
   return rows.map((row) => row.hash);
+}
+
+/**
+ * Whether there is any table except the migration history, which is left behind empty when the very
+ * first migration fails. Tables that belong to something else count too.
+ */
+async function holdsData(db: PostgresDatabase): Promise<boolean> {
+  const rows = await db
+    .select({ name: sql<string>`tablename` })
+    .from(sql`pg_catalog.pg_tables`)
+    .where(
+      sql`schemaname not in ('pg_catalog', 'information_schema')
+        and (schemaname, tablename) <> ('drizzle', '__drizzle_migrations')`,
+    )
+    .limit(1);
+  return rows.length > 0;
 }

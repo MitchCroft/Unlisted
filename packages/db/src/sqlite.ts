@@ -1,4 +1,16 @@
-import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, rmSync } from 'node:fs';
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { AccessRepository, Clock } from '@unlisted/core';
 import Database from 'better-sqlite3';
@@ -29,34 +41,79 @@ export interface SqliteOptions {
 
 const IN_MEMORY = ':memory:';
 
+/** Longer than any backup and migration should take, so an overlapping start waits its turn. */
+const LOCK_TIMEOUT_MS = 5 * 60_000;
+
 /** Opens the database file (creating it if needed), backs it up if it has to change, and migrates. */
 export function openSqlite(options: SqliteOptions): Promise<SqliteAppDatabase> {
   // The driver is synchronous. The promise keeps both databases behind one interface, and turns
   // anything thrown here into a rejection.
   return new Promise((resolve) => {
-    if (options.path !== IN_MEMORY) createOwnerOnly(options.path);
-    const client = new Database(options.path);
-    try {
-      client.pragma('journal_mode = WAL');
-      client.pragma('busy_timeout = 5000');
-      const db = drizzle(client, { schema });
-      const backupFile = migrateSafely(client, db, options);
-      resolve({
-        dialect: 'sqlite',
-        db,
-        schema,
-        accessRepository: new SqliteAccessRepository(db),
-        backupFile,
-        close: () => {
-          client.close();
-          return Promise.resolve();
-        },
-      });
-    } catch (error) {
-      client.close();
-      throw error;
-    }
+    resolve(options.path === IN_MEMORY ? open(options) : openFile(options));
   });
+}
+
+function openFile(options: SqliteOptions): SqliteAppDatabase {
+  createOwnerOnly(options.path);
+  // SQLite keeps its -wal and -shm files beside the real file, not beside a link to it.
+  const path = realpathSync(options.path);
+  const release = lockStart(path, options.lockTimeoutMs ?? LOCK_TIMEOUT_MS);
+  try {
+    for (const file of [path, `${path}-wal`, `${path}-shm`]) restrictToOwner(file);
+    restrictToOwner(backupFolder(path));
+    removeUnfinishedBackups(path);
+    return open({ ...options, path });
+  } finally {
+    release();
+  }
+}
+
+/**
+ * Makes processes that start on the same file take turns, so that each reads the migration history
+ * only after the one before it has finished. The lock is SQLite's own lock on an empty file beside
+ * the database: the operating system drops it when the process ends, however it ends. It cannot be a
+ * lock on the database itself, because that would also block the backup and the migration.
+ */
+function lockStart(path: string, timeout: number): () => void {
+  const lockFile = `${path}.start-lock`;
+  createOwnerOnly(lockFile);
+  const lock = new Database(lockFile, { timeout });
+  try {
+    lock.exec('BEGIN EXCLUSIVE');
+  } catch (error) {
+    lock.close();
+    if (!(error instanceof Database.SqliteError) || error.code !== 'SQLITE_BUSY') throw error;
+    throw new Error('Another process is still starting on the same database. Try again later.', {
+      cause: error,
+    });
+  }
+  return () => {
+    lock.close();
+  };
+}
+
+function open(options: SqliteOptions): SqliteAppDatabase {
+  const client = new Database(options.path);
+  try {
+    client.pragma('journal_mode = WAL');
+    client.pragma('busy_timeout = 5000');
+    const db = drizzle(client, { schema });
+    const backupFile = migrateSafely(client, db, options);
+    return {
+      dialect: 'sqlite',
+      db,
+      schema,
+      accessRepository: new SqliteAccessRepository(db),
+      backupFile,
+      close: () => {
+        client.close();
+        return Promise.resolve();
+      },
+    };
+  } catch (error) {
+    client.close();
+    throw error;
+  }
 }
 
 function migrateSafely(
@@ -97,29 +154,56 @@ function appliedMigrations(client: Database.Database): string[] {
     .all();
 }
 
+const BACKUP_SUFFIX = '.before-migration';
+const PARTIAL_SUFFIX = `${BACKUP_SUFFIX}.partial`;
+
+const backupFolder = (path: string): string => join(dirname(path), 'backups');
+
 /**
- * Writes a complete copy to `backups/` beside the database. The name is only given to a finished
- * copy, and an existing backup is never replaced.
+ * Writes a complete copy to `backups/` beside the database. The copy gets its final name only when
+ * it is finished, and an existing backup is never replaced. The caller holds the start lock, so no
+ * other process can take the name in between.
  */
 function backUp(client: Database.Database, path: string, clock: Clock): string {
   const stamp = clock.now().toISOString().replace(/[:.]/g, '-');
-  const file = join(dirname(path), 'backups', `${basename(path)}.${stamp}.before-migration`);
-  const partial = `${file}.partial`;
-  createOwnerOnly(partial, 'w');
+  const name = join(backupFolder(path), `${basename(path)}.${stamp}`);
+  const file = `${name}${BACKUP_SUFFIX}`;
+  const partial = `${name}${PARTIAL_SUFFIX}`;
+  if (existsSync(file)) throw new Error(`The backup ${file} already exists`);
+  createOwnerOnly(partial);
   try {
     client.prepare('VACUUM INTO ?').run(partial);
     flushToDisk(partial);
-    linkSync(partial, file); // Unlike a rename, this fails if the backup already exists.
-  } finally {
-    rmSync(partial);
+    renameSync(partial, file);
+  } catch (error) {
+    removeUnfinishedBackups(path);
+    throw error;
   }
   return file;
 }
 
+/** A start that was cut off leaves part of a copy, which holds personal data and helps nobody. */
+function removeUnfinishedBackups(path: string): void {
+  const folder = backupFolder(path);
+  if (!existsSync(folder)) return;
+  for (const name of readdirSync(folder)) {
+    // SQLite adds its own suffix to the journal of the copy it is writing.
+    if (name.startsWith(`${basename(path)}.`) && name.includes(PARTIAL_SUFFIX)) {
+      rmSync(join(folder, name), { force: true });
+    }
+  }
+}
+
 /** The database holds personal data, so nobody but the app's own user may read it or its copies. */
-function createOwnerOnly(file: string, flags: 'a' | 'w' = 'a'): void {
+function createOwnerOnly(file: string): void {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  closeSync(openSync(file, flags, 0o600));
+  closeSync(openSync(file, 'a', 0o600));
+}
+
+/** Takes away other users' access to something made earlier, for example a restored copy. */
+function restrictToOwner(path: string): void {
+  const mode = statSync(path, { throwIfNoEntry: false })?.mode;
+  if (mode !== undefined && (mode & 0o077) !== 0) chmodSync(path, mode & 0o700);
 }
 
 function flushToDisk(file: string): void {
