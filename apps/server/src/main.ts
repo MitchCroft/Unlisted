@@ -1,31 +1,13 @@
 import { SubprocessUpstreamGateway } from '@unlisted/upstream-adapter';
-import type { Logger } from '@unlisted/core';
 import { openDatabase } from '@unlisted/db';
 import packageJson from '../package.json' with { type: 'json' };
 import { RandomUuidGenerator, SystemClock } from './compose.js';
 import { loadConfig } from './config.js';
+import { ConsoleLogger } from './infrastructure/console-logger.js';
 import { startServer, type RunningServer } from './start-server.js';
 
-/** Writes JSON lines to the console. Fields are passed through as given; callers must never log secrets. */
-class ConsoleLogger implements Logger {
-  debug(message: string, fields?: Readonly<Record<string, unknown>>): void {
-    this.write('debug', message, fields);
-  }
-  info(message: string, fields?: Readonly<Record<string, unknown>>): void {
-    this.write('info', message, fields);
-  }
-  warn(message: string, fields?: Readonly<Record<string, unknown>>): void {
-    this.write('warn', message, fields);
-  }
-  error(message: string, fields?: Readonly<Record<string, unknown>>): void {
-    this.write('error', message, fields);
-  }
-  private write(level: string, message: string, fields?: Readonly<Record<string, unknown>>): void {
-    console.log(JSON.stringify({ level, message, ...fields }));
-  }
-}
-
-const logger = new ConsoleLogger();
+/** Replaced once the settings are read. Until then, problems with the settings are logged at `info`. */
+let logger = new ConsoleLogger('info');
 
 let server: RunningServer | undefined;
 let stopping = false;
@@ -34,7 +16,9 @@ async function main(): Promise<void> {
   // Set explicitly, because the first process in a container ignores signals that have no handler.
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
-  server = await startServer(loadConfig(process.env), {
+  const config = loadConfig(process.env);
+  logger = new ConsoleLogger(config.logLevel);
+  server = await startServer(config, {
     clock: new SystemClock(),
     logger,
     ids: new RandomUuidGenerator(),
