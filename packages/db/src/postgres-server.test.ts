@@ -508,6 +508,14 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
     });
   });
 
+  it('says that nothing was saved when a migration could not begin', async () => {
+    await withBreakableNetwork(async ({ network, connection }) => {
+      network.loseAt = { sql: 'begin', when: 'before' };
+      const work = connection.exclusively(({ db }) => db.transaction(() => Promise.resolve()));
+      expect(await cleanFailureOf(work)).toMatchObject({ query: 'begin', outcomeUnknown: false });
+    });
+  });
+
   it('leaves everything as it was when the connection is lost during a migration', async () => {
     await withTempFolder(async (migrationsFolder) => {
       await withBreakableNetwork(async ({ connection, database: { db, schema } }) => {
