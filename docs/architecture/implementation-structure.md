@@ -59,7 +59,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`.
 - `web`: a placeholder shell that proves the shared types reach the browser.
 - `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories. The server does not use it yet.
-- `testing`: fakes for each existing port.
+- `testing`: fakes for each existing port, and local SMTP and IMAP servers (`FakeSmtpServer`, `FakeImapServer`) for testing mail without a real mailbox.
 - `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow.
 
 ## Build order
