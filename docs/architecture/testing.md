@@ -33,6 +33,21 @@ npm run lint          lint everything
 npm run check         typecheck, lint, format check and test (what CI runs)
 ```
 
+## Vitest 5 and jest-dom 8
+
+What the current versions change about writing tests here:
+
+- **Await every asynchronous assertion.** `expect(promise).resolves` or `.rejects` without `await` now fails the test instead of printing a warning.
+- **Mocks start each test with an empty call history** (`clearMocks` is on by default). Calls made in a setup file, at module level or in `beforeAll` are gone by the time a test asserts on them. Implementations are kept.
+- **`vi.mock`, `vi.unmock` and `vi.hoisted` go at the top level of the file.** Inside a `describe` or a test they throw. Prefer a fake from `packages/testing` to a module mock anyway.
+- **Use a `function` or a `class`, not an arrow function, to mock something called with `new`.**
+- **Test options come second:** `it('name', { timeout: 1000 }, () => {})`, not last. A bare timeout number may still be last.
+- **`toThrow('')` matches any message.** Name the message you expect.
+- **Filter across suite and test names with `>`:** `npx vitest run -t 'mapStatus > maps'`, as the report prints it. The pattern is a regular expression, so escape the brackets of a requirement marker.
+- **A config file with a `test` block imports `defineConfig` from `vitest/config`,** not from `vite`, which does not know the `test` key. This includes `apps/web/vite.config.ts`.
+- **jest-dom matchers are registered once,** by `import '@testing-library/jest-dom/vitest'` in `apps/web/src/test-setup.ts`. That import also supplies their types, and jest-dom 8 only supports Vitest 5, so raise the two together.
+- **Use a current Node 22** (`.nvmrc` picks the newest). `jsdom` 29 needs 22.13 or newer and ESLint's dependencies need 22.18. `jsdom` 30 and later need 22.22.2, which is why it stays at 29.
+
 ## Fakes
 
 Shared fakes live in `packages/testing`. Add a new fake there rather than in a single package's tests, so every agent reuses it. A fake's header comment says how it was derived (which real behaviour it copies).
