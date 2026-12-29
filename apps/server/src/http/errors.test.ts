@@ -2,6 +2,7 @@ import { connect } from 'node:net';
 import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import type { FastifySchema, RouteHandlerMethod } from 'fastify';
+import { asAccountId } from '@unlisted/core';
 import {
   FakeAccessRepository,
   FakeClock,
@@ -12,14 +13,15 @@ import {
 import { buildApp } from '../app.js';
 import { compose } from '../compose.js';
 import { loadConfig } from '../config.js';
+import { nobodySignedIn, type ActorSource } from './access/access-gate.js';
 
 /** Stands for anything private: a stored value, SQL, a secret or what the person sent. */
 const MARKER = 'made-up-private-value';
 
 const open = { config: { access: 'public' } } as const;
 
-/** The real app, with nobody signed in. */
-function setup() {
+/** The real app. Unless told otherwise, nobody is signed in. */
+function setup(actorSource: ActorSource = nobodySignedIn) {
   const config = loadConfig({
     BASE_URL: 'http://localhost:3000',
     DATA_ROOT: '/tmp/unlisted-test',
@@ -33,6 +35,7 @@ function setup() {
       ids: new SequentialIdGenerator(),
       upstream: new FakeUpstreamGateway(),
       accessRepository: new FakeAccessRepository(),
+      actorSource,
     }),
   );
   return { app, logger };
@@ -421,5 +424,29 @@ describe('[error-replies] an error while replying', () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe('[error-replies] the refusals of the access check', () => {
+  const user: ActorSource = {
+    actorFor: () => Promise.resolve({ accountId: asAccountId('someone'), role: 'user' }),
+  };
+  const broken: ActorSource = { actorFor: () => Promise.reject(queryError()) };
+  const person = '/people/00000000-0000-4000-8000-000000000000';
+
+  it.each([
+    ['not signed in', nobodySignedIn, '/mine', 401, 'Unauthorized', 'Sign in first'],
+    ['not allowed', user, '/admin', 403, 'Forbidden', 'You may not do this'],
+    ['no such person', user, person, 404, 'Not Found', 'Not found'],
+    ['undeclared', user, '/mine?a=1', 400, 'Bad Request', 'This address takes no query fields'],
+    ['failed', broken, '/mine', 500, 'Internal Server Error', 'Something went wrong'],
+  ])('are as they were: %s', async (_name, source, url, statusCode, error, message) => {
+    const { app } = setup(source);
+    app.get('/mine', { config: { access: 'signed-in' } }, () => 'x');
+    app.get('/admin', { config: { access: 'admin' } }, () => 'x');
+    app.get('/people/:personId', { config: { access: { person: 'view' } } }, () => 'x');
+    const response = await app.inject(url);
+    expect(response.statusCode).toBe(statusCode);
+    expect(response.json()).toEqual({ statusCode, error, message });
   });
 });
