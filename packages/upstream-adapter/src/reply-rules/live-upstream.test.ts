@@ -8,9 +8,10 @@ import {
   type Installation,
   type Letter,
 } from '../mailbox/person.test-helper.js';
+import { readUpstreamState } from '../state/index.js';
 
-// What became of the four findings in upstream's own security review
-// (docs/research/upstream-findings.md, section 11), on the real pinned release.
+// What became of the four findings in upstream's own security review, and what a later reply changes
+// (docs/research/upstream-findings.md, sections 7 and 11), on the real pinned release.
 const upstreamDirectory = liveUpstreamDirectory('the reply-rules contract test', {
   environment: process.env,
   networkInterfaces: networkInterfaces(),
@@ -77,6 +78,30 @@ describe
         const demand = `Once we have a copy of your passport, ${phrase}. Please send a copy of your passport.`;
         expect(await answer(person, charlie, demand)).toBe('wants_id');
         expect(await person.states(letters)).toEqual(['sent', 'done', 'answered']);
+      });
+
+      it('a demand after "deleted" changes nothing, and one after our answer went queues a final notice', async (test) => {
+        const person = await personWith(test, ALPHA, BRAVO);
+        // Neither letter is marked as sent: an answer to it says that it arrived.
+        const letters = await person.writeLetters();
+        const [alpha, bravo] = letters;
+        if (!alpha || !bravo) throw new Error('Expected two letters');
+        const demand = 'Please send a copy of your government-issued photo ID.';
+        const queued = async (): Promise<string[]> =>
+          (await readUpstreamState(person.home)).queuedMail.map(({ label }) => label);
+
+        await answer(person, alpha, 'Your personal data has been deleted.');
+        await answer(person, alpha, demand);
+        expect(await queued()).toEqual([]);
+
+        // The same demand again, before our answer went, is still the first one.
+        await answer(person, bravo, demand);
+        await answer(person, bravo, demand);
+        expect(await queued()).toEqual(['answer-wants_id']);
+        await person.call('fdb_send');
+        await answer(person, bravo, demand);
+        expect(await queued()).toEqual(['final-notice']);
+        expect(await person.states(letters)).toEqual(['done', 'refused']);
       });
 
       it.for(['-1', '0', '501'])(

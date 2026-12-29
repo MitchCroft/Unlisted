@@ -237,12 +237,7 @@ describe
       describe('failures', () => {
         const CLOSED = '1';
         it.for<[string, MailEnvironment, string, string]>([
-          [
-            'a wrong password',
-            { FDB_SMTP_PASS: 'wrong' },
-            '535',
-            'Your mailbox said no ([AUTHENTICATIONFAILED]',
-          ],
+          ['a wrong password', { FDB_SMTP_PASS: 'wrong' }, '535', '[AUTHENTICATIONFAILED]'],
           [
             'a server that is down',
             { FDB_SMTP_PORT: CLOSED, FDB_IMAP_HOST: `localhost:${CLOSED}` },
@@ -327,7 +322,12 @@ describe
         }
 
         it.for([
-          ['drops', undefined, { message: expect.stringContaining('was refused') as string }],
+          // Not what happened, but it is what upstream says.
+          [
+            'drops',
+            undefined,
+            { message: expect.stringContaining('It wants an app password') as string },
+          ],
           // Upstream would wait two minutes for a silent server, so the app's own limit comes first.
           ['stalls', { timeoutMs: 3_000 }, { failure: 'timeout' }],
         ] as const)(

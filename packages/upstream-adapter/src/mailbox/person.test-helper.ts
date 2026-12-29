@@ -243,22 +243,17 @@ export class Person {
 
   /** Runs a command to its end, with nothing to read as input. */
   command(...args: readonly string[]): Promise<CommandResult> {
-    const running = this.start(args);
+    const running = this.start(...args);
     running.closeInput();
     return running.finished;
   }
 
-  /** Starts a command whose input stays open but is not a terminal. `before` goes in front of it. */
-  start(args: readonly string[], before: readonly string[] = []): RunningCommand {
-    const [program = '', ...rest] = [
-      ...before,
-      this.python,
-      '-I',
-      '-m',
-      'fuck_data_brokers',
-      ...args,
-    ];
-    const child = spawn(program, rest, { cwd: this.home, env: buildJobEnvironment(this.job) });
+  /** Starts a command whose input stays open but is not a terminal. */
+  start(...args: readonly string[]): RunningCommand {
+    const child = spawn(this.python, ['-I', '-m', 'fuck_data_brokers', ...args], {
+      cwd: this.home,
+      env: buildJobEnvironment(this.job),
+    });
     let output = '';
     for (const stream of [child.stdout, child.stderr]) {
       stream.setEncoding('utf8').on('data', (text: string) => {
