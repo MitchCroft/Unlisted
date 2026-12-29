@@ -12,6 +12,7 @@ import {
   type RecordedMigrations,
   type VersionRow,
 } from './migrations.js';
+import { keepValuesOutOfErrors } from './postgres-errors.js';
 import * as schema from './schema/postgres.js';
 
 export type PostgresDatabase = PgDatabase<PgQueryResultHKT, typeof schema>;
@@ -89,6 +90,7 @@ export async function preparePostgres(
   const migrationsFolder = options.migrationsFolder ?? migrationsFolderFor('postgres');
   // The history is read inside the lock, so a start that had to wait sees what the other one did.
   await connection.exclusively(async ({ db }) => {
+    keepValuesOutOfErrors(db);
     const plan = planMigrations(migrationsFolder, await recordedMigrations(db));
     if (plan.pending.length === 0) return;
     if (await hasAnyTable(db)) {
@@ -103,6 +105,7 @@ export async function preparePostgres(
     await applyMigrations(db, plan.pending, rows);
   });
   const { db } = connection;
+  keepValuesOutOfErrors(db);
   return {
     dialect: 'postgres',
     db,

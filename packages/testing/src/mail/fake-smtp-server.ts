@@ -15,7 +15,8 @@ import type { SavedMessage, SmtpTestServer, SmtpTestServerOptions } from './smtp
  * A local mail server that keeps letters instead of delivering them.
  *
  * Ported from tools/reference-lab/fake_smtp.py, the server the upstream research was run against:
- * STARTTLS and a login are required, a refused recipient gets 550 and a limited subject gets 452.
+ * STARTTLS and a login are required, a refused recipient gets 550 and a limited subject gets 452
+ * unless the test chose another answer.
  */
 export class FakeSmtpServer implements SmtpTestServer {
   /** The address the server is really bound to. */
@@ -226,7 +227,7 @@ class SmtpSession {
       limited !== undefined &&
       headerValues(raw, 'subject').some((subject) => subject.includes(limited))
     ) {
-      this.reply('452 4.5.3 Too many messages, try again later');
+      this.reply(this.options.limitAnswer ?? '452 4.5.3 Too many messages, try again later');
       return;
     }
     const message: SavedMessage = {

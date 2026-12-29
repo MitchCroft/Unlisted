@@ -15,8 +15,10 @@ export interface MailLogin {
 export interface SmtpTestServerOptions {
   /** Recipients containing this text are refused with a permanent 550. */
   readonly refuseRecipientsContaining?: string;
-  /** Letters whose Subject contains this text are refused with a temporary 452. */
+  /** Letters whose Subject contains this text are refused with a temporary 452, or with `limitAnswer`. */
   readonly limitSubjectsContaining?: string;
+  /** The one-line refusal those letters get, for example "554 5.7.1 Message looks like spam". */
+  readonly limitAnswer?: `${4 | 5}${string}`;
   /** When set, any other login is refused. By default every login is accepted. */
   readonly login?: MailLogin;
   /** When set, each accepted letter is also written here as 001.eml, 002.eml and so on. */

@@ -14,13 +14,14 @@ import type { FastifyInstance, FastifyRequest, RouteOptions } from 'fastify';
 export type UnknownQuery = 'ignore';
 
 /**
- * Removes the query fields that a route set to ignore them does not declare. Only `request.query`
- * is cleaned: the raw address in `request.url` still has them, so a handler must not read it.
+ * Removes the query fields that a route does not declare, for a route set to ignore them. Only
+ * `request.query` is cleaned: the raw address in `request.url` still has them, so a handler must
+ * not read it.
  */
 export function dropIgnoredQuery(request: FastifyRequest): void {
-  const { config, schema } = request.routeOptions;
+  const { schema } = request.routeOptions;
   const { query } = request;
-  if (config.unknownQuery !== 'ignore' || typeof query !== 'object' || query === null) return;
+  if (typeof query !== 'object' || query === null) return;
   const declared = listedFields(schema?.querystring);
   for (const name of Object.keys(query)) {
     if (!declared.has(name)) Reflect.deleteProperty(query, name);
@@ -40,33 +41,51 @@ const KEYED_BY_FIELD = [
   'dependentSchemas',
 ] as const;
 
-/**
- * Every field name anywhere in a schema: in alternatives, conditions, definitions and lists of
- * required fields too. Fields of nested objects count as well, because a reference can point there.
- */
-function namedFields(schema: unknown, seen = new Set<object>()): Set<string> {
-  const names = new Set<string>();
-  if (typeof schema !== 'object' || schema === null || seen.has(schema)) return names;
+/** A schema and every schema inside it: alternatives, conditions, definitions and nested fields too. */
+function allSchemas(schema: unknown, seen = new Set<object>()): Set<object> {
+  if (typeof schema !== 'object' || schema === null || seen.has(schema)) return seen;
   seen.add(schema);
-  const add = (found: Iterable<unknown>) => {
-    for (const name of found) if (typeof name === 'string') names.add(name);
-  };
-  const children = new Map<string, unknown>(Object.entries(schema));
-  const required = children.get('required');
-  if (Array.isArray(required)) add(required);
-  for (const keyword of [...KEYED_BY_FIELD, 'definitions', '$defs']) {
-    const group = children.get(keyword);
-    if (typeof group !== 'object' || group === null) continue;
-    children.delete(keyword);
-    // The names of definitions are not names of fields.
-    if (KEYED_BY_FIELD.some((known) => known === keyword)) add(Object.keys(group));
-    for (const child of Object.values(group) as unknown[]) {
-      // A list here names the other fields that this one needs.
-      if (Array.isArray(child)) add(child);
-      else add(namedFields(child, seen));
+  for (const [keyword, child] of Object.entries(schema) as [string, unknown][]) {
+    // These hold values, not schemas.
+    if (keyword === 'const' || keyword === 'enum') continue;
+    const isGroup = [...KEYED_BY_FIELD, 'definitions', '$defs'].includes(keyword);
+    const inside = isGroup && typeof child === 'object' && child !== null;
+    for (const part of inside ? (Object.values(child) as unknown[]) : [child]) {
+      allSchemas(part, seen);
     }
   }
-  for (const child of children.values()) add(namedFields(child, seen));
+  return seen;
+}
+
+/**
+ * Every field name that a schema or a schema inside it spells out, in lists of required fields and
+ * in fixed values for a whole object too. Fields of nested objects count as well, because a
+ * reference can point there. Only `propertyNames` is not read: see `openInputProblems`.
+ */
+function namedFields(schemas: Iterable<object>): Set<string> {
+  const names = new Set<string>();
+  const add = (list: unknown) => {
+    if (!Array.isArray(list)) return;
+    for (const name of list as unknown[]) if (typeof name === 'string') names.add(name);
+  };
+  const addKeys = (value: unknown) => {
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      add(Object.keys(value));
+    }
+  };
+  for (const schema of schemas) {
+    const keywords = new Map<string, unknown>(Object.entries(schema));
+    add(keywords.get('required'));
+    for (const keyword of KEYED_BY_FIELD) {
+      const group = keywords.get(keyword);
+      addKeys(group);
+      // A list here names the other fields that this one needs.
+      if (typeof group === 'object' && group !== null) Object.values(group).forEach(add);
+    }
+    addKeys(keywords.get('const'));
+    const values = keywords.get('enum');
+    if (Array.isArray(values)) values.forEach(addKeys);
+  }
   return names;
 }
 
@@ -89,11 +108,17 @@ export function undeclaredInput(request: FastifyRequest): 'query' | 'body' | und
   return schema?.body === undefined && hasBody ? 'body' : undefined;
 }
 
-/** Everything about a route that would let undeclared fields reach its handler. */
-export function openInputProblems(route: RouteOptions, scope: FastifyInstance): string[] {
+/**
+ * Everything about a route that would let undeclared fields reach its handler, or silently lose one
+ * that it names. The route's `unknownQuery` setting is given apart, as it was when it was added.
+ */
+export function openInputProblems(
+  route: RouteOptions,
+  scope: FastifyInstance,
+  unknownQuery: unknown,
+): string[] {
   const problems: string[] = [];
   const { schema } = route;
-  const unknownQuery: unknown = route.config?.unknownQuery;
   if (unknownQuery !== undefined && unknownQuery !== 'ignore') {
     problems.push("has an unknownQuery setting other than 'ignore'; leave it out to refuse them");
   }
@@ -110,7 +135,15 @@ export function openInputProblems(route: RouteOptions, scope: FastifyInstance): 
   }
   if (unknownQuery === 'ignore') {
     const listed = listedFields(query);
-    for (const name of namedFields(query)) {
+    const schemas = allSchemas(query);
+    if ([...schemas].some((part) => hasKey(part, 'propertyNames'))) {
+      // It can name fields by pattern or by reference, so its names cannot be listed here. Next to a
+      // closed list of properties it adds nothing.
+      problems.push(
+        'ignores unknown query fields, so its query schema may not use propertyNames: list the known fields in its own properties instead',
+      );
+    }
+    for (const name of namedFields(schemas)) {
       if (listed.has(name)) continue;
       problems.push(
         `ignores unknown query fields, so it would lose "${name}", which its query schema names but does not list in its own properties`,

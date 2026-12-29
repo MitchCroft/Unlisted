@@ -1,18 +1,5 @@
-import {
-  chmodSync,
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-} from 'node:fs';
-import { basename, dirname, join } from 'node:path';
-import type { AccessRepository, Clock } from '@unlisted/core';
+import { chmodSync, realpathSync, statSync } from 'node:fs';
+import type { AccessRepository, Clock, Logger } from '@unlisted/core';
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { SqliteAccessRepository } from './access/sqlite-access-repository.js';
@@ -25,13 +12,20 @@ import {
   type VersionRow,
 } from './migrations.js';
 import * as schema from './schema/sqlite.js';
+import {
+  backUp,
+  backupFolder,
+  createOwnerOnly,
+  removeOldBackups,
+  removeUnfinishedBackups,
+} from './sqlite-backups.js';
 
 export interface SqliteAppDatabase {
   readonly dialect: 'sqlite';
   readonly db: BetterSQLite3Database<typeof schema>;
   readonly schema: typeof schema;
   readonly accessRepository: AccessRepository;
-  /** The copy taken before migrating. Undefined when there was nothing to migrate or to copy. */
+  /** The copy of the data as it was before migrating. Undefined when there was nothing to migrate or to copy. */
   readonly backupFile: string | undefined;
   readonly close: () => Promise<void>;
 }
@@ -43,6 +37,8 @@ export interface SqliteOptions {
   readonly appVersion: string;
   /** Defaults to the migrations this package ships. Tests add later ones. */
   readonly migrationsFolder?: string;
+  /** Told which old copies could not be removed, which does not stop the start. */
+  readonly logger?: Logger;
   /** How long to wait for another process that is starting on the same file. */
   readonly lockTimeoutMs?: number;
 }
@@ -69,8 +65,11 @@ function openFile(options: SqliteOptions): SqliteAppDatabase {
   try {
     for (const file of [path, `${path}-wal`, `${path}-shm`]) restrictToOwner(file);
     restrictToOwner(backupFolder(path));
-    removeUnfinishedBackups(path);
-    return open({ ...options, path });
+    removeUnfinishedBackups(path, options.logger);
+    const database = open({ ...options, path });
+    // Only now: a start that failed throws before this, and leaves every copy where it is.
+    removeOldBackups(path, { ...options, justUsed: database.backupFile });
+    return database;
   } finally {
     release();
   }
@@ -134,7 +133,7 @@ function migrateSafely(
   let backupFile: string | undefined;
   if (plan.pending.length > 0) {
     if (options.path !== IN_MEMORY && hasTables(client)) {
-      backupFile = backUp(client, options.path, plan.version, options.clock);
+      backupFile = backUp(client, options.path, plan.version, options);
     }
     // SQLite changes most things by rebuilding the table. With foreign keys on, dropping the old
     // table would delete every row that refers to it, and the setting cannot change in a transaction.
@@ -208,65 +207,10 @@ function hasTable(client: Database.Database, name: string): boolean {
   );
 }
 
-const BACKUP_SUFFIX = '.before-migration';
-const PARTIAL_SUFFIX = `${BACKUP_SUFFIX}.partial`;
-
-const backupFolder = (path: string): string => join(dirname(path), 'backups');
-
-/**
- * Writes a complete copy to `backups/` beside the database, named after the version it holds. The
- * copy gets its final name only when it is finished, and an existing backup is never replaced. The
- * caller holds the start lock, so no other process can take the name in between.
- */
-function backUp(client: Database.Database, path: string, version: number, clock: Clock): string {
-  const stamp = clock.now().toISOString().replace(/[:.]/g, '-');
-  const name = join(backupFolder(path), `${basename(path)}.v${String(version)}.${stamp}`);
-  const file = `${name}${BACKUP_SUFFIX}`;
-  const partial = `${name}${PARTIAL_SUFFIX}`;
-  if (existsSync(file)) throw new Error(`The backup ${file} already exists`);
-  createOwnerOnly(partial);
-  try {
-    client.prepare('VACUUM INTO ?').run(partial);
-    flushToDisk(partial);
-    renameSync(partial, file);
-  } catch (error) {
-    removeUnfinishedBackups(path);
-    throw error;
-  }
-  return file;
-}
-
-/** A start that was cut off leaves part of a copy, which holds personal data and helps nobody. */
-function removeUnfinishedBackups(path: string): void {
-  const folder = backupFolder(path);
-  if (!existsSync(folder)) return;
-  for (const name of readdirSync(folder)) {
-    // SQLite adds its own suffix to the journal of the copy it is writing.
-    if (name.startsWith(`${basename(path)}.`) && name.includes(PARTIAL_SUFFIX)) {
-      rmSync(join(folder, name), { force: true });
-    }
-  }
-}
-
-/** The database holds personal data, so nobody but the app's own user may read it or its copies. */
-function createOwnerOnly(file: string): void {
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  closeSync(openSync(file, 'a', 0o600));
-}
-
 /** Takes away other users' access to something made earlier, for example a restored copy. */
 function restrictToOwner(path: string): void {
   const mode = statSync(path, { throwIfNoEntry: false })?.mode;
   if (mode !== undefined && (mode & 0o077) !== 0) chmodSync(path, mode & 0o700);
-}
-
-function flushToDisk(file: string): void {
-  const handle = openSync(file, 'r+');
-  try {
-    fsyncSync(handle);
-  } finally {
-    closeSync(handle);
-  }
 }
 
 function assertReferencesIntact(client: Database.Database): void {
