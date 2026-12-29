@@ -4,6 +4,7 @@ export * from './fake-credential-repository.js';
 export * from './fake-job-repository.js';
 export * from './fake-person-folders.js';
 export * from './fake-timers.js';
+export * from './never-stops.js';
 export * from './recording-logger.js';
 export * from './sequential-id-generator.js';
 export * from './fake-upstream-gateway.js';
