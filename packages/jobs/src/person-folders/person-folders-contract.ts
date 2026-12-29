@@ -7,12 +7,12 @@ import {
   type PersonId,
 } from '@unlisted/core';
 import { FakeKnownPeople } from '@unlisted/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** What the suite needs from one implementation: the folders, and ways to lose them. */
 export interface PersonFoldersHarness {
   readonly folders: PersonFolders;
-  /** The disk with everybody's folders is no longer mounted. */
+  /** The disk with everybody's folders is no longer mounted. What it was mounted on stays. */
   unmount(): Promise<void>;
   mount(): Promise<void>;
   /** One person's folder is gone, for example because a restore left it out. */
@@ -97,7 +97,7 @@ export function describePersonFoldersContract(
         await refusal(folders.create(carol), 'unknown-person');
         await refusal(folders.open(carol), 'unknown-person');
         people.add(carol);
-        await refusal(folders.open(carol), 'missing');
+        await refusal(folders.open(carol), 'never-made');
       });
 
       it.each(NOT_AN_ID)('refuses %s in place of an id', async (_what, value) => {
@@ -109,50 +109,76 @@ export function describePersonFoldersContract(
       });
 
       it('never makes a folder by opening it', async () => {
+        await refusal(folders.open(alice), 'never-made');
+        await people.recordFolder(alice);
         await refusal(folders.open(alice), 'missing');
         await refusal(folders.open(alice), 'missing');
       });
 
-      it('does not bring back a folder that is gone', async () => {
+      it('never makes a second folder for a person', async () => {
+        await folders.create(alice);
+        await refusal(folders.create(alice), 'already-made');
+        await expect(folders.open(alice)).resolves.toContain(alice);
+      });
+
+      it('does not bring back a folder that is gone, whatever is called', async () => {
         await folders.create(alice);
         await folders.create(bob);
         await harness.lose(alice);
+        const error = await refusal(folders.open(alice), 'missing');
+        expect(error.affects).toBe('this-person');
+        await refusal(folders.create(alice), 'already-made');
         await folders.setUp();
-        await refusal(folders.open(alice), 'missing');
         await refusal(folders.open(alice), 'missing');
         await expect(folders.open(bob)).resolves.toContain(bob);
       });
 
-      it('refuses to make a second folder for a person', async () => {
-        await folders.create(alice);
-        await refusal(folders.create(alice), 'already-there');
-        await expect(folders.open(alice)).resolves.toContain(alice);
-      });
-
-      it('makes one folder when two callers ask at once', async () => {
+      it('makes one folder when several callers ask at once', async () => {
         const attempts = await Promise.allSettled([
           folders.create(alice),
           folders.create(alice),
-          folders.create(bob),
+          folders.create(alice),
         ]);
-        const [first, second, other] = attempts.map(({ status }) => status);
-        expect([first, second].sort()).toEqual(['fulfilled', 'rejected']);
-        expect(other).toBe('fulfilled');
-        const refused = attempts.find((attempt) => attempt.status === 'rejected');
-        expect(refused?.reason).toMatchObject({ problem: 'already-there' });
+        const refused = attempts.filter((attempt) => attempt.status === 'rejected');
+        expect(refused.length).toBeLessThan(attempts.length);
+        for (const { reason } of refused) expect(reason).toMatchObject({ problem: 'already-made' });
+        await expect(folders.open(alice)).resolves.toContain(alice);
+      });
+
+      it('goes on after a crash between making a folder and recording it', async () => {
+        const crash = new Error('The app stopped here');
+        vi.spyOn(people, 'recordFolder').mockRejectedValueOnce(crash);
+        await expect(folders.create(alice)).rejects.toBe(crash);
+        // Nothing can be sent from a folder that is not recorded, or it could be made a second time.
+        await refusal(folders.open(alice), 'never-made');
+        await folders.create(alice);
+        await expect(folders.open(alice)).resolves.toContain(alice);
+        await refusal(folders.create(alice), 'already-made');
+      });
+
+      it('goes on when the folder was recorded but the answer was lost', async () => {
+        const recordFolder = people.recordFolder.bind(people);
+        const lost = new Error('The connection was lost');
+        vi.spyOn(people, 'recordFolder').mockImplementationOnce(async (personId) => {
+          await recordFolder(personId);
+          throw lost;
+        });
+        await expect(folders.create(alice)).rejects.toBe(lost);
+        await refusal(folders.create(alice), 'already-made');
         await expect(folders.open(alice)).resolves.toContain(alice);
       });
 
       it('refuses everything while the disk is not mounted, and makes nothing on it', async () => {
         await folders.create(alice);
         await harness.unmount();
-        await refusal(folders.open(alice), 'no-data');
+        const error = await refusal(folders.open(alice), 'no-data');
+        expect(error.affects).toBe('everybody');
         await refusal(folders.create(bob), 'no-data');
         await refusal(folders.setUp(), 'no-data');
         await refusal(folders.open(alice), 'no-data');
         await harness.mount();
         await expect(folders.open(alice)).resolves.toContain(alice);
-        await refusal(folders.open(bob), 'missing');
+        await refusal(folders.open(bob), 'never-made');
       });
     });
 
@@ -165,11 +191,36 @@ export function describePersonFoldersContract(
       await expect(folders.open(alice)).resolves.toContain(alice);
     });
 
-    it('is not set up once the database knows somebody', async () => {
-      people.add(alice);
+    it('is not set up again once anybody has had a folder', async () => {
+      people.add(alice, bob);
+      await people.recordFolder(bob);
       await refusal(folders.setUp(), 'no-data');
       await refusal(folders.create(alice), 'no-data');
-      await refusal(folders.open(alice), 'no-data');
+      await refusal(folders.open(bob), 'no-data');
+    });
+
+    it('is set up when a person was saved before anybody had a folder', async () => {
+      people.add(alice);
+      await refusal(folders.create(alice), 'no-data');
+      await folders.setUp();
+      await folders.create(alice);
+      await expect(folders.open(alice)).resolves.toContain(alice);
+    });
+
+    it('cannot tell a new installation from one without its disk, and still gives no second folder', async () => {
+      // The first start was without the disk, so the folder "people" is on the mount point below it.
+      await harness.unmount();
+      await folders.setUp();
+      await harness.mount();
+      people.add(alice, bob);
+      await refusal(folders.create(alice), 'no-data');
+      await folders.setUp();
+      await folders.create(alice);
+      await harness.unmount();
+      await refusal(folders.open(alice), 'missing');
+      await refusal(folders.create(alice), 'already-made');
+      await harness.mount();
+      await expect(folders.open(alice)).resolves.toContain(alice);
     });
   });
 }

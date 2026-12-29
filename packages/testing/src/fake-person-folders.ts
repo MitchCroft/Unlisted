@@ -1,79 +1,100 @@
 import {
   PersonFolderError,
+  type FolderStatus,
   type KnownPeople,
   type PersonFolders,
   type PersonId,
 } from '@unlisted/core';
 
-/** Who the database knows, for tests without one. */
+/** What the database knows about people's folders, for tests without one. */
 export class FakeKnownPeople implements KnownPeople {
-  private readonly ids = new Set<PersonId>();
+  private readonly people = new Map<PersonId, 'never-made' | 'made'>();
 
   add(...personIds: readonly PersonId[]): this {
-    for (const personId of personIds) this.ids.add(personId);
+    for (const personId of personIds) this.people.set(personId, 'never-made');
     return this;
   }
 
-  includes(personId: PersonId): Promise<boolean> {
-    return Promise.resolve(this.ids.has(personId));
+  folderStatus(personId: PersonId): Promise<FolderStatus> {
+    return Promise.resolve(this.people.get(personId) ?? 'unknown-person');
   }
 
-  isEmpty(): Promise<boolean> {
-    return Promise.resolve(this.ids.size === 0);
+  recordFolder(personId: PersonId): Promise<void> {
+    if (!this.people.has(personId)) return Promise.reject(new Error('No such person'));
+    this.people.set(personId, 'made');
+    return Promise.resolve();
   }
+
+  hasAnyFolder(): Promise<boolean> {
+    return Promise.resolve([...this.people.values()].includes('made'));
+  }
+}
+
+interface Place {
+  isSetUp: boolean;
+  readonly folders: Set<PersonId>;
 }
 
 /**
  * Person folders without a disk: the paths lead nowhere. It refuses what the real ones in
- * packages/jobs refuse, and one contract suite there checks both. It has no owners or permissions, so
- * it never finds a folder unsafe.
+ * packages/jobs refuse, and one contract suite there checks both. Like a real server, it has a mount
+ * point below the disk that keeps what is made while the disk is not mounted. It has no owners,
+ * permissions or limits, so it never refuses a folder as `unsafe` or because of the `disk`.
  */
 export class FakePersonFolders implements PersonFolders {
   /** Set to false for a disk that is not mounted. */
   mounted = true;
-  private isSetUp = false;
-  private readonly made = new Set<PersonId>();
+  private readonly disk: Place = { isSetUp: false, folders: new Set() };
+  private readonly mountPoint: Place = { isSetUp: false, folders: new Set() };
 
   constructor(private readonly people: KnownPeople) {}
 
   /** The person's folder is gone, for example because a restore left it out. */
   lose(personId: PersonId): void {
-    this.made.delete(personId);
+    this.place.folders.delete(personId);
   }
 
   async setUp(): Promise<void> {
-    if (this.mounted && this.isSetUp) return;
-    if (!this.mounted || !(await this.people.isEmpty())) {
-      throw new PersonFolderError('no-data', 'The data is not there');
-    }
-    this.isSetUp = true;
+    if (this.place.isSetUp) return;
+    if (await this.people.hasAnyFolder()) throw noData();
+    this.place.isSetUp = true;
   }
 
   async create(personId: PersonId): Promise<void> {
-    await this.check(personId);
-    if (this.made.has(personId)) {
-      throw new PersonFolderError('already-there', 'The person has a folder already');
+    if ((await this.statusOf(personId)) === 'made') {
+      throw new PersonFolderError('already-made', 'The person had a folder before', 'this-person');
     }
-    this.made.add(personId);
+    if (!this.place.isSetUp) throw noData();
+    this.place.folders.add(personId);
+    await this.people.recordFolder(personId);
   }
 
   async open(personId: PersonId): Promise<string> {
-    await this.check(personId);
-    if (!this.made.has(personId)) {
-      throw new PersonFolderError('missing', "The person's folder is not there");
+    if ((await this.statusOf(personId)) === 'never-made') {
+      throw new PersonFolderError('never-made', 'The person has no folder yet', 'this-person');
+    }
+    if (!this.place.isSetUp) throw noData();
+    if (!this.place.folders.has(personId)) {
+      throw new PersonFolderError('missing', "The person's folder is gone", 'this-person');
     }
     return `/no-such-disk/people/${personId}`;
   }
 
-  private async check(personId: PersonId): Promise<void> {
-    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(personId)) {
-      throw new PersonFolderError('unknown-person', 'This is not the id of a person');
-    }
-    if (!(await this.people.includes(personId))) {
-      throw new PersonFolderError('unknown-person', 'The database does not know this person');
-    }
-    if (!this.mounted || !this.isSetUp) {
-      throw new PersonFolderError('no-data', 'The data is not there');
-    }
+  private get place(): Place {
+    return this.mounted ? this.disk : this.mountPoint;
   }
+
+  private async statusOf(personId: PersonId): Promise<'never-made' | 'made'> {
+    const status = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(personId)
+      ? await this.people.folderStatus(personId)
+      : 'unknown-person';
+    if (status === 'unknown-person') {
+      throw new PersonFolderError('unknown-person', 'There is no such person', 'this-person');
+    }
+    return status;
+  }
+}
+
+function noData(): PersonFolderError {
+  return new PersonFolderError('no-data', 'The data is not there', 'everybody');
 }

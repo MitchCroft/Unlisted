@@ -2,8 +2,10 @@ import type * as fs from 'node:fs/promises';
 import {
   access,
   chmod,
+  constants,
   lstat,
   mkdir,
+  open,
   readdir,
   readFile,
   realpath,
@@ -32,9 +34,14 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     chmod: vi.fn(actual.chmod),
     lstat: vi.fn(actual.lstat),
     mkdir: vi.fn(actual.mkdir),
+    open: vi.fn(actual.open),
   };
 });
-const { lstat: realLstat } = await vi.importActual<typeof fs>('node:fs/promises');
+const {
+  access: realAccess,
+  lstat: realLstat,
+  open: realOpen,
+} = await vi.importActual<typeof fs>('node:fs/promises');
 
 const me = process.geteuid?.() ?? 0;
 const somebodyElse = me + 1;
@@ -58,7 +65,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const mocked of [access, chmod, lstat, mkdir]) vi.mocked(mocked).mockReset();
+  for (const mocked of [access, chmod, lstat, mkdir, open]) vi.mocked(mocked).mockReset();
   await disk.close();
 });
 
@@ -73,6 +80,10 @@ async function refused(
     expect(everything).not.toContain(secret);
   }
   return error;
+}
+
+async function expectNoRecord(): Promise<void> {
+  expect(await people.folderStatus(alice)).toBe('never-made');
 }
 
 /** Puts a disk with other settings in place of the harness's own. */
@@ -96,7 +107,11 @@ function systemError(code: string, path: string): Error {
 }
 
 describe('[isolation-rule-1] making a person folder', () => {
-  describe.each([0o000, 0o022, 0o277])('with a umask of 0o%o', (umask) => {
+  describe.each([
+    ['000', 0o000],
+    ['022', 0o022],
+    ['277', 0o277],
+  ])('with a umask of %s', (_umask, umask) => {
     let before: number;
     beforeEach(() => {
       before = process.umask(umask);
@@ -107,11 +122,7 @@ describe('[isolation-rule-1] making a person folder', () => {
 
     it('gives access to the owner only', async () => {
       await rm(everybody, { recursive: true });
-      await new DiskPersonFolders({
-        dataRoot,
-        people: new FakeKnownPeople(),
-        userId: me,
-      }).setUp();
+      await folders.setUp();
       await folders.create(alice);
       expect(await mode(everybody)).toBe(0o700);
       expect(await mode(hers)).toBe(0o700);
@@ -132,42 +143,103 @@ describe('[isolation-rule-1] making a person folder', () => {
   });
 
   it('never makes DATA_ROOT itself', async () => {
-    const wrong = join(disk.outside, 'wrong');
-    const elsewhere = new DiskPersonFolders({
-      dataRoot: wrong,
-      people: new FakeKnownPeople(),
-      userId: me,
-    });
-    await refused(elsewhere.setUp(), 'no-data');
+    await refused(openedAs({ dataRoot: join(disk.outside, 'wrong') }).setUp(), 'no-data');
     expect(await readdir(disk.outside)).toEqual(['data']);
   });
 
   it('leaves what a person has alone when asked for a second folder', async () => {
     await folders.create(alice);
     await writeFile(join(hers, 'state.json'), '{}');
-    await refused(folders.create(alice), 'already-there');
+    await refused(folders.create(alice), 'already-made');
     expect(await readFile(join(hers, 'state.json'), 'utf8')).toBe('{}');
   });
 
-  it('leaves nothing behind when the disk is full', async () => {
+  it('records nothing when the disk is full, and can be asked again', async () => {
     vi.mocked(mkdir).mockRejectedValueOnce(systemError('ENOSPC', hers));
     const error = await refused(folders.create(alice), 'disk');
     expect(error.message).toContain('ENOSPC');
-    expect(await readdir(everybody)).toEqual([]);
+    await expectNoRecord();
     await folders.create(alice);
+    await expect(folders.open(alice)).resolves.toBe(hers);
   });
 
-  it('leaves nothing behind when the disk does not keep permissions', async () => {
+  it('records nothing when the disk does not keep permissions', async () => {
     pretend({ [hers]: { mode: 0o040777 } });
     await refused(folders.create(alice), 'unsafe');
-    expect(await readdir(everybody)).toEqual([]);
+    await expectNoRecord();
   });
 
-  it('does not take a link for a folder that it can make', async () => {
+  it('records nothing when the folder is gone at once', async () => {
+    vi.mocked(lstat).mockImplementation((asked) =>
+      asked === hers ? Promise.reject(systemError('ENOENT', hers)) : realLstat(asked),
+    );
+    await refused(folders.create(alice), 'disk');
+    await expectNoRecord();
+  });
+
+  it.each([
+    ['a link to the folder of another person', () => symlink(join(everybody, bob), hers)],
+    ['a file', () => writeFile(hers, '')],
+  ])('does not take %s for a folder that was made before', async (_what, put) => {
     await folders.create(bob);
-    await symlink(join(everybody, bob), hers);
-    await refused(folders.create(alice), 'already-there');
-    await refused(folders.open(alice), 'unsafe');
+    await put();
+    await refused(folders.create(alice), 'unsafe');
+    await expectNoRecord();
+  });
+
+  it('goes on with a folder whose permissions were not set yet', async () => {
+    await mkdir(hers, { mode: 0o000 });
+    await folders.create(alice);
+    expect(await mode(hers)).toBe(0o700);
+  });
+
+  describe('before it records the folder', () => {
+    /** The folders that were written to the disk so far. */
+    let flushed: unknown[];
+    beforeEach(() => {
+      flushed = [];
+      vi.mocked(open).mockImplementation(async (path, ...rest) => {
+        const handle = await realOpen(path, ...rest);
+        const sync = handle.sync.bind(handle);
+        handle.sync = async () => {
+          await sync();
+          flushed.push(path);
+        };
+        return handle;
+      });
+    });
+
+    // Otherwise a power cut could keep the record and lose the folder, which then looks like a loss.
+    it('makes sure that a power cut cannot take the folder away again', async () => {
+      const recordFolder = vi.spyOn(people, 'recordFolder').mockImplementation(() => {
+        expect(flushed).toEqual([everybody]);
+        return Promise.resolve();
+      });
+      await folders.create(alice);
+      expect(recordFolder).toHaveBeenCalledOnce();
+    });
+
+    it('does the same for the folder that holds all the others', async () => {
+      await rm(everybody, { recursive: true });
+      await folders.setUp();
+      expect(flushed).toEqual([dataRoot]);
+    });
+
+    it('stops when the disk fails', async () => {
+      vi.mocked(open).mockRejectedValueOnce(systemError('EIO', everybody));
+      await refused(folders.create(alice), 'disk');
+      await expectNoRecord();
+    });
+
+    it('goes on where a folder cannot be written to the disk by itself, as on some network drives', async () => {
+      vi.mocked(open).mockImplementation(async (path, ...rest) => {
+        const handle = await realOpen(path, ...rest);
+        handle.sync = () => Promise.reject(systemError('EINVAL', everybody));
+        return handle;
+      });
+      await folders.create(alice);
+      await expect(folders.open(alice)).resolves.toBe(hers);
+    });
   });
 });
 
@@ -176,24 +248,25 @@ describe('[isolation-rule-1] who gets a folder', () => {
   const noDisk = (): DiskPersonFolders => openedAs({ dataRoot: join(disk.outside, 'wrong') });
 
   it.each(NOT_AN_ID)('refuses %s before it asks the database or the disk', async (_what, value) => {
-    const includes = vi.spyOn(people, 'includes');
+    const folderStatus = vi.spyOn(people, 'folderStatus');
     await refused(noDisk().create(asPersonId(value)), 'unknown-person');
     await refused(noDisk().open(asPersonId(value)), 'unknown-person');
-    expect(includes).not.toHaveBeenCalled();
+    expect(folderStatus).not.toHaveBeenCalled();
   });
 
   it('refuses a person the database does not know before it looks at the disk', async () => {
     const carol = asPersonId('5b2e7d90-1c4f-4a63-b8e7-90f1a2b3c4d5');
     await refused(noDisk().create(carol), 'unknown-person');
     await refused(noDisk().open(carol), 'unknown-person');
+    await people.recordFolder(alice);
     await refused(noDisk().open(alice), 'no-data');
   });
 
   it('refuses when the database cannot answer', async () => {
     await folders.create(alice);
     const broken = new Error('The database does not answer');
-    vi.spyOn(people, 'includes').mockRejectedValue(broken);
-    vi.spyOn(people, 'isEmpty').mockRejectedValue(broken);
+    vi.spyOn(people, 'folderStatus').mockRejectedValue(broken);
+    vi.spyOn(people, 'hasAnyFolder').mockRejectedValue(broken);
     await expect(folders.open(alice)).rejects.toBe(broken);
     await expect(folders.create(bob)).rejects.toBe(broken);
     await rm(everybody, { recursive: true });
@@ -267,7 +340,9 @@ describe('[isolation-rule-1] opening a person folder', () => {
     await rm(everybody, { recursive: true });
     await symlink(moved, everybody);
     await refused(folders.open(alice), 'unsafe');
-    await refused(folders.create(bob), 'unsafe');
+    const carol = asPersonId('5b2e7d90-1c4f-4a63-b8e7-90f1a2b3c4d5');
+    people.add(carol);
+    await refused(folders.create(carol), 'unsafe');
     await refused(folders.setUp(), 'unsafe');
     expect(await readdir(moved)).toEqual([alice]);
   });
@@ -279,13 +354,17 @@ describe('[isolation-rule-1] opening a person folder', () => {
   });
 
   describe.each([
-    ["the person's folder", () => hers],
-    ['the folder that holds all the others', () => everybody],
-    ['DATA_ROOT', () => dataRoot],
-  ])('when it is about %s', (_what, path) => {
-    it.each([0o720, 0o702])('refuses one that others can change (0o%o)', async (loose) => {
+    ["the person's folder", () => hers, 'this-person'],
+    ['the folder that holds all the others', () => everybody, 'everybody'],
+    ['DATA_ROOT', () => dataRoot, 'everybody'],
+  ])('when it is about %s', (_what, path, affects) => {
+    it.each([
+      ['its group', 0o720],
+      ['everybody', 0o702],
+    ])('refuses one that %s can change', async (_who, loose) => {
       await chmod(path(), loose);
-      await refused(folders.open(alice), 'unsafe');
+      const error = await refused(folders.open(alice), 'unsafe');
+      expect(error.affects).toBe(affects);
       expect(await mode(path())).toBe(loose);
     });
 
@@ -300,15 +379,33 @@ describe('[isolation-rule-1] opening a person folder', () => {
       );
       const error = await refused(folders.open(alice), 'disk');
       expect(error.message).toContain('EIO');
+      expect(error.affects).toBe(affects);
     });
   });
 
+  it('asks for the folder to be restored when it is gone', async () => {
+    await rm(hers, { recursive: true });
+    const error = await refused(folders.open(alice), 'missing');
+    expect(error.message).toContain('Restore it from a backup');
+    expect(error.message).toContain('Do not make an empty one');
+  });
+
+  it('refuses a DATA_ROOT that cannot be found because its links go in a circle', async () => {
+    const circle = join(disk.outside, 'circle');
+    await symlink(circle, circle);
+    const error = await refused(openedAs({ dataRoot: circle }).open(alice), 'disk');
+    expect(error.message).toContain('ELOOP');
+    expect(error.affects).toBe('everybody');
+  });
+
   it('accepts a DATA_ROOT that belongs to root and that others can read, and leaves it so', async () => {
+    const before = await mode(dataRoot);
+    expect(before & 0o055).toBe(0o055);
     const mine = { uid: somebodyElse };
     pretend({ [dataRoot]: { uid: 0 }, [everybody]: mine, [hers]: mine });
     const notRoot = openedAs({ userId: somebodyElse });
     await expect(notRoot.open(alice)).resolves.toBe(hers);
-    expect(await mode(dataRoot)).toBe(0o755);
+    expect(await mode(dataRoot)).toBe(before);
   });
 
   it('accepts nothing below DATA_ROOT that belongs to root', async () => {
@@ -331,14 +428,19 @@ describe('[isolation-rule-1] opening a person folder', () => {
     await refused(folders.open(alice), 'unsafe');
   });
 
-  it('opens a folder whose making was cut off before its permissions were set', async () => {
-    await chmod(hers, 0o000);
-    await expect(folders.open(alice)).resolves.toBe(hers);
-    expect(await mode(hers)).toBe(0o700);
+  it('refuses one that cannot be made private', async () => {
+    await chmod(hers, 0o755);
+    vi.mocked(chmod).mockRejectedValueOnce(systemError('EPERM', hers));
+    const error = await refused(folders.open(alice), 'disk');
+    expect(error.message).toContain('EPERM');
   });
 
   it('refuses one on a disk that has become read-only', async () => {
-    vi.mocked(access).mockRejectedValueOnce(systemError('EROFS', hers));
+    vi.mocked(access).mockImplementation((path, wanted = constants.F_OK) =>
+      (wanted & constants.W_OK) === 0
+        ? realAccess(path, wanted)
+        : Promise.reject(systemError('EROFS', hers)),
+    );
     const error = await refused(folders.open(alice), 'disk');
     expect(error.message).toContain('EROFS');
   });

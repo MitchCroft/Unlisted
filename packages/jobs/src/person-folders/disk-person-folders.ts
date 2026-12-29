@@ -43,20 +43,20 @@ export class DiskPersonFolders implements PersonFolders {
   async setUp(): Promise<void> {
     const people = join(await this.findDataRoot(), 'people');
     if (await this.isThere(people, PEOPLE_FOLDER)) return;
-    if (!(await this.options.people.isEmpty())) throw noData();
+    if (await this.options.people.hasAnyFolder()) throw noData();
     await this.make(people, PEOPLE_FOLDER);
   }
 
   async create(personId: PersonId): Promise<void> {
     if (!(await this.make(await this.locate(personId), PERSON_FOLDER))) {
-      throw new PersonFolderError('already-there', 'The person has a folder already');
+      throw new PersonFolderError('already-made', 'The person has a folder already', 'this-person');
     }
   }
 
   async open(personId: PersonId): Promise<string> {
     const folder = await this.locate(personId);
     if (!(await this.isThere(folder, PERSON_FOLDER))) {
-      throw new PersonFolderError('missing', `${PERSON_FOLDER} is not there`);
+      throw new PersonFolderError('missing', `${PERSON_FOLDER} is not there`, 'this-person');
     }
     try {
       // Fails on a read-only disk, where upstream could send a letter but not record it.
@@ -70,10 +70,18 @@ export class DiskPersonFolders implements PersonFolders {
   /** Where the person's folder belongs. Looks at everything around it, but not at the folder. */
   private async locate(personId: PersonId): Promise<string> {
     if (!PERSON_ID.test(personId)) {
-      throw new PersonFolderError('unknown-person', 'This is not the id of a person');
+      throw new PersonFolderError(
+        'unknown-person',
+        'This is not the id of a person',
+        'this-person',
+      );
     }
-    if (!(await this.options.people.includes(personId))) {
-      throw new PersonFolderError('unknown-person', 'The database does not know this person');
+    if ((await this.options.people.folderStatus(personId)) === 'unknown-person') {
+      throw new PersonFolderError(
+        'unknown-person',
+        'The database does not know this person',
+        'this-person',
+      );
     }
     const people = join(await this.findDataRoot(), 'people');
     if (!(await this.isThere(people, PEOPLE_FOLDER))) throw noData();
@@ -175,16 +183,21 @@ function noData(): PersonFolderError {
   return new PersonFolderError(
     'no-data',
     `${PEOPLE_FOLDER} is not there. Check that DATA_ROOT is right and that its disk is mounted`,
+    'everybody',
   );
 }
 
 function unsafe(what: string, why: string): PersonFolderError {
-  return new PersonFolderError('unsafe', `${what} ${why}`);
+  return new PersonFolderError('unsafe', `${what} ${why}`, 'everybody');
 }
 
 /** Repeats only the code: the message of the system's error holds the path. */
 function refusedBySystem(what: string, error: unknown): PersonFolderError {
-  return new PersonFolderError('disk', `${what} cannot be used (${codeOf(error) ?? 'unknown'})`);
+  return new PersonFolderError(
+    'disk',
+    `${what} cannot be used (${codeOf(error) ?? 'unknown'})`,
+    'everybody',
+  );
 }
 
 function codeOf(error: unknown): string | undefined {
