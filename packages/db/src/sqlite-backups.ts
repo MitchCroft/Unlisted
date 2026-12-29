@@ -66,16 +66,36 @@ function copiesOf(path: string): Copy[] {
 }
 
 /**
- * Makes sure `backups/` beside the database holds a complete copy of it as it is now, named after
- * the version it holds and the time this start will record for the upgrade. The copy gets its final name only when it is finished, and an existing backup
- * is never replaced. The caller holds the start lock, so no other process can take the name in
- * between.
+ * Makes sure `backups/` beside the database holds a complete copy of it as it is now, and returns its
+ * path once a power cut can no longer take it away, as far as the system can promise that.
+ */
+export function backUp(
+  client: Database.Database,
+  path: string,
+  version: number,
+  startedAt: Date,
+  logger: Logger | undefined,
+): string {
+  const file = makeOrFindCopy(client, path, version, startedAt, logger);
+  // Without this, a power cut could keep the upgrade but give the copy its unfinished name back, and
+  // the next start would remove it. Done for every copy and for both folders, however long they have
+  // been there: the start that made them may have been cut off before it came to this.
+  const folder = backupFolder(path);
+  flushFolder(folder);
+  flushFolder(dirname(folder));
+  return file;
+}
+
+/**
+ * The copy is named after the version it holds and the time this start will record for the upgrade.
+ * It gets its final name only when it is finished, and an existing backup is never replaced. The
+ * caller holds the start lock, so no other process can take the name in between.
  *
  * When an earlier start already made the same copy, that one is used, so that a migration which fails
  * at every restart does not fill the disk. The only sure sign that nothing has changed is that a
  * fresh copy is the same byte for byte, which also shows that the earlier one is not damaged.
  */
-export function backUp(
+function makeOrFindCopy(
   client: Database.Database,
   path: string,
   version: number,
@@ -97,7 +117,8 @@ export function backUp(
       return same.file;
     }
     if (existsSync(file)) throw new Error(`The backup ${file} already exists`);
-    flushToDisk(partial);
+    // Opened for writing, because Windows cannot flush a file otherwise.
+    flushToDisk(partial, 'r+');
     renameSync(partial, file);
   } catch (error) {
     discard(partial, logger);
@@ -371,7 +392,7 @@ function unlinkEach(files: readonly string[], logger: Logger | undefined): numbe
  * log gets the error's code only: its message holds the path.
  */
 function logFailure(error: unknown, logger: Logger | undefined): void {
-  const code = error instanceof Error && 'code' in error ? error.code : 'unknown';
+  const code = codeOf(error) ?? 'unknown';
   logger?.warn('Could not remove an old or unfinished copy of the database', { code });
 }
 
@@ -403,11 +424,31 @@ export function createOwnerOnly(file: string): void {
   closeSync(openSync(file, 'a', 0o600));
 }
 
-function flushToDisk(file: string): void {
-  const handle = openSync(file, 'r+');
+/** What the system answers when it tried to save something and could not, as opposed to cannot try. */
+const SAVING_FAILED: readonly unknown[] = ['EIO', 'ENOSPC', 'EDQUOT'];
+
+/**
+ * Waits until the names in a folder would survive a power cut. Not every system can do this: some
+ * network drives and Windows refuse it, and it needs the right to read the folder. The names are
+ * then as safe as they can be, and that is no reason to keep the app from starting.
+ */
+function flushFolder(folder: string): void {
+  try {
+    flushToDisk(folder, 'r');
+  } catch (error) {
+    if (SAVING_FAILED.includes(codeOf(error))) throw error;
+  }
+}
+
+function flushToDisk(path: string, flags: 'r' | 'r+'): void {
+  const handle = openSync(path, flags);
   try {
     fsyncSync(handle);
   } finally {
     closeSync(handle);
   }
+}
+
+function codeOf(error: unknown): unknown {
+  return error instanceof Error && 'code' in error ? error.code : undefined;
 }
