@@ -584,9 +584,10 @@ describe('[backup-retention] A copy that is not what its name says', () => {
     await withDatabase(async ({ backups, restart, put, left }) => {
       const whole = copyName(40, { version: 0 });
       change(join(backups, whole), 'CREATE TABLE made_by_another_program (id integer)');
-      await put(copyName(1, { version: 1 }));
+      const damaged = [copyName(1, { version: 1 }), copyName(2, { version: 0 })];
+      await put(...damaged);
       await restart();
-      expect(await left()).toEqual(sorted(whole, copyName(1, { version: 1 })));
+      expect(await left()).toEqual(sorted(whole, ...damaged));
     });
   });
 
