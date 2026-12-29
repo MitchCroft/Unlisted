@@ -105,7 +105,12 @@ With outside network blocked and logged:
 
 - `laws.PLACES` has 77 keys (20 on 3 Dec), with 69 distinct laws. 53 places have a 30-day deadline and 20 have 45 days. 9 places have no named regulator, including `other`. `DEADLINE_DAYS`, `REGULATOR` and `LAW_NAME` are exportable constants. Additions since 3 Dec include South Korea, New Zealand, the Philippines, Thailand, the Netherlands and 19 US states. `--language de` produces German letters.
 - The Australian key is `au_privacy`. There are **12 entries restricted to Australia**: 8 by email (Cotality, Equifax Australia Marketing Services, Lead Lists, List Factory, Reverse Australia, Conexum, Data Solutions Australia, Thryv Australia) and 4 by form (Experian Australia, smrtr, iD4me, Person Lookup). CompanyData.com was moved to `left_out` because it holds no matchable consumer records. About 724 of 903 brokers with an email address are eligible for an Australian profile.
-- The design needs no per-jurisdiction instructions of its own. The person picks from a list built from upstream's data. Reading a sample of the generated letters is on the spike checklist.
+- The design needs no per-jurisdiction instructions of its own. The person picks from a list built from upstream's data. Every place, with its law, deadline, regulator and whether a letter is written, is in [jurisdiction-coverage.md](jurisdiction-coverage.md), with notes on the seven letters read in full.
+- **Four places get no ordinary letters.** `fdb_write_letters` writes none for `china`, `hong_kong`, `macao` and `taiwan`, and at least one for each of the other 73. Those four go through upstream's regional batch (`fdb_optout_all`).
+- **Some letters depend on the date.** Paraguay's law (`ley_7593`) is used from 27 November 2027; until then `laws.applicable` turns it into `policy`, which has no regulator, and a request keeps the law it was written under. India's letter cites its Act from 13 May 2027 and the broker's own policy before that. Montenegro's letter stops citing its current Act on 19 March 2027.
+- **Chile's law changes and this version does not follow it.** Upstream's own comment in `laws.py` says Law 21.719 replaces Law 19.628 on 15 October 2027, but the letter has no switch for that date and keeps citing Law 19.628. The export therefore shows Chile as not date dependent. Check that a later upstream version has the new text before then.
+- `DEADLINE_DAYS` is a waiting time before a reminder. For New Zealand the 35 days are counted without the summer break (25 December to 15 January).
+- Upstream does not fill in the profile's country from the chosen place, so a letter names no country unless one is given.
 
 ## 11. Upstream's own security review
 
@@ -122,7 +127,7 @@ With outside network blocked and logged:
 - Wrong password, server down, mid-batch interruption.
 - The file lock on network or bind-mounted volumes (tested only on a local disk).
 - Whether state written by a newer upstream loads in the pinned version (only older states were tried), and whether upstream will add a state version field.
-- The text of the generated letter for each of the 77 jurisdictions.
+- The text of the generated letter for 66 of the 73 jurisdictions that get one. Seven were read: see [jurisdiction-coverage.md](jurisdiction-coverage.md).
 
 ## Design consequences (already reflected in the design doc)
 
