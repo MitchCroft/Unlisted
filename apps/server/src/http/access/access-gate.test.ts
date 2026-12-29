@@ -321,3 +321,241 @@ describe('[isolation-rule-2] the shared check is AccessService', () => {
     }
   });
 });
+
+describe('[isolation-rule-2] a route may not take a second person id', () => {
+  const person = { person: 'view' } as const;
+  const text = { type: 'string' };
+  const object = (properties: object) => ({ type: 'object', properties });
+
+  it.each([
+    '/p/:personId/x/:otherPersonId',
+    '/p/:personId/x/:person_id',
+    '/p/:personId/x/:personid2',
+    '/p/:personId/x/:person',
+  ])('refuses the address %s', async (url) => {
+    const { app } = setup();
+    app.get(url, { config: { access: person } }, () => 'x');
+    expect(await startError(app)).toContain(`GET ${url}`);
+  });
+
+  it('refuses one on a route that has no person check at all', async () => {
+    const { app } = setup();
+    app.get('/p/:person_id', { config: { access: 'public' } }, () => 'x');
+    expect(await startError(app)).toContain('person_id');
+  });
+
+  it.each([
+    ['body', { body: object({ personId: text }) }, 'personId'],
+    ['query', { querystring: object({ person_uuid: text }) }, 'person_uuid'],
+    ['nested body', { body: object({ to: object({ personIds: text }) }) }, 'personIds'],
+    ['header', { headers: object({ 'x-person-id': text }) }, 'x-person-id'],
+  ])('refuses one declared in the %s', async (_name, schema, field) => {
+    const { app } = setup();
+    app.post('/p/:personId', { config: { access: person }, schema }, () => 'x');
+    const message = await startError(app);
+    expect(message).toContain('POST /p/:personId');
+    expect(message).toContain(`"${field}"`);
+  });
+
+  it('accepts a schema for the checked personId, and details that are not ids', async () => {
+    const { app } = setup();
+    const schema = {
+      params: object({ personId: text }),
+      body: object({ personName: text, personalNote: text }),
+    };
+    app.post('/p/:personId', { config: { access: person }, schema }, () => 'x');
+    expect(await startError(app)).toBe('started');
+  });
+});
+
+describe('[isolation-rule-2] only a valid account counts as signed in', () => {
+  it.each([
+    null,
+    'owner',
+    {},
+    { accountId: 'owner' },
+    { accountId: '', role: 'user' },
+    { accountId: 7, role: 'user' },
+    { accountId: 'owner', role: 'root' },
+  ])('treats %j as nobody', async (answer) => {
+    const { config, adapters } = setup();
+    const app = buildApp(
+      compose(config, {
+        ...adapters,
+        actorSource: { actorFor: () => Promise.resolve(answer as never) },
+      }),
+    );
+    const handler = vi.fn(() => 'x');
+    app.get('/mine', { config: { access: 'signed-in' } }, handler);
+    app.get('/admin', { config: { access: 'admin' } }, handler);
+    app.get('/people/:personId', { config: { access: { person: 'view' } } }, handler);
+    for (const url of ['/mine', '/admin', `/people/${PERSON}`]) {
+      expect((await app.inject(url)).statusCode).toBe(401);
+    }
+    expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe('[endpoint-coverage] the route list holds every address that is served', () => {
+  const listed = (app: FastifyInstance) =>
+    app.declaredRoutes.map((route) => `${route.method} ${route.url}`).sort();
+
+  it('includes the trailing-slash twin of a "/" route under a prefix', async () => {
+    const { app } = setup();
+    const access = { person: 'manage' } as const;
+    app.register(
+      (plugin, _options, done) => {
+        plugin.post('/', { config: { access } }, () => 'x');
+        plugin.get('/', { config: { access } }, () => 'x');
+        done();
+      },
+      { prefix: '/people/:personId' },
+    );
+    await app.ready();
+    expect(listed(app)).toEqual([
+      'GET /healthz',
+      'GET /people/:personId',
+      'GET /people/:personId/',
+      'HEAD /healthz',
+      'HEAD /people/:personId',
+      'HEAD /people/:personId/',
+      'POST /people/:personId',
+      'POST /people/:personId/',
+    ]);
+    const twin = app.declaredRoutes.find((route) => route.url.endsWith('/'));
+    expect(twin?.access).toEqual(access);
+    const url = `/people/${PERSON}/`;
+    const post = (actor: Actor) => app.inject({ method: 'POST', url, headers: as(actor) });
+    expect((await post(owner)).statusCode).toBe(200);
+    expect((await post(stranger)).statusCode).toBe(404);
+  });
+
+  it('does not invent or repeat a twin', async () => {
+    const { app } = setup();
+    const options = { config: { access: 'public' } } as const;
+    app.register(
+      (plugin, _options, done) => {
+        plugin.post('/', { ...options, prefixTrailingSlash: 'no-slash' }, () => 'x');
+        done();
+      },
+      { prefix: '/one' },
+    );
+    app.register(
+      (plugin, _options, done) => {
+        plugin.post('', options, () => 'x');
+        plugin.post('/', { ...options, prefixTrailingSlash: 'slash' }, () => 'x');
+        done();
+      },
+      { prefix: '/two' },
+    );
+    await app.ready();
+    expect(listed(app)).toEqual([
+      'GET /healthz',
+      'HEAD /healthz',
+      'POST /one',
+      'POST /two',
+      'POST /two/',
+    ]);
+  });
+});
+
+describe('[isolation-rule-2] a route added too late is never served', () => {
+  it.each(['the app', 'a plug-in'])('in an onReady hook of %s', async (where) => {
+    const { app } = setup();
+    const handler = vi.fn(() => 'x');
+    const errorHandler = vi.fn(() => 'x');
+    const addLate = (scope: FastifyInstance) => {
+      scope.addHook('onReady', (done) => {
+        try {
+          scope.post(
+            '/late/:personId',
+            { config: { access: { person: 'view' } }, errorHandler },
+            handler,
+          );
+        } catch {
+          // Swallowed on purpose: this is the code the gate has to survive.
+        }
+        done();
+      });
+    };
+    if (where === 'the app') addLate(app);
+    else
+      app.register((plugin, _options, done) => {
+        addLate(plugin);
+        done();
+      });
+    await app.ready();
+    for (const payload of ['{}', '{ not json']) {
+      const response = await app.inject({
+        method: 'POST',
+        url: `/late/${PERSON}`,
+        headers: { 'content-type': 'application/json' },
+        payload,
+      });
+      expect(response.statusCode).toBe(404);
+    }
+    expect(handler).not.toHaveBeenCalled();
+    expect(errorHandler).not.toHaveBeenCalled();
+  });
+
+  it('at any moment while the server is starting', async () => {
+    const statuses = new Set<number>();
+    for (let wait = 0; wait < 60; wait += 1) {
+      for (const pause of [
+        () => Promise.resolve(),
+        () =>
+          new Promise<void>((resolve) => {
+            process.nextTick(resolve);
+          }),
+      ]) {
+        const { app } = setup();
+        const ready = app.ready();
+        for (let turn = 0; turn < wait; turn += 1) await pause();
+        try {
+          app.get('/late', { config: { access: 'signed-in' } }, () => 'x');
+        } catch {
+          // As above.
+        }
+        await ready;
+        statuses.add((await app.inject('/late')).statusCode);
+      }
+    }
+    expect([...statuses].sort()).toEqual([401, 404]);
+  });
+});
+
+describe('[isolation-rule-2] an undeclared route is refused at run time too', () => {
+  it.each([owner, admin])('even for a signed-in $role, after a refused start', async (actor) => {
+    const { app } = setup();
+    const handler = vi.fn(() => 'x');
+    app.get('/undeclared', handler);
+    expect(await startError(app)).toContain('GET /undeclared');
+    const response = await app.inject({ url: '/undeclared', headers: as(actor) });
+    expect(response.statusCode).toBe(403);
+    expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe('[isolation-rule-1] a schema the check cannot read is refused', () => {
+  class OtherLibrarySchema {
+    readonly shape = { path: 'string' };
+  }
+
+  it.each([
+    ['fields named by a pattern', { type: 'object', patternProperties: { '^p': {} } }],
+    ['a schema object from another library', new OtherLibrarySchema()],
+    ['a schema that holds functions', { kind: 'object', parse: () => true }],
+    ['such a schema deeper down', { type: 'object', properties: { a: new OtherLibrarySchema() } }],
+    ['a dynamic reference', { $dynamicRef: 'shared#thing' }],
+  ])('%s', async (_name, body) => {
+    const { app } = setup();
+    app.post(
+      '/thing',
+      { config: { access: 'public' }, schema: { body }, validatorCompiler: () => () => true },
+      () => 'x',
+    );
+    const message = await startError(app);
+    expect(message).toContain('POST /thing');
+    expect(message).toContain('cannot be checked');
+  });
+});
