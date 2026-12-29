@@ -18,7 +18,7 @@
 # - can read the rest of the disk but change only node_modules folders and the job summary, so that
 #   nothing they leave behind runs in a later step. Everything in /run, /tmp and shared memory is gone
 #   when the command ends;
-# - are ended after 30 minutes, or when this script is ended.
+# - are ended when this script is ended or stopped by a signal, and after 30 minutes in any case.
 #
 # Before the command starts, the script checks this, and stops if a check fails or cannot be made. It
 # is not a virtual machine: it does not protect against a flaw in the kernel.
@@ -37,8 +37,8 @@ if [ "${1:-}" != --inside ]; then
   # systemd sets the limits on system calls. io_uring is refused because it can make a socket without
   # the system call that is limited, and 32-bit calls because the limit does not cover them. The limit
   # does not cover socketpair() either. That call stays, because Node needs it to start programs: it only
-  # makes two sockets that are connected to each other. Asked for an unusual kind, it gives none, but the
-  # kernel may load its own code for that kind.
+  # makes two sockets that are connected to each other. On GitHub's machines it gives none of an unusual
+  # kind, but the kernel may load its own code for that kind.
   #
   # Without DefaultDependencies=no, systemd would first start whatever belongs to a normal start of the
   # machine and is not running, such as the clean-up that empties /tmp.

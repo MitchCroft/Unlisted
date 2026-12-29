@@ -54,8 +54,6 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: npm ci
-      - name: PROBE (temporary)
-        run: bash .github/scripts/probe.sh
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
