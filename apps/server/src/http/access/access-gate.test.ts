@@ -485,14 +485,19 @@ describe('[isolation-rule-2] a route added too late is never served', () => {
         done();
       });
     await app.ready();
-    for (const payload of ['{}', '{ not json']) {
+    // The same answers as for an address that never existed. Bad JSON would reach the route's own
+    // error handler if the route were served.
+    for (const [payload, status] of [
+      ['{}', 404],
+      ['{ not json', 400],
+    ] as const) {
       const response = await app.inject({
         method: 'POST',
         url: `/late/${PERSON}`,
         headers: { 'content-type': 'application/json' },
         payload,
       });
-      expect(response.statusCode).toBe(404);
+      expect(response.statusCode).toBe(status);
     }
     expect(handler).not.toHaveBeenCalled();
     expect(errorHandler).not.toHaveBeenCalled();

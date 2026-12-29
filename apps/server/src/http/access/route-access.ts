@@ -52,11 +52,19 @@ export function routeProblems(route: RouteFacts): string[] {
     problems.push('has a wildcard address, which would accept a file path');
   }
   const fields = schemaFields(route.schema);
-  for (const name of [...parameters, ...fields.names].filter(looksLikePath)) {
+  const names = [...parameters, ...fields.names];
+  for (const name of new Set(names.filter(looksLikePath))) {
     problems.push(`has a field "${name}" that looks like a file path; no route may accept one`);
   }
-  for (const reference of fields.references) {
-    problems.push(`uses the shared schema "${reference}", whose fields cannot be checked here`);
+  // The gate checks :personId and nothing else, so a second id would reach the handler unchecked.
+  const unchecked = [...parameters.filter((name) => name !== 'personId'), ...fields.names];
+  for (const name of new Set(unchecked.filter(looksLikePersonId))) {
+    problems.push(
+      `has a field "${name}" that looks like a person's id; only :personId in the address is checked`,
+    );
+  }
+  for (const part of new Set(fields.unreadable)) {
+    problems.push(`has a schema with ${part}, whose fields cannot be checked`);
   }
   return problems;
 }
@@ -79,22 +87,48 @@ function looksLikePath(name: string): boolean {
     .some((word) => PATH_WORDS.has(word));
 }
 
-/** Field names at any depth in what a route accepts. What it answers with is not looked at. */
-function schemaFields(schema: unknown): { names: string[]; references: string[] } {
+/**
+ * Matches `otherPersonId`, `person_id`, `personIds`, `x-person-uuid` and a bare `person`, but not
+ * `personName`. It goes by name only: an id called `id`, `subject` or `relative` is not noticed.
+ */
+function looksLikePersonId(name: string): boolean {
+  const letters = name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  return /(person|people)s?(id|uuid|guid)|^(person|people)s?$/.test(letters);
+}
+
+/** The parts of a route's schema that describe a request, by the names Fastify gives them. */
+const REQUEST_PARTS = ['params', 'querystring', 'query', 'headers', 'body'];
+
+/**
+ * Field names at any depth in what a route accepts, and whatever hides field names from this
+ * check. What the route answers with is not looked at.
+ *
+ * Only plain JSON Schema can be read. Fields that a schema does not mention are not seen.
+ */
+function schemaFields(schema: unknown): { names: string[]; unreadable: string[] } {
   const names: string[] = [];
-  const references: string[] = [];
+  const unreadable: string[] = [];
   const seen = new Set<object>();
 
   const visit = (value: unknown): void => {
+    if (typeof value === 'function') unreadable.push('parts that are not JSON Schema');
     if (typeof value !== 'object' || value === null || seen.has(value)) return;
     seen.add(value);
-    for (const [key, child] of Object.entries(value) as [string, unknown][]) {
+    if (!isPlain(value)) {
+      unreadable.push('parts that are not JSON Schema');
+      return;
+    }
+    for (const [key, child] of entries(value)) {
       if (key === 'properties' && typeof child === 'object' && child !== null) {
-        names.push(...Object.keys(child));
-        Object.values(child).forEach(visit);
-      } else if (key === '$ref' && typeof child === 'string') {
+        for (const [name, field] of entries(child)) {
+          names.push(name);
+          visit(field);
+        }
+      } else if (key === 'patternProperties') {
+        unreadable.push('patternProperties');
+      } else if (/^\$\w*ref$/i.test(key) && typeof child === 'string') {
         // A reference within the same schema is visited anyway.
-        if (!child.startsWith('#')) references.push(child);
+        if (!child.startsWith('#')) unreadable.push(`a reference to "${child}"`);
       } else {
         visit(child);
       }
@@ -102,9 +136,25 @@ function schemaFields(schema: unknown): { names: string[]; references: string[] 
   };
 
   if (typeof schema === 'object' && schema !== null) {
-    for (const [part, value] of Object.entries(schema)) {
-      if (['params', 'querystring', 'query', 'body'].includes(part)) visit(value);
+    for (const [part, value] of entries(schema)) {
+      if (part === 'params') {
+        // The checked parameter may be described; its name was looked at in the address.
+        const before = names.length;
+        visit(value);
+        const own = names.splice(before).filter((name) => name !== 'personId');
+        names.push(...own);
+      } else if (REQUEST_PARTS.includes(part)) {
+        visit(value);
+      }
     }
   }
-  return { names, references };
+  return { names, unreadable };
+}
+
+const entries = (value: object): [string, unknown][] => Object.entries(value);
+
+/** Schema libraries use classes. JSON Schema is arrays and plain objects. */
+function isPlain(value: object): boolean {
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === null || prototype === Object.prototype || Array.isArray(value);
 }

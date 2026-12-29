@@ -1,6 +1,12 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { asPersonId, type AccessService, type Actor, type Logger } from '@unlisted/core';
+import type { FastifyInstance, FastifyReply, FastifyRequest, RouteOptions } from 'fastify';
+import {
+  asAccountId,
+  asPersonId,
+  type AccessService,
+  type Actor,
+  type Logger,
+} from '@unlisted/core';
 import {
   parseAccess,
   routeProblems,
@@ -49,29 +55,38 @@ export function installAccessGate(
   app: FastifyInstance,
   dependencies: AccessGateDependencies,
 ): void {
-  const registered: (() => { methods: string[]; url: string; access: unknown; schema: unknown })[] =
-    [];
+  const registered: RegisteredRoute[] = [];
   const declaredRoutes: DeclaredRoute[] = [];
+  let checked = false;
   app.decorate('declaredRoutes', declaredRoutes);
   app.decorateRequest('actor', null);
 
   app.addHook('onRoute', (route) => {
+    // Fastify would still serve a route added from an onReady hook, without any hooks, if the
+    // caller swallowed its error. Throwing here stops the route before it reaches the router.
+    if (checked) {
+      throw new Error(`${route.url} was added after the start-up check of routes`);
+    }
     // Fastify reuses `route` for another address, so the address is copied now. The declaration is
     // read later, because hooks that run after this one may still add it.
-    const { url } = route;
-    const methods = [route.method].flat();
-    registered.push(() => ({ methods, url, access: route.config?.access, schema: route.schema }));
+    registered.push({
+      url: route.url,
+      methods: [route.method].flat(),
+      mayHaveTwin: route.routePath === '',
+      route,
+    });
   });
 
   app.addHook('onReady', (done) => {
+    checked = true;
     const problems: string[] = [];
-    for (const read of registered) {
-      const { methods, ...facts } = read();
-      const found = routeProblems(facts);
-      const access = parseAccess(facts.access);
+    for (const { url, methods, route } of [...registered, ...slashTwins(app, registered)]) {
+      const access = route.config?.access;
+      const found = routeProblems({ url, access, schema: route.schema });
+      const declared = parseAccess(access);
       for (const method of methods) {
-        problems.push(...found.map((problem) => `${method} ${facts.url} ${problem}`));
-        if (access !== undefined) declaredRoutes.push({ method, url: facts.url, access });
+        problems.push(...found.map((problem) => `${method} ${url} ${problem}`));
+        if (declared !== undefined) declaredRoutes.push({ method, url, access: declared });
       }
     }
     done(
@@ -100,6 +115,37 @@ export function installAccessGate(
   });
 }
 
+interface RegisteredRoute {
+  readonly url: string;
+  readonly methods: readonly string[];
+  readonly mayHaveTwin: boolean;
+  readonly route: RouteOptions;
+}
+
+/**
+ * A "/" route under a prefix is served with and without the final slash, but Fastify announces only
+ * the address without it. The router is asked for the other one, so the route list is complete.
+ */
+function slashTwins(
+  app: FastifyInstance,
+  registered: readonly RegisteredRoute[],
+): RegisteredRoute[] {
+  const announced = new Set(
+    registered.flatMap(({ url, methods }) => methods.map((method) => `${method} ${url}`)),
+  );
+  return registered.flatMap(({ url, methods, mayHaveTwin, route }) => {
+    if (!mayHaveTwin) return [];
+    const twin = `${url}/`;
+    const { constraints } = route;
+    const missing = methods.filter(
+      (method) =>
+        !announced.has(`${method} ${twin}`) &&
+        app.hasRoute({ method, url: twin, ...(constraints && { constraints }) }),
+    );
+    return missing.length === 0 ? [] : [{ url: twin, methods: missing, mayHaveTwin: false, route }];
+  });
+}
+
 interface Refusal {
   readonly statusCode: number;
   readonly error: string;
@@ -120,7 +166,7 @@ async function check(
   const declared = parseAccess(request.routeOptions.config.access);
   if (declared === 'public') return undefined;
 
-  const actor = await actorSource.actorFor(request);
+  const actor = parseActor(await actorSource.actorFor(request));
   if (actor === undefined) return REFUSALS.notSignedIn;
   request.actor = actor;
 
@@ -136,6 +182,16 @@ async function check(
   // Someone with no access gets the same answer as for a person that does not exist, so the answer
   // does not confirm that the person exists. A delegate with too few rights already knows.
   return decision.reason === 'insufficient_right' ? REFUSALS.notAllowed : REFUSALS.notFound;
+}
+
+/** Anything but a complete account counts as nobody, whatever the types promise. */
+function parseActor(value: unknown): Actor | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  if (!('accountId' in value) || !('role' in value)) return undefined;
+  const { accountId, role } = value;
+  if (typeof accountId !== 'string' || accountId === '') return undefined;
+  if (role !== 'admin' && role !== 'user') return undefined;
+  return { accountId: asAccountId(accountId), role };
 }
 
 /** Lower case only, as the app writes them, so that one person never has two spellings. */
