@@ -15,6 +15,7 @@ import {
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -32,6 +33,21 @@ const CUT_OFF = {
   find: '',
   id: 'exec /usr/bin/id "$@"',
 };
+
+// What the part of the script outside the cut-off place needs, and the stand-ins for sudo.
+const TOOLS = [
+  'bash',
+  'cat',
+  'cut',
+  'env',
+  'grep',
+  'id',
+  'readlink',
+  'sleep',
+  'stat',
+  'tee',
+  'touch',
+];
 
 // What the script notes about the machine's own memory before it cuts the command off.
 const MEMORY_OUTSIDE = 'ipc:[1]\ndevice 5\ndevice 6';
@@ -473,33 +489,49 @@ describe.skipIf(process.platform !== 'linux')(
 // Runs only the part of the script that asks systemd for the run. A stand-in for sudo notes what it is
 // asked and starts nothing: never let a test start a real systemd, which can run boot-time clean-up. For
 // it, a unit exists once its process has written its number down, and as with systemd, only a unit that
-// exists can be stopped.
+// exists can be stopped. The script finds nothing but that stand-in and the tools it needs, so when a test
+// ends early and its folder is gone, nothing that still runs can find the real sudo.
 describe.skipIf(process.platform !== 'linux')(
   '[contract-tests] what without-network.sh asks of systemd',
   () => {
     let directory: string;
+    let tools: string;
     let asked: string;
     let started: ChildProcess[];
 
     beforeEach(() => {
       directory = mkdtempSync(join(tmpdir(), 'unlisted-sudo-'));
+      tools = join(directory, 'tools');
       asked = join(directory, 'asked');
       started = [];
+      mkdirSync(tools);
+      for (const tool of TOOLS) {
+        const path = ['/usr/bin', '/bin'].map((bin) => join(bin, tool)).find(existsSync);
+        symlinkSync(path ?? `no ${tool}`, join(tools, tool));
+      }
     });
 
-    // The script goes first: without the stand-in it would find the real sudo.
+    const running = (script: ChildProcess) =>
+      script.exitCode === null && script.signalCode === null;
+
+    // Signals the script, or the whole group of processes that it leads, as a terminal does.
+    function signal(script: ChildProcess, name: NodeJS.Signals, to: 'script' | 'group' = 'script') {
+      if (!running(script) || script.pid === undefined) return false;
+      return process.kill(to === 'group' ? -script.pid : script.pid, name);
+    }
+
     afterEach(async () => {
-      for (const script of started) {
-        if (script.exitCode !== null || script.signalCode !== null) continue;
+      for (const script of started.filter(running)) {
         const exit = once(script, 'exit');
-        script.kill('SIGKILL');
+        signal(script, 'SIGKILL', 'group');
         await exit;
       }
       rmSync(directory, { recursive: true });
     });
 
-    function start(systemdRun: string) {
-      const path = join(directory, 'sudo');
+    // What the stand-in does as systemd-run, and when it is to stop a unit that does not exist.
+    function prepare(systemdRun: string, unknownUnit = 'exit 5') {
+      const path = join(tools, 'sudo');
       writeFileSync(
         path,
         `#!/bin/sh
@@ -510,18 +542,34 @@ esac
 case "$*" in
   *systemctl*)
     echo "$*" >> ${asked}.stop
-    [ -e ${asked}.pid ] || { sleep 0.3; exit 5; }
+    [ -e ${asked}.pid ] || { ${unknownUnit}; }
     kill "$(cat ${asked}.pid)" && touch ${asked}.ended;;
 esac
 `,
       );
       chmodSync(path, 0o755);
+    }
+
+    function launch(attempt = '') {
       const script = spawn('bash', [SCRIPT, 'echo', 'the command'], {
+        detached: true,
         stdio: ['ignore', 'ignore', 'pipe'],
-        env: { PATH: `${directory}${delimiter}/usr/bin:/bin`, HOME: directory },
+        env: { PATH: tools, HOME: directory, ATTEMPT: attempt },
       });
       started.push(script);
       return script;
+    }
+
+    function start(...standIn: Parameters<typeof prepare>) {
+      prepare(...standIn);
+      return launch();
+    }
+
+    // Everything the script says until it ends. "said" grows while it runs.
+    function listen(script: ReturnType<typeof launch>) {
+      const heard = { said: '' };
+      script.stderr.on('data', (text: Buffer) => (heard.said += text.toString()));
+      return heard;
     }
 
     const unit = () => /^--unit=(.+)$/m.exec(readFileSync(asked, 'utf8'))?.[1];
@@ -594,7 +642,10 @@ esac
 
     it('stops a run that systemd-run leaves behind while the script tries for the first time', async () => {
       const script = start(
-        `until [ -e ${asked}.stop ]; do sleep 0.05; done; sleep 30 & echo $! > ${asked}.pid; exit 1`,
+        `tries=0
+until [ -e ${asked}.stop ] || [ "$tries" = 100 ]; do tries=$((tries + 1)); sleep 0.05; done
+sleep 30 & echo $! > ${asked}.pid; exit 1`,
+        'sleep 0.3; exit 5',
       );
       const exit = once(script, 'exit');
       await requests();
@@ -614,25 +665,127 @@ esac
       expect(existsSync(`${asked}.over`)).toBe(true);
     });
 
+    // What the script says when it leaves while the run may go on.
+    const couldNotStop = (reason: string) =>
+      `without-network.sh: could not stop the run: ${reason}. It may still be running, and then ends ` +
+      `after 30 minutes at the latest. To stop it: sudo systemctl stop ${unit() ?? ''}\n`;
+
     it('says so and leaves when it is no longer allowed to stop the run', async () => {
       const script = start(`echo $$ > ${asked}.pid && exec sleep 30`);
-      let said = '';
-      script.stderr.on('data', (text: Buffer) => (said += text.toString()));
-      const exit = once(script, 'close');
+      const heard = listen(script);
+      await vi.waitFor(() => {
+        expect(existsSync(`${asked}.pid`)).toBe(true);
+      }, 3000);
+      writeFileSync(`${asked}.refused`, '');
+      signal(script, 'SIGTERM');
       try {
         await vi.waitFor(() => {
-          expect(existsSync(`${asked}.pid`)).toBe(true);
-        }, 5000);
-        writeFileSync(`${asked}.refused`, '');
-        script.kill('SIGTERM');
-        await vi.waitFor(() => {
-          expect(said).toContain(`could not stop the run ${unit() ?? ''}`);
+          expect(heard.said).toBe(couldNotStop('sudo refused'));
           expect(script.exitCode).toBe(1);
         }, 3000);
       } finally {
         process.kill(Number(readFileSync(`${asked}.pid`, 'utf8')));
-        await exit;
       }
     });
+
+    it('says so when systemd-run was killed and it is no longer allowed to stop the run', async () => {
+      const script = start(`touch ${asked}.refused; kill -s KILL $$`);
+      const heard = listen(script);
+      const [status] = (await once(script, 'close')) as [number];
+      expect(heard.said).toContain(couldNotStop('sudo refused'));
+      expect(status).toBe(137);
+    });
+
+    it.each([0, 1])(
+      'says nothing about it when systemd-run ended by itself with status %i',
+      async (expected) => {
+        const script = start(`touch ${asked}.refused; exit ${String(expected)}`);
+        const heard = listen(script);
+        const [status] = (await once(script, 'close')) as [number];
+        expect(heard.said).toBe('');
+        expect(status).toBe(expected);
+      },
+    );
+
+    // The script reads the time with "cut".
+    it.each([
+      // Each look at the time is 7 seconds after the last.
+      [
+        'after 30 seconds',
+        () => `[ "$*" = '-d . -f 1 /proc/uptime' ] || exit 1
+time=$(($(cat ${asked}.time 2> /dev/null || echo 93) + 7))
+echo "$time" | tee ${asked}.time`,
+        5,
+      ],
+      ['at once when it cannot read the time', () => 'exit 1', 1],
+    ])(
+      'gives up %s, and says what may still be running and how to stop it',
+      { timeout: 20_000 },
+      async (_name, cut, tries) => {
+        rmSync(join(tools, 'cut'));
+        writeFileSync(join(tools, 'cut'), `#!/bin/sh\n${cut()}\n`);
+        chmodSync(join(tools, 'cut'), 0o755);
+        const script = start(`echo $$ > ${asked}.start && exec sleep 30`);
+        const heard = listen(script);
+        await vi.waitFor(() => {
+          expect(existsSync(`${asked}.start`)).toBe(true);
+        }, 3000);
+        signal(script, 'SIGTERM');
+        try {
+          await vi.waitFor(() => {
+            expect(script.exitCode).toBe(1);
+            expect(heard.said).toContain(couldNotStop('systemd did not stop it within 30 seconds'));
+          }, 12_000);
+          expect(stopped().trim().split('\n')).toHaveLength(tries);
+        } finally {
+          process.kill(Number(readFileSync(`${asked}.start`, 'utf8')));
+        }
+      },
+    );
+
+    // After some signals, bash can go on taking a program that has ended for a running one. That does not
+    // happen every time, so this tries often, and says how the tries ended with the bash of this machine.
+    it.each<['script' | 'group', NodeJS.Signals, 'start' | 'end']>([
+      ['group', 'SIGHUP', 'start'],
+      ['group', 'SIGTERM', 'start'],
+      ['script', 'SIGTERM', 'start'],
+      ['group', 'SIGINT', 'end'],
+      ['script', 'SIGTERM', 'end'],
+    ])(
+      'always ends when the %s gets %s around the %s of a run',
+      { timeout: 60_000 },
+      async (to, name, moment) => {
+        prepare(`sleep 0.1; touch "${asked}.over$ATTEMPT"`);
+
+        async function attempt(number: number) {
+          const script = launch(String(number));
+          const heard = listen(script);
+          const exit = once(script, 'exit').then(([status, killed]) =>
+            `${String(killed ?? 'status')} ${String(status ?? '')}`.trim(),
+          );
+          if (moment === 'end') {
+            while (running(script) && !existsSync(`${asked}.over${String(number)}`)) await sleep(1);
+          }
+          await sleep(moment === 'end' ? number % 10 : number * 2);
+          const sent = signal(script, name, to);
+          const late = sleep(10_000, 'never ended', { ref: false });
+          const end = await Promise.race([exit, late]);
+          if (heard.said.includes('could not stop')) return 'gave up';
+          return sent ? end : 'ended before the signal';
+        }
+
+        const ends: Record<string, number> = {};
+        for (let first = 0; first < 25; first += 5) {
+          const group = [0, 1, 2, 3, 4].map((offset) => attempt(first + offset));
+          for (const end of await Promise.all(group)) ends[end] = (ends[end] ?? 0) + 1;
+        }
+        const version = spawnSync('bash', ['-c', 'echo "$BASH_VERSION"'], { encoding: 'utf8' });
+        console.log(
+          `bash ${version.stdout.trim()}, ${name} to the ${to} around the ${moment}: ${JSON.stringify(ends)}`,
+        );
+        expect(ends).not.toHaveProperty('never ended');
+        expect(ends).not.toHaveProperty('gave up');
+      },
+    );
   },
 );
