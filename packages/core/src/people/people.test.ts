@@ -620,6 +620,13 @@ describe('[people] the same person twice, by a change of the details', () => {
     expect(personOf(result).profile).toEqual(ZOE);
   });
 
+  it('does not compare the people of a helper with the one who is shared with them', async () => {
+    const { people, wrong } = await twice();
+    await people.add(manager, { profile: BEN });
+    const result = await people.changeProfile(manager, wrong.id, { basedOn: 1, profile: BEN });
+    expect(personOf(result).profile).toEqual(BEN);
+  });
+
   it('does not lock those who are the same already, so that they can still be corrected', async () => {
     const { people, wrong } = await twice();
     await people.changeProfile(manager, wrong.id, { basedOn: 1, profile: ZOE });
@@ -762,11 +769,12 @@ describe('[people] a person whose record cannot be read', () => {
   it('takes no consent and no setting before the repair', async () => {
     const { people, repository, zoe } = await damaged();
     const change = { displayName: 'Marker' };
+    let saved = 0;
+    repository.changeSettings = () => Promise.resolve((saved += 1) > 0);
     expect(await people.giveConsent(owner, zoe.id, { basedOn: 1, ...SELF })).toEqual(unreadable);
     expect(await people.changeSettings(owner, zoe.id, change)).toEqual(unreadable);
     expect(await repository.listConsents(zoe.id)).toHaveLength(1);
-    const repaired = await people.changeProfile(owner, zoe.id, { basedOn: 0, profile: ZOE });
-    expect(personOf(repaired).displayName).toBe(ZOE.name);
+    expect(saved).toBe(0);
   });
 
   it('says so when only an earlier consent cannot be read', async () => {

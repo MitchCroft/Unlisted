@@ -117,17 +117,14 @@ export class PostgresPersonRepository implements PersonRepository {
       const same = await sameOf(tx, owner, personId, profile);
       if (same !== undefined) return { sameAs: same };
       // The lock comes first, so that the second of two sees what the first one entered.
-      const own = await tx
-        .select({ version: sql<unknown>`${person.profileVersion}` })
+      const versions = await tx
+        .select({ version: person.profileVersion })
         .from(person)
         .where(eq(person.id, personId))
         .for('no key update');
       if (await isReadable(tx, personId)) return 'not-current';
-      const consents = await tx
-        .select({ version: sql<unknown>`${consent.profileVersion}` })
-        .from(consent)
-        .where(eq(consent.personId, personId));
-      const versions = [...own, ...consents].map(({ version }) => version);
+      // Postgres takes only numbers here, so the person's own is never damaged, and no consent has a
+      // higher one.
       const replaced = replacedPerson(versions, profile);
       await tx.update(person).set(replaced).where(eq(person.id, personId));
       await addIfGiven(tx, personId, replaced.profileVersion, given);

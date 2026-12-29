@@ -121,8 +121,7 @@ export class SqlitePersonRepository implements PersonRepository {
             .from(consent)
             .where(eq(consent.personId, personId)),
         )
-        .all()
-        .map(({ version }) => version);
+        .all();
       const replaced = replacedPerson(versions, profile);
       tx.update(person).set(replaced).where(eq(person.id, personId)).run();
       addIfGiven(tx, personId, replaced.profileVersion, given);

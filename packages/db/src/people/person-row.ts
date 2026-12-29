@@ -100,16 +100,18 @@ export function changedProfile(
 
 /**
  * Writes every column that `toPerson` reads, because any of them may be the damaged one. `versions` are
- * all versions of the profile that anything was ever stored for, as they are in the database: a new one
- * that is higher than each of them makes no earlier consent count. Whatever else comes to keep a version
- * has to be among them.
+ * all versions of the profile that anything was stored for, as they are in the database. The new one is
+ * higher than each of them, so that no earlier consent counts. Whatever else comes to keep a version has
+ * to be among them.
  */
 export function replacedPerson(
-  versions: readonly unknown[],
+  versions: readonly { readonly version: unknown }[],
   profile: PersonProfile,
 ): ProfileColumns &
   Pick<PersonRow, 'displayName' | 'startingSet' | 'reviewMode' | 'profileVersion'> {
-  const known = versions.filter((version): version is number => Number.isSafeInteger(version));
+  const known = versions
+    .map(({ version }) => version)
+    .filter((version): version is number => Number.isSafeInteger(version));
   return {
     displayName: profile.name,
     ...profileColumns(profile),
