@@ -797,6 +797,8 @@ describe.skipIf(serverUrl === undefined)('[unsaved-transaction] real Postgres se
 class BreakableNetwork {
   /** Loses the connection when this SQL is sent: before the server gets it, or once it has answered. */
   loseAt: { readonly sql: string; readonly when: 'before' | 'after' } | undefined;
+  /** What holds this SQL is not passed on, and the connection stays open. */
+  withoutAnswer: string | undefined;
   /** New connections are accepted, but nothing on them is passed on. */
   silent = false;
   /** How often `loseAt` has happened. */
@@ -806,6 +808,11 @@ class BreakableNetwork {
   private readonly server = createServer((app) => {
     this.join(app);
   });
+
+  /** How many connections are open, counted at both ends. */
+  get open(): number {
+    return this.sockets.size;
+  }
 
   async start(port = 0): Promise<number> {
     await new Promise<void>((resolve) => this.server.listen(port, '127.0.0.1', resolve));
@@ -836,6 +843,7 @@ class BreakableNetwork {
     };
     let loseTheAnswer = false;
     app.on('data', (data) => {
+      if (this.withoutAnswer !== undefined && data.includes(this.withoutAnswer)) return;
       if (this.loseAt === undefined || !data.includes(this.loseAt.sql)) server.write(data);
       else if (this.loseAt.when === 'before') lose();
       else {
@@ -1292,6 +1300,32 @@ describe.skipIf(serverUrl === undefined)('[postgres-durability] real Postgres se
       );
       expect(await warnings()).toEqual([expect.stringMatching(/^warn: .*for the database\./)]);
       expect(await warnings(setting('on'))).toEqual([]);
+    });
+  });
+
+  it('starts when Postgres does not answer, and leaves no connection behind', async () => {
+    await withServerDatabase(async (_connect, url) => {
+      const network = new BreakableNetwork();
+      network.withoutAnswer = 'synchronous_commit';
+      const address = new URL(url);
+      address.host = `127.0.0.1:${String(await network.start())}`;
+      const logger = new RecordingLogger();
+      const connection = connectPostgres(address.href, logger);
+      try {
+        const { db } = await preparePostgres(connection, { ...APP, logger, settingLimitMs: 200 });
+        await expect.poll(() => network.open).toBe(0);
+        await db.execute('SELECT 1');
+      } finally {
+        await connection.close();
+        await network.stop();
+      }
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.stringContaining('could not be read') as string,
+          fields: { error: 'no answer in time', limitMs: 200 },
+        },
+      ]);
     });
   });
 

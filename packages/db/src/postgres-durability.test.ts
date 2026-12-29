@@ -8,7 +8,8 @@ const emptyPostgres = sharedPostgres();
 
 async function logOfAStart(client: PGlite): Promise<readonly LogEntry[]> {
   const logger = new RecordingLogger();
-  await expect(preparePostgres(connectPglite(client), { ...APP, logger })).resolves.toMatchObject({
+  const options = { ...APP, logger, settingLimitMs: 50 };
+  await expect(preparePostgres(connectPglite(client), options)).resolves.toMatchObject({
     dialect: 'postgres',
   });
   return logger.entries;
@@ -37,7 +38,45 @@ describe('[postgres-durability] a start on Postgres', () => {
     expect(entries[0]?.message).toContain('synchronous_commit is off');
     expect(entries[0]?.message).toContain('can run a second time');
     expect(entries[0]?.message).toContain('Set it to on');
+    // Postgres does not look at its configuration file again by itself.
+    expect(entries[0]?.message).toContain('for the whole server');
+    expect(entries[0]?.message).toContain('read its settings again');
   });
+
+  // Really setting it would change every test that shares the server.
+  it('names the setting for all users, which counts before the one of the server', async () => {
+    const client = answering(await emptyPostgres(), () =>
+      Promise.resolve({ rows: [['off', 'global']], fields: [] }),
+    );
+    const entries = await logOfAStart(client);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.message).toContain('for all database users (ALTER ROLE ALL). Set it to on');
+    expect(entries[0]?.message).not.toContain('read its settings again');
+  });
+
+  it.each(['fails', 'comes'])(
+    'gives up when there is no answer, and says nothing more when one %s later',
+    async (end) => {
+      let answerLate = (): void => undefined;
+      const late = new Promise((resolve, reject) => {
+        answerLate = () => {
+          if (end === 'comes') resolve({ rows: [['off', 'user']], fields: [] });
+          else reject(new Error('marker-5f1c'));
+        };
+      });
+      const client = answering(await emptyPostgres(), () => late);
+      const entries = await logOfAStart(client);
+      const expected = {
+        level: 'warn',
+        message: expect.stringContaining('could not be read') as string,
+        fields: { error: 'no answer in time', limitMs: 50 },
+      };
+      expect(entries).toEqual([expected]);
+      answerLate();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(entries).toEqual([expected]);
+    },
+  );
 
   it.each(['on', 'local', 'remote_write', 'remote_apply'])(
     'does not warn when the setting is %s',
