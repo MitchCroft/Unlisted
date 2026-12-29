@@ -507,7 +507,7 @@ describe('[mcp-client] being told to stop', () => {
     expect(listeners()).toBe(0);
   });
 
-  it('has killed the process well before the 5 seconds that the app gives a job', () => {
+  it('has killed the process well before the 6.5 seconds that the app gives a job', () => {
     expect(STOP_GRACE_MS).toBeLessThanOrEqual(3_000);
   });
 });

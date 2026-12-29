@@ -1,0 +1,415 @@
+import { UnreadableJobError, checkJobArguments } from '@unlisted/core';
+import type {
+  AccessDecision,
+  AccessService,
+  Clock,
+  IdGenerator,
+  Job,
+  JobEnd,
+  JobHandlers,
+  JobId,
+  JobRepository,
+  JobStart,
+  Logger,
+  Timers,
+} from '@unlisted/core';
+import { AbandonedJobs } from './abandoned-jobs.js';
+import { AnswerLimit, NoAnswerError } from './answer-limit.js';
+import { describeError } from './describe-error.js';
+import { HeldJob } from './held-job.js';
+import {
+  JOB_LIMITS,
+  LONGEST_WAIT_TO_CLAIM_MS,
+  STANDS_STILL_AFTER_MS,
+  type JobLimits,
+} from './job-limits.js';
+
+export interface JobRunnerParts {
+  readonly repository: JobRepository;
+  readonly access: AccessService;
+  readonly handlers: JobHandlers;
+  readonly clock: Clock;
+  readonly timers: Timers;
+  /** For the marks that tell one start of a job from another. */
+  readonly ids: IdGenerator;
+  readonly logger: Logger;
+  /** Tests use shorter times. */
+  readonly limits?: Partial<JobLimits>;
+}
+
+type Outcome = Omit<JobEnd, 'finishedAt'>;
+/** The log uses these words. */
+type Work = 'starting jobs' | 'finding jobs that were cut off' | 'saving the end of a job';
+
+const FAILED: Outcome = { state: 'failed', exitCode: undefined };
+
+/**
+ * Runs the jobs in the queue: a few at a time, and never two for one person (docs/design.md, isolation
+ * rule 4). Several processes can each have a runner on one database.
+ *
+ * - A person is free again only when their job has really ended, also after it was told to stop.
+ * - A job is started once, by the runner that claimed it. Whatever goes wrong after the claim, it ends
+ *   as failed, and only a person starts it again.
+ * - Right before a job starts, the database confirms that it is still ours. So a job may also start
+ *   when the answer to its claim came late.
+ * - Whether a process is still there is told by signs of life, never by the time of day.
+ *
+ * What has to happen before or after every job, while the person is still locked, belongs around the
+ * handlers that are passed in.
+ */
+export class JobRunner {
+  private readonly limits: JobLimits;
+  private readonly answers: AnswerLimit;
+  private readonly abandoned: AbandonedJobs;
+  /** By their marks. A job is here from its claim until its end is saved. */
+  private readonly held = new Map<string, HeldJob>();
+  /**
+   * Every job that this process has started. A database can lose the start of a job, and then the job
+   * waits again as if nothing had happened. It grows by some 100 bytes with each job, until a restart.
+   */
+  private readonly startedBefore = new Set<JobId>();
+  private readonly runs = new Set<Promise<unknown>>();
+  /** Claims without an answer, also those that were given up. Each keeps a place for its job. */
+  private readonly claims = new Set<Promise<boolean>>();
+  /** Above 0 after a claim that was not answered in time. */
+  private claimWaitMs = 0;
+  /** No claim before this, by `Timers`. */
+  private claimAgainAt = 0;
+  private loops: readonly Promise<void>[] = [];
+  private stopping = false;
+  private readonly pauses = new Set<() => void>();
+  /** What did not work when it was last tried. */
+  private readonly unanswered = new Set<Work>();
+  /** The causes that are in the log since then. */
+  private readonly logged = new Set<string>();
+  private cancelAlarm: () => void = () => undefined;
+
+  constructor(private readonly parts: JobRunnerParts) {
+    const { repository, clock, logger, timers } = parts;
+    this.limits = { ...JOB_LIMITS, ...parts.limits };
+    this.answers = new AnswerLimit(timers, this.limits.answerWithinMs, this.limits.callsAtOnce);
+    this.abandoned = new AbandonedJobs(repository, clock, logger, this.answers);
+  }
+
+  /** Call it once, when the database is open and the person folders are set up. */
+  start(): void {
+    this.loops = [
+      this.repeat('starting jobs', this.limits.pollEveryMs, () => this.startWaitingJobs()),
+      this.repeat('finding jobs that were cut off', this.limits.beatEveryMs, async () => {
+        await this.abandoned.look((mark) => this.held.has(mark));
+        return true;
+      }),
+    ];
+  }
+
+  /**
+   * Starts no more jobs, tells the running ones to stop, and waits for them. They count as failed.
+   * Jobs that have not started stay in the queue.
+   *
+   * False when some have not ended in time. They stay marked as running, and are marked as failed by
+   * the next runner once this process is gone. So end the process soon after this returns.
+   */
+  async stop(): Promise<boolean> {
+    this.stopping = true;
+    for (const endPause of this.pauses) endPause();
+    for (const held of this.held.values()) held.tellToStop('shutdown');
+    let cancel: () => void = () => undefined;
+    const timeUp = new Promise<false>((resolve) => {
+      cancel = this.parts.timers.after(this.limits.stopWithinMs, () => {
+        resolve(false);
+      });
+    });
+    const allEnded = await Promise.race([this.settled(), timeUp]);
+    cancel();
+    this.cancelAlarm();
+    if (allEnded) return true;
+    const { logger } = this.parts;
+    for (const { logFields } of this.held.values()) {
+      logger.warn(
+        'A job has not ended in time before the app stops. ' +
+          'It counts as failed about 2 minutes after the next start',
+        logFields,
+      );
+    }
+    if (this.claims.size > 0) {
+      logger.warn(
+        'The app stops before the database has said whether one more job is marked as running. ' +
+          'Such a job counts as failed about 2 minutes after the next start',
+      );
+    }
+    return false;
+  }
+
+  private async settled(): Promise<true> {
+    await Promise.all(this.loops);
+    // The job of a claim that is answered only now does not start, but its end has to be saved.
+    await Promise.allSettled(this.claims);
+    await Promise.all(this.runs);
+    return true;
+  }
+
+  /** The work says whether the database answered. When it had nothing to ask, that says nothing. */
+  private async repeat(what: Work, everyMs: number, work: () => Promise<boolean>): Promise<void> {
+    while (!this.stopping) {
+      try {
+        if (await work()) this.answered(what);
+      } catch (error) {
+        this.notAnswered(what, error);
+      }
+      await this.pause(everyMs);
+    }
+  }
+
+  private async startWaitingJobs(): Promise<boolean> {
+    const { repository, timers } = this.parts;
+    const mayClaim = (): boolean => !this.stopping && this.freePlaces() > 0;
+    if (!mayClaim() || timers.now() < this.claimAgainAt) return false;
+    // First see whether the database answers at all.
+    if (this.claimWaitMs > 0) {
+      await this.answers.ask(() => repository.listRunning());
+    }
+    while (mayClaim()) if (!(await this.startNextJob())) break;
+    return true;
+  }
+
+  /** False when no job can start now. */
+  private async startNextJob(): Promise<boolean> {
+    try {
+      const claimed = await this.answers.ask(() => {
+        const claim = this.claimNextJob().finally(() => this.claims.delete(claim));
+        this.claims.add(claim);
+        return claim;
+      });
+      this.claimWaitMs = 0;
+      return claimed;
+    } catch (error) {
+      if (error instanceof NoAnswerError) {
+        const longer = Math.max(2 * this.claimWaitMs, this.limits.answerWithinMs);
+        this.claimWaitMs = Math.min(longer, LONGEST_WAIT_TO_CLAIM_MS);
+        this.claimAgainAt = this.parts.timers.now() + this.claimWaitMs;
+      }
+      throw error;
+    }
+  }
+
+  /** Starts the job whenever the answer comes, also when nobody waits for it any more. */
+  private async claimNextJob(): Promise<boolean> {
+    const { repository, clock, ids } = this.parts;
+    const mark = ids.newId();
+    // Nobody whom this process still works for, whatever the database says about their job.
+    const except = [...new Set([...this.held.values()].map(({ job }) => job.personId))];
+    try {
+      const job = await repository.claimNext({ mark, startedAt: clock.now(), except });
+      if (job !== undefined) this.take(job, mark);
+      return job !== undefined;
+    } catch (error) {
+      if (!(error instanceof UnreadableJobError)) throw error;
+      this.giveUpUnreadable(error, mark);
+      return true;
+    }
+  }
+
+  private freePlaces(): number {
+    const running = [...this.held.values()].filter((held) => held.takesPlace());
+    return this.limits.jobsAtOnce - running.length - this.claims.size;
+  }
+
+  /** Holds a claimed job until its end is saved. */
+  private take(job: Job, mark: string): void {
+    const { repository, timers, logger } = this.parts;
+    // It was free when the claim was sent. That can be long ago when the answer is late.
+    const isBusy = [...this.held.values()].some((other) => other.job.personId === job.personId);
+    const parts = { repository, timers, logger, limits: this.limits, answers: this.answers };
+    const held = new HeldJob(parts, job, { id: job.id, mark });
+    this.held.set(mark, held);
+    this.run(async () => {
+      const outcome = isBusy
+        ? this.notStarted(held, 'an earlier job of the same person goes on in this app')
+        : await this.perform(job, held);
+      held.ended();
+      const isSaved = await this.record(held.start, outcome);
+      this.held.delete(mark);
+      held.release();
+      // When it was told to stop, the log has the reason already.
+      if (!isSaved && !held.isToldToStop()) {
+        logger.warn(
+          'The end of a job was not saved: it was removed, another process took it for abandoned, ' +
+            'or the database lost its start',
+          { ...held.logFields, state: outcome.state },
+        );
+      }
+    });
+  }
+
+  private giveUpUnreadable({ jobId, column, cause }: UnreadableJobError, mark: string): void {
+    this.parts.logger.error('A job did not start: its record in the database could not be read', {
+      jobId,
+      ...(column === undefined ? {} : { column }),
+      ...describeError(cause),
+    });
+    this.run(() => this.record({ id: jobId, mark }, FAILED));
+  }
+
+  private run(work: () => Promise<unknown>): void {
+    const run = work().finally(() => {
+      this.runs.delete(run);
+    });
+    this.runs.add(run);
+  }
+
+  private async perform(job: Job, held: HeldJob): Promise<Outcome> {
+    const { timers, logger, handlers } = this.parts;
+    const fields = held.logFields;
+    const handler = Object.hasOwn(handlers, job.kind) ? handlers[job.kind] : undefined;
+    if (this.stopping) return this.notStarted(held, 'the app is stopping');
+    if (handler === undefined) {
+      return this.notStarted(held, 'this version of the app has no handler for its kind');
+    }
+    if (!isKnownToThisVersion(job)) {
+      return this.notStarted(held, 'this version of the app does not know one of its arguments');
+    }
+    if (this.startedBefore.has(job.id)) {
+      logger.error(
+        'A job did not start: it was started before, and the database has lost that. ' +
+          'Check that Postgres keeps every change it has confirmed (docs/design.md, Packaging)',
+        fields,
+      );
+      return FAILED;
+    }
+    if (!(await this.mayRun(job, held))) return FAILED;
+    // Last, because everything before it takes time, in which the job can be taken away.
+    if (!(await held.confirm())) return this.notStarted(held, 'it was told to stop before that');
+    this.startedBefore.add(job.id);
+    // The database has just answered a change in time, so there is no reason to wait any longer.
+    this.claimWaitMs = 0;
+    this.claimAgainAt = 0;
+    this.answered('starting jobs');
+
+    const cancelLimit = timers.after(this.limits.timeoutMs, () => {
+      held.tellToStop('time-limit');
+    });
+    try {
+      const { outcome, exitCode: reported } = await handler.run(job, held);
+      const exitCode = isExitCode(reported) ? reported : undefined;
+      // Nobody can tell from outside how far a job came that was told to stop. That is in the log.
+      if (held.isToldToStop()) return { state: 'failed', exitCode };
+      if (outcome === 'done') return { state: 'done', exitCode };
+      logger.warn('A job failed, as its handler says', {
+        ...fields,
+        ...(exitCode === undefined ? {} : { exitCode }),
+      });
+      return { state: 'failed', exitCode };
+    } catch (error) {
+      logger.warn('A job failed', { ...fields, ...describeError(error) });
+      return FAILED;
+    } finally {
+      cancelLimit();
+    }
+  }
+
+  private notStarted(held: HeldJob, why: string): Outcome {
+    this.parts.logger.warn(`A job did not start: ${why}`, held.logFields);
+    return FAILED;
+  }
+
+  /** Access can have been taken away since the job was queued (isolation rule 2). */
+  private async mayRun(job: Job, held: HeldJob): Promise<boolean> {
+    const { access, logger } = this.parts;
+    // Nobody is named when that account was deleted. Without somebody to ask about, nothing runs.
+    if (job.requestedBy !== undefined) {
+      try {
+        // As a user: being an admin gives no right to manage anybody.
+        const actor = { accountId: job.requestedBy, role: 'user' } as const;
+        const check = (): Promise<AccessDecision> =>
+          access.authorise(actor, job.personId, 'manage');
+        if ((await this.answers.ask(check)).allowed) return true;
+      } catch (error) {
+        logger.warn('A job did not start: the right to manage the person could not be checked', {
+          ...held.logFields,
+          ...describeError(error),
+        });
+        return false;
+      }
+    }
+    this.notStarted(held, 'whoever asked for it may not manage the person');
+    return false;
+  }
+
+  /**
+   * Tries until the database answers. The person stays locked until then. False when the job was not
+   * ours any more.
+   */
+  private async record(start: JobStart, outcome: Outcome): Promise<boolean> {
+    const end: JobEnd = { ...outcome, finishedAt: this.parts.clock.now() };
+    let mayBeSaved = false;
+    for (;;) {
+      try {
+        const isSaved = await this.answers.ask(() => this.parts.repository.finish(start, end));
+        this.answered('saving the end of a job');
+        return isSaved || mayBeSaved;
+      } catch (error) {
+        mayBeSaved = true;
+        this.notAnswered('saving the end of a job', error);
+      }
+      await new Promise<void>((resolve) => {
+        this.parts.timers.after(this.limits.pollEveryMs, resolve);
+      });
+    }
+  }
+
+  /** Waits, unless the runner is told to stop. */
+  private async pause(milliseconds: number): Promise<void> {
+    if (this.stopping) return;
+    await new Promise<void>((resolve) => {
+      const end = (): void => {
+        cancel();
+        this.pauses.delete(end);
+        resolve();
+      };
+      const cancel = this.parts.timers.after(milliseconds, end);
+      this.pauses.add(end);
+    });
+  }
+
+  private answered(what: Work): void {
+    if (!this.unanswered.delete(what) || this.unanswered.size > 0) return;
+    this.cancelAlarm();
+    this.logged.clear();
+    this.parts.logger.info('The job queue works again');
+  }
+
+  private notAnswered(what: Work, error: unknown): void {
+    const { logger, timers } = this.parts;
+    if (this.unanswered.size === 0) {
+      this.cancelAlarm = timers.after(STANDS_STILL_AFTER_MS, () => {
+        logger.error(
+          'The job queue has not worked for 5 minutes, because the database refuses its calls or ' +
+            'does not answer them. If the rest of the app works, start the app again',
+        );
+      });
+    }
+    this.unanswered.add(what);
+    // It is tried every few seconds, so each cause is in the log only once.
+    const cause = describeError(error);
+    if (this.logged.has(JSON.stringify(cause))) return;
+    this.logged.add(JSON.stringify(cause));
+    logger.warn('The database refused or did not answer a call for the job queue. Trying again', {
+      during: what,
+      ...cause,
+    });
+  }
+}
+
+/** What both databases can store. Real exit codes are smaller. */
+const isExitCode = (value: unknown): value is number =>
+  Number.isInteger(value) && Math.abs(value as number) < 2 ** 31;
+
+function isKnownToThisVersion(job: Job): boolean {
+  try {
+    checkJobArguments(job.arguments);
+    return true;
+  } catch {
+    // It says only that there is one, and the log says that for this job.
+    return false;
+  }
+}
