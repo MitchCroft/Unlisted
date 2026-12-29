@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyContextConfig, FastifyInstance } from 'fastify';
 import { AccessService, asAccountId, asPersonId, type Actor } from '@unlisted/core';
 import {
   FakeAccessRepository,
@@ -580,7 +580,7 @@ describe('[isolation-rule-2] a declaration is fixed when its route is added', ()
     unknownQuery?: unknown;
     url?: unknown;
   }
-  const options = (config: Config) => ({ config: config as never });
+  const options = (config: Config) => ({ config: config as FastifyContextConfig });
   const listed = (app: FastifyInstance, url: string) =>
     app.declaredRoutes.filter((route) => route.url === url).map((route) => route.access);
   const status = (app: FastifyInstance, url: string, actor?: Actor) =>
@@ -808,27 +808,24 @@ describe('[isolation-rule-2] a hook may declare a route while it is being added'
   });
 
   it.each([
-    ['changes the config', true, 401, 200],
-    ['replaces the config, so the gate no longer knows the route', false, 403, 403],
-  ])(
-    'but a hook that hides behind the gate and %s opens nothing',
-    async (_name, keep, nobody, asAdmin) => {
-      const { app } = setup();
-      app.register((plugin, _options, done) => {
-        plugin.addHook('onRoute', () => {
-          plugin.addHook('onRoute', (route) => {
-            route.config = { ...(keep && route.config), access: 'public' };
-          });
+    ['changes the config', true, 200],
+    ['replaces the config, so the gate no longer knows the route', false, 403],
+  ])('but a hook that hides behind the gate and %s opens nothing', async (_name, keep, asAdmin) => {
+    const { app } = setup();
+    app.register((plugin, _options, done) => {
+      plugin.addHook('onRoute', () => {
+        plugin.addHook('onRoute', (route) => {
+          route.config = { ...(keep && route.config), access: 'public' };
         });
-        plugin.get('/admin', { config: { access: 'admin' } }, () => 'x');
-        done();
       });
-      await app.ready();
-      const listed = app.declaredRoutes.find((route) => route.url === '/admin');
-      expect(listed?.access).toBe('admin');
-      expect((await app.inject('/admin')).statusCode).toBe(nobody);
-      const response = await app.inject({ url: '/admin', headers: as(admin) });
-      expect(response.statusCode).toBe(asAdmin);
-    },
-  );
+      plugin.get('/admin', { config: { access: 'admin' } }, () => 'x');
+      done();
+    });
+    await app.ready();
+    const listed = app.declaredRoutes.find((route) => route.url === '/admin');
+    expect(listed?.access).toBe('admin');
+    expect((await app.inject('/admin')).statusCode).toBe(401);
+    const response = await app.inject({ url: '/admin', headers: as(admin) });
+    expect(response.statusCode).toBe(asAdmin);
+  });
 });
