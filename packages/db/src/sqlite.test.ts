@@ -113,7 +113,7 @@ describe('[migrations] SQLite start-up', () => {
           setup.path,
           '..',
           'backups',
-          'unlisted.db.v3.2026-12-29T00-00-00-000Z.before-migration',
+          'unlisted.db.v4.2026-12-29T00-00-00-000Z.before-migration',
         ),
       );
       expect(query(backup, 'SELECT display_name FROM account ORDER BY id')).toEqual([
@@ -174,7 +174,8 @@ describe('[migrations] SQLite start-up', () => {
         'DROP TABLE person',
         `CREATE TABLE person (id text PRIMARY KEY NOT NULL, owner_account_id text NOT NULL REFERENCES account(id),
           display_name text NOT NULL, jurisdiction text, review_mode text NOT NULL, autopilot integer NOT NULL, status text NOT NULL)`,
-        'INSERT INTO person SELECT * FROM new_person',
+        `INSERT INTO person SELECT id, owner_account_id, display_name, jurisdiction, review_mode, autopilot, status
+          FROM new_person`,
         'DROP TABLE new_person',
       ]);
 
