@@ -42,14 +42,16 @@ interface Setup {
 
 function sqliteDatabase(path: string): TestDatabase {
   const clock = new FakeClock(START);
-  const direct = <T>(work: (client: Database.Database) => T): Promise<T> => {
-    const client = new Database(path);
-    try {
-      return Promise.resolve(work(client));
-    } finally {
-      client.close();
-    }
-  };
+  // Inside a promise, so that an error is a rejection as it is on Postgres.
+  const direct = <T>(work: (client: Database.Database) => T): Promise<T> =>
+    new Promise((resolve) => {
+      const client = new Database(path);
+      try {
+        resolve(work(client));
+      } finally {
+        client.close();
+      }
+    });
   return {
     start: async (migrationsFolder, appVersion) => {
       clock.advanceMs(60_000);

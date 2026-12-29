@@ -141,17 +141,24 @@ async function recordedMigrations(db: PostgresDatabase): Promise<RecordedMigrati
         .from(sql`drizzle.__drizzle_migrations`)
         .orderBy(sql`created_at`)
     : [];
+  return { history: history.map((row) => row.hash), versions: await recordedVersions(db) };
+}
+
+async function recordedVersions(db: PostgresDatabase): Promise<RecordedMigrations['versions']> {
+  if (!(await hasTable(db, 'database_version'))) return 'absent';
+  const columns = await db
+    .select({ name: sql<string>`attname` })
+    .from(sql`pg_catalog.pg_attribute`)
+    .where(
+      sql`attrelid = to_regclass('database_version') and attname = 'version' and not attisdropped`,
+    );
+  if (columns.length === 0) return 'unreadable';
   const { databaseVersion } = schema;
-  const versions = (await hasTable(db, 'database_version'))
-    ? await db
-        .select({ version: databaseVersion.version })
-        .from(databaseVersion)
-        .orderBy(databaseVersion.version)
-    : [];
-  return {
-    history: history.map((row) => row.hash),
-    versions: versions.map((row) => row.version),
-  };
+  const rows = await db
+    .select({ version: databaseVersion.version })
+    .from(databaseVersion)
+    .orderBy(databaseVersion.version);
+  return rows.map((row) => row.version);
 }
 
 async function hasTable(db: PostgresDatabase, name: string): Promise<boolean> {

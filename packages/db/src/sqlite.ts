@@ -185,13 +185,20 @@ function recordedMigrations(client: Database.Database): RecordedMigrations {
           .pluck()
           .all()
       : [],
-    versions: hasTable(client, 'database_version')
-      ? client
-          .prepare<[], number>('SELECT version FROM database_version ORDER BY version')
-          .pluck()
-          .all()
-      : [],
+    versions: recordedVersions(client),
   };
+}
+
+function recordedVersions(client: Database.Database): RecordedMigrations['versions'] {
+  if (!hasTable(client, 'database_version')) return 'absent';
+  const column = client
+    .prepare(`SELECT 1 FROM pragma_table_info('database_version') WHERE name = 'version'`)
+    .get();
+  if (column === undefined) return 'unreadable';
+  return client
+    .prepare<[], number>('SELECT version FROM database_version ORDER BY version')
+    .pluck()
+    .all();
 }
 
 function hasTable(client: Database.Database, name: string): boolean {
@@ -207,9 +214,9 @@ const PARTIAL_SUFFIX = `${BACKUP_SUFFIX}.partial`;
 const backupFolder = (path: string): string => join(dirname(path), 'backups');
 
 /**
- * Writes a complete copy to `backups/` beside the database, named after the version it holds. The copy gets its final name only when
- * it is finished, and an existing backup is never replaced. The caller holds the start lock, so no
- * other process can take the name in between.
+ * Writes a complete copy to `backups/` beside the database, named after the version it holds. The
+ * copy gets its final name only when it is finished, and an existing backup is never replaced. The
+ * caller holds the start lock, so no other process can take the name in between.
  */
 function backUp(client: Database.Database, path: string, version: number, clock: Clock): string {
   const stamp = clock.now().toISOString().replace(/[:.]/g, '-');

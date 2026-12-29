@@ -11,13 +11,14 @@ export function migrationsFolderFor(dialect: Dialect): string {
 export interface RecordedMigrations {
   /** The hash of each migration that has run, oldest first. */
   readonly history: readonly string[];
-  /** The numbers in `database_version`, lowest first. Empty when there is no such table. */
-  readonly versions: readonly number[];
+  /**
+   * The numbers in `database_version`, lowest first. `absent` when there is no such table, and
+   * `unreadable` when it has no `version` column, for example because another program made it.
+   */
+  readonly versions: readonly number[] | 'absent' | 'unreadable';
 }
 
 export interface MigrationStep {
-  /** The version of the database once this step is done. */
-  readonly version: number;
   readonly statements: readonly string[];
   readonly hash: string;
   /** When the migration was written, which is what Drizzle keeps in the history. */
@@ -54,14 +55,24 @@ export function planMigrations(
   { history, versions }: RecordedMigrations,
 ): MigrationPlan {
   const version = history.length;
-  if (versions.join() !== numbersUpTo(version).join()) {
+  const known = readMigrationFiles({ migrationsFolder });
+  if (versions === 'unreadable') {
+    throw new Error(
+      'The table database_version has no version column, so the version of this database cannot be ' +
+        `read (migrations recorded: ${String(version)}; this app supports up to version ` +
+        `${String(known.length)}). Another program may have made the table. ` +
+        'Use a database of its own for Unlisted, or restore a backup.',
+    );
+  }
+  // An empty table is refused too: this app never leaves one.
+  const recorded = versions === 'absent' ? versions : versions.join(', ') || 'none';
+  if (recorded !== (numbersUpTo(version).join(', ') || 'absent')) {
     throw new Error(
       `The database's version number does not match its migration history (versions recorded: ` +
-        `${versions.join(', ') || 'none'}; migrations recorded: ${String(version)}). ` +
+        `${recorded}; migrations recorded: ${String(version)}). ` +
         'Restore a backup.',
     );
   }
-  const known = readMigrationFiles({ migrationsFolder });
   if (version > known.length) {
     throw new Error(
       `This database is version ${String(version)}; this app supports up to version ` +
@@ -79,8 +90,7 @@ export function planMigrations(
   }
   return {
     version,
-    pending: known.slice(version).map((migration, position) => ({
-      version: version + position + 1,
+    pending: known.slice(version).map((migration) => ({
       statements: migration.sql,
       hash: migration.hash,
       writtenAt: migration.folderMillis,
