@@ -7,10 +7,12 @@
 #
 # - have no network except a loopback of their own;
 # - cannot see other processes, or gain rights through sudo or a group such as docker;
-# - find /run and /tmp empty. Services leave socket files there, and a socket file works without a
-#   network, so it could be used to ask a service outside to connect for them;
-# - can read the rest of the disk but change only node_modules folders, shared memory and the job summary, so that nothing
-#   they leave behind runs in a later step. Everything in /tmp is gone when the command ends.
+# - find /run, /tmp, /var and the Android tools empty. Services leave socket files there, and a socket file works without
+#   a network, so it could be used to ask a service outside to connect for them. The rest of the
+#   machine is searched for socket files;
+# - can read the rest of the disk but change only node_modules folders, shared memory and the job
+#   summary, so that nothing they leave behind runs in a later step. Everything in /run and /tmp is
+#   gone when the command ends.
 #
 # Before the command starts, the script checks this, and stops if a check fails or cannot be made. It
 # is not a virtual machine: it does not protect against a flaw in the kernel.
@@ -28,7 +30,10 @@ if [ "${1:-}" != --inside ]; then
     done
     mount -t tmpfs tmpfs /run
     mount -t tmpfs tmpfs /tmp
-    mount -t tmpfs -o mode=755 tmpfs /var
+    # The Android tools on GitHub machines are not needed, and slow to search for socket files.
+    for hidden in /var /usr/local/lib/android; do
+      if [ -d "$hidden" ]; then mount -t tmpfs -o mode=755 tmpfs "$hidden"; fi
+    done
     mount -o remount,bind,ro /
     exec setpriv --reuid "$2" --regid "$3" --clear-groups --no-new-privs \
       env --ignore-environment "${environment[@]}" bash "$4" --inside "${@:5}"
@@ -88,6 +93,6 @@ for place in . "$HOME" "${GITHUB_PATH:-.}"; do
   [ ! -w "$place" ] || fail "$place can be changed"
 done
 [ "$$" = 1 ] || fail 'processes outside can be seen'
-echo 'No network: only loopback is up, nothing outside can be reached, no socket files, no way to gain rights, and the disk is read-only except node_modules.'
+echo 'No network: only loopback is up, nothing outside can be reached, no socket files, no way to gain rights, and the disk is read-only except node_modules, shared memory and the job summary.'
 
 "$@"

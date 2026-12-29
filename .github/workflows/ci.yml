@@ -76,29 +76,9 @@ jobs:
           python3 -I -m pip install --require-hashes --only-binary :all: --no-deps --no-compile \
             --target "$RUNNER_TEMP/upstream" -r "$RUNNER_TEMP/upstream-requirements.txt"
       # Runs upstream's code. The script takes away the network and makes the disk read-only, except
-      # node_modules and the job summary. Keep this step last: a later one could run something that
-      # upstream's code put in node_modules. (GitHub's own clean-up steps still follow, but use neither.)
-      - name: PROBE
-        run: |
-          cat > "$RUNNER_TEMP/probe.sh" <<'EOF'
-          export TIMEFORMAT='%R s'
-          case $1 in
-          a) echo "== one"; time find / -ignore_readdir_race -path /proc -prune -o -type s -print -o -type d ! \( -readable -executable \) -prune \( -executable -o -uid $(id -u) \) -print ;;
-          b) echo "== parallel 8"; time ls -d /* /usr/* /usr/local/* /usr/local/lib/* /opt/* | wc -l
-             time find / -mindepth 1 -maxdepth 4 -type d ! -path '/proc*' -print0 2>/dev/null | xargs -0 -P 16 -n 200 ls -d >/dev/null
-             time find / -ignore_readdir_race -path /proc -prune -o -type s -print -o -type d ! \( -readable -executable \) -prune \( -executable -o -uid $(id -u) \) -print ;;
-          c) echo "== parts"; for d in /usr/local/lib/android /usr/local /usr/share /usr /opt /home /etc /sys /; do echo "$d"; time find $d -path /proc -prune -o -type s -print 2>/dev/null; done ;;
-          esac
-          unshare --user --pid --fork echo userns-nomap ok
-          EOF
-          for v in a b c; do
-          sudo sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'
-          sudo unshare --net --mount --pid --fork --mount-proc -- bash -c '
-            mount -t tmpfs tmpfs /run; cp "$1" /run/probe.sh; mount -t tmpfs tmpfs /tmp; mount -t tmpfs -o mode=755 tmpfs /var; mount -o remount,bind,ro /
-            exec setpriv --reuid "$2" --regid "$2" --clear-groups --no-new-privs env HOME=$HOME bash /run/probe.sh "$3"' x "$RUNNER_TEMP/probe.sh" "$(id -u)" $v
-          done
-          sudo sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'; true
-        shell: bash {0}
+      # node_modules, shared memory and the job summary. Keep this step last: a later one could run
+      # something that upstream's code put there. (GitHub's own clean-up steps still follow, but use
+      # none of them.)
       - name: Test without a network
         run: bash .github/scripts/without-network.sh npm test
         env:
