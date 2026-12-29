@@ -37,6 +37,6 @@ jobs:
       # node_modules and the job summary. Keep this step last: a later one could run something that
       # upstream's code put in node_modules. (GitHub's own clean-up steps still follow, but use neither.)
       - name: Test without a network
-        run: bash .github/scripts/throwaway-probe.sh
+        run: bash .github/scripts/without-network.sh npm test
         env:
           UNLISTED_UPSTREAM_DIR: ${{ runner.temp }}/upstream
