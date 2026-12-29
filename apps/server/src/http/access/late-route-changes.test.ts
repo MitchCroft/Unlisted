@@ -150,7 +150,7 @@ describe('[isolation-rule-1] a route whose input check changed after it was adde
     expect(message).toMatch(new RegExp(`POST /thing .*${what}.* changed after`));
   });
 
-  // The open schema never had an effect on the check, so the wrong field came through.
+  // Fastify validates with the open schema, whatever the route object says later.
   it('even if the change hides that the route was open', async () => {
     const { app, handler } = setup();
     app.register((plugin, _options, done) => {
@@ -389,6 +389,24 @@ describe('[isolation-rule-2] the address and methods are the ones that are serve
       { prefix: '/people/:personId' },
     );
     expect(await startError(app)).toContain('POST /people/:personId/ takes a personId');
+  });
+
+  it('and that address is still found if the constraints of the route change later', async () => {
+    const { app, handler } = setup();
+    app.register(
+      (plugin, _options, done) => {
+        const kept: RouteOptions[] = [];
+        plugin.addHook('onRoute', (route) => {
+          kept.push(route);
+        });
+        plugin.post('/', { ...signedIn, constraints: { version: '1.0.0' } }, handler);
+        for (const route of kept) route.constraints = { version: '2.0.0' };
+        done();
+      },
+      { prefix: '/versioned' },
+    );
+    await app.ready();
+    expect(listed(app)).toEqual(['POST /versioned "signed-in"', 'POST /versioned/ "signed-in"']);
   });
 
   it('and a hook that hides behind the gate to move a route stops the start', async () => {
