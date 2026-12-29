@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer, type AddressInfo } from 'node:net';
+import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asAccountId, asPersonId, type AccountId } from '@unlisted/core';
@@ -81,6 +81,11 @@ function everythingSaid(error: Error): string {
     String(error.cause),
     JSON.stringify(logger.entries),
   ].join('\n');
+}
+
+async function finishes(work: Promise<unknown>): Promise<boolean> {
+  const late = new Promise<boolean>((resolve) => setTimeout(resolve, 2_000, false));
+  return Promise.race([work.then(() => true), late]);
 }
 
 async function storePerson(url: string, ownerAccountId: AccountId): Promise<void> {
@@ -203,6 +208,68 @@ describe('[deployment] the server and its database', () => {
   });
 });
 
+describe('[deployment] a stop finishes within a fixed time', () => {
+  const stopLimits = { requestsMs: 100, closeMs: 100 };
+
+  it.each([
+    ['silent', ''],
+    ['half-finished', 'POST /healthz HTTP/1.1\r\nHost: localhost\r\nContent-Le'],
+  ])('cuts a %s connection, then closes the database', async (_kind, sent) => {
+    let closed = false;
+    const accessRepository = new FakeAccessRepository();
+    const close = (): Promise<void> => {
+      closed = true;
+      return Promise.resolve();
+    };
+    const server = await startServer(configFor('sqlite::memory:'), {
+      ...parts(() => Promise.resolve({ accessRepository, close })),
+      stopLimits,
+    });
+    const socket = connect(Number(new URL(server.address).port), '127.0.0.1');
+    socket.on('error', () => undefined);
+    const ended = new Promise((resolve) => socket.once('close', resolve));
+    await new Promise<void>((resolve) => socket.once('connect', resolve));
+    socket.write(sent);
+    // An answer on a second connection shows that the server has accepted the first one.
+    await fetch(`${server.address}/healthz`);
+
+    try {
+      expect(await finishes(server.stop())).toBe(true);
+      expect(closed).toBe(true);
+      await ended;
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  it('gives up on a database that does not close, and says so', async () => {
+    const accessRepository = new FakeAccessRepository();
+    const close = (): Promise<void> => new Promise(() => undefined);
+    const server = await startServer(configFor('sqlite::memory:'), {
+      ...parts(() => Promise.resolve({ accessRepository, close })),
+      stopLimits,
+    });
+    const outcome = server.stop().catch((error: unknown) => String(error));
+    expect(await finishes(outcome)).toBe(true);
+    expect(await outcome).toContain('did not close in time');
+  });
+});
+
+describe('[deployment] a start that may have to wait', () => {
+  it('says so before it opens the database, without the address', async () => {
+    let said: string | undefined;
+    await start(
+      configFor('sqlite::memory:'),
+      parts((options) => {
+        said = JSON.stringify(logger.entries);
+        return openDatabase(options);
+      }),
+    );
+    expect(said).toContain('Opening the database');
+    expect(said).not.toContain('memory');
+  });
+});
+
 describe('[deployment] a database that cannot be opened stops the start', () => {
   it('names the system error, but not the path, when SQLite cannot use the file', async () => {
     const error = await failedStart(configFor(`sqlite:${folder}`));
@@ -245,6 +312,23 @@ describe('[deployment] a database that cannot be opened stops the start', () => 
       parts(() => Promise.reject(thrown)),
     );
     expect(error.message).toMatch(/^The database cannot be opened\. Check DATABASE_URL/);
+    expect(everythingSaid(error)).not.toContain('made-up');
+  });
+
+  it('does not repeat a mistyped option of the address', async () => {
+    const error = await failedStart(
+      configFor('postgres://user@127.0.0.1:1/x?sslnegotiation=made-up'),
+    );
+    expect(error.message).toMatch(/^The database cannot be opened\. Check DATABASE_URL/);
+    expect(everythingSaid(error)).not.toContain('made-up');
+  });
+
+  it('does not repeat a code that is not just a code', async () => {
+    const thrown = Object.assign(new Error('made-up'), { code: 'made-up value' });
+    const error = await failedStart(
+      configFor('sqlite::memory:'),
+      parts(() => Promise.reject(thrown)),
+    );
     expect(everythingSaid(error)).not.toContain('made-up');
   });
 

@@ -14,6 +14,15 @@ export interface ServerParts extends Omit<Adapters, 'accessRepository'> {
   /** Recorded in the database with each migration. */
   readonly appVersion: string;
   readonly openDatabase: (options: DatabaseOptions) => Promise<OpenDatabase>;
+  /** Tests use shorter times. */
+  readonly stopLimits?: StopLimits;
+}
+
+export interface StopLimits {
+  /** How long requests in progress may take before their connections are cut. */
+  readonly requestsMs: number;
+  /** How long each of the two later steps may take: cutting connections, and closing the database. */
+  readonly closeMs: number;
 }
 
 export interface RunningServer {
