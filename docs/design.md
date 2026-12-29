@@ -280,7 +280,7 @@ Presets are plain data files, so anyone can add one without code:
 - Known limitations and a support status (`supported`, `unsupported`).
 - IMAP folders to read, for example the spam folder (Gmail’s is `[Gmail]/Spam` in English-language accounts), passed to upstream as `FDB_IMAP_FOLDERS`. The list replaces upstream’s own choice, so it always includes `INBOX`. With no folders to name, the app leaves the variable out: an empty value makes upstream read nothing. It is needed only where the server does not mark its junk folder, because upstream reads a marked one by itself. Upstream reports folders that do not exist, and the wizard shows that as a setup problem.
 
-The wizard detects the preset from the profile email's domain and preselects it. Gmail is selected when nothing matches. There is also a "custom server" option with host, port, security mode and username fields.
+The wizard detects the preset from the profile email's domain and preselects it. Gmail is selected when nothing matches. There is also a "custom server" option with host, port, security mode and username fields. Sending and reading each have their own host, port and security mode (implicit TLS or STARTTLS, never unencrypted), and share one username and password.
 
 **Gmail setup guide** (the default path): turn on two-step verification, create an app password, copy the 16-character code, paste it into the app. Each step has a screenshot and a link to the right Google page. This is the highest-friction part of onboarding and deserves the most design effort.
 
@@ -661,7 +661,7 @@ The default install is one container image and one compose file, with no require
 
 - **One image** contains the web app, the worker and the pinned upstream. A compose file starts it with a single data volume. A second service for Postgres is optional. SQLite is the default database.
 - **Supported Postgres versions: 16 to 19.** CI tests every pull request on the oldest and the newest of these, not on the ones between. Versions outside the range are untested, and the app does not check which version it is given.
-- **Configuration** by environment variables, with every secret also accepted as a file path: `BASE_URL`, `DATA_ROOT`, `SECRET_KEY_FILE`, `DATABASE_URL`, `SETUP_TOKEN` (auto-generated and logged if absent), optional system mail sender, default ntfy server, log level, time zone.
+- **Configuration** by environment variables, with every secret also accepted as a file path: `BASE_URL`, `DATA_ROOT`, `SECRET_KEY_FILE`, `DATABASE_URL`, `SETUP_TOKEN` (auto-generated and logged if absent), optional system mail sender, default ntfy server, `LOG_LEVEL` (`debug`, `info`, `warn` or `error`; `info` if absent), time zone. The log holds lines at that level and more serious ones, except that a generated setup token is always shown, because nobody can finish the setup without it.
 - **Runs as a non-root user.** The only writable path is the data volume.
 - **Database address:** `DATABASE_URL`, or `DATABASE_URL_FILE` because the address can hold a password. The server does not start if the database cannot be opened. It says why without repeating the address, a password or a path. On `SIGTERM` or `SIGINT` it gives the requests in progress 5 seconds, cuts any connection that is left, closes the database and ends, within 8 seconds in all. A second signal ends it at once.
 - **Health:** a `/healthz` endpoint and a container health check.

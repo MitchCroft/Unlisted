@@ -196,6 +196,23 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
     });
   });
 
+  it('is named as newer also when the newer version changed the table that holds it', async () => {
+    await withDatabase(async ({ database, migrations, older }) => {
+      await addMigration(migrations, 'later', [
+        'ALTER TABLE database_version RENAME COLUMN app_version TO release',
+        'ALTER TABLE database_version ADD app_version integer',
+      ]);
+      const first = await older(current);
+      await database.start(first, '0.1.0');
+      // The app of this test cannot write to the changed table, so Drizzle takes the step.
+      await database.migrateWithoutCounter(migrations);
+      await database.run(`INSERT INTO database_version (version) VALUES (${String(current + 1)})`);
+      await expect(database.start(first, '0.1.0')).rejects.toThrow(
+        `This database is version ${String(current + 1)}; this app supports up to version ${String(current)}.`,
+      );
+    });
+  });
+
   it('is refused when the same number was reached by different steps', async () => {
     await withDatabase(async ({ database, migrations, older }) => {
       const other = await older(current);

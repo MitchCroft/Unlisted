@@ -165,7 +165,17 @@ With outside network blocked and logged:
 
 - Mail settings can come from `FDB_SMTP_*` and `FDB_IMAP_*` environment variables. For the tests, `FDB_SMTP_HOST=localhost`, `FDB_SMTP_PORT=2587`, `FDB_SMTP_SECURITY=starttls` and `FDB_MAIL_CA_FILE` pointed at a self-signed certificate. The 3 Dec and 9 Dec versions lack `FDB_MAIL_CA_FILE`, so they could not send to the test server (certificate verify failed).
 - `FDB_IMAP_FOLDERS` chooses the folders to read: see [Reading the mailbox](#reading-the-mailbox).
-- `FDB_IMAP_HOST` can hold a port (`host:port`). Without it, upstream uses the sending server's name with `smtp` changed to `imap` (read). Reading uses implicit TLS on port 993 unless told otherwise, and the sending user and password unless `FDB_IMAP_USER` and `FDB_IMAP_PASS` are set (read). The app's job environment cannot pass on all of these yet: [#124](https://github.com/MitchCroft/Unlisted/issues/124).
+- `FDB_IMAP_HOST` can hold a port (`host:port`). Without `FDB_IMAP_HOST`, upstream uses the sending server's name with `smtp` changed to `imap` (read).
+- **Port and encryption for reading.** Tested in `packages/upstream-adapter/src/mailbox/live-upstream.test.ts`.
+  - `FDB_IMAP_SECURITY` is `ssl` (encrypted from the start) or `starttls`, in any letter case. Any other value is refused with "must be ssl or starttls. Unencrypted mail is not supported.", also one with a space or line break around it. **No mode sends the password unencrypted.**
+  - `FDB_IMAP_PORT` is one to five digits, from 1 to 65535, and wins over a port in `FDB_IMAP_HOST`. Anything else is refused. The default is 993, or 143 with `starttls`.
+  - **An empty value counts as not set**, without a warning, and not set means `ssl`. (For both settings, a value saved in upstream's own `mail.json` comes first, but the app never writes that file: read.)
+  - The port does not choose the mode: port 143 without a mode is still encrypted from the start.
+  - With `starttls`, upstream sends only `CAPABILITY` and `STARTTLS` before the connection is encrypted and the certificate checked. If the server does not offer STARTTLS, refuses it, or has an untrusted certificate, upstream gives up and does not log in.
+  - **The reasons it gives then are misleading.** Without STARTTLS it says "Your mailbox said no (…). It wants an app password". For an untrusted certificate it says "It failed: [Errno 9] Bad file descriptor", not the certificate message in the table below.
+  - `FDB_IMAP_SSL=1` overrides the mode with `ssl` (read). The app does not pass it on.
+  - The app is stricter: `buildJobEnvironment` accepts only the exact words `ssl` and `starttls` and a plain port number, and refuses an empty value.
+- Reading uses the sending user and password unless `FDB_IMAP_USER` and `FDB_IMAP_PASS` are set (read). The app does not pass these on until someone needs a separate login, because a second password would have to be stored ([#124](https://github.com/MitchCroft/Unlisted/issues/124)).
 - **When a mail server refuses or is gone, nothing changes.** The state file stays the same to the byte, no letter is recorded, and the same call works once the setting is right. Consent passed with a failed send is not kept, as in section 2.
 
   | What is wrong         | `fdb_send` says                                    | `fdb_check_inbox` says                                                      |
