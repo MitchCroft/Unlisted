@@ -1,25 +1,21 @@
-import { fork, type ChildProcess } from 'node:child_process';
-import { once } from 'node:events';
-import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /** All data is synthetic. */
 const SECRET_KEY = Buffer.alloc(32, 7).toString('base64');
 const settings = {
-  PATH: process.env['PATH'],
   BASE_URL: 'http://localhost:3000',
   DATA_ROOT: '/made-up-folder',
   SECRET_KEY,
   DATABASE_URL: 'sqlite::memory:',
   PORT: '0',
+  LOG_LEVEL: undefined,
 };
 /** Refused before anything is opened, so the start fails at once. */
 const refusedAddress = 'mysql://made-up-password@db.example.org/x';
 
-const children: ChildProcess[] = [];
-
 afterEach(() => {
-  for (const child of children.splice(0)) child.kill('SIGKILL');
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 interface Run {
@@ -29,26 +25,38 @@ interface Run {
 }
 
 /** Runs the server's own entry point until it ends. It is asked to stop once it has started. */
-async function run(env: NodeJS.ProcessEnv): Promise<Run> {
-  const child = fork(fileURLToPath(new URL('./main.ts', import.meta.url)), [], {
-    env: { ...settings, ...env },
-    execArgv: ['--import', 'tsx'],
-    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-  });
-  children.push(child);
-  let output = '';
-  const collect = (chunk: Buffer): void => {
-    output += chunk.toString();
-    if (output.includes('server started') && !child.killed) child.kill('SIGTERM');
+async function run(env: Readonly<Record<string, string>>): Promise<Run> {
+  for (const [name, value] of Object.entries({ ...settings, ...env })) vi.stubEnv(name, value);
+  const written: string[] = [];
+  for (const method of ['debug', 'info', 'log', 'warn', 'error'] as const) {
+    vi.spyOn(console, method).mockImplementation((...parts: unknown[]) => {
+      written.push(parts.join(' '));
+    });
+  }
+  // Kept from the test's own process, which must neither end nor keep the signal handlers.
+  const on = vi.spyOn(process, 'on').mockReturnValue(process);
+  const exit = vi.spyOn(process, 'exit').mockReturnValue(undefined as never);
+
+  vi.resetModules();
+  await import('./main.js');
+  let asked = false;
+  await vi.waitFor(
+    () => {
+      if (!asked && written.some((line) => line.includes('server started'))) {
+        asked = true;
+        const stop = on.mock.calls.find(([signal]) => signal === 'SIGTERM')?.[1];
+        // After the entry point has received the running server.
+        setImmediate(() => stop?.('SIGTERM', 15));
+      }
+      expect(exit).toHaveBeenCalled();
+    },
+    { timeout: 10_000 },
+  );
+  return {
+    exitCode: exit.mock.calls[0]?.[0],
+    output: written.join('\n'),
+    lines: written.map((line) => JSON.parse(line) as unknown),
   };
-  child.stdout?.on('data', collect);
-  child.stderr?.on('data', collect);
-  const [exitCode] = (await once(child, 'close')) as unknown[];
-  const lines = output
-    .split('\n')
-    .filter((line) => line !== '')
-    .map((line) => JSON.parse(line) as unknown);
-  return { exitCode, output, lines };
 }
 
 const opening: unknown = {
