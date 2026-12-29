@@ -16,8 +16,11 @@ import type { Logger } from '@unlisted/core';
  * `reply.code(409).send({ ... })`. An error thrown with a `statusCode` keeps only the status.
  *
  * A request that fails through a fault of the server is logged, and so is an `onListen` hook that
- * fails, except for the failures in this list. The app has none of them today. Whoever adds one must
- * catch its errors and log them, by what `describeError` gives and nothing else:
+ * fails, except for the failures in the two lists below. The app has none of them today. Whoever adds
+ * one must catch its errors and log them, by what `describeError` gives and nothing else.
+ *
+ * Fastify tells nobody about these. The tests notice if that changes, but not if a later Fastify
+ * starts to drop something else:
  *
  * - an `onError` or `onTimeout` hook that fails
  * - an `onRequest`, `preParsing`, `preValidation` or `preHandler` hook that fails when its answer has
@@ -26,11 +29,14 @@ import type { Logger } from '@unlisted/core';
  *   `throw undefined`
  * - an `onListen` hook or a trailer that rejects with nothing. The trailer also sends the word
  *   "undefined"
+ *
+ * Fastify does report these, but they look as if the person had left, so we drop them. No test holds
+ * that:
+ *
  * - work that stops because a handler of ours cut the connection, when that handler passed on the
  *   error of another connection that was lost: see `closedFromOutside`
- *
- * Fastify tells nobody about these. The tests notice if that changes, but not if a later Fastify
- * starts to drop something else.
+ * - a stream of our own that stops too early, if the person leaves before the handler has failed with
+ *   its error: see `personLeft`
  *
  * Work that waits on `request.signal`, or reads an upload as a stream from `request.raw`, and stops
  * because the person left has not failed, so that is not logged either. But the person leaving is
@@ -152,19 +158,16 @@ const CLOSED_EARLY = 'ERR_STREAM_PREMATURE_CLOSE';
 
 /**
  * Whether the error only says that the person closed the page or lost the connection. A stream that
- * stops too early gives the same code. But then the connection is still there, or was closed by us
- * because of that error, which the socket remembers, or the request lost its socket to a `pipeline`
- * that failed. And once the whole answer was sent, nobody left it early: Node calls it destroyed then
- * too.
+ * stops too early gives the same code. But then the connection is still there, or was cut by us, unless
+ * the person leaves right after. And once the whole answer was sent, nobody left it early: Node calls
+ * it destroyed then too.
  */
 function personLeft(error: unknown, reply: FastifyReply): boolean {
-  const socket = socketOf(reply);
   return (
     property(error, 'code') === CLOSED_EARLY &&
     reply.raw.destroyed &&
     !reply.raw.writableFinished &&
-    socket !== null &&
-    property(property(socket, 'errored'), 'code') !== CLOSED_EARLY
+    closedFromOutside(reply)
   );
 }
 
@@ -193,11 +196,15 @@ function isAbortOf(signal: AbortSignal, error: unknown): boolean {
 
 const isAbort = (error: unknown) => property(error, 'name') === 'AbortError';
 
-/** None once a `pipeline` that read the request has failed: Node takes the socket away then. */
-const socketOf = ({ request }: FastifyReply): object | null => request.raw.socket;
-
 /** What the system says of a connection that the other side reset, or that was lost. */
-const LOST = new Set<unknown>(['ECONNRESET', 'EPIPE', 'ETIMEDOUT']);
+const LOST = new Set<unknown>([
+  'ECONNRESET',
+  'EPIPE',
+  'ETIMEDOUT',
+  // Where the system learns that the way to the person is gone while data still waits to be sent.
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+]);
 
 /**
  * Whether the other side closed the connection, or it broke. Not if we cut it: then its end was never
@@ -205,8 +212,8 @@ const LOST = new Set<unknown>(['ECONNRESET', 'EPIPE', 'ETIMEDOUT']);
  * can be about another connection, such as one to a database.
  *
  * Two cuts of ours do count as the person leaving, because nothing on the socket tells them apart. In
- * both, a handler cuts the connection with the error of another one that was lost, such as an
- * `ECONNRESET` from a database:
+ * both, a handler cuts the connection with the error of another one that was lost or not
+ * reached, such as an `ECONNRESET` from a database:
  *
  * - with `request.raw.socket.destroy(error)`. So log that error or throw it, or destroy the request or
  *   the answer with it instead.
@@ -214,7 +221,8 @@ const LOST = new Set<unknown>(['ECONNRESET', 'EPIPE', 'ETIMEDOUT']);
  *   (pipelining), as the error is not its own. Browsers do not send requests like that.
  */
 function closedFromOutside(reply: FastifyReply): boolean {
-  const socket = socketOf(reply);
+  // None once a `pipeline` that read the request has failed: Node takes the socket away then.
+  const { socket } = reply.request.raw;
   if (property(socket, 'readableEnded') === true) return true;
   const errored = property(socket, 'errored');
   const isOurs = errored === reply.raw.errored || errored === reply.request.raw.errored;

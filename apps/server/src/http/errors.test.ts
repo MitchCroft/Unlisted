@@ -1329,6 +1329,21 @@ describe('[error-replies] a failure once the answer is on its way', () => {
     },
   );
 
+  it('is logged once when work stops too early after the whole answer, and the person has left', async () => {
+    let isFirst = true;
+    const work: Work = async ({ raw, signal }, reply) => {
+      // The second request keeps the server from closing the connection before the person does.
+      if (!isFirst) return waitOn(signal);
+      isFirst = false;
+      const left = until(raw.socket, 'close');
+      void reply.send('done');
+      await left;
+      return ownWork();
+    };
+    const { entries, asked } = await leaveAtWork(work, { when: 'during', text: get + get });
+    expect([asked, entries]).toEqual([2, [entry(afterAnswer, stopped)]]);
+  });
+
   // Node destroys the socket like this when the system says that the connection is lost.
   it.each(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'])(
     'is not made up when the network is lost with %s',
