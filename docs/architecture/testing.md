@@ -16,7 +16,7 @@ The principles are in [../design.md](../design.md), Testing strategy. This is th
 | ---------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Unit                   | Vitest                                                                                              | `*.test.ts` beside the code                                                |
 | Component (UI)         | Vitest, jsdom, Testing Library                                                                      | `apps/web/src/*.test.tsx`                                                  |
-| Adapter contract       | Vitest against a temporary `FDB_HOME` and the pinned upstream                                       | `packages/upstream-adapter` (planned, needs the pinned upstream installed) |
+| Adapter contract       | Vitest against a temporary `FDB_HOME` and the pinned upstream                                       | `live-upstream.test.ts` in `packages/upstream-adapter` (more tests coming) |
 | Provider contract      | One shared suite per port, run against each implementation                                          | Beside the port in `packages/testing` (planned)                            |
 | Integration            | Server, worker, database and adapter with a test SMTP/IMAP server, mock OIDC provider and fake ntfy | `apps/server` (planned)                                                    |
 | Isolation and security | Matrix generated from the route list; fails if a route is missing                                   | `apps/server` (planned)                                                    |
@@ -30,7 +30,7 @@ npm test              run every test once
 npm run test:watch    run tests as files change
 npm run typecheck     type-check every package
 npm run lint          lint everything
-npm run check         typecheck, lint, format check and test (what CI runs)
+npm run check         typecheck, lint, format check and test (CI also builds the web app and tests the real upstream)
 ```
 
 ## Vitest 5 and jest-dom 8

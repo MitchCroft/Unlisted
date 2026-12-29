@@ -21,5 +21,16 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
-      - run: npm test
       - run: npm run build -w @unlisted/web
+      # Downloads the exact file named in upstream.lock.json. pip refuses any other hash, and
+      # installing a wheel runs none of its code.
+      - name: Install the pinned upstream release
+        run: |
+          npx tsx packages/upstream-adapter/src/install/cli.ts requirement > "$RUNNER_TEMP/upstream-requirements.txt"
+          python3 -I -m pip install --require-hashes --only-binary :all: --no-deps --no-compile \
+            --target "$RUNNER_TEMP/upstream" -r "$RUNNER_TEMP/upstream-requirements.txt"
+      # Runs upstream's code, so it has no network and comes last: no later step can use what it left.
+      - name: Test without a network
+        run: bash .github/scripts/without-network.sh npm test
+        env:
+          UNLISTED_UPSTREAM_DIR: ${{ runner.temp }}/upstream

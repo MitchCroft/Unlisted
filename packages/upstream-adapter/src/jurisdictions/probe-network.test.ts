@@ -12,7 +12,7 @@ const PATH = '/usr/local/bin:/usr/bin:/bin';
 const hasPython = spawnSync('python3', ['--version'], { env: { PATH } }).status === 0;
 
 /**
- * A stand-in for the upstream package, so that this runs in CI, where upstream is not installed. It
+ * A stand-in for the upstream package, so that this runs where upstream is not installed. It
  * has one place, writes no letter, and runs `attempts` when asked for the broker list, which is when
  * the real package calls its registry. The names it tries can never belong to a real host.
  */
