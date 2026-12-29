@@ -116,6 +116,10 @@ function open(options: SqliteOptions): SqliteAppDatabase {
     const db = drizzle(client, { schema });
     // First, because it can refuse, and then the file must still be as it was.
     keepValuesOutOfErrors(db);
+    // Each commit waits for the disk. The driver's own setting for a write-ahead log does not, and
+    // then a power cut can undo the last ones. Set before migrating, to cover that as well: unlike
+    // the journal mode, it belongs to this connection and is not written into the file.
+    client.pragma('synchronous = FULL');
     const backupFile = migrateSafely(client, options);
     // Only now, because it is written into the file, and a database that is refused may belong to
     // another program.
