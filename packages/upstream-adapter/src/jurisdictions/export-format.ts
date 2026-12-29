@@ -36,7 +36,8 @@ export interface Jurisdiction {
 
 /**
  * The brokers upstream lists for this place but not for every place. A broker on a US registry is
- * not among them, even for a US state, because upstream writes to it from everywhere.
+ * not among them, even for a US state, because upstream writes to it from everywhere. Nor are phone
+ * companies, or brokers upstream holds back because it could not confirm that they cover the place.
  */
 export interface LocalBrokers {
   readonly email: number;

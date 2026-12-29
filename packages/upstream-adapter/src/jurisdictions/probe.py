@@ -89,7 +89,7 @@ def new_person(run_tool, storage, place, count_brokers):
         os.environ['FDB_HOME'] = home
         run_tool('fdb_setup', {**PERSON, 'place': place})
         run_tool('fdb_import_brokers', {})
-        local = count_brokers(place, storage.load()['brokers'])
+        local = count_brokers(place, storage.load())
         written = run_tool('fdb_write_letters', {'limit': 1, 'accept_warning': 'yes'})['letters']
         if not written:
             return None, local
@@ -129,11 +129,14 @@ def written_to_local(run_tool, storage, place):
         return counts
 
 
-def count_local(laws, regions, place, brokers):
-    """Brokers that upstream lists for this place and not for every place. Sellers of work contacts are counted apart,
+def count_local(laws, regions, telecom, place, state):
+    """Brokers that upstream lists for this place and not for every place. Left out are phone companies, which upstream
+    writes to only after the person says that one is theirs, and brokers that it holds back from this place. Sellers of work contacts are counted apart,
     because upstream writes to none of them until the person asks for it."""
     counts = {'email': 0, 'form': 0, 'workContacts': 0}
-    for key, broker in brokers.items():
+    for key, broker in state['brokers'].items():
+        if key.startswith(telecom.PREFIX) or not regions.visible(state, key):
+            continue
         if ('only' in broker or broker.get('regional')) and laws.covers(place, broker, key):
             way = 'workContacts' if regions.sells_work(broker) else 'email' if broker.get('email') else 'form'
             counts[way] += 1
@@ -201,7 +204,7 @@ def main():
     block_network(blocked)
     sys.path.insert(0, upstream)
     import fuck_data_brokers
-    from fuck_data_brokers import clock, coverage, laws, regions, storage
+    from fuck_data_brokers import clock, coverage, laws, regions, storage, telecom
     from fuck_data_brokers.mcp_server import run_tool
 
     # Midday UTC, so that it is the same calendar day in every place whose law upstream dates by local time.
@@ -216,8 +219,8 @@ def main():
     def set_day(stamp):
         now[0] = stamp
 
-    def count_brokers(place, brokers):
-        return count_local(laws, regions, place, brokers)
+    def count_brokers(place, state):
+        return count_local(laws, regions, telecom, place, state)
 
     days = YEARS_CHECKED * 365
     places = []

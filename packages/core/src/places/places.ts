@@ -41,7 +41,7 @@ export type PlaceCheck =
   | { readonly outcome: 'ok' }
   /** The words are not known, or fit more than one reading: ask whether the place is right. */
   | { readonly outcome: 'confirm'; readonly reason: 'country-unclear' | 'region-unclear' }
-  /** Do not go on. `suggested` is the place that the address points to, when there is just one. */
+  /** Do not go on. `suggested` is a place that the address fits as it is written, if one is known. */
   | {
       readonly outcome: 'stop';
       readonly reason:
@@ -75,11 +75,18 @@ export function checkPlace(
   list: PlaceList,
   chosen: Address & { readonly place: string },
 ): PlaceCheck {
-  const stop = (reason: Extract<PlaceCheck, { outcome: 'stop' }>['reason']): PlaceCheck => ({
-    outcome: 'stop',
-    reason,
-    suggested: suggestPlace(list, chosen).place,
-  });
+  const result = judge(list, chosen);
+  if (result.outcome !== 'stop') return result;
+  const { place } = suggestPlace(list, chosen);
+  const fits = place !== null && judge(list, { ...chosen, place }).outcome !== 'stop';
+  return { ...result, suggested: fits ? place : null };
+}
+
+type Stop = Extract<PlaceCheck, { outcome: 'stop' }>;
+type Judgement = Exclude<PlaceCheck, Stop> | Omit<Stop, 'suggested'>;
+
+function judge(list: PlaceList, chosen: Address & { readonly place: string }): Judgement {
+  const stop = (reason: Stop['reason']): Judgement => ({ outcome: 'stop', reason });
   const place = list.places.find((candidate) => candidate.key === chosen.place);
   if (place === undefined) return stop('place-unknown');
   if (compact(chosen.country) === '') return stop('country-missing');
@@ -100,14 +107,10 @@ function checkRegion(
   place: Place,
   country: string | undefined,
   text: string,
-): PlaceCheck {
+): Judgement {
   if (compact(text) === '') return { outcome: 'ok' };
-  const unclear: PlaceCheck = { outcome: 'confirm', reason: 'region-unclear' };
-  const elsewhere = (suggested: string | null): PlaceCheck => ({
-    outcome: 'stop',
-    reason: 'region-elsewhere',
-    suggested,
-  });
+  const unclear: Judgement = { outcome: 'confirm', reason: 'region-unclear' };
+  const elsewhere: Judgement = { outcome: 'stop', reason: 'region-elsewhere' };
   const given = country === undefined ? [] : [country];
   const own = place.countries === 'any' ? given : place.countries;
   const found = findRegion(list, text, own);
@@ -118,15 +121,11 @@ function checkRegion(
       // is no place of its own.
       const isPlace =
         list.regions.filter((other) => other.place === found.region.place).length === 1;
-      return own.includes(found.region.country) || isPlace
-        ? elsewhere(found.region.place)
-        : unclear;
+      return own.includes(found.region.country) || isPlace ? elsewhere : unclear;
     }
     case 'country': {
       const places = placesCovering(list, found.country);
-      return places.some((other) => other.countries === 'any')
-        ? unclear
-        : elsewhere(places.length === 1 ? (places[0]?.key ?? null) : null);
+      return places.some((other) => other.countries === 'any') ? unclear : elsewhere;
     }
     case 'code':
       return unclear;
@@ -165,10 +164,11 @@ function findRegion(list: PlaceList, text: string, ownCountries: readonly string
 
 function findRegionName(
   list: PlaceList,
-  text: string,
+  written: string,
   ownCountries: readonly string[],
 ): FoundRegion {
-  const name = compact(text);
+  const text = withoutPostcode(written);
+  const name = nameIn(text);
   if (name === '') return { kind: 'unknown' };
   const ownRegion = list.regions.find(
     (region) =>
@@ -180,8 +180,21 @@ function findRegionName(
   if (country !== undefined && ownCountries.includes(country)) return { kind: 'own-country' };
   const region = list.regions.find((candidate) => compact(candidate.name) === name);
   if (region !== undefined) return { kind: 'region', region };
-  if (country === undefined) return { kind: 'unknown' };
+  if (country === undefined) return findCodeAtEnd(list, text, ownCountries);
   return /^[a-z]{1,3}$/.test(name) ? { kind: 'code' } : { kind: 'country', country };
+}
+
+/** Town and code without a comma, as in "Seattle WA". Only in capitals: "in" and "or" are words. */
+function findCodeAtEnd(
+  list: PlaceList,
+  text: string,
+  ownCountries: readonly string[],
+): FoundRegion {
+  const last = text.split(/\s+/).at(-1);
+  const region = list.regions.find(
+    (candidate) => candidate.code === last && ownCountries.includes(candidate.country),
+  );
+  return region === undefined ? { kind: 'unknown' } : { kind: 'region', region };
 }
 
 /** Whether a longer text contains another country or region as whole words, such as "Kowloon Hong Kong". */
@@ -207,7 +220,7 @@ function placesCovering(list: PlaceList, country: string): readonly Place[] {
 /** The country's code, or undefined when the text names none, or several. */
 function findCountry(list: PlaceList, text: string): string | undefined {
   const named = (part: string): string | undefined => {
-    const name = compact(part);
+    const name = nameIn(part);
     return list.countries.find((country) => hasName(country, name))?.code;
   };
   const whole = named(text);
@@ -224,6 +237,18 @@ function hasName(country: Country, name: string): boolean {
   return [country.code, country.name, ...country.otherNames].some(
     (known) => compact(known) === name,
   );
+}
+
+/** The text as names are compared. "N/A" gives nothing, because it would be read as a code. */
+function nameIn(text: string): string {
+  return /^\s*n\s*\/\s*a\s*$/i.test(text) ? '' : compact(text);
+}
+
+/** Without the words at the end that hold a digit, as in "TX 79901". */
+function withoutPostcode(text: string): string {
+  const parts = text.trim().split(/\s+/);
+  while (/\d/.test(parts.at(-1) ?? '')) parts.pop();
+  return parts.join(' ');
 }
 
 function splitParts(text: string): string[] {
