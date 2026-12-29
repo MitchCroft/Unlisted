@@ -368,11 +368,17 @@ describe('[contract-tests] the fake gateway', () => {
     const [first] = await twoLetters(harness);
     await harness.letterWent(first.ref);
     gateway.classify = (text) => (text.includes('deleted') ? 'done' : 'unclear');
-    expect(await gateway.addReply(person, { text: 'We deleted it.' }, NEVER_STOPS)).toEqual({
-      recorded: false,
-      because: 'which-request',
-      mayAnswer: [first.ref],
-    });
+    // As upstream does, it goes by the name of the company, and has none to offer without it.
+    for (const [text, mayAnswer] of [
+      ['We deleted it.', []],
+      ['We at Alpha Synthetic deleted it.', [first.ref]],
+    ] as const) {
+      expect(await gateway.addReply(person, { text }, NEVER_STOPS)).toEqual({
+        recorded: false,
+        because: 'which-request',
+        mayAnswer,
+      });
+    }
     expect(
       await gateway.addReply(person, { text: 'We deleted it.', ref: first.ref }, NEVER_STOPS),
     ).toEqual({

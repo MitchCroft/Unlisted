@@ -1,0 +1,77 @@
+import type {
+  AddReplyResult,
+  BrokerReply,
+  PastedReply,
+  RequestRef,
+  UpstreamRecord,
+  UpstreamRequest,
+} from '@unlisted/core';
+import type { McpSession } from '../mcp/index.js';
+import { isRecord, isString, own, type JsonRecord } from '../state/json.js';
+import { decided, unexpected } from './decisions-refusal.js';
+import { ask, decide, requestOf } from './decisions-upstream.js';
+import type { PersonJob } from './job.js';
+
+const TOOL = 'fdb_read_reply';
+
+export async function addReply(
+  job: PersonJob,
+  { text, ref: given }: PastedReply,
+): Promise<AddReplyResult> {
+  return decide(job, async (upstream, record): Promise<AddReplyResult> => {
+    const named = refsIn(text, record);
+    const ref = given ?? named[0];
+    if (ref === undefined) return whichRequest(upstream, text, record);
+
+    const request = requestOf(record, ref);
+    const isOfThisBroker = (other: RequestRef): boolean =>
+      requestOf(record, other).brokerKey === request.brokerKey;
+    if (named.length > 0 && !named.some(isOfThisBroker)) {
+      return { recorded: false, because: 'which-request', mayAnswer: named };
+    }
+    // Upstream would take the reply as proof that this went, and would never send it.
+    if (stillWaits(record, request)) return { recorded: false, because: 'still-waits', ref };
+    return { recorded: true, reply: toReply(ref, await ask(upstream, TOOL, { ref, text })) };
+  });
+}
+
+/** A letter that went, and would go again to a broker that is off the list by now, does not wait. */
+const stillWaits = ({ waiting }: UpstreamRecord, request: UpstreamRequest): boolean =>
+  request.state === 'draft' &&
+  (request.sentAt === undefined ||
+    request.via === 'form' ||
+    waiting.some(({ ref }) => ref === request.ref));
+
+/** Upstream goes by the name and the mail address of each broker, and says it in a sentence. */
+async function whichRequest(
+  upstream: McpSession,
+  text: string,
+  record: UpstreamRecord,
+): Promise<AddReplyResult> {
+  const result = await upstream.callTool(TOOL, { text });
+  if (result.ok || !result.reason.startsWith('I cannot tell which request this reply is about.')) {
+    decided(result);
+    throw unexpected(TOOL);
+  }
+  const [, list = ''] = result.reason.split('it may answer: ');
+  return { recorded: false, because: 'which-request', mayAnswer: refsIn(list, record) };
+}
+
+function toReply(ref: RequestRef, value: JsonRecord): BrokerReply {
+  const [kind, answer] = [own(value, 'kind'), own(value, 'answer') ?? undefined];
+  if (own(value, 'ref') !== ref || !isString(kind)) throw unexpected(TOOL);
+  if (answer === undefined) return { ref, kind };
+  if (!isRecord(answer)) throw unexpected(TOOL);
+  // One with an address waits, and the record has it.
+  if (own(answer, 'to') !== '') return { ref, kind };
+  const [subject, text] = [own(answer, 'subject'), own(answer, 'body')];
+  if (!isString(subject) || !isString(text)) throw unexpected(TOOL);
+  return { ref, kind, unsendableAnswer: { subject, text } };
+}
+
+/** The references of this person's requests in a text, as upstream looks for them. */
+function refsIn(text: string, { requests }: UpstreamRecord): readonly RequestRef[] {
+  const known = new Map<string, RequestRef>(requests.map(({ ref }) => [ref, ref]));
+  const found = new Set(text.toLowerCase().match(/req-[0-9a-f]{8}/g));
+  return [...found].flatMap((name) => known.get(name) ?? []);
+}

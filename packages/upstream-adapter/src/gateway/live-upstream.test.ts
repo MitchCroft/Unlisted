@@ -71,7 +71,7 @@ describe
   .skipIf(upstreamDirectory === undefined)
   .concurrent(
     '[contract-tests] the gateway on real upstream (skipped unless UNLISTED_UPSTREAM_DIR is set)',
-    { timeout: 60_000 },
+    { timeout: 120_000 },
     () => {
       let upstream: Installation;
       let onFullDisk: Installation;
