@@ -85,6 +85,14 @@ describe('[upstream-upgrade] classifyRelease', () => {
     ['has no metadata', { '{dist}/METADATA': null }],
     ['has two sets of metadata', { 'other-1.0.dist-info/METADATA': 'Name: other\nVersion: 1\n' }],
     [
+      'hides a changed command behind a copy of the old one',
+      {
+        '{dist}/entry_points.txt': '[console_scripts]\nother = other:main\n',
+        '.dist-info/entry_points.txt':
+          '[console_scripts]\nfuck-data-brokers = fuck_data_brokers.cli:main\n',
+      },
+    ],
+    [
       'is another package',
       { '{dist}/METADATA': `Metadata-Version: 2.4\nName: other\nVersion: ${NEW}\n\n` },
     ],

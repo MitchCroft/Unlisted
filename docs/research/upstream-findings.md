@@ -13,6 +13,7 @@ How each fact was established is in [method-and-lab.md](method-and-lab.md). Anyt
 - Data files: `brokers.json`, `more_brokers.json`, `platforms.json`, `learned.json`, `batch_markets.json`, `broker_types.json`, `telecom.json`.
 - No git tags. The code's `VERSION` stays `1.0.0`. The identity of a release is the full PyPI post-release string.
 - 141 post-releases between 2 and 28 Dec, up to nine in one day. 208 commits between 16 and 28 Dec (177 non-merge). Of the 177 non-merge commits: 94 changed only code, 24 changed code and data, 23 changed only data, 36 touched neither (tests, documents, CI).
+- **Every wheel has a changed `.py` file.** The full version is stamped into `__init__.py` (`VERSION = '1.0.0.post...'`), so a plain "did any `.py` file change" test would call every release code. With the stamp set aside, 11 of the 141 steps between consecutive wheels on PyPI (all 142, checked 29 Dec) changed only data. The wheels before the package had a `data/` folder keep their lists beside the modules.
 - Workflows: `publish.yml` publishes on code merges and weekly when lists change. Others: check-addresses, update-brokers, remind-refresh, backup-codeberg, tests.
 - `pip install fuck-data-brokers==<exact>` works with no dependencies.
 - The persona and browser modules were moved off the main branch on 14 Dec.

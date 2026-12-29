@@ -4,9 +4,18 @@ Upstream is [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_bro
 
 ## Identity of a version
 
-Upstream publishes every broker-list update as a PyPI post-release (for example `1.0.0.post202612281558`) while the code's own `VERSION` stays `1.0.0`. There are no git tags. The identity of a release is the **full post-release string**, and the lock file records that exact string and its hash.
+Upstream publishes every broker-list update as a PyPI post-release (for example `1.0.0.post202612281558`) while the code's own `VERSION` stays `1.0.0`. There are no git tags. The identity of a release is the **full post-release string**, and the lock file, [`upstream.lock.json`](../../upstream.lock.json), records that exact string and the hash of its wheel.
 
-The verified version is listed in `packages/upstream-adapter/src/supported-versions.ts`. The app refuses to start jobs on any other version.
+The verified version is listed in `packages/upstream-adapter/src/supported-versions.ts`. The app refuses to start jobs on any other version: `VersionCheckedGateway` asks Python for the installed version before every job. A test keeps the lock file and that list in agreement, so change both together.
+
+## Installing the pinned version
+
+```
+npx tsx packages/upstream-adapter/src/install/cli.ts requirement > upstream-requirements.txt
+pip install --require-hashes --only-binary :all: --no-deps -r upstream-requirements.txt
+```
+
+pip refuses a file whose hash differs. Install it into its own virtual environment, and run jobs with that environment's Python: it is the one whose version the app must check.
 
 ## Rate of change (December 2026)
 
@@ -15,11 +24,25 @@ The verified version is listed in `packages/upstream-adapter/src/supported-versi
 ## Upgrade procedure
 
 1. A scheduled job checks PyPI once a day for the newest release and opens one pull request for it (not one per release).
-2. The job compares the new wheel with the pinned one. Only files under `data/` changed: a **data-only** release. Any `.py` file changed: a **code** release.
+2. The job compares the new wheel with the pinned one. Only JSON files under `data/` changed: a **data-only** release. Anything else changed: a **code** release. The rules are below.
 3. CI runs the adapter contract tests against the new version, using the fixtures in `fixtures/upstream-states` and the reply corpus.
 4. A data-only release that passes merges on its own. A code release waits for a human to read the diff, with attention to network calls, credential handling and anything on the send path.
 5. The deployment rebuilds the image. Before any job runs on the new version, the app snapshots every person's folder, so a bad release can be rolled back.
 6. The first run after an upgrade is a dry run (`prepare` without sending) with a health check on the read model.
+
+### How the wheels are compared
+
+Download both wheels without installing them (`pip download --no-deps --only-binary :all: fuck-data-brokers==<version>`), then run:
+
+```
+npx tsx packages/upstream-adapter/src/install/cli.ts classify <pinned wheel> <candidate wheel>
+```
+
+It checks the first wheel against the lock file and prints JSON: `kind` (`data-only` or `code`), `from`, `to`, and every changed file. It never runs or unpacks upstream. An error exits with 1 and must stop an automatic upgrade.
+
+- **Set aside, because it differs in every release or never runs:** the version stamp in `__init__.py` and in the package metadata, `RECORD`, the read-me text, and the build tool's version.
+- **Data:** JSON files under `fuck_data_brokers/data/`, whether changed, added or removed.
+- **Code:** everything else, including new dependencies, commands or licence text, files outside the package, and other kinds of file under `data/`. An unexpected file is therefore read by a person.
 
 Data and code move together (fields such as `only` and `business` need code that reads them), so never copy new data files into older code.
 
