@@ -9,7 +9,7 @@
 # - cannot see other processes, or gain rights through sudo or a group such as docker;
 # - find /run and /tmp empty. Services leave socket files there, and a socket file works without a
 #   network, so it could be used to ask a service outside to connect for them;
-# - can read the rest of the disk but change only node_modules and the job summary, so that nothing
+# - can read the rest of the disk but change only node_modules folders and the job summary, so that nothing
 #   they leave behind runs in a later step. Everything in /tmp is gone when the command ends.
 #
 # Before the command starts, the script checks this, and stops if a check fails or cannot be made. It
@@ -23,7 +23,7 @@ if [ "${1:-}" != --inside ]; then
     set -euo pipefail
     mapfile -d "" -t environment
     ip link set lo up
-    for writable in node_modules "$1"; do
+    for writable in node_modules */*/node_modules "$1"; do
       if [ -e "$writable" ]; then mount --bind "$writable" "$writable"; fi
     done
     mount -t tmpfs tmpfs /run
