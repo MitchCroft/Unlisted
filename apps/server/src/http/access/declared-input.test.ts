@@ -1,4 +1,3 @@
-import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import {
@@ -98,15 +97,23 @@ describe('[isolation-rule-1] a request with input the route does not declare is 
   it('a body of unstated length, without reading it', async () => {
     const { app, handler } = setup();
     app.post('/thing', open, handler);
-    const response = await app.inject({
-      method: 'POST',
-      url: '/thing',
-      headers: { 'content-type': 'application/json' },
-      // A string would be sent with its length. A stream is sent in chunks.
-      payload: Readable.from(['{ not json']),
-    });
-    expect(response.json()).toMatchObject({ message: 'This address takes no request body' });
-    expect(handler).not.toHaveBeenCalled();
+    // Over a real connection, because `inject` does not send chunks as a client would.
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      const response = await fetch(`${address}/thing`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: new Blob(['{ not json']).stream(),
+        duplex: 'half',
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        message: 'This address takes no request body',
+      });
+      expect(handler).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
   });
 
   it('but someone who may not use the route hears only that', async () => {
@@ -237,7 +244,7 @@ describe('[isolation-rule-1] a schema that lets undeclared fields through stops 
   });
 
   // Validators of other libraries answer with an object instead of true or false.
-  it.each([
+  it.each<[string, object, string]>([
     ['drops them', { value: {}, error: undefined }, 'has a validator that does not refuse'],
     ['refuses them', { error: new Error('refused') }, 'started'],
   ])('a validator that answers with an object, if it %s', async (_name, answer, expected) => {
