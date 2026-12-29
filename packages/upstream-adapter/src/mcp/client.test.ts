@@ -1,11 +1,21 @@
-import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { RecordingLogger } from '@unlisted/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { StopSignal } from '@unlisted/core';
+import { NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
 import type { JobEnvironmentInput } from '../job-environment.js';
 import {
+  STOP_GRACE_MS,
   UpstreamMcpClient,
   upstreamMcpCommand,
   type McpSession,
@@ -33,10 +43,20 @@ afterEach(() => {
   rmSync(job.home, { recursive: true });
 });
 
-const client = (
+/** The client under test. It is told to stop only by a test that gives a signal. */
+function client(
   options: Partial<UpstreamMcpClientOptions> = {},
   command: McpCommand = scriptedServer(),
-): UpstreamMcpClient => new UpstreamMcpClient({ command, logger, stopGraceMs: 200, ...options });
+) {
+  const real = new UpstreamMcpClient({ command, logger, stopGraceMs: 200, ...options });
+  return {
+    withSession: <T>(
+      input: JobEnvironmentInput,
+      work: (session: McpSession) => Promise<T>,
+      stop: StopSignal = NEVER_STOPS,
+    ): Promise<T> => real.withSession(input, work, stop),
+  };
+}
 
 async function failureOf(work: Promise<unknown>): Promise<UpstreamMcpError> {
   const error: unknown = await work.then(
@@ -343,6 +363,152 @@ describe('[mcp-client] when the server misbehaves', () => {
     ).rejects.toThrow('the work failed');
     expect(pid).toBeGreaterThan(0);
     expect(isRunning(pid)).toBe(false);
+  });
+});
+
+describe('[mcp-client] being told to stop', () => {
+  /** A signal that counts who still listens. */
+  function countingSignal(): { stop: StopSignal; abort: () => void; listeners: () => number } {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let listeners = 0;
+    return {
+      stop: {
+        get aborted() {
+          return signal.aborted;
+        },
+        addEventListener: (type, listener, options) => {
+          listeners += 1;
+          signal.addEventListener(type, listener, options);
+        },
+        removeEventListener: (type, listener) => {
+          listeners -= 1;
+          signal.removeEventListener(type, listener);
+        },
+      },
+      abort: () => {
+        controller.abort();
+      },
+      listeners: () => listeners,
+    };
+  }
+
+  it('starts nothing when it was told before', async () => {
+    const file = join(job.home, 'started');
+    const command = {
+      program: process.execPath,
+      args: ['-e', `require('node:fs').writeFileSync(${JSON.stringify(file)}, '')`],
+    };
+    await failureOf(client({}, command).withSession(job, (session) => session.listTools()));
+    expect(existsSync(file)).toBe(true);
+    rmSync(file);
+
+    const error = await failureOf(
+      client({}, command).withSession(job, (session) => session.listTools(), AbortSignal.abort()),
+    );
+    expect(error.failure).toBe('cancelled');
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it.each(['hang', 'stubborn'])(
+    'settles only when the process has ended, also when that has to be killed (%s)',
+    async (tool) => {
+      const { stop, abort, listeners } = countingSignal();
+      let pid = 0;
+      const error = await failureOf(
+        client().withSession(
+          job,
+          async (session) => {
+            pid = await pidOf(session);
+            expect(listeners()).toBe(1);
+            const call = session.callTool(tool);
+            abort();
+            await failureOf(call);
+            expect(isRunning(pid)).toBe(true);
+            return call;
+          },
+          stop,
+        ),
+      );
+      expect(error.failure).toBe('cancelled');
+      expect(pid).toBeGreaterThan(0);
+      expect(isRunning(pid)).toBe(false);
+      expect(listeners()).toBe(0);
+    },
+  );
+
+  it('interrupts first, so upstream can remove its temporary files', async () => {
+    const file = join(job.home, 'tidied');
+    const { stop, abort } = countingSignal();
+    await failureOf(
+      client({ stopGraceMs: 60_000 }).withSession(
+        job,
+        async (session) => {
+          const call = session.callTool('tidy', { file });
+          // Its answer to nothing else would tell that it began, so this waits for its own mark.
+          await vi.waitFor(() => {
+            expect(existsSync(`${file}.begun`)).toBe(true);
+          });
+          abort();
+          return call;
+        },
+        stop,
+      ),
+    );
+    expect(readFileSync(file, 'utf8')).toBe('tidied');
+  });
+
+  it('is told while upstream starts up', async () => {
+    const { stop, abort } = countingSignal();
+    const work = client({}, scriptedServer('mute')).withSession(
+      job,
+      (session) => session.listTools(),
+      stop,
+    );
+    setTimeout(abort, 50);
+    expect((await failureOf(work)).failure).toBe('cancelled');
+  });
+
+  it('starts no other call when it is told between two', async () => {
+    const { stop, abort } = countingSignal();
+    const error = await failureOf(
+      client().withSession(
+        job,
+        async (session) => {
+          await session.callTool('look');
+          abort();
+          return session.callTool('look');
+        },
+        stop,
+      ),
+    );
+    expect(error.failure).toBe('cancelled');
+  });
+
+  it('does not wait for a server that lingers, and keeps the result of work that was done', async () => {
+    const { stop, abort } = countingSignal();
+    // Without the signal, this would wait for a minute.
+    const result = await client({ stopGraceMs: 60_000 }).withSession(
+      job,
+      async (session) => {
+        const answer = await session.callTool('linger');
+        setTimeout(abort, 50);
+        return answer;
+      },
+      stop,
+    );
+    expect(isRunning((result as unknown as { value: number }).value)).toBe(false);
+  });
+
+  it('leaves no listener behind when nobody told it', async () => {
+    const { stop, listeners } = countingSignal();
+    await client().withSession(job, (session) => session.callTool('look'), stop);
+    await failureOf(client().withSession(job, (session) => session.callTool('crash'), stop));
+    expect(listeners()).toBe(0);
+  });
+
+  it('has killed the process well before the 5 seconds that the app gives a job', () => {
+    expect(STOP_GRACE_MS).toBeLessThanOrEqual(3_000);
   });
 });
 

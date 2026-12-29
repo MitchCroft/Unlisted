@@ -27,6 +27,7 @@ const tools = {
       require('node:fs').writeFileSync(args.file, 'tidied');
       process.exit(130);
     });
+    require('node:fs').writeFileSync(args.file + '.begun', '');
   },
   crash: () => {
     process.stderr.write('Traceback ' + process.env.FDB_SMTP_PASS);
