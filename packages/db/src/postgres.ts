@@ -262,9 +262,10 @@ const TABLES = Object.values(schema)
  * start in another schema would work and show an empty app beside the old data.
  */
 async function checkBeforeMigrating(db: PostgresDatabase, plan: MigrationPlan): Promise<void> {
+  const [place] = await db.select({ schema: sql`current_schema()` }).from(sql`(select 1) as one`);
+  const makesTablesInPublic = place?.schema === 'public';
   if (plan.version === 0) {
-    const [place] = await db.select({ schema: sql`current_schema()` }).from(sql`(select 1) as one`);
-    if (place?.schema !== 'public') {
+    if (!makesTablesInPublic) {
       throw new Error(
         'This database has no migration history, so Unlisted has to make its tables. Its tables ' +
           'have to be in the schema public, but the connection would not make them there: another ' +
@@ -290,7 +291,7 @@ async function checkBeforeMigrating(db: PostgresDatabase, plan: MigrationPlan): 
         `or the rights of the user. If the tables are gone: ${RESTORE}`,
     );
   }
-  const missing = await rightsMissingFor(db, plan);
+  const missing = await rightsMissingFor(db, plan, makesTablesInPublic);
   if (missing.length > 0) throw missingRights(`It lacks: ${missing.join(', ')}`);
 }
 
@@ -314,6 +315,7 @@ async function namesInPublic(db: PostgresDatabase, names: readonly string[]): Pr
 async function rightsMissingFor(
   db: PostgresDatabase,
   { version, pending }: MigrationPlan,
+  makesTablesInPublic: boolean,
 ): Promise<string[]> {
   const needed: Record<string, SQL> = {
     // Postgres asks for the first two also when the schema and the table are already there.
@@ -323,11 +325,7 @@ async function rightsMissingFor(
     )`,
     [`INSERT on ${HISTORY_TABLE}`]: mayInsertInto(HISTORY_TABLE),
   };
-  if (version < FIRST_NUMBERED_VERSION) {
-    // The step that makes `database_version` is still to come.
-    needed[`CREATE on the schema ${version === 0 ? 'public' : 'in which it makes tables'}`] =
-      sql`has_schema_privilege(current_schema(), 'CREATE')`;
-  } else {
+  if (version >= FIRST_NUMBERED_VERSION) {
     needed['INSERT on database_version'] = mayInsertInto('database_version');
   }
   for (const table of alteredTables(pending)) {
@@ -336,6 +334,14 @@ async function rightsMissingFor(
       select pg_has_role(relowner, 'USAGE') from pg_catalog.pg_class
         where oid = to_regclass(${`"${table}"`})
     )`;
+  }
+  if (tablesAfter('CREATE TABLE', pending).length > 0) {
+    // The name of another schema stays out of the message, because it may be of another program.
+    const schemaOfNewTables = makesTablesInPublic
+      ? 'schema public'
+      : 'first schema of its search path';
+    needed[`CREATE on the ${schemaOfNewTables}`] =
+      sql`has_schema_privilege(current_schema(), 'CREATE')`;
   }
   const [answers] = await db.select(needed).from(sql`(select 1) as one`);
   // The answer is null for something that is not there yet, and that this user will own.
@@ -348,18 +354,22 @@ const mayInsertInto = (table: string): SQL =>
 
 /** The tables that the steps alter, without those that they make themselves. */
 function alteredTables(steps: readonly MigrationStep[]): string[] {
-  const statements = steps.flatMap((step) => step.statements);
-  const tablesAfter = (words: string): string[] =>
-    statements.flatMap((one) => new RegExp(`^\\s*${words} "(\\w+)"`).exec(one)?.[1] ?? []);
-  const made = new Set(tablesAfter('CREATE TABLE'));
-  return [...new Set(tablesAfter('ALTER TABLE'))].filter((name) => !made.has(name)).sort();
+  const made = new Set(tablesAfter('CREATE TABLE', steps));
+  return [...new Set(tablesAfter('ALTER TABLE', steps))].filter((name) => !made.has(name)).sort();
 }
+
+const tablesAfter = (words: string, steps: readonly MigrationStep[]): string[] =>
+  steps
+    .flatMap((step) => step.statements)
+    .flatMap((one) => new RegExp(`^\\s*${words} "(\\w+)"`).exec(one)?.[1] ?? []);
 
 function missingRights(what: string, cause?: PostgresQueryError): Error {
   return new Error(
     `The Postgres user that Unlisted connects as may not do what this upgrade needs. ${what}. ` +
       'Give the user the missing rights, for example as the owner of the tables of Unlisted and of ' +
-      'the schemas they are in, with CREATE on the database, or use a database of its own for Unlisted.',
+      'the schemas they are in, with CREATE on the database, or use a database of its own for ' +
+      'Unlisted. If its search path finds a table of another program before one of Unlisted, ' +
+      'correct the search path instead.',
     { cause },
   );
 }
@@ -369,7 +379,7 @@ function missingRights(what: string, cause?: PostgresQueryError): Error {
  * takes a message with quotes for one of a library and does not show it.
  */
 const firstLine = (statement = 'an unknown step'): string =>
-  statement.trim().replace(/\n.*/s, '').replaceAll('"', '');
+  statement.trim().replace(/\n.*/s, '').replace(/;$/, '').replaceAll('"', '');
 
 function isPermissionDenied(error: unknown): error is PostgresQueryError {
   return error instanceof PostgresQueryError && error.code === '42501';
@@ -450,6 +460,15 @@ const IN_THE_WAY = sql`(
   or relation and schema = (select oid from pg_catalog.pg_namespace where nspname = 'public')
 )`;
 
+/**
+ * Without a history, a table with all of the app's columns also counts beside an `account`, in any
+ * schema. The app's tables were then moved there, and a start would show an empty app beside them.
+ */
+const OF_A_MOVED_APP = sql`(
+  ${IN_THE_WAY}
+  or relation and schema in (select relnamespace from pg_catalog.pg_class where relname = 'account')
+)`;
+
 /** Once the app has made it, it is what the queries of the app find, in whichever schema that is. */
 const FOUND_BY_QUERIES = sql`relation`;
 
@@ -460,17 +479,18 @@ async function recordedVersions(
   const { databaseVersion } = schema;
   const { name, columns: expected } = getTableConfig(databaseVersion);
   const made = version >= FIRST_NUMBERED_VERSION;
-  const holder = await holderOf(db, name, made ? FOUND_BY_QUERIES : IN_THE_WAY);
-  if (holder === 'nothing') {
-    const outOfSight = made && (await isTableAnywhere(db, name));
-    return { versions: outOfSight ? 'out-of-sight' : 'absent', changedColumns: [] };
-  }
-  if (holder === 'something-else') return { versions: 'name-taken', changedColumns: [] };
   const columns = await columnsOf(db, name);
   const changed = changedColumns(
     expected.map((column) => ({ name: column.name, type: column.getSQLType() })),
     columns,
   );
+  const relevantBeforeMade = version === 0 && changed.length === 0 ? OF_A_MOVED_APP : IN_THE_WAY;
+  const holder = await holderOf(db, name, made ? FOUND_BY_QUERIES : relevantBeforeMade);
+  if (holder === 'nothing') {
+    const outOfSight = made && (await isTableAnywhere(db, name));
+    return { versions: outOfSight ? 'out-of-sight' : 'absent', changedColumns: [] };
+  }
+  if (holder === 'something-else') return { versions: 'name-taken', changedColumns: [] };
   if (!columns.some((column) => column.name === 'version')) {
     return { versions: 'unreadable', changedColumns: changed };
   }

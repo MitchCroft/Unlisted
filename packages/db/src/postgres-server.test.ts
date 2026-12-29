@@ -437,14 +437,24 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
     },
   );
 
-  it('starts beside another program that has an account and a database_version later in the path', async () => {
+  it.each([
+    [
+      'an account and a database_version',
+      `CREATE TABLE other.account (label text);
+        CREATE TABLE other.database_version (version integer, label text)`,
+    ],
+    [
+      'a database_version with the same columns',
+      `CREATE TABLE other.database_version
+        (version integer, app_version text, applied_at timestamptz(3))`,
+    ],
+  ])('starts beside another program that has %s later in the path', async (_case, create) => {
     await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
       await admin.query(`
         GRANT CREATE ON SCHEMA public TO ${user};
         CREATE SCHEMA other;
         GRANT USAGE ON SCHEMA other TO ${user};
-        CREATE TABLE other.account (label text);
-        CREATE TABLE other.database_version (version integer, label text);
+        ${create};
       `);
       await preparePostgres(connectAsUser('public,other'), { ...APP, backup });
       await preparePostgres(connectAsUser('public,other'), { ...APP, backup: noBackup });
