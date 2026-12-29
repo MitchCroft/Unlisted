@@ -1,12 +1,143 @@
-import type { JobHold, MailboxLogin, ReadRepliesResult } from '@unlisted/core';
+import type {
+  BrokerReply,
+  JobHold,
+  MailboxLogin,
+  ReadRepliesResult,
+  RequestRef,
+  UnconfirmedMail,
+  UpstreamRecord,
+} from '@unlisted/core';
+import { isRecord, isString, isStrings, own, type JsonRecord } from '../state/json.js';
+import { unexpected } from './decisions-refusal.js';
+import { toReply } from './decisions-replies.js';
+import { requireRecord } from './decisions-upstream.js';
+import { MailStop, readingFailure } from './failures.js';
 import type { PersonJob } from './job.js';
-import { NotImplementedError } from './not-implemented.js';
+import { beginWithMail, confirm, isToldToStop, MailLog } from './mail-job.js';
+import { readRecord } from './read-record.js';
+import { newLines } from './send-outcome.js';
 
-// For #166.
-export function readReplies(
-  _job: PersonJob,
-  _mailbox: MailboxLogin,
-  _hold: JobHold,
+const TOOL = 'fdb_check_inbox';
+
+/**
+ * Upstream waits up to two minutes for a silent mail server, and downloads each mail that can be an
+ * answer. It holds the person's folder meanwhile.
+ */
+const TIME_LIMIT_MS = 10 * 60_000;
+
+/** What `fdb_check_inbox` answers, apart from what the record tells better. */
+type Answer = Pick<ReadRepliesResult, 'replies' | 'unconfirmed' | 'foldersNotFound'>;
+
+/**
+ * Reads the mailbox once, and tries nothing again. Upstream saves the record once, after the last
+ * mail, and answers after that. So when there is no answer, this compares the record from before with
+ * the one from after: it says which mail was acted on, if any.
+ */
+export async function readReplies(
+  job: PersonJob,
+  mailbox: MailboxLogin,
+  hold: JobHold,
 ): Promise<ReadRepliesResult> {
-  return Promise.reject(new NotImplementedError('readReplies'));
+  const log = new MailLog(job.logger, 'Reading the mailbox stopped');
+  /** The record as it was right before upstream opened the mailbox. */
+  const begun: { record?: UpstreamRecord } = {};
+  let answer: Answer | undefined;
+  let stopped: ReadRepliesResult['stopped'];
+  try {
+    answer = await job.runWithMail(mailbox, async (upstream) => {
+      await requireRecord(job);
+      await beginWithMail(upstream, hold);
+      const record = await readRecord(job.folder);
+      await job.checkMailSettings();
+      await confirm(hold);
+      begun.record = record;
+      const result = await upstream.callTool(TOOL, {}, { timeoutMs: TIME_LIMIT_MS });
+      if (!result.ok) throw new MailStop(readingFailure(result.reason));
+      return toAnswer(result.value);
+    });
+  } catch (error) {
+    if (!begun.record && !(error instanceof MailStop) && !isToldToStop(error, hold)) throw error;
+    log.add(error, true);
+    if (error instanceof MailStop) stopped = error.failure.stopped;
+    else stopped = hold.stop.aborted ? 'interrupted' : 'mailbox-not-read';
+  }
+
+  let changes: Changes = { replies: [], takenAsSent: [] };
+  if (begun.record !== undefined) {
+    try {
+      changes = changesBetween(begun.record, await readRecord(job.folder));
+    } catch (error) {
+      log.add(error);
+      stopped ??= 'interrupted';
+    }
+  }
+  const { replies = changes.replies, unconfirmed = [], foldersNotFound = [] } = answer ?? {};
+  if (foldersNotFound.length > 0) {
+    job.logger.warn('Some mailboxes in the settings do not exist', {
+      count: foldersNotFound.length,
+    });
+  }
+  return {
+    replies,
+    unconfirmed,
+    takenAsSent: changes.takenAsSent,
+    foldersNotFound,
+    ...(stopped === undefined ? {} : { stopped }),
+  };
 }
+
+type Changes = Pick<ReadRepliesResult, 'replies' | 'takenAsSent'>;
+
+/**
+ * What reading mail did to the requests, by the lines that their history got. Reading sends nothing.
+ * So a letter that has a line "Sent." now was only taken for one that went.
+ */
+function changesBetween(before: UpstreamRecord, after: UpstreamRecord): Changes {
+  const replies: BrokerReply[] = [];
+  const takenAsSent: RequestRef[] = [];
+  for (const { ref } of after.requests) {
+    const lines = newLines(ref, before, after);
+    for (const line of lines) {
+      const kind = /^Reply: (\w+)\.$/.exec(line)?.[1];
+      if (kind !== undefined) replies.push({ ref, kind });
+    }
+    // It can wait again since, for another new address.
+    const waits = after.waiting.some((each) => each.ref === ref && each.followUp === undefined);
+    if (!waits && lines.some((line) => line.startsWith('Sent. '))) takenAsSent.push(ref);
+  }
+  return { replies, takenAsSent };
+}
+
+/** For these, upstream only says that there is mail, and changes nothing. */
+const NOT_ACTED_ON: readonly string[] = ['unconfirmed', 'stranger', 'unreadable', 'delayed'];
+
+function toAnswer(value: unknown): Answer {
+  if (!isRecord(value)) throw unexpected(TOOL);
+  const found = own(value, 'replies');
+  const foldersNotFound = own(value, 'folders_not_found') ?? [];
+  const earlier = own(value, 'set_aside_earlier') ?? [];
+  if (!isListOfRecords(found) || !isStrings(foldersNotFound) || !isStrings(earlier)) {
+    throw unexpected(TOOL);
+  }
+  const replies: BrokerReply[] = [];
+  const unconfirmed: UnconfirmedMail[] = [];
+  for (const mail of found) {
+    const reply = toReply(mail);
+    if (reply === undefined) throw unexpected(TOOL);
+    if (NOT_ACTED_ON.includes(reply.kind)) {
+      const subject = own(mail, 'subject');
+      unconfirmed.push({ ref: reply.ref, ...(isString(subject) ? { subject } : {}) });
+    } else {
+      replies.push(reply);
+    }
+  }
+  // Upstream keeps these from a run of its own command that did not get to the end, as one text each.
+  for (const text of earlier) {
+    const subject = / Subject: "(.*)"\.$/s.exec(text)?.[1];
+    unconfirmed.push(subject === undefined ? {} : { subject });
+  }
+  return { replies, unconfirmed, foldersNotFound };
+}
+
+const isListOfRecords = (value: unknown): value is JsonRecord[] =>
+  Array.isArray(value) && value.every(isRecord);
