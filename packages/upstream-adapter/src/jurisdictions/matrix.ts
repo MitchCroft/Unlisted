@@ -19,7 +19,16 @@ export function compareKeys(
   };
 }
 
-const HEADINGS = ['Place', 'Key', 'Law the request is named after', 'Days', 'Regulator', 'Letter'];
+const HEADINGS = [
+  'Place',
+  'Key',
+  'Country',
+  'Law the request is named after',
+  'Days',
+  'Regulator',
+  'Letter',
+  'Local brokers',
+];
 
 /** Renders the generated part of docs/research/jurisdiction-coverage.md, laid out as Prettier does. */
 export function renderMatrix(exported: JurisdictionExport): string {
@@ -29,21 +38,39 @@ export function renderMatrix(exported: JurisdictionExport): string {
     '',
     `Upstream \`${upstreamVersion}\`: ${String(places.length)} places, ${String(laws)} laws. Letters are as written on ${asOf}; changes of wording were looked for up to ${datesCheckedUntil}.`,
     '',
-    ...renderTable([HEADINGS, ...places.map(renderRow)]),
+    ...renderTable([HEADINGS, ...places.map((row) => renderRow(row, exported))]),
     '',
     '',
   ].join('\n');
 }
 
-function renderRow(row: Jurisdiction): readonly string[] {
+function renderRow(row: Jurisdiction, exported: JurisdictionExport): readonly string[] {
   return [
     row.name,
     `\`${row.key}\``,
+    describeCountries(row, exported),
     row.lawName,
     String(row.deadlineDays),
     row.regulator ?? 'None named',
     describeLetter(row),
+    describeLocalBrokers(row),
   ].map((cell) => cell.replaceAll('|', '\\|'));
+}
+
+function describeCountries({ countries }: Jurisdiction, exported: JurisdictionExport): string {
+  if (countries === 'any') return 'Any';
+  if (countries.length > 1) return `${String(countries.length)} countries`;
+  return exported.countries.find((country) => country.code === countries[0])?.name ?? '';
+}
+
+function describeLocalBrokers({ localBrokers }: Jurisdiction): string {
+  const counts = [
+    [localBrokers.email, 'by email'],
+    [localBrokers.form, 'by form'],
+    [localBrokers.workContacts, 'work-contact'],
+  ] as const;
+  const some = counts.filter(([count]) => count > 0);
+  return some.map(([count, what]) => `${String(count)} ${what}`).join(', ') || 'None';
 }
 
 function describeLetter(row: Jurisdiction): string {

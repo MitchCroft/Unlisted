@@ -1,13 +1,15 @@
 import type { AccessRepository, Clock, Logger } from '@unlisted/core';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
+import { getTableConfig, type PgDatabase, type PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import pg from 'pg';
 import { PostgresAccessRepository } from './access/postgres-access-repository.js';
 import {
+  changedColumns,
   migrationsFolderFor,
   planMigrations,
   versionRows,
+  type Column,
   type MigrationStep,
   type RecordedMigrations,
   type VersionRow,
@@ -58,21 +60,42 @@ const START_LOCK = 7_112_026;
 
 export function connectPostgres(connectionString: string, logger: Logger): PostgresConnection {
   const pool = new pg.Pool({ connectionString });
-  // Without a listener, losing an idle connection would stop the whole process.
-  const reportLoss = (): void => {
-    logger.warn('Lost a Postgres connection');
-  };
-  pool.on('error', reportLoss);
+  // Losing a connection that has no listener would stop the whole process. The pool only listens while
+  // a connection is idle, so each one gets a listener for as long as it lives.
+  pool.on('connect', (client) => {
+    let reported = false;
+    client.on('error', () => {
+      // One loss can show twice: as the server's last message, and as the end of the connection.
+      if (!reported) logger.warn('Lost a Postgres connection');
+      reported = true;
+    });
+  });
+  // The pool repeats what the listener above has reported.
+  pool.on('error', () => undefined);
   const db = drizzle(pool, { schema });
+  // Drizzle's own version never gives the connection back when `begin` fails, so the pool runs out.
+  db._.session.transaction = async (work, config) => {
+    const client = await pool.connect();
+    let succeeded = false;
+    try {
+      const result = await drizzle(client, { schema }).transaction(work, config);
+      succeeded = true;
+      return result;
+    } finally {
+      // After a failure the connection may be lost without the driver knowing it yet, so it is closed.
+      // The pool does the same after a failed query.
+      client.release(!succeeded);
+    }
+  };
   return {
     db,
     exclusively: async (work) => {
       const client = await pool.connect();
-      // The pool only listens while a connection is idle; a failed query reports the loss itself.
-      client.on('error', reportLoss);
       try {
-        await client.query('SELECT pg_advisory_lock($1)', [START_LOCK]);
-        return await work({ db: drizzle(client, { schema }) });
+        const session = drizzle(client, { schema });
+        keepValuesOutOfErrors(session);
+        await session.execute(sql`SELECT pg_advisory_lock(${START_LOCK})`);
+        return await work({ db: session });
       } finally {
         // Closing the session, rather than returning it to the pool, is what frees the lock.
         client.release(true);
@@ -144,24 +167,42 @@ async function recordedMigrations(db: PostgresDatabase): Promise<RecordedMigrati
         .from(sql`drizzle.__drizzle_migrations`)
         .orderBy(sql`created_at`)
     : [];
-  return { history: history.map((row) => row.hash), versions: await recordedVersions(db) };
+  return { history: history.map((row) => row.hash), ...(await recordedVersions(db)) };
 }
 
-async function recordedVersions(db: PostgresDatabase): Promise<RecordedMigrations['versions']> {
-  if (!(await hasTable(db, 'database_version'))) return 'absent';
-  const columns = await db
-    .select({ name: sql<string>`attname` })
+async function recordedVersions(
+  db: PostgresDatabase,
+): Promise<Pick<RecordedMigrations, 'versions' | 'changedColumns'>> {
+  const [holder] = await db
+    .select({ kind: sql<string>`relkind` })
+    .from(sql`pg_catalog.pg_class`)
+    .where(sql`oid = to_regclass('database_version')`);
+  if (holder === undefined) return { versions: 'absent', changedColumns: [] };
+  // An index, for example. Tables, also partitioned or foreign ones, and views can be read.
+  if (!['r', 'p', 'f', 'v'].includes(holder.kind)) {
+    return { versions: 'name-taken', changedColumns: [] };
+  }
+  const columns: Column[] = await db
+    .select({
+      name: sql<string>`attname`,
+      type: sql<string>`format_type(atttypid, atttypmod)`,
+    })
     .from(sql`pg_catalog.pg_attribute`)
-    .where(
-      sql`attrelid = to_regclass('database_version') and attname = 'version' and not attisdropped`,
-    );
-  if (columns.length === 0) return 'unreadable';
+    .where(sql`attrelid = to_regclass('database_version') and attnum > 0 and not attisdropped`);
   const { databaseVersion } = schema;
+  const expected = getTableConfig(databaseVersion).columns.map((column) => ({
+    name: column.name,
+    type: column.getSQLType(),
+  }));
+  const changed = changedColumns(expected, columns);
+  if (!columns.some(({ name }) => name === 'version')) {
+    return { versions: 'unreadable', changedColumns: changed };
+  }
   const rows = await db
     .select({ version: databaseVersion.version })
     .from(databaseVersion)
     .orderBy(databaseVersion.version);
-  return rows.map((row) => row.version);
+  return { versions: rows.map((row) => row.version), changedColumns: changed };
 }
 
 async function hasTable(db: PostgresDatabase, name: string): Promise<boolean> {
