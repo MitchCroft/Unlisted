@@ -7,6 +7,7 @@ import {
   REPLY_CLASSES,
   serialiseReplyCorpus,
 } from './corpus.js';
+import { findPossibleLeaks } from './leaks.test-helper.js';
 
 const entry = { id: 'a-1', source: 'made up', observedClass: 'done', text: 'Erased.' };
 
@@ -61,10 +62,33 @@ describe('[reply-corpus] the committed corpus', () => {
     expect(found).not.toEqual([]);
   });
 
-  it('holds no address or link outside example.org, and no long number', () => {
-    const texts = corpus.entries.map((candidate) => candidate.text).join('\n');
-    const domains = [...texts.matchAll(/(?:@|https?:\/\/)([\w.-]*\w)/g)].map((match) => match[1]);
-    expect(domains.filter((domain) => !/^(?:.+\.)?example\.org$/.test(domain ?? ''))).toEqual([]);
-    expect(texts.match(/\+?\d(?:[ ()-]?\d){8,}/g)).toBeNull();
+  it('holds no address or link outside example.org, and no number that could be a phone', () => {
+    expect(corpus.entries.flatMap((candidate) => findPossibleLeaks(candidate.text))).toEqual([]);
+  });
+});
+
+describe('[reply-corpus] findPossibleLeaks', () => {
+  it.each([
+    ['an address', 'Write to privacy@broker.example today.', 'broker.example'],
+    ['a link', 'See https://broker.example/optout.', 'broker.example'],
+    ['a link without http', 'See www.broker.example/optout.', 'www.broker.example'],
+    ['a bare domain in capitals', 'Visit BROKER.EXAMPLE.', 'BROKER.EXAMPLE'],
+    ['a domain that only ends like ours', 'Visit notexample.org.', 'notexample.org'],
+    ['a domain with other letters', 'Visit bröker.example.', 'bröker.example'],
+    ['an international number', 'Call +61 2 5550 1234.', '+61 2 5550 1234'],
+    ['a number in brackets and dots', 'Call (02) 5550.1234.', '02) 5550.1234'],
+    ['an eight-digit local number', 'Call 5550 1234.', '5550 1234'],
+    ['eight digits together', 'Call 55501234.', '55501234'],
+  ])('finds %s', (_what, text, leak) => {
+    expect(findPossibleLeaks(text)).toEqual([leak]);
+  });
+
+  it.each([
+    'Write to privacy@broker1.example.org or see https://example.org/optout.',
+    'It was deleted on 12.12.2026, and again on 2026-12-29.',
+    'Ticket 48213 is closed. In the U.S. the Privacy Act 1988 does not apply.',
+    'Error 550 5.1.1, reference [req-b7fd9dfd].',
+  ])('leaves alone: %s', (text) => {
+    expect(findPossibleLeaks(text)).toEqual([]);
   });
 });
