@@ -24,8 +24,8 @@ How each fact was established is in [method-and-lab.md](method-and-lab.md). Anyt
 CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`, `optout-all`, `control`, `find`, `types`, `list`, `skip`, `fix`, `business`, `registered`, `noid`, `formproblem`, `checkform`, `send`, `forms`, `update-list`, `sent`, `reply`, `chase`, `share`, `teach`, `auto`, `inbox`, `update`, `password`, `status`, `more`, `mcp`.
 
 - Only `status` and the MCP tools print JSON. `list`, `find` and the rest print text. A bad reply reference gives exit code 1. Exit codes seen are 0 and 1.
-- The MCP server has 25 `fdb_*` tools, including `fdb_optout`, `fdb_optout_all` and `fdb_telecom`. Its `limit` argument is clamped to 1 to 500.
-- `fdb_send` and `fdb_check_inbox` need `FDB_SMTP_PASS` and refuse OAuth transports.
+- The MCP server has 25 `fdb_*` tools, including `fdb_optout`, `fdb_optout_all` and `fdb_telecom`. A `limit` outside 1 to 500 is refused, and nothing is done.
+- `fdb_send` and `fdb_check_inbox` need `FDB_SMTP_PASS` and refuse OAuth transports. `fdb_check_inbox` needs it even if `FDB_IMAP_PASS` is set (read).
 - `fdb_setup` cannot set `alias_domain` or `own_domain` (deliberate on upstream's part). It cannot set up mail at all.
 - Every MCP argument is declared as text, also numbers (`"20"`) and choices (`"yes"`). A refused or failed tool call is a normal answer with `isError: true` and the reason as text; the server stays up. An unknown tool is answered the same way. The reason can hold file paths, addresses and the mail server's words, so the app does not log it.
 - **A new profile has no brokers over MCP.** `fdb_write_letters` straight after `fdb_setup` writes 0 letters and reports no problem. `fdb_import_brokers` (or `fdb_routine`) has to run first.
@@ -49,6 +49,10 @@ CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`,
 - `FDB_HOME/state.json` is the main file. Beside it: `state.bak` (previous save), `state.lock` (flock, 10 second wait, then exit 1), `mail.json` and `outbox/`.
 - Keys include: `profile`, `brokers`, `requests`, `mail`, `lists`, `letters_warning_accepted`, `skip`, `to_read`, `business`, `simplelogin`, `registered`, `avoid_apps`.
 - **There is no schema version.** Nothing is migrated on upgrade; new keys are added (`lists` was the only new key between 3 Dec and 28 Dec).
+- **Keys that this version does not know are kept when it saves**, at the top level and in a request. So a state that a later version wrote does not lose them, but whether a later version changes the meaning of a known key can only be seen when it exists.
+- **Where the file system has no locks, upstream runs without one and says nothing.** It treats every error from the lock except "held by another run" as permission to go on, which is deliberate for "some network drives". Two runs then work together, and the one that saves last undoes what the other saved. Tested by making the lock fail as Linux does on a drive without locks. So the app's own rule of one job at a time per person is needed there, and is not only a second safeguard.
+- **A bind mount is safe.** With a run holding the lock on a folder, a second run on a bind mount of that folder waited 10 seconds and exited with 1, as on the folder itself. This is a manual check of 29 December 2026 and not a test, because CI does not allow mounts. To repeat it, leave `letters` waiting at its question in one terminal and run in another: `unshare --user --map-root-user --mount sh -c 'mount --bind <folder> <empty folder> && FDB_HOME=<empty folder> <python> -I -m fuck_data_brokers status'`.
+- The points above are covered by `packages/upstream-adapter/src/file-lock/live-upstream.test.ts`, except where they say otherwise.
 - A damaged `state.json` makes the tool refuse to run and say what to do.
 - `FDB_HOME` must be an absolute path with no symbolic links, owned by the running user and not world-writable.
 - Reply text is not stored. `to_read` holds up to 50 one-line summaries.
@@ -68,20 +72,27 @@ CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`,
 
 The warning "Some of these companies may not have you yet. This letter gives them your name and email." is stored as `letters_warning_accepted`.
 
-- CLI `letters` prompts for it and **hangs without a terminal**.
-- `send` and `auto --send` hold first letters without consent but still send follow-ups.
-- MCP `fdb_send` with `accept_warning="yes"` sets the flag.
-- A person who has ever sent a letter (not by regional batch) counts as having answered.
+Each point here and in section 5, and the alias From and Bcc in section 6, has a named test in `packages/upstream-adapter/src/send-path/live-upstream.test.ts`, which runs the pinned release. What is marked "read" was only read in the code, and no test fails if it changes.
+
+- CLI `letters` prompts for it and **hangs without a terminal**, holding the folder's lock while it waits. If its input is closed instead, it writes nothing and exits with 130.
+- `send` and `auto --send` hold first letters without consent but still send follow-ups. **This combination hardly occurs**: a follow-up answers a letter that was sent, and that letter counts as consent (below). The test has to edit `state.json` to get there.
+- MCP `fdb_send` with `accept_warning="yes"` sets the flag, even if the mail server then refuses every letter and the run goes on. So does `fdb_write_letters`.
+- A person who has ever sent a letter (not by regional batch) counts as having answered. The flag itself stays unset, and `fdb_mark_sent` or reading a reply is enough.
+- **A form marked as submitted counts too**, although no letter ever went. With no consent, `fdb_send` held a first letter. After `fdb_mark_sent` on a form, the same call sent it.
+- So after the first letter or form, upstream no longer holds anything back, and only the app's own record says whether the person agreed.
 - Consequence for the app: it shows and records the consent itself, then passes it on. An autopilot that has not recorded consent appears to run and sends nothing, so the dashboard needs a distinct "held" status.
 
 ## 5. Send behaviour
 
-- `send` and `auto --send` send the **whole queue**, with follow-ups and queued answers first. There is no per-request send option. `first_refs` exists only for the regional batch (`optout-all`).
-- In `auto --send`, the send limit is `max(limit, 20)`. A queued `wants_id` answer was sent together with three first letters by `auto --send --limit 1` (4 sent).
+- `send` and `auto --send` send the **whole queue**, with follow-ups and queued answers first. There is no per-request send option. `first_refs` exists only for the regional batch (`optout-all`) (read).
+- **The limit counts first letters only.** `send --limit 1` with two answers and two first letters waiting sent both answers and one first letter. So a small limit does not make a small batch when many follow-ups wait. Without a limit, `send` and `fdb_send` stop at 20 first letters (read).
+- In `auto --send`, the send limit is `max(limit, 20)`. The test shows that a lower `--limit` does not hold back three first letters; the exact number 20 is read. A queued `wants_id` answer was sent together with three first letters by `auto --send --limit 1` (4 sent). The `--limit` of `auto` is for writing new letters.
 - Letters go 2 seconds apart, and each is saved on server acceptance. `sent_ids` keeps the last 10 Message-IDs.
 - A **550 recipient refusal** turns the request into `form` (if the broker has a form) or `bounced`, with `bounced_to`. The other letters still go.
-- A 4xx refusal or a limit refusal raises and **stops the run**.
+- A 4xx refusal or a limit refusal raises and **stops the run**. A permanent refusal counts as a limit refusal when its text speaks of one, such as "550 Daily sending limit exceeded". Letters that went before it stay recorded, and `send_refused` is not set.
 - Other refusals set `send_refused`, and that letter is sent last next time. Three in a row stop the run.
+- **A connection that is lost after the mail server took a letter also leads to a repeat** (see section 2). Upstream does not resend by itself: the run stops, the letter is still a `draft`, and the **next** send posts it again. If it was the first letter ever, that send needs consent again. Upstream ends its message with "nothing will be sent twice", which is wrong here. If the letter before it was refused, the message is wrong in another way: it says that nothing after the refused letter was tried (read).
+- **While another run holds the lock**, an MCP call is refused after the same 10 seconds as a command. The refusal is an ordinary one ("Another run of this tool is still working"), and nothing is sent or changed.
 - Consequence for the app: review before sending is approve-all-queued. The person approves the whole queue, and anything they do not want is set aside with `skip` first. Autopilot runs `auto` without `--send` and sends through the adapter only when the app's pause rule allows. If the app sent a letter itself and recorded it with `sent REF`, upstream's `sent_ids` bounce believability would be lost.
 
 ## 6. Sending address (`alias_domain`)
@@ -89,7 +100,10 @@ The warning "Some of these companies may not have you yet. This letter gives the
 - With `alias_domain`, each letter goes From `<broker-name>@alias_domain`, with the profile email added as a Bcc envelope copy. Mail from the alias domain is treated as the person's own and ignored when reading replies. Replies need a catch-all address that forwards.
 - Verified: From `01advertising@optout.example.net`, with the real address as a Bcc envelope recipient.
 - Not verified: whether Gmail accepts or rewrites such From addresses.
-- `own_domain` and `reply_only` exist; `reply_only` was not run end to end.
+- The person's own copy of a letter sent from an alias is not taken for a reply.
+- **`reply_only` works end to end.** The letter goes from the new address. It names only the addresses in `email2` to search by, and asks the broker not to add the new one to its records. A reply to the new address is read as usual. `fdb_setup` can set it, and refuses it without an `email2`.
+- With `reply_only`, "we found no data associated with your email address" does not close the request, because a search by the new address finds nothing whatever the broker holds. Upstream queues one answer (`answer-partial`) that asks for a search by name and the known addresses.
+- `own_domain` exists. It asks for every address at a domain that only the person uses (read).
 
 ## 7. Reply handling
 
@@ -104,6 +118,38 @@ The warning "Some of these companies may not have you yet. This letter gives the
 - `classify` also takes rules a person taught, whether the mail was sent automatically, the letter that was answered and the company's name. The corpus uses none of these, so a real reply can be read differently: `read_reply` first removes sentences quoted from our own letters, then passes all four.
 - Newer request states exist beyond the first design: `suppressed`, `form_blocked`, `form_followup`, `id_wall`. They have no place in the status mapping yet (see `mapStatus`, which returns `unmapped`).
 
+### Reading the mailbox
+
+Tested with the fake mail servers in `packages/upstream-adapter/src/mailbox/live-upstream.test.ts`. Points marked "read" were only read in the code.
+
+- **Which folders.** Without `FDB_IMAP_FOLDERS`, upstream reads `INBOX` and every folder that the server marks as junk, whatever its name. **`FDB_IMAP_FOLDERS` replaces that choice.** So naming only the spam folder leaves the inbox unread, without a warning. If the app sets it, `INBOX` has to be in it. **An empty value reads no folder at all**, also without a warning: the answer is 0 new replies. So the app leaves the variable out when it has no folders to name, and never sets it to an empty value. Folders that do not exist are listed in `folders_not_found`, and the others are still read.
+- **What it leaves behind.** Nothing in the mailbox: mail stays unread. In `state.json` it keeps the Message-ID of each mail it downloaded, so each is reported once.
+- **What it answers with.** The reference, the broker, the class, a sentence of explanation, and any answer it wrote. **It gives neither the reply's text nor its Message-ID**, so the app cannot store a reply from this answer alone. For a reply it did not act on it also gives the subject (read).
+- **It acts on a reply only if** the mail names the request, by its reference or by answering the letter's Message-ID, and comes from one of these:
+  - the domain of the broker's email address
+  - another domain on the broker's record: that of its website or its privacy page
+  - one of nine privacy-request platforms (`inbound.PLATFORMS`): `trustsuperset.com`, `zendesk.com`, `atlassian.net`, `servicetitan.com`, `onetrust.com`, `fmnotify.com`, `datagrail.io`, `datasubject.com` and `transcend.io`. Zendesk was tested, and the rest are read.
+- **It only lists, and changes nothing for,** mail from the broker that names no request (`unconfirmed`), mail from anyone else that names one (`stranger`), and mail that the person's provider marked as failing DMARC (`unconfirmed`).
+- **A bounce is believed** if it carries the letter's Message-ID, or comes from the person's own mail provider or the broker's domain (the last is read). Any other is `unconfirmed`. It must also name the address the letter went to (read).
+- **A letter that the person marked as sent by hand has no Message-ID in the state.** Replies to it are matched by the reference only.
+- It looks at mail from the day before the first letter (read), and reads at most the first 100,000 characters of a reply (read).
+- **With no letter sent, it still logs in and checks the folders.** That makes `fdb_check_inbox` a safe way to test a new mailbox connection.
+
+### Later replies
+
+- **When a broker repeats a demand after our answer to it went, upstream writes a final notice**, which names the regulator. It waits in the queue and goes with the next send. If the answer has not gone yet, the repeated demand counts as the first one, and the answer stays queued.
+- A demand that comes after a broker said "deleted" or "nothing held" changes nothing.
+- `fdb_read_reply` for a letter that is still a draft marks the letter as sent.
+- These points are covered by `packages/upstream-adapter/src/reply-rules/live-upstream.test.ts`.
+
+### Parts the app does not use
+
+Read in the code, not tested.
+
+- The modules that the first research left unread were read for [#7](https://github.com/MitchCroft/Unlisted/issues/7): `replies`, `registry`, `laws`, `templates`, `regions`, `coverage`, `batch`, `formcheck`, `telecom`, `simplelogin`, `cloudmail`, `gmail` and `mailapi`. What matters to the app is in this document. The letters are covered in [jurisdiction-coverage.md](jurisdiction-coverage.md), and the long word patterns in `replies` were only skimmed: the reply corpus covers what they do.
+- A phone company gets a letter only after the person says it is theirs (`telecom`).
+- `setup --simplelogin` gives the broker's address and the letter to a third party, SimpleLogin, at send time. MCP cannot turn it on.
+
 ## 8. Network use per command
 
 With outside network blocked and logged:
@@ -111,14 +157,31 @@ With outside network blocked and logged:
 - `brokers` and `auto` fetch the California registry at `cppa.ca.gov` and fall back to the shipped list (1,022 entries) when the fetch fails.
 - Other commands refresh only when `state['lists']` differs from the shipped lists.
 - `update` goes to PyPI and `password` to Have I Been Pwned. **The app never runs either.**
-- `checkform` reads broker form pages.
+- `checkform` reads broker form pages: `https` only, on the broker's own domain or one of a few privacy form services, and never an address on a private network. **It refuses to work through an HTTPS proxy** (read), so it cannot be used if outgoing traffic is limited with one.
 - `status`, `list`, `letters`, `reply` and `send` (apart from mail) make no outside connection.
 - A strict egress allow-list is practical: the user's mail hosts and `cppa.ca.gov`.
 
 ## 9. Mail transports and credentials
 
 - Mail settings can come from `FDB_SMTP_*` and `FDB_IMAP_*` environment variables. For the tests, `FDB_SMTP_HOST=localhost`, `FDB_SMTP_PORT=2587`, `FDB_SMTP_SECURITY=starttls` and `FDB_MAIL_CA_FILE` pointed at a self-signed certificate. The 3 Dec and 9 Dec versions lack `FDB_MAIL_CA_FILE`, so they could not send to the test server (certificate verify failed).
-- `FDB_IMAP_FOLDERS` lets upstream read extra folders such as a spam folder (not exercised).
+- `FDB_IMAP_FOLDERS` chooses the folders to read: see [Reading the mailbox](#reading-the-mailbox).
+- `FDB_IMAP_HOST` can hold a port (`host:port`). Without it, upstream uses the sending server's name with `smtp` changed to `imap` (read). Reading uses implicit TLS on port 993 unless told otherwise, and the sending user and password unless `FDB_IMAP_USER` and `FDB_IMAP_PASS` are set (read). The app's job environment cannot pass on all of these yet: [#124](https://github.com/MitchCroft/Unlisted/issues/124).
+- **When a mail server refuses or is gone, nothing changes.** The state file stays the same to the byte, no letter is recorded, and the same call works once the setting is right. Consent passed with a failed send is not kept, as in section 2.
+
+  | What is wrong         | `fdb_send` says                                    | `fdb_check_inbox` says                                                      |
+  | --------------------- | -------------------------------------------------- | --------------------------------------------------------------------------- |
+  | Wrong password        | "It failed: (535, …)", with the server's own words | "Your mailbox said no ([AUTHENTICATIONFAILED] …). It wants an app password" |
+  | Server down           | "It failed: [Errno 111] Connection refused"        | The same                                                                    |
+  | Untrusted certificate | "It failed: … certificate verify failed"           | "Could not verify the mail server certificate"                              |
+  | Connection lost       | See section 2                                      | "Your mailbox said no (socket error …). It wants an app password"           |
+
+- **"It wants an app password" does not mean that the password is wrong.** Upstream adds it to every IMAP error, also when the connection was only lost. The app must not ask for a new password on those words alone.
+- The `inbox` command exits with 1 and prints a sentence.
+- **A read that is cut off before upstream has saved changes nothing in `state.json` over MCP**, whether the connection is lost or the app stops the job. The next read starts again and reports every reply.
+- **A job that stops after the save and before the answer loses the report.** Upstream saves first and answers afterwards. The request has then changed, and the next `fdb_check_inbox` answers 0 new replies. The gap is short, but the app cannot tell which side of it a stopped job was on. So after every read that did not answer, the app compares the requests in `state.json` with what it knew before.
+- **A cut-off read can leave a draft in `outbox/`.** After an ID demand, `<ref>-answer-wants_id.eml` was there although `state.json` had not changed. So a file in `outbox/` does not show that an answer is queued: only `mail` in `state.json` does. The next read writes the same file again.
+- **The `inbox` command is different.** It keeps what it had read, but prints only the error. The next run does not show those replies again, although their requests have changed. (Those it could not act on are shown later: read.) So the app uses MCP, and takes the state of requests from `state.json`.
+- Upstream waits up to two minutes for a silent mailbox and holds the folder's lock meanwhile (read), so other calls for that person are refused after 10 seconds. The app needs a time limit of its own.
 - Gmail and Microsoft Graph OAuth transports exist but need the person's own app registration. Access tokens go in `FDB_GMAIL_ACCESS_TOKEN` or `FDB_GRAPH_ACCESS_TOKEN`. Not exercised.
 - `vault` (the OS keychain) is not available in containers. Passwords must come from environment variables.
 - Mailbox credentials must never be stored in plaintext or logged. They are passed to each job through environment variables and encrypted at rest.
@@ -127,7 +190,7 @@ With outside network blocked and logged:
 
 - `laws.PLACES` has 77 keys (20 on 3 Dec), with 69 distinct laws. 53 places have a 30-day deadline and 20 have 45 days. 9 places have no named regulator, including `other`. `DEADLINE_DAYS`, `REGULATOR` and `LAW_NAME` are exportable constants. Additions since 3 Dec include South Korea, New Zealand, the Philippines, Thailand, the Netherlands and 19 US states. `--language de` produces German letters.
 - The Australian key is `au_privacy`. There are **12 entries restricted to Australia**: 8 by email (Cotality, Equifax Australia Marketing Services, Lead Lists, List Factory, Reverse Australia, Conexum, Data Solutions Australia, Thryv Australia) and 4 by form (Experian Australia, smrtr, iD4me, Person Lookup). CompanyData.com was moved to `left_out` because it holds no matchable consumer records. About 724 of 903 brokers with an email address are eligible for an Australian profile.
-- The design needs no per-jurisdiction instructions of its own. The person picks from a list built from upstream's data. Every place, with its law, deadline, regulator and whether a letter is written, is in [jurisdiction-coverage.md](jurisdiction-coverage.md), with notes on the seven letters read in full.
+- The design needs no per-jurisdiction instructions of its own. The person picks from a list built from upstream's data. Every place, with its law, deadline, regulator and whether a letter is written, is in [jurisdiction-coverage.md](jurisdiction-coverage.md), with notes on all 73 letters.
 - **Four places get no ordinary letters.** `fdb_write_letters` writes none for `china`, `hong_kong`, `macao` and `taiwan`, and at least one for each of the other 73. Those four go through upstream's regional batch (`fdb_optout_all`).
 - **Some letters depend on the date.** Paraguay's law (`ley_7593`) is used from 27 November 2027; until then `laws.applicable` turns it into `policy`, which has no regulator, and a request keeps the law it was written under. India's letter cites its Act from 13 May 2027 and the broker's own policy before that. Montenegro's letter stops citing its current Act on 19 March 2027.
 - **Chile's law changes and this version does not follow it.** Upstream's own comment in `laws.py` says Law 21.719 replaces Law 19.628 on 15 October 2027, but the letter has no switch for that date and keeps citing Law 19.628. The export therefore shows Chile as not date dependent. Check that a later upstream version has the new text before then.
@@ -136,20 +199,21 @@ With outside network blocked and logged:
 
 ## 11. Upstream's own security review
 
-`docs/security-analysis.md` (13 Dec) lists: a moved-reply redirect on shared mail domains, `teach` rules applying to all brokers, a negative-limit bug (now clamped), and `http` form links. Whether the others are fixed was not checked.
+`docs/security-analysis.md` (13 Dec) lists four weaknesses. Each was tried on the pinned release, in `packages/upstream-adapter/src/reply-rules/live-upstream.test.ts`:
+
+| Weakness                                                   | Now                                                                                                                                                                                                |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A "moved" reply redirects a letter on a shared mail domain | **Fixed for the shared mail domains on upstream's list.** On the broker's own domain a "moved" reply is still followed: the letter becomes a draft to the new address, and the next send sends it. |
+| A phrase taught with `teach` applies to all brokers        | **Still so, but weaker.** It does not close a request if the same reply also asks for something, refuses or bounces. The app calls `teach` only when the person clicks.                            |
+| A negative limit sends more than asked                     | **Fixed.** It is refused.                                                                                                                                                                          |
+| Form links with `http`                                     | **Fixed.** The page is given as `https`, also when the broker's record says `http`.                                                                                                                |
 
 ## Not verified
 
-- Reading a mailbox over IMAP, including the spam folder (`FDB_IMAP_FOLDERS`). No IMAP server was available.
-- Gmail and Microsoft OAuth sending and reading.
-- Gmail with an app password: sending limits, and whether it accepts alias From addresses.
-- `reply_only` end to end.
-- Unread modules: `replies` (apart from `classify`), `registry`, `laws`, `templates`, `regions`, `coverage`, `batch`, `formcheck`, `telecom`, `simplelogin`, `cloudmail`, `gmail`, `mailapi`.
-- Whether upstream fixed the findings in its security analysis.
-- Wrong password, server down, mid-batch interruption.
-- The file lock on network or bind-mounted volumes (tested only on a local disk).
-- Whether state written by a newer upstream loads in the pinned version (only older states were tried), and whether upstream will add a state version field.
-- The text of the generated letter for 66 of the 73 jurisdictions that get one. Seven were read: see [jurisdiction-coverage.md](jurisdiction-coverage.md).
+- Gmail with an app password: sending, reading, sending limits, and whether it accepts alias From addresses. It needs a test account that only the owner can make: [#117](https://github.com/MitchCroft/Unlisted/issues/117) has the steps.
+- Gmail and Microsoft OAuth sending and reading. The code was read, but trying it needs an app registration of the owner's. Version 1 does not use it.
+- What the lock does on a particular network drive. What upstream does when a drive has no locks is known (section 3). A drive that accepts a lock without honouring it on other machines would look the same to upstream as a good one. The app keeps people's folders on a local disk.
+- Whether a later upstream version changes the meaning of a key in `state.json`, or adds a version field. This can only be checked on each upgrade.
 
 ## Design consequences (already reflected in the design doc)
 
