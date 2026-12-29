@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
@@ -29,6 +30,18 @@ const ALPHA: Broker = { name: 'Alpha Synthetic', email: 'privacy@alpha.example.o
 const BRAVO: Broker = { name: 'Bravo Synthetic', email: 'privacy@bravo.example.org' };
 const CHARLIE: Broker = { name: 'Charlie Synthetic', email: 'privacy@charlie.example.org' };
 const DELTA: Broker = { name: 'Delta Synthetic', email: 'privacy@delta.example.org' };
+
+/** Prints where and how upstream would send mail, or why it refuses to. It connects to nothing. */
+const SEND_ENDPOINT = `
+import json
+from fuck_data_brokers import errors, mailsettings
+try:
+    answer = mailsettings.endpoint({'email': 'zoe@example.org'}, 'SMTP', {})
+except errors.Oops as problem:
+    answer = str(problem)
+print(json.dumps(answer))
+`;
+
 const HELD = /New first letters were not sent|New letters were not sent/;
 
 describe
@@ -358,6 +371,79 @@ describe
           const requests = await Promise.all(letters.map((letter) => person.request(letter)));
           expect(requests.map((request) => request.sendRefused)).toEqual([true, true, true, false]);
           expect(await person.states(letters)).toEqual(['draft', 'draft', 'draft', 'draft']);
+        });
+      });
+
+      describe('the port and encryption for sending', () => {
+        const SECURITY = 'FDB_SMTP_SECURITY must be ssl or starttls';
+        const PORT = 'FDB_SMTP_PORT must be a port number';
+        const DEFAULT = { port: 587, implicit: false };
+        it.for<[Record<string, string>, object | string]>([
+          [{}, DEFAULT],
+          [{ FDB_SMTP_PORT: '', FDB_SMTP_SECURITY: '' }, DEFAULT],
+          [{ FDB_SMTP_SECURITY: 'starttls' }, DEFAULT],
+          [{ FDB_SMTP_SECURITY: 'STARTTLS' }, DEFAULT],
+          [{ FDB_SMTP_SECURITY: 'ssl' }, { port: 465, implicit: true }],
+          // Without a mode, the port 465 chooses it. For reading, the port never does.
+          [{ FDB_SMTP_PORT: '465' }, { port: 465, implicit: true }],
+          [{ FDB_SMTP_PORT: '00465' }, { port: 465, implicit: true }],
+          [{ FDB_SMTP_PORT: '25' }, { port: 25, implicit: false }],
+          [
+            { FDB_SMTP_PORT: '465', FDB_SMTP_SECURITY: 'starttls' },
+            { port: 465, implicit: false },
+          ],
+          [
+            { FDB_SMTP_PORT: '587', FDB_SMTP_SECURITY: 'ssl' },
+            { port: 587, implicit: true },
+          ],
+          [{ FDB_SMTP_HOST: 'smtp.example.org:2525' }, { port: 2525, implicit: false }],
+          [
+            { FDB_SMTP_HOST: 'smtp.example.org:2525', FDB_SMTP_PORT: '587' },
+            { port: 587, implicit: false },
+          ],
+          [{ FDB_SMTP_SECURITY: 'none' }, SECURITY],
+          [{ FDB_SMTP_SECURITY: 'tls' }, SECURITY],
+          [{ FDB_SMTP_SECURITY: ' ssl' }, SECURITY],
+          [{ FDB_SMTP_SECURITY: 'ssl\n' }, SECURITY],
+          [{ FDB_SMTP_PORT: '0' }, PORT],
+          [{ FDB_SMTP_PORT: '65536' }, PORT],
+          [{ FDB_SMTP_PORT: ' 587' }, PORT],
+          [{ FDB_SMTP_PORT: '587\n' }, PORT],
+        ])('upstream itself reads %j as %j', ([settings, expected]) => {
+          // The app refuses some of these before upstream sees them, so upstream is asked directly.
+          const answer = execFileSync(upstream.python, ['-I', '-c', SEND_ENDPOINT], {
+            env: { FDB_SMTP_HOST: 'smtp.example.org', ...settings },
+            encoding: 'utf8',
+          });
+          if (typeof expected === 'string') expect(JSON.parse(answer)).toContain(expected);
+          else expect(JSON.parse(answer)).toMatchObject(expected);
+        });
+
+        it('gives up without sending the login when the server does not offer STARTTLS', async (test) => {
+          const person = await personWith(test, ALPHA);
+          const letters = await person.writeLetters();
+          let received = '';
+          const server = createServer((client) => {
+            client.write('220 fake\r\n');
+            client.on('data', (data) => {
+              received += data.toString();
+              client.write(/^quit/i.test(data.toString()) ? '221 fake\r\n' : '250 fake\r\n');
+            });
+            client.on('error', () => client.destroy());
+          });
+          test.onTestFinished(() => {
+            server.close();
+          });
+          await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+          person.settings = {
+            FDB_SMTP_PORT: String((server.address() as AddressInfo).port),
+            FDB_SMTP_SECURITY: 'starttls',
+          };
+
+          const reason = await person.refusal('fdb_send', { accept_warning: 'yes' });
+          expect(reason).toContain('STARTTLS extension not supported');
+          expect(received).toMatch(/^ehlo localhost\r\n(quit\r\n)?$/i);
+          expect(await person.states(letters)).toEqual(['draft']);
         });
       });
 
