@@ -659,8 +659,10 @@ The default install is one container image and one compose file, with no require
 ### Packaging
 
 - **One image** contains the web app, the worker and the pinned upstream. A compose file starts it with a single data volume. A second service for Postgres is optional. SQLite is the default database.
+- **Supported Postgres versions: 16 to 19.** CI tests every pull request on the oldest and the newest of these, not on the ones between. Versions outside the range are untested, and the app does not check which version it is given.
 - **Configuration** by environment variables, with every secret also accepted as a file path: `BASE_URL`, `DATA_ROOT`, `SECRET_KEY_FILE`, `DATABASE_URL`, `SETUP_TOKEN` (auto-generated and logged if absent), optional system mail sender, default ntfy server, log level, time zone.
 - **Runs as a non-root user.** The only writable path is the data volume.
+- **Database address:** `DATABASE_URL`, or `DATABASE_URL_FILE` because the address can hold a password. The server does not start if the database cannot be opened. It says why without repeating the address, a password or a path. On `SIGTERM` or `SIGINT` it gives the requests in progress 5 seconds, cuts any connection that is left, closes the database and ends, within 8 seconds in all. A second signal ends it at once.
 - **Health:** a `/healthz` endpoint and a container health check.
 - **Scheduler** is built into the worker. No host cron is needed. Starts are jittered to avoid synchronised load.
 - **Migrations** are forward-only and run at start-up, after an automatic backup copy of the database. The database holds its own version: a whole number that goes up by one with each migration, the same for SQLite and Postgres, stored with the app version and time of each step. The number, the migration history and the data change in one transaction. A start refuses a database whose number and history disagree, or that is newer than the app supports, and names both versions. An upgrade from any older version runs each step in order, including steps that rewrite data.
@@ -676,7 +678,7 @@ The default install is one container image and one compose file, with no require
 
 ### Operations
 
-- **Backups:** the database and the people folders together, with the encryption key stored separately. Documented restore steps. A restore test belongs in the release checklist. The name of the copy made before a migration says which database version it holds (`unlisted.db.v3.<time>.before-migration`), and the same number can be read inside it (the highest `version` in the `database_version` table).
+- **Backups:** the database and the people folders together, with the encryption key stored separately. Documented restore steps. A restore test belongs in the release checklist. The name of the copy made before a migration says which database version it holds (`unlisted.db.v3.<time>.before-migration`), and the same number can be read inside it (the highest `version` in the `database_version` table). After each successful start the app keeps at most 3 of these copies and none older than 30 days, except that the newest one stays whatever its age. It removes none after a failed migration or start, and restarts on a migration that keeps failing share one copy while the data is unchanged. A copy may still hold the data of a person who was deleted since, so the delete screen says so.
 - **Admin health page:** queue depth, last successful run per person (without content), failed jobs, upstream version, pending migrations.
 - **Logs:** structured, scrubbed. Optional metrics endpoint.
 - **Upgrades:** pull the new image. Snapshots are taken automatically before the first job on a new upstream version (see the update procedure).

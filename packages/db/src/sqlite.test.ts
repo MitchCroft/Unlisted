@@ -142,7 +142,11 @@ describe('[migrations] SQLite start-up', () => {
       await createWithData(setup);
       await addMigration(setup.migrationsFolder, '0001_broken', ['DROP TABLE no_such_table']);
       await expect(setup.open()).rejects.toThrow('no_such_table');
-      // The clock has not moved, so the second attempt picks the same name.
+      // The data has changed, so it needs a new copy. The clock has not moved, so that copy would get
+      // the same name.
+      const client = new Database(setup.path);
+      client.exec(`UPDATE account SET status = 'invited'`);
+      client.close();
       await expect(setup.open()).rejects.toThrow('already exists');
       expect(await readdir(join(setup.path, '..', 'backups'))).toHaveLength(1);
     });
