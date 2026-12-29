@@ -1,0 +1,333 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { connect } from 'node:tls';
+import { FakeImapServer, FakeSmtpServer, RecordingLogger } from '@unlisted/testing';
+import {
+  buildJobEnvironment,
+  type JobEnvironmentInput,
+  type MailEnvironment,
+} from '../job-environment.js';
+import {
+  UpstreamMcpClient,
+  upstreamMcpCommand,
+  type CallOptions,
+  type ToolArguments,
+  type ToolResult,
+} from '../mcp/index.js';
+import { readUpstreamState, type RequestView } from '../state/index.js';
+
+const PASSWORD = 'synthetic-app-password';
+const LOGIN = { username: 'zoe@example.org', password: PASSWORD };
+export const EMAIL = LOGIN.username;
+
+export interface Installation {
+  readonly python: string;
+  readonly remove: () => void;
+}
+
+/**
+ * A virtual environment that finds the unpacked wheel, so upstream is started as the app does it.
+ * `startUp` is Python that runs before upstream, to stand in for a system that behaves differently.
+ */
+export function installUpstream(directory: string, startUp?: string): Installation {
+  const installation = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-upstream-')));
+  execFileSync('python3', ['-I', '-m', 'venv', '--without-pip', installation]);
+  const [version = ''] = readdirSync(join(installation, 'lib'));
+  const packages = join(installation, 'lib', version, 'site-packages');
+  writeFileSync(join(packages, 'upstream.pth'), `${directory}\n`);
+  if (startUp !== undefined) {
+    writeFileSync(join(packages, 'start_up.py'), startUp);
+    writeFileSync(join(packages, 'start_up.pth'), 'import start_up\n');
+  }
+  return {
+    python: join(installation, 'bin', 'python'),
+    remove: () => {
+      rmSync(installation, { recursive: true });
+    },
+  };
+}
+
+export interface Broker {
+  readonly name: string;
+  readonly email: string;
+  readonly website?: string;
+}
+
+export interface Letter {
+  readonly ref: string;
+  readonly to: string;
+}
+
+export interface SentLetter extends Letter {
+  readonly messageId: string;
+}
+
+/** What `fdb_check_inbox` answers. */
+export interface InboxAnswer {
+  readonly new_replies: number;
+  readonly replies: readonly {
+    readonly ref: string;
+    readonly kind: string;
+    readonly answer: { readonly kind: string; readonly body: string } | null;
+  }[];
+  readonly folders_not_found?: readonly string[];
+  readonly set_aside_earlier?: readonly string[];
+}
+
+export interface Mail {
+  readonly from: string;
+  readonly subject?: string;
+  readonly body: string;
+  /** More header lines, for example `In-Reply-To: <...>`. */
+  readonly headers?: readonly string[];
+}
+
+export interface CommandResult {
+  readonly code: number | null;
+  readonly output: string;
+}
+
+export interface RunningCommand {
+  /** Everything printed so far. */
+  output(): string;
+  closeInput(): void;
+  readonly finished: Promise<CommandResult>;
+}
+
+export interface PersonOptions {
+  readonly brokers?: readonly Broker[];
+  /** Added to the profile given to `fdb_setup`. */
+  readonly profile?: ToolArguments;
+}
+
+/** One made-up person with a folder and mail servers of their own, so tests can run side by side. */
+export class Person {
+  readonly home: string;
+  /** Mail settings that replace the working ones, for example a wrong password. */
+  settings: MailEnvironment = {};
+
+  private constructor(
+    private readonly python: string,
+    readonly smtp: FakeSmtpServer,
+    readonly imap: FakeImapServer,
+  ) {
+    this.home = join(realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-home-'))), 'person');
+    mkdirSync(this.home, { mode: 0o700 });
+    writeFileSync(this.certificates, smtp.certificatePem + imap.certificatePem);
+  }
+
+  /** A person with a profile and these brokers. `cleanUp` is given what removes it all again. */
+  static async create(
+    python: string,
+    cleanUp: (remove: () => Promise<void>) => void,
+    { brokers = [], profile = {} }: PersonOptions = {},
+  ): Promise<Person> {
+    const person = new Person(
+      python,
+      await FakeSmtpServer.start({ login: LOGIN }),
+      await FakeImapServer.start({ login: LOGIN }),
+    );
+    cleanUp(async () => {
+      await Promise.all([person.smtp.stop(), person.imap.stop()]);
+      rmSync(join(person.home, '..'), { recursive: true });
+    });
+    await person.call('fdb_setup', {
+      name: 'Zoë Example',
+      email: EMAIL,
+      place: 'australia',
+      ...profile,
+    });
+    // The person adds each one: upstream holds back letters to a broker that an assistant added.
+    for (const { name, email, website } of brokers) {
+      const site = website === undefined ? [] : [website];
+      const added = await person.command('add', name, email, ...site);
+      if (added.code !== 0) throw new Error(`Could not add the broker: ${added.output}`);
+    }
+    return person;
+  }
+
+  /** Writes a first letter to every broker that has none, in the order they were added. */
+  async writeLetters(args: ToolArguments = {}): Promise<Letter[]> {
+    const { letters } = (await this.call('fdb_write_letters', args)) as { letters: Letter[] };
+    return letters.map(({ ref, to }) => ({ ref, to }));
+  }
+
+  /**
+   * Writes the letters and says that the person sent them by hand. That is quicker than sending,
+   * because upstream waits two seconds between letters, but upstream then knows no Message-ID.
+   */
+  async recordLetters(): Promise<Letter[]> {
+    const letters = await this.writeLetters();
+    await this.call('fdb_mark_sent', { refs: letters.map(({ ref }) => ref).join(',') });
+    return letters;
+  }
+
+  /** Writes one letter and sends it. */
+  async sendLetter(): Promise<SentLetter> {
+    const [letter] = await this.writeLetters({ limit: '1' });
+    await this.call('fdb_send', { accept_warning: 'yes' });
+    const raw = this.smtp.messages[0]?.raw ?? '';
+    const messageId = /^Message-ID:\s*(<[^>]*>)/im.exec(raw)?.[1];
+    if (letter === undefined || messageId === undefined) throw new Error('No letter was sent');
+    return { ...letter, messageId };
+  }
+
+  /** Puts a mail in the person's mailbox. */
+  receive({ from, subject = 'Your request', body, headers = [] }: Mail, folder = 'INBOX'): void {
+    this.received += 1;
+    const id = `<received-${String(this.received)}@example.com>`;
+    this.imap.deliver(folder, {
+      raw: [
+        `From: ${from}`,
+        `To: ${EMAIL}`,
+        `Subject: ${subject}`,
+        `Message-ID: ${id}`,
+        'Content-Type: text/plain; charset=utf-8',
+        ...headers,
+        '',
+        body,
+        '',
+      ].join('\n'),
+      receivedAt: new Date(),
+    });
+  }
+  private received = 0;
+
+  /** How many mails in the inbox no mail program has marked as read. */
+  async unread(): Promise<number> {
+    const socket = connect({
+      port: this.imap.port,
+      host: this.imap.host,
+      ca: this.imap.certificatePem,
+    });
+    let answer = '';
+    socket.setEncoding('utf8').on('data', (text: string) => {
+      answer += text;
+    });
+    socket.write(`a LOGIN "${EMAIL}" "${PASSWORD}"\r\nb STATUS INBOX (UNSEEN)\r\nc LOGOUT\r\n`);
+    await once(socket, 'close');
+    const count = /\(UNSEEN (\d+)\)/.exec(answer)?.[1];
+    if (count === undefined) throw new Error('The mailbox did not say how many mails are unread');
+    return Number(count);
+  }
+
+  async checkInbox(options?: CallOptions): Promise<InboxAnswer> {
+    return (await this.call('fdb_check_inbox', {}, options)) as InboxAnswer;
+  }
+
+  /** Calls one tool that must be refused, and gives the reason. */
+  async refusal(name: string, args: ToolArguments = {}): Promise<string> {
+    const result = await this.session(name, args);
+    if (result.ok) throw new Error(`${name} was not refused`);
+    return result.reason;
+  }
+
+  /** Calls one tool in a server of its own, as one job does. */
+  async call(name: string, args: ToolArguments = {}, options?: CallOptions): Promise<unknown> {
+    const result = await this.session(name, args, options);
+    if (!result.ok) throw new Error(`${name} was refused: ${result.reason}`);
+    return result.value;
+  }
+
+  /** Runs a command to its end, with nothing to read as input. */
+  command(...args: readonly string[]): Promise<CommandResult> {
+    const running = this.start(...args);
+    running.closeInput();
+    return running.finished;
+  }
+
+  /** Starts a command whose input stays open but is not a terminal. */
+  start(...args: readonly string[]): RunningCommand {
+    const child = spawn(this.python, ['-I', '-m', 'fuck_data_brokers', ...args], {
+      cwd: this.home,
+      env: buildJobEnvironment(this.job),
+    });
+    let output = '';
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding('utf8').on('data', (text: string) => {
+        output += text;
+      });
+    }
+    return {
+      output: () => output,
+      closeInput: () => child.stdin.end(),
+      finished: new Promise((resolve, reject) => {
+        child.on('error', reject);
+        child.on('close', (code) => {
+          resolve({ code, output });
+        });
+      }),
+    };
+  }
+
+  async request({ ref }: Pick<Letter, 'ref'>): Promise<RequestView> {
+    const { requests } = await readUpstreamState(this.home);
+    const found = requests.find((request) => request.ref === ref);
+    if (found === undefined) throw new Error('No such request');
+    return found;
+  }
+
+  async states(letters: readonly Letter[]): Promise<string[]> {
+    return (await Promise.all(letters.map((letter) => this.request(letter)))).map((r) => r.state);
+  }
+
+  /** The whole of `state.json` as text, to see that nothing changed. */
+  get savedState(): string {
+    return existsSync(this.stateFile) ? readFileSync(this.stateFile, 'utf8') : '';
+  }
+
+  /** The files that upstream wrote for the person to send. */
+  get outbox(): string[] {
+    return readdirSync(join(this.home, 'outbox'));
+  }
+
+  editState(change: (state: Record<string, unknown>) => void): void {
+    const state = JSON.parse(this.savedState) as Record<string, unknown>;
+    change(state);
+    writeFileSync(this.stateFile, JSON.stringify(state));
+  }
+
+  private session(name: string, args: ToolArguments, options?: CallOptions): Promise<ToolResult> {
+    return new UpstreamMcpClient({
+      command: upstreamMcpCommand(this.python),
+      logger: new RecordingLogger(),
+    }).withSession(this.job, (session) => session.callTool(name, args, options));
+  }
+
+  private get job(): JobEnvironmentInput {
+    return {
+      home: this.home,
+      mail: {
+        FDB_SMTP_HOST: 'localhost',
+        FDB_SMTP_PORT: String(this.smtp.port),
+        FDB_SMTP_SECURITY: 'starttls',
+        FDB_SMTP_USER: EMAIL,
+        FDB_SMTP_PASS: PASSWORD,
+        FDB_IMAP_HOST: `localhost:${String(this.imap.port)}`,
+        FDB_MAIL_CA_FILE: this.certificates,
+        ...this.settings,
+      },
+      inherited: { PATH: '/usr/bin:/bin' },
+    };
+  }
+
+  private get certificates(): string {
+    return join(this.home, '..', 'ca.pem');
+  }
+
+  private get stateFile(): string {
+    return join(this.home, 'state.json');
+  }
+}
