@@ -7,9 +7,9 @@
 #
 # - have no network except a loopback of their own;
 # - cannot see other processes, or gain rights through sudo or a group such as docker;
-# - find /run, /tmp, /var and the Android tools empty. Services leave socket files there, and a socket file works without
-#   a network, so it could be used to ask a service outside to connect for them. The rest of the
-#   machine is searched for socket files;
+# - find /run, /tmp, /var and the Android tools empty. Services leave socket files there, and a socket
+#   file works without a network, so it could be used to ask a service outside to connect for them.
+#   The rest of the machine is searched for socket files;
 # - can read the rest of the disk but change only node_modules folders, shared memory and the job
 #   summary, so that nothing they leave behind runs in a later step. Everything in /run and /tmp is
 #   gone when the command ends.
