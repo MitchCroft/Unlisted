@@ -119,6 +119,23 @@ describe.each([
     });
   });
 
+  it('never counts for other details after a repair, also when the version of the details went back', async () => {
+    await withAnn(async (database) => {
+      const { db, schema } = database;
+      const { person } = schema;
+      const repository = createPersonRepository(database);
+      const { profile } = newPerson(ann);
+      const moved = { profile: { ...profile, city: 'Perth' }, consent: consentBy(owner) };
+      expect(await repository.changeProfile(ann, 1, moved)).toBe('saved');
+      const notAList = sql`'5'`;
+      await db.update(person).set({ profileVersion: 1, otherEmails: notAList });
+
+      const other = { profile: { ...profile, city: 'Darwin' } };
+      expect(await repository.replaceUnreadable(ann, other)).toBe('saved');
+      expect(await repository.find(ann)).toMatchObject({ profileVersion: 3, consent: undefined });
+    });
+  });
+
   it('that cannot be saved leaves no person, and no change of one', async () => {
     await withAnn(async (database) => {
       const repository = createPersonRepository(database);
@@ -259,6 +276,60 @@ describe('[people] a damaged value in SQLite, which stores any text in any colum
       expect(await repository.find(ann)).toMatchObject({ profileVersion: 8, consent: undefined });
     });
   });
+
+  /** None of them is a number that another one can follow. */
+  const NUMBERS: readonly [string, SQL][] = [
+    ['a text', sql`'marker'`],
+    ['bytes', sql`x'6d61726b6572'`],
+    ['a number that is too large', sql`9223372036854775807`],
+    ['no end', sql`9e999`],
+  ];
+  const consentNumbered = (number: SQL): SQL =>
+    sql`insert into consent (person_id, number, profile_version, given_by, given_at, given_for, wording) values (${ann}, ${number}, 1, 'account-owner', 1, 'self', 'x')`;
+
+  it.each(NUMBERS)(
+    '[consent] in the number of the consent to these details is named, and repaired: %s',
+    async (_what, number) => {
+      await withDamaged(consentNumbered(number), async (database) => {
+        const repository = createPersonRepository(database);
+        const error: unknown = await repository.find(ann).catch((reason: unknown) => reason);
+        expect(error).toBeInstanceOf(UnreadablePersonError);
+        expect(error).toMatchObject({ personId: ann, column: 'consent.number' });
+        expect(inspect(error, { depth: Infinity, showHidden: true })).not.toContain('marker');
+
+        const consent = consentBy(owner, { wording: 'With the repair' });
+        const { profile } = newPerson(ann);
+        expect(await repository.replaceUnreadable(ann, { profile, consent })).toBe('saved');
+        expect((await repository.find(ann))?.consent).toEqual({ ...consent, profileVersion: 2 });
+        const again = consentBy(owner, { wording: 'Once more' });
+        expect(await repository.addConsent(ann, 2, again)).toBe(true);
+        expect((await repository.find(ann))?.consent).toEqual({ ...again, profileVersion: 2 });
+      });
+    },
+  );
+
+  it.each(NUMBERS)(
+    '[consent] in the number of the only consent there was does not matter once there are other details: %s',
+    async (_what, number) => {
+      const database = await openTestSqlite();
+      try {
+        await database.db.insert(database.schema.account).values(seedAccounts([owner]));
+        const repository = createPersonRepository(database);
+        await repository.add(newPerson(ann));
+        database.db.run(consentNumbered(number));
+        const profile = { ...newPerson(ann).profile, city: 'Perth' };
+        expect(await repository.changeProfile(ann, 1, { profile })).toBe('saved');
+        expect(await repository.find(ann)).toMatchObject({ consent: undefined });
+        for (const wording of ['First', 'Second']) {
+          const consent = consentBy(owner, { wording });
+          expect(await repository.addConsent(ann, 2, consent)).toBe(true);
+          expect((await repository.find(ann))?.consent).toEqual({ ...consent, profileVersion: 2 });
+        }
+      } finally {
+        await database.close();
+      }
+    },
+  );
 
   it('[consent] is named when only an earlier consent has it', async () => {
     const earlier = consentWith(sql`1, 'account-owner', 'marker'`);

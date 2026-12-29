@@ -678,6 +678,19 @@ describe('[people] a person whose record cannot be read', () => {
     expect(logger.entries).toEqual([entry, entry]);
   });
 
+  it('is in the log again when something else is damaged as well', async () => {
+    const { people, repository, logger, zoe } = await worldWithZoe();
+    for (const column of ['person.reply_only', 'person.reply_only', 'consent.given_at']) {
+      repository.find = () => Promise.reject(new UnreadablePersonError(zoe.id, column));
+      await people.list(owner);
+      await people.list(owner);
+    }
+    expect(logger.entries).toMatchObject([
+      { fields: { column: 'person.reply_only' } },
+      { fields: { column: 'consent.given_at' } },
+    ]);
+  });
+
   it('names the class of the error that the database gave', async () => {
     const { people, repository, logger, zoe } = await worldWithZoe();
     const cause = Object.assign(new RangeError('marker'), { code: 'DAMAGED' });

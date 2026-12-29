@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { asPersonId, type PersonRepository } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
+import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
@@ -96,6 +97,29 @@ describe.skipIf(serverUrl === undefined)(
             two.changeProfile(wrong, 1, { profile, owner: owner.accountId }),
           ]);
           expect(corrected).toEqual(added === wrong ? 'saved' : { sameAs: right });
+        }
+      });
+    });
+
+    it('repairs a damaged person once when the owner and a helper do it at once', async () => {
+      await withProcesses(async (...databases) => {
+        const [one, two] = databases.map(createPersonRepository) as Three<PersonRepository>;
+        const { db, schema } = databases[2];
+        const { profile } = newPerson(ann);
+        await one.add(newPerson(ann, { owner: owner.accountId }));
+        for (let version = 1; version <= ROUNDS; version += 1) {
+          await db.update(schema.person).set({ otherEmails: sql`'5'` });
+          const byOwner = { ...profile, city: `A${String(version)}` };
+          const byHelper = { ...profile, city: `B${String(version)}` };
+          const saved = await Promise.all([
+            one.replaceUnreadable(ann, { profile: byOwner, owner: owner.accountId }),
+            two.replaceUnreadable(ann, { profile: byHelper }),
+          ]);
+          expect([...saved].sort()).toEqual(['not-current', 'saved']);
+          expect(await one.find(ann)).toMatchObject({
+            profile: saved[0] === 'saved' ? byOwner : byHelper,
+            profileVersion: version + 1,
+          });
         }
       });
     });
