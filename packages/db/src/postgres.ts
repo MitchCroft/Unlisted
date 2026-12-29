@@ -14,7 +14,7 @@ import {
   type RecordedMigrations,
   type VersionRow,
 } from './migrations.js';
-import { keepValuesOutOfErrors } from './postgres-errors.js';
+import { connectionTimeout, keepValuesOutOfErrors } from './postgres-errors.js';
 import * as schema from './schema/postgres.js';
 
 export type PostgresDatabase = PgDatabase<PgQueryResultHKT, typeof schema>;
@@ -58,8 +58,57 @@ export interface PostgresPrepareOptions {
 /** Any fixed number will do, as long as every version of the app uses the same one. */
 const START_LOCK = 7_112_026;
 
-export function connectPostgres(connectionString: string, logger: Logger): PostgresConnection {
-  const pool = new pg.Pool({ connectionString });
+/**
+ * How long to wait for a connection: for the server to answer, or for one that is in use to come free.
+ * It does not limit queries, migrations, or the wait for another start to finish.
+ */
+const CONNECTION_LIMIT_MS = 30_000;
+
+type ConnectCallback = Parameters<pg.Pool['connect']>[0];
+
+/** Every query and transaction gets its connection through `connect`, also inside the driver. */
+class LimitedPool extends pg.Pool {
+  constructor(
+    connectionString: string,
+    private readonly limitMs: number,
+  ) {
+    super({ connectionString, connectionTimeoutMillis: limitMs });
+  }
+
+  override connect(): Promise<pg.PoolClient>;
+  override connect(callback: ConnectCallback): void;
+  override connect(callback?: ConnectCallback): Promise<pg.PoolClient> | undefined {
+    if (callback === undefined) {
+      return super.connect().catch((error: unknown) => {
+        throw this.explain(error);
+      });
+    }
+    super.connect((error, client, done) => {
+      callback(error && this.explain(error), client, done);
+    });
+    return undefined;
+  }
+
+  /** The driver tells its time limits apart from other failures only by their messages. */
+  private explain<Failure>(error: Failure): Failure | Error {
+    const message = error instanceof Error ? error.message : undefined;
+    if (message === 'Connection terminated due to connection timeout') {
+      return connectionTimeout('no connection to Postgres', this.limitMs);
+    }
+    if (message === 'timeout exceeded when trying to connect') {
+      return connectionTimeout('no free connection to Postgres', this.limitMs);
+    }
+    return error;
+  }
+}
+
+/** Tests pass a shorter limit. */
+export function connectPostgres(
+  connectionString: string,
+  logger: Logger,
+  connectionLimitMs = CONNECTION_LIMIT_MS,
+): PostgresConnection {
+  const pool = new LimitedPool(connectionString, connectionLimitMs);
   // Losing a connection that has no listener would stop the whole process. The pool only listens while
   // a connection is idle, so each one gets a listener for as long as it lives.
   pool.on('connect', (client) => {

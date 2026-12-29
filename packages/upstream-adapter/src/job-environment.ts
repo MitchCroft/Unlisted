@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+import type { MailSecurity } from '@unlisted/core';
 
 /** Mail settings passed to upstream through environment variables, never written to a file. */
 export type MailVariable =
@@ -13,11 +14,8 @@ export type MailVariable =
   | 'FDB_IMAP_FOLDERS'
   | 'FDB_MAIL_CA_FILE';
 
-/**
- * How the connection for reading mail is encrypted: from the start (`ssl`), or by STARTTLS before
- * the password is sent. Upstream has no unencrypted mode.
- */
-export type ImapSecurity = 'ssl' | 'starttls';
+/** How the connection for reading mail is encrypted. Upstream has no unencrypted mode either. */
+export type ImapSecurity = MailSecurity;
 
 export type MailEnvironment = Readonly<
   Partial<Record<Exclude<MailVariable, 'FDB_IMAP_SECURITY'>, string>> & {
