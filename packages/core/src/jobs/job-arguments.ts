@@ -38,16 +38,35 @@ export class JobArgumentError extends Error {
 const LARGEST_COUNT = 10_000;
 
 /**
- * Upstream writes references in this form. Its names for follow-ups are lower-case words, such as
- * `answer-wants_id`. They are checked for their form only, because upstream can get new ones.
+ * Every follow-up that the pinned upstream writes. A name that it does not have could be a person's.
+ * Look at these again when the pinned version changes (docs/research/upstream-findings.md, "Queue
+ * labels").
  */
-const LETTER = /^req-[0-9a-f]{8}(?::[a-z]{1,20}(?:[-_][a-z]{1,20}){0,4})?$/;
+const FOLLOW_UPS: readonly string[] = [
+  'answer-form_broken',
+  'answer-form_details',
+  'answer-partial',
+  'answer-refused',
+  'answer-use_form',
+  'answer-wants_details',
+  'answer-wants_id',
+  'final-notice',
+  'reminder',
+];
+const REFERENCE = /^req-[0-9a-f]{8}$/;
 const SHA_256 = /^[0-9a-f]{64}$/;
 
 const matches =
   (pattern: RegExp) =>
   (value: unknown): boolean =>
     typeof value === 'string' && pattern.test(value);
+const isLetter = (value: unknown): boolean => {
+  if (typeof value !== 'string') return false;
+  const [reference = '', ...followUp] = value.split(':');
+  return (
+    REFERENCE.test(reference) && (followUp.length === 0 || FOLLOW_UPS.includes(followUp.join(':')))
+  );
+};
 const oneOf =
   (...words: readonly string[]) =>
   (value: unknown): boolean =>
@@ -62,7 +81,7 @@ const CHECKS = new Map<string, (value: unknown) => boolean>(
     atMostForms: isCount,
     approved: matches(SHA_256),
     action: oneOf('set-aside', 'mark-sent', 'report-form'),
-    letters: (value) => Array.isArray(value) && value.every(matches(LETTER)),
+    letters: (value) => Array.isArray(value) && value.every(isLetter),
     problem: oneOf('demands-id', 'broken', 'asks-for-more', 'try-again'),
   } satisfies Record<keyof JobArguments, (value: unknown) => boolean>),
 );
