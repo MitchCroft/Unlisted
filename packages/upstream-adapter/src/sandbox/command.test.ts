@@ -21,6 +21,7 @@ describe('[isolation-rule-5] the command that starts a job in the sandbox', () =
       ports: [443, 53],
       acceptWeaker: false,
       strict: false,
+      startedBy: process.pid,
     });
     expect(args).toHaveLength(5);
   });

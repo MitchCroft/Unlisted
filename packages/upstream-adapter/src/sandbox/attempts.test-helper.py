@@ -268,6 +268,18 @@ def _():
     os.waitpid(child, 0)
 
 
+@attempt('calls', 'go on when the app ends')
+def _():
+    PR_SET_PDEATHSIG = 1
+    ask(library.prctl(PR_SET_PDEATHSIG, 0, 0, 0, 0))
+
+
+@attempt('calls', 'open itself to other processes')
+def _():
+    PR_SET_DUMPABLE = 4
+    ask(library.prctl(PR_SET_DUMPABLE, 1, 0, 0, 0))
+
+
 # Files, in ways that Landlock does not cover on every version -------------------------------------
 
 

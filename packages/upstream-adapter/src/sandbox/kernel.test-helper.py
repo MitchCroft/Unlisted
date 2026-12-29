@@ -10,11 +10,11 @@ calls that have it are answered. `landlock` is the version that the kernel shoul
 Only this process and the program are affected.
 """
 
+import contextlib
 import ctypes
 import fcntl
 import json
 import os
-import select
 import signal
 import socket
 import struct
@@ -52,31 +52,30 @@ def set_filter(lines, flags):
 library.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
 
 if 'landlock' in wanted:
-    # The kernel asks this process what to answer when the program asks for the version of Landlock.
+    # The kernel asks a copy of this process what to answer when the program asks for the version of
+    # Landlock. The program itself stays in the process that the test started.
     ours, theirs = socket.socketpair()
-    child = os.fork()
-    if child != 0:
+    program_process = os.getpid()
+    if os.fork() == 0:
+        PR_SET_PDEATHSIG = 1
+        library.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)  # The copy ends with the program.
+        if os.getppid() != program_process:
+            os._exit(0)
         theirs.close()
         _, [questions], _, _ = socket.recv_fds(ours, 1, 1)
+        for stream in range(3):
+            os.close(stream)  # The test waits until nobody can write to these any more.
         RECEIVE, SEND, CARRY_ON = 0xC0502100, 0xC0182101, 1
-        ended = 0
-        while ended == 0:
-            if select.select([questions], [], [], 0.01)[0]:
-                question = bytearray(80)
-                try:
-                    fcntl.ioctl(questions, RECEIVE, question)
-                    number, first, second, third = struct.unpack_from('Q24x3Q', question)
-                    # The question about the version has no description of limits, and flag 1.
-                    asks = (first, second, third) == (0, 0, 1)
-                    answer = (wanted['landlock'], 0, 0) if asks else (0, 0, CARRY_ON)
-                    fcntl.ioctl(questions, SEND, struct.pack('QqiI', number, *answer))
-                except OSError:
-                    pass  # The program has ended.
-            ended, status = os.waitpid(child, os.WNOHANG)
-        sys.exit(os.waitstatus_to_exitcode(status) % 256)
+        while True:
+            question = bytearray(80)
+            with contextlib.suppress(OSError):  # The program can end before it gets its answer.
+                fcntl.ioctl(questions, RECEIVE, question)
+                number, first, second, third = struct.unpack_from('Q24x3Q', question)
+                # The question about the version has no description of limits, and flag 1.
+                asks = (first, second, third) == (0, 0, 1)
+                answer = (wanted['landlock'], 0, 0) if asks else (0, 0, CARRY_ON)
+                fcntl.ioctl(questions, SEND, struct.pack('QqiI', number, *answer))
     ours.close()
-    PR_SET_PDEATHSIG = 1
-    library.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)  # The program ends with this one.
     number = CALLS['landlock_create_ruleset'][column]
     ask = [(LOAD, 0, 0, 0), (IF_EQUAL, 0, 1, number), (ANSWER, 0, 0, ASK_SUPERVISOR)]
     questions = set_filter([*ask, (ANSWER, 0, 0, ALLOW)], WITH_SUPERVISOR)

@@ -40,6 +40,42 @@ export function runToEnd(
   });
 }
 
+/**
+ * Starts a command from a stand-in for the app, and kills the stand-in as soon as the command has
+ * printed something. Resolves when the command has ended as well.
+ */
+export function killAppDuring(
+  command: SandboxCommand,
+  environment: Readonly<Record<string, string>>,
+): Promise<Pick<Ended, 'output' | 'problem'>> {
+  const app = `
+const { program, args } = JSON.parse(process.argv[1]);
+const itself = '"startedBy":' + process.pid;
+require('node:child_process').spawn(
+  program,
+  args.map((argument) => argument.replace(/"startedBy":\\d+/, itself)),
+  { stdio: ['ignore', 'inherit', 'inherit'] },
+);`;
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['-e', app, JSON.stringify(command)], {
+      env: environment,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let output = '';
+    let problem = '';
+    child.stdout.setEncoding('utf8').on('data', (text: string) => {
+      output += text;
+      child.kill('SIGKILL');
+    });
+    child.stderr.setEncoding('utf8').on('data', (text: string) => (problem += text));
+    child.on('error', reject);
+    // The command writes to the same two streams, so they stay open until it has ended too.
+    child.on('close', () => {
+      resolve({ output, problem });
+    });
+  });
+}
+
 /** The folders of one run. All of it is made for the test, and removed with it. */
 export class Workplace {
   private readonly root = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-sandbox-')));

@@ -19,6 +19,7 @@ import {
 } from './command.js';
 import { sandboxOnThisMachine } from './sandbox-for-tests.test-helper.js';
 import {
+  killAppDuring,
   Neighbour,
   onOtherKernel,
   runToEnd,
@@ -158,7 +159,21 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] how a job starts and 
   });
 
   function start(how: Start): Promise<Ended> {
-    const { script = '', environment = {}, kernel, plain = false, alsoOpen, change, ...job } = how;
+    const { environment = {}, alsoOpen } = how;
+    const options = alsoOpen === undefined ? {} : { alsoOpen };
+    return runToEnd(prepare(how), { FDB_HOME: place.own, ...environment }, options);
+  }
+
+  function prepare(how: Start): SandboxCommand {
+    const {
+      script = '',
+      environment: _,
+      kernel,
+      plain = false,
+      alsoOpen: __,
+      change,
+      ...job
+    } = how;
     const name = place.script(script);
     let command = plain
       ? { program: python, args: ['-I', '-S', '-B', name] }
@@ -173,8 +188,7 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] how a job starts and 
         });
     if (change !== undefined) command = change(command);
     if (kernel !== undefined) command = onOtherKernel(python, kernel, command);
-    const options = alsoOpen === undefined ? {} : { alsoOpen };
-    return runToEnd(command, { FDB_HOME: place.own, ...environment }, options);
+    return command;
   }
 
   it('runs a module with its arguments, in its own folder', async () => {
@@ -223,6 +237,37 @@ except PermissionError:
     print('refused')`;
     expect((await start({ script, plain: true })).output).toBe('another program\n');
     expect((await start({ script })).output).toBe('refused\n');
+  });
+
+  describe('when the app is killed', () => {
+    const kill = (how: Start) => killAppDuring(prepare(how), { FDB_HOME: place.own });
+
+    it('ends at once', async () => {
+      const script = `
+import time
+print('started', flush=True)
+time.sleep(2)
+print('went on without the app', flush=True)`;
+      const alone = await kill({ script, plain: true });
+      expect(alone.output).toBe('started\nwent on without the app\n');
+      expect(await kill({ script })).toEqual({ output: 'started\n', problem: '' });
+    });
+
+    it('does not start if the app has ended before the launcher could tie the job to it', async () => {
+      const script = 'print("the job ran", flush=True)';
+      const change = startAfter(`
+import os, time
+app = os.getppid()
+print('waiting', flush=True)
+while os.getppid() == app:
+    time.sleep(0.01)`);
+      const alone = await kill({ script, change, plain: true });
+      expect(alone.output).toBe('waiting\nthe job ran\n');
+      expect(await kill({ script, change })).toEqual({
+        output: 'waiting\n',
+        problem: 'sandbox: the app that started this job has ended\n',
+      });
+    });
   });
 
   it('makes files and folders that are closed to others', async () => {
@@ -335,6 +380,7 @@ print('went on')`;
       expect(existsSync(join(place.own, 'mark'))).toBe(true);
     });
 
+    const PR_SET_PDEATHSIG = 1;
     const PR_SET_DUMPABLE = 4;
     const PR_GET_SECCOMP = 21;
     const PR_SET_SECCOMP = 22;
@@ -401,7 +447,8 @@ print('went on')`;
       ['capset', answer('capset', EPERM)],
       ['no_new_privs', answer('prctl', EINVAL, [0, PR_SET_NO_NEW_PRIVS])],
       ['dumpable', answer('prctl', EINVAL, [0, PR_SET_DUMPABLE])],
-    ])('stops when it cannot give up its rights (%s)', async (_, kernel) => {
+      ['end with the app', answer('prctl', EINVAL, [0, PR_SET_PDEATHSIG])],
+    ])('stops when it cannot settle what it is (%s)', async (_, kernel) => {
       await expectNotStarted({ kernel }, NOT_SAFE, 'could not');
     });
 
@@ -426,6 +473,11 @@ print('went on')`;
       ['a filter', answer('prctl', 0, [0, PR_SET_SECCOMP]), 'the limits do not hold'],
       ['a closed process', answer('prctl', 0, [0, PR_SET_DUMPABLE]), 'the limits do not hold'],
       ['a group of its own', answer('setsid', 0), 'still belongs to the program'],
+      [
+        'a tie to the app',
+        answer('prctl', 0, [0, PR_SET_PDEATHSIG]),
+        'would go on without the app',
+      ],
       ['a loss of rights', answer('capget', 0), 'rights that it gave up'],
       [
         'a ban on new rights',
