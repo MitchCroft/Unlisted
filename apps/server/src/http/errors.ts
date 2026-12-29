@@ -83,7 +83,7 @@ function failureLog(logger: Logger): FailureLog {
     if (personLeft(error, reply)) return;
     logged.add(request);
     try {
-      logger.error(message, describe(error, request));
+      logger.error(message, describeError(error, request));
     } catch {
       // There is nowhere left to report it, and the request and the server must carry on.
     }
@@ -271,8 +271,11 @@ function namesIn(schemaPath: unknown): string[] {
   return names;
 }
 
-/** What the log may know about a failed request: the route's pattern, never the address itself. */
-function describe(error: unknown, request: FastifyRequest) {
+/**
+ * What the log may know about a failed request: the route's pattern, never the address itself.
+ * It takes anything that can be thrown, and never throws itself.
+ */
+export function describeError(error: unknown, request: FastifyRequest) {
   return {
     method: request.method,
     route: request.routeOptions.url,
@@ -283,8 +286,15 @@ function describe(error: unknown, request: FastifyRequest) {
 
 /** Comes from the class itself. What is set on the error, such as `name`, can be anything. */
 function classOf(error: Error): string {
-  const type = property(Object.getPrototypeOf(error), 'constructor');
-  return typeof type === 'function' ? type.name : 'Error';
+  let prototype: unknown;
+  try {
+    prototype = Object.getPrototypeOf(error);
+  } catch {
+    return 'Error';
+  }
+  const type = property(prototype, 'constructor');
+  const name = typeof type === 'function' ? property(type, 'name') : undefined;
+  return typeof name === 'string' ? name : 'Error';
 }
 
 /** Such as `ENOENT`, `FST_ERR_VALIDATION` or `23505`, which is how Postgres writes one. */
@@ -312,7 +322,8 @@ function isError(value: unknown): value is Error {
 
 /** Undefined too if reading it throws, so that an odd error is still answered and logged. */
 function property(value: unknown, name: string): unknown {
-  if (typeof value !== 'object' || value === null) return undefined;
+  if ((typeof value !== 'object' && typeof value !== 'function') || value === null)
+    return undefined;
   try {
     return Reflect.get(value, name) as unknown;
   } catch {
