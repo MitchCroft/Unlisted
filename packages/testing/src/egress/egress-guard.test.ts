@@ -5,7 +5,7 @@ import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect as connectTls } from 'node:tls';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installEgressGuard, type EgressGuard } from './egress-guard.js';
 
 // If the guard does not work, these names still lead nowhere, and 192.0.2.1 is never a real machine.
@@ -116,5 +116,22 @@ describe('[test-egress] the setup file', () => {
   // The test body passes, so this only "fails", as it must, when the check after it does its work.
   it.fails('fails a test that swallowed the refusal', async () => {
     await fetch(`https://${outside}/`).catch(() => undefined);
+  });
+
+  it('fails the file for an attempt after its last test', async () => {
+    const atTheEnd: (() => void)[] = [];
+    vi.doMock('vitest', () => ({
+      afterEach: () => undefined,
+      afterAll: (hook: () => void) => atTheEnd.push(hook),
+    }));
+    vi.resetModules();
+    try {
+      await import('./setup.js');
+      await failure(connect(25, outsideIp));
+    } finally {
+      vi.doUnmock('vitest');
+      expect(atTheEnd).toHaveLength(1);
+      expect(atTheEnd[0]).toThrow(refused);
+    }
   });
 });

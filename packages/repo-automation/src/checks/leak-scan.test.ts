@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { allowedValues } from './leak-scan-allowed.js';
-import { scanRepository, scanText, type LeakRule } from './leak-scan.js';
+import { scanRepository, scanText, type AllowedValue, type LeakRule } from './leak-scan.js';
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
 
@@ -48,17 +48,40 @@ describe('[leak-scan] every file', () => {
     ['a mobile split by pairs', ['06', '12', '34', '56', '78'].join(' ')],
     ['a number after a date', `2026-01-02 ${['0412', '345', '678'].join(' ')}`],
     ['a number with parts like a date', ['+61', '4', '12', '1999', '12'].join('-')],
+    ['a repeating mobile', ['0400', '400', '400'].join(' ')],
+    ['a round British number', ['020', '7930', '8000'].join(' ')],
+    ['a round Australian landline', ['08', '9200', '9600'].join(' ')],
+    ['a repeating French number', Array.from({ length: 5 }, () => '04').join(' ')],
+    ['a repeating American number', ['800', '800', '8000'].join(' ')],
+    ['a round American number in brackets', ['(250)', '500-1000'].join(' ')],
     ['a short number in a field that says so', `phone: '${['9123', '4567'].join(' ')}'`],
   ])('finds %s', (_what, text) => {
     expect(rulesIn(`Call ${text} today`)).toEqual(['phone-number']);
   });
 
-  it.each(['phone_number', 'phoneNumber', 'workPhone', 'mobile_no', 'home_tel', '"telephone"'])(
-    'finds a short number in the field %s',
-    (field) => {
-      expect(rulesIn(`${field}: '${['9123', '4567'].join(' ')}'`)).toEqual(['phone-number']);
-    },
-  );
+  it.each([
+    'phone_number',
+    'phoneNumber',
+    'workPhone',
+    'mobile_no',
+    'fax',
+    'home_tel',
+    '"telephone"',
+  ])('finds a short number in the field %s', (field) => {
+    expect(rulesIn(`${field}: '${['9123', '4567'].join(' ')}'`)).toEqual(['phone-number']);
+  });
+
+  it.each([
+    ['0400', '400', '400'],
+    ['250', '500', '1000'],
+    ['0123', '456', '789'],
+    ['01', '02', '03', '04', '05'],
+  ])('finds any number in a field that says so, even %s %s %s', (...groups) => {
+    for (const field of ['phone', 'mobileNumber', 'work_fax']) {
+      expect(rulesIn(`${field}: '${groups.join(' ')}'`)).toEqual(['phone-number']);
+      expect(rulesIn(`${field}: '${groups.join('')}'`)).toEqual(['phone-number']);
+    }
+  });
 
   it.each([
     ['a private key', ['-----BEGIN', 'PRIVATE KEY-----'].join(' ')],
@@ -290,6 +313,15 @@ describe('[leak-scan] the repository', () => {
     expect(scan([], true).findings.map((finding) => finding.file)).toEqual(paths);
   });
 
+  it('skips what a computer adds to folders by itself, unless it was committed', () => {
+    const paths = ['.DS_Store', 'docs/Thumbs.db'];
+    for (const path of paths) write(path, 'a\0b');
+    expect(scan().findings).toEqual([]);
+    expect(scan([], true).findings).toEqual(
+      paths.map((file) => ({ file, line: 1, rule: 'cannot-be-scanned' })),
+    );
+  });
+
   it.each([
     ['a database', 'app.db', Buffer.from('SQLite format 3\0')],
     ['a document', 'a.pdf', Buffer.from([0x25, 0x50, 0x44, 0x46, 0xe2, 0xe3])],
@@ -329,16 +361,19 @@ describe('[leak-scan] the repository', () => {
   });
 
   const token = `ghp_${letters(40)}`;
-  const key = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ');
+  const privateKey = (...body: string[]): string =>
+    [['-----BEGIN', 'PRIVATE KEY-----'].join(' '), ...body, '-----END PRIVATE KEY-----'].join('\n');
+  const key = privateKey('same', 'one');
+  const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
   it.each<[LeakRule, string, string, string]>([
     ['phone-number', 'a.md', `Call ${realShapedNumber}.`, realShapedNumber.replaceAll(' ', '')],
     ['access-token', 'a.md', token, token],
-    ['private-key', 'a.md', `${key}\nabc\n`, `${key}\nabc`],
+    ['private-key', 'a.md', `one: ${key}\nthree`, sha256(key)],
     ['link-token', corpus, 'https://example.org/r?token=abc', 'https://example.org/r?token=abc'],
     ['outside-link', corpus, 'https://broker.zz/a', 'https://broker.zz/a'],
     ['host-without-domain', corpus, 'http://intranet/x', 'http://intranet/x'],
     ['host-without-domain', corpus, 'x@localhost', 'x@localhost'],
-    ['cannot-be-scanned', 'a.db', 'a\0b', createHash('sha256').update('a\0b').digest('hex')],
+    ['cannot-be-scanned', 'a.db', 'a\0b', sha256('a\0b')],
   ])('can allow one value of the kind %s', (rule, file, text, value) => {
     write(file, text);
     const entry = { file, rule, reason: 'made up' };
@@ -346,15 +381,39 @@ describe('[leak-scan] the repository', () => {
     expect(scan([{ ...entry, value: `${value}0` }]).findings).toEqual([{ file, line: 1, rule }]);
   });
 
-  it('does not let one allowed private key hide another', () => {
-    write('a.md', `${key}\nabc\n${key}\ndef\n`);
-    const allowed = {
-      file: 'a.md',
+  // Unencrypted OpenSSH keys of one type all start with the same line.
+  it('does not let one allowed private key cover another that starts the same', () => {
+    const other = privateKey('same', 'other');
+    write('a.md', `${key}\n${other}\n`);
+    write('b.json', JSON.stringify([key, other]));
+    const allow = (file: string, text: string): AllowedValue => ({
+      file,
       rule: 'private-key',
-      value: `${key}\nabc`,
-      reason: 'x',
-    } as const;
-    expect(scan([allowed]).findings).toEqual([{ file: 'a.md', line: 3, rule: 'private-key' }]);
+      value: sha256(text),
+      reason: 'made up',
+    });
+    expect(scan([allow('a.md', key), allow('b.json', key.replaceAll('\n', ' '))])).toEqual({
+      findings: [
+        { file: 'a.md', line: 5, rule: 'private-key' },
+        { file: 'b.json', line: 1, rule: 'private-key' },
+      ],
+      unusedAllowed: [],
+    });
+  });
+
+  it('cannot allow a private key without its own end', () => {
+    const [header = ''] = key.split('\n');
+    for (const text of [header, `${header}\nsame`, `${header}\n${key}`]) {
+      write('a.md', text);
+      const values = [header, text, '', `${header}\nsame`].flatMap((one) => [one, sha256(one)]);
+      const allowed = values.map((value) => ({
+        file: 'a.md',
+        rule: 'private-key' as const,
+        value,
+        reason: 'made up',
+      }));
+      expect(scan(allowed).findings).toContainEqual({ file: 'a.md', line: 1, rule: 'private-key' });
+    }
   });
 
   it('gives a reason for everything it allows', () => {
