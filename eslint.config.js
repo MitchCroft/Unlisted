@@ -1,4 +1,3 @@
-import { builtinModules } from 'node:module';
 import js from '@eslint/js';
 import prettier from 'eslint-config-prettier';
 import tseslint from 'typescript-eslint';
@@ -6,51 +5,35 @@ import tseslint from 'typescript-eslint';
 const coreIsPureMessage =
   'packages/core must stay pure: no Node, framework or database imports. Add a port instead.';
 
+/** The packages that packages/core may import. Empty on purpose: add one only if core needs it. */
+const packagesAllowedInCore = [];
+
+/** Matches every import that is neither a relative path with forward slashes nor an allowed package. */
+const notAllowedInCore = `^(?!${[
+  '\\.{1,2}(?:/|$)',
+  ...packagesAllowedInCore.map((name) => `${name.replaceAll('.', '\\.')}$`),
+].join('|')})|\\\\`;
+
 const subprocessMessage = 'Only packages/upstream-adapter may start subprocesses.';
 
 /** An esquery test for the names of the subprocess module, with and without the `node:` prefix. */
 const isSubprocessModule = '/^(node:)?child_process$/';
 
 /**
- * The import rules for the files in packages/core/src that match `glob`, which sit `depth` folders
- * below src. The depth decides how many `../` a relative path needs to leave src.
+ * The purity rules for the TypeScript files in the folders that match `folders`, which are `depth`
+ * folders below packages/core/src. The depth decides how many `../` a relative path needs to leave
+ * src.
  */
-function coreIsPure(glob, depth) {
+function coreIsPure(folders, depth) {
   return {
-    files: [`packages/core/src/${glob}`],
-    ignores: ['**/*.test.ts'],
+    files: [`packages/core/src/${folders}*.{ts,tsx,mts,cts}`],
+    ignores: ['**/*.test.{ts,tsx,mts,cts}'],
     rules: {
       'no-restricted-imports': [
         'error',
         {
-          // Exact names, not patterns: a pattern `events` would also refuse core's own
-          // `./events/events.js`. The `node:` forms are covered by the pattern below.
-          paths: builtinModules
-            .filter((name) => !name.startsWith('node:'))
-            .map((name) => ({ name, message: coreIsPureMessage })),
           patterns: [
-            {
-              group: [
-                'node:*',
-                'fastify',
-                'react',
-                'react-dom',
-                'drizzle-orm*',
-                'better-sqlite3',
-                'pg',
-                '@electric-sql/pglite',
-              ],
-              message: coreIsPureMessage,
-            },
-            {
-              group: [
-                '@unlisted/db',
-                '@unlisted/upstream-adapter',
-                '@unlisted/server',
-                '@unlisted/web',
-              ],
-              message: 'packages/core must not depend on other workspace packages.',
-            },
+            { regex: notAllowedInCore, message: coreIsPureMessage },
             {
               regex: `^(?:\\./+)*(?:\\.\\.(?:/+|$)(?:\\./+)*){${String(depth + 1)}}`,
               message: 'packages/core must not reach outside its own src folder.',
@@ -71,6 +54,10 @@ function coreIsPure(glob, depth) {
           message: 'packages/core must use static imports, so that lint can check them.',
         },
       ],
+      // ESLint knows the globals of the JavaScript language, and this config declares no others for
+      // core, so this refuses everything that Node or a browser adds, such as `process` and `fetch`.
+      'no-undef': ['error', { typeof: true }],
+      'no-restricted-globals': ['error', { name: 'globalThis', message: coreIsPureMessage }],
     },
   };
 }
@@ -104,10 +91,10 @@ export default tseslint.config(
   // files three folders down and deeper; the later ones override it nearer the top. A file more than
   // three folders down may still go up only three, which is stricter than it needs to be: add an
   // entry for that depth if core ever has one.
-  coreIsPure('**/*.ts', 3),
-  coreIsPure('*/*/*.ts', 2),
-  coreIsPure('*/*.ts', 1),
-  coreIsPure('*.ts', 0),
+  coreIsPure('**/', 3),
+  coreIsPure('*/*/', 2),
+  coreIsPure('*/', 1),
+  coreIsPure('', 0),
   // Only the adapter may know about upstream's command line, environment and state shape.
   {
     files: ['apps/**/src/**/*.{ts,tsx}'],
