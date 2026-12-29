@@ -1,7 +1,9 @@
 import { connect } from 'node:net';
-import { Readable } from 'node:stream';
-import { describe, expect, it } from 'vitest';
-import type { FastifySchema, RouteHandlerMethod } from 'fastify';
+import { Readable, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { setTimeout as wait } from 'node:timers/promises';
+import { describe, expect, it, vi } from 'vitest';
+import type { FastifyRequest, FastifySchema, RouteHandlerMethod } from 'fastify';
 import { asAccountId } from '@unlisted/core';
 import {
   FakeAccessRepository,
@@ -14,6 +16,7 @@ import { buildApp } from '../app.js';
 import { compose } from '../compose.js';
 import { loadConfig } from '../config.js';
 import { nobodySignedIn, type ActorSource } from './access/access-gate.js';
+import { describeError } from './errors.js';
 
 /** Stands for anything private: a stored value, SQL, a secret or what the person sent. */
 const MARKER = 'made-up-private-value';
@@ -141,6 +144,83 @@ describe('[error-replies] an unexpected error', () => {
       done();
     });
     expect((await app.inject('/thing')).json()).toEqual(wentWrong);
+  });
+});
+
+describe('[error-replies] the description of an error for the log', () => {
+  const request = { method: 'GET', routeOptions: { url: '/thing/:id' } } as FastifyRequest;
+  const trap = (): never => {
+    throw new Error(MARKER);
+  };
+  const withGetter = (name: string) =>
+    Object.defineProperty(new MadeUpQueryError(MARKER), name, { get: trap });
+  class Unnamed extends Error {
+    static override get name(): string {
+      return trap();
+    }
+  }
+  class OddlyNamed extends Error {
+    static override readonly name = { text: MARKER } as unknown as string;
+  }
+  let asked = 0;
+  const unreadableLater = new Proxy(new Error(MARKER), {
+    getPrototypeOf: () => (asked++ === 0 ? Error.prototype : trap()),
+  });
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+
+  it.each<[string, unknown, string, string?]>([
+    ['an error', queryError(), 'MadeUpQueryError', '23505'],
+    ['a text', MARKER, 'string'],
+    ['nothing', undefined, 'undefined'],
+    ['null', null, 'object'],
+    ['a symbol', Symbol(MARKER), 'symbol'],
+    ['a function', trap, 'function'],
+    ['an object without a class', Object.create(null), 'object'],
+    [
+      'an object with a getter that throws',
+      {
+        get code() {
+          return trap();
+        },
+      },
+      'object',
+    ],
+    ['a name that cannot be read', withGetter('name'), 'MadeUpQueryError'],
+    ['a code that cannot be read', withGetter('code'), 'MadeUpQueryError'],
+    ['a cause that cannot be read', withGetter('cause'), 'MadeUpQueryError'],
+    ['a type that cannot be read', withGetter('constructor'), 'MadeUpQueryError'],
+    ['a class whose name cannot be read', new Unnamed(MARKER), 'Error'],
+    ['a class whose name is not a text', new OddlyNamed(MARKER), 'Error'],
+    [
+      'a proxy that fails for everything',
+      new Proxy({}, { get: trap, getPrototypeOf: trap }),
+      'object',
+    ],
+    ['a proxy that fails when asked again', unreadableLater, 'Error'],
+    ['a proxy that was revoked', revoked.proxy, 'object'],
+  ])('can be made of %s', (_name, thrown, error, code) => {
+    const description = describeError(thrown, request);
+    expect(description).toEqual({ method: 'GET', route: '/thing/:id', error, code });
+    expect(JSON.stringify(description)).not.toContain(MARKER);
+  });
+});
+
+describe('[error-replies] the length of what is logged about an error', () => {
+  const request = { method: 'GET', routeOptions: { url: '/thing/:id' } } as FastifyRequest;
+  const long = 'A'.repeat(1_000_000);
+
+  it('is limited for the name of the class', () => {
+    const LongName = { [long]: class extends Error {} }[long] ?? Error;
+    expect(describeError(new LongName(), request).error).toBe('A'.repeat(64));
+  });
+
+  it('is limited for the code, where a longer text is not a code', () => {
+    const withCode = (code: string, cause?: Error) =>
+      Object.assign(new Error(MARKER, { cause }), { code });
+    expect(describeError(withCode('A'.repeat(64)), request).code).toBe('A'.repeat(64));
+    expect(describeError(withCode('A'.repeat(65)), request).code).toBeUndefined();
+    expect(describeError(withCode(long, withCode('23505')), request).code).toBe('23505');
   });
 });
 
@@ -474,6 +554,328 @@ describe('[error-replies] an error while replying', () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe('[error-replies] a failure once the answer is on its way', () => {
+  type Reply = Parameters<RouteHandlerMethod>[1];
+
+  const refusal = () => Object.assign(new MadeUpQueryError(MARKER), { statusCode: 404 });
+
+  /** Sends one part, and then fails. */
+  const failing = (error: unknown = queryError()) =>
+    Readable.from(
+      (async function* () {
+        yield 'first';
+        await wait(20);
+        throw error;
+      })(),
+    );
+  /** Sends one part, and then stops without an error of its own. */
+  const stopping = () => {
+    const stream = new Readable({ read: () => undefined });
+    stream.push('first');
+    setTimeout(() => stream.destroy(), 20);
+    return stream;
+  };
+  const endless = () =>
+    Readable.from(
+      (async function* () {
+        for (;;) {
+          yield 'part';
+          await wait(5);
+        }
+      })(),
+    );
+
+  /** Asks over a real connection, as only that can break off. The body is undefined if it does. */
+  async function ask(
+    handler: RouteHandlerMethod,
+    options: { method?: string; hook?: object } = {},
+  ) {
+    const { app, logger } = setup();
+    app.get('/thing/:id', { ...open, ...options.hook }, handler);
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      const response = await fetch(`${address}/thing/${MARKER}`, {
+        method: options.method ?? 'GET',
+        signal: AbortSignal.timeout(2_000),
+      });
+      const body = await response.text().catch((error: unknown) => {
+        expect(error).toMatchObject({ message: 'terminated' });
+        return undefined;
+      });
+      // Whatever would be logged a second time gets the time for it.
+      await wait(50);
+      expect(logger.contains(MARKER)).toBe(false);
+      return { status: response.status, body, entries: logger.entries };
+    } finally {
+      app.server.closeAllConnections();
+      await app.close();
+    }
+  }
+
+  const entry = (message: string, fields: object = {}) => ({
+    level: 'error',
+    message,
+    fields: {
+      method: 'GET',
+      route: '/thing/:id',
+      error: 'MadeUpQueryError',
+      code: '23505',
+      ...fields,
+    },
+  });
+  const brokenOff = 'An answer broke off halfway';
+  const afterAnswer = 'A request failed after it was answered';
+  const stopped = { error: 'Error', code: 'ERR_STREAM_PREMATURE_CLOSE' };
+
+  const answersAndThrows: RouteHandlerMethod = (_request, reply) => {
+    void reply.send('done');
+    throw queryError();
+  };
+  const answersAndRejects: RouteHandlerMethod = async (_request, reply) => {
+    void reply.send('done');
+    await wait(5);
+    throw queryError();
+  };
+
+  it.each<[string, () => unknown, object]>([
+    ['fails', failing, {}],
+    ['fails with a status for the person', () => failing(refusal()), { code: undefined }],
+    ['stops too early', stopping, stopped],
+    ['is a web stream that fails', () => Readable.toWeb(failing()), {}],
+  ])('is logged once when a stream %s after its first part', async (_name, stream, fields) => {
+    const { status, body, entries } = await ask((_request, reply) => reply.send(stream()));
+    expect([status, body]).toEqual([200, undefined]);
+    expect(entries).toEqual([entry(brokenOff, fields)]);
+  });
+
+  it('is logged when the answer to HEAD leaves out a stream that fails', async () => {
+    const { status, entries } = await ask((_request, reply) => reply.send(failing()), {
+      method: 'HEAD',
+    });
+    expect(status).toBe(200);
+    expect(entries).toEqual([entry(afterAnswer, { method: 'HEAD' })]);
+  });
+
+  it.each<[string, RouteHandlerMethod]>([
+    ['throws', answersAndThrows],
+    ['rejects', answersAndRejects],
+  ])('is logged once when a handler %s after it has answered', async (_name, handler) => {
+    const { status, body, entries } = await ask(handler);
+    expect([status, body]).toEqual([200, 'done']);
+    expect(entries).toEqual([entry(afterAnswer)]);
+  });
+
+  it.each<[string, (reply: Reply) => Promise<unknown>, object]>([
+    [
+      'rejects while its stream is on its way',
+      async (reply) => {
+        void reply.send(endless());
+        await wait(20);
+        throw queryError();
+      },
+      {},
+    ],
+    [
+      'writes a part itself and rejects with a status for the person',
+      async (reply) => {
+        reply.raw.writeHead(200).write('first');
+        await wait(20);
+        throw refusal();
+      },
+      { code: undefined },
+    ],
+    ['writes a stream itself that fails', (reply) => pipeline(failing(), reply.raw), {}],
+    ['writes a stream itself that stops', (reply) => pipeline(stopping(), reply.raw), stopped],
+  ])('is logged once when a handler %s', async (_name, handler, fields) => {
+    const { status, body, entries } = await ask((_request, reply) => handler(reply));
+    expect([status, body]).toEqual([200, undefined]);
+    expect(entries).toEqual([entry('A request failed', fields)]);
+  });
+
+  /** Work of a route that has nothing to do with its answer, such as writing a file. */
+  const ownWork = () =>
+    pipeline(
+      stopping(),
+      new Writable({
+        write: (_part, _encoding, done) => {
+          done();
+        },
+      }),
+    );
+
+  /** What a stream gives when another one that feeds it stops too early. */
+  const closedEarly = () => Object.assign(new Error(MARKER), { code: stopped.code });
+
+  // The same code as when the person leaves, but the whole answer had arrived.
+  it.each<[string, RouteHandlerMethod, { method?: string; hook?: object }]>([
+    [
+      'work that a handler goes on with',
+      async (_request, reply) => {
+        void reply.send('done');
+        await ownWork();
+      },
+      {},
+    ],
+    ['work of a hook', () => 'done', { hook: { onResponse: ownWork } }],
+    [
+      'a stream that HEAD leaves out',
+      (_request, reply) => reply.send(failing(closedEarly())),
+      { method: 'HEAD' },
+    ],
+  ])('is logged when %s stops too early after the answer', async (_name, handler, options) => {
+    const { status, body, entries } = await ask(handler, options);
+    const method = options.method ?? 'GET';
+    expect([status, body]).toEqual([200, method === 'HEAD' ? '' : 'done']);
+    expect(entries).toEqual([entry(afterAnswer, { method, ...stopped })]);
+  });
+
+  it('is logged once, by the first error, when the handler of a broken stream rejects too', async () => {
+    const { entries } = await ask(async (_request, reply) => {
+      void reply.send(failing());
+      await wait(40);
+      throw new Error(MARKER);
+    });
+    expect(entries).toEqual([entry(brokenOff)]);
+  });
+
+  it('is logged once when a handler throws and also wrote too much', async () => {
+    const { entries } = await ask(
+      (_request, reply) => {
+        // Large, so that it is still being sent when Node reports the second write.
+        reply.raw.end('x'.repeat(5_000_000));
+        reply.raw.write('more');
+        throw queryError();
+      },
+      // Fastify listens for errors of the answer itself only for a route with a time limit or a hook.
+      { hook: { handlerTimeout: 5_000 } },
+    );
+    expect(entries).toEqual([entry(afterAnswer)]);
+  });
+
+  it('does not cut off a complete answer that is still being sent', async () => {
+    const whole = 'x'.repeat(5_000_000);
+    const onError = (_request: unknown, reply: Reply) => {
+      reply.raw.end(whole);
+      return Promise.resolve();
+    };
+    const { status, body, entries } = await ask(throws(queryError()), { hook: { onError } });
+    expect([status, body?.length]).toEqual([200, whole.length]);
+    expect(entries).toEqual([entry('A request failed')]);
+  });
+
+  it('is not made up when a hook runs after an answer without a failure', async () => {
+    const { body, entries } = await ask(() => 'done', {
+      hook: { onResponse: () => Promise.resolve() },
+    });
+    expect([body, entries]).toEqual(['done', []]);
+  });
+
+  it('is logged once when a handler rejects before its stream has started', async () => {
+    const { status, body, entries } = await ask((_request, reply) => {
+      void reply.send(endless());
+      return Promise.reject(queryError());
+    });
+    expect([status, JSON.parse(body ?? '')]).toEqual([500, wentWrong]);
+    expect(entries).toEqual([entry('A request failed')]);
+  });
+
+  it('is logged when a hook fails after the answer, also after a failed request', async () => {
+    const hook = { onResponse: () => Promise.reject(queryError()) };
+    expect((await ask(() => 'done', { hook })).entries).toEqual([entry(afterAnswer)]);
+    expect((await ask(throws(queryError()), { hook })).entries).toEqual([
+      entry('A request failed'),
+      entry(afterAnswer),
+    ]);
+  });
+
+  it.each<[string, (reply: Reply) => unknown]>([
+    ['during a stream', (reply) => reply.send(endless())],
+    ['during a web stream', (reply) => reply.send(Readable.toWeb(endless()))],
+    [
+      'before the first part of a stream',
+      (reply) => reply.send(new Readable({ read: () => undefined })),
+    ],
+    ['while a handler writes a stream itself', (reply) => pipeline(endless(), reply.raw)],
+  ])('is no error when the person leaves %s', async (_name, handler) => {
+    // After a request with a body, Node does not call the request aborted.
+    for (const method of ['GET', 'POST'] as const) {
+      for (const leave of ['destroy', 'resetAndDestroy'] as const) {
+        const { app, logger } = setup();
+        const schema = method === 'POST' ? { body: { type: 'string' } } : {};
+        let closed = Promise.resolve();
+        app.route({
+          ...open,
+          method,
+          url: '/thing',
+          schema,
+          handler: (_request, reply) => {
+            closed = new Promise((resolve) => reply.raw.once('close', resolve));
+            setTimeout(() => socket[leave](), 20);
+            return handler(reply);
+          },
+        });
+        await app.listen({ host: '127.0.0.1', port: 0 });
+        const { port } = app.server.address() as { port: number };
+        const socket = connect(port, '127.0.0.1').resume();
+        const body =
+          method === 'POST'
+            ? 'content-type: application/json\r\ncontent-length: 2\r\n\r\n""'
+            : '\r\n';
+        socket.write(`${method} /thing HTTP/1.1\r\nhost: localhost\r\n${body}`);
+        await new Promise((resolve) => socket.once('close', resolve));
+        await closed;
+        await wait(30);
+        expect(logger.entries).toEqual([]);
+        await app.close();
+      }
+    }
+  });
+
+  it.each<[string, RouteHandlerMethod, number, string | undefined]>([
+    ['before the answer', throws(Object.assign(queryError(), { statusCode: 503 })), 503, undefined],
+    ['of a stream', (_request, reply) => reply.send(failing()), 200, 'cut'],
+    ['after part of the answer', (_request, reply) => pipeline(failing(), reply.raw), 200, 'cut'],
+    ['thrown after the answer', answersAndThrows, 200, 'done'],
+    ['rejected after the answer', answersAndRejects, 200, 'done'],
+  ])(
+    'does no harm when the log line for an error %s cannot be written',
+    async (_name, handler, status, expected) => {
+      const { app, logger } = setup();
+      const write = vi.spyOn(logger, 'error').mockImplementation(() => {
+        throw new Error(MARKER);
+      });
+      app.get('/thing', open, handler);
+      const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      try {
+        const response = await fetch(`${address}/thing`, { signal: AbortSignal.timeout(2_000) });
+        const body = await response.text().catch(() => 'cut');
+        await wait(30);
+        expect(response.status).toBe(status);
+        if (expected === undefined) expect(body).toContain('Something went wrong');
+        else expect(body).toBe(expected);
+        expect(write).toHaveBeenCalledTimes(1);
+        // An exception that nobody caught would also fail this whole test run.
+        expect((await fetch(`${address}/healthz`)).status).toBe(200);
+      } finally {
+        app.server.closeAllConnections();
+        await app.close();
+      }
+    },
+  );
+
+  it('still answers and logs an error that throws whenever it is looked at', async () => {
+    const trap = (): never => {
+      throw odd;
+    };
+    const odd: unknown = new Proxy(new Error(MARKER), { get: trap, getPrototypeOf: trap });
+    const { response, logger } = await answerOf(() => Promise.reject(odd as Error));
+    expect(response.json()).toEqual(wentWrong);
+    expect(logger.entries).toEqual([
+      entry('A request failed', { error: 'object', code: undefined }),
+    ]);
   });
 });
 

@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,8 +14,25 @@ const SCRIPT = fileURLToPath(
 const CUT_OFF = {
   ip: 'case "$*" in *address*) echo "1: lo inet 127.0.0.1/8 scope host lo";; esac',
   curl: 'exit 6',
+  python3: 'echo refused',
+  readlink: 'case "$*" in */ns/ipc) echo "ipc:[2]";; *) echo $$;; esac',
+  stat: 'echo device 12; echo device 12',
   find: '',
+  id: 'exec /usr/bin/id "$@"',
 };
+
+// What the script notes about the machine's own memory before it cuts the command off.
+const MEMORY_OUTSIDE = 'ipc:[1]\ndevice 5\ndevice 6';
+
+// Really searches, but only /dev: a search of the whole disk can take a minute. Shared memory is a file
+// system of its own inside /dev, so a search that kept to one file system would miss it here too.
+const SEARCH_DEV =
+  '[ "$1" = / ] || { echo "searched only $*"; exit; }\nshift\nexec /usr/bin/find /dev "$@"';
+
+// Runs the script's own Python, but first changes what Python sees. In CI these tests already run cut
+// off, and on another machine they do not, so without this the answer would depend on the machine.
+const pythonAfter = (change: string) =>
+  `{ cat <<'END'\nimport ctypes, errno, os, socket\n${change}\nEND\ncat; } | /usr/bin/python3 -I -`;
 
 // Runs only the part of the script that checks, with stand-ins for its tools: cutting a process off
 // needs sudo. That the whole script works is shown by the CI log.
@@ -22,24 +40,30 @@ describe.skipIf(process.platform !== 'linux')(
   '[contract-tests] checks in without-network.sh',
   () => {
     let directory: string;
+    let sharedMemory: string;
 
     beforeEach(() => {
       directory = mkdtempSync(join(tmpdir(), 'unlisted-tools-'));
+      sharedMemory = mkdtempSync('/dev/shm/unlisted-test-');
     });
 
     afterEach(() => {
       rmSync(directory, { recursive: true });
+      rmSync(sharedMemory, { recursive: true });
     });
 
-    function check(tools: Partial<typeof CUT_OFF>, githubActions = 'true') {
+    function check(
+      tools: Partial<typeof CUT_OFF>,
+      { githubActions = 'true', within = [] as string[] } = {},
+    ) {
       for (const [name, body] of Object.entries({ ...CUT_OFF, ...tools })) {
         const path = join(directory, name);
         writeFileSync(path, `#!/bin/sh\n${body}\n`);
         chmodSync(path, 0o755);
       }
       const { status, stdout, stderr } = spawnSync(
-        'bash',
-        [SCRIPT, '--inside', 'true', 'echo', 'the command ran'],
+        'env',
+        [...within, 'bash', SCRIPT, '--inside', 'true', MEMORY_OUTSIDE, 'echo', 'the command ran'],
         {
           encoding: 'utf8',
           env: {
@@ -80,7 +104,57 @@ describe.skipIf(process.platform !== 'linux')(
       ['a machine outside answers', { curl: 'exit 0' }, 'pypi.org can be reached'],
       ['a connection only times out', { curl: 'exit 28' }, 'curl ended with 28'],
       ['curl cannot run', { curl: 'exit 127' }, 'curl ended with 127'],
-      ['there is a socket file', { find: 'echo /run/some.sock' }, 'socket files: /run/some.sock'],
+      [
+        '/proc belongs to the processes outside',
+        { readlink: 'echo 4123' },
+        '/proc shows processes outside',
+      ],
+      [
+        '/proc cannot be read',
+        { readlink: 'exit 1' },
+        'could not tell whose processes /proc shows',
+      ],
+      [
+        '/proc gives an empty answer',
+        { readlink: '' },
+        'could not tell whose processes /proc shows',
+      ],
+      [
+        'it cannot be told which system calls are refused',
+        { python3: 'echo refused; exit 1' },
+        'could not tell which sockets can be made',
+      ],
+      [
+        'nothing says that the system calls are refused',
+        { python3: '' },
+        'could not tell which sockets can be made',
+      ],
+      [
+        'it shares the IPC of the machine',
+        { readlink: 'case "$*" in */ns/ipc) echo "ipc:[1]";; *) echo $$;; esac' },
+        "shared memory or /dev is the machine's own: ipc:[1]",
+      ],
+      [
+        "/dev is the machine's own",
+        { stat: 'echo device 5; echo device 12' },
+        "shared memory or /dev is the machine's own: device 5",
+      ],
+      [
+        "/dev/shm is the machine's own",
+        { stat: 'echo device 12; echo device 6' },
+        "shared memory or /dev is the machine's own: device 6",
+      ],
+      [
+        'shared memory cannot be looked at',
+        { stat: 'echo device 12; echo device 12; exit 1' },
+        'could not tell whose shared memory this is',
+      ],
+      [
+        'shared memory gives an empty answer',
+        { stat: '' },
+        'could not tell whose shared memory this is',
+      ],
+      ['there is a socket file', { find: 'echo /run/some.sock' }, 'or devices: /run/some.sock'],
       ['socket files cannot be looked for', { find: 'exit 1' }, 'could not look for socket files'],
     ])('stops before the command when %s', (_name, tools, message) => {
       const { status, stdout, stderr } = check(tools);
@@ -89,8 +163,103 @@ describe.skipIf(process.platform !== 'linux')(
       expect(stdout).toBe('');
     });
 
+    it('stops when the process has its own numbers but /proc was not mounted again', () => {
+      const { status, stdout, stderr } = check(
+        { readlink: 'exec /usr/bin/readlink "$@"' },
+        { within: ['unshare', '--user', '--pid', '--fork'] },
+      );
+      expect(stderr).toBe('without-network.sh: /proc shows processes outside\n');
+      expect(status).toBe(1);
+      expect(stdout).toBe('');
+    });
+
+    // The machine code for the 32-bit call is for this kind of processor, the one GitHub's machines have.
+    it.skipIf(process.arch !== 'x64').each<[string, string, string]>([
+      [
+        'a socket of another family can be made',
+        'made = socket.socket\nsocket.socket = lambda family, kind: made(socket.AF_UNIX if family == 40 else family, kind)',
+        'make a socket of family 40',
+      ],
+      [
+        'a socket of another family is refused only for its type',
+        'made = socket.socket\ndef refuse(family, kind):\n  if family == 40: raise OSError(errno.ESOCKTNOSUPPORT, "")\n  return made(family, kind)\nsocket.socket = refuse',
+        'make a socket of family 40',
+      ],
+      [
+        'io_uring, which can make sockets unseen, is available',
+        'class Library:\n  def syscall(self, *call):\n    ctypes.set_errno(errno.EINVAL)\n    return -1\nctypes.CDLL = lambda *_, **__: Library()',
+        'use io_uring',
+      ],
+      [
+        'system calls of another kind, which the limits do not cover, are available',
+        'os.waitpid = lambda *_: (0, 0)',
+        'make 32-bit system calls, make x32 system calls',
+      ],
+    ])('stops when %s', (_name, change, message) => {
+      const { status, stdout, stderr } = check({ python3: pythonAfter(change) });
+      expect(stderr).toContain('the command can still ');
+      expect(stderr).toContain(message);
+      expect(status).toBe(1);
+      expect(stdout).toBe('');
+    });
+
+    it('stops when there is a named pipe in shared memory', () => {
+      const pipe = join(sharedMemory, 'some.pipe');
+      expect(spawnSync('mkfifo', [pipe]).status).toBe(0);
+      const { status, stdout, stderr } = check({ find: SEARCH_DEV });
+      expect(stderr).toContain(`${pipe} (a named pipe)\n`);
+      expect(status).toBe(1);
+      expect(stdout).toBe('');
+    });
+
+    // Only root can make a device, so this looks at /dev by another name, which is not on the short list.
+    it('stops when there is a device outside the short list', () => {
+      const { status, stdout, stderr } = check({
+        find: 'shift\nexec /usr/bin/find /proc/self/root/dev "$@"',
+      });
+      expect(stderr).toContain('/proc/self/root/dev/null (a device)\n');
+      expect(status).toBe(1);
+      expect(stdout).toBe('');
+    });
+
+    it('accepts the devices on the short list', () => {
+      const { stderr } = check({ find: SEARCH_DEV });
+      expect(stderr).not.toMatch(/^(.*: )?\/dev\/(null|zero|full|random|urandom|tty) /m);
+    });
+
+    it('stops when there is a socket file in shared memory', async () => {
+      const socket = join(sharedMemory, 'some.sock');
+      const server = createServer();
+      await new Promise<void>((resolve) => server.listen(socket, resolve));
+      try {
+        const { status, stdout, stderr } = check({ find: SEARCH_DEV });
+        expect(stderr).toContain(`${socket} (a socket file)\n`);
+        expect(status).toBe(1);
+        expect(stdout).toBe('');
+      } finally {
+        server.close();
+      }
+    });
+
+    // Root can list every folder, so there is nothing to find for it.
+    it.skipIf(process.getuid?.() === 0).each<[string, number, Partial<typeof CUT_OFF>]>([
+      // The test cannot make a folder of someone else's, so the script is told that the user is another.
+      ["is someone else's and can be entered but not listed", 0o111, { id: 'echo 1' }],
+      ['is closed, but by the user, who can open it', 0o000, {}],
+    ])('stops when a folder that %s could hide a socket file', (_name, mode, tools) => {
+      const folder = join(sharedMemory, 'closed');
+      mkdirSync(folder);
+      chmodSync(folder, mode);
+      const { status, stdout, stderr } = check({ find: SEARCH_DEV, ...tools });
+      chmodSync(folder, 0o700);
+      expect(stderr).toContain(`${folder} (a folder that cannot be searched)\n`);
+      expect(stderr).toContain('add its folder to "hidden" in this script');
+      expect(status).toBe(1);
+      expect(stdout).toBe('');
+    });
+
     it('stops when the environment was lost on the way', () => {
-      expect(check({}, '')).toMatchObject({
+      expect(check({}, { githubActions: '' })).toMatchObject({
         status: 1,
         stdout: '',
         stderr: 'without-network.sh: the environment was not passed on\n',

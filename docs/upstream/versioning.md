@@ -19,7 +19,17 @@ pip refuses a file whose hash differs. Install it into its own virtual environme
 
 ## Tests that run the real release
 
-CI installs the pinned release for every pull request and runs the whole test suite with it, through [`.github/scripts/without-network.sh`](../../.github/scripts/without-network.sh). That script removes every network except a loopback, hides other processes and the sockets in `/run` and `/tmp`, and makes the disk read-only except `node_modules` and the job summary. It checks this first, and stops if a check fails or cannot be made. A hostile release could still change `node_modules` or what the tests report, so no step may follow that one.
+CI installs the pinned release for every pull request and runs the whole test suite with it, through [`.github/scripts/without-network.sh`](../../.github/scripts/without-network.sh). That script takes away or replaces every way out that we know of, checks each one before the command starts, and stops if a check fails or cannot be made:
+
+- **Network:** only a loopback is left. Only Unix, IPv4, IPv6 and netlink sockets can be made, because others, such as those that connect a virtual machine to its host, do not belong to the separated network. systemd sets this limit. `io_uring` and 32-bit system calls, which could get around it, are refused.
+- **Other processes and shared memory:** other processes are hidden, and shared memory is the command's own.
+- **Devices:** `/dev` holds only `null`, `zero`, `full`, `random`, `urandom`, `tty` and terminals of its own.
+- **Disk:** read-only except `node_modules` and the job summary. `/run`, `/tmp`, `/var`, `/snap`, `/sys/kernel/security` and the Android tools are empty.
+- **Socket files and named pipes:** these can reach a service outside without a network, even on a read-only disk. The script searches the whole machine for them, and for other devices.
+
+A folder that can be entered but not listed could hide a socket file. GitHub's machines differ in which ones they have, so the script finds them, covers each with an empty folder and prints its name; the search afterwards stops if one is left. If a test fails because it needs such a folder, its name is in the log. If the search stops at a socket file, a named pipe or a device, and no test needs its folder, add the folder to the `hidden` list in the script.
+
+A hostile release could still change `node_modules` or what the tests report, so no step may follow that one.
 
 A test that runs upstream gets its directory from `liveUpstreamDirectory` in `packages/upstream-adapter/src/live-upstream.test-helper.ts`. Without `UNLISTED_UPSTREAM_DIR` it is skipped with a message on a developer's machine, and fails in CI. With it, it fails if the process has any network.
 

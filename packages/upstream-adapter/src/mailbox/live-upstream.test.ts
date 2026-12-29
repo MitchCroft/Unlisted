@@ -340,6 +340,7 @@ describe
 
         const SECURITY = 'FDB_IMAP_SECURITY must be ssl or starttls';
         const PORT = 'FDB_IMAP_PORT must be a port number';
+        const HOST = 'Enter the IMAP server name or host:port';
         const IMPLICIT = { port: 993, implicit: true };
         it.for<[Record<string, string>, object | string]>([
           [{}, IMPLICIT],
@@ -362,6 +363,13 @@ describe
           [{ FDB_IMAP_PORT: '65536' }, PORT],
           [{ FDB_IMAP_PORT: ' 993' }, PORT],
           [{ FDB_IMAP_PORT: '993\n' }, PORT],
+          // The odd spellings of 127.0.0.1 pass as names. The app refuses them.
+          [{ FDB_IMAP_HOST: '127.1' }, { host: '127.1' }],
+          [{ FDB_IMAP_HOST: '0177.0.0.1' }, { host: '0177.0.0.1' }],
+          [{ FDB_IMAP_HOST: ' LOCALHOST\n' }, { host: 'localhost' }],
+          [{ FDB_IMAP_HOST: '[0:0:0:0:0:0:0:1]' }, { host: '::1' }],
+          [{ FDB_IMAP_HOST: '::1' }, HOST],
+          [{ FDB_IMAP_HOST: 'localhost.' }, HOST],
         ])('upstream itself reads %j as %j', ([settings, expected]) => {
           // The app refuses most of these before upstream sees them, so upstream is asked directly.
           const answer = execFileSync(upstream.python, ['-I', '-c', READ_ENDPOINT], {
@@ -439,6 +447,23 @@ describe
             await person.call('fdb_send', { accept_warning: 'yes' });
             expect(await person.states(letters)).toEqual(['sent']);
             expect(await person.checkInbox()).toMatchObject({ new_replies: 0 });
+          },
+        );
+
+        it.for([
+          ['a letter outside ASCII', 'zo\u00e9@example.org'],
+          ['an invisible character', 'zoe@example.org\u200b'],
+        ] as const)(
+          'a user name with %s stops sending and reading before the login, so the app refuses it',
+          async ([, username], test) => {
+            const person = await create(test, { brokers: [ALPHA] });
+            await person.writeLetters({ limit: '1' });
+            const before = person.savedState;
+            person.settings = { FDB_SMTP_USER: username };
+            const reason = "'ascii' codec can't encode character";
+            expect(await person.refusal('fdb_send', { accept_warning: 'yes' })).toContain(reason);
+            expect(await person.refusal('fdb_check_inbox')).toContain(reason);
+            expect(person.savedState).toBe(before);
           },
         );
 

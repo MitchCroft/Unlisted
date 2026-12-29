@@ -6,7 +6,7 @@ All of them are written against the pinned release, `1.0.0.post202612281558`.
 
 ## The order I would send them
 
-The first four fix how it behaves today. The next six add an option. The last guards against a problem that has not happened yet.
+The first four fix how it behaves today. The next six add an option. Number 11 guards against a problem that has not happened yet. Number 12 was added later, so its place in the order is not a judgement.
 
 | #   | Proposal                                                                  | Kind   | Matters to Unlisted |
 | --- | ------------------------------------------------------------------------- | ------ | ------------------- |
@@ -21,6 +21,7 @@ The first four fix how it behaves today. The next six add an option. The last gu
 | 9   | [Use the shipped broker list without downloading](09-no-download.md)      | Option | Low                 |
 | 10  | [Print `list` as JSON](10-list-json.md)                                   | Option | Low                 |
 | 11  | [Refuse records written by a newer version](11-records-version.md)        | Guard  | Medium              |
+| 12  | [Let a parent or guardian write for their child](12-guardian-wording.md)  | Option | Medium              |
 
 **What matters most to Unlisted, and why:**
 
@@ -34,15 +35,15 @@ The first four fix how it behaves today. The next six add an option. The last gu
 - Send 4 and 6 later.
 - Drop 9 and 10, and hold 11.
 - Keep 8 only as a follow-up to 3.
-- The reviewer made no suggestion about 7.
+- The reviewer made no suggestion about 7, and had not seen 12.
 
 Numbers 8 to 10 save Unlisted little, because it uses the MCP server and reads `state.json` itself. Leave them out if you want to ask for less.
 
 ## What was checked, and what was not
 
 - **Checked by reading** the pinned release: every claim about how the tool works today. The published package and the public commit it was built from differ only in the version stamp.
-- **Checked by running:** the behaviour in 1 to 4, and the wait in 8, is recorded by tests that run the real release with no network and a fake mail server. For 2, the test does the same through `fdb_send`, not `send`. Each draft names its source.
-- **Not run:** the suggested changes, the example tests, and the exact steps to reproduce in 1, 3, 5 to 7 and 9 to 11. Upstream's own test suite has not been run with any of these changes. **Do this before sending a pull request.** An issue can go out without it, because each draft says that the code has not been run.
+- **Checked by running:** the behaviour in 1 to 4, and the wait in 8, is recorded by tests that run the real release with no network and a fake mail server. For 2, the test does the same through `fdb_send`, not `send`. Each draft names its source. For 12, the change itself was run too, with upstream's own test suite and no network.
+- **Not run:** the suggested changes, the example tests, and the exact steps to reproduce in 1, 3, 5 to 7 and 9 to 11. Upstream's own test suite has not been run with any of these changes, except 12. **Do this before sending a pull request.** An issue can go out without it, because each draft says what has not been run.
 - **Duplicates:** I looked through the first pages of upstream's public issue and pull request lists and found none of these. The older pages were not searched, so search once more before sending.
 
 ## Running the steps safely
