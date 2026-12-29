@@ -3,7 +3,7 @@
 ## For the owner (not for sending)
 
 - **Matters to Unlisted: low.** It uses `fdb_send`, which already takes the answer. Leave this out if you want to ask for less.
-- **Checked:** the send-path tests in #114 (in review) show `letters` waiting for an answer that never comes, and holding the lock while it waits.
+- **Checked:** the send-path tests in #114 show `letters` waiting for an answer that never comes, and holding the lock while it waits.
 - **Not checked:** the change has not been run.
 - **Send it only as a follow-up to number 3,** if at all. If 3 is accepted, `letters` asks more people again, and an unattended one would wait. Number 3 is a private report, so keep its details out of this one until upstream has dealt with it.
 

@@ -3,7 +3,7 @@
 ## For the owner (not for sending)
 
 - **Matters to Unlisted: high.** You decided that the app never resends by itself after a failed send, and warns that one letter may arrive twice. This would give upstream's own users the same warning, and name the letter.
-- **Checked:** reproduced with the pinned release and a fake mail server. See the send-path tests in #114 (in review) and `packages/upstream-adapter/src/mcp/live-upstream.test.ts`. The code was read too.
+- **Checked:** reproduced with the pinned release and a fake mail server. See the send-path tests in #114 and `packages/upstream-adapter/src/mcp/live-upstream.test.ts`. The code was read too.
 - **Not checked:** the change below. It does not prevent the second copy; it only stops the wrong promise. Preventing it would need a record of each letter before it goes, which is a larger change.
 - **SMTP only.** For Gmail and Microsoft sign-in, upstream already says to check your sent mail before retrying. That is a good argument for this.
 

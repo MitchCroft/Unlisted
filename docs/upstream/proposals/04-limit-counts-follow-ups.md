@@ -3,7 +3,7 @@
 ## For the owner (not for sending)
 
 - **Matters to Unlisted: medium.** You decided to send in small batches. A small limit does not give that today, so the app has to count the waiting follow-ups itself.
-- **Checked:** the send-path tests in #114 (in review): `send --limit 1` with two answers and two first letters waiting sent three. The review of #114 confirmed that nothing else caps a run, and what a limit of 0 does.
+- **Checked:** the send-path tests in #114: `send --limit 1` with two answers and two first letters waiting sent three. The review of #114 confirmed that nothing else caps a run, and what a limit of 0 does.
 - **Not checked:** the change. It also changes `auto --send` and `send --limit 0`; the draft says how.
 - **Expect a discussion.** Letting follow-ups through may be on purpose, because they are part of a request that is already running.
 
