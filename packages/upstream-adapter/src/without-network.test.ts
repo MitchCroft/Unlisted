@@ -115,7 +115,7 @@ describe.skipIf(process.platform !== 'linux')(
     it('stops when the process has its own numbers but /proc was not mounted again', () => {
       const { status, stdout, stderr } = check(
         { readlink: 'exec /usr/bin/readlink "$@"' },
-        { within: ['unshare', '--user', '--map-current-user', '--pid', '--fork'] },
+        { within: ['unshare', '--user', '--pid', '--fork'] },
       );
       expect(stderr).toBe('without-network.sh: /proc shows processes outside\n');
       expect(status).toBe(1);

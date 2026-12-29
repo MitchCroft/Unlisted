@@ -81,18 +81,23 @@ jobs:
       - name: PROBE
         run: |
           cat > "$RUNNER_TEMP/probe.sh" <<'EOF'
-          echo "== user"; time find / -ignore_readdir_race -path /proc -prune -o -type s -printf '%p %M %u (socket)\n' -o -type d ! \( -readable -executable \) -prune \( -executable -o -uid "$(id -u)" \) -printf '%p %M %u (closed)\n'
-          echo "status $?"
-          echo "== writable"; time find / -ignore_readdir_race -path /proc -prune -o -path '*/node_modules' -prune -o \( -type d -o -type f \) -writable -print 2>/dev/null | while read -r f; do [ -w "$f" ] && echo "$f"; done | head -40
-          echo "== devices"; find /dev -writable ! -type l ! -type d | head -60
-          echo "== mounts"; cut -d' ' -f5,6,9- /proc/self/mountinfo
-          python3 -I -c 'import socket;s=socket.socket(socket.AF_VSOCK,socket.SOCK_STREAM);s.settimeout(3);print("vsock made");print(s.connect_ex((2,80)))'
-          unshare --user --map-current-user --pid --fork echo userns ok
+          export TIMEFORMAT='%R s'
+          case $1 in
+          a) echo "== one"; time find / -ignore_readdir_race -path /proc -prune -o -type s -print -o -type d ! \( -readable -executable \) -prune \( -executable -o -uid $(id -u) \) -print ;;
+          b) echo "== parallel 8"; time ls -d /* /usr/* /usr/local/* /usr/local/lib/* /opt/* | wc -l
+             time find / -mindepth 1 -maxdepth 4 -type d ! -path '/proc*' -print0 2>/dev/null | xargs -0 -P 16 -n 200 ls -d >/dev/null
+             time find / -ignore_readdir_race -path /proc -prune -o -type s -print -o -type d ! \( -readable -executable \) -prune \( -executable -o -uid $(id -u) \) -print ;;
+          c) echo "== parts"; for d in /usr/local/lib/android /usr/local /usr/share /usr /opt /home /etc /sys /; do echo "$d"; time find $d -path /proc -prune -o -type s -print 2>/dev/null; done ;;
+          esac
+          unshare --user --pid --fork echo userns-nomap ok
           EOF
+          for v in a b c; do
+          sudo sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'
           sudo unshare --net --mount --pid --fork --mount-proc -- bash -c '
-            mount -t tmpfs tmpfs /run; cp "$1" /run/probe.sh; mount -t tmpfs tmpfs /tmp; mount -o remount,bind,ro /
-            echo "== root"; time find / -ignore_readdir_race -path /proc -prune -o -type s -print; echo "status $?"
-            exec setpriv --reuid "$2" --regid "$2" --clear-groups --no-new-privs env HOME=$HOME bash /run/probe.sh' x "$RUNNER_TEMP/probe.sh" "$(id -u)"
+            mount -t tmpfs tmpfs /run; cp "$1" /run/probe.sh; mount -t tmpfs tmpfs /tmp; mount -t tmpfs -o mode=755 tmpfs /var; mount -o remount,bind,ro /
+            exec setpriv --reuid "$2" --regid "$2" --clear-groups --no-new-privs env HOME=$HOME bash /run/probe.sh "$3"' x "$RUNNER_TEMP/probe.sh" "$(id -u)" $v
+          done
+          sudo sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'; true
         shell: bash {0}
       - name: Test without a network
         run: bash .github/scripts/without-network.sh npm test

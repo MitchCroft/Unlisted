@@ -28,6 +28,7 @@ if [ "${1:-}" != --inside ]; then
     done
     mount -t tmpfs tmpfs /run
     mount -t tmpfs tmpfs /tmp
+    mount -t tmpfs -o mode=755 tmpfs /var
     mount -o remount,bind,ro /
     exec setpriv --reuid "$2" --regid "$3" --clear-groups --no-new-privs \
       env --ignore-environment "${environment[@]}" bash "$4" --inside "${@:5}"
