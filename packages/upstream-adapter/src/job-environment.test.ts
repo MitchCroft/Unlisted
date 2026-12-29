@@ -1,5 +1,23 @@
+import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { buildJobEnvironment, type MailEnvironment } from './job-environment.js';
+import { buildJobEnvironment, type MailEnvironment, type MailVariable } from './job-environment.js';
+
+const build = (mail: MailEnvironment): Record<string, string> =>
+  buildJobEnvironment({ home: '/data/people/p1', mail, inherited: {} });
+
+/** What a stored setting could hold in spite of the types. */
+const buildUnchecked = (name: string, value: unknown): (() => unknown) => {
+  return () => build({ [name]: value });
+};
+
+function errorOf(work: () => unknown): Error {
+  try {
+    work();
+  } catch (error) {
+    if (error instanceof Error) return error;
+  }
+  throw new Error('Expected an error');
+}
 
 describe('[isolation-rule-5] buildJobEnvironment', () => {
   it('contains only FDB_HOME, the allowed inherited variables and the mail variables', () => {
@@ -31,17 +49,12 @@ describe('[isolation-rule-5] buildJobEnvironment', () => {
   });
 });
 
-describe('[isolation-rule-5] the port and security mode for reading mail', () => {
-  const build = (mail: MailEnvironment): Record<string, string> =>
-    buildJobEnvironment({ home: '/data/people/p1', mail, inherited: {} });
-
-  /** What a stored setting could hold in spite of the types. */
-  const buildUnchecked = (name: string, value: unknown): (() => unknown) => {
-    return () => build({ [name]: value });
-  };
-
-  it.each(['ssl', 'starttls'] as const)('passes on a port and the mode %s', (security) => {
+describe('[isolation-rule-5] the ports and security modes', () => {
+  it.each(['ssl', 'starttls'] as const)('passes on the ports and the mode %s', (security) => {
     const mail = {
+      FDB_SMTP_HOST: 'smtp.example.org',
+      FDB_SMTP_PORT: '2587',
+      FDB_SMTP_SECURITY: security,
       FDB_IMAP_HOST: 'imap.example.org',
       FDB_IMAP_PORT: '1143',
       FDB_IMAP_SECURITY: security,
@@ -49,15 +62,14 @@ describe('[isolation-rule-5] the port and security mode for reading mail', () =>
     expect(build(mail)).toEqual({ FDB_HOME: '/data/people/p1', ...mail });
   });
 
-  it('leaves both out when they are not given, so upstream uses implicit TLS on port 993', () => {
-    expect(Object.keys(build({ FDB_IMAP_HOST: 'imap.example.org' }))).toEqual([
-      'FDB_HOME',
-      'FDB_IMAP_HOST',
-    ]);
+  it('leaves them out when they are not given, so upstream uses its own', () => {
+    const hosts = { FDB_SMTP_HOST: 'smtp.example.org', FDB_IMAP_HOST: 'imap.example.org' };
+    expect(build(hosts)).toEqual({ FDB_HOME: '/data/people/p1', ...hosts });
   });
 
   it.each(['1', '993', '65535'])('accepts port %s', (port) => {
-    expect(build({ FDB_IMAP_PORT: port })).toMatchObject({ FDB_IMAP_PORT: port });
+    const ports = { FDB_SMTP_PORT: port, FDB_IMAP_PORT: port };
+    expect(build(ports)).toMatchObject(ports);
   });
 
   it.each([
@@ -78,7 +90,8 @@ describe('[isolation-rule-5] the port and security mode for reading mail', () =>
     993,
     undefined,
   ])('refuses the port %j', (port) => {
-    expect(buildUnchecked('FDB_IMAP_PORT', port)).toThrow(/^FDB_IMAP_PORT must be/);
+    expect(buildUnchecked('FDB_IMAP_PORT', port)).toThrow(/^FDB_IMAP_PORT must be a port/);
+    expect(buildUnchecked('FDB_SMTP_PORT', port)).toThrow(/^FDB_SMTP_PORT must be a port/);
   });
 
   it.each([
@@ -94,12 +107,18 @@ describe('[isolation-rule-5] the port and security mode for reading mail', () =>
     'ssl\0FDB_HOME=/data/people/p2',
     ['ssl'],
     undefined,
-  ])('refuses the security mode %j, so no job can ask for an unencrypted mailbox', (security) => {
-    expect(buildUnchecked('FDB_IMAP_SECURITY', security)).toThrow(/^FDB_IMAP_SECURITY must be/);
+  ])('refuses the security mode %j, so no job can ask for unencrypted mail', (security) => {
+    expect(buildUnchecked('FDB_IMAP_SECURITY', security)).toThrow(/^FDB_IMAP_SECURITY must be ssl/);
+    expect(buildUnchecked('FDB_SMTP_SECURITY', security)).toThrow(/^FDB_SMTP_SECURITY must be ssl/);
   });
 
   it('does not repeat a refused value, which could be a password in the wrong field', () => {
-    for (const name of ['FDB_IMAP_PORT', 'FDB_IMAP_SECURITY']) {
+    for (const name of [
+      'FDB_SMTP_PORT',
+      'FDB_SMTP_SECURITY',
+      'FDB_IMAP_PORT',
+      'FDB_IMAP_SECURITY',
+    ]) {
       expect(buildUnchecked(name, 'synthetic-password')).not.toThrow(/synthetic-password/);
     }
   });
@@ -110,7 +129,129 @@ describe('[isolation-rule-5] the port and security mode for reading mail', () =>
     // @ts-expect-error Nor is a second password.
     const password: MailEnvironment = { FDB_IMAP_PASS: 'synthetic-password' };
     // @ts-expect-error Upstream has no such mode, and the app must not offer one.
-    const security: MailEnvironment = { FDB_IMAP_SECURITY: 'none' };
-    expect([user, password, security]).toHaveLength(3);
+    const reading: MailEnvironment = { FDB_IMAP_SECURITY: 'none' };
+    // @ts-expect-error Nor for sending.
+    const sending: MailEnvironment = { FDB_SMTP_SECURITY: 'none' };
+    expect([user, password, reading, sending]).toHaveLength(4);
+  });
+});
+
+describe('[isolation-rule-5] every mail setting', () => {
+  const VALID: Required<MailEnvironment> = {
+    FDB_SMTP_HOST: 'smtp.example.org',
+    FDB_SMTP_PORT: '587',
+    FDB_SMTP_SECURITY: 'starttls',
+    FDB_SMTP_USER: 'zoe@example.org',
+    // Unusual, but a password may hold it: only control characters are refused.
+    FDB_SMTP_PASS: ` p\u00e4ss "w$rd'\\ %s {} ,=\u00a0\u{1f511} `,
+    FDB_IMAP_HOST: 'imap.example.org:993',
+    FDB_IMAP_PORT: '993',
+    FDB_IMAP_SECURITY: 'ssl',
+    FDB_IMAP_FOLDERS: 'INBOX, [Gmail]/Spam, Entw\u00fcrfe',
+    FDB_MAIL_CA_FILE: '/etc/ssl/mail server.pem',
+  };
+  const NAMES = Object.keys(VALID) as MailVariable[];
+
+  it('is passed on exactly as it is', () => {
+    expect(build(VALID)).toEqual({ FDB_HOME: '/data/people/p1', ...VALID });
+  });
+
+  // Unusual characters, and a part on each side of the one that is refused.
+  const PARTS = ['v\u00f6r-%s-$&', '\u{1f511}-n\u00e4ch-{}'] as const;
+
+  function expectNothingRepeated(error: Error): void {
+    const shown = [
+      error.message,
+      error.stack,
+      String(error.cause),
+      JSON.stringify(error),
+      inspect(error, { showHidden: true, depth: null }),
+    ].join('\n');
+    for (const part of PARTS) expect(shown).not.toContain(part);
+    expect(error.cause).toBeUndefined();
+  }
+
+  describe.each(NAMES)('%s', (name) => {
+    it.each([
+      '\0',
+      '\n',
+      '\r',
+      '\r\nFDB_HOME=/data/people/p2',
+      '\t',
+      '\u001b',
+      '\u007f',
+      '\u0085',
+      '\u2028',
+      '\u2029',
+      '\ud800',
+    ])('is refused with %j in it, by an error that names it and not its value', (character) => {
+      const error = errorOf(buildUnchecked(name, PARTS.join(character)));
+      expect(error.message).toMatch(new RegExp(`^${name} must `));
+      expectNothingRepeated(error);
+    });
+
+    it.each(['\0', '\n'])('is refused with %j at the end of a good value', (character) => {
+      expect(buildUnchecked(name, `${VALID[name]}${character}`)).toThrow(`${name} must `);
+    });
+
+    it.each([undefined, null, 993, [PARTS[0]], { text: PARTS[0] }])(
+      'is refused when it is not text (%j)',
+      (value) => {
+        const error = errorOf(buildUnchecked(name, value));
+        expect(error.message).toMatch(new RegExp(`^${name} must `));
+        expectNothingRepeated(error);
+      },
+    );
+  });
+
+  it.each(['', ' ', ',', ' , ,', '\u00a0'])(
+    'refuses the folders %j, with which upstream would read no mail and not say so',
+    (folders) => {
+      expect(buildUnchecked('FDB_IMAP_FOLDERS', folders)).toThrow(
+        /^FDB_IMAP_FOLDERS must name at least one folder, or be left out$/,
+      );
+    },
+  );
+
+  it.each([
+    'FDB_HOME',
+    'FDB_IMAP_USER',
+    'FDB_IMAP_PASS',
+    'FDB_IMAP_SSL',
+    'FDB_SMTP_SSL',
+    'FDB_GMAIL_ACCESS_TOKEN',
+  ])('refuses %s, which is not on the list', (name) => {
+    const error = errorOf(buildUnchecked(name, PARTS[0]));
+    expect(error.message).toBe(`${name} is not a mail setting that a job may get`);
+    expectNothingRepeated(error);
+  });
+
+  it.each([
+    'PATH',
+    'PYTHONPATH',
+    'fdb_smtp_pass',
+    'FDB_SMTP_PASS ',
+    'FDB_SMTP_PASS\n',
+    'constructor',
+    'toString',
+    '__proto__',
+    '',
+    PARTS[0],
+    `FDB_${PARTS[1]}`,
+  ])(
+    'refuses %j without repeating it, because it does not look like a name of upstream',
+    (name) => {
+      // JSON.parse, as for a stored setting, makes __proto__ a name like any other.
+      const mail = JSON.parse(`{${JSON.stringify(name)}:"value"}`) as MailEnvironment;
+      const error = errorOf(() => build(mail));
+      expect(error.message).toBe('There is a mail setting with a name that a job may not get');
+      expectNothingRepeated(error);
+    },
+  );
+
+  it('refuses a setting that is not on the list also beside good ones', () => {
+    const stored = { ...VALID, FDB_HOME: '/data/people/p2' };
+    // This compiles, so the types alone do not keep it out.
+    expect(() => build(stored)).toThrow(/^FDB_HOME is not a mail setting/);
   });
 });
