@@ -6,6 +6,27 @@ import type { FastifyInstance, FastifyRequest, RouteOptions } from 'fastify';
  * rules, rule 1). Headers are not covered: every request carries some that no route declares.
  */
 
+/**
+ * What a route does with query fields it does not declare. Without a setting, as on almost every
+ * route, the request is refused. `ignore` is for addresses that other services link to and may add
+ * fields to, such as the return address of a login. It never applies to a body.
+ */
+export type UnknownQuery = 'ignore';
+
+/**
+ * Removes the query fields that a route set to ignore them does not declare. Only `request.query`
+ * is cleaned: the raw address in `request.url` still has them, so a handler must not read it.
+ */
+export function dropIgnoredQuery(request: FastifyRequest): void {
+  const { config, schema } = request.routeOptions;
+  const { query } = request;
+  if (config.unknownQuery !== 'ignore' || typeof query !== 'object' || query === null) return;
+  const declared = hasKey(schema?.querystring, 'properties') ? schema.querystring.properties : {};
+  for (const name of Object.keys(query)) {
+    if (!Object.hasOwn(declared ?? {}, name)) Reflect.deleteProperty(query, name);
+  }
+}
+
 /** Says what a request carries that its route has no schema for, or nothing. */
 export function undeclaredInput(request: FastifyRequest): 'query' | 'body' | undefined {
   const { schema } = request.routeOptions;
@@ -29,6 +50,21 @@ export function undeclaredInput(request: FastifyRequest): 'query' | 'body' | und
 export function openInputProblems(route: RouteOptions, scope: FastifyInstance): string[] {
   const problems: string[] = [];
   const { schema } = route;
+  const unknownQuery: unknown = route.config?.unknownQuery;
+  if (unknownQuery !== undefined && unknownQuery !== 'ignore') {
+    problems.push("has an unknownQuery setting other than 'ignore'; leave it out to refuse them");
+  }
+  // With this keyword, `properties` next to it names every field that the schema can accept.
+  const query = schema?.querystring;
+  if (
+    unknownQuery === 'ignore' &&
+    query !== undefined &&
+    !(hasKey(query, 'additionalProperties') && query.additionalProperties === false)
+  ) {
+    problems.push(
+      'ignores unknown query fields, so its query schema must list the known ones itself: properties and additionalProperties: false, not inside a reference or an alternative',
+    );
+  }
   if (hasKey(schema?.body, 'content')) {
     problems.push(
       'describes its body by content type, so a body of any other type would not be checked',
