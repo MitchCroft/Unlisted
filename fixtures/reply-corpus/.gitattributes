@@ -1,0 +1,2 @@
+# fixtures/** is hidden from diffs. This folder is reviewed line by line when upstream changes.
+* diff

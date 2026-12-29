@@ -13,6 +13,8 @@ How each fact was established is in [method-and-lab.md](method-and-lab.md). Anyt
 - Data files: `brokers.json`, `more_brokers.json`, `platforms.json`, `learned.json`, `batch_markets.json`, `broker_types.json`, `telecom.json`.
 - No git tags. The code's `VERSION` stays `1.0.0`. The identity of a release is the full PyPI post-release string.
 - 141 post-releases between 2 and 28 Dec, up to nine in one day. 208 commits between 16 and 28 Dec (177 non-merge). Of the 177 non-merge commits: 94 changed only code, 24 changed code and data, 23 changed only data, 36 touched neither (tests, documents, CI).
+- **Every wheel has a changed `.py` file.** The full version is stamped into `__init__.py` (`VERSION = '1.0.0.post...'`), so a plain "did any `.py` file change" test would call every release code. With the stamp set aside, 11 of the 140 steps between consecutive post-release wheels on PyPI (all 141, checked 29 Dec) changed only data. The very first wheel, plain `1.0.0`, is refused because it is not a post-release. The wheels before the package had a `data/` folder keep their lists beside the modules.
+- **The wheels are plain zip archives.** In all 142, every byte belongs to an entry, the file list or the end record: no comments, extra fields, flags, gaps, folder entries or links, only ASCII names, and `RECORD` matches the files exactly. The classifier refuses anything else, because Python can read an odd archive differently (seen in tests with made-up wheels: a second file list hidden in a comment, and a Unicode Path field that renames a data file to a module).
 - Workflows: `publish.yml` publishes on code merges and weekly when lists change. Others: check-addresses, update-brokers, remind-refresh, backup-codeberg, tests.
 - `pip install fuck-data-brokers==<exact>` works with no dependencies.
 - The persona and browser modules were moved off the main branch on 14 Dec.
@@ -77,7 +79,14 @@ The warning "Some of these companies may not have you yet. This letter gives the
 ## 7. Reply handling
 
 - `replies.classify(text)` is regex-based. Sample results seen: "government-issued photo ID" gave `wants_id` and queued an answer; "verification link" gave `unclear`; "unsubscribed" gave `unclear`; "driver licence" gave `unclear`; an out-of-office message gave `received`. 6 of 10 sample texts gave the expected class. A misread is therefore normal, which is why answers are held for review.
-- The classifier's internals (`replies`) were not read.
+- **The reply corpus** ([../../fixtures/reply-corpus](../../fixtures/reply-corpus/README.md)) holds 915 texts with the class the pinned version gives each. A test replays them and reports each change. The points below come from it and from reading `replies.classify`.
+- **There are twelve classes.** The first research missed `suppressed`: the broker reports an opt-out, and deletion is unconfirmed.
+- **The misreads found so far all come back as `unclear`.** Of 40 replies in ordinary wording, 21 were read as a careful reader would and 19 came back `unclear`. None was read as a wrong class. The 40 were chosen to look for gaps, so this is not an error rate.
+- **An ID demand that names only a "driver licence", "driving licence" or "driver license" is `unclear`,** so no refusal is drafted. The rule needs the "s" of "driver's licence". This is the usual Australian and British wording. "Identity card" is not matched either.
+- **The `unclear` seen for "verification link" could not be reproduced.** The exact text of the first research was not kept, and the six sentences tried since (four of them with those words) are all `click_link`. A bare "you have been unsubscribed" is still `unclear`, in line with upstream's own tests, which say that coming off a mailing list is not a deletion.
+- **An out-of-office reply is `unclear` by itself.** It is `received` when its text also has receipt wording, such as "thank you for your email". An "Out of office:" or "Automatic reply:" subject does not make it `received`: "Automatic reply: I am out of the office until Monday" is `unclear`. Such a subject at the start of the text, or a mail marked as automatic by its headers, does one thing only: a reply that would be `refused` becomes `received`.
+- **The classifier moves fast.** `1.0.0.post202612161956` (16 Dec) reads 194 of the 915 texts differently from the pinned version, 35 of them as an answer that closes the request where the pinned version keeps it open. For example, it read "Your email address has been removed from our mailing list" as `done`. Most of the texts are upstream's tests for fixes made since, so a large difference is expected.
+- `classify` also takes rules a person taught, whether the mail was sent automatically, the letter that was answered and the company's name. The corpus uses none of these, so a real reply can be read differently: `read_reply` first removes sentences quoted from our own letters, then passes all four.
 - Newer request states exist beyond the first design: `suppressed`, `form_blocked`, `form_followup`, `id_wall`. They have no place in the status mapping yet (see `mapStatus`, which returns `unmapped`).
 
 ## 8. Network use per command
@@ -120,7 +129,7 @@ With outside network blocked and logged:
 - Gmail and Microsoft OAuth sending and reading.
 - Gmail with an app password: sending limits, and whether it accepts alias From addresses.
 - `reply_only` end to end.
-- Unread modules: `replies`, `registry`, `laws`, `templates`, `regions`, `coverage`, `batch`, `formcheck`, `telecom`, `simplelogin`, `cloudmail`, `gmail`, `mailapi`.
+- Unread modules: `replies` (apart from `classify`), `registry`, `laws`, `templates`, `regions`, `coverage`, `batch`, `formcheck`, `telecom`, `simplelogin`, `cloudmail`, `gmail`, `mailapi`.
 - Whether upstream fixed the findings in its security analysis.
 - Wrong password, server down, mid-batch interruption.
 - The file lock on network or bind-mounted volumes (tested only on a local disk).

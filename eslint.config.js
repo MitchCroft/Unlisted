@@ -37,12 +37,26 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ['node:*', 'fastify', 'react', 'react-dom', 'drizzle-orm*'],
+              group: [
+                'node:*',
+                'fastify',
+                'react',
+                'react-dom',
+                'drizzle-orm*',
+                'better-sqlite3',
+                'pg',
+                '@electric-sql/pglite',
+              ],
               message:
                 'packages/core must stay pure: no Node, framework or database imports. Add a port instead.',
             },
             {
-              group: ['@unlisted/upstream-adapter', '@unlisted/server', '@unlisted/web'],
+              group: [
+                '@unlisted/db',
+                '@unlisted/upstream-adapter',
+                '@unlisted/server',
+                '@unlisted/web',
+              ],
               message: 'packages/core must not depend on other workspace packages.',
             },
           ],
