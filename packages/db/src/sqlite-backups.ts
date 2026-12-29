@@ -189,12 +189,9 @@ export function removeOldBackups(
       ),
     ]);
     const old = datable.filter((copy) => !needed.has(copy)).map(({ file }) => file);
-    if (old.length > 0 && !agreesWithClock(upgrades, now)) {
-      logger?.warn(
-        'Old copies of the database are not removed, because the clock is earlier than an upgrade ' +
-          'this database has recorded, or the time of an upgrade cannot be read',
-        { kept: old.length },
-      );
+    const doubt = doubtAboutClock(upgrades, now);
+    if (old.length > 0 && doubt !== undefined) {
+      logger?.warn(doubt.message, { kept: old.length, ...doubt.fields });
       return [];
     }
     return old;
@@ -205,7 +202,7 @@ export function removeOldBackups(
 function timesOf(upgrades: readonly RecordedUpgrade[]): Map<number, number> {
   return new Map(
     upgrades.flatMap(({ version, appliedAt }) =>
-      typeof appliedAt === 'number' ? [[version, appliedAt] as const] : [],
+      isTime(appliedAt) ? [[version, appliedAt] as const] : [],
     ),
   );
 }
@@ -217,11 +214,39 @@ function latestUpgradeFrom(times: ReadonlyMap<number, number>): number | undefin
   return steps.length === 0 ? undefined : Math.min(...steps.map(([version]) => version)) - 1;
 }
 
-/** False when the clock is wrong now or was wrong during an upgrade, or when that cannot be told. */
-function agreesWithClock(upgrades: readonly RecordedUpgrade[], now: number): boolean {
-  return upgrades.every(
-    ({ appliedAt }) => appliedAt === null || (typeof appliedAt === 'number' && appliedAt <= now),
-  );
+/** False for damaged data, also for a number too large to be a date. */
+function isTime(value: unknown): value is number {
+  return typeof value === 'number' && !Number.isNaN(new Date(value).getTime());
+}
+
+/**
+ * Why no copy may be removed now, and what the operator can do. Undefined when the clock is no
+ * earlier than any recorded upgrade.
+ */
+function doubtAboutClock(
+  upgrades: readonly RecordedUpgrade[],
+  now: number,
+): { message: string; fields: Record<string, string> } | undefined {
+  const byHand =
+    'You can delete the ones you do not need by hand, in the "backups" folder beside the database.';
+  const recorded = upgrades.map(({ appliedAt }) => appliedAt).filter((time) => time !== null);
+  const times = recorded.filter(isTime);
+  if (times.length < recorded.length) {
+    return {
+      message:
+        'Old copies of the database are not removed, because the recorded time of an upgrade is ' +
+        `damaged. This lasts until that record is repaired. ${byHand}`,
+      fields: {},
+    };
+  }
+  const latest = Math.max(...times);
+  if (latest <= now) return undefined;
+  return {
+    message:
+      'Old copies of the database are not removed, because the clock is earlier than an upgrade ' +
+      `this database has recorded. This lasts until the clock reaches the time in "until". ${byHand}`,
+    fields: { until: new Date(latest).toISOString() },
+  };
 }
 
 /**
@@ -241,7 +266,9 @@ function neededOf<T extends Copy>(copies: readonly T[], situation: Situation): T
       copy.file === justUsed ||
       (newer.length < COPIES_TO_KEEP && now - copy.takenAt <= DAYS_TO_KEEP * DAY_MS) ||
       ((copy.version === highest || copy.version === from) &&
-        mayBeLastOfItsVersion(copy, copies, upgradeTimes.get(copy.version + 1)))
+        mayBeLastOfItsVersion(copy, copies, upgradeTimes.get(copy.version + 1))) ||
+      // Dated before the database reached that version, so the clock was wrong when it was made.
+      (copy.version === from && copy.takenAt < (upgradeTimes.get(from) ?? -Infinity))
     );
   });
 }
