@@ -1,12 +1,19 @@
 import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { asAccountId } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
 import { preparePostgres, type PostgresConnection } from './postgres.js';
-import { addMigration, connectPglite, seedAccounts, withTempFolder } from './test-support.js';
+import {
+  addMigration,
+  connectPglite,
+  seedAccounts,
+  sharedPostgres,
+  withTempFolder,
+} from './test-support.js';
 
+const emptyPostgres = sharedPostgres();
 const alice = asAccountId('account-alice');
 
 interface Setup {
@@ -18,20 +25,16 @@ interface Setup {
 /** A database at the current version with one account, and a later migration waiting. */
 async function withPendingMigration(run: (setup: Setup) => Promise<void>): Promise<void> {
   await withTempFolder(async (folder) => {
-    const client = new PGlite();
-    try {
-      const connection = connectPglite(client);
-      const database = await preparePostgres(connection);
-      await database.db.insert(database.schema.account).values(seedAccounts([alice]));
-      const migrationsFolder = join(folder, 'migrations');
-      await cp(migrationsFolderFor('postgres'), migrationsFolder, { recursive: true });
-      await addMigration(migrationsFolder, '0001_later', [
-        `UPDATE account SET display_name = 'changed'`,
-      ]);
-      await run({ client, connection, migrationsFolder });
-    } finally {
-      await client.close();
-    }
+    const client = await emptyPostgres();
+    const connection = connectPglite(client);
+    const database = await preparePostgres(connection);
+    await database.db.insert(database.schema.account).values(seedAccounts([alice]));
+    const migrationsFolder = join(folder, 'migrations');
+    await cp(migrationsFolderFor('postgres'), migrationsFolder, { recursive: true });
+    await addMigration(migrationsFolder, '0001_later', [
+      `UPDATE account SET display_name = 'changed'`,
+    ]);
+    await run({ client, connection, migrationsFolder });
   });
 }
 
@@ -41,11 +44,10 @@ async function displayNames(client: PGlite): Promise<unknown[]> {
 
 describe('[migrations] Postgres start-up', () => {
   it('needs no backup for an empty database or one that is up to date', async () => {
-    const client = new PGlite();
+    const client = await emptyPostgres();
     const connection = connectPglite(client);
     await preparePostgres(connection);
     await expect(preparePostgres(connection)).resolves.toMatchObject({ dialect: 'postgres' });
-    await client.close();
   });
 
   it('refuses to migrate existing data when no backup step is supplied', async () => {
@@ -58,7 +60,7 @@ describe('[migrations] Postgres start-up', () => {
   });
 
   it('counts tables that are not its own as existing data', async () => {
-    const client = new PGlite();
+    const client = await emptyPostgres();
     const connection = connectPglite(client);
     await client.query('CREATE TABLE someone_elses (id integer)');
     await expect(preparePostgres(connection)).rejects.toThrow(
@@ -72,18 +74,16 @@ describe('[migrations] Postgres start-up', () => {
     };
     await preparePostgres(connection, { backup });
     expect(backups).toBe(1);
-    await client.close();
   });
 
   it('can try again after the very first migration fails', async () => {
     await withTempFolder(async (folder) => {
       await cp(migrationsFolderFor('postgres'), folder, { recursive: true });
       await addMigration(folder, '0001_broken', ['DROP TABLE no_such_table']);
-      const client = new PGlite();
+      const client = await emptyPostgres();
       const connection = connectPglite(client);
       await expect(preparePostgres(connection, { migrationsFolder: folder })).rejects.toThrow();
       await expect(preparePostgres(connection)).resolves.toMatchObject({ dialect: 'postgres' });
-      await client.close();
     });
   });
 

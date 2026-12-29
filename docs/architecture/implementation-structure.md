@@ -34,7 +34,7 @@ core ──► nothing
 ```
 
 - `packages/core` is pure. It may not import Node built-ins, Fastify, React or the database. A rule in `eslint.config.js` fails the build if it does. Anything that touches the outside world is a **port** (an interface in `core/src/ports`) with an implementation elsewhere.
-- Only `packages/upstream-adapter` may start subprocesses or mention upstream's commands, environment variables or `state.json` shape.
+- Only `packages/upstream-adapter` may start subprocesses or mention upstream's commands, environment variables or `state.json` shape. Tests elsewhere may start this repository's own code as a separate process, but no other program.
 - Only `apps/server/src/compose.ts` (and `main.ts`) may choose concrete implementations. See [dependency-injection.md](dependency-injection.md).
 
 ## Ports (interfaces in `packages/core/src/ports`)

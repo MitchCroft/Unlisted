@@ -6,8 +6,9 @@ import type { AccountId, PersonId } from '@unlisted/core';
 import { FakeClock, RecordingLogger } from '@unlisted/testing';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
+import { afterAll, beforeAll } from 'vitest';
 import { openDatabase, type SqliteAppDatabase } from './open-database.js';
-import { preparePostgres, type PostgresAppDatabase, type PostgresConnection } from './postgres.js';
+import type { PostgresConnection } from './postgres.js';
 import * as postgresSchema from './schema/postgres.js';
 
 /** Helpers shared by this package's tests. All data is synthetic. */
@@ -42,12 +43,39 @@ export function connectPglite(client: PGlite): PostgresConnection {
       last = result;
       return result;
     },
-    close: () => client.close(),
+    // The instance is shared by the tests of a file, which stops it when they are done.
+    close: () => Promise.resolve(),
   };
 }
 
-export function openTestPostgres(): Promise<PostgresAppDatabase> {
-  return preparePostgres(connectPglite(new PGlite()));
+/**
+ * Booting PGlite compiles Postgres and creates a database cluster. That is seconds of pure CPU, and
+ * several times more while other test files compete for the same cores. So a file boots it once, in a
+ * hook with a limit of its own, and the tests keep the ordinary limit for what they check.
+ */
+const POSTGRES_BOOT_TIMEOUT_MS = 60_000;
+
+/**
+ * Boots one Postgres for the calling test file. The result gives a test that Postgres, emptied, so
+ * nothing carries over from the test before. Call it at the top level of the file.
+ */
+export function sharedPostgres(): () => Promise<PGlite> {
+  let client: PGlite | undefined;
+  beforeAll(async () => {
+    client = await PGlite.create();
+  }, POSTGRES_BOOT_TIMEOUT_MS);
+  afterAll(async () => {
+    await client?.close();
+  });
+  return async () => {
+    if (client === undefined) throw new Error('Postgres has not been started');
+    await client.exec(`
+      DROP SCHEMA IF EXISTS drizzle CASCADE;
+      DROP SCHEMA public CASCADE;
+      CREATE SCHEMA public;
+    `);
+    return client;
+  };
 }
 
 export function seedAccounts(ids: readonly AccountId[]): {

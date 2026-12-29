@@ -1,10 +1,19 @@
 import { FakeAccessRepository } from '@unlisted/testing';
-import { openTestPostgres, openTestSqlite, seedAccounts, seedPerson } from '../test-support.js';
+import { preparePostgres } from '../postgres.js';
+import {
+  connectPglite,
+  openTestSqlite,
+  seedAccounts,
+  seedPerson,
+  sharedPostgres,
+} from '../test-support.js';
 import {
   CONTRACT_ACCOUNTS,
   describeAccessRepositoryContract,
   type AccessRepositoryHarness,
 } from './access-repository-contract.js';
+
+const emptyPostgres = sharedPostgres();
 
 describeAccessRepositoryContract('FakeAccessRepository', () => {
   const repository = new FakeAccessRepository();
@@ -38,7 +47,9 @@ describeAccessRepositoryContract('SQLite', async (): Promise<AccessRepositoryHar
 });
 
 describeAccessRepositoryContract('Postgres', async (): Promise<AccessRepositoryHarness> => {
-  const { db, schema, accessRepository, close } = await openTestPostgres();
+  const { db, schema, accessRepository, close } = await preparePostgres(
+    connectPglite(await emptyPostgres()),
+  );
   await db.insert(schema.account).values(seedAccounts(CONTRACT_ACCOUNTS));
   return {
     repository: accessRepository,

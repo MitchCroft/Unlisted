@@ -12,13 +12,15 @@ import {
 } from 'drizzle-kit/api';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor, type Dialect } from '../migrations.js';
+import { preparePostgres, type PostgresAppDatabase } from '../postgres.js';
 import {
   START,
-  openTestPostgres,
+  connectPglite,
   openTestSqlite,
   readJournal,
   seedAccounts,
   seedPerson,
+  sharedPostgres,
 } from '../test-support.js';
 import * as postgresSchema from './postgres.js';
 import * as sqliteSchema from './sqlite.js';
@@ -125,6 +127,10 @@ describe('[migrations] migration files', () => {
 const alice = asAccountId('account-alice');
 const bob = asAccountId('account-bob');
 const personId = asPersonId('person-1');
+
+const emptyPostgres = sharedPostgres();
+const openTestPostgres = async (): Promise<PostgresAppDatabase> =>
+  preparePostgres(connectPglite(await emptyPostgres()));
 
 /** The same rules are checked on both databases, because each enforces them itself. */
 describe.each([
