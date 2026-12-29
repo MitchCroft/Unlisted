@@ -1,0 +1,332 @@
+import type { UpstreamRequest } from '@unlisted/core';
+import { describe, expect, it } from 'vitest';
+import { DamagedStateError } from './errors.js';
+import { parseUpstreamRecord } from './record.js';
+
+type Json = Record<string, unknown>;
+
+const DAY = 86_400;
+const SENT_AT = 1_798_506_841;
+const REMINDED_AT = SENT_AT + 31 * DAY;
+const SENT = 'Sent. They have until 2027-01-28.';
+const DEMAND = ['Reply: wants_id.', 'Answer written (wants_id).'];
+const WAITING_ANSWER = [{ label: 'answer-wants_id' }];
+const WAITING_REMINDER = [{ label: 'reminder' }];
+
+interface Given {
+  readonly request?: Json;
+  /** The history after the letter went. */
+  readonly log?: readonly string[];
+  readonly mail?: readonly { readonly label: string }[];
+  readonly broker?: Json;
+  readonly state?: Json;
+}
+
+/** What is read of one request to a broker, whose letter went. */
+function read({ request, log = [], mail = [], broker, state }: Given): UpstreamRequest {
+  const record = {
+    profile: { name: 'Zoë Example', place: 'australia' },
+    brokers: {
+      alpha: {
+        name: 'Alpha Synthetic',
+        email: 'privacy@alpha.example.org',
+        website: 'https://alpha.example.org',
+        ...broker,
+      },
+    },
+    requests: {
+      'req-1': {
+        ref: 'req-1',
+        broker: 'alpha',
+        state: 'sent',
+        sent_at: SENT_AT,
+        due_at: SENT_AT + 30 * DAY,
+        log: ['Letter written.', SENT, ...log].map((line) => `2026-12-29  ${line}`),
+        ...request,
+      },
+    },
+    mail: mail.map((item) => ({ ref: 'req-1', subject: 'Subject', body: 'Text', ...item })),
+    ...state,
+  };
+  const [found] = parseUpstreamRecord(JSON.stringify(record)).requests;
+  if (found === undefined) throw new Error('Expected a request');
+  return found;
+}
+
+const ANSWERED = { state: 'answered', answers: ['wants_id'] };
+const REMINDED = { reminded: REMINDED_AT };
+
+describe('[read-state-defensively] what became of the newest answer', () => {
+  it.each<[string, UpstreamRequest['answer'], Given]>([
+    ['none was written', 'not_sent', {}],
+    ['it waits', 'queued', { request: ANSWERED, log: DEMAND, mail: WAITING_ANSWER }],
+    ['it went', 'sent', { request: ANSWERED, log: [...DEMAND, 'Answer wants id sent.'] }],
+    [
+      'it was set aside',
+      'set_aside',
+      { request: ANSWERED, log: [...DEMAND, 'Answer wants id set aside, not sent.'] },
+    ],
+    [
+      'the broker had no address for it',
+      'not_sent',
+      { request: ANSWERED, log: DEMAND, broker: { email: '' } },
+    ],
+    [
+      'it is about a form and went',
+      'sent',
+      {
+        request: { state: 'answered', answers: ['form_broken'] },
+        log: ['Form or verification link broken.', 'Answer form broken sent.'],
+      },
+    ],
+    [
+      'it asks to search again and went',
+      'sent',
+      {
+        request: { state: 'answered', answers: ['partial'] },
+        log: [
+          'Reply: no_record.',
+          'Asked them to search by name and every address.',
+          'Answer partial sent.',
+        ],
+      },
+    ],
+    [
+      'the person skipped the broker, and upstream sends it all the same',
+      'queued',
+      { request: ANSWERED, log: DEMAND, mail: WAITING_ANSWER, state: { skip: ['alpha'] } },
+    ],
+    [
+      'the person has to send it by hand',
+      'queued',
+      { request: ANSWERED, log: DEMAND, mail: WAITING_ANSWER, broker: { unseen: true } },
+    ],
+  ])('says so when %s', (_what, answer, given) => {
+    expect(read(given).answer).toBe(answer);
+  });
+
+  // The answer before it went, which is also in the history.
+  const EARLIER = [...DEMAND, 'Answer wants id sent.'];
+  const NEWER = [...EARLIER, 'Reply: wants_details.', 'Answer written (wants_details).'];
+  const TWO = { state: 'answered', answers: ['wants_id', 'wants_details'] };
+  it.each<[string, UpstreamRequest['answer'], Given]>([
+    ['waits', 'queued', { log: NEWER, mail: [{ label: 'answer-wants_details' }] }],
+    ['went', 'sent', { log: [...NEWER, 'Answer wants details sent.'] }],
+    [
+      'was set aside',
+      'set_aside',
+      { log: [...NEWER, 'Answer wants details set aside, not sent.'] },
+    ],
+    ['had no address', 'not_sent', { log: NEWER, broker: { email: '' } }],
+    [
+      'waits where no send takes it',
+      'not_sent',
+      { log: EARLIER, mail: [{ label: 'answer-form_broken' }], broker: { left_out: true } },
+    ],
+  ])('is not told by an earlier one that went: the newest %s', (_what, answer, given) => {
+    expect(read({ request: TWO, ...given }).answer).toBe(answer);
+  });
+
+  it.each<[string, Given]>([
+    ['the broker is off the list', { broker: { left_out: true } }],
+    ['the broker has no address any more', { broker: { email: '' } }],
+  ])('never waits when no send takes it, because %s', (_what, given) => {
+    const waiting = { request: ANSWERED, log: DEMAND, mail: WAITING_ANSWER };
+    expect(read(waiting).answer).toBe('queued');
+    expect(read({ ...waiting, ...given }).answer).toBe('not_sent');
+  });
+
+  it.each(['reminder', 'final-notice'])('does not wait when only a %s does', (label) => {
+    expect(read({ mail: [{ label }] }).answer).toBe('not_sent');
+    const went = { request: ANSWERED, log: [...DEMAND, 'Answer wants id sent.'] };
+    expect(read({ ...went, mail: [{ label }] }).answer).toBe('sent');
+  });
+
+  it('waits also after the broker reported an opt-out', () => {
+    const request = { state: 'suppressed', answers: ['wants_id'] };
+    const log = [...DEMAND, 'Reply: suppressed.'];
+    expect(read({ request, log, mail: WAITING_ANSWER }).answer).toBe('queued');
+  });
+
+  it('cannot be told when the history of an answered request does not name one', () => {
+    expect(read({ request: ANSWERED }).answer).toBe('unknown');
+    expect(read({ request: { ...ANSWERED, log: undefined } }).answer).toBe('unknown');
+  });
+
+  it('cannot be told when it was only recorded along with something else that went', () => {
+    // Upstream takes all that waits off the queue then, also what no mail server got.
+    const log = [...DEMAND, 'Reply: moved.', SENT, 'Answer wants id sent.'];
+    expect(read({ request: ANSWERED, log }).answer).toBe('unknown');
+    const both = [...DEMAND, SENT, 'Reminder sent.', 'Answer wants id sent.'];
+    expect(read({ request: ANSWERED, log: both }).answer).toBe('unknown');
+  });
+
+  it('is not taken from what a broker or a mail server wrote', () => {
+    const log = [
+      ...DEMAND,
+      'Their reference: Answer wants id sent.',
+      'Your mail server refused this email: Answer wants id sent.',
+    ];
+    const refused = { request: ANSWERED, log, mail: WAITING_ANSWER };
+    expect(read(refused).answer).toBe('queued');
+    expect(read({ ...refused, mail: [], broker: { email: '' } }).answer).toBe('not_sent');
+  });
+});
+
+describe('[read-state-defensively] what became of the reminder', () => {
+  const WRITTEN = ['Reminder written.'];
+  const WENT = [...WRITTEN, 'Reminder sent.'];
+  const PLACED = ['Reminder placed on your forms page.'];
+  const AS_FORM = { state: 'form', via: 'form', ...REMINDED };
+
+  it.each<[string, UpstreamRequest['reminder'], Given]>([
+    ['none was written yet', 'not_written', {}],
+    ['it waits', 'queued', { request: REMINDED, log: WRITTEN, mail: WAITING_REMINDER }],
+    ['it went', 'sent', { request: REMINDED, log: WENT }],
+    [
+      'it was set aside, so that upstream writes it again',
+      'not_written',
+      { log: [...WRITTEN, 'Reminder set aside, not sent.'] },
+    ],
+    [
+      'the person has to send it by hand',
+      'queued',
+      { request: REMINDED, log: WRITTEN, mail: WAITING_REMINDER, broker: { unseen: true } },
+    ],
+    ['it waits as a form', 'queued', { request: AS_FORM, log: PLACED, broker: { email: '' } }],
+    [
+      'it waits as a form that does not work',
+      'queued',
+      {
+        request: { ...AS_FORM, state: 'form_blocked', form_previous: 'form' },
+        log: [...PLACED, 'Form or verification link broken.'],
+        broker: { email: '' },
+      },
+    ],
+    [
+      'it went as a form',
+      'sent',
+      {
+        request: { ...AS_FORM, state: 'sent' },
+        log: [...PLACED, 'Reminder form submitted. They have until 2027-02-12.'],
+        broker: { email: '' },
+      },
+    ],
+  ])('says so when %s', (_what, reminder, given) => {
+    expect(read(given).reminder).toBe(reminder);
+  });
+
+  /** Upstream writes no more reminders to such a broker. */
+  const NO_MORE: readonly (readonly [string, Given])[] = [
+    ['the person skipped the broker', { state: { skip: ['alpha'] } }],
+    ['the broker is off the list', { broker: { left_out: true } }],
+    ['the record no longer has the broker', { state: { brokers: {} } }],
+    [
+      'the person moved to a place with a list of its own',
+      { state: { profile: { name: 'Zoë Example', place: 'hong_kong' } } },
+    ],
+    [
+      'the person moved away from a place with a list of its own',
+      { request: { regional_place: 'hong_kong' } },
+    ],
+  ];
+
+  it.each(NO_MORE)('is none when %s', (_what, given) => {
+    expect(read(given).reminder).toBe('none');
+  });
+
+  it.each(NO_MORE)('is over when one went and %s, because nothing follows it', (_what, given) => {
+    const went = { ...REMINDED, ...given.request };
+    expect(read({ ...given, request: went, log: WENT }).reminder).toBe('no_further');
+  });
+
+  it.each<[string, Given]>([
+    ['the broker is off the list', { broker: { left_out: true } }],
+    ['the broker has no address any more', { broker: { email: '' } }],
+  ])('never waits when no send takes it, because %s', (_what, given) => {
+    const waiting = { request: REMINDED, log: WRITTEN, mail: WAITING_REMINDER };
+    expect(read(waiting).reminder).toBe('queued');
+    expect(read({ ...waiting, ...given }).reminder).toBe('none');
+  });
+
+  it('does not wait as a form of a broker that the person skipped', () => {
+    const given = { request: AS_FORM, log: PLACED, broker: { email: '' } };
+    expect(read({ ...given, state: { skip: ['alpha'] } }).reminder).toBe('none');
+  });
+
+  it('is none, and not sent, when its form was never submitted and waits no more', () => {
+    const request = { ...REMINDED, ...ANSWERED, via: 'form' };
+    const given = { request, log: [...PLACED, ...DEMAND], broker: { email: '' } };
+    expect(read(given)).toMatchObject({ reminder: 'none', answer: 'not_sent' });
+  });
+
+  it.each([
+    ['has no due date', { due_at: 0 }],
+    ['has not gone', { state: 'draft', sent_at: 0, due_at: 0, subject: 'Subject', body: 'Text' }],
+  ])('is none while the request %s', (_what, request) => {
+    expect(read({ request }).reminder).toBe('none');
+  });
+
+  it.each([
+    ['nothing at all', { website: '' }, {}, 'none'],
+    ['a page that is no web address', { website: 'by post' }, {}, 'none'],
+    ['a page without https', { website: 'www.alpha.example.org;' }, {}, 'not_written'],
+    [
+      'a privacy page',
+      { website: '', rights_url: 'http://alpha.example.org/p' },
+      {},
+      'not_written',
+    ],
+    [
+      'the form in its reply',
+      { website: '' },
+      { form_url: 'https://alpha.example.org/form' },
+      'not_written',
+    ],
+    ['a link cut short', { website: '' }, { form_url: 'https://alpha.example.org/…' }, 'none'],
+  ])('needs a form when the broker has no address, and it has %s', (_what, broker, request, is) => {
+    expect(read({ broker: { email: '', ...broker }, request }).reminder).toBe(is);
+  });
+
+  it.each<[string, Given]>([
+    ['does not name it', {}],
+    ['only says that it was written', { log: WRITTEN }],
+    ['says that it was set aside', { log: [...WRITTEN, 'Reminder set aside, not sent.'] }],
+    ['has it only along with the letter', { log: [...WRITTEN, SENT, 'Reminder sent.'] }],
+    ['is not one', { request: { ...REMINDED, log: 'Reminder sent.' } }],
+  ])('cannot be told when it has a time, and the history %s', (_what, given) => {
+    expect(read({ request: REMINDED, ...given }).reminder).toBe('unknown');
+  });
+
+  it.each([
+    ['a list of skipped brokers that is none', { state: { skip: 'alpha' } }],
+    ['a broker with an odd mark', { broker: { left_out: 'yes' } }],
+  ])('refuses %s, which upstream never writes', (_what, given) => {
+    expect(() => read(given)).toThrow(DamagedStateError);
+  });
+});
+
+describe('[read-state-defensively] the other facts for a status', () => {
+  it.each([
+    ['as for the place', 30, 30],
+    ['longer than for the place', 52, 52],
+    ['when the two times are a second apart', 30 + 1 / DAY, 30],
+  ])('gives how long upstream waits, from the dates of the request: %s', (_what, days, whole) => {
+    const request = { due_at: Math.round(SENT_AT + days * DAY) };
+    expect(read({ request }).reminderAfterDays).toBe(whole);
+  });
+
+  it('gives no days for a request without a due date', () => {
+    expect(read({ request: { due_at: 0 } })).not.toHaveProperty('reminderAfterDays');
+  });
+
+  it("knows the person's own phone company", () => {
+    expect(read({}).ownPhoneCompany).toBe(false);
+    const brokers = {
+      'tel-alpha': { name: 'Alpha Telephone', email: 'privacy@alpha.example.org' },
+    };
+    expect(read({ request: { broker: 'tel-alpha' }, state: { brokers } }).ownPhoneCompany).toBe(
+      true,
+    );
+  });
+});

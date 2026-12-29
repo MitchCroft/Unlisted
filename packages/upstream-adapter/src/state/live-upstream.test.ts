@@ -1,0 +1,213 @@
+import { networkInterfaces } from 'node:os';
+import { mapStatus, type StatusView, type UpstreamRequest } from '@unlisted/core';
+import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
+import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import {
+  installUpstream,
+  Person,
+  type Broker,
+  type Installation,
+  type Letter,
+} from '../person.test-helper.js';
+import { readUpstreamRecord } from './index.js';
+
+// What the reader says of an answer and a reminder, beside what the pinned release did with them
+// (docs/research/upstream-findings.md, section 7).
+const upstreamDirectory = liveUpstreamDirectory('the state reader contract test', {
+  environment: process.env,
+  networkInterfaces: networkInterfaces(),
+  warn: console.warn,
+});
+
+const ALPHA: Broker = {
+  name: 'Alpha Synthetic',
+  email: 'privacy@alpha.example.org',
+  website: 'https://alpha.example.org',
+};
+const DAY = 86_400;
+const ID_DEMAND = 'Please send a copy of your government-issued photo ID.';
+const DETAILS_DEMAND = 'Please provide your date of birth so that we can process your request.';
+const OPTED_OUT = 'You have been successfully opted out of the sale of your personal information.';
+
+describe
+  .skipIf(upstreamDirectory === undefined)
+  .concurrent(
+    '[contract-tests] what is read of answers and reminders (skipped unless UNLISTED_UPSTREAM_DIR is set)',
+    { timeout: 60_000 },
+    () => {
+      let upstream: Installation;
+
+      beforeAll(() => {
+        upstream = installUpstream(upstreamDirectory ?? '');
+      });
+      afterAll(() => {
+        upstream.remove();
+      });
+
+      /** A person whose one letter was sent and is a day past upstream's waiting time. */
+      async function overdue(test: TestContext): Promise<[Person, Letter]> {
+        const person = await Person.create(upstream.python, test.onTestFinished, {
+          brokers: [ALPHA],
+        });
+        const [letter] = await person.recordLetters();
+        if (letter === undefined) throw new Error('Expected a letter');
+        person.editState(({ requests }) => {
+          Object.assign(requests[letter.ref] ?? {}, { due_at: secondsAgo(1) });
+        });
+        return [person, letter];
+      }
+      const secondsAgo = (days: number): number => Math.floor(Date.now() / 1000) - days * DAY;
+
+      const editBroker = (person: Person, change: Record<string, unknown>): void => {
+        person.editState(({ brokers }) => {
+          for (const broker of Object.values(brokers)) Object.assign(broker, change);
+        });
+      };
+
+      async function read(person: Person): Promise<UpstreamRequest> {
+        const request = (await readUpstreamRecord(person.home))?.requests[0];
+        if (request === undefined) throw new Error('Expected a request');
+        return request;
+      }
+
+      const status = (request: UpstreamRequest, now = new Date()): StatusView =>
+        mapStatus({
+          upstreamState: request.state,
+          hasFormSheet: request.via === 'form',
+          ownPhoneCompany: request.ownPhoneCompany,
+          answer: request.answer,
+          reminder: request.reminder,
+          reminderAfterDays: request.reminderAfterDays,
+          remindedAt: request.remindedAt,
+          regulator: 'the Example Privacy Commissioner',
+          autopilotSendsIt: false,
+          now,
+        });
+
+      it('follows two answers to the same broker, and what became of each', async (test) => {
+        const [person, { ref }] = await overdue(test);
+        expect(await read(person)).toMatchObject({ answer: 'not_sent' });
+        await person.receiveIdDemand({ ref, to: '' });
+        expect(await read(person)).toMatchObject({ state: 'answered', answer: 'queued' });
+        await person.call('fdb_send');
+        expect(person.delivered).toEqual([ALPHA.email]);
+        expect(await read(person)).toMatchObject({ state: 'answered', answer: 'sent' });
+
+        expect(await person.call('fdb_read_reply', { ref, text: DETAILS_DEMAND })).toMatchObject({
+          kind: 'wants_details',
+        });
+        expect(await read(person)).toMatchObject({ state: 'answered', answer: 'queued' });
+        await person.call('fdb_skip_brokers', { text: ref });
+        expect(await read(person)).toMatchObject({ state: 'answered', answer: 'set_aside' });
+        expect(person.delivered).toHaveLength(1);
+      });
+
+      it('says that an answer did not go when the broker has no address, also after an earlier one went', async (test) => {
+        const [person, { ref }] = await overdue(test);
+        await person.receiveIdDemand({ ref, to: '' });
+        await person.call('fdb_send');
+        editBroker(person, { email: '' });
+        await person.call('fdb_read_reply', { ref, text: DETAILS_DEMAND });
+        const request = await read(person);
+        expect(request).toMatchObject({ state: 'answered', answer: 'not_sent' });
+        expect(status(request)).toMatchObject({ bucket: 'needs_you', label: 'Answer not sent' });
+      });
+
+      it('shows an answer that still goes after an opt-out, before the reminder beside it', async (test) => {
+        const [person, letter] = await overdue(test);
+        await person.call('fdb_form_problem', { ref: letter.ref, reason: 'broken' });
+        await person.call('fdb_send');
+        await person.receiveIdDemand(letter);
+        await person.call('fdb_read_reply', { ref: letter.ref, text: OPTED_OUT });
+        await person.call('fdb_chase');
+        const request = await read(person);
+        expect(request).toMatchObject({
+          state: 'suppressed',
+          answer: 'queued',
+          reminder: 'queued',
+        });
+        expect(status(request)).toMatchObject({ bucket: 'needs_you', label: 'Answer drafted' });
+
+        await person.call('fdb_send');
+        expect(person.delivered).toHaveLength(3);
+        const after = await read(person);
+        expect(after).toMatchObject({ state: 'suppressed', answer: 'sent', reminder: 'sent' });
+        expect(status(after)).toMatchObject({ bucket: 'waiting_on_broker' });
+      });
+
+      it('follows a reminder until it went, and says that none follows once the broker is skipped', async (test) => {
+        const [person] = await overdue(test);
+        expect(await read(person)).toMatchObject({ reminder: 'not_written' });
+        await person.call('fdb_chase');
+        expect(await read(person)).toMatchObject({ reminder: 'queued' });
+        await person.call('fdb_send');
+        expect(person.delivered).toEqual([ALPHA.email]);
+        const went = await read(person);
+        expect(went).toMatchObject({ reminder: 'sent' });
+        const later = new Date(Date.now() + 15 * DAY * 1000);
+        expect(status(went, later)).toMatchObject({ bucket: 'needs_escalation' });
+
+        await person.call('fdb_skip_brokers', { text: ALPHA.name });
+        const skipped = await read(person);
+        expect(skipped).toMatchObject({ reminder: 'no_further' });
+        expect(status(skipped, later)).toMatchObject({
+          bucket: 'waiting_on_broker',
+          note: 'No further reminder will go to this broker.',
+        });
+        // Upstream names the regulator no more either.
+        person.editState(({ requests }) => {
+          for (const request of Object.values(requests)) request['reminded'] = secondsAgo(15);
+        });
+        expect(await person.call('fdb_chase')).toMatchObject({ reminders: [], complaints: [] });
+      });
+
+      it('does not say that a reminder waits for a broker that is off the list since, and none goes', async (test) => {
+        const [person] = await overdue(test);
+        await person.call('fdb_chase');
+        editBroker(person, { left_out: true });
+        const request = await read(person);
+        expect(request).toMatchObject({ reminder: 'none', remindedAt: expect.any(Date) as Date });
+        expect(status(request)).toMatchObject({
+          bucket: 'waiting_on_broker',
+          note: 'No reminder will go to this broker.',
+        });
+        await person.call('fdb_send');
+        expect(person.delivered).toEqual([]);
+        expect(person.savedState).toContain('"label": "reminder"');
+      });
+
+      it('writes no reminder after a move to a place with a list of its own, and says so', async (test) => {
+        const [person] = await overdue(test);
+        await person.call('fdb_setup', {
+          name: 'Zoë Example',
+          email: 'zoe@example.org',
+          place: 'hong_kong',
+        });
+        expect(await read(person)).toMatchObject({ reminder: 'none' });
+        expect(await person.call('fdb_chase')).toMatchObject({ reminders: [] });
+      });
+
+      it('does not take a reminder for sent when its form was never submitted, although upstream does', async (test) => {
+        const [person, { ref }] = await overdue(test);
+        editBroker(person, { email: '' });
+        await person.call('fdb_chase');
+        expect(await read(person)).toMatchObject({ state: 'form', reminder: 'queued' });
+        await person.call('fdb_read_reply', { ref, text: ID_DEMAND });
+        expect(await read(person)).toMatchObject({
+          state: 'answered',
+          answer: 'not_sent',
+          reminder: 'none',
+        });
+        // The form cannot be submitted any more, and upstream says that the broker was reminded.
+        const before = person.savedState;
+        await person.call('fdb_mark_sent', { refs: ref });
+        expect(JSON.parse(person.savedState)).toEqual(JSON.parse(before));
+        person.editState(({ requests }) => {
+          Object.assign(requests[ref] ?? {}, { reminded: secondsAgo(15) });
+        });
+        expect(await person.call('fdb_chase')).toMatchObject({
+          complaints: [{ ref, why: expect.stringContaining('even after a reminder') as string }],
+        });
+      });
+    },
+  );
