@@ -8,11 +8,11 @@ Unlisted runs the open-source tool [gary23w/f-ck_data_brokers](https://github.co
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | [`fixtures/upstream-states`](fixtures/upstream-states)                                                                                                 | Broker entries, and the letters and answers upstream wrote for made-up people                                                |
 | [`fixtures/reply-corpus/corpus.json`](fixtures/reply-corpus/corpus.json)                                                                               | The 875 reply texts whose `id` starts with `upstream-`, from upstream's tests, some with names, addresses and links replaced |
-| [`packages/upstream-adapter/src/jurisdictions/jurisdictions.generated.json`](packages/upstream-adapter/src/jurisdictions/jurisdictions.generated.json) | Law names and explanations of how to complain                                                                                |
-| [`docs/research/jurisdiction-coverage.md`](docs/research/jurisdiction-coverage.md)                                                                     | Law names and explanations of how to complain                                                                                |
+| [`packages/upstream-adapter/src/jurisdictions/jurisdictions.generated.json`](packages/upstream-adapter/src/jurisdictions/jurisdictions.generated.json) | Law names, regulators, waiting times and full explanations of how to complain                                                |
+| [`docs/research/jurisdiction-coverage.md`](docs/research/jurisdiction-coverage.md)                                                                     | Law names, regulators and waiting times                                                                                      |
 | [`docs/design.md`](docs/design.md), [`docs/research/upstream-findings.md`](docs/research/upstream-findings.md)                                         | Short quotations, such as the warning shown before first letters                                                             |
 
-Upstream's README says that its broker list is a public record published by the State of California and is not covered by its licence. The rest is used under upstream's MIT licence:
+Upstream's README says that its broker list is a public record published by the State of California and is not covered by its licence. It also says that the list has entries from the Oregon and Texas registries, and entries that upstream reviewed itself. Everything here that upstream wrote or compiled is used under its MIT licence:
 
 ```
 MIT License
