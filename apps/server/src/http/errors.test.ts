@@ -818,12 +818,18 @@ describe('[error-replies] a failure once the answer is on its way', () => {
     `POST /thing/${MARKER} HTTP/1.1\r\nhost: localhost\r\n` +
     `content-type: application/octet-stream\r\ncontent-length: 100000\r\n\r\n${MARKER}`;
 
-  /** Asks and leaves, before the answer or in the middle of it, and gives what is logged. */
+  /**
+   * Asks and leaves, before the answer or in the middle of it, and gives what is logged. With `resume`,
+   * the person stays until the server cuts the connection.
+   */
   async function leave(
     hook: object,
     handler: RouteHandlerMethod,
     when: 'before' | 'during' = 'before',
-    { how = 'destroy', text = get }: { how?: 'destroy' | 'resetAndDestroy'; text?: string } = {},
+    {
+      how = 'destroy',
+      text = get,
+    }: { how?: 'destroy' | 'resetAndDestroy' | 'resume'; text?: string } = {},
   ) {
     const { app, logger } = setup();
     let gone: Promise<unknown> = Promise.resolve();
@@ -1280,6 +1286,69 @@ describe('[error-replies] a failure once the answer is on its way', () => {
       for (const how of ['destroy', 'resetAndDestroy'] as const) {
         const left = await leaveAtWork(work, { ...upload, when, how });
         expect(left).toEqual({ entries: [], asked: 1 });
+      }
+    },
+  );
+
+  const systemError = (code: string) => Object.assign(new Error(MARKER), { code, syscall: 'read' });
+  const answers: [string, (reply: Reply) => Promise<unknown>, string][] = [
+    [
+      'gives a stream to Fastify',
+      (reply) => {
+        const stream = endless();
+        void reply.send(stream);
+        return until(stream, 'close');
+      },
+      brokenOff,
+    ],
+    ['writes a stream itself', (reply) => pipeline(endless(), reply.raw), 'A request failed'],
+  ];
+
+  it.each(answers)(
+    'is logged once when the app cuts the connection in the middle of an answer that %s',
+    async (_name, answer, message) => {
+      for (const error of [systemError('ENOSPC'), queryError(), undefined]) {
+        const { status, body, entries } = await ask(({ raw }, reply) => {
+          setTimeout(() => raw.socket.destroy(error), 20);
+          return answer(reply);
+        });
+        expect([status, body]).toEqual([200, undefined]);
+        expect(entries).toEqual([entry(message, stopped)]);
+      }
+    },
+  );
+
+  it.each(answers)(
+    'is not made up when the person leaves in the middle of an answer that %s',
+    async (_name, answer) => {
+      for (const how of ['destroy', 'resetAndDestroy'] as const) {
+        const work: Work = (_request, reply) => answer(reply);
+        const { entries } = await leaveAtWork(work, { when: 'during', how });
+        expect(entries).toEqual([]);
+      }
+    },
+  );
+
+  // Node destroys the socket like this when the system says that the connection is lost.
+  it.each(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'])(
+    'is not made up when the network is lost with %s',
+    async (code) => {
+      const losing =
+        (work: Work): Work =>
+        (request, reply) => {
+          setTimeout(() => request.raw.socket.destroy(systemError(code)), 20);
+          return work(request, reply);
+        };
+      const waiting = losing(({ signal }, reply) => {
+        reply.raw.writeHead(200).flushHeaders();
+        return waitOn(signal);
+      });
+      expect((await leaveAtWork(waiting, { how: 'resume' })).entries).toEqual([]);
+      const reading = losing(({ raw }) => pipeline(raw, store()));
+      expect((await leaveAtWork(reading, { ...upload, how: 'resume' })).entries).toEqual([]);
+      for (const [, answer] of answers) {
+        const answering = losing((_request, reply) => answer(reply));
+        expect((await leaveAtWork(answering, { how: 'resume' })).entries).toEqual([]);
       }
     },
   );
