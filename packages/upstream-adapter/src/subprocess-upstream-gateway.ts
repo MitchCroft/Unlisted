@@ -12,12 +12,13 @@ import type {
   RequestRef,
   SendOptions,
   SendResult,
+  StopSignal,
   UpstreamGateway,
   UpstreamRecord,
   WaitingForm,
 } from '@unlisted/core';
 import { addReply, listForms, markSent, reportForm, setAside } from './gateway/decisions.js';
-import { PersonJob, type GatewayParts } from './gateway/job.js';
+import { OpenedFolder, PersonJob, type GatewayParts } from './gateway/job.js';
 import { prepare } from './gateway/prepare.js';
 import { readRecord } from './gateway/read-record.js';
 import { readReplies } from './gateway/read-replies.js';
@@ -35,42 +36,60 @@ import { setProfile } from './gateway/set-profile.js';
 export class SubprocessUpstreamGateway implements UpstreamGateway {
   constructor(private readonly parts: GatewayParts) {}
 
-  async setProfile(personId: PersonId, profile: PersonProfile): Promise<void> {
-    return setProfile(await this.jobFor(personId), profile);
+  async setProfile(personId: PersonId, profile: PersonProfile, stop: StopSignal): Promise<void> {
+    return setProfile(await this.jobFor(personId, stop), profile);
   }
-  async prepare(personId: PersonId, options: PrepareOptions): Promise<PrepareResult> {
-    return prepare(await this.jobFor(personId), options);
+  async prepare(
+    personId: PersonId,
+    what: PrepareOptions,
+    stop: StopSignal,
+  ): Promise<PrepareResult> {
+    return prepare(await this.jobFor(personId, stop), what);
   }
-  async setAside(personId: PersonId, letter: LetterId): Promise<void> {
-    return setAside(await this.jobFor(personId), letter);
+  async setAside(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void> {
+    return setAside(await this.jobFor(personId, stop), letter);
   }
-  async markSent(personId: PersonId, letter: LetterId): Promise<void> {
-    return markSent(await this.jobFor(personId), letter);
+  async markSent(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void> {
+    return markSent(await this.jobFor(personId, stop), letter);
   }
-  async listForms(personId: PersonId): Promise<readonly WaitingForm[]> {
-    return listForms(await this.jobFor(personId));
+  async listForms(personId: PersonId, stop: StopSignal): Promise<readonly WaitingForm[]> {
+    return listForms(await this.jobFor(personId, stop));
   }
-  async reportForm(personId: PersonId, ref: RequestRef, problem: FormProblem): Promise<void> {
-    return reportForm(await this.jobFor(personId), ref, problem);
+  async reportForm(
+    personId: PersonId,
+    ref: RequestRef,
+    problem: FormProblem,
+    stop: StopSignal,
+  ): Promise<void> {
+    return reportForm(await this.jobFor(personId, stop), ref, problem);
   }
-  async addReply(personId: PersonId, reply: PastedReply): Promise<AddReplyResult> {
-    return addReply(await this.jobFor(personId), reply);
+  async addReply(
+    personId: PersonId,
+    reply: PastedReply,
+    stop: StopSignal,
+  ): Promise<AddReplyResult> {
+    return addReply(await this.jobFor(personId, stop), reply);
   }
   async sendQueued(
     personId: PersonId,
     mailbox: MailboxLogin,
-    options: SendOptions,
+    what: SendOptions,
+    stop: StopSignal,
   ): Promise<SendResult> {
-    return sendQueued(await this.jobFor(personId), mailbox, options);
+    return sendQueued(await this.jobFor(personId, stop), mailbox, what);
   }
-  async readReplies(personId: PersonId, mailbox: MailboxLogin): Promise<ReadRepliesResult> {
-    return readReplies(await this.jobFor(personId), mailbox);
+  async readReplies(
+    personId: PersonId,
+    mailbox: MailboxLogin,
+    stop: StopSignal,
+  ): Promise<ReadRepliesResult> {
+    return readReplies(await this.jobFor(personId, stop), mailbox);
   }
   async readRecord(personId: PersonId): Promise<UpstreamRecord> {
-    return readRecord(await this.jobFor(personId));
+    return readRecord(await OpenedFolder.open(personId, this.parts.folders));
   }
 
-  private jobFor(personId: PersonId): Promise<PersonJob> {
-    return PersonJob.start(personId, this.parts);
+  private jobFor(personId: PersonId, stop: StopSignal): Promise<PersonJob> {
+    return PersonJob.start(personId, this.parts, stop);
   }
 }

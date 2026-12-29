@@ -5,11 +5,19 @@ import { UpstreamError } from '@unlisted/core';
 import { DamagedStateError } from './errors.js';
 
 /**
- * Eight times the largest record measured (2.0 MB), and about three times what a letter, a form text
- * and a follow-up for each of the 1,023 brokers would take. Parsing a file is slow and takes much
- * memory when it is made for that: up to 2 seconds and 460 MB at this size, and all of it at more.
+ * A record with a request for each of the 743 brokers on the list that a person can write to, all of
+ * them answered, has 2.1 MB and 37 thousand parts. Upstream asks each broker again after half a year,
+ * which adds up to 1.8 MB and 29 thousand parts. So both limits leave room for about eight years of the
+ * most that a person can do.
  */
-export const LARGEST_RECORD = 16 * 1024 * 1024;
+export const LARGEST_RECORD = 32 * 1024 * 1024;
+
+/**
+ * How many `{`, `[` and `,` a record can have, about one for each value. A small value takes far more
+ * time and memory than its bytes. The slowest file found within both limits holds up the app for about
+ * 1.5 seconds and takes 300 MB; nothing but a file made for that comes near it.
+ */
+export const MOST_PARTS = 500_000;
 
 /**
  * The bytes of the `state.json` in one person's folder, or undefined when upstream has saved nothing
@@ -28,7 +36,7 @@ export async function readStateFile(home: string): Promise<Buffer | undefined> {
     const handle = await unlessMissing(open(file, HOW));
     if (handle !== undefined) {
       try {
-        return await readWhole(handle);
+        return notCrowded(await readWhole(handle));
       } catch (error) {
         throw withoutPath(error);
       } finally {
@@ -74,6 +82,14 @@ export async function readWhole(file: OpenFile): Promise<Buffer> {
     throw new DamagedStateError('something wrote into it while it was read');
   }
   return bytes.subarray(0, size);
+}
+
+/** Also counts what is inside a text, which only makes the limit stricter. */
+function notCrowded(bytes: Buffer): Buffer {
+  let parts = 0;
+  for (const byte of bytes) if (byte === 0x2c || byte === 0x5b || byte === 0x7b) parts += 1;
+  if (parts > MOST_PARTS) throw new DamagedStateError('it has too many parts');
+  return bytes;
 }
 
 /** Undefined when there is no such file. */

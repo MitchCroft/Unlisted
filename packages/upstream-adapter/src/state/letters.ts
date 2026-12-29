@@ -1,8 +1,8 @@
-import type { SentLetter, WaitingLetter } from '@unlisted/core';
+import type { WaitingLetter } from '@unlisted/core';
 import { DamagedStateError } from './errors.js';
 import { flag, isRecord, isString, own, type JsonRecord } from './json.js';
 import type { RequestView, UpstreamStateView } from './state-view.js';
-import { asUpstreamUses, isShownWhole, isWhole } from './upstream-text.js';
+import { asUpstreamUses, isShownWhole, isWhole, LONGEST_NAME } from './upstream-text.js';
 
 /**
  * The letters that wait, in the order upstream sends them: as `records.unsent` and
@@ -20,29 +20,33 @@ export function waitingLetters(state: JsonRecord, view: UpstreamStateView): Wait
   const requests = new Map<string, RequestView>(view.requests.map((r) => [r.ref, r]));
   const noApps = flag(state, 'avoid_apps', 'the record');
 
+  const recipients = new Map<string, Recipient | undefined>();
+  /** Looked at once for each broker, because many letters can wait for one. */
+  const recipientOf = ({ brokerKey, brokerName }: RequestView): Recipient | undefined => {
+    if (!recipients.has(brokerKey)) {
+      recipients.set(brokerKey, findRecipient(own(brokers, brokerKey), brokerName));
+    }
+    return recipients.get(brokerKey);
+  };
+
   const found: { readonly letter: WaitingLetter; readonly last: boolean }[] = [];
   const add = (
     request: RequestView,
     written: { readonly subject?: string; readonly body?: string },
     name: Pick<WaitingLetter, 'ref' | 'followUp' | 'kind'>,
   ): void => {
-    const broker = own(brokers, request.brokerKey);
-    // Upstream itself stops at a letter to a broker that it does not have.
-    if (!isRecord(broker)) throw new DamagedStateError('a letter waits for an unknown broker');
-    const to = own(broker, 'email') ?? '';
-    if (to === '' || flag(broker, 'left_out', 'a broker')) return;
+    const recipient = recipientOf(request);
+    if (recipient === undefined) return;
     const { subject, body } = written;
-    if (!isString(to) || !isShownWhole(to) || subject === undefined || body === undefined) {
-      throw new DamagedStateError('a letter that waits has no usable recipient, subject or text');
+    if (subject === undefined || body === undefined) {
+      throw new DamagedStateError('a letter that waits has no subject or text');
     }
-    const { brokerName } = request;
-    if (![subject, body, brokerName].every(isWhole)) {
+    if (!isWhole(subject) || !isWhole(body)) {
       throw new DamagedStateError('a letter that waits has half a character in it');
     }
-    const byHandOnly = flag(broker, 'unseen', 'a broker');
     const text = asUpstreamUses(body);
     found.push({
-      letter: { ...name, brokerName, to, subject: asUpstreamUses(subject), text, byHandOnly },
+      letter: { ...name, ...recipient, subject: asUpstreamUses(subject), text },
       last: request.sendRefused,
     });
   };
@@ -76,25 +80,23 @@ export function waitingLetters(state: JsonRecord, view: UpstreamStateView): Wait
   );
 }
 
+type Recipient = Pick<WaitingLetter, 'brokerName' | 'to' | 'byHandOnly'>;
+
+/** Undefined when upstream sends nothing to this broker. */
+function findRecipient(broker: unknown, brokerName: string): Recipient | undefined {
+  // Upstream itself stops at a letter to a broker that it does not have.
+  if (!isRecord(broker)) throw new DamagedStateError('a letter waits for an unknown broker');
+  const to = own(broker, 'email') ?? '';
+  if (to === '' || flag(broker, 'left_out', 'a broker')) return undefined;
+  if (!isString(to) || to.length > LONGEST_NAME || !isShownWhole(to) || !isWhole(brokerName)) {
+    throw new DamagedStateError('a letter waits for a broker without a usable name or address');
+  }
+  return { brokerName, to, byHandOnly: flag(broker, 'unseen', 'a broker') };
+}
+
 function kindOf(label: string): WaitingLetter['kind'] {
   // Upstream's name for a first letter. It never puts one in this queue.
   if (label === 'request') throw new DamagedStateError('a follow-up says it is a first letter');
   if (label.startsWith('answer-')) return 'answer';
   return label === 'reminder' || label === 'final-notice' ? label : 'other';
-}
-
-/**
- * The letter that went, while the record has it. `email_body` holds it once `body` was replaced by a
- * text for the broker's form.
- */
-export function sentLetter(request: RequestView): SentLetter | undefined {
-  const { emailBody, body, subject, via } = request;
-  if (emailBody !== undefined) {
-    // Otherwise the request went back to email since, and the subject is that of its new letter.
-    return via === 'form' && subject !== undefined
-      ? { subject, text: emailBody }
-      : { text: emailBody };
-  }
-  if (via === 'form' || request.sentAt === undefined || body === undefined) return undefined;
-  return { ...(subject === undefined ? {} : { subject }), text: body };
 }

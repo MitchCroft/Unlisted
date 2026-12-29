@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  areSameLetters,
   asRequestRef,
   UpstreamError,
   type AddReplyResult,
@@ -20,6 +21,7 @@ import {
   type SendOptions,
   type SendResult,
   type SentLetter,
+  type StopSignal,
   type UpstreamGateway,
   type UpstreamRecord,
   type UpstreamRequest,
@@ -44,7 +46,8 @@ export interface FakeBroker {
  * copied from docs/research/upstream-findings.md, sections 3 to 7, in its simplest form.
  *
  * What it cannot know, a test tells it: which brokers there are, what a broker answers (`receive`),
- * how a pasted text reads (`classify`), and that a mail server fails (`mailProblem`).
+ * how a pasted text reads (`classify`), that a mail server fails (`mailProblem`), that a send is cut
+ * off (`cutOff`), and what happens while a job runs (`whileRunning`).
  */
 export class FakeUpstreamGateway implements UpstreamGateway {
   /** Every call, in order. Never holds the mailbox password. */
@@ -65,6 +68,13 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   classify: (text: string) => string = () => 'unclear';
   /** While it is set, sending and reading mail stop with it before they do anything. */
   mailProblem: MailProblem | undefined;
+  /**
+   * While it is set, a send ends right after the mail server took the first letter, before that is
+   * recorded, and this is what the gateway can say about it.
+   */
+  cutOff: 'one' | 'any' | undefined;
+  /** Called by every job once it has begun, before it changes anything. */
+  whileRunning: (() => Promise<void> | void) | undefined;
 
   private readonly people = new Map<PersonId, FakePerson>();
   private made = 0;
@@ -80,8 +90,8 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     this.person(personId).mailbox.push(reply);
   }
 
-  async setProfile(personId: PersonId, profile: PersonProfile): Promise<void> {
-    const person = await this.begin('setProfile', personId);
+  async setProfile(personId: PersonId, profile: PersonProfile, stop: StopSignal): Promise<void> {
+    const person = await this.begin('setProfile', personId, stop);
     checkProfile(profile);
     person.profile = profile;
     for (const request of person.requests) {
@@ -89,16 +99,20 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     }
   }
 
-  async prepare(personId: PersonId, options: PrepareOptions): Promise<PrepareResult> {
-    const person = await this.begin('prepare', personId);
+  async prepare(
+    personId: PersonId,
+    what: PrepareOptions,
+    stop: StopSignal,
+  ): Promise<PrepareResult> {
+    const person = await this.begin('prepare', personId, stop);
     const profile = profileOf(person);
     const known = new Set(person.requests.map(({ broker }) => broker.key));
     const next = this.brokers.filter(
       ({ key, peopleSearch = false }) =>
-        !known.has(key) && !person.leftOut.has(key) && (options.brokers === 'all' || peopleSearch),
+        !known.has(key) && !person.leftOut.has(key) && (what.brokers === 'all' || peopleSearch),
     );
-    const letters = next.filter(({ email }) => email !== undefined).slice(0, options.letters);
-    const forms = next.filter(({ email }) => email === undefined).slice(0, options.forms);
+    const letters = next.filter(({ email }) => email !== undefined).slice(0, what.letters);
+    const forms = next.filter(({ email }) => email === undefined).slice(0, what.forms);
     for (const broker of [...letters, ...forms]) {
       const request: FakeRequest = {
         ref: asRequestRef(`req-${this.nextId()}`),
@@ -115,25 +129,25 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     return { letters: letters.length, forms: forms.length, reminders: 0 };
   }
 
-  async setAside(personId: PersonId, letter: LetterId): Promise<void> {
-    const person = await this.begin('setAside', personId);
+  async setAside(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void> {
+    const person = await this.begin('setAside', personId, stop);
     const request = requestOf(person, letter.ref);
     if (letter.followUp !== undefined) {
       takeFollowUp(person, letter);
     } else {
-      if (request.sentAt !== undefined) throw refused();
+      if (request.state !== 'draft' || request.sentAt !== undefined) throw refused();
       person.requests.splice(person.requests.indexOf(request), 1);
       person.leftOut.add(request.broker.key);
     }
   }
 
-  async markSent(personId: PersonId, letter: LetterId): Promise<void> {
-    const person = await this.begin('markSent', personId);
+  async markSent(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void> {
+    const person = await this.begin('markSent', personId, stop);
     markSent(person, letter, this.clock.now());
   }
 
-  async listForms(personId: PersonId): Promise<readonly WaitingForm[]> {
-    const person = await this.begin('listForms', personId);
+  async listForms(personId: PersonId, stop: StopSignal): Promise<readonly WaitingForm[]> {
+    const person = await this.begin('listForms', personId, stop);
     const { name, email } = profileOf(person);
     return person.requests
       .filter(({ state, via }) => via === 'form' && (state === 'draft' || state === 'form'))
@@ -145,20 +159,33 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       }));
   }
 
-  async reportForm(personId: PersonId, ref: RequestRef, problem: FormProblem): Promise<void> {
-    const person = await this.begin('reportForm', personId);
+  async reportForm(
+    personId: PersonId,
+    ref: RequestRef,
+    problem: FormProblem,
+    stop: StopSignal,
+  ): Promise<void> {
+    const person = await this.begin('reportForm', personId, stop);
     const request = requestOf(person, ref);
     if (request.via !== 'form') throw refused();
     if (problem === 'try-again') request.state = request.sentAt === undefined ? 'draft' : 'form';
     else request.state = problem === 'demands-id' ? 'id_wall' : 'form_blocked';
   }
 
-  async addReply(personId: PersonId, { text, ref }: PastedReply): Promise<AddReplyResult> {
-    const person = await this.begin('addReply', personId);
+  async addReply(
+    personId: PersonId,
+    { text, ref }: PastedReply,
+    stop: StopSignal,
+  ): Promise<AddReplyResult> {
+    const person = await this.begin('addReply', personId, stop);
     const found = ref ?? person.requests.find((request) => text.includes(request.ref))?.ref;
     if (found === undefined) {
       const sent = person.requests.filter(({ sentAt }) => sentAt !== undefined);
-      return { recorded: false, mayAnswer: sent.map((request) => request.ref) };
+      const mayAnswer = sent.map((request) => request.ref);
+      return { recorded: false, because: 'which-request', mayAnswer };
+    }
+    if (requestOf(person, found).state === 'draft') {
+      return { recorded: false, because: 'still-waits', ref: found };
     }
     const reply = { ref: found, kind: this.classify(text) };
     answer(person, reply);
@@ -169,24 +196,36 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     personId: PersonId,
     _mailbox: MailboxLogin,
     { approved, acceptFirstLetterWarning, limit = Infinity }: SendOptions,
+    stop: StopSignal,
   ): Promise<SendResult> {
-    const person = await this.begin('sendQueued', personId);
+    const person = await this.arrive('sendQueued', personId);
+    const nothing = { sent: [], bounced: [], refused: [], heldForConsent: 0 } as const;
+    if (await this.wasStopped(stop)) {
+      return { ...nothing, stopped: 'interrupted', mayHaveGone: 'none' };
+    }
     const waiting = waitingFor(person);
-    const nothing = { sent: [], bounced: [], refused: [], heldForConsent: 0 };
-    if (JSON.stringify(waiting) !== JSON.stringify(approved)) {
-      return { ...nothing, stopped: 'letters-changed', oneLetterMayHaveGone: false };
+    if (!areSameLetters(waiting, approved)) {
+      return { ...nothing, stopped: 'letters-changed', mayHaveGone: 'none' };
+    }
+    const first = waiting.filter(
+      ({ followUp, byHandOnly }) => followUp === undefined && !byHandOnly,
+    );
+    if (first.length > 0 && !acceptFirstLetterWarning) {
+      return { ...nothing, heldForConsent: first.length, mayHaveGone: 'none' };
     }
     if (this.mailProblem !== undefined) {
-      const mayHaveGone = ['server-unreachable', 'interrupted'].includes(this.mailProblem);
-      return { ...nothing, stopped: this.mailProblem, oneLetterMayHaveGone: mayHaveGone };
+      const isUnclear = ['server-unreachable', 'interrupted'].includes(this.mailProblem);
+      return { ...nothing, stopped: this.mailProblem, mayHaveGone: isUnclear ? 'one' : 'none' };
     }
-    const first = waiting.filter(({ followUp }) => followUp === undefined);
     const going = [
       ...waiting.filter(({ followUp }) => followUp !== undefined),
-      ...(acceptFirstLetterWarning ? first.slice(0, limit) : []),
+      ...first.slice(0, limit),
     ];
     for (const letter of going) {
       this.delivered.push({ personId, letter });
+      if (this.cutOff !== undefined) {
+        return { ...nothing, stopped: 'interrupted', mayHaveGone: this.cutOff };
+      }
       markSent(person, letter, this.clock.now());
     }
     return {
@@ -195,25 +234,44 @@ export class FakeUpstreamGateway implements UpstreamGateway {
         ref,
         ...(followUp === undefined ? {} : { followUp }),
       })),
-      heldForConsent: acceptFirstLetterWarning ? 0 : first.length,
-      oneLetterMayHaveGone: false,
+      mayHaveGone: 'none',
     };
   }
 
-  async readReplies(personId: PersonId, _mailbox: MailboxLogin): Promise<ReadRepliesResult> {
-    const person = await this.begin('readReplies', personId);
-    const nothing = { replies: [], unconfirmed: [], foldersNotFound: [] };
+  async readReplies(
+    personId: PersonId,
+    _mailbox: MailboxLogin,
+    stop: StopSignal,
+  ): Promise<ReadRepliesResult> {
+    const person = await this.arrive('readReplies', personId);
+    const nothing = { replies: [], unconfirmed: [], takenAsSent: [], foldersNotFound: [] };
+    if (await this.wasStopped(stop)) return { ...nothing, stopped: 'interrupted' };
     if (this.mailProblem !== undefined) return { ...nothing, stopped: this.mailProblem };
-    const replies = person.mailbox.splice(0);
-    for (const reply of replies) {
+    const replies: BrokerReply[] = [];
+    const takenAsSent: RequestRef[] = [];
+    // Upstream looks once, before it reads, for the requests that something went for.
+    const open = person.requests.filter(({ sentAt, state }) => sentAt && state !== 'draft');
+    const refs = new Set(open.map(({ ref }) => ref));
+    const mailbox = person.mailbox.splice(0);
+    for (const reply of mailbox.filter(({ ref }) => refs.has(ref))) {
+      const request = requestOf(person, reply.ref);
+      if (request.state === 'draft') {
+        const { sentLetter } = request;
+        markSent(person, reply, this.clock.now());
+        // The text that went before, or a new one that nobody sent.
+        const isSame = sentLetter !== 'unknown' && sentLetter?.text === request.text;
+        request.sentLetter = isSame ? sentLetter : 'unknown';
+        takenAsSent.push(reply.ref);
+      }
       answer(person, reply);
+      replies.push(reply);
       person.mailRead.push(`<${this.nextId()}@example.org>`);
     }
-    return { ...nothing, replies };
+    return { ...nothing, replies, takenAsSent };
   }
 
   async readRecord(personId: PersonId): Promise<UpstreamRecord> {
-    const person = await this.begin('readRecord', personId);
+    const person = await this.arrive('readRecord', personId);
     const requests = person.requests.map(toRequest);
     const [waiting, mailRead] = [waitingFor(person), [...person.mailRead]];
     if (person.profile === undefined) {
@@ -230,10 +288,28 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     return this.made.toString(16).padStart(8, '0');
   }
 
-  private async begin(method: keyof UpstreamGateway, personId: PersonId): Promise<FakePerson> {
+  private async arrive(method: keyof UpstreamGateway, personId: PersonId): Promise<FakePerson> {
     this.calls.push({ method, personId });
     await this.folders?.open(personId);
     return this.person(personId);
+  }
+
+  /** Whether the job was told to stop before it began, or before it did anything. */
+  private async wasStopped(stop: StopSignal): Promise<boolean> {
+    if (!stop.aborted) await this.whileRunning?.();
+    return stop.aborted;
+  }
+
+  private async begin(
+    method: keyof UpstreamGateway,
+    personId: PersonId,
+    stop: StopSignal,
+  ): Promise<FakePerson> {
+    const person = await this.arrive(method, personId);
+    if (await this.wasStopped(stop)) {
+      throw new UpstreamError('not-finished', 'Upstream was told to stop');
+    }
+    return person;
   }
 
   private person(personId: PersonId): FakePerson {
@@ -264,11 +340,16 @@ interface FakeRequest {
   /** The letter, or the text for the form. */
   text: string;
   sentAt?: Date;
-  sentLetter?: SentLetter;
+  sentLetter?: SentLetter | 'unknown';
+  /** The address that the broker named instead of the one on the list. */
+  movedTo?: string;
   readonly log: string[];
 }
 
 const DAY = 24 * 60 * 60 * 1000;
+
+/** After these replies, what waits for the broker stays. */
+const CHANGES_NOTHING: readonly string[] = ['received', 'unclear', 'click_link', 'suppressed'];
 
 const refused = (): UpstreamError =>
   new UpstreamError('refused', 'Upstream does not accept what it was given');
@@ -344,22 +425,41 @@ function markSent(person: FakePerson, letter: LetterId, now: Date): void {
   if (request.state !== 'draft' && request.state !== 'form') throw refused();
   if (request.via === 'email') {
     request.sentLetter = { subject: request.subject, text: request.text };
-  } else {
+  } else if (request.sentLetter !== undefined) {
     // Upstream forgets the letter once the form went.
-    delete request.sentLetter;
+    request.sentLetter = 'unknown';
   }
   request.state = 'sent';
-  request.sentAt = now;
+  request.sentAt ??= now;
 }
 
-/** What a reply changes: an ID demand is answered, a form takes the place of the letter. */
+/**
+ * What a reply changes: an ID demand is answered, a form takes the place of the letter, and the letter
+ * goes again to a new address.
+ */
 function answer(person: FakePerson, { ref, kind }: BrokerReply): void {
   const request = requestOf(person, ref);
   request.log.push(`Reply: ${kind}.`);
+  if (!CHANGES_NOTHING.includes(kind)) {
+    // What waits for the broker is out of date now.
+    const others = person.followUps.filter((mail) => mail.ref !== ref);
+    person.followUps.splice(0, Infinity, ...others);
+  }
   if (kind === 'use_form' && request.broker.form !== undefined) {
     request.state = 'form';
     request.via = 'form';
     request.text = `Please delete my personal information. Reference ${ref}.`;
+  } else if (kind === 'moved') {
+    request.state = 'draft';
+    request.movedTo = `dpo@${request.broker.email?.split('@')[1] ?? ''}`;
+    if (request.via === 'form') {
+      request.via = 'email';
+      write(request, profileOf(person));
+      if (typeof request.sentLetter === 'object') {
+        // Upstream has only the subject of the new letter now.
+        request.sentLetter = { text: request.sentLetter.text };
+      }
+    }
   } else if (kind === 'wants_id') {
     request.state = 'answered';
     person.followUps.push({
@@ -386,11 +486,11 @@ function waitingFor(person: FakePerson): WaitingLetter[] {
     .filter(({ state, via }) => state === 'draft' && via === 'email')
     .map(({ ref, subject, text }) => ({ ref, kind: 'first-letter' as const, subject, text }));
   return [...followUps, ...first].map(({ subject, text, ...letter }) => {
-    const { broker } = requestOf(person, letter.ref);
+    const { broker, movedTo } = requestOf(person, letter.ref);
     return {
       ...letter,
       brokerName: broker.name,
-      to: broker.email ?? '',
+      to: movedTo ?? broker.email ?? '',
       subject,
       text,
       byHandOnly: false,

@@ -1,6 +1,6 @@
 import type { UpstreamRecord } from '@unlisted/core';
 import { readUpstreamRecord } from '../state/index.js';
-import type { PersonJob } from './job.js';
+import type { OpenedFolder } from './job.js';
 
 const NOTHING_SAVED: UpstreamRecord = {
   fingerprint: undefined,
@@ -10,16 +10,16 @@ const NOTHING_SAVED: UpstreamRecord = {
 };
 
 /** Starts no process, so people can see their requests while a job runs or upstream is missing. */
-export async function readRecord(job: PersonJob): Promise<UpstreamRecord> {
+export async function readRecord(folder: OpenedFolder): Promise<UpstreamRecord> {
   let record: UpstreamRecord | undefined;
   try {
-    record = await readUpstreamRecord(job.home);
+    record = await readUpstreamRecord(folder.home);
   } catch (error) {
-    await job.checkFolderAgain();
+    await folder.checkAgain();
     throw error;
   }
   if (record !== undefined) return record;
   // No record, or no folder any more? A disk can go away between the first check and the read.
-  await job.checkFolderAgain();
+  await folder.checkAgain();
   return NOTHING_SAVED;
 }
