@@ -37,7 +37,7 @@ core ──► nothing
 
 - `packages/core` is pure. It may not import Node built-ins, Fastify, React or the database. A rule in `eslint.config.js` fails the build if it does. Anything that touches the outside world is a **port** (an interface in `core/src/ports`) with an implementation elsewhere.
 - Only `packages/upstream-adapter` may start subprocesses or mention upstream's commands, environment variables or `state.json` shape. Tests elsewhere may start this repository's own code as a separate process, but no other program.
-- `packages/db` does not depend on `packages/jobs`. Only its tests of a queue that several runners share import the runner, by its path.
+- `packages/db` does not depend on `packages/jobs`. Only its tests import from there, by path: the runner, for a queue that several runners share, and the folders, for people on a real disk.
 - Only `apps/server/src/compose.ts` (and `main.ts`) may choose concrete implementations. See [dependency-injection.md](dependency-injection.md).
 
 ## Ports (interfaces in `packages/core/src/ports`)
@@ -53,7 +53,8 @@ core ──► nothing
 | `JobRepository`        | The job queue, with one running job per person              | `SqliteJobRepository`, `PostgresJobRepository` (db)               | `FakeJobRepository`         |
 | `Timers`               | Waits that do not depend on the time of day                 | `NodeTimers` (jobs)                                               | `FakeTimers`                |
 | `PersonFolders`        | Make and open a person's upstream folder                    | `DiskPersonFolders` (jobs)                                        | `FakePersonFolders`         |
-| `KnownPeople`          | Whose folder was made: asked and recorded by person folders | Planned (#167)                                                    | `FakeKnownPeople`           |
+| `KnownPeople`          | Whose folder was made: asked and recorded by person folders | `SqliteKnownPeople`, `PostgresKnownPeople` (db)                   | `FakeKnownPeople`           |
+| `PersonRepository`     | People with their details, settings and consents            | `SqlitePersonRepository`, `PostgresPersonRepository` (db)         | `FakePersonRepository`      |
 | `UpstreamGateway`      | Run upstream for a person, and read what it recorded        | `SubprocessUpstreamGateway` (in parts: #165, #166)                | `FakeUpstreamGateway`       |
 | `AuthProvider`         | Login method (local, OIDC)                                  | Planned                                                           | Planned fake IdP            |
 | `NotifyChannel`        | In-app inbox, ntfy, later webhook                           | Planned                                                           | Planned fake ntfy           |
@@ -68,6 +69,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`, and `startServer`, which opens the database, listens and stops cleanly.
 - `web`: a placeholder shell that proves the shared types reach the browser.
 - `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories.
+- `core/src/people`: `checkProfile` (the details that letters state), `People`, which every request about a person goes through and which asks `AccessService` first, and `NewPersonFolders`, which makes the folders that were missing when the app stopped. Nothing uses them yet: #171 adds the routes and #170 the start.
 - `core/src/jobs`: what a job is, what its handler must do (`JobHandler`), and `checkJobArguments`, which keeps text out of job records.
 - `jobs`: `DiskPersonFolders` (isolation rule 1), `JobQueue` for requests that start a job, and `JobRunner`, which runs the jobs (isolation rule 4). Nothing uses them yet: the server starts the runner once there is a real handler (#170).
 - `testing`: fakes for each existing port, and local SMTP and IMAP servers (`FakeSmtpServer`, `FakeImapServer`) for testing mail without a real mailbox, and the guard that keeps tests from reaching other machines (`src/egress`).

@@ -100,7 +100,7 @@ export class People {
    * there. If the folder cannot be made, the person is taken back.
    */
   async add(actor: Actor, input: NewPersonInput): Promise<PersonResult> {
-    const { repository, folders, ids, places } = this.parts;
+    const { folders, ids, places } = this.parts;
     const details = checkProfile(input.profile, places);
     const settings = checkSettings(input);
     const consent = this.checkConsent(actor, input.consent);
@@ -111,7 +111,7 @@ export class People {
 
     const { profile } = details;
     const id = asPersonId(ids.newId());
-    const personId = await this.save({
+    const personId = await this.save(actor, {
       id,
       owner: actor.accountId,
       displayName: profile.name,
@@ -127,7 +127,7 @@ export class People {
       return { ok: false, reason: 'already-added', personId };
     }
     await this.makeFolderOrTakeBack(id);
-    return found(await repository.find(id));
+    return this.find(actor, id);
   }
 
   /** Everybody the actor may see. An admin sees no more than others do. */
@@ -163,7 +163,6 @@ export class People {
 
     const person = await repository.find(personId);
     if (person === undefined) return NO_SUCH_PERSON;
-    if (person.profileVersion !== input.basedOn) return changedSince(person);
     if (person.profile !== undefined && isSameProfile(person.profile, details.profile)) {
       if (consent.consent === undefined) return found(person);
       return this.answer(
@@ -208,7 +207,6 @@ export class People {
 
     const person = await repository.find(personId);
     if (person === undefined) return NO_SUCH_PERSON;
-    if (person.profileVersion !== given.basedOn) return changedSince(person);
     if (person.profile === undefined || checked.consent === undefined) {
       const problems = new Problems();
       problems.add('profile', 'noDetails');
@@ -259,13 +257,14 @@ export class People {
     return isSaved || person === undefined ? found(person) : changedSince(person);
   }
 
-  private async save(person: NewPerson): Promise<PersonId> {
-    const { repository } = this.parts;
+  private async save(actor: Actor, person: NewPerson): Promise<PersonId> {
     try {
-      return await repository.add(person);
+      return await this.parts.repository.add(person);
     } catch (error) {
-      // The person may be there all the same, when only the answer was lost.
-      if ((await repository.find(person.id).catch(() => undefined)) === undefined) throw error;
+      // The person may be there all the same, when only the answer was lost. This asks as the actor, so
+      // that it never finds somebody else's person who has the same id.
+      const saved = await this.find(actor, person.id).catch(() => undefined);
+      if (saved?.ok !== true) throw error;
       return person.id;
     }
   }

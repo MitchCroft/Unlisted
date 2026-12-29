@@ -2,6 +2,7 @@ import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import { asAccountId, asPersonId, type ConsentFor } from '@unlisted/core';
+import { FakeClock } from '@unlisted/testing';
 import { sql, type SQL } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from '../migrations.js';
@@ -128,6 +129,20 @@ describe.each([
         expect(error).toBeInstanceOf(Error);
         expect(inspect(error, { depth: Infinity, showHidden: true })).not.toMatch(/marker/i);
       }
+    });
+  });
+
+  it('[isolation-rule-1] keeps the time when the folder was first recorded', async () => {
+    await withAnn(async (database) => {
+      const clock = new FakeClock(START);
+      const known = createKnownPeople(database, clock);
+      await known.recordFolder(ann);
+      clock.advanceMs(60_000);
+      await known.recordFolder(ann);
+      const { person } = database.schema;
+      expect(await database.db.select({ madeAt: person.folderMadeAt }).from(person)).toEqual([
+        { madeAt: START },
+      ]);
     });
   });
 

@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { AccessService, type Actor } from '../access/authorise.js';
 import { asAccountId, asPersonId, type PersonId } from '../ids.js';
 import type { AccountRole } from '../ports/access-repository.js';
+import type { IdGenerator } from '../ports/id-generator.js';
 import { PersonFolderError } from '../ports/person-folders.js';
 import { People, type AgreedTo, type PersonResult } from './people.js';
 import type { Person } from './person.js';
@@ -34,7 +35,7 @@ interface World {
   readonly logger: RecordingLogger;
 }
 
-async function world(): Promise<World> {
+async function world(ids: IdGenerator = new SequentialUuids()): Promise<World> {
   const repository = new FakePersonRepository();
   const folders = new FakePersonFolders(repository);
   const clock = new FakeClock();
@@ -46,7 +47,7 @@ async function world(): Promise<World> {
     folders,
     places: PLACES,
     clock,
-    ids: new SequentialUuids(),
+    ids,
     logger,
   });
   return { people, repository, folders, clock, logger };
@@ -179,6 +180,15 @@ describe('[isolation-rule-1] adding a person', () => {
     await expect(people.add(owner, { profile: ZOE })).rejects.toBe(broken);
     expect(await repository.hasAnyFolder()).toBe(false);
     expect(logger.entries).toEqual([]);
+  });
+
+  it('[isolation-rule-2] never takes somebody else for the new person when an id comes twice', async () => {
+    const taken = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-000000000001');
+    const { people, repository } = await world({ newId: () => taken });
+    const zoe = personOf(await people.add(owner, { profile: ZOE }));
+    await expect(people.add(stranger, { profile: BEN })).rejects.toThrow('already taken');
+    expect(await repository.find(taken)).toEqual(zoe);
+    expect(await people.list(stranger)).toEqual([]);
   });
 
   it('refuses the same person twice, and says who it is', async () => {
