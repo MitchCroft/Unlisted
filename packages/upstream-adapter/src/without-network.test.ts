@@ -121,7 +121,7 @@ describe.skipIf(process.platform !== 'linux')(
       ],
       [
         'it cannot be told which system calls are refused',
-        { python3: 'exit 1' },
+        { python3: 'echo refused; exit 1' },
         'could not tell which sockets can be made',
       ],
       [
@@ -146,7 +146,7 @@ describe.skipIf(process.platform !== 'linux')(
       ],
       [
         'shared memory cannot be looked at',
-        { stat: 'exit 1' },
+        { stat: 'echo device 12; echo device 12; exit 1' },
         'could not tell whose shared memory this is',
       ],
       [
