@@ -75,6 +75,22 @@ jobs:
           npx tsx packages/upstream-adapter/src/install/cli.ts requirement > "$RUNNER_TEMP/upstream-requirements.txt"
           python3 -I -m pip install --require-hashes --only-binary :all: --no-deps --no-compile \
             --target "$RUNNER_TEMP/upstream" -r "$RUNNER_TEMP/upstream-requirements.txt"
+      - name: TEMPORARY, break the script on purpose
+        if: ${{ !cancelled() }}
+        shell: bash {0}
+        run: |
+          S=.github/scripts/without-network.sh
+          expect() { "${@:2}" > "$RUNNER_TEMP/out" 2>&1; echo "status $?"; cat "$RUNNER_TEMP/out"; grep -qF "$1" "$RUNNER_TEMP/out" && ! grep -q RAN "$RUNNER_TEMP/out" || exit 1; }
+          sed 's/ --mount-proc -- bash/ -- bash/' $S > .github/scripts/broken.sh
+          cmp -s $S .github/scripts/broken.sh && exit 1
+          expect '/proc shows processes outside' bash .github/scripts/broken.sh echo RAN
+          rm .github/scripts/broken.sh
+          python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).bind("/dev/shm/planted.sock")'
+          mkdir -m 0111 "$HOME/planted-closed"
+          expect '/dev/shm/planted.sock (a socket file)' bash $S echo RAN
+          grep -F 'planted-closed (a folder' "$RUNNER_TEMP/out" || exit 1
+          rm /dev/shm/planted.sock; rmdir "$HOME/planted-closed"
+          sudo sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'
       # Runs upstream's code. The script takes away the network and makes the disk read-only, except
       # node_modules, shared memory and the job summary. Keep this step last: a later one could run
       # something that upstream's code put there. (GitHub's own clean-up steps still follow, but use
