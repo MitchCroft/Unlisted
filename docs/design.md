@@ -481,6 +481,7 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 | Needs you | `form_blocked` | Form problem: try again, or find a different way | The form failed, or the person declined to give it more details, and there is no email thread to follow up on. Try the form again, or look for another route |
 | Needs you | `form_followup`, and `answered` while the answer is still unsent | Answer drafted | Review the answer to the broker |
 | Needs you | `answered`, when upstream had no address to send the answer to | Answer not sent | Answer the broker personally |
+| Needs you | A waiting request whose reminder is written and still in the mail queue, unless autopilot will send it | Reminder ready | Review and approve the reminder |
 | Waiting on broker | `sent`, `acknowledged` | Sent and waiting, or Form submitted and waiting | None. See the notes below |
 | Waiting on broker | `answered`, once the answer went | Answer sent and waiting | None. See the notes below |
 | Waiting on broker | `answered`, when the answer was set aside, by the person or by upstream after a later reply | Answer set aside | None, but it says that the answer was not sent. See the notes below |
@@ -488,9 +489,11 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 | They say resolved | `suppressed`, for a request made through a form | They say you are opted out. Deletion not confirmed | None. The form asked for deletion too, but upstream treats the request as settled and sends no reminder |
 | They say resolved | `suppressed`, from the person's own phone company | They say you are opted out | None. The opt-out was all that was asked |
 | They say resolved | `done` | They say deleted | None. Asked again later. |
+| They say resolved | `done`, from the person's own phone company | They say it is done | None. That letter asks the company to keep the account, so nobody claims a deletion |
 | They say resolved | `no_record` | They say they hold nothing | None. Asked again later. |
 | Needs escalation | `refused` | Refused twice | Approve the final notice, then follow the complaint guide |
 | Needs escalation | `id_wall` | Their only form demands ID | Follow the complaint guide |
+| Needs escalation | A waiting request, more than 14 days after its reminder went, where the place has a regulator | No result after the reminder | Follow the complaint guide |
 | Closed | `bounced` | Their email address does not work | Use the form if one exists, otherwise nothing more can be done |
 
 Each waiting request has a note that says what happens next. Upstream reminds **once**.
@@ -498,9 +501,12 @@ Each waiting request has a note that says what happens next. Upstream reminds **
 | Reminder | Note |
 | --- | --- |
 | Not written | “We wait N days before a reminder.” |
-| Written, and still in the mail queue | “A reminder is written and waits to be sent.” |
-| Gone | “The reminder has gone. We wait 14 days after it for a result, then tell you who to complain to: …” Where the place has no regulator: “The reminder has gone. We have no regulator to name for this place.” |
+| Written, and still in the mail queue | “A reminder is written and waits to be sent.” The request is under “Needs you”, unless autopilot will send the reminder |
+| Gone, up to 14 days ago | “The reminder has gone. We wait 14 days after it for a result, then tell you who to complain to: …” Where the place has no regulator: “The reminder has gone. We have no regulator to name for this place.”, however long ago it went |
+| Gone, more than 14 days ago, where the place has a regulator | “The reminder went more than 14 days ago. You can complain to …” The request is under “Needs escalation” |
 | None will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this broker.” |
+
+**The reminder can take a waiting request to another list:** see “Reminder ready” and “No result after the reminder” above. Whether autopilot will send the reminder is for the caller to say: it will not while an answer waits for review, while the person is paused, or for a letter that upstream leaves to be sent by hand. The 14 days are 14 times 24 hours from the moment the reminder went, as upstream counts them, so they are the same in every time zone. A reply that settles nothing, such as a receipt, does not start them again. Upstream saves nothing when they are over, so the list has to be worked out from the time now and not only after a job. A request with an answer to send, or with one that could not go, stays under “Needs you”.
 
 N is how long upstream waits for this request, taken from the request's own due date. It is usually 30 or 45, but can be longer than the number for the place: in New Zealand upstream does not count 25 December to 15 January, so a letter of 29 December waits 52 days, not 35. N is never called a legal deadline: the letter gives the legal time where it has one.
 

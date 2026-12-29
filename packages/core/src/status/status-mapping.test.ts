@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   DAYS_AFTER_REMINDER,
   mapStatus,
   type AnswerProgress,
   type ReminderProgress,
+  type RequestFacts,
+  type StatusInput,
 } from './status-mapping.js';
 
 /** Everything that can be known of a request, as the read model passes it for every one. */
@@ -244,9 +246,8 @@ describe('[status-mapping] a reminder that went', () => {
   it.each(['not_written', 'none'] as const)(
     'does not count the days of a reminder that is "%s"',
     (reminder) => {
-      expect(mapStatus({ ...reminded, reminder, now: over })).toMatchObject({
-        bucket: 'waiting_on_broker',
-      });
+      const facts: Facts = { ...reminded, reminder, now: over };
+      expect(mapStatus(facts)).toMatchObject({ bucket: 'waiting_on_broker' });
     },
   );
 
@@ -276,6 +277,12 @@ describe('[status-mapping] a reminder that went', () => {
     expect(mapStatus({ ...waiting, upstreamState: 'suppressed' })).toMatchObject({
       bucket: 'waiting_on_broker',
     });
+  });
+
+  it('cannot be mapped without the date and the time now, nor a waiting one without autopilot', () => {
+    expectTypeOf<Facts>().toExtend<StatusInput>();
+    expectTypeOf<RequestFacts & { reminder: 'sent' }>().not.toExtend<StatusInput>();
+    expectTypeOf<RequestFacts & { reminder: 'queued' }>().not.toExtend<StatusInput>();
   });
 
   it('asks for the missing answer first when none could go, and says who to complain to', () => {
