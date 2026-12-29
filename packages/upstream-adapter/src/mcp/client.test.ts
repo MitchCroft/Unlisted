@@ -1,0 +1,267 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { RecordingLogger } from '@unlisted/testing';
+import type { JobEnvironmentInput } from '../job-environment.js';
+import {
+  UpstreamMcpClient,
+  upstreamMcpCommand,
+  type McpCommand,
+  type McpSession,
+  type UpstreamMcpClientOptions,
+} from './client.js';
+import { UpstreamMcpError } from './errors.js';
+import { scriptedServer } from './scripted-server.test-helper.js';
+
+const PASSWORD = 'synthetic-mailbox-password';
+const job: JobEnvironmentInput = {
+  home: '/data/people/p1',
+  mail: { FDB_SMTP_PASS: PASSWORD },
+  inherited: { LANG: 'C.UTF-8' },
+};
+
+let logger: RecordingLogger;
+
+beforeEach(() => {
+  logger = new RecordingLogger();
+});
+
+const client = (
+  options: Partial<UpstreamMcpClientOptions> = {},
+  command: McpCommand = scriptedServer(),
+): UpstreamMcpClient => new UpstreamMcpClient({ command, logger, stopGraceMs: 200, ...options });
+
+async function failureOf(work: Promise<unknown>): Promise<UpstreamMcpError> {
+  const error: unknown = await work.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  if (!(error instanceof UpstreamMcpError)) {
+    throw new Error('Expected an UpstreamMcpError', { cause: error });
+  }
+  return error;
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function pidOf(session: McpSession): Promise<number> {
+  const result = await session.callTool('look');
+  return (result as unknown as { value: { pid: number } }).value.pid;
+}
+
+describe('[mcp-client] calling upstream tools', () => {
+  it('starts upstream as an isolated module, so the current folder cannot replace it', () => {
+    expect(upstreamMcpCommand('/venv/bin/python')).toEqual({
+      program: '/venv/bin/python',
+      args: ['-I', '-m', 'fuck_data_brokers', 'mcp'],
+    });
+  });
+
+  it('lists the tools with the arguments they need', async () => {
+    const tools = await client().withSession(job, (session) => session.listTools());
+    expect(tools).toContainEqual({ name: 'look', required: [] });
+    expect(tools).toContainEqual({ name: 'refuse', required: ['name'] });
+  });
+
+  it('returns what a tool answered, for several calls in one session', async () => {
+    const values = await client().withSession(job, async (session) => [
+      await session.callTool('look', { limit: '2' }),
+      await session.callTool('look', { limit: '3' }),
+    ]);
+    expect(values).toMatchObject([
+      { ok: true, value: { args: { limit: '2' } } },
+      { ok: true, value: { args: { limit: '3' } } },
+    ]);
+  });
+
+  it('returns a refusal with its reason, and the session goes on', async () => {
+    await client().withSession(job, async (session) => {
+      expect(await session.callTool('refuse', { name: 'Alex' })).toEqual({
+        ok: false,
+        reason: 'Refused for Alex',
+      });
+      expect((await session.callTool('look')).ok).toBe(true);
+    });
+  });
+
+  it('sends plain ASCII, so a name survives whatever character set Python reads with', async () => {
+    const result = await client().withSession(job, (session) =>
+      session.callTool('look', { name: 'Zoë 😀 李' }),
+    );
+    expect(result).toMatchObject({
+      value: {
+        args: { name: 'Zoë 😀 李' },
+        line: expect.stringMatching(/^[ -~]+$/) as string,
+      },
+    });
+  });
+
+  it('puts an answer back together when it arrives in pieces', async () => {
+    const result = await client().withSession(job, (session) => session.callTool('pieces'));
+    expect(result).toEqual({ ok: true, value: 'Zoë' });
+  });
+
+  it('refuses a second call while one is under way', async () => {
+    await client().withSession(job, async (session) => {
+      const first = session.callTool('slow');
+      await expect(session.callTool('look')).rejects.toThrow('one call at a time');
+      expect(await first).toEqual({ ok: true, value: 'late' });
+    });
+  });
+});
+
+describe('[isolation-rule-5] the environment of the MCP server', () => {
+  it("holds only the job's own variables", async () => {
+    const result = await client().withSession(job, (session) => session.callTool('look'));
+    expect(result).toMatchObject({ ok: true });
+    expect((result as unknown as { value: { env: unknown } }).value.env).toEqual({
+      FDB_HOME: '/data/people/p1',
+      FDB_SMTP_PASS: PASSWORD,
+      LANG: 'C.UTF-8',
+    });
+  });
+
+  it('refuses a relative folder', async () => {
+    await expect(
+      client().withSession({ ...job, home: 'people/p1' }, (session) => session.listTools()),
+    ).rejects.toThrow(/absolute/);
+  });
+});
+
+describe('[mcp-client] when the server misbehaves', () => {
+  let directory: string;
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), 'unlisted-mcp-'));
+  });
+
+  afterEach(() => {
+    rmSync(directory, { recursive: true });
+  });
+
+  it.each(['hang', 'stubborn'])(
+    'gives up after the time limit and leaves nothing running (%s)',
+    async (tool) => {
+      let pid = 0;
+      const error = await failureOf(
+        client().withSession(job, async (session) => {
+          pid = await pidOf(session);
+          return session.callTool(tool, {}, { timeoutMs: 100 });
+        }),
+      );
+      expect(error.failure).toBe('timeout');
+      expect(error.message).toContain(tool);
+      expect(pid).toBeGreaterThan(0);
+      expect(isRunning(pid)).toBe(false);
+    },
+  );
+
+  it('interrupts first, so upstream can remove its temporary files', async () => {
+    const file = join(directory, 'tidied');
+    await failureOf(
+      client({ stopGraceMs: 5000 }).withSession(job, (session) =>
+        session.callTool('tidy', { file }, { timeoutMs: 100 }),
+      ),
+    );
+    expect(readFileSync(file, 'utf8')).toBe('tidied');
+  });
+
+  it('applies the time limit to starting up too', async () => {
+    const error = await failureOf(
+      client({ timeoutMs: 300 }, scriptedServer('mute')).withSession(job, (session) =>
+        session.listTools(),
+      ),
+    );
+    expect(error.failure).toBe('timeout');
+  });
+
+  it('refuses further calls after a failure, even if the caller caught it', async () => {
+    await client().withSession(job, async (session) => {
+      await failureOf(session.callTool('hang', {}, { timeoutMs: 100 }));
+      expect((await failureOf(session.callTool('look'))).failure).toBe('timeout');
+    });
+  });
+
+  it('says that the program could not be started', async () => {
+    const error = await failureOf(
+      client({}, { program: join(directory, 'no-python'), args: [] }).withSession(job, (session) =>
+        session.listTools(),
+      ),
+    );
+    expect(error.failure).toBe('start');
+    expect(error.message).toContain('no-python');
+  });
+
+  it('reports the exit code when the server stops without answering', async () => {
+    const error = await failureOf(
+      client().withSession(job, (session) => session.callTool('crash')),
+    );
+    expect(error.failure).toBe('stopped');
+    expect(error.message).toContain('3');
+  });
+
+  it.each(['noise', 'otherid', 'rpcerror', 'nottext', 'textnotjson'])(
+    'fails on an answer it does not understand (%s)',
+    async (tool) => {
+      const error = await failureOf(client().withSession(job, (session) => session.callTool(tool)));
+      expect(error.failure).toBe('protocol');
+    },
+  );
+
+  it('stops the server when the work itself fails, and passes that failure on', async () => {
+    let pid = 0;
+    await expect(
+      client().withSession(job, async (session) => {
+        pid = await pidOf(session);
+        throw new Error('the work failed');
+      }),
+    ).rejects.toThrow('the work failed');
+    expect(pid).toBeGreaterThan(0);
+    expect(isRunning(pid)).toBe(false);
+  });
+});
+
+describe('[no-secrets-in-logs] what the MCP client logs and throws', () => {
+  it('logs the tool and outcome, but no arguments, answers or refusals', async () => {
+    await client().withSession(job, async (session) => {
+      await session.callTool('look', { name: 'Alex Example' });
+      await session.callTool('refuse', { name: 'Alex Example' });
+    });
+    expect(logger.entries.map((entry) => entry.fields)).toEqual([
+      { tool: 'look', ok: true },
+      { tool: 'refuse', ok: false },
+    ]);
+    expect(logger.contains('Alex')).toBe(false);
+    expect(logger.contains(PASSWORD)).toBe(false);
+  });
+
+  it.each(['crash', 'noise', 'rpcerror'])(
+    'keeps what the server printed out of the log and the error (%s)',
+    async (tool) => {
+      const error = await failureOf(client().withSession(job, (session) => session.callTool(tool)));
+      expect(logger.entries.some((entry) => entry.level === 'warn')).toBe(true);
+      expect(logger.contains(PASSWORD)).toBe(false);
+      expect(`${error.message} ${String(error.cause)} ${JSON.stringify(error)}`).not.toContain(
+        PASSWORD,
+      );
+    },
+  );
+
+  it('does not repeat a password that Node refuses to pass on', async () => {
+    const error = await failureOf(
+      client().withSession({ ...job, mail: { FDB_SMTP_PASS: `${PASSWORD}\0` } }, (session) =>
+        session.listTools(),
+      ),
+    );
+    expect(error.failure).toBe('start');
+    expect(`${error.message} ${String(error.cause)}`).not.toContain(PASSWORD);
+  });
+});
