@@ -20,6 +20,7 @@ import {
   backUp,
   backupFolder,
   createOwnerOnly,
+  flushNewDataFolder,
   removeOldBackups,
   removeUnfinishedBackups,
   type RecordedUpgrade,
@@ -72,6 +73,7 @@ function openFile(options: SqliteOptions): SqliteAppDatabase {
     for (const file of [path, `${path}-wal`, `${path}-shm`]) restrictToOwner(file);
     restrictToOwner(backupFolder(path));
     removeUnfinishedBackups(path, options.logger);
+    flushNewDataFolder(path);
     const database = open({ ...options, path });
     // Only now: a start that failed throws before this, and leaves every copy where it is.
     removeOldBackups(path, {

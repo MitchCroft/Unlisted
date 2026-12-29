@@ -426,6 +426,39 @@ export function createOwnerOnly(file: string): void {
 }
 
 /**
+ * Makes sure a power cut after the first start cannot take away the folder of the database, whose
+ * name is in the folder above it. SQLite flushes only the folder of the database itself. Call it
+ * with the real path, before the database is used.
+ *
+ * It flushes the folders above up to the mount point, because any of them may be new. An empty
+ * database is the sign that this is still needed, and not that this start made a folder: an earlier
+ * start may have made it and been cut off. Once something is saved, the names were flushed before it.
+ */
+export function flushNewDataFolder(path: string): void {
+  if (statSync(path).size > 0) return;
+  let folder = dirname(path);
+  while (isInSameFileSystemAsFolderAbove(folder)) {
+    folder = dirname(folder);
+    flushFolder(folder);
+  }
+}
+
+/**
+ * False for the root and for a mount point. A mount point was there before the app started, because a
+ * new folder is always in the file system of the one above it. The folders above it may be on another
+ * disk, whose faults must not stop the start. Also false when the folder above cannot be looked at.
+ */
+function isInSameFileSystemAsFolderAbove(folder: string): boolean {
+  const above = dirname(folder);
+  if (above === folder) return false;
+  try {
+    return statSync(above).dev === statSync(folder).dev;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Waits until the names in a folder would survive a power cut. Not every system can do this: some
  * network drives and Windows refuse it, and it needs the right to read the folder. The names are
  * then as safe as they can be, and that is no reason to keep the app from starting.
