@@ -769,24 +769,30 @@ describe('[backup-retention] Comparing more copies than are kept', () => {
     },
   );
 
-  it('names a copy that cannot be read once in a start that upgrades', async () => {
-    await withDatabase(async (setup) => {
-      const { path, logger, left } = setup;
-      const { failAt, repair } = await breakUpgrades(setup);
-      for (const time of [1, 2, 3, 4]) {
-        setStatus(path, `state${String(time)}`);
-        await failAt(day(time));
-      }
-      await repair();
-      setStatus(path, 'state5');
-      // Compared with the database before the upgrade, and with the other copies after it.
-      await whileUnreadable(copyName(-3), 0, () => upgradeAt(setup, day(5)));
-      expect(copiesNamedIn(logger)).toEqual([
-        { code: 'EACCES', version: current, takenAt: day(3).toISOString() },
-      ]);
-      expect(await left()).toEqual([-2, -3, -4, -5].map((days) => copyName(days)));
-    });
-  });
+  it.each([
+    ['from the beginning', 0],
+    ['from the first comparison on', 1],
+  ])(
+    'names a copy that cannot be read %s once in a start that upgrades',
+    async (_name, opensThatWork) => {
+      await withDatabase(async (setup) => {
+        const { path, logger, left } = setup;
+        const { failAt, repair } = await breakUpgrades(setup);
+        for (const time of [1, 2, 3, 4]) {
+          setStatus(path, `state${String(time)}`);
+          await failAt(day(time));
+        }
+        await repair();
+        setStatus(path, 'state5');
+        // Compared with the database before the upgrade, and with the other copies after it.
+        await whileUnreadable(copyName(-3), opensThatWork, () => upgradeAt(setup, day(5)));
+        expect(copiesNamedIn(logger)).toEqual([
+          { code: 'EACCES', version: current, takenAt: day(3).toISOString() },
+        ]);
+        expect(await left()).toEqual([-2, -3, -4, -5].map((days) => copyName(days)));
+      });
+    },
+  );
 
   // Each start would otherwise read a large database several times.
   it('does not compare them when none would go', async () => {
