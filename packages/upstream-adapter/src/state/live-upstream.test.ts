@@ -1,14 +1,6 @@
 import { networkInterfaces } from 'node:os';
 import { mapStatus, type StatusView, type UpstreamRequest } from '@unlisted/core';
-import {
-  afterAll,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  onTestFinished,
-  type TestContext,
-} from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import {
   installUpstream,
@@ -53,7 +45,7 @@ describe
       });
 
       /** A person whose one letter was sent and is a day past upstream's waiting time. */
-      async function overdue(test: Pick<TestContext, 'onTestFinished'>): Promise<[Person, Letter]> {
+      async function overdue(test: TestContext): Promise<[Person, Letter]> {
         const person = await Person.create(upstream.python, test.onTestFinished, {
           brokers: [ALPHA],
         });
@@ -204,15 +196,16 @@ describe
         },
       } satisfies Record<string, (person: Person, letter: Letter) => Promise<void>>;
 
-      it.each([
+      // Tests that run side by side have to use their own onTestFinished, not the global one.
+      it.for([
         ['a first letter', 'first-letter', 'Draft ready', 'This letter'],
         ['an answer', 'answer', 'Answer drafted', 'This answer'],
         ['a final notice', 'final-notice', 'Refused twice', 'A final notice is written. This one'],
         ['a reminder', 'reminder', 'Reminder ready', 'A reminder is written. This one'],
       ] as const)(
         'leaves %s to the person for a broker that nobody has looked at, and says so',
-        async (name, kind, label, start) => {
-          const [person, letter] = await overdue({ onTestFinished });
+        async ([name, kind, label, start], test) => {
+          const [person, letter] = await overdue(test);
           await waits[name](person, letter);
           editBroker(person, { unseen: true });
           const record = await readUpstreamRecord(person.home);

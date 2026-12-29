@@ -487,10 +487,10 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 
 | Bucket | Upstream state | Shown as | Next step for the user |
 | --- | --- | --- | --- |
-| Needs you | `draft` (also `draft` with a form sheet) | Draft ready, or Form needed | Review and approve the letter, and send it where it goes by hand only. Or complete the broker's form and mark it submitted |
+| Needs you | `draft` (also `draft` with a form sheet) | Draft ready, or Form needed | Review and approve the letter, or send it where it goes by hand only. Or complete the broker's form and mark it submitted |
 | Needs you | `form` | Form needed | Complete the form personally, then mark it submitted |
 | Needs you | `form_blocked` | Form problem: try again, or find a different way | The form failed, or the person declined to give it more details, and there is no email thread to follow up on. Try the form again, or look for another route |
-| Needs you | `form_followup`, and `answered` or `suppressed` while an answer waits to be sent | Answer drafted | Review the answer to the broker, and send it where it goes by hand only |
+| Needs you | `form_followup`, and `answered` or `suppressed` while an answer waits to be sent | Answer drafted | Review and approve the answer to the broker, or send it where it goes by hand only |
 | Needs you | `answered`, when no send takes the answer, for example because the broker has no address | Answer not sent | Answer the broker personally |
 | Needs you | `answered`, when upstream's record does not tell what became of the answer | Answer may not have gone | Look at the broker's reply, and answer it personally if needed |
 | Needs you | A waiting request whose reminder is written and still in the mail queue, unless autopilot will send it | Reminder ready | Review and approve the reminder, or send it where it goes by hand only |
