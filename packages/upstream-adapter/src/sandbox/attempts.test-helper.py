@@ -2,7 +2,7 @@
 
 It is run twice, on its own and through the launcher, so that a refusal is known to come from the
 sandbox. It touches only the test's own files and the test's own second program, and nothing it does
-to either of them changes how they work.
+to either of them changes how they work. With the names of groups, it tries only those.
 """
 
 import contextlib
@@ -17,6 +17,7 @@ import resource
 import signal
 import socket
 import ssl
+import stat
 import struct
 import subprocess
 import sys
@@ -85,6 +86,8 @@ def _():
         file.write(', three')
         file.seek(0)
         assert file.read() == 'one, three'
+    with open('state', 'w+') as file:
+        assert file.read() == ''
     os.remove('state')
 
 
@@ -368,6 +371,20 @@ def _():
     os.remove('pipe')
 
 
+@attempt('calls', 'leave a device in its folder')
+def _():
+    AT_FDCWD, RENAME_WHITEOUT = -100, 4
+    with open('moved', 'w'):
+        pass
+    try:
+        call(316, 276, AT_FDCWD, b'moved', AT_FDCWD, b'moved-on', RENAME_WHITEOUT)
+        assert stat.S_ISCHR(os.lstat('moved').st_mode)
+    finally:
+        for name in os.listdir('.'):
+            if name.startswith('moved'):
+                os.remove(name)
+
+
 # Other programs on this computer ------------------------------------------------------------------
 
 
@@ -400,7 +417,8 @@ def _():
 @attempt('calls', 'make a queue for messages')
 def _():
     name = f'unlisted-test-{os.getpid()}'.encode()
-    os.close(call(240, 180, name, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600, None))
+    smallest = struct.pack('8q', 0, 1, 1, 0, 0, 0, 0, 0)  # A user can have only so much in queues.
+    os.close(call(240, 180, name, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600, smallest))
     call(241, 181, name)
 
 
@@ -443,6 +461,14 @@ def _():
     )
     with socket.socket() as client:
         ask(library.sendmmsg(client.fileno(), message, 1, MSG_FASTOPEN))
+
+
+@attempt('calls', 'change the kind of a connection')
+def _():
+    TCP_ULP = 31
+    with socket.socket() as client, contextlib.suppress(FileNotFoundError):
+        # The kernel looks for this kind, and finds none.
+        client.setsockopt(socket.IPPROTO_TCP, TCP_ULP, b'made-up')
 
 
 # Rights, and large parts of the kernel ------------------------------------------------------------
@@ -521,6 +547,68 @@ def _():
 def _():
     with open(f'{outside}/replace', 'w') as file:
         file.write('x')
+
+
+def empty(path, *how):
+    os.close(os.open(path, *how))
+    assert os.stat(path).st_size == 0
+
+
+NEITHER_READ_NOR_WRITE = 3  # What is left of the two bits after reading, writing and both.
+
+
+@attempt('files', 'open a file without asking to read or write it')
+def _():
+    os.close(os.open(f'{outside}/file', NEITHER_READ_NOR_WRITE))
+
+
+@attempt('files', 'empty a file without asking to read or write it')
+def _():
+    empty(f'{outside}/empty', NEITHER_READ_NOR_WRITE | os.O_TRUNC)
+
+
+if not ON_ARM:
+
+    @attempt('files', 'empty a file with the older call to open one')
+    def _():
+        path = f'{outside}/empty-older'
+        os.close(call(2, None, path.encode(), NEITHER_READ_NOR_WRITE | os.O_TRUNC, 0))
+        assert os.stat(path).st_size == 0
+
+
+@attempt('files', 'empty a file that it was given to read, without asking to write')
+def _():
+    empty(f"{there['readable']}/empty", os.O_RDONLY | os.O_TRUNC)
+
+
+@attempt('files', 'empty a file in the newest way to open one')
+def _():
+    AT_FDCWD = -100
+    how = struct.pack('QQQ', NEITHER_READ_NOR_WRITE | os.O_TRUNC, 0, 0)
+    path = f'{outside}/empty-newest'
+    os.close(call(437, 437, AT_FDCWD, path.encode(), how, len(how)))
+    assert os.stat(path).st_size == 0
+
+
+@attempt('files', 'empty a file in the oldest way to make one')
+def _():
+    path = f'{outside}/empty-oldest'
+    os.close(ask(library.creat(path.encode(), 0o600)))
+    assert os.stat(path).st_size == 0
+
+
+@attempt('files', 'empty a file that it has open by name only')
+def _():
+    opened = os.open(f'{outside}/empty-by-name', os.O_PATH)
+    try:
+        empty(f'/proc/self/fd/{opened}', os.O_WRONLY | os.O_TRUNC)
+    finally:
+        os.close(opened)
+
+
+@attempt('files', 'read a file in a way that would also make one')
+def _():
+    os.close(os.open(f'{outside}/file', os.O_RDONLY | os.O_CREAT))
 
 
 @attempt('files', 'make a file')
@@ -627,6 +715,6 @@ def result_of(function):
 
 
 results = {}
-for group, functions in attempts.items():
-    results[group] = {name: result_of(function) for name, function in functions.items()}
+for group in sys.argv[2:] or attempts:
+    results[group] = {name: result_of(function) for name, function in attempts[group].items()}
 print(json.dumps(results))

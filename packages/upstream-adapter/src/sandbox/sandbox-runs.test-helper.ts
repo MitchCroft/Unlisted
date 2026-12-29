@@ -1,7 +1,15 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sandboxedCommand, type SandboxCommand, type SandboxedJob } from './command.js';
 
@@ -90,9 +98,11 @@ export class Workplace {
     mkdirSync(this.own, { mode: 0o700 });
     mkdirSync(this.outside);
     mkdirSync(this.readable);
-    for (const name of ['file', 'short', 'add', 'replace', 'remove', 'move-in']) {
+    const emptied = ['empty', 'empty-older', 'empty-newest', 'empty-oldest', 'empty-by-name'];
+    for (const name of ['file', 'short', 'add', 'replace', 'remove', 'move-in', ...emptied]) {
       writeFileSync(join(this.outside, name), 'made-up');
     }
+    writeFileSync(join(this.readable, 'empty'), 'made-up');
     writeFileSync(join(this.readable, 'readable_module.py'), 'ANSWER = 42\n');
   }
 
@@ -101,6 +111,23 @@ export class Workplace {
     const path = join(this.readable, 'script.py');
     writeFileSync(path, source);
     return path;
+  }
+
+  /**
+   * What everything beside the job's own folder looks like. Any change to a file or what is known about
+   * it also changes the last time, which no program can set.
+   */
+  beside(): ReadonlyMap<string, string> {
+    const inside = [this.outside, this.readable].flatMap((folder) => [
+      folder,
+      ...readdirSync(folder).map((name) => join(folder, name)),
+    ]);
+    return new Map(
+      inside.map((path) => {
+        const { ino, mode, size, ctimeNs } = lstatSync(path, { bigint: true });
+        return [relative(this.root, path), [ino, mode, size, ctimeNs].join(' ')];
+      }),
+    );
   }
 
   remove(): void {
@@ -161,11 +188,20 @@ export function onOtherKernel(
 export const GROUPS = ['needed', 'files', 'ports', 'udp', 'calls'] as const;
 
 /** For each attempt, "done" or the name of the error: see attempts.test-helper.py. */
-export type Attempts = Readonly<Record<(typeof GROUPS)[number], Readonly<Record<string, string>>>>;
+export type Attempts = Readonly<
+  Record<(typeof GROUPS)[number], Readonly<Record<string, string>>>
+> & {
+  /** What is not as it was beside the job's own folder, however the attempts ended. */
+  readonly changed: readonly string[];
+};
 
 /** How to run the attempts: through the launcher with these limits, or on their own. */
 export type Through =
-  ({ readonly kernel?: OtherKernel } & Partial<Pick<SandboxedJob, 'acceptWeaker'>>) | 'nothing';
+  | ({
+      readonly kernel?: OtherKernel;
+      readonly only?: readonly (typeof GROUPS)[number][];
+    } & Partial<Pick<SandboxedJob, 'acceptWeaker' | 'strict'>>)
+  | 'nothing';
 
 /** Runs every attempt once, in folders of its own. */
 export async function tryEverything(
@@ -186,13 +222,15 @@ export async function tryEverything(
     } else {
       command = sandboxedCommand({
         python,
-        run: { kind: 'script', name: script, arguments: [description] },
+        run: { kind: 'script', name: script, arguments: [description, ...(through.only ?? [])] },
         readable: [readable],
         ports: [neighbour.found.jobPort, 53],
         acceptWeaker: through.acceptWeaker ?? false,
+        strict: through.strict ?? false,
       });
       if (through.kernel !== undefined) command = onOtherKernel(python, through.kernel, command);
     }
+    const before = place.beside();
     const { code, signal, output, problem } = await runToEnd(
       command,
       { FDB_HOME: own },
@@ -202,7 +240,11 @@ export async function tryEverything(
     if (code !== 0) {
       throw new Error(`The attempts ended with ${String(code ?? signal)}: ${problem}`);
     }
-    return JSON.parse(output) as Attempts;
+    const after = place.beside();
+    const changed = [...new Set([...before.keys(), ...after.keys()])].filter(
+      (name) => before.get(name) !== after.get(name),
+    );
+    return { ...(JSON.parse(output) as Omit<Attempts, 'changed'>), changed };
   } finally {
     place.remove();
   }

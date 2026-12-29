@@ -19,6 +19,7 @@ import {
 } from './command.js';
 import { sandboxOnThisMachine } from './sandbox-for-tests.test-helper.js';
 import {
+  GROUPS,
   killAppDuring,
   Neighbour,
   onOtherKernel,
@@ -80,14 +81,16 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] what a job can do', S
   });
 
   it('can do everything that is tried here when it runs without the launcher (all of it in CI)', () => {
-    const all = Object.assign({}, ...Object.values(without)) as Record<string, string>;
-    const notShown = Object.keys(notDone(all));
+    const notShown = GROUPS.flatMap((group) => Object.keys(notDone(without[group])));
     if (notShown.length > 0) {
       console.warn(`Not possible for anyone on this machine: ${notShown.join('; ')}`);
     }
     if (process.env['GITHUB_ACTIONS'] === 'true') {
       expect(notShown.filter((name) => !REFUSED_TO_ALL_IN_CI.includes(name))).toEqual([]);
     }
+    expect(without.changed).toEqual(
+      expect.arrayContaining(['outside', 'outside/file', 'outside/empty', 'readable/empty']),
+    );
   });
 
   it.skipIf(landlock === 0)('can do what it needs, and nothing else', async () => {
@@ -95,6 +98,7 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] what a job can do', S
     expect(attempts.needed).toEqual(without.needed);
     expect(notRefused(attempts.files)).toEqual({});
     expect(notRefused(attempts.calls)).toEqual({});
+    expect(attempts.changed).toEqual([]);
     expectPorts(attempts, landlock);
   });
 
@@ -105,9 +109,16 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] what a job can do', S
       expect(attempts.needed).toEqual(without.needed);
       expect(notRefused(attempts.files)).toEqual({});
       expect(notRefused(attempts.calls)).toEqual({});
+      expect(attempts.changed).toEqual([]);
       expectPorts(attempts, version);
     },
   );
+
+  it('is refused nothing on the way to what it needs, so it can do that in the strict form too', async () => {
+    const acceptWeaker = landlock === 0;
+    const strict = { strict: true, only: ['needed'], acceptWeaker } as const;
+    expect((await tryEverything(python, neighbour, strict)).needed).toEqual(without.needed);
+  });
 
   it('keeps the limits on system calls where the operator accepted weaker protection', async () => {
     const through = { kernel: NO_LANDLOCK, acceptWeaker: true };
@@ -120,6 +131,7 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] what a job can do', S
     const attempts = await tryEverything(python, neighbour, { acceptWeaker: true });
     expect(notRefused(attempts.files)).toEqual({});
     expect(notRefused(attempts.calls)).toEqual({});
+    expect(attempts.changed).toEqual([]);
   });
 
   /** Without the limit, everything about ports is as it is without the launcher. */
@@ -364,6 +376,49 @@ print('went on')`;
     expect(await start({ script, strict: true })).toMatchObject({ signal: 'SIGSYS', output: '' });
   });
 
+  // A job that Python tells about a refusal can put up with it. The strict form still ends it then.
+  describe.each([
+    ['a file', `open('/etc/passwd')`],
+    ['a folder', `os.listdir('..')`],
+    ['a file, in a thread', `in_thread(open, '/etc/passwd')`],
+    ['a kind of socket', 'socket.socket(socket.AF_UNIX)'],
+    ['a port', `socket.create_connection(('127.0.0.1', 1))`],
+  ])('when it is refused %s', (what, attempt) => {
+    const script = `
+import os, socket, threading
+def in_thread(function, *arguments):
+    def run():
+        try:
+            function(*arguments)
+        except OSError:
+            pass
+    thread = threading.Thread(target=run)
+    thread.start()
+    thread.join()
+try:
+    ${attempt}
+except OSError:
+    pass
+print('went on')`;
+    const needed = what === 'a port' ? 4 : what === 'a kind of socket' ? 0 : 1;
+
+    it.skipIf(landlock < needed)('ends in the strict form, and says where', async () => {
+      expect(await start({ script })).toMatchObject({ code: 0, output: 'went on\n', problem: '' });
+      const ended = await start({ script, strict: true });
+      expect(ended).toMatchObject({ signal: 'SIGSYS', output: '' });
+      expect(ended.problem).toMatch(/^sandbox: refused in the strict form, at \w+\.py:\d+\n$/);
+    });
+  });
+
+  it('goes on in the strict form after an error that has nothing to do with a limit', async () => {
+    const script = `
+try:
+    open('missing')
+except OSError:
+    print('went on')`;
+    expect(await start({ script, strict: true })).toMatchObject({ code: 0, output: 'went on\n' });
+  });
+
   describe('and what keeps it from starting', () => {
     const script = 'print("the job ran")\nopen("mark", "w").close()';
     const { noSupport: NO_SUPPORT, notSafe: NOT_SAFE } = SANDBOX_EXIT_CODES;
@@ -428,6 +483,18 @@ print('went on')`;
       },
     );
 
+    it('says that jobs need glibc, because another C library could not look up a name', async () => {
+      const change = startAfter(`
+import ctypes
+class AnotherLibrary(ctypes.CDLL):
+    def __getattr__(self, name):
+        if name.startswith('gnu_'):
+            raise AttributeError(name)
+        return super().__getattr__(name)
+ctypes.CDLL = AnotherLibrary`);
+      await expectNotStarted({ change, acceptWeaker: true }, NO_SUPPORT, 'need glibc');
+    });
+
     it.each([false, true])(
       'says that the kernel cannot filter system calls (weaker protection accepted: %s)',
       async (accepted) => {
@@ -463,6 +530,17 @@ print('went on')`;
       async (_, kernel) => {
         const why = 'could not limit files and ports';
         await expectNotStarted({ kernel, acceptWeaker: true }, NOT_SAFE, why);
+      },
+    );
+
+    // The kernel refuses an option that it does not know, so an older one must not be asked.
+    it.skipIf(landlock < 7)(
+      'has the kernel keep what is refused out of the log of the system, where it can',
+      async () => {
+        const kernel = answer('landlock_restrict_self', EINVAL, [1, 1]);
+        await expectNotStarted({ kernel }, NOT_SAFE, 'could not limit files and ports');
+        const older = { ...kernel, landlock: 6 };
+        expect(await start({ script, kernel: older })).toMatchObject({ code: 0 });
       },
     );
 
@@ -594,6 +672,74 @@ print('went on')`;
       const reason = 'the description of the job is not valid';
       await expectNotStarted({ change }, NOT_SAFE, reason);
     });
+  });
+});
+
+/**
+ * Every call on the launcher's list of refused ones. It is written down a second time, so that a call
+ * which gets lost there is noticed. The groups are the launcher's.
+ */
+const REFUSED_CALLS = `
+  ptrace process_vm_readv process_vm_writev process_madvise process_mrelease pidfd_open pidfd_getfd
+  kcmp get_robust_list move_pages migrate_pages perf_event_open syslog
+
+  kill tkill rt_sigqueueinfo rt_tgsigqueueinfo pidfd_send_signal setpriority ioprio_set
+  sched_setparam sched_setscheduler sched_setaffinity sched_setattr
+
+  execve execveat fork vfork
+
+  listns listmount statmount unshare setns mount umount2 pivot_root chroot open_tree open_tree_attr
+  move_mount mount_setattr fsopen fsconfig fsmount fspick
+
+  chmod fchmod fchmodat fchmodat2 chown fchown lchown fchownat setxattr lsetxattr fsetxattr
+  setxattrat removexattr lremovexattr fremovexattr removexattrat file_setattr utime utimes futimesat
+  utimensat
+
+  truncate name_to_handle_at open_by_handle_at inotify_add_watch fanotify_init fanotify_mark
+
+  link linkat symlink symlinkat mknod mknodat
+
+  bind listen accept accept4 socketpair shmget shmat shmctl msgget msgsnd msgrcv msgctl semget semop
+  semtimedop semctl mq_open mq_unlink
+
+  io_uring_setup io_uring_enter io_uring_register bpf userfaultfd add_key request_key keyctl
+`
+  .trim()
+  .split(/\s+/);
+/** ARM does not have these. The C library uses newer ones there. */
+const ONLY_ON_INTEL = `
+  fork vfork chmod chown lchown utime utimes futimesat link symlink mknod
+`
+  .trim()
+  .split(/\s+/);
+
+describe.skipIf(machine === undefined)('[isolation-rule-5] the list of refused calls', () => {
+  it('is complete, and the kernel refuses each of them', async () => {
+    // The kernel gives ENOTNAM for none of these calls, so the answer can only come from the filter.
+    // Without it, no call would do anything either: -1 is no valid argument for any of them.
+    const script = `
+import ctypes, errno, json, runpy, sys
+launcher = runpy.run_path(sys.argv[1])
+kernel = launcher['Kernel']()
+kernel.call('prctl', launcher['PR_SET_NO_NEW_PRIVS'], 1, 0, 0, 0)
+launcher['limit_calls'](kernel, [443], launcher['FAIL_WITH'] | errno.ENOTNAM)
+def ask(number):
+    if number is None:
+        return 'not there'
+    result = kernel.library.syscall(*map(ctypes.c_long, (number, -1, -1, -1, -1, -1, -1)))
+    return errno.errorcode[ctypes.get_errno()] if result == -1 else 'done'
+calls = {name: both for group in launcher['REFUSED'].values() for name, both in group.items()}
+print(json.dumps({name: ask(both[kernel.column]) for name, both in calls.items()}))`;
+    const launcher = new URL('./launcher.py', import.meta.url).pathname;
+    const command = { program: python, args: ['-I', '-S', '-B', '-c', script, launcher] };
+    const { output, problem } = await runToEnd(command, {});
+    expect(problem).toBe('');
+    const missing = (name: string) => process.arch !== 'x64' && ONLY_ON_INTEL.includes(name);
+    expect(JSON.parse(output)).toEqual(
+      Object.fromEntries(
+        REFUSED_CALLS.map((name) => [name, missing(name) ? 'not there' : 'ENOTNAM']),
+      ),
+    );
   });
 });
 
