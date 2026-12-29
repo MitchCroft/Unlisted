@@ -339,7 +339,8 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
 
   it('fails only the query that was running when the server ended the connection', async () => {
     await withBreakableNetwork(async ({ database: { db, schema } }) => {
-      expect(await cleanFailureOf(db.execute(loseOwnConnection))).toMatchObject({ code: '57P01' });
+      const error = await cleanFailureOf(db.execute(loseOwnConnection));
+      expect(error).toMatchObject({ code: '57P01', outcomeUnknown: true });
       expect(await db.$count(schema.account)).toBe(0);
     });
   });
@@ -353,7 +354,7 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
         }),
       );
       // The query that failed, not the attempt to roll back afterwards.
-      expect(error).toMatchObject({ code: '57P01' });
+      expect(error).toMatchObject({ code: '57P01', outcomeUnknown: false });
       expect(error.message).toContain('pg_terminate_backend');
       expect(await db.$count(schema.account)).toBe(0);
       expect(logger.entries).toHaveLength(1);
@@ -373,6 +374,7 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
         ),
       );
       expect(error.message).toContain('from "account"');
+      expect(error.outcomeUnknown).toBe(false);
       expect(await db.$count(schema.account)).toBe(0);
     });
   });
@@ -403,11 +405,93 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
         );
         expect(error.message).toContain('may or may not have been saved');
         expect(error.message).not.toContain('failed');
+        expect(error.outcomeUnknown).toBe(true);
         expect(network.losses).toBe(1);
         expect(await db.$count(schema.account)).toBe(saved);
       });
     },
   );
+
+  it.each([
+    ['before the server gets it', 'before', 0],
+    ['after the server has done it', 'after', 1],
+  ] as const)(
+    'does not say what happened to a single change that is lost %s, and does not repeat it',
+    async (_case, when, saved) => {
+      await withBreakableNetwork(async ({ network, database: { db, schema } }) => {
+        network.loseAt = { sql: 'insert into', when };
+        const error = await cleanFailureOf(db.insert(schema.account).values(marked));
+        expect(error.message).toContain('may or may not have been saved');
+        expect(error.message).toContain('insert into "account"');
+        expect(error.message).not.toContain('failed');
+        expect(error.outcomeUnknown).toBe(true);
+        expect(network.losses).toBe(1);
+        expect(await db.$count(schema.account)).toBe(saved);
+      });
+    },
+  );
+
+  it('does not say what happened to a commit during which the server ended the connection', async () => {
+    await withBreakableNetwork(async ({ database: { db } }) => {
+      await db.execute('CREATE TABLE late (value integer)');
+      await db.execute(`CREATE FUNCTION leave() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); PERFORM pg_sleep(1); RETURN NULL; END $$`);
+      await db.execute(`CREATE CONSTRAINT TRIGGER leave AFTER INSERT ON late
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION leave()`);
+      const error = await cleanFailureOf(
+        db.transaction((transaction) => transaction.execute('INSERT INTO late VALUES (1)')),
+      );
+      expect(error).toMatchObject({ code: '57P01', query: 'commit', outcomeUnknown: true });
+    });
+  });
+
+  it('passes the settings of a transaction on', async () => {
+    await withBreakableNetwork(async ({ database: { db } }) => {
+      const settings = await db.transaction(
+        (transaction) =>
+          transaction
+            .select({
+              isolation: sql`current_setting('transaction_isolation')`,
+              readOnly: sql`current_setting('transaction_read_only')`,
+            })
+            .from(sql`(select 1) as one`),
+        { isolationLevel: 'serializable', accessMode: 'read only' },
+      );
+      expect(settings).toEqual([{ isolation: 'serializable', readOnly: 'on' }]);
+    });
+  });
+
+  it('keeps a connection after a transaction that worked, and closes it after one that failed', async () => {
+    await withBreakableNetwork(async ({ database: { db } }) => {
+      const session = { id: sql<number>`pg_backend_pid()` };
+      const one = sql`(select 1) as one`;
+      const inTransaction = await db.transaction((transaction) =>
+        transaction.select(session).from(one),
+      );
+      expect(await db.select(session).from(one)).toEqual(inTransaction);
+      const own = new Error('the app changed its mind');
+      await expect(db.transaction(() => Promise.reject(own))).rejects.toBe(own);
+      expect(await db.select(session).from(one)).not.toEqual(inTransaction);
+    });
+  });
+
+  it('logs a loss once when the server ends a transaction that is between queries', async () => {
+    await withBreakableNetwork(async ({ logger, database: { db } }) => {
+      await cleanFailureOf(
+        db.transaction(async (transaction) => {
+          const [session] = await transaction
+            .select({ id: sql<number>`pg_backend_pid()` })
+            .from(sql`(select 1) as one`);
+          await db.execute(sql`select pg_terminate_backend(${session?.id})`);
+          await expect.poll(() => logger.entries.length).toBeGreaterThan(0);
+          // Time for the end of the connection to follow the server's last message.
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          await transaction.execute('select 1');
+        }),
+      );
+      expect(logger.entries).toHaveLength(1);
+    });
+  });
 
   it('does not run out of connections when they are lost as transactions begin', async () => {
     await withBreakableNetwork(async ({ network, database: { db, schema } }) => {
@@ -416,6 +500,7 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
       for (let attempt = 0; attempt < 11; attempt += 1) {
         const error = await cleanFailureOf(db.transaction(() => Promise.resolve()));
         expect(error.message).toContain('begin');
+        expect(error.outcomeUnknown).toBe(false);
       }
       network.loseAt = undefined;
       await db.transaction((transaction) => transaction.insert(schema.account).values(marked));
@@ -435,7 +520,7 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
         ]);
         const backup = (): Promise<void> => Promise.resolve();
         const start = preparePostgres(connection, { ...APP, migrationsFolder, backup });
-        expect(await cleanFailureOf(start)).toMatchObject({ code: '57P01' });
+        expect(await cleanFailureOf(start)).toMatchObject({ code: '57P01', outcomeUnknown: false });
         expect(await db.select().from(schema.databaseVersion)).toEqual(versions);
         expect(await db.select().from(schema.account)).toEqual(marked);
         await preparePostgres(connection, APP);
@@ -489,7 +574,7 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
       );
       const whileAway = [db.select().from(schema.account), insert(), insert()];
       for (const error of await Promise.all(whileAway.map(cleanFailureOf))) {
-        expect(error).toMatchObject({ code: 'ECONNREFUSED' });
+        expect(error).toMatchObject({ code: 'ECONNREFUSED', outcomeUnknown: false });
       }
       await network.start(port);
       expect(await db.$count(schema.account)).toBe(0);
