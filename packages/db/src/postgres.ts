@@ -262,12 +262,12 @@ async function recordedHistory(db: PostgresDatabase): Promise<string[]> {
 
 /**
  * Tables, indexes and types share their names. A view or a table on another server is as good as a
- * table when Postgres can add rows to it. `schemas` limits which holders count.
+ * table when Postgres can add rows to it. `relevant` limits which holders count.
  */
 async function holderOf(
   db: PostgresDatabase,
   name: string,
-  schemas: SQL = sql`true`,
+  relevant: SQL = sql`true`,
 ): Promise<Holder> {
   const [holder] = await db
     // 8 stands for adding rows.
@@ -281,7 +281,7 @@ async function holderOf(
           from pg_catalog.pg_type where oid = to_regtype(${name})
       ) as holder`,
     )
-    .where(schemas)
+    .where(relevant)
     .orderBy(sql`relation desc`)
     .limit(1);
   if (holder === undefined) return 'nothing';
@@ -299,15 +299,22 @@ function columnsOf(db: PostgresDatabase, table: string): Promise<Column[]> {
 }
 
 /**
- * The schemas in which something called `database_version` matters: the one where the app makes its
- * tables, and the one that holds them already. The connection can look in others as well, where a
- * table of another program is not in the way.
+ * What is in the way of `database_version` before the app has made it: anything in the schema where
+ * the app will, and a table beside the app's own tables, which means that the history was lost. A new
+ * app has none yet, but its migrations need them in `public`. The connection can look in other
+ * schemas as well, where a table of another program does no harm.
  */
-const OWN_SCHEMAS = sql`schema in (
-  select oid from pg_catalog.pg_namespace where nspname = current_schema()
-  union all
-  select relnamespace from pg_catalog.pg_class where oid = to_regclass('account')
+const IN_THE_WAY = sql`(
+  schema = (select oid from pg_catalog.pg_namespace where nspname = current_schema())
+  or relation and schema in (
+    select oid from pg_catalog.pg_namespace where nspname = 'public'
+    union all
+    select relnamespace from pg_catalog.pg_class where oid = to_regclass('account')
+  )
 )`;
+
+/** Once the app has made it, it is what the queries of the app find, in whichever schema that is. */
+const FOUND_BY_QUERIES = sql`relation`;
 
 async function recordedVersions(
   db: PostgresDatabase,
@@ -315,9 +322,10 @@ async function recordedVersions(
 ): Promise<Pick<RecordedMigrations, 'versions' | 'changedColumns'>> {
   const { databaseVersion } = schema;
   const { name, columns: expected } = getTableConfig(databaseVersion);
-  const holder = await holderOf(db, name, OWN_SCHEMAS);
+  const made = version >= FIRST_NUMBERED_VERSION;
+  const holder = await holderOf(db, name, made ? FOUND_BY_QUERIES : IN_THE_WAY);
   if (holder === 'nothing') {
-    const outOfSight = version >= FIRST_NUMBERED_VERSION && (await isTableAnywhere(db, name));
+    const outOfSight = made && (await isTableAnywhere(db, name));
     return { versions: outOfSight ? 'out-of-sight' : 'absent', changedColumns: [] };
   }
   if (holder === 'something-else') return { versions: 'name-taken', changedColumns: [] };

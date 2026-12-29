@@ -339,6 +339,18 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
     },
   );
 
+  it('refuses a first start clearly when public has the name and another schema comes first', async () => {
+    await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+      await admin.query(`
+        CREATE SCHEMA own AUTHORIZATION ${user};
+        CREATE TABLE public.database_version (label text);
+      `);
+      expect(await refusal(admin, connectAsUser('own,public'))).toContain(
+        'The table database_version has no version column',
+      );
+    });
+  });
+
   it('upgrades version 1 beside a type called database_version in public', async () => {
     await withTempFolder(async (older) => {
       await cp(migrationsFolderFor('postgres'), older, { recursive: true });

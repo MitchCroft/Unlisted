@@ -35,11 +35,18 @@ export function changedColumns(expected: readonly Column[], found: readonly Colu
   return expected.filter(({ name, type }) => types.get(name) !== plain(type)).map((c) => c.name);
 }
 
+/** For something that another program may have made. */
+const OWN_DATABASE =
+  'Use a database of its own for Unlisted, or restore a backup if no other program uses this one.';
+
+/** For something of the app. On Postgres, the database can also hold the data of other programs. */
+const RESTORE =
+  'Restore a backup, into a database of its own if another program uses this one too.';
+
 const nameTaken = (name: string): Error =>
   new Error(
     `The name ${name} is already used by something else in this database, such as a view, ` +
-      'an index or a table spelled with capitals. Another program may have made it. ' +
-      'Use a database of its own for Unlisted, or restore a backup.',
+      `an index or a table spelled with capitals. Another program may have made it. ${OWN_DATABASE}`,
   );
 
 /** What has a name in the database. Only a `table` can be read and added to. */
@@ -57,12 +64,15 @@ export function hasHistory(
 ): boolean {
   if (holder === 'nothing') return false;
   if (holder === 'something-else') throw nameTaken(name);
-  const changed = changedColumns(expected, found);
-  if (changed.length === 0) return true;
+  const problems = changedColumns(expected, found).map((column) =>
+    found.some((one) => one.name === column)
+      ? `${column} has another type`
+      : `${column} is missing`,
+  );
+  if (problems.length === 0) return true;
   throw new Error(
-    `The table ${name}, which holds the migration history, does not have the columns that Unlisted ` +
-      `needs (${changed.join(', ')}). Another program may have made or changed it. ` +
-      'Use a database of its own for Unlisted, or restore a backup.',
+    `The table ${name}, which holds the migration history, cannot be used (${problems.join(', ')}). ` +
+      `Another program may have made or changed it. ${OWN_DATABASE}`,
   );
 }
 
@@ -112,7 +122,7 @@ export function planMigrations(
     throw new Error(
       'The migration history in this database does not begin with the first step of Unlisted, so ' +
         'another program that uses Drizzle, or a different version of Unlisted, may have made it. ' +
-        'Use a database of its own for Unlisted, or restore a backup.',
+        OWN_DATABASE,
     );
   }
   if (versions === 'name-taken') throw nameTaken('database_version');
@@ -121,15 +131,14 @@ export function planMigrations(
       `This database has a migration history (migrations recorded: ${String(version)}), but Unlisted ` +
         'cannot see its table database_version. A table with that name is in a schema that is not in ' +
         'the search path of the connection, or that its Postgres user may not use. Correct the ' +
-        'search path or the rights of the user. Restore a backup if it is not the table of Unlisted.',
+        `search path or the rights of the user. If it is not the table of Unlisted: ${RESTORE}`,
     );
   }
   if (versions === 'unreadable') {
     throw new Error(
       'The table database_version has no version column, so the version of this database cannot be ' +
         `read (migrations recorded: ${String(version)}; this app supports up to version ` +
-        `${String(known.length)}). Another program may have made the table. ` +
-        'Use a database of its own for Unlisted, or restore a backup.',
+        `${String(known.length)}). Another program may have made the table. ${OWN_DATABASE}`,
     );
   }
   // An empty table is refused too: this app never leaves one.
@@ -139,7 +148,8 @@ export function planMigrations(
     throw new Error(
       `The database's version number does not match its migration history (versions recorded: ` +
         `${recorded}; migrations recorded: ${String(version)}). ` +
-        'Restore a backup.',
+        // Before that version the app has not made the table, so another program may have.
+        (version < FIRST_NUMBERED_VERSION ? OWN_DATABASE : RESTORE),
     );
   }
   if (version > known.length) {
@@ -161,7 +171,7 @@ export function planMigrations(
   if (changed.length > 0) {
     throw new Error(
       `The table database_version has been changed (columns: ${changed.join(', ')}), so an upgrade ` +
-        'could not be recorded in it. Restore a backup.',
+        `could not be recorded in it. ${RESTORE}`,
     );
   }
   return {

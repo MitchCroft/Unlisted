@@ -261,7 +261,8 @@ const HISTORY_COLUMNS: readonly Column[] = [
 
 function recordedMigrations(client: Database.Database): RecordedMigrations {
   const holder = holderOf(client, HISTORY_TABLE);
-  const columns = columnsOf(client, HISTORY_TABLE);
+  // SQLite cannot give the columns of a view whose table is gone.
+  const columns = holder === 'table' ? columnsOf(client, HISTORY_TABLE) : [];
   return {
     history: hasHistory(HISTORY_TABLE, holder, HISTORY_COLUMNS, columns)
       ? client
