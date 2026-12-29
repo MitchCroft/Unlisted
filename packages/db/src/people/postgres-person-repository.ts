@@ -1,0 +1,168 @@
+import type {
+  AccountId,
+  Consent,
+  NewConsent,
+  NewPerson,
+  Person,
+  PersonId,
+  PersonProfile,
+  PersonRepository,
+  PersonSettings,
+} from '@unlisted/core';
+import { asPersonId } from '@unlisted/core';
+import { and, eq, exists, gt, isNull, or } from 'drizzle-orm';
+import type { PostgresDatabase } from '../postgres.js';
+import * as schema from '../schema/postgres.js';
+import {
+  addedConsent,
+  addedPerson,
+  changedProfile,
+  changedSettings,
+  lastConsent,
+  samePerson,
+  toConsent,
+  toPerson,
+} from './person-row.js';
+
+const { account, consent, person, personAccess } = schema;
+
+/**
+ * Each statement sees what was committed before it, whatever the server's own setting is. The methods
+ * rely on this after they waited for a lock.
+ */
+const COMMITTED = { isolationLevel: 'read committed' } as const;
+
+export class PostgresPersonRepository implements PersonRepository {
+  constructor(private readonly db: PostgresDatabase) {}
+
+  async add(added: NewPerson): Promise<PersonId> {
+    return this.db.transaction(async (tx) => {
+      // Two requests of one account take turns, so the second one sees whom the first one added.
+      await tx
+        .select({ id: account.id })
+        .from(account)
+        .where(eq(account.id, added.owner))
+        .for('no key update');
+      const own = await tx
+        .select({ id: person.id, fullName: person.fullName, email: person.email })
+        .from(person)
+        .where(eq(person.ownerAccountId, added.owner));
+      const same = samePerson(own, added.profile);
+      if (same !== undefined && same !== added.id) return same;
+      const row = addedPerson(added);
+      await tx.insert(person).values(row);
+      if (added.consent !== undefined) {
+        await tx.insert(consent).values(addedConsent(added.id, row.profileVersion, added.consent));
+      }
+      return added.id;
+    }, COMMITTED);
+  }
+
+  async find(personId: PersonId): Promise<Person | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(person)
+      .leftJoin(
+        consent,
+        and(
+          eq(consent.personId, person.id),
+          eq(consent.profileVersion, person.profileVersion),
+          eq(consent.number, lastConsent),
+        ),
+      )
+      .where(eq(person.id, personId));
+    return row === undefined ? undefined : toPerson(row.person, row.consent);
+  }
+
+  async listFor(accountId: AccountId): Promise<readonly PersonId[]> {
+    const granted = this.db
+      .select()
+      .from(personAccess)
+      .where(and(eq(personAccess.personId, person.id), eq(personAccess.accountId, accountId)));
+    const rows = await this.db
+      .select({ id: person.id })
+      .from(person)
+      .where(or(eq(person.ownerAccountId, accountId), exists(granted)))
+      .orderBy(person.id);
+    return rows.map(({ id }) => asPersonId(id));
+  }
+
+  async changeProfile(
+    personId: PersonId,
+    basedOn: number,
+    profile: PersonProfile,
+    given: NewConsent | undefined,
+  ): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const changed = changedProfile(basedOn, profile);
+      // Locks the person until the end, so consents of one person are numbered one after the other.
+      const updated = await tx
+        .update(person)
+        .set(changed)
+        .where(and(eq(person.id, personId), eq(person.profileVersion, basedOn)))
+        .returning({ id: person.id });
+      if (updated.length === 0) return false;
+      if (given !== undefined) {
+        await tx.insert(consent).values(addedConsent(personId, changed.profileVersion, given));
+      }
+      return true;
+    }, COMMITTED);
+  }
+
+  async changeSettings(personId: PersonId, settings: Partial<PersonSettings>): Promise<boolean> {
+    const updated = await this.db
+      .update(person)
+      .set(changedSettings(settings))
+      .where(eq(person.id, personId))
+      .returning({ id: person.id });
+    return updated.length > 0;
+  }
+
+  async addConsent(personId: PersonId, basedOn: number, given: NewConsent): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      // The lock keeps the details as they are until the consent to them is saved.
+      const current = await tx
+        .select({ id: person.id })
+        .from(person)
+        .where(
+          and(
+            eq(person.id, personId),
+            eq(person.profileVersion, basedOn),
+            gt(person.profileVersion, 0),
+          ),
+        )
+        .for('no key update');
+      if (current.length === 0) return false;
+      await tx.insert(consent).values(addedConsent(personId, basedOn, given));
+      return true;
+    }, COMMITTED);
+  }
+
+  async listConsents(personId: PersonId): Promise<readonly Consent[]> {
+    const rows = await this.db
+      .select()
+      .from(consent)
+      .where(eq(consent.personId, personId))
+      .orderBy(consent.number);
+    return rows.map(toConsent);
+  }
+
+  async listWithoutFolder(): Promise<readonly PersonId[]> {
+    const rows = await this.db
+      .select({ id: person.id })
+      .from(person)
+      .where(isNull(person.folderMadeAt))
+      .orderBy(person.id);
+    return rows.map(({ id }) => asPersonId(id));
+  }
+
+  async removeWithoutFolder(personId: PersonId): Promise<boolean> {
+    // One statement, so a folder that is recorded at the same moment keeps the person.
+    await this.db.delete(person).where(and(eq(person.id, personId), isNull(person.folderMadeAt)));
+    const left = await this.db
+      .select({ id: person.id })
+      .from(person)
+      .where(eq(person.id, personId));
+    return left.length === 0;
+  }
+}

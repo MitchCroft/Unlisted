@@ -1,3 +1,4 @@
+import type { PersonId } from '@unlisted/core';
 import { FakeKnownPeople, FakePersonRepository } from '@unlisted/testing';
 import { eq } from 'drizzle-orm';
 import { preparePostgres } from '../postgres.js';
@@ -65,11 +66,13 @@ const IMPLEMENTATIONS: readonly [string, () => Promise<PersonRepositoryHarness>]
 for (const [name, create] of IMPLEMENTATIONS) {
   describePersonRepositoryContract(name, create);
   describeKnownPeopleContract(name, async (): Promise<KnownPeopleHarness> => {
-    const { repository, known, close } = await create();
+    const harness = await create();
     // Each has another name, because the same person is not added twice.
-    const addPerson: KnownPeopleHarness['addPerson'] = (id) =>
-      repository.add(newPerson(id, { profile: { name: id, email: 'x@example.org', place: 'uk' } }));
-    return { people: known, addPerson, close };
+    const addPerson = (id: PersonId): Promise<PersonId> =>
+      harness.repository.add(
+        newPerson(id, { profile: { name: id, email: 'x@example.org', place: 'uk' } }),
+      );
+    return { people: harness.known, addPerson, close: () => harness.close() };
   });
 }
 

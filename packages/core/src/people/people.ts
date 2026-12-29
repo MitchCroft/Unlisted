@@ -1,13 +1,23 @@
 import type { AccessDecision, AccessService, Actor } from '../access/authorise.js';
-import type { PersonId } from '../ids.js';
+import { asPersonId, type PersonId } from '../ids.js';
 import type { PlaceList } from '../places/places.js';
+import type { PersonRight } from '../ports/access-repository.js';
 import type { Clock } from '../ports/clock.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import type { Logger } from '../ports/logger.js';
 import type { PersonFolders } from '../ports/person-folders.js';
-import type { PersonRepository } from '../ports/person-repository.js';
-import type { Consent, ConsentFor, Person, PersonSettings } from './person.js';
-import type { PersonProblem } from './problems.js';
+import type { NewConsent, NewPerson, PersonRepository } from '../ports/person-repository.js';
+import { describeError, makeFolderOnce } from './person-folder.js';
+import type {
+  Consent,
+  ConsentFor,
+  Person,
+  PersonSettings,
+  ReviewMode,
+  StartingSet,
+} from './person.js';
+import { Problems, checkLine, type PersonProblem } from './problems.js';
+import { checkProfile, isSameProfile } from './profile.js';
 
 export interface PeopleParts {
   readonly repository: PersonRepository;
@@ -72,48 +82,267 @@ export type PersonResult =
 
 export type ConsentsResult = { readonly ok: true; readonly consents: readonly Consent[] } | Refused;
 
-const NOT_YET: Refused = { ok: false, reason: 'no_such_person' };
+const NO_SUCH_PERSON: Refused = { ok: false, reason: 'no_such_person' };
 
+/**
+ * The people whose data is removed: who may see them, what may be saved, and their folders. Everything
+ * that a request does with a person goes through here. Each method asks the one access check first
+ * (docs/design.md, isolation rule 2), and says nothing else to those it refuses.
+ *
+ * Methods throw only the errors of the database and of `PersonFolders`.
+ */
 export class People {
-  constructor(protected readonly parts: PeopleParts) {}
+  constructor(private readonly parts: PeopleParts) {}
 
-  add(_actor: Actor, _input: NewPersonInput): Promise<PersonResult> {
-    return Promise.resolve(NOT_YET);
+  /**
+   * Adds a person, whom the actor then owns. The order makes a crash harmless: the person is saved with
+   * their consent, then gets a folder. If the app stops in between, `NewPersonFolders` goes on from
+   * there. If the folder cannot be made, the person is taken back.
+   */
+  async add(actor: Actor, input: NewPersonInput): Promise<PersonResult> {
+    const { repository, folders, ids, places } = this.parts;
+    const details = checkProfile(input.profile, places);
+    const settings = checkSettings(input);
+    const consent = this.checkConsent(actor, input.consent);
+    if (!details.ok || !settings.ok || !consent.ok) return invalid(details, settings, consent);
+    if (details.unclear !== undefined && input.placeConfirmed !== true) {
+      return { ok: false, reason: 'confirm-place', unclear: details.unclear };
+    }
+
+    const { profile } = details;
+    const id = asPersonId(ids.newId());
+    const personId = await this.save({
+      id,
+      owner: actor.accountId,
+      displayName: profile.name,
+      startingSet: 'people-search',
+      reviewMode: 'every_batch',
+      ...settings.settings,
+      profile,
+      consent: consent.consent,
+    });
+    if (personId !== id) {
+      // Their folder may still be missing, when the app stopped the first time.
+      await makeFolderOnce(folders, personId);
+      return { ok: false, reason: 'already-added', personId };
+    }
+    await this.makeFolderOrTakeBack(id);
+    return found(await repository.find(id));
   }
 
-  list(_actor: Actor): Promise<readonly Person[]> {
-    return Promise.resolve([]);
+  /** Everybody the actor may see. An admin sees no more than others do. */
+  async list(actor: Actor): Promise<readonly Person[]> {
+    const people: Person[] = [];
+    for (const personId of await this.parts.repository.listFor(actor.accountId)) {
+      const result = await this.find(actor, personId);
+      if (result.ok) people.push(result.person);
+    }
+    return people;
   }
 
-  find(_actor: Actor, _personId: PersonId): Promise<PersonResult> {
-    return Promise.resolve(NOT_YET);
+  async find(actor: Actor, personId: PersonId): Promise<PersonResult> {
+    const refused = await this.refuse(actor, personId, 'view');
+    return refused ?? found(await this.parts.repository.find(personId));
   }
 
-  changeProfile(
-    _actor: Actor,
-    _personId: PersonId,
-    _input: ProfileInput & BasedOn,
+  /**
+   * Replaces the details that letters state. Any change of them ends the consent, unless a new one comes
+   * with it. Details that are the same as before change nothing.
+   */
+  async changeProfile(
+    actor: Actor,
+    personId: PersonId,
+    input: ProfileInput & BasedOn,
   ): Promise<PersonResult> {
-    return Promise.resolve(NOT_YET);
+    const { repository, places } = this.parts;
+    const refused = await this.refuse(actor, personId, 'manage');
+    if (refused !== undefined) return refused;
+    const details = checkProfile(input.profile, places);
+    const consent = this.checkConsent(actor, input.consent);
+    if (!details.ok || !consent.ok) return invalid(details, consent);
+
+    const person = await repository.find(personId);
+    if (person === undefined) return NO_SUCH_PERSON;
+    if (person.profileVersion !== input.basedOn) return changedSince(person);
+    if (person.profile !== undefined && isSameProfile(person.profile, details.profile)) {
+      if (consent.consent === undefined) return found(person);
+      return this.answer(
+        personId,
+        await repository.addConsent(personId, input.basedOn, consent.consent),
+      );
+    }
+    if (details.unclear !== undefined && input.placeConfirmed !== true) {
+      return { ok: false, reason: 'confirm-place', unclear: details.unclear };
+    }
+    return this.answer(
+      personId,
+      await repository.changeProfile(personId, input.basedOn, details.profile, consent.consent),
+    );
   }
 
-  changeSettings(
-    _actor: Actor,
-    _personId: PersonId,
-    _settings: Partial<PersonSettings>,
+  /** Changes what is given and leaves the rest. */
+  async changeSettings(
+    actor: Actor,
+    personId: PersonId,
+    settings: Partial<PersonSettings>,
   ): Promise<PersonResult> {
-    return Promise.resolve(NOT_YET);
+    const refused = await this.refuse(actor, personId, 'manage');
+    if (refused !== undefined) return refused;
+    const checked = checkSettings(settings);
+    if (!checked.ok) return invalid(checked);
+    await this.parts.repository.changeSettings(personId, checked.settings);
+    return found(await this.parts.repository.find(personId));
   }
 
-  giveConsent(
-    _actor: Actor,
-    _personId: PersonId,
-    _consent: AgreedTo & BasedOn,
+  /** Consent to the details that the person was looking at, which `basedOn` names. */
+  async giveConsent(
+    actor: Actor,
+    personId: PersonId,
+    given: AgreedTo & BasedOn,
   ): Promise<PersonResult> {
-    return Promise.resolve(NOT_YET);
+    const { repository } = this.parts;
+    const refused = await this.refuse(actor, personId, 'manage');
+    if (refused !== undefined) return refused;
+    const checked = this.checkConsent(actor, given);
+    if (!checked.ok) return invalid(checked);
+
+    const person = await repository.find(personId);
+    if (person === undefined) return NO_SUCH_PERSON;
+    if (person.profileVersion !== given.basedOn) return changedSince(person);
+    if (person.profile === undefined || checked.consent === undefined) {
+      const problems = new Problems();
+      problems.add('profile', 'noDetails');
+      return { ok: false, reason: 'invalid', problems: problems.list };
+    }
+    return this.answer(
+      personId,
+      await repository.addConsent(personId, given.basedOn, checked.consent),
+    );
   }
 
-  listConsents(_actor: Actor, _personId: PersonId): Promise<ConsentsResult> {
-    return Promise.resolve(NOT_YET);
+  /** Every consent there ever was, oldest first, also those that no longer count. */
+  async listConsents(actor: Actor, personId: PersonId): Promise<ConsentsResult> {
+    const refused = await this.refuse(actor, personId, 'view');
+    if (refused !== undefined) return refused;
+    return { ok: true, consents: await this.parts.repository.listConsents(personId) };
+  }
+
+  private async refuse(
+    actor: Actor,
+    personId: PersonId,
+    right: PersonRight,
+  ): Promise<Refused | undefined> {
+    const decision = await this.parts.access.authorise(actor, personId, right);
+    return decision.allowed ? undefined : { ok: false, reason: decision.reason };
+  }
+
+  /** Who gives a consent and when is never taken from the request. */
+  private checkConsent(actor: Actor, given: AgreedTo | undefined): ConsentCheck {
+    if (given === undefined) return { ok: true, consent: undefined };
+    const { givenFor, wording }: { readonly [Key in keyof AgreedTo]?: unknown } = given;
+    if (
+      (givenFor !== 'self' && givenFor !== 'guardian') ||
+      typeof wording !== 'string' ||
+      wording.trim() === ''
+    ) {
+      const problems = new Problems();
+      problems.add('consent', 'consent');
+      return { ok: false, problems: problems.list };
+    }
+    const givenAt = this.parts.clock.now();
+    return { ok: true, consent: { givenBy: actor.accountId, givenAt, givenFor, wording } };
+  }
+
+  /** The new state after a save, or that somebody else was first when nothing was saved. */
+  private async answer(personId: PersonId, isSaved: boolean): Promise<PersonResult> {
+    const person = await this.parts.repository.find(personId);
+    return isSaved || person === undefined ? found(person) : changedSince(person);
+  }
+
+  private async save(person: NewPerson): Promise<PersonId> {
+    const { repository } = this.parts;
+    try {
+      return await repository.add(person);
+    } catch (error) {
+      // The person may be there all the same, when only the answer was lost.
+      if ((await repository.find(person.id).catch(() => undefined)) === undefined) throw error;
+      return person.id;
+    }
+  }
+
+  private async makeFolderOrTakeBack(personId: PersonId): Promise<void> {
+    const { repository, folders, logger } = this.parts;
+    try {
+      await makeFolderOnce(folders, personId);
+    } catch (error) {
+      try {
+        if (!(await repository.removeWithoutFolder(personId))) {
+          logger.warn('Adding a person failed after their folder was made', describeError(error));
+          return;
+        }
+      } catch (removal) {
+        logger.error(
+          'A person without a folder could not be taken back. They are still there, and nothing is ' +
+            'sent for them. The app makes the folder at the next start',
+          describeError(removal),
+        );
+      }
+      logger.error('A person was not added: their folder could not be made', describeError(error));
+      throw error;
+    }
   }
 }
+
+type ConsentCheck =
+  | { readonly ok: true; readonly consent: NewConsent | undefined }
+  | { readonly ok: false; readonly problems: readonly PersonProblem[] };
+
+type SettingsCheck =
+  | { readonly ok: true; readonly settings: Partial<PersonSettings> }
+  | { readonly ok: false; readonly problems: readonly PersonProblem[] };
+
+/** Returns only the settings that were given, and nothing else that came with them. */
+function checkSettings(given: Partial<PersonSettings>): SettingsCheck {
+  const problems = new Problems();
+  const { displayName, startingSet, reviewMode } = given;
+  const name = checkLine(displayName, 'displayName', problems);
+  if (displayName !== undefined && name === undefined && problems.list.length === 0) {
+    problems.add('displayName', 'emptyName');
+  }
+  if (startingSet !== undefined && !STARTING_SETS.includes(startingSet)) {
+    problems.add('startingSet', 'startingSet');
+  }
+  if (reviewMode !== undefined && !REVIEW_MODES.includes(reviewMode)) {
+    problems.add('reviewMode', 'reviewMode');
+  }
+  if (problems.list.length > 0) return { ok: false, problems: problems.list };
+  return {
+    ok: true,
+    settings: {
+      ...(name === undefined ? {} : { displayName: name }),
+      ...(startingSet === undefined ? {} : { startingSet }),
+      ...(reviewMode === undefined ? {} : { reviewMode }),
+    },
+  };
+}
+
+const STARTING_SETS: readonly StartingSet[] = ['people-search', 'all'];
+const REVIEW_MODES: readonly ReviewMode[] = ['every_batch'];
+
+function invalid(
+  ...checks: readonly (
+    { readonly ok: true } | { readonly ok: false; readonly problems: readonly PersonProblem[] }
+  )[]
+): PersonResult {
+  const problems = checks.flatMap((check) => (check.ok ? [] : check.problems));
+  return { ok: false, reason: 'invalid', problems };
+}
+
+const found = (person: Person | undefined): PersonResult =>
+  person === undefined ? NO_SUCH_PERSON : { ok: true, person };
+
+const changedSince = (person: Person): PersonResult => ({
+  ok: false,
+  reason: 'changed-since',
+  person,
+});

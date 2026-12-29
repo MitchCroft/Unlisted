@@ -1,0 +1,138 @@
+import { randomUUID } from 'node:crypto';
+import { asPersonId, type PersonRepository } from '@unlisted/core';
+import { RecordingLogger } from '@unlisted/testing';
+import pg from 'pg';
+import { describe, expect, it } from 'vitest';
+import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
+import { APP } from '../test-support.js';
+import { createKnownPeople, createPersonRepository } from './index.js';
+import { ann, consentBy, newPerson } from './person-repository-contract.js';
+import { owner, seedOwner } from './test-support.js';
+
+/**
+ * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
+ * session, so nothing there ever happens at the same moment.
+ */
+const serverUrl = process.env['UNLISTED_TEST_POSTGRES_URL'];
+
+/** A new database with several processes on it, each with connections of its own. */
+async function withProcesses(
+  run: (...databases: Three<PostgresAppDatabase>) => Promise<void>,
+  isolation = 'read committed',
+): Promise<void> {
+  const admin = new pg.Client({ connectionString: serverUrl });
+  await admin.connect();
+  const name = `unlisted_people_test_${String(process.pid)}`;
+  await admin.query(`CREATE DATABASE ${name}`);
+  await admin.query(`ALTER DATABASE ${name} SET default_transaction_isolation = '${isolation}'`);
+  const url = new URL(serverUrl ?? '');
+  url.pathname = name;
+  const open = (): Promise<PostgresAppDatabase> =>
+    preparePostgres(connectPostgres(url.href, new RecordingLogger()), APP);
+  const databases: Three<PostgresAppDatabase> = [await open(), await open(), await open()];
+  try {
+    await seedOwner(databases[0]);
+    await run(...databases);
+  } finally {
+    await Promise.all(databases.map((database) => database.close()));
+    await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+    await admin.end();
+  }
+}
+
+type Three<Part> = [Part, Part, Part];
+
+const ROUNDS = 40;
+
+// These take a few seconds. The limit is for a machine that is busy with others.
+describe.skipIf(serverUrl === undefined)(
+  '[people] real Postgres server',
+  { timeout: 60_000 },
+  () => {
+    // The second setting is one an operator can choose. A transaction would then not see what was saved
+    // while it waited for its turn.
+    it.each(['read committed', 'repeatable read'])(
+      'adds the same person once when it is asked several times at once (%s)',
+      async (isolation) => {
+        await withProcesses(async (...databases) => {
+          const repositories = databases.map(createPersonRepository);
+          const added = new Set<string>();
+          for (let round = 0; round < ROUNDS; round += 1) {
+            const profile = {
+              ...newPerson(ann).profile,
+              name: `Example ${String(round)}`,
+            };
+            const ids = await Promise.all(
+              [...repositories, ...repositories].map((repository) =>
+                repository.add(
+                  newPerson(asPersonId(randomUUID()), {
+                    owner: owner.accountId,
+                    profile,
+                    consent: consentBy(owner.accountId),
+                  }),
+                ),
+              ),
+            );
+            expect(new Set(ids).size).toBe(1);
+            added.add(ids[0] ?? '');
+          }
+          expect(added.size).toBe(ROUNDS);
+          const all = await repositories[0]?.listFor(owner.accountId);
+          expect(new Set(all)).toEqual(added);
+        }, isolation);
+      },
+    );
+
+    it('[consent] keeps every consent, and counts none for details that somebody changed', async () => {
+      await withProcesses(async (...databases) => {
+        const [one, two, three] = databases.map(createPersonRepository) as Three<PersonRepository>;
+        const { profile } = newPerson(ann);
+        await one.add(newPerson(ann, { owner: owner.accountId }));
+        let given = 0;
+        for (let version = 1; version <= ROUNDS; version += 1) {
+          const consent = (wording: string): ReturnType<typeof consentBy> =>
+            consentBy(owner.accountId, { wording: `${wording} ${String(version)}` });
+          const [a, b, c, d] = await Promise.all([
+            one.addConsent(ann, version, consent('to the old')),
+            two.changeProfile(ann, version, { ...profile, city: `A${String(version)}` }, undefined),
+            three.changeProfile(
+              ann,
+              version,
+              { ...profile, city: `B${String(version)}` },
+              consent('to B'),
+            ),
+            two.addConsent(ann, version, consent('to the old')),
+          ]);
+          expect([b, c].sort()).toEqual([false, true]);
+          given += [a, c, d].filter(Boolean).length;
+          const person = await one.find(ann);
+          expect(person?.profileVersion).toBe(version + 1);
+          expect(person?.profile?.city).toBe(`${b ? 'A' : 'B'}${String(version)}`);
+          expect(person?.consent?.wording).toBe(c ? `to B ${String(version)}` : undefined);
+        }
+        expect(await one.listConsents(ann)).toHaveLength(given);
+      });
+    });
+
+    it('[isolation-rule-1] never takes a person back whose folder is recorded at the same moment', async () => {
+      await withProcesses(async (one, two) => {
+        const repository = createPersonRepository(one);
+        const known = createKnownPeople(two, APP.clock);
+        for (let round = 0; round < ROUNDS; round += 1) {
+          const id = asPersonId(randomUUID());
+          const profile = { ...newPerson(ann).profile, name: `Example ${id}` };
+          await repository.add(newPerson(id, { owner: owner.accountId, profile }));
+          const [isGone, recorded] = await Promise.all([
+            repository.removeWithoutFolder(id),
+            known.recordFolder(id).then(
+              () => true,
+              () => false,
+            ),
+          ]);
+          expect(isGone).toBe(!recorded);
+          expect(await known.folderStatus(id)).toBe(recorded ? 'made' : 'unknown-person');
+        }
+      });
+    });
+  },
+);
