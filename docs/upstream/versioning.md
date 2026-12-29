@@ -26,7 +26,7 @@ CI installs the pinned release for every pull request and runs the whole test su
 - **Key store of the kernel:** refused, because it belongs to the user and is shared with the machine.
 - **Devices:** `/dev` holds only `null`, `zero`, `full`, `random`, `urandom`, `tty` and terminals of its own.
 - **Disk:** read-only except `node_modules` and the job summary. `/run`, `/tmp`, `/var`, `/snap`, `/boot`, `/sys`, `/proc/pressure` and the Android tools are empty. The script asks the kernel for every file and folder whether the command can change it, and stops at one that is not expected.
-- **Time:** the run is ended as soon as the script is ended or stopped by a signal, and after 30 minutes in any case.
+- **Time:** the run may take 30 minutes. It is ended earlier when the script ends or gets a signal to stop. If the script is killed outright it cannot do that, and the 30 minutes apply.
 - **Socket files and named pipes:** these can reach a service outside without a network, even on a read-only disk. The script searches the whole machine for them, and for other devices.
 
 A folder that can be entered but not listed could hide a socket file. GitHub's machines differ in which ones they have, so the script finds them, covers each with an empty folder and prints its name; the search afterwards stops if one is left. If a test fails because it needs such a folder, its name is in the log. If a search stops at a socket file, a named pipe, a device or something that can be changed, and no test needs its folder, add the folder to the `hidden` list in the script.

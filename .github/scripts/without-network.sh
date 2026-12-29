@@ -10,15 +10,15 @@
 #   machine to its host, do not belong to the separated network;
 # - cannot use the key store of the kernel, which belongs to the user and is shared with the machine;
 # - cannot see other processes, or gain rights through sudo or a group such as docker;
-# - find /run, /tmp, /var, /snap, /boot, /sys and the Android tools empty. Services leave socket files in the first
-#   three, and a socket file works without a network, so it could be used to ask a service outside to
-#   connect for them. The rest of the machine is searched for socket files, and for named pipes, which
-#   can be written to even on a read-only disk;
+# - find /run, /tmp, /var, /snap, /boot, /sys and the Android tools empty. Services leave socket files in
+#   the first three, and a socket file works without a network, so it could be used to ask a service
+#   outside to connect for them. The rest of the machine is searched for socket files, and for named
+#   pipes, which can be written to even on a read-only disk;
 # - have a /dev of their own with a few harmless devices, and shared memory of their own;
 # - can read the rest of the disk but change only node_modules folders and the job summary, so that
 #   nothing they leave behind runs in a later step. Everything in /run, /tmp and shared memory is gone
 #   when the command ends;
-# - are ended when this script is ended or stopped by a signal, and after 30 minutes in any case.
+# - are ended together with this script, or after 30 minutes if the script is killed and cannot do that.
 #
 # Before the command starts, the script checks this, and stops if a check fails or cannot be made. It
 # is not a virtual machine: it does not protect against a flaw in the kernel.
