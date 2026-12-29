@@ -158,11 +158,11 @@ describe('[isolation-rule-1] adding a person', () => {
     repository.removeWithoutFolder = () => Promise.reject(gone);
     expect(await people.add(owner, { profile: ZOE })).toMatchObject({ reason: 'folder-failed' });
     expect(await repository.listWithoutFolder()).toHaveLength(1);
-    // One entry, which says that they are there, and names both causes.
+    // One entry for both, with both causes.
     expect(logger.entries).toEqual([
       {
         level: 'error',
-        message: expect.stringContaining('is there without a folder') as string,
+        message: expect.stringContaining('taking the person back failed too') as string,
         fields: {
           error: 'PersonFolderError',
           problem: 'no-data',

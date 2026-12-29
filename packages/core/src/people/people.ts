@@ -381,8 +381,8 @@ export class People {
         logger.error('A person was not added: their folder could not be made', cause);
       } catch (removal) {
         logger.error(
-          'A person is there without a folder: it could not be made, and they could not be taken ' +
-            'back. Nothing is sent for them. The app makes the folder at the next start',
+          'The folder of a new person could not be made, and taking the person back failed too. If ' +
+            'they are still there, nothing is sent for them until the next start makes the folder',
           { ...cause, takingBack: describeError(removal) },
         );
       }
