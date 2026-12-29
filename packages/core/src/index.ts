@@ -1,6 +1,8 @@
 export * from './ids.js';
 export * from './access/authorise.js';
 export * from './events/events.js';
+export * from './mail/mail-presets.js';
+export * from './mail/mail-settings.js';
 export * from './places/places.js';
 export * from './status/status-mapping.js';
 export type * from './ports/clock.js';

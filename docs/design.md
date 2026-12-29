@@ -275,12 +275,14 @@ The interface a transport implements: `test()` (log in and send nothing), `send(
 Presets are plain data files, so anyone can add one without code:
 
 - Display name and the email domains it matches.
-- SMTP host and port, IMAP host, login username rule (full address or local part).
+- Host, port and security mode for SMTP and for IMAP, login username rule (full address or local part).
 - Whether an app password is required, and the link and step list for creating one.
 - Known limitations and a support status (`supported`, `unsupported`).
 - IMAP folders to read, for example the spam folder (Gmail’s is `[Gmail]/Spam` in English-language accounts), passed to upstream as `FDB_IMAP_FOLDERS`. The list replaces upstream’s own choice, so it always includes `INBOX`. With no folders to name, the app leaves the variable out: an empty value makes upstream read nothing. It is needed only where the server does not mark its junk folder, because upstream reads a marked one by itself. Upstream reports folders that do not exist, and the wizard shows that as a setup problem.
 
 The wizard detects the preset from the profile email's domain and preselects it. Gmail is selected when nothing matches. There is also a "custom server" option with host, port, security mode and username fields. Sending and reading each have their own host, port and security mode (implicit TLS or STARTTLS, never unencrypted), and share one username and password.
+
+**Decided by the owner ([#162](https://github.com/MitchCroft/Unlisted/issues/162)):** STARTTLS for reading mail is offered only when the mail server is on the same machine. For every other server, reading mail uses SSL/TLS from the start. The app decides this from the server name as written (`localhost`, an address starting with 127, or `::1`) and never looks the name up.
 
 **Gmail setup guide** (the default path): turn on two-step verification, create an app password, copy the 16-character code, paste it into the app. Each step has a screenshot and a link to the right Google page. This is the highest-friction part of onboarding and deserves the most design effort.
 

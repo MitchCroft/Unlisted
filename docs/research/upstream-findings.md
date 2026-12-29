@@ -166,6 +166,8 @@ With outside network blocked and logged:
 - Mail settings can come from `FDB_SMTP_*` and `FDB_IMAP_*` environment variables. For the tests, `FDB_SMTP_HOST=localhost`, `FDB_SMTP_PORT=2587`, `FDB_SMTP_SECURITY=starttls` and `FDB_MAIL_CA_FILE` pointed at a self-signed certificate. The 3 Dec and 9 Dec versions lack `FDB_MAIL_CA_FILE`, so they could not send to the test server (certificate verify failed).
 - `FDB_IMAP_FOLDERS` chooses the folders to read: see [Reading the mailbox](#reading-the-mailbox).
 - `FDB_IMAP_HOST` can hold a port (`host:port`). Without `FDB_IMAP_HOST`, upstream uses the sending server's name with `smtp` changed to `imap` (read).
+  - **How the server's name may be written.** Tested in the same file as the next point. Upstream makes the name small and drops spaces and line breaks around it. An IPv6 address needs square brackets, also without a port. A dot at the end is refused.
+  - **Odd numbers pass as names:** `127.1`, `2130706433`, `0x7f000001` and `0177.0.0.1`. The system then connects to 127.0.0.1 (tried on Linux). The app refuses them in mail settings, so that the text shows whether the server is on the same machine.
 - **Port and encryption for reading.** Tested in `packages/upstream-adapter/src/mailbox/live-upstream.test.ts`.
   - `FDB_IMAP_SECURITY` is `ssl` (encrypted from the start) or `starttls`, in any letter case. Any other value is refused with "must be ssl or starttls. Unencrypted mail is not supported.", also one with a space or line break around it. **No mode sends the password unencrypted.**
   - `FDB_IMAP_PORT` is one to five digits, from 1 to 65535, and wins over a port in `FDB_IMAP_HOST`. Anything else is refused. The default is 993, or 143 with `starttls`.

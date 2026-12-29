@@ -1,0 +1,44 @@
+import type { MailSettingsField } from './mail-settings.js';
+
+/** What a person reads about mail settings. No text here may take in a value that was typed. */
+
+export const FIELD_NAMES: Readonly<Record<MailSettingsField, string>> = {
+  settings: 'Mail settings',
+  username: 'User name',
+  sending: 'Sending mail',
+  'sending.host': 'Server for sending mail',
+  'sending.port': 'Port for sending mail',
+  'sending.security': 'Security for sending mail',
+  reading: 'Reading mail',
+  'reading.host': 'Server for reading mail',
+  'reading.port': 'Port for reading mail',
+  'reading.security': 'Security for reading mail',
+  mailboxes: 'Mailboxes to read',
+};
+
+export const PROBLEMS = {
+  notSettings: 'These are missing or not in the right form.',
+  unknownField: 'There is something here that the app does not know. Passwords are kept apart.',
+  controlCharacter: 'Remove the line break, tab or other hidden character.',
+  noUsername: 'Enter the name you log in to your mailbox with. It is often your whole address.',
+  host: 'Enter only the name or IP address of the server, such as mail.example.org. The port has a field of its own.',
+  port: 'Enter a whole number from 1 to 65535.',
+  security: 'Choose SSL/TLS or STARTTLS. Mail is never sent or read without encryption.',
+  starttlsElsewhere:
+    'STARTTLS can be used for reading mail only when the mail server is on the same machine as this app. Choose SSL/TLS.',
+  noMailboxes:
+    'Name at least one mailbox, or leave out the list to read the inbox and the spam folder.',
+  mailboxName: 'Each mailbox needs a name, without a comma in it.',
+  noInbox: 'Add INBOX to the list. Without it, most replies would not be read.',
+} as const;
+
+export const MICROSOFT_REASON =
+  'Outlook.com, Hotmail and Live addresses do not work here, because Microsoft accepts only its own sign-in for them. ' +
+  'You can use a different address, create a free Gmail address for this, or send the letters yourself from the send page.';
+
+export const GMAIL_APP_PASSWORD_STEPS = [
+  'Turn on 2-Step Verification in your Google Account.',
+  'Open the app passwords page and create an app password. Any name will do.',
+  'Copy the 16-character code that Google shows. It is shown only once.',
+  'Paste the code here as the password.',
+] as const;
