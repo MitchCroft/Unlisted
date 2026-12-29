@@ -214,15 +214,20 @@ describe('[job-cycle] a damaged row on SQLite costs at most that one job', () =>
     expect((await jobs.listRunning()).map(({ id }) => id)).toEqual(['job-2']);
   });
 
-  /** Bytes in place of text, and text in which a byte is wrong, so that it is not read as it is. */
-  const BYTES = sql`x'00ff6d'`;
+  /** Bytes, which are no text even when they spell a word. */
+  const BYTES = sql`cast('mark' as blob)`;
+  /** It is read as another text, so nothing finds it again. */
   const WRONG_BYTE = sql`cast(x'61ff6d' as text)`;
+  /** Much in SQLite takes text to end at the zero byte, and does not see what comes after it. */
+  const AFTER_ZERO = sql`cast(x'6100ff' as text)`;
 
   it.each<[string, string, SQL]>([
     ['bytes', 'mark', BYTES],
     ['a wrong byte', 'mark', WRONG_BYTE],
+    ['a wrong byte after a zero byte', 'mark', AFTER_ZERO],
     ['bytes', 'id', BYTES],
     ['a wrong byte', 'id', WRONG_BYTE],
+    ['a wrong byte after a zero byte', 'id', AFTER_ZERO],
   ])('when a running job has %s in its %s', async (_what, column, value) => {
     const { jobs, add, damage, claim } = await setUp();
     await add('job-1', ann);
@@ -244,6 +249,23 @@ describe('[job-cycle] a damaged row on SQLite costs at most that one job', () =>
     expect(await jobs.listRunning()).toEqual([{ id: 'job-2', mark: 'mark-2', beat: 0 }]);
     await add('job-3', ann);
     expect(await claim('mark-3')).toBe('job-3');
+  });
+
+  it.each<[string, SQL]>([
+    ['bytes', BYTES],
+    ['a wrong byte', WRONG_BYTE],
+    ['a wrong byte after a zero byte', AFTER_ZERO],
+  ])('when a waiting job has %s in its id', async (_what, value) => {
+    const { jobs, add, damage, claim } = await setUp();
+    await add('job-1', ann);
+    await add('job-2', ann);
+    damage('job-1', 'id', value);
+    // Whatever the claim says: the job is marked as running now, so the person is locked.
+    await claim('mark-1').catch(() => undefined);
+    const [damaged] = await jobs.listRunning();
+    if (damaged === undefined) throw new Error('not listed');
+    expect(await jobs.failAbandoned(damaged, START)).toBe(true);
+    expect(await claim('mark-2')).toBe('job-2');
   });
 
   it('and says in the log that a job with such a mark counts as failed', async () => {
