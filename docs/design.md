@@ -180,7 +180,7 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | --- | --- | --- |
 | `account` | id (uuid), display name, email, role (`admin`, `user`), status, timestamps | A login |
 | `identity` | account id, provider id, issuer, subject, email at login, email verified | One way an account signs in. Unique on (issuer, subject). One account may have several. |
-| `auth_provider` | kind (`local`, `oidc`), config, enabled, auto-provision flag, allowed email domains, group rules, default role | Admin-managed login methods |
+| `auth_provider` | kind (`local`, `oidc`), non-secret config, encrypted secret (an OIDC client secret), enabled, auto-provision flag, allowed email domains, group rules, default role | Admin-managed login methods |
 | `person` | id (random uuid), owner account id, display name, jurisdiction, review mode, autopilot flag, status | Someone whose data is being removed. Names their upstream folder. |
 | `person_access` | person id, account id, rights (`view`, `manage`) | Sharing with delegates |
 | `mail_connection` | person id, kind, preset, non-secret settings, encrypted secret, last test time and result | How that person's letters are sent and replies read |
@@ -193,7 +193,7 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 
 ### Isolation rules
 
-1. **Folder per person.** `DATA_ROOT/people/<person uuid>/`, mode 0700, created by the app. The path is built only from a uuid that came out of a database lookup, never from request input. No endpoint accepts a path. Upstream requires `FDB_HOME` to be an absolute path with no symbolic links, owned by the running user and not writable by others, so the worker’s user must own the folder.
+1. **Folder per person.** `DATA_ROOT/people/<person uuid>/`, mode 0700, created by the app. The path is built only from a uuid that came out of a database lookup, never from request input. No endpoint accepts a path. To make that checkable, a request with a query or body field that its endpoint has not declared is refused (400) and never reaches the endpoint; undeclared fields are not silently dropped. The server does not start if an endpoint's declaration would let one through. Upstream requires `FDB_HOME` to be an absolute path with no symbolic links, owned by the running user and not writable by others, so the worker’s user must own the folder.
 2. **One authorisation function** decides every read and write: (account, person, required right). All handlers and workers call it. A test suite exercises it with two users on every endpoint. It always looks up both the owner and the grant before deciding, so a person that does not exist and a person that belongs to someone else cost the same lookups and a stranger cannot tell them apart by a skipped one.
 3. **Data is keyed by person, not by login.** Changing or adding a login method never orphans data. Deleting an account does not delete a person that has other owners or delegates.
 4. **One job at a time per person**, enforced by the app’s lock. Upstream also takes its own file lock (`state.lock`) and gives up after ten seconds with a clear message. Different people run in parallel. This prevents two processes rewriting the same `state.json`.

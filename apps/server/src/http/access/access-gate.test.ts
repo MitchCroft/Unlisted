@@ -266,7 +266,11 @@ describe('[isolation-rule-1] no route takes a file path', () => {
   );
 
   const text = { type: 'string' };
-  const object = (properties: object) => ({ type: 'object', properties });
+  const object = (properties: object) => ({
+    type: 'object',
+    additionalProperties: false,
+    properties,
+  });
 
   it.each([
     ['query', { querystring: object({ file_path: text }) }, 'file_path'],
@@ -325,7 +329,11 @@ describe('[isolation-rule-2] the shared check is AccessService', () => {
 describe('[isolation-rule-2] a route may not take a second person id', () => {
   const person = { person: 'view' } as const;
   const text = { type: 'string' };
-  const object = (properties: object) => ({ type: 'object', properties });
+  const object = (properties: object) => ({
+    type: 'object',
+    additionalProperties: false,
+    properties,
+  });
 
   it.each([
     '/p/:personId/x/:otherPersonId',
