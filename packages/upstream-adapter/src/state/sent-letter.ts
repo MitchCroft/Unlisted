@@ -13,13 +13,18 @@ export function sentLetter(request: RequestView): SentLetter | 'unknown' | undef
 
   const letter = (text: string): SentLetter =>
     history.subjectWent && subject !== undefined ? { subject, text } : { text };
-  // Upstream moves the letter here when the broker asks for its form.
-  if (emailBody !== undefined) return history.emailBodyWent ? letter(emailBody) : 'unknown';
-  if (via === 'email' && body !== undefined && history.bodyWent) {
-    // Older versions kept no copy, and put back the text for the form, which is one line.
-    if (!history.bodyWasPutBack || body.includes('\n')) return letter(body);
+  // Older versions kept no copy, and put back the text for the form, which is one line.
+  const isLetter = (text: string): boolean => !history.bodyWasPutBack || text.includes('\n');
+  // Upstream moves the letter to `email_body` when the broker asks for its form.
+  if (emailBody !== undefined) {
+    return history.emailBodyWent && isLetter(emailBody) ? letter(emailBody) : 'unknown';
   }
-  return history.onlyFormWent ? undefined : 'unknown';
+  if (via === 'email' && body !== undefined && history.bodyWent && isLetter(body)) {
+    return letter(body);
+  }
+  // A mail that went leaves its Message-ID. Upstream can record a letter that went as a form: when an
+  // answer to the same broker bounced just before, in the same send.
+  return history.onlyFormWent && request.sentIds.length === 0 ? undefined : 'unknown';
 }
 
 /** Each is true only when it is certain. */
@@ -38,9 +43,13 @@ const FORM_WENT = ['Form submitted. ', 'Reminder form submitted. '];
 const REPLY = 'Reply: ';
 const FORM_ASKED_FOR = 'Reply: use_form.';
 const NEW_ADDRESS = 'Reply: moved.';
-const ONLY_FORM_LEFT = 'The list now gives only their form';
 /** After these, `body` can be a text for the form, and the letter is not kept. */
-const LETTER_LOST = ['Reply: bounced.', 'Bounced: ', 'Reminder placed on your forms page'];
+const LETTER_LOST = [
+  'Reply: bounced.',
+  'Bounced: ',
+  'Reminder placed on your forms page',
+  'The list now gives only their form',
+];
 const FORM_ANSWER_WENT = /^Answer form \w+ sent\./;
 
 /** Follows what upstream does to the texts of a request, by the lines that it logs for it. */
@@ -69,12 +78,9 @@ function readHistory(log: readonly string[]): History {
       now.bodyWent = now.emailBodyWent = false;
       somethingWent = mayBeForm = true;
     } else if (event.startsWith(FORM_ASKED_FOR)) {
-      now.emailBodyWent = now.bodyWent && (!mayBeForm || now.emailBodyWent);
+      now.emailBodyWent = now.bodyWent;
       mayBeForm = true;
     } else if (LETTER_LOST.some((start) => event.startsWith(start))) {
-      mayBeForm = true;
-    } else if (event.startsWith(ONLY_FORM_LEFT)) {
-      now.subjectWent = false;
       mayBeForm = true;
     } else if (event.startsWith(NEW_ADDRESS) && mayBeForm) {
       // Upstream writes a new letter, because there is only the text for the form.

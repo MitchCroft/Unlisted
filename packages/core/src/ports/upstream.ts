@@ -153,7 +153,6 @@ export function areSameLetters(
   const fields = Object.keys(LETTER_FIELDS) as (keyof WaitingLetter)[];
   return (
     some.length === others.length &&
-    byName.size === others.length &&
     new Set(some.map(nameOf)).size === some.length &&
     some.every((letter) => {
       const other = byName.get(nameOf(letter));
