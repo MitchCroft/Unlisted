@@ -71,4 +71,12 @@ describe('[configuration] DATABASE_URL', () => {
     expect(printed).toContain('ECONNREFUSED');
     expect(printed).not.toContain('synthetic-pass');
   });
+
+  it('fails when the driver refuses the port, instead of waiting for ever', async () => {
+    const outcome = open('postgres://user:synthetic-pass@127.0.0.1/x?port=99999').catch(
+      (reason: unknown) => reason,
+    );
+    const waited = new Promise((resolve) => setTimeout(resolve, 2_000, 'still waiting'));
+    expect(await Promise.race([outcome, waited])).toMatchObject({ code: 'ERR_SOCKET_BAD_PORT' });
+  });
 });

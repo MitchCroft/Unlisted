@@ -260,6 +260,8 @@ describe('[isolation-rule-1] a route may ignore query fields it does not know', 
         allOf: [{ $ref: '#/properties/code' }],
       },
     ],
+    ['one fixed value for all fields', { ...querystring, not: { const: { iss: 'x' } } }],
+    ['a list of values for all fields', { ...querystring, not: { enum: [{ iss: 'x' }, 'y'] } }],
   ])('but does not start if only %s names a field, which would be lost', async (_name, query) => {
     const strict = setup();
     strict.app.get('/thing', { ...open, schema: { querystring: query } }, strict.handler);
@@ -270,6 +272,42 @@ describe('[isolation-rule-1] a route may ignore query fields it does not know', 
     expect(await startError(app)).toContain(
       'GET /thing ignores unknown query fields, so it would lose "iss"',
     );
+  });
+
+  // The names can be behind a reference or a pattern, so the keyword itself is refused.
+  it.each<[string, object]>([
+    ['at the top', { propertyNames: { enum: ['code', 'state', 'iss'] } }],
+    ['by reference', { propertyNames: { $ref: '#/definitions/names' } }],
+    ['in an alternative', { anyOf: [{ propertyNames: { const: 'iss' } }, { required: ['code'] }] }],
+  ])('but does not start if it limits the names of its fields %s', async (_name, extra) => {
+    const definitions = { names: { enum: ['code', 'state', 'iss'] } };
+    const query = { ...querystring, definitions, ...extra };
+    const strict = setup();
+    strict.app.get('/thing', { ...open, schema: { querystring: query } }, strict.handler);
+    expect(await startError(strict.app)).toBe('started');
+
+    const { app, handler } = setup();
+    app.get('/thing', { ...ignoring, schema: { querystring: query } }, handler);
+    expect(await startError(app)).toContain(
+      'GET /thing ignores unknown query fields, so its query schema may not use propertyNames',
+    );
+  });
+
+  it('and may have definitions, as long as it lists every field itself', async () => {
+    const { app, handler } = setup();
+    const query = {
+      ...object({ code: { $ref: '#/definitions/short' }, propertyNames: text }),
+      allOf: [{ $ref: '#/definitions/answer' }],
+      definitions: {
+        short: { enum: ['a', 'b'] },
+        answer: object({ code: text, propertyNames: text }),
+      },
+    };
+    app.get('/thing', { ...ignoring, schema: { querystring: query } }, handler);
+    expect(await startError(app)).toBe('started');
+    expect((await app.inject('/thing?code=a&other=x')).statusCode).toBe(200);
+    expect((await app.inject('/thing?code=c&other=x')).statusCode).toBe(400);
+    expect(handler.mock.calls[0]?.[0].query).toEqual({ code: 'a' });
   });
 
   it('and keeps a field that is named in an alternative and listed too', async () => {
