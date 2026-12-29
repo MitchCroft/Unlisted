@@ -7,6 +7,7 @@ import { migrationsFolderFor } from './migrations.js';
 import { preparePostgres, type PostgresConnection } from './postgres.js';
 import {
   APP,
+  OWN_DATABASE_ADVICE,
   POSTGRES_NAMES_IN_USE,
   addMigration,
   connectPglite,
@@ -241,24 +242,24 @@ describe('[database-version] Postgres database in which a name of the app is in 
         backup: noBackup,
       }).catch((reason: unknown) => reason);
       expect(String(error)).toContain(message);
-      expect(String(error)).toMatch(/Use a database of its own|Restore a backup/);
+      expect(String(error)).toContain(OWN_DATABASE_ADVICE);
       expect(String(error)).not.toMatch(/marker|61400000000/);
       expect(await wholeDatabase(client)).toEqual(before);
     },
   );
 
   it.each([
-    ['hash', 'DROP hash'],
-    ['hash', 'ALTER hash TYPE json USING NULL, ALTER hash DROP NOT NULL'],
-    ['created_at', 'RENAME created_at TO made_at'],
-    ['created_at', 'ALTER created_at TYPE json USING NULL'],
-  ])('is refused when %s of the history changed: %s', async (column, change) => {
+    ['hash is missing', 'DROP hash'],
+    ['hash has another type', 'ALTER hash TYPE json USING NULL, ALTER hash DROP NOT NULL'],
+    ['created_at is missing', 'RENAME created_at TO made_at'],
+    ['created_at has another type', 'ALTER created_at TYPE json USING NULL'],
+  ])('is refused when, in the history, %s: %s', async (problem, change) => {
     await withPendingMigration(async ({ client, connection, migrationsFolder }) => {
       await client.exec(`ALTER TABLE drizzle.__drizzle_migrations ${change}`);
       const before = await wholeDatabase(client);
       await expect(
         preparePostgres(connection, { ...APP, migrationsFolder, backup: noBackup }),
-      ).rejects.toThrow(`does not have the columns that Unlisted needs (${column})`);
+      ).rejects.toThrow(`which holds the migration history, cannot be used (${problem})`);
       expect(await wholeDatabase(client)).toEqual(before);
     });
   });

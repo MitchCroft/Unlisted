@@ -105,7 +105,7 @@ export async function wholeDatabase(client: {
 const HISTORY_IN_USE =
   'The name drizzle.__drizzle_migrations is already used by something else in this database';
 const VERSION_IN_USE = 'The name database_version is already used by something else';
-const OTHER_COLUMNS = 'does not have the columns that Unlisted needs';
+const UNUSABLE_HISTORY = 'which holds the migration history, cannot be used';
 const MISMATCH = 'version number does not match its migration history';
 const OTHER_VERSION = '(version text); INSERT INTO database_version VALUES';
 const inDrizzle = (statements: string): string => `
@@ -113,6 +113,10 @@ const inDrizzle = (statements: string): string => `
   CREATE TABLE drizzle.other (hash text, created_at bigint);
   ${statements}
 `;
+
+/** The advice when another program may have made something, whose data a restore would undo. */
+export const OWN_DATABASE_ADVICE =
+  'Use a database of its own for Unlisted, or restore a backup if no other program uses this one';
 
 /** What another program may have made in Postgres, how it is made, and the message of a start. */
 export const POSTGRES_NAMES_IN_USE: readonly (readonly [string, string, string])[] = [
@@ -141,12 +145,12 @@ export const POSTGRES_NAMES_IN_USE: readonly (readonly [string, string, string])
   [
     'the history has no hash',
     inDrizzle('CREATE TABLE drizzle.__drizzle_migrations (id integer, created_at bigint)'),
-    `${OTHER_COLUMNS} (hash)`,
+    `${UNUSABLE_HISTORY} (hash is missing)`,
   ],
   [
     'the history has other columns',
     inDrizzle('CREATE TABLE drizzle.__drizzle_migrations (label text)'),
-    `${OTHER_COLUMNS} (hash, created_at)`,
+    `${UNUSABLE_HISTORY} (hash is missing, created_at is missing)`,
   ],
   [
     'the history is of another program that uses Drizzle',

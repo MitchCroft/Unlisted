@@ -308,6 +308,55 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
     },
   );
 
+  it.each([
+    ['its upgrade from version 1 put it there', 1, 'SELECT 1'],
+    ['it was moved', 2, 'ALTER TABLE public.database_version SET SCHEMA own'],
+    ['another program has a table called account', 2, 'CREATE TABLE own.account (label text)'],
+  ])(
+    'upgrades with its version table and its other tables in two schemas or behind one: %s',
+    async (_case, version, change) => {
+      await withTempFolder(async (folder) => {
+        const [older, later] = [`${folder}/older`, `${folder}/later`] as const;
+        await cp(migrationsFolderFor('postgres'), older, { recursive: true });
+        await keepFirstMigrations(older, version);
+        await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+        await addMigration(later, '9999_later', ['CREATE TABLE later (id integer)']);
+        for (const searchPath of ['own,public', 'public,own']) {
+          await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+            await admin.query(
+              `GRANT CREATE ON SCHEMA public TO ${user}; CREATE SCHEMA own AUTHORIZATION ${user}`,
+            );
+            await preparePostgres(connectAsUser('public'), { ...APP, migrationsFolder: older });
+            await preparePostgres(connectAsUser('own,public'), { ...APP, backup });
+            await admin.query(change);
+            await preparePostgres(connectAsUser(searchPath), { ...APP, backup: noBackup });
+            const upgrade = { ...APP, migrationsFolder: later };
+            await preparePostgres(connectAsUser(searchPath), { ...upgrade, backup });
+            await preparePostgres(connectAsUser(searchPath), { ...upgrade, backup: noBackup });
+          });
+        }
+      });
+    },
+  );
+
+  it('upgrades version 1 beside a type called database_version in public', async () => {
+    await withTempFolder(async (older) => {
+      await cp(migrationsFolderFor('postgres'), older, { recursive: true });
+      await keepFirstMigrations(older, 1);
+      await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+        await admin.query(
+          `GRANT CREATE ON SCHEMA public TO ${user}; CREATE SCHEMA own AUTHORIZATION ${user}`,
+        );
+        await preparePostgres(connectAsUser('public'), { ...APP, migrationsFolder: older });
+        await admin.query(`CREATE TYPE public.database_version AS ENUM ('one')`);
+        // The app makes its table in the first schema, where the type is not in the way.
+        await preparePostgres(connectAsUser('own,public'), { ...APP, backup });
+        await preparePostgres(connectAsUser('own,public'), { ...APP, backup: noBackup });
+        expect(await refusal(admin, connectAsUser('public'))).toContain('cannot see its table');
+      });
+    });
+  });
+
   it('still finds its tables in public after a schema is put in front of it', async () => {
     await withTempFolder(async (older) => {
       await cp(migrationsFolderFor('postgres'), older, { recursive: true });

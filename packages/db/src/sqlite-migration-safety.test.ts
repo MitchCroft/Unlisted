@@ -5,7 +5,13 @@ import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
 import { openSqlite } from './sqlite.js';
-import { START, addMigration, readJournal, withTempFolder } from './test-support.js';
+import {
+  OWN_DATABASE_ADVICE,
+  START,
+  addMigration,
+  readJournal,
+  withTempFolder,
+} from './test-support.js';
 
 interface Setup {
   readonly path: string;
@@ -196,9 +202,8 @@ const CHANGED = 'The table database_version has been changed';
 const HISTORY_TABLE =
   'CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)';
 const HISTORY_TAKEN = 'The name __drizzle_migrations is already used by something else';
-const OTHER_COLUMNS =
-  'The table __drizzle_migrations, which holds the migration history, does not have the columns ' +
-  'that Unlisted needs';
+const UNUSABLE_HISTORY =
+  'The table __drizzle_migrations, which holds the migration history, cannot be used';
 /** Replaces the app's table by one with the same rows and other columns. */
 const rebuild = (columns: string): string => `
   ALTER TABLE database_version RENAME TO old_version;
@@ -263,6 +268,18 @@ describe('[database-version] SQLite database that is refused', () => {
       HISTORY_TAKEN,
     ],
     [
+      'a view whose table is gone has the name of the history',
+      `CREATE TABLE marker (hash text, created_at numeric);
+        CREATE VIEW __drizzle_migrations AS SELECT * FROM marker; DROP TABLE marker`,
+      HISTORY_TAKEN,
+    ],
+    [
+      'a view whose table is gone has the name of the version table',
+      `CREATE TABLE marker (version integer);
+        CREATE VIEW database_version AS SELECT * FROM marker; DROP TABLE marker`,
+      NAME_TAKEN,
+    ],
+    [
       'an index has the name of the history',
       'CREATE TABLE other (hash text); CREATE INDEX __drizzle_migrations ON other (hash)',
       HISTORY_TAKEN,
@@ -280,12 +297,12 @@ describe('[database-version] SQLite database that is refused', () => {
     [
       'the history has no hash',
       'CREATE TABLE __drizzle_migrations (id integer, created_at numeric)',
-      `${OTHER_COLUMNS} (hash)`,
+      `${UNUSABLE_HISTORY} (hash is missing)`,
     ],
     [
       'the history has other columns',
       'CREATE TABLE __drizzle_migrations (label text)',
-      `${OTHER_COLUMNS} (hash, created_at)`,
+      `${UNUSABLE_HISTORY} (hash is missing, created_at is missing)`,
     ],
     [
       'the history is of another program that uses Drizzle',
@@ -296,7 +313,7 @@ describe('[database-version] SQLite database that is refused', () => {
     await withDatabaseFile(async (setup) => {
       setup.run(create);
       const shown = await expectRefused(setup, await setup.withLater(), message);
-      expect(shown).toMatch(/Use a database of its own|Restore a backup/);
+      expect(shown).toContain(OWN_DATABASE_ADVICE);
       expect(shown).not.toContain('marker');
     });
   });
@@ -315,14 +332,19 @@ describe('[database-version] SQLite database that is refused', () => {
   });
 
   it.each([
-    ['hash', 'RENAME hash TO checksum'],
-    ['created_at', 'DROP COLUMN created_at'],
-  ])('is unchanged and not copied when the history lost %s', async (column, change) => {
+    ['hash is missing', 'ALTER TABLE __drizzle_migrations RENAME hash TO checksum'],
+    ['created_at is missing', 'ALTER TABLE __drizzle_migrations DROP COLUMN created_at'],
+    [
+      'created_at has another type',
+      `ALTER TABLE __drizzle_migrations DROP COLUMN created_at;
+        ALTER TABLE __drizzle_migrations ADD created_at text`,
+    ],
+  ])('is unchanged and not copied when, in the history, %s', async (problem, change) => {
     await withDatabaseFile(async (setup) => {
       await setup.start(await setup.withLater());
-      setup.run(`${DATA} ALTER TABLE __drizzle_migrations ${change}`);
-      await expectRefused(setup, await setup.withLater(WORKS), `${OTHER_COLUMNS} (${column})`);
-      await expectRefused(setup, await setup.withLater(), `${OTHER_COLUMNS} (${column})`);
+      setup.run(`${DATA} ${change}`);
+      await expectRefused(setup, await setup.withLater(WORKS), `${UNUSABLE_HISTORY} (${problem})`);
+      await expectRefused(setup, await setup.withLater(), `${UNUSABLE_HISTORY} (${problem})`);
     });
   });
 
