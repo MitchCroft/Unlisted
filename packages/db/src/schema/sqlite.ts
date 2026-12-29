@@ -95,6 +95,10 @@ export const identity = sqliteTable(
   ],
 );
 
+/**
+ * A migration that rebuilds this table has to drop the trigger `consent_not_deleted` first, and make it
+ * again at the end (docs/architecture/decisions, 0010).
+ */
 export const person = sqliteTable(
   'person',
   {
