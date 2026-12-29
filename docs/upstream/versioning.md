@@ -17,6 +17,18 @@ pip install --require-hashes --only-binary :all: --no-deps -r upstream-requireme
 
 pip refuses a file whose hash differs. Install it into its own virtual environment, and run jobs with that environment's Python: it is the one whose version the app must check.
 
+## Tests that run the real release
+
+CI installs the pinned release for every pull request and runs the whole test suite with it, through [`.github/scripts/without-network.sh`](../../.github/scripts/without-network.sh). That script removes every network except a loopback, hides other processes and the sockets in `/run` and `/tmp`, and makes the disk read-only except `node_modules` and the job summary. It checks this first, and stops if a check fails or cannot be made. A hostile release could still change `node_modules` or what the tests report, so no step may follow that one.
+
+A test that runs upstream gets its directory from `liveUpstreamDirectory` in `packages/upstream-adapter/src/live-upstream.test-helper.ts`. Without `UNLISTED_UPSTREAM_DIR` it is skipped with a message on a developer's machine, and fails in CI. With it, it fails if the process has any network.
+
+To run those tests locally on Linux, install the release as above but with `--target <upstream directory>`, then remove the network but keep loopback, which some tests need (`ip` is in the `iproute2` package):
+
+```
+UNLISTED_UPSTREAM_DIR=<upstream directory> unshare -rn sh -c 'ip link set lo up && exec npx vitest run live-upstream'
+```
+
 ## Rate of change (December 2026)
 
 141 post-releases in 27 days, up to nine in one day. Of 177 non-merge commits from 16 to 28 Dec: 94 changed only code, 24 changed code and data, 23 only data, 36 neither. Most releases therefore include code, and the automatic path for data-only releases will rarely apply.
