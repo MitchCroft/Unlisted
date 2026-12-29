@@ -7,7 +7,7 @@ import {
   type Broker,
   type Installation,
   type Letter,
-} from '../mailbox/person.test-helper.js';
+} from '../person.test-helper.js';
 import { readUpstreamState } from '../state/index.js';
 
 // What became of the four findings in upstream's own security review, and what a later reply changes

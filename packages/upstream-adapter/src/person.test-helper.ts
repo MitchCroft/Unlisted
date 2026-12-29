@@ -13,20 +13,25 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect } from 'node:tls';
-import { FakeImapServer, FakeSmtpServer, RecordingLogger } from '@unlisted/testing';
+import {
+  FakeImapServer,
+  FakeSmtpServer,
+  RecordingLogger,
+  type SmtpTestServerOptions,
+} from '@unlisted/testing';
 import {
   buildJobEnvironment,
   type JobEnvironmentInput,
   type MailEnvironment,
-} from '../job-environment.js';
+} from './job-environment.js';
 import {
   UpstreamMcpClient,
   upstreamMcpCommand,
   type CallOptions,
   type ToolArguments,
   type ToolResult,
-} from '../mcp/index.js';
-import { readUpstreamState, type RequestView } from '../state/index.js';
+} from './mcp/index.js';
+import { readUpstreamState, type RequestView } from './state/index.js';
 
 const PASSWORD = 'synthetic-app-password';
 const LOGIN = { username: 'zoe@example.org', password: PASSWORD };
@@ -97,12 +102,14 @@ export interface Mail {
 export interface CommandResult {
   readonly code: number | null;
   readonly output: string;
+  readonly elapsedMs: number;
 }
 
 export interface RunningCommand {
   /** Everything printed so far. */
   output(): string;
-  closeInput(): void;
+  /** Gives it this text, if any, and then nothing more. */
+  closeInput(text?: string): void;
   readonly finished: Promise<CommandResult>;
 }
 
@@ -112,20 +119,27 @@ export interface PersonOptions {
   readonly profile?: ToolArguments;
 }
 
+/** The parts of `state.json` that tests change by hand. Everything else is left as it was. */
+export interface RawState {
+  profile: Record<string, unknown>;
+  requests: Record<string, Record<string, unknown>>;
+  letters_warning_accepted?: boolean;
+}
+
 /** One made-up person with a folder and mail servers of their own, so tests can run side by side. */
 export class Person {
   readonly home: string;
-  /** Mail settings that replace the working ones, for example a wrong password. */
+  /** Mail settings that replace the working ones, for example a wrong password or the port of a relay. */
   settings: MailEnvironment = {};
 
   private constructor(
     private readonly python: string,
-    readonly smtp: FakeSmtpServer,
+    private smtpServer: FakeSmtpServer,
     readonly imap: FakeImapServer,
   ) {
     this.home = join(realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-home-'))), 'person');
     mkdirSync(this.home, { mode: 0o700 });
-    writeFileSync(this.certificates, smtp.certificatePem + imap.certificatePem);
+    this.trustServers();
   }
 
   /** A person with a profile and these brokers. `cleanUp` is given what removes it all again. */
@@ -149,13 +163,32 @@ export class Person {
       place: 'australia',
       ...profile,
     });
-    // The person adds each one: upstream holds back letters to a broker that an assistant added.
-    for (const { name, email, website } of brokers) {
-      const site = website === undefined ? [] : [website];
-      const added = await person.command('add', name, email, ...site);
-      if (added.code !== 0) throw new Error(`Could not add the broker: ${added.output}`);
-    }
+    for (const broker of brokers) await person.addBroker(broker);
     return person;
+  }
+
+  /** The person adds it, not an assistant: upstream holds back letters to one an assistant added. */
+  async addBroker({ name, email, website }: Broker): Promise<void> {
+    const site = website === undefined ? [] : [website];
+    const added = await this.command('add', name, email, ...site);
+    if (added.code !== 0) throw new Error(`Could not add the broker: ${added.output}`);
+  }
+
+  /** The server that takes the person's letters. */
+  get smtp(): FakeSmtpServer {
+    return this.smtpServer;
+  }
+
+  /** Replaces the server that takes letters with an empty one, for example one that refuses some. */
+  async replaceSmtp(options: SmtpTestServerOptions = {}): Promise<void> {
+    await this.smtpServer.stop();
+    this.smtpServer = await FakeSmtpServer.start({ ...options, login: LOGIN });
+    this.trustServers();
+  }
+
+  /** Who each letter went to, in the order the mail server took them. */
+  get delivered(): (string | undefined)[] {
+    return this.smtp.messages.map((message) => message.envelopeTo[0]);
   }
 
   /** Writes a first letter to every broker that has none, in the order they were added. */
@@ -182,6 +215,14 @@ export class Person {
     const messageId = /^Message-ID:\s*(<[^>]*>)/im.exec(raw)?.[1];
     if (letter === undefined || messageId === undefined) throw new Error('No letter was sent');
     return { ...letter, messageId };
+  }
+
+  /** The broker asks for ID, so upstream queues an answer. It also records the letter as sent. */
+  async receiveIdDemand({ ref }: Letter): Promise<void> {
+    await this.call('fdb_read_reply', {
+      ref,
+      text: 'Please send a copy of your government-issued photo ID.',
+    });
   }
 
   /** Puts a mail in the person's mailbox. */
@@ -250,6 +291,7 @@ export class Person {
 
   /** Starts a command whose input stays open but is not a terminal. */
   start(...args: readonly string[]): RunningCommand {
+    const started = performance.now();
     const child = spawn(this.python, ['-I', '-m', 'fuck_data_brokers', ...args], {
       cwd: this.home,
       env: buildJobEnvironment(this.job),
@@ -262,11 +304,11 @@ export class Person {
     }
     return {
       output: () => output,
-      closeInput: () => child.stdin.end(),
+      closeInput: (text = '') => child.stdin.end(text),
       finished: new Promise((resolve, reject) => {
         child.on('error', reject);
         child.on('close', (code) => {
-          resolve({ code, output });
+          resolve({ code, output, elapsedMs: performance.now() - started });
         });
       }),
     };
@@ -293,8 +335,12 @@ export class Person {
     return readdirSync(join(this.home, 'outbox'));
   }
 
-  editState(change: (state: Record<string, unknown>) => void): void {
-    const state = JSON.parse(this.savedState) as Record<string, unknown>;
+  rawState(): RawState {
+    return JSON.parse(readFileSync(this.stateFile, 'utf8')) as RawState;
+  }
+
+  editState(change: (state: RawState) => void): void {
+    const state = this.rawState();
     change(state);
     writeFileSync(this.stateFile, JSON.stringify(state));
   }
@@ -321,6 +367,10 @@ export class Person {
       },
       inherited: { PATH: '/usr/bin:/bin' },
     };
+  }
+
+  private trustServers(): void {
+    writeFileSync(this.certificates, this.smtp.certificatePem + this.imap.certificatePem);
   }
 
   private get certificates(): string {

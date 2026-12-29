@@ -1,12 +1,7 @@
 import { networkInterfaces } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
-import {
-  installUpstream,
-  Person,
-  type Broker,
-  type Installation,
-} from '../mailbox/person.test-helper.js';
+import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
 
 // The lock on a person's folder where it might not work, and the state file across versions
 // (docs/research/upstream-findings.md, section 3), on the real pinned release. The lock on an
@@ -73,9 +68,8 @@ describe
         const [letter] = await person.recordLetters();
         const added = { from_a_later_version: { kept: true } };
         person.editState((state) => {
-          const requests = state['requests'] as Record<string, object>;
           Object.assign(state, added);
-          Object.assign(requests[letter?.ref ?? ''] ?? {}, added);
+          Object.assign(state.requests[letter?.ref ?? ''] ?? {}, added);
         });
 
         const edited = person.savedState;

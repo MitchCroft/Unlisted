@@ -12,7 +12,7 @@ import {
   type Letter,
   type PersonOptions,
   type SentLetter,
-} from './person.test-helper.js';
+} from '../person.test-helper.js';
 
 // How upstream reads replies, and what it does when a mail server refuses or disappears
 // (docs/research/upstream-findings.md, sections 6, 7 and 9), on the real pinned release: see
@@ -168,7 +168,7 @@ describe
         it('says nothing about other mail, or a copy of a letter sent from an alias', async (test) => {
           const person = await create(test, { brokers: [ALPHA] });
           person.editState((state) => {
-            Object.assign(state['profile'] as object, { alias_domain: 'optout.example.com' });
+            state.profile['alias_domain'] = 'optout.example.com';
           });
           const letter = await person.sendLetter();
           expect(person.smtp.messages[0]?.envelopeFrom).toBe('alpha-synthetic@optout.example.com');
@@ -299,6 +299,7 @@ describe
           expect(await person.command('inbox')).toEqual({
             code: 1,
             output: expect.stringContaining('It wants an app password') as string,
+            elapsedMs: expect.any(Number) as number,
           });
         });
 
