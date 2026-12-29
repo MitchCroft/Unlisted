@@ -1,3 +1,5 @@
+import type { Country, Region } from '@unlisted/core';
+
 /** One place upstream lets a person choose, with what upstream says about the law it uses there. */
 export interface Jurisdiction {
   /** Upstream's own key, which is what a profile stores. */
@@ -27,6 +29,22 @@ export interface Jurisdiction {
   readonly dateDependent: boolean;
   /** Those dates (YYYY-MM-DD), up to the export's `datesCheckedUntil`. */
   readonly letterChangesOn: readonly string[];
+  /** Codes of the countries upstream accepts with this place, or `any` for "anywhere else". */
+  readonly countries: readonly string[] | 'any';
+  readonly localBrokers: LocalBrokers;
+}
+
+/**
+ * The brokers upstream lists for this place but not for every place. A broker on a US registry is
+ * not among them, even for a US state, because upstream writes to it from everywhere. Nor are phone
+ * companies, or brokers upstream holds back because it could not confirm that they cover the place.
+ */
+export interface LocalBrokers {
+  readonly email: number;
+  /** Those that take a request only through a form. */
+  readonly form: number;
+  /** Sellers of work contact details. Upstream writes to none of them until the person asks for it. */
+  readonly workContacts: number;
 }
 
 export interface JurisdictionExport {
@@ -36,6 +54,10 @@ export interface JurisdictionExport {
   readonly asOf: string;
   readonly datesCheckedUntil: string;
   readonly places: readonly Jurisdiction[];
+  /** Every country upstream knows, with the other names it accepts as upstream compares them. */
+  readonly countries: readonly Country[];
+  /** The states and provinces from which upstream works out the place. */
+  readonly regions: readonly Region[];
 }
 
 /** Checks the shape of an export, whether read from the committed file or fresh from the probe. */
@@ -60,8 +82,35 @@ export function parseJurisdictionExport(value: unknown): JurisdictionExport {
         letterSha256: fields.textOrNull('letterSha256'),
         dateDependent: fields.flag('dateDependent'),
         letterChangesOn: fields.texts('letterChangesOn'),
+        countries: fields.countries('countries'),
+        localBrokers: parseLocalBrokers(fields.part('localBrokers')),
       };
     }),
+    countries: header.list('countries').map((row, index) => {
+      const fields = new Fields(row, `countries[${String(index)}]`);
+      return {
+        code: fields.text('code'),
+        name: fields.text('name'),
+        otherNames: fields.texts('otherNames'),
+      };
+    }),
+    regions: header.list('regions').map((row, index) => {
+      const fields = new Fields(row, `regions[${String(index)}]`);
+      return {
+        country: fields.text('country'),
+        code: fields.text('code'),
+        name: fields.text('name'),
+        place: fields.text('place'),
+      };
+    }),
+  };
+}
+
+function parseLocalBrokers(fields: Fields): LocalBrokers {
+  return {
+    email: fields.count('email'),
+    form: fields.count('form'),
+    workContacts: fields.count('workContacts'),
   };
 }
 
@@ -91,6 +140,21 @@ class Fields {
   number(name: string): number {
     const value = this.fields.get(name);
     return typeof value === 'number' ? value : this.refuse(name, 'a number');
+  }
+
+  count(name: string): number {
+    const value = this.number(name);
+    return Number.isInteger(value) && value >= 0 ? value : this.refuse(name, 'a whole number');
+  }
+
+  part(name: string): Fields {
+    return new Fields(this.fields.get(name), `${this.where}.${name}`);
+  }
+
+  countries(name: string): readonly string[] | 'any' {
+    if (this.fields.get(name) === 'any') return 'any';
+    const codes = this.texts(name);
+    return codes.length > 0 ? codes : this.refuse(name, 'any, or at least one country');
   }
 
   flag(name: string): boolean {
