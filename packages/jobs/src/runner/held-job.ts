@@ -162,13 +162,10 @@ export class HeldJob implements JobHold {
   /** True when the database has just confirmed that the job is ours. Never fails. */
   private async giveSignOfLife(): Promise<boolean> {
     const { repository, timers, answers } = this.parts;
-    let sentAt = timers.now();
-    const send = (): Promise<boolean> => {
-      sentAt = timers.now();
-      return repository.beat(this.start);
-    };
+    // The call may first have to wait for its turn. That counts too, so this errs on the safe side.
+    const sentAt = timers.now();
     try {
-      if (!(await answers.ask(send))) {
+      if (!(await answers.ask(() => repository.beat(this.start)))) {
         this.tellToStop('taken-away');
         return false;
       }

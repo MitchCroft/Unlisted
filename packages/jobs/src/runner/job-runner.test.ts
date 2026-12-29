@@ -259,6 +259,12 @@ describe('[job-cycle] JobRunner', () => {
       },
       { level: 'info', message: 'The job queue works again', fields: {} },
     ]);
+    // The next time is another one.
+    app.interference = () => Promise.reject(new TypeError('marker-text'));
+    await world.pass(20 * SECOND);
+    expect(world.logger.entries.slice(2)).toMatchObject([
+      { level: 'warn', fields: { error: 'TypeError' } },
+    ]);
   });
 
   it('starts jobs again at once when the database only refused to, however long that was', async () => {
@@ -500,6 +506,29 @@ describe('[isolation-rule-4] two jobs of one person never overlap', () => {
 const onlyLooks = { limits: { jobsAtOnce: 0 } };
 
 describe('[isolation-rule-4] a process that lost its job without knowing it', () => {
+  it('does not name a failure as the cause that was over long before', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const app = world.startApp();
+    await world.pass(MINUTE);
+    app.interference = (method, call) =>
+      method === 'beat' ? Promise.reject(new TypeError('marker-text')) : call();
+    await world.pass(20 * SECOND);
+    app.interference = slow(world, 10);
+    await world.pass(MINUTE);
+    app.freeze();
+    await world.pass(90 * SECOND);
+    app.thaw();
+    await world.pass(SECOND);
+    expect(world.logger.entries).toEqual([
+      {
+        level: 'warn',
+        message: 'A job was told to stop: the database could not be told that it is still running',
+        fields: { jobId: 'job-1', kind: 'prepare' },
+      },
+    ]);
+  });
+
   it('does not start the next job of a person while its own earlier one goes on', async () => {
     const world = new World();
     await world.queue('job-1', ann);

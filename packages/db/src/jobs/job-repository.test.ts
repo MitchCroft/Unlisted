@@ -216,6 +216,9 @@ describe('[job-cycle] a damaged row on SQLite costs at most that one job', () =>
     await add('job-0', ann);
     await claim('mark-0');
     await jobs.finish({ id: asJobId('job-0'), mark: 'mark-0' }, end);
+    await add('job-00', ben);
+    await claim('mark-00');
+    await jobs.finish({ id: asJobId('job-00'), mark: 'mark-00' }, end);
     damage('job-0', 'sequence', value);
     // The ids are in the other order, so only the places can decide.
     const started: (string | undefined)[] = [];
@@ -227,7 +230,8 @@ describe('[job-cycle] a damaged row on SQLite costs at most that one job', () =>
       if (id !== undefined) await jobs.finish({ id: asJobId(id), mark }, end);
     }
     expect(started.filter((id) => id !== 'job-1')).toEqual(['job-9', 'job-8', 'job-7', 'job-6']);
-    expect(started.slice(0, 2)).toContain('job-1');
+    // The person with the damaged job had their turn before the other one, so they are first now.
+    expect(started.slice(0, 2)).toEqual(['job-9', 'job-1']);
   });
 });
 
