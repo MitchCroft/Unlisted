@@ -19,6 +19,7 @@ import {
   truncate,
   writeFile,
 } from 'node:fs/promises';
+import { constants } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { asAccountId } from '@unlisted/core';
 import { FakeClock, RecordingLogger } from '@unlisted/testing';
@@ -885,16 +886,24 @@ describe('[migrations] The name of the copy made before an upgrade', () => {
     });
   });
 
-  it.each(['EIO', 'ENOSPC', 'EDQUOT'])(
+  // Node has no name for a full quota, so its error has the number in place of a code.
+  const fullQuota = -constants.errno.EDQUOT;
+  it.each([
+    ['EIO', -constants.errno.EIO],
+    ['ENOSPC', -constants.errno.ENOSPC],
+    [`Unknown system error ${String(fullQuota)}`, fullQuota],
+  ])(
     'stops the start before the upgrade when the disk fails to save it (%s), and the next start uses the same copy',
-    async (code) => {
+    async (code, errno) => {
       await withDatabase(async (setup) => {
         const { path, backups, clock, migrationsFolder, start, left } = setup;
         const { fsyncSync: flush } = await vi.importActual<typeof fs>('node:fs');
         await addMigration(migrationsFolder, 'later', ['CREATE TABLE later (id integer)']);
         const before = await readFile(path);
         vi.mocked(fsyncSync).mockImplementation((handle) => {
-          if (fstatSync(handle).isDirectory()) throw systemError(code, backups);
+          if (fstatSync(handle).isDirectory()) {
+            throw Object.assign(systemError(code, backups), { errno });
+          }
           flush(handle);
         });
         try {
