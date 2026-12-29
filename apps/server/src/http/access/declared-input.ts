@@ -13,18 +13,104 @@ import type { FastifyInstance, FastifyRequest, RouteOptions } from 'fastify';
  */
 export type UnknownQuery = 'ignore';
 
+/** The parts of a request that Fastify checks against a route's schema. */
+const PARTS = ['params', 'headers', 'querystring', 'body'] as const;
+
+/**
+ * What a route said about its input when it was added. The start-up check and the check on every
+ * request go by this record, so a later change to the route or its schema opens nothing.
+ */
+export interface DeclaredInput {
+  /** Undefined for a part that has no schema. The schemas are the route's own objects. */
+  readonly schema: Readonly<Record<(typeof PARTS)[number], unknown>>;
+  /** What every object in those schemas held, to notice a change inside one. */
+  readonly contents: ReadonlyMap<object, readonly [string, unknown][]>;
+  /** The query fields that the schema lists itself. */
+  readonly queryFields: ReadonlySet<string>;
+  readonly validatorCompiler: RouteOptions['validatorCompiler'];
+  readonly attachValidation: unknown;
+}
+
+export function recordInput(route: RouteOptions): DeclaredInput {
+  const schema = partsOf(route.schema);
+  return {
+    schema,
+    contents: contentsOf(Object.values(schema)),
+    queryFields: listedFields(schema.querystring),
+    validatorCompiler: route.validatorCompiler,
+    attachValidation: route.attachValidation,
+  };
+}
+
+/** Fastify also accepts `query`, and copies it to `querystring` while the server starts. */
+function partsOf(schema: unknown): DeclaredInput['schema'] {
+  const part = (key: string) => (hasKey(schema, key) ? schema[key] : undefined);
+  const querystring = part('querystring');
+  return {
+    params: part('params'),
+    headers: part('headers'),
+    querystring: querystring === undefined ? part('query') : querystring,
+    body: part('body'),
+  };
+}
+
+/** Every object that can be reached from the given values, with what it holds now. */
+function contentsOf(values: readonly unknown[]): Map<object, [string, unknown][]> {
+  const contents = new Map<object, [string, unknown][]>();
+  const visit = (value: unknown) => {
+    if (typeof value !== 'object' || value === null || contents.has(value)) return;
+    const entries: [string, unknown][] = Object.entries(value);
+    contents.set(value, entries);
+    for (const [, child] of entries) visit(child);
+  };
+  values.forEach(visit);
+  return contents;
+}
+
+/**
+ * Says what no longer is as it was when the route was added. Fastify reads all of this once more
+ * while the server starts, so the check that it built may not be the one that was declared.
+ */
+export function changedInput(route: RouteOptions, input: DeclaredInput): string[] {
+  const changed: string[] = [];
+  const now = partsOf(route.schema);
+  const same =
+    PARTS.every((part) => now[part] === input.schema[part]) &&
+    [...input.contents].every(([object, before]) => {
+      const entries: [string, unknown][] = Object.entries(object);
+      return (
+        entries.length === before.length &&
+        entries.every(([key, value], index) => {
+          const [oldKey, oldValue] = before[index] ?? [];
+          return key === oldKey && Object.is(value, oldValue);
+        })
+      );
+    });
+  if (!same) changed.push('schema');
+  if (route.validatorCompiler !== input.validatorCompiler) changed.push('validator');
+  if (route.attachValidation !== input.attachValidation) changed.push('attachValidation');
+  return changed;
+}
+
+/**
+ * Makes the schemas read-only. Fastify's validator looks some things up in the schema object while it
+ * checks a request, such as the field names of an object with more than eight. Only for a server
+ * that has passed its start-up check: until then Fastify and plug-ins may still write to them.
+ */
+export function lockInput(input: DeclaredInput): void {
+  for (const object of input.contents.keys()) Object.freeze(object);
+}
+
 /**
  * Removes the query fields that a route does not declare, for a route set to ignore them. Only
  * `request.query` is cleaned: the raw address in `request.url` still has them, so a handler must
  * not read it.
  */
-export function dropIgnoredQuery(request: FastifyRequest): void {
-  const { schema } = request.routeOptions;
+export function dropIgnoredQuery(request: FastifyRequest, input: DeclaredInput): void {
   const { query } = request;
   if (typeof query !== 'object' || query === null) return;
-  const declared = listedFields(schema?.querystring);
   for (const name of Object.keys(query)) {
-    if (!declared.has(name)) Reflect.deleteProperty(query, name);
+    if (!input.queryFields.has(name)) Reflect.deleteProperty(query, name);
   }
 }
 
@@ -90,11 +176,13 @@ function namedFields(schemas: Iterable<object>): Set<string> {
 }
 
 /** Says what a request carries that its route has no schema for, or nothing. */
-export function undeclaredInput(request: FastifyRequest): 'query' | 'body' | undefined {
-  const { schema } = request.routeOptions;
+export function undeclaredInput(
+  request: FastifyRequest,
+  { schema }: DeclaredInput,
+): 'query' | 'body' | undefined {
   const { query, headers } = request;
   if (
-    schema?.querystring === undefined &&
+    schema.querystring === undefined &&
     typeof query === 'object' &&
     query !== null &&
     Object.keys(query).length > 0
@@ -105,25 +193,30 @@ export function undeclaredInput(request: FastifyRequest): 'query' | 'body' | und
   // does not: if it is ever switched on, this check has to change.
   const length = headers['content-length'] ?? '0';
   const hasBody = length !== '0' || headers['transfer-encoding'] !== undefined;
-  return schema?.body === undefined && hasBody ? 'body' : undefined;
+  return schema.body === undefined && hasBody ? 'body' : undefined;
+}
+
+export interface InputRoute {
+  readonly url: string;
+  readonly methods: readonly string[];
+  readonly scope: FastifyInstance;
+  readonly input: DeclaredInput;
+  readonly unknownQuery: unknown;
 }
 
 /**
  * Everything about a route that would let undeclared fields reach its handler, or silently lose one
- * that it names. The route's `unknownQuery` setting is given apart, as it was when it was added.
+ * that it names. It goes by what the route said when it was added; see `changedInput` for the rest.
  */
-export function openInputProblems(
-  route: RouteOptions,
-  scope: FastifyInstance,
-  unknownQuery: unknown,
-): string[] {
+export function openInputProblems(route: InputRoute): string[] {
   const problems: string[] = [];
-  const { schema } = route;
+  const { input, unknownQuery } = route;
+  const { schema } = input;
   if (unknownQuery !== undefined && unknownQuery !== 'ignore') {
     problems.push("has an unknownQuery setting other than 'ignore'; leave it out to refuse them");
   }
   // With this keyword, `properties` next to it names every field that the schema can accept.
-  const query = schema?.querystring;
+  const query = schema.querystring;
   if (
     unknownQuery === 'ignore' &&
     query !== undefined &&
@@ -134,7 +227,7 @@ export function openInputProblems(
     );
   }
   if (unknownQuery === 'ignore') {
-    const listed = listedFields(query);
+    const listed = input.queryFields;
     const schemas = allSchemas(query);
     if ([...schemas].some((part) => hasKey(part, 'propertyNames'))) {
       // It can name fields by pattern or by reference, so its names cannot be listed here. Next to a
@@ -150,13 +243,13 @@ export function openInputProblems(
       );
     }
   }
-  if (hasKey(schema?.body, 'content')) {
+  if (hasKey(schema.body, 'content')) {
     problems.push(
       'describes its body by content type, so a body of any other type would not be checked',
     );
   }
   for (const part of ['querystring', 'body'] as const) {
-    const declared = schema?.[part];
+    const declared = schema[part];
     if (declared === undefined) continue;
     const place = openPlace(declared, part) ?? openDefinition(declared, part);
     if (place !== undefined) {
@@ -164,11 +257,12 @@ export function openInputProblems(
         `accepts fields it does not declare, in ${place}: give every field a type, every list an items schema and every object additionalProperties: false`,
       );
     }
-    if (!refusesUndeclared(route, scope, part)) {
+    if (!refusesUndeclared(route, part)) {
       problems.push(`has a validator that does not refuse undeclared fields in its ${part}`);
     }
   }
-  if (route.attachValidation === true) {
+  // Fastify refuses wrong input only if this is exactly false, which it sets when a route leaves it out.
+  if (input.attachValidation !== false) {
     problems.push('sets attachValidation, so its handler would run with input that was refused');
   }
   return problems;
@@ -232,15 +326,13 @@ const NO_FIELDS: object = { type: 'object', additionalProperties: false, propert
  * carries on, and a plug-in can bring another validator, so the schema alone proves nothing.
  */
 function refusesUndeclared(
-  route: RouteOptions,
-  scope: FastifyInstance,
+  { url, methods, scope, input }: InputRoute,
   httpPart: 'querystring' | 'body',
 ): boolean {
-  const compile = route.validatorCompiler ?? scope.validatorCompiler;
+  const compile = input.validatorCompiler ?? scope.validatorCompiler;
   if (compile === undefined) return false;
   try {
-    const { url, method } = route;
-    const validate = compile({ schema: NO_FIELDS, method: [method].flat().join(), url, httpPart });
+    const validate = compile({ schema: NO_FIELDS, method: methods.join(), url, httpPart });
     const answer: unknown = validate({ undeclared: 'x' });
     return answer === false || (hasKey(answer, 'error') && Boolean(answer.error));
   } catch {
