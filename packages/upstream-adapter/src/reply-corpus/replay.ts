@@ -25,7 +25,7 @@ export interface ReplayReport {
   readonly judged: number;
 }
 
-/** Upstream closes a request on these answers and stops chasing it, so a wrong one does the most harm. */
+/** These answers close a request for good (`SETTLED` upstream), so a wrong one does the most harm. */
 const CLOSING_CLASSES: readonly string[] = ['done', 'no_record'];
 
 export function compareReplay(corpus: ReplyCorpus, run: ClassifierRun): ReplayReport {
