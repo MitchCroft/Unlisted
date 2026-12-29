@@ -31,9 +31,22 @@ type ReadRow = Pick<
   | 'startingSet'
 >;
 
-/** The consent that was given last. Another one counts only when that is for the same details. */
+/**
+ * No consent has this number or a higher one, unless it is damaged. SQLite sorts text and bytes above
+ * every number, so they are not below it either. Written into the SQL, because Postgres would take a
+ * parameter for the type of the column, which is smaller.
+ */
+const TOO_HIGH = Number.MAX_SAFE_INTEGER;
+const tooHigh = sql.raw(String(TOO_HIGH));
+
+/**
+ * The number of the consent that was given last. Another one counts only when that is for the same
+ * details. One whose number is damaged is found when it is for the details as they are now, so that
+ * `toPerson` can say so. After a repair these are other ones, and it is in nobody's way any more.
+ */
 export const lastConsent = sql<number>`(
   select max(number) from consent as given where given.person_id = person.id
+    and (given.number < ${tooHigh} or given.profile_version = person.profile_version)
 )`;
 
 /** What letters state, all of it, so that nothing of an earlier profile stays. */
@@ -143,7 +156,10 @@ export function addedConsent(
   profileVersion: number,
   { givenBy, givenAt, givenFor, wording }: NewConsent,
 ): Omit<ConsentRow, 'number'> & { number: SQL } {
-  const number = sql`(select coalesce(max(number), 0) + 1 from consent where person_id = ${personId})`;
+  const number = sql`(
+    select coalesce(max(number), 0) + 1 from consent
+    where person_id = ${personId} and number < ${tooHigh}
+  )`;
   return { personId, number, profileVersion, givenBy, givenAt, givenFor, wording };
 }
 
@@ -171,6 +187,9 @@ export function sameAsAnother(
 
 export function toPerson(row: ReadRow, consent: ConsentRow | null): Person {
   const profile = toProfile(row);
+  if (consent !== null && consent.number >= TOO_HIGH) {
+    throw new UnreadablePersonError(asPersonId(row.id), 'consent.number');
+  }
   return {
     id: asPersonId(row.id),
     displayName: row.displayName,
