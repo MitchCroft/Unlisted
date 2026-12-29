@@ -126,3 +126,46 @@ describe('[isolation-rule-2] AccessService.authorise lookups', () => {
     expect(await lookupsFor(actor, personId)).toEqual(['findOwner', 'findGrant']);
   });
 });
+
+type Lookup = keyof AccessRepository;
+
+/** Answers like the wrapped repository, except that one lookup fails. */
+class FailingAccessRepository implements AccessRepository {
+  constructor(
+    private readonly inner: AccessRepository,
+    private readonly failing: Lookup,
+    private readonly error: Error,
+  ) {}
+
+  async findOwner(personId: PersonId): Promise<AccountId | undefined> {
+    if (this.failing === 'findOwner') throw this.error;
+    return this.inner.findOwner(personId);
+  }
+
+  async findGrant(personId: PersonId, accountId: AccountId): Promise<PersonRight | undefined> {
+    if (this.failing === 'findGrant') throw this.error;
+    return this.inner.findGrant(personId, accountId);
+  }
+}
+
+describe('[isolation-rule-2] AccessService.authorise when a lookup fails', () => {
+  const carol: Actor = { accountId: asAccountId('carol'), role: 'user' };
+
+  describe.each<Lookup>(['findOwner', 'findGrant'])('%s', (failing) => {
+    // Rejecting, rather than deciding, is the refusal: the caller never gets an `allowed` answer,
+    // and a broken database is not mistaken for a missing person or a missing grant.
+    it.each([
+      ['the owner', alice],
+      ['a delegate', carol],
+      ['a stranger', bob],
+    ])('passes the error on instead of deciding for %s', async (_who, actor) => {
+      const { repo } = service();
+      repo.grant(person, carol.accountId, 'manage');
+      const error = new Error('lookup failed');
+      const access = new AccessService(new FailingAccessRepository(repo, failing, error));
+
+      await expect(access.authorise(actor, person, 'view')).rejects.toBe(error);
+      await expect(access.authorise(actor, person, 'manage')).rejects.toBe(error);
+    });
+  });
+});
