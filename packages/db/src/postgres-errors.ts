@@ -29,7 +29,8 @@ export class PostgresQueryError extends Error {
     /**
      * A commit, or a query outside a transaction, got no clear answer, so its changes may or may not
      * have been saved. Look at what is saved before trying again. Reads are not told apart. When this
-     * is false, nothing of this query was saved.
+     * is false, nothing of this query was saved, with one exception: a query in a transaction that
+     * worked, but whose returned row could not be read. It is saved if the app hides this error.
      */
     readonly outcomeUnknown: boolean,
     /** Says why in the message when there is no code. It must hold no value and no address. */
@@ -94,6 +95,28 @@ function refused(code: string | undefined, severity: string | undefined): boolea
   return !['FATAL', 'PANIC'].includes(severity) && !/^(08|57P)/.test(code);
 }
 
+/**
+ * After a failed query, Postgres undoes the transaction even when it is told to commit. It says so
+ * only in its answer, which Drizzle does not look at.
+ */
+function wasRolledBack(answer: unknown): boolean {
+  return (
+    typeof answer === 'object' && answer !== null && Reflect.get(answer, 'command') === 'ROLLBACK'
+  );
+}
+
+function nothingSaved(query: string): PostgresQueryError {
+  return new PostgresQueryError(
+    query,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    'an earlier query of this transaction failed, so nothing was saved',
+  );
+}
+
 const guarded = new WeakSet();
 
 /** The sessions whose transaction has not reached its commit. What fails there is undone by the server. */
@@ -128,10 +151,12 @@ function guard<Schema extends Record<string, unknown>, Tables extends TablesRela
     const prepared = original.prepareQuery<T>(...args);
     const execute = prepared.execute.bind(prepared);
     prepared.execute = async (...values) => {
+      const { sql } = prepared.getQuery();
       try {
-        return await execute(...values);
+        const result = await execute(...values);
+        if (sql === 'commit' && wasRolledBack(result)) throw nothingSaved(sql);
+        return result;
       } catch (error) {
-        const { sql } = prepared.getQuery();
         // Drizzle rolls back after a failure, and passes that failure on only if this succeeds. It can
         // only fail when the connection is lost, and then the server rolls back by itself.
         if (/^rollback( to savepoint \w+)?$/.test(sql)) return undefined;
