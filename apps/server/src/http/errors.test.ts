@@ -965,6 +965,18 @@ describe('[error-replies] a failure once the answer is on its way', () => {
     expect([atTheLimit.body, atTheLimit.entries]).toEqual(['done', []]);
   });
 
+  it('is not made up when a listener takes over the answer at the limit and ends it later', async () => {
+    const { body, entries } = await ask((request, reply) => {
+      request.signal.addEventListener('abort', () => {
+        reply.hijack();
+        setImmediate(() => reply.raw.end('last'));
+      });
+      reply.raw.writeHead(200).write('first ');
+      return new Promise(() => undefined);
+    }, limited);
+    expect([body, entries]).toEqual(['first last', []]);
+  });
+
   it('is not made up when the person leaves before the time limit', async () => {
     expect(await leave(limited.hook, (_request, reply) => reply.send(endless()))).toEqual([]);
   });
