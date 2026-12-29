@@ -11,6 +11,7 @@ import {
   statSync,
   unlinkSync,
 } from 'node:fs';
+import { constants } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { Clock, Logger } from '@unlisted/core';
 import Database from 'better-sqlite3';
@@ -424,9 +425,6 @@ export function createOwnerOnly(file: string): void {
   closeSync(openSync(file, 'a', 0o600));
 }
 
-/** What the system answers when it tried to save something and could not, as opposed to cannot try. */
-const SAVING_FAILED: readonly unknown[] = ['EIO', 'ENOSPC', 'EDQUOT'];
-
 /**
  * Waits until the names in a folder would survive a power cut. Not every system can do this: some
  * network drives and Windows refuse it, and it needs the right to read the folder. The names are
@@ -436,8 +434,18 @@ function flushFolder(folder: string): void {
   try {
     flushToDisk(folder, 'r');
   } catch (error) {
-    if (SAVING_FAILED.includes(codeOf(error))) throw error;
+    if (savingFailed(error)) throw error;
   }
+}
+
+/**
+ * Whether the system tried to save something and could not, as opposed to cannot try. Node has no
+ * name for a full quota (EDQUOT), so that one is told by its number.
+ */
+function savingFailed(error: unknown): boolean {
+  const code = codeOf(error);
+  if (code === 'EIO' || code === 'ENOSPC') return true;
+  return error instanceof Error && 'errno' in error && error.errno === -constants.errno.EDQUOT;
 }
 
 function flushToDisk(path: string, flags: 'r' | 'r+'): void {
