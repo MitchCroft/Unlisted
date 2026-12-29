@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo, type Server } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +7,7 @@ import { FakeSmtpServer, RecordingLogger } from '@unlisted/testing';
 import { PythonInstalledVersionReader } from '../install/index.js';
 import type { MailEnvironment } from '../job-environment.js';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { installUpstream, type Installation } from '../person.test-helper.js';
 import { readUpstreamState } from '../state/index.js';
 import { SUPPORTED_UPSTREAM_VERSIONS } from '../supported-versions.js';
 import {
@@ -39,27 +39,18 @@ describe.skipIf(upstreamDirectory === undefined)(
   '[contract-tests] MCP client on the real upstream (skipped unless UNLISTED_UPSTREAM_DIR is set)',
   { timeout: 120_000 },
   () => {
-    let python: string;
-    let installation: string;
+    let upstream: Installation;
     let home: string;
     let server: FakeSmtpServer;
     let logger: RecordingLogger;
     let mail: MailEnvironment;
 
     beforeAll(() => {
-      // A virtual environment that finds the unpacked wheel, so the real start command is tested.
-      installation = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-upstream-')));
-      execFileSync('python3', ['-I', '-m', 'venv', '--without-pip', installation]);
-      const [version = ''] = readdirSync(join(installation, 'lib'));
-      writeFileSync(
-        join(installation, 'lib', version, 'site-packages', 'upstream.pth'),
-        `${upstreamDirectory ?? ''}\n`,
-      );
-      python = join(installation, 'bin', 'python');
+      upstream = installUpstream(upstreamDirectory ?? '');
     });
 
     afterAll(() => {
-      rmSync(installation, { recursive: true });
+      upstream.remove();
     });
 
     beforeEach(async () => {
@@ -90,7 +81,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       work: (session: McpSession) => Promise<T>,
       settings: MailEnvironment = mail,
     ): Promise<T> =>
-      new UpstreamMcpClient({ command: upstreamMcpCommand(python), logger }).withSession(
+      new UpstreamMcpClient({ command: upstreamMcpCommand(upstream.python), logger }).withSession(
         { home, mail: settings, inherited: { PATH: '/usr/bin:/bin' } },
         work,
       );
@@ -109,7 +100,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       (await readUpstreamState(home)).requests.map((request) => request.state);
 
     it('is the pinned version, and offers the tools the adapter needs', async () => {
-      expect(await new PythonInstalledVersionReader(python).read()).toBe(
+      expect(await new PythonInstalledVersionReader(upstream.python).read()).toBe(
         SUPPORTED_UPSTREAM_VERSIONS[0],
       );
       const tools = await run((session) => session.listTools());
