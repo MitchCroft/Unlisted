@@ -1,6 +1,6 @@
 import type { PersonId } from '@unlisted/core';
 import { FakeKnownPeople, FakePersonRepository } from '@unlisted/testing';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { preparePostgres } from '../postgres.js';
 import {
   APP,
@@ -37,6 +37,12 @@ async function harness(open: typeof openTestSqlite): Promise<PersonRepositoryHar
     removeAccount: async (accountId) => {
       await db.delete(schema.account).where(eq(schema.account.id, accountId));
     },
+    damage: async (personId) => {
+      // Valid JSON in both databases, and no list.
+      const notAList = sql`'{"marker": 5}'`;
+      const { person } = schema;
+      await db.update(person).set({ otherEmails: notAList }).where(eq(person.id, personId));
+    },
     close,
   };
 }
@@ -53,6 +59,10 @@ function fakeHarness(): PersonRepositoryHarness {
     },
     // It has no accounts, so there is nothing to forget.
     removeAccount: () => Promise.resolve(),
+    damage: (personId) => {
+      people.makeUnreadable(personId);
+      return Promise.resolve();
+    },
     close: () => Promise.resolve(),
   };
 }

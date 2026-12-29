@@ -83,6 +83,23 @@ describe.skipIf(serverUrl === undefined)(
       },
     );
 
+    it('never makes two people the same when one is corrected and one is added at once', async () => {
+      await withProcesses(async (...databases) => {
+        const [one, two] = databases.map(createPersonRepository) as Three<PersonRepository>;
+        for (let round = 0; round < ROUNDS; round += 1) {
+          const [wrong, right] = [asPersonId(randomUUID()), asPersonId(randomUUID())];
+          const profile = { ...newPerson(ann).profile, name: `Example ${String(round)}` };
+          const mistake = { ...profile, name: `Exmaple ${String(round)}` };
+          await one.add(newPerson(wrong, { owner: owner.accountId, profile: mistake }));
+          const [added, corrected] = await Promise.all([
+            one.add(newPerson(right, { owner: owner.accountId, profile })),
+            two.changeProfile(wrong, 1, { profile, owner: owner.accountId }),
+          ]);
+          expect(corrected).toEqual(added === wrong ? 'saved' : { sameAs: right });
+        }
+      });
+    });
+
     it('[consent] keeps every consent, and counts none for details that somebody changed', async () => {
       await withProcesses(async (...databases) => {
         const [one, two, three] = databases.map(createPersonRepository) as Three<PersonRepository>;
@@ -94,21 +111,23 @@ describe.skipIf(serverUrl === undefined)(
             consentBy(owner.accountId, { wording: `${wording} ${String(version)}` });
           const [a, b, c, d] = await Promise.all([
             one.addConsent(ann, version, consent('to the old')),
-            two.changeProfile(ann, version, { ...profile, city: `A${String(version)}` }, undefined),
-            three.changeProfile(
-              ann,
-              version,
-              { ...profile, city: `B${String(version)}` },
-              consent('to B'),
-            ),
+            two.changeProfile(ann, version, {
+              profile: { ...profile, city: `A${String(version)}` },
+            }),
+            three.changeProfile(ann, version, {
+              profile: { ...profile, city: `B${String(version)}` },
+              consent: consent('to B'),
+            }),
             two.addConsent(ann, version, consent('to the old')),
           ]);
-          expect([b, c].sort()).toEqual([false, true]);
-          given += [a, c, d].filter(Boolean).length;
+          expect([b, c].sort()).toEqual(['not-current', 'saved']);
+          given += [a, c === 'saved', d].filter(Boolean).length;
           const person = await one.find(ann);
           expect(person?.profileVersion).toBe(version + 1);
-          expect(person?.profile?.city).toBe(`${b ? 'A' : 'B'}${String(version)}`);
-          expect(person?.consent?.wording).toBe(c ? `to B ${String(version)}` : undefined);
+          expect(person?.profile?.city).toBe(`${b === 'saved' ? 'A' : 'B'}${String(version)}`);
+          expect(person?.consent?.wording).toBe(
+            c === 'saved' ? `to B ${String(version)}` : undefined,
+          );
         }
         expect(await one.listConsents(ann)).toHaveLength(given);
       });

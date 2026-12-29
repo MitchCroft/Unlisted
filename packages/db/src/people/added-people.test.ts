@@ -121,10 +121,7 @@ describe.each([
           const { people } = await startApp(await restart(), dataRoot, stop.steps);
           if (!works) await rename(folders, `${dataRoot}-aside`);
           stop.after(steps);
-          const adding = people.add(owner, named(name)).then(
-            () => 'added',
-            () => 'failed',
-          );
+          const adding = people.add(owner, named(name)).then(({ ok }) => (ok ? 'added' : 'failed'));
           const end = await Promise.race([adding, stop.reached]);
           ends.add(end);
           if (!works) await rename(`${dataRoot}-aside`, folders);

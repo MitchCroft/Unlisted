@@ -1,9 +1,15 @@
 import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
-import { asAccountId, asPersonId, type ConsentFor } from '@unlisted/core';
+import {
+  UnreadablePersonError,
+  asAccountId,
+  asPersonId,
+  type ConsentFor,
+  type PersonId,
+} from '@unlisted/core';
 import { FakeClock } from '@unlisted/testing';
-import { sql, type SQL } from 'drizzle-orm';
+import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from '../migrations.js';
 import { preparePostgres, type PostgresDatabase } from '../postgres.js';
@@ -91,6 +97,28 @@ describe.each([
     });
   });
 
+  it('goes only together with the person, whatever writes to the database', async () => {
+    await withAnn(async (database) => {
+      const { db, schema } = database;
+      const { consent, person } = schema;
+      const repository = createPersonRepository(database);
+      await repository.add(newPerson(ben, { consent: consentBy(owner) }));
+      await repository.addConsent(ann, 1, consentBy(owner, { wording: 'Another text' }));
+      const last = and(eq(consent.personId, ann), eq(consent.number, 2));
+      await expect(attempt(() => db.delete(consent).where(last))).rejects.toThrow();
+      await expect(attempt(() => db.delete(consent))).rejects.toThrow();
+      expect(await repository.listConsents(ann)).toHaveLength(2);
+
+      await db.delete(person).where(eq(person.id, ann));
+      expect(await db.select({ personId: consent.personId }).from(consent)).toEqual([
+        { personId: ben },
+      ]);
+      // Everybody at once, as a removal of old people may do it.
+      await db.delete(person);
+      expect(await db.select().from(consent)).toEqual([]);
+    });
+  });
+
   it('that cannot be saved leaves no person, and no change of one', async () => {
     await withAnn(async (database) => {
       const repository = createPersonRepository(database);
@@ -98,7 +126,9 @@ describe.each([
       const wrong = consentBy(owner, { givenFor: 'marker' as ConsentFor });
       const other = { ...newPerson(ben).profile, name: 'Marker' };
       await expect(repository.add(newPerson(ben, { consent: wrong }))).rejects.toThrow();
-      await expect(repository.changeProfile(ann, 1, other, wrong)).rejects.toThrow();
+      await expect(
+        repository.changeProfile(ann, 1, { profile: other, consent: wrong }),
+      ).rejects.toThrow();
       expect(await repository.find(ben)).toBeUndefined();
       expect(await repository.find(ann)).toEqual(before);
     });
@@ -156,6 +186,123 @@ describe.each([
         reviewMode: 'every_batch',
         startingSet: 'people-search',
       });
+    });
+  });
+});
+
+describe('[people] a damaged value in SQLite, which stores any text in any column', () => {
+  const consentWith = (values: SQL): SQL =>
+    sql`insert into consent (person_id, number, profile_version, given_by, given_at, given_for, wording) values (${ann}, 2, ${values}, 'self', 'x')`;
+  const inPerson = (column: string): SQL =>
+    sql`update person set ${sql.identifier(column)} = 'marker {' where id = ${ann}`;
+
+  async function withDamaged(
+    damage: SQL,
+    run: (database: TestDatabase) => Promise<void>,
+  ): Promise<void> {
+    const database = await openTestSqlite();
+    try {
+      await database.db.insert(database.schema.account).values(seedAccounts([owner]));
+      const repository = createPersonRepository(database);
+      await repository.add(newPerson(ann, { consent: consentBy(owner) }));
+      await repository.add(newPerson(ben));
+      database.db.run(damage);
+      await run(database);
+    } finally {
+      await database.close();
+    }
+  }
+
+  it.each([
+    ['person.other_emails', inPerson('other_emails')],
+    ['person.reply_only', inPerson('reply_only')],
+    ['person.profile_version', inPerson('profile_version')],
+    ['consent.given_at', consentWith(sql`1, 'account-owner', 'marker'`)],
+  ])(
+    'in %s is named without the value, and entering the details again repairs it',
+    async (column, damage) => {
+      await withDamaged(damage, async (database) => {
+        const repository = createPersonRepository(database);
+        const error: unknown = await repository.find(ann).catch((reason: unknown) => reason);
+        expect(error).toBeInstanceOf(UnreadablePersonError);
+        expect(error).toMatchObject({ personId: ann, column });
+        expect(inspect(error, { depth: Infinity, showHidden: true })).not.toContain('marker');
+        expect(await repository.find(ben)).toMatchObject({ id: ben, profileVersion: 1 });
+
+        const { profile } = newPerson(ann);
+        expect(await repository.replaceUnreadable(ann, { profile })).toBe('saved');
+        expect(await repository.find(ann)).toMatchObject({
+          profile,
+          profileVersion: 2,
+          consent: undefined,
+        });
+        expect(await repository.addConsent(ann, 2, consentBy(owner))).toBe(true);
+        expect((await repository.find(ann))?.consent).toEqual({
+          ...consentBy(owner),
+          profileVersion: 2,
+        });
+      });
+    },
+  );
+
+  it('[consent] in the number of the details never makes an earlier consent count again', async () => {
+    // The highest number that is still known, and one that is no number.
+    const later = consentWith(sql`7, 'account-owner', 1`);
+    await withDamaged(later, async (database) => {
+      const { db } = database;
+      db.run(
+        sql`insert into consent select person_id, 3, 'marker', given_by, 1, given_for, wording from consent where number = 1`,
+      );
+      db.run(inPerson('profile_version'));
+      const repository = createPersonRepository(database);
+      await repository.replaceUnreadable(ann, { profile: newPerson(ann).profile });
+      expect(await repository.find(ann)).toMatchObject({ profileVersion: 8, consent: undefined });
+    });
+  });
+
+  it('[consent] is named when only an earlier consent has it', async () => {
+    const earlier = consentWith(sql`1, 'account-owner', 'marker'`);
+    await withDamaged(earlier, async (database) => {
+      const repository = createPersonRepository(database);
+      await repository.addConsent(ann, 1, consentBy(owner));
+      expect(await repository.find(ann)).toMatchObject({ consent: { profileVersion: 1 } });
+      const error: unknown = await repository.listConsents(ann).catch((reason: unknown) => reason);
+      expect(error).toMatchObject({ personId: ann, column: 'consent.given_at' });
+      expect(error).toBeInstanceOf(UnreadablePersonError);
+    });
+  });
+
+  it('[isolation-rule-1] in the time of the folder still says that there was one, and hides nobody', async () => {
+    await withDamaged(inPerson('folder_made_at'), async (database) => {
+      const repository = createPersonRepository(database);
+      const known = createKnownPeople(database, APP.clock);
+      expect(await repository.find(ann)).toMatchObject({ id: ann, profileVersion: 1 });
+      expect(await known.folderStatus(ann)).toBe('made');
+      expect(await repository.listWithoutFolder()).toEqual([ben]);
+      expect(await repository.removeWithoutFolder(ann)).toBe(false);
+    });
+  });
+
+  it('in a name does not stop the account from adding and correcting others', async () => {
+    const bytes = sql`update person set full_name = x'6d61726b6572', email = x'00' where id = ${ann}`;
+    await withDamaged(bytes, async (database) => {
+      const repository = createPersonRepository(database);
+      const cleo = asPersonId('b52e7d90-1c4f-4a63-b8e7-90f1a2b3c4d5');
+      const profile = { ...newPerson(ann).profile, name: 'Cleo Example' };
+      const add = (id: PersonId): Promise<PersonId> => repository.add(newPerson(id, { profile }));
+      expect(await add(cleo)).toBe(cleo);
+      expect(await add(asPersonId('b52e7d90-1c4f-4a63-b8e7-90f1a2b3c4d6'))).toBe(cleo);
+      expect(await repository.changeProfile(ben, 1, { profile, owner })).toEqual({ sameAs: cleo });
+    });
+  });
+
+  it('is told apart from a database that does not answer', async () => {
+    await withDamaged(inPerson('other_emails'), async (database) => {
+      const repository = createPersonRepository(database);
+      database.db.run(sql`alter table consent rename to marker`);
+      const error: unknown = await repository.find(ann).catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(UnreadablePersonError);
     });
   });
 });
@@ -247,7 +394,9 @@ describe.each([
         // Nobody can agree before there is something to agree to.
         expect(await repository.addConsent(old, 0, consentBy(owner))).toBe(false);
         const { profile } = newPerson(ann);
-        expect(await repository.changeProfile(old, 0, profile, consentBy(owner))).toBe(true);
+        expect(await repository.changeProfile(old, 0, { profile, consent: consentBy(owner) })).toBe(
+          'saved',
+        );
         expect(await repository.find(old)).toMatchObject({
           displayName: 'Old Example',
           profile,
@@ -261,7 +410,9 @@ describe.each([
           const fresh = await databaseIn(another);
           const empty = await fresh.open();
           expect(await fresh.structure(empty)).toEqual(upgraded);
-          expect(JSON.stringify(upgraded)).toContain('consent_not_changed');
+          for (const trigger of ['consent_not_changed', 'consent_not_deleted']) {
+            expect(JSON.stringify(upgraded)).toContain(trigger);
+          }
           await empty.close();
         });
       });

@@ -1,4 +1,4 @@
-import { asAccountId, asPersonId } from '@unlisted/core';
+import { UnreadablePersonError, asAccountId, asPersonId } from '@unlisted/core';
 import type {
   AccessRepository,
   AccountId,
@@ -20,6 +20,8 @@ export interface PersonRepositoryHarness {
   readonly access: AccessRepository;
   grant(personId: PersonId, accountId: AccountId, right: PersonRight): Promise<void>;
   removeAccount(accountId: AccountId): Promise<void>;
+  /** Damages the stored details of a person, so that nobody can read them any more. */
+  damage(personId: PersonId): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -212,7 +214,10 @@ export function describePersonRepositoryContract(
 
       it('[isolation-rule-2] never touches or shows another person', async () => {
         const before = await people.find(ben);
-        await people.changeProfile(ann, 1, { ...ANN, city: 'Perth' }, consentBy(helper));
+        await people.changeProfile(ann, 1, {
+          profile: { ...ANN, city: 'Perth' },
+          consent: consentBy(helper),
+        });
         await people.changeSettings(ann, { displayName: 'Ann', startingSet: 'all' });
         await people.addConsent(ann, 2, consentBy(helper, { wording: 'Again' }));
         expect(await people.find(ben)).toEqual(before);
@@ -229,30 +234,53 @@ export function describePersonRepositoryContract(
           email: 'ann@example.org',
           place: 'australia',
         };
-        expect(await people.changeProfile(ann, 1, short, undefined)).toBe(true);
+        expect(await people.changeProfile(ann, 1, { profile: short })).toBe('saved');
         expect(await found(ann)).toMatchObject({ profileVersion: 2, displayName: 'Mum' });
         expect((await found(ann)).profile).toEqual(short);
-        expect(await people.changeProfile(ann, 2, ANN, undefined)).toBe(true);
+        expect(await people.changeProfile(ann, 2, { profile: ANN })).toBe('saved');
         expect((await found(ann)).profile).toEqual(ANN);
         expect((await found(ann)).profileVersion).toBe(3);
       });
 
+      it.each<[string, Partial<PersonProfile>]>([
+        ['name', { name: 'Ann Newname' }],
+        ['email', { email: 'ann@example.org' }],
+        ['otherEmails', { otherEmails: ['ann@example.net'] }],
+        ['replyOnly', { replyOnly: false }],
+        ['city', { city: 'Perth' }],
+        ['region', { region: 'Victoria' }],
+        ['country', { country: 'New Zealand' }],
+        ['place', { place: 'other' }],
+      ])(
+        '[consent] saves a change of only %s, and counts no consent to the old one',
+        async (_field, change) => {
+          const { replyOnly, ...rest } = { ...ANN, ...change };
+          const profile = replyOnly ? { ...rest, replyOnly } : rest;
+          expect(await people.changeProfile(ann, 1, { profile })).toBe('saved');
+          const person = await found(ann);
+          expect(person.profile).toEqual(profile);
+          expect(person).toMatchObject({ profileVersion: 2, consent: undefined });
+        },
+      );
+
       it('[consent] counts no earlier consent after a change of the profile, and keeps it', async () => {
         const [first] = await people.listConsents(ann);
         expect(first).toMatchObject({ givenBy: owner, givenAt: at(1), profileVersion: 1 });
-        await people.changeProfile(ann, 1, { ...ANN, city: 'Perth' }, undefined);
+        await people.changeProfile(ann, 1, { profile: { ...ANN, city: 'Perth' } });
         expect((await found(ann)).consent).toBeUndefined();
         expect(await people.listConsents(ann)).toEqual([first]);
 
         // Not even when the old details come back: nobody was asked again.
-        await people.changeProfile(ann, 2, ANN, undefined);
+        await people.changeProfile(ann, 2, { profile: ANN });
         expect((await found(ann)).consent).toBeUndefined();
         expect(await people.listConsents(ann)).toEqual([first]);
       });
 
       it('[consent] counts the consent that comes with a new profile', async () => {
         const consent = consentBy(helper, { givenAt: at(5), givenFor: 'guardian' });
-        expect(await people.changeProfile(ann, 1, { ...ANN, city: 'Perth' }, consent)).toBe(true);
+        expect(
+          await people.changeProfile(ann, 1, { profile: { ...ANN, city: 'Perth' }, consent }),
+        ).toBe('saved');
         expect((await found(ann)).consent).toEqual({ ...consent, profileVersion: 2 });
         expect((await people.listConsents(ann)).map((each) => each.givenBy)).toEqual([
           owner,
@@ -261,11 +289,13 @@ export function describePersonRepositoryContract(
       });
 
       it('changes nothing when the profile is another one by now', async () => {
-        await people.changeProfile(ann, 1, { ...ANN, city: 'Perth' }, undefined);
+        await people.changeProfile(ann, 1, { profile: { ...ANN, city: 'Perth' } });
         const before = await people.find(ann);
         const late = { ...ANN, city: 'Darwin' };
         for (const basedOn of [1, 3, 0]) {
-          expect(await people.changeProfile(ann, basedOn, late, consentBy(helper))).toBe(false);
+          expect(
+            await people.changeProfile(ann, basedOn, { profile: late, consent: consentBy(helper) }),
+          ).toBe('not-current');
           expect(await people.addConsent(ann, basedOn, consentBy(helper))).toBe(false);
         }
         expect(await people.find(ann)).toEqual(before);
@@ -273,8 +303,10 @@ export function describePersonRepositoryContract(
       });
 
       it('changes nothing for somebody who is not there', async () => {
-        expect(await people.changeProfile(cleo, 1, ANN, consentBy(owner))).toBe(false);
-        expect(await people.changeProfile(cleo, 0, ANN, undefined)).toBe(false);
+        expect(
+          await people.changeProfile(cleo, 1, { profile: ANN, consent: consentBy(owner) }),
+        ).toBe('not-current');
+        expect(await people.changeProfile(cleo, 0, { profile: ANN })).toBe('not-current');
         expect(await people.changeSettings(cleo, { displayName: 'Cleo' })).toBe(false);
         expect(await people.changeSettings(cleo, {})).toBe(false);
         expect(await people.addConsent(cleo, 1, consentBy(owner))).toBe(false);
@@ -285,10 +317,43 @@ export function describePersonRepositoryContract(
 
       it('gives a display name that was the old name the new one, and leaves any other alone', async () => {
         await people.changeSettings(ben, { displayName: 'Ben Example' });
-        await people.changeProfile(ben, 1, { ...BEN, name: 'Bea Example' }, undefined);
+        await people.changeProfile(ben, 1, { profile: { ...BEN, name: 'Bea Example' } });
         expect((await found(ben)).displayName).toBe('Bea Example');
-        await people.changeProfile(ann, 1, { ...ANN, name: 'Bea Example' }, undefined);
+        await people.changeProfile(ann, 1, { profile: { ...ANN, name: 'Bea Example' } });
         expect((await found(ann)).displayName).toBe('Mum');
+      });
+
+      it('does not make two people of the owner the same, and says who it is', async () => {
+        const before = await people.find(ben);
+        const same = { ...ANN, name: 'ANN EXAMPLE', city: 'Perth' };
+        const change = { profile: same, consent: consentBy(owner), owner };
+        expect(await people.changeProfile(ben, 1, change)).toEqual({ sameAs: ann });
+        expect(await people.find(ben)).toEqual(before);
+        expect(await people.listConsents(ben)).toHaveLength(1);
+        // Their own details are no reason to refuse.
+        const own = { ...ANN, city: 'Perth' };
+        expect(await people.changeProfile(ann, 1, { profile: own, owner })).toBe('saved');
+      });
+
+      it('[isolation-rule-2] compares nobody when somebody else than the owner makes the change', async () => {
+        await people.add(newPerson(cleo, { owner: helper, profile: { ...BEN, name: 'Cleo' } }));
+        await harness.grant(ann, helper, 'manage');
+        expect(await people.changeProfile(cleo, 1, { profile: ANN, owner: helper })).toBe('saved');
+        expect(await people.changeProfile(ben, 1, { profile: ANN })).toBe('saved');
+        // They are the same now. The owner can still correct either of them.
+        const moved = { ...ANN, city: 'Perth' };
+        expect(await people.changeProfile(ben, 2, { profile: moved, owner })).toBe('saved');
+      });
+
+      it('makes two people the same in neither of two changes at once', async () => {
+        const profile = { ...ANN, name: 'Bea Example' };
+        const saved = await Promise.all([
+          people.changeProfile(ann, 1, { profile, owner }),
+          people.changeProfile(ben, 1, { profile, owner }),
+        ]);
+        const [first, second] = saved[0] === 'saved' ? [ann, saved[1]] : [ben, saved[0]];
+        expect(saved).toContain('saved');
+        expect(second).toEqual({ sameAs: first });
       });
 
       it('changes only the settings that are given, and no consent is needed for that', async () => {
@@ -328,33 +393,42 @@ export function describePersonRepositoryContract(
           { ...BEN, name: 'Bea Two', region: 'Two' },
         ];
         const saved = await Promise.all([
-          people.changeProfile(ben, 1, one, consentBy(owner, { wording: 'One' })),
-          people.changeProfile(ben, 1, two, consentBy(helper, { wording: 'Two' })),
+          people.changeProfile(ben, 1, {
+            profile: one,
+            consent: consentBy(owner, { wording: 'One' }),
+          }),
+          people.changeProfile(ben, 1, {
+            profile: two,
+            consent: consentBy(helper, { wording: 'Two' }),
+          }),
         ]);
-        expect([...saved].sort()).toEqual([false, true]);
+        expect([...saved].sort()).toEqual(['not-current', 'saved']);
         const person = await found(ben);
-        expect(person.profile).toEqual(saved[0] ? one : two);
-        expect(person.consent?.wording).toBe(saved[0] ? 'One' : 'Two');
+        expect(person.profile).toEqual(saved[0] === 'saved' ? one : two);
+        expect(person.consent?.wording).toBe(saved[0] === 'saved' ? 'One' : 'Two');
         expect(await people.listConsents(ben)).toHaveLength(2);
       });
 
       it('[consent] counts no consent to details that change at the same moment', async () => {
         await Promise.all([
           people.addConsent(ann, 1, consentBy(helper)),
-          people.changeProfile(ann, 1, { ...ANN, city: 'Perth' }, undefined),
+          people.changeProfile(ann, 1, { profile: { ...ANN, city: 'Perth' } }),
         ]);
         expect(await found(ann)).toMatchObject({ profileVersion: 2, consent: undefined });
       });
 
       it('[isolation-rule-1] has no folder for a new person, and keeps the record whatever changes', async () => {
         expect(await harness.known.folderStatus(ann)).toBe('never-made');
-        await people.changeProfile(ann, 1, { ...ANN, city: 'Perth' }, consentBy(owner));
+        await people.changeProfile(ann, 1, {
+          profile: { ...ANN, city: 'Perth' },
+          consent: consentBy(owner),
+        });
         await people.changeSettings(ann, { displayName: 'Ann' });
         await people.addConsent(ann, 2, consentBy(helper));
         expect(await harness.known.folderStatus(ann)).toBe('never-made');
 
         await harness.known.recordFolder(ann);
-        await people.changeProfile(ann, 2, ANN, consentBy(owner));
+        await people.changeProfile(ann, 2, { profile: ANN, consent: consentBy(owner) });
         await people.changeSettings(ann, { displayName: 'Mum', startingSet: 'all' });
         await people.addConsent(ann, 3, consentBy(helper));
         await people.add(newPerson(cleo, { profile: ANN }));
@@ -377,6 +451,81 @@ export function describePersonRepositoryContract(
         // There is nobody to take back, which is what the caller wants.
         expect(await people.removeWithoutFolder(ann)).toBe(true);
         expect(await people.listFor(owner)).toEqual([ben]);
+      });
+
+      describe('one of whom cannot be read', () => {
+        beforeEach(async () => {
+          await people.changeSettings(ann, { startingSet: 'all' });
+          await people.changeProfile(ann, 1, { profile: { ...ANN, city: 'Perth' } });
+          await people.addConsent(ann, 2, consentBy(helper));
+          await harness.damage(ann);
+        });
+
+        it('says who it is and what is damaged, and leaves the other one alone', async () => {
+          const failure = await people.find(ann).catch((error: unknown) => error);
+          expect(failure).toBeInstanceOf(UnreadablePersonError);
+          expect(failure).toMatchObject({ personId: ann, column: 'person.other_emails' });
+          expect(await people.listFor(owner)).toEqual([ann, ben]);
+          expect((await found(ben)).profile).toEqual(BEN);
+          expect(await people.add(newPerson(cleo, { profile: { ...BEN, name: 'Cleo' } }))).toBe(
+            cleo,
+          );
+        });
+
+        it('replaces all that was there, and counts no earlier consent', async () => {
+          expect(await people.replaceUnreadable(ann, { profile: ANN, owner })).toBe('saved');
+          expect(await people.find(ann)).toEqual({
+            id: ann,
+            displayName: 'Ann Example',
+            // As for a new person, because nobody could see what it was.
+            startingSet: 'people-search',
+            reviewMode: 'every_batch',
+            profile: ANN,
+            profileVersion: 3,
+            consent: undefined,
+          });
+          expect(await people.listConsents(ann)).toHaveLength(2);
+          expect(await harness.access.findOwner(ann)).toBe(owner);
+          expect(await people.addConsent(ann, 3, consentBy(owner))).toBe(true);
+        });
+
+        it('[consent] saves the consent that comes with it, for the new details', async () => {
+          const consent = consentBy(owner, { givenAt: at(9) });
+          expect(await people.replaceUnreadable(ann, { profile: ANN, consent })).toBe('saved');
+          expect((await found(ann)).consent).toEqual({ ...consent, profileVersion: 3 });
+          expect(await people.listConsents(ann)).toHaveLength(3);
+        });
+
+        it('replaces nobody who can be read, or who is not there', async () => {
+          const before = await people.find(ben);
+          const change = { profile: { ...BEN, city: 'Banff' }, consent: consentBy(owner) };
+          expect(await people.replaceUnreadable(ben, change)).toBe('not-current');
+          expect(await people.replaceUnreadable(cleo, change)).toBe('not-current');
+          expect(await people.find(ben)).toEqual(before);
+          expect(await people.listConsents(ben)).toHaveLength(1);
+        });
+
+        it('is replaced once when two do it at once', async () => {
+          const saved = await Promise.all([
+            people.replaceUnreadable(ann, { profile: { ...ANN, city: 'One' } }),
+            people.replaceUnreadable(ann, { profile: { ...ANN, city: 'Two' } }),
+          ]);
+          expect([...saved].sort()).toEqual(['not-current', 'saved']);
+          const city = saved[0] === 'saved' ? 'One' : 'Two';
+          expect(await found(ann)).toMatchObject({ profile: { city }, profileVersion: 3 });
+        });
+
+        it('does not become the same as another person of the owner', async () => {
+          const change = { profile: BEN, owner };
+          expect(await people.replaceUnreadable(ann, change)).toEqual({ sameAs: ben });
+          await expect(people.find(ann)).rejects.toThrow(UnreadablePersonError);
+        });
+
+        it('[isolation-rule-1] keeps the record of the folder', async () => {
+          await harness.known.recordFolder(ann);
+          await people.replaceUnreadable(ann, { profile: ANN });
+          expect(await harness.known.folderStatus(ann)).toBe('made');
+        });
       });
     });
   });

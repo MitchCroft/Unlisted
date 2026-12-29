@@ -10,6 +10,7 @@ import { asAccountId, asPersonId, type PersonId } from '../ids.js';
 import type { AccountRole } from '../ports/access-repository.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import { PersonFolderError } from '../ports/person-folders.js';
+import { UnreadablePersonError } from '../ports/person-repository.js';
 import { People, type AgreedTo, type PersonResult } from './people.js';
 import type { Person } from './person.js';
 import { BEN, PLACES, SequentialUuids, ZOE } from './test-support.js';
@@ -25,6 +26,7 @@ const stranger = actor('account-stranger');
 const admin = actor('account-admin', 'admin');
 const nobody = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-999999999999');
 
+const NOBODY = { people: [], unreadable: [] };
 const SELF: AgreedTo = { givenFor: 'self', wording: 'I agree.\n\nThis is my own request.' };
 
 interface World {
@@ -100,8 +102,8 @@ describe('[isolation-rule-1] adding a person', () => {
   it('leaves nobody behind when the folder cannot be made, and logs why without personal data', async () => {
     const { people, repository, folders, logger } = await world();
     folders.mounted = false;
-    const adding = people.add(owner, { profile: ZOE, consent: SELF });
-    await expect(adding).rejects.toMatchObject({ problem: 'no-data' });
+    const adding = await people.add(owner, { profile: ZOE, consent: SELF });
+    expect(adding).toEqual({ ok: false, reason: 'folder-failed' });
     expect(await repository.listFor(owner.accountId)).toEqual([]);
     expect(await repository.listWithoutFolder()).toEqual([]);
     expect(logger.entries).toEqual([
@@ -120,7 +122,7 @@ describe('[isolation-rule-1] adding a person', () => {
     const { people, folders, logger } = await world();
     const broken = Object.assign(new Error('/data/people/marker: no space'), { code: 'ENOSPC' });
     folders.create = () => Promise.reject(broken);
-    await expect(people.add(owner, { profile: ZOE })).rejects.toBe(broken);
+    expect(await people.add(owner, { profile: ZOE })).toMatchObject({ reason: 'folder-failed' });
     expect(logger.entries).toMatchObject([{ fields: { error: 'Error', code: 'ENOSPC' } }]);
     expect(logger.contains('marker')).toBe(false);
     expect(logger.contains('Zoë')).toBe(false);
@@ -152,23 +154,40 @@ describe('[isolation-rule-1] adding a person', () => {
   it('keeps the person for the next start when they cannot be taken back either', async () => {
     const { people, repository, folders, logger } = await world();
     folders.mounted = false;
-    repository.removeWithoutFolder = () => Promise.reject(new Error('marker'));
-    await expect(people.add(owner, { profile: ZOE })).rejects.toMatchObject({ problem: 'no-data' });
+    const gone = Object.assign(new TypeError('marker'), { code: 'GONE' });
+    repository.removeWithoutFolder = () => Promise.reject(gone);
+    expect(await people.add(owner, { profile: ZOE })).toMatchObject({ reason: 'folder-failed' });
     expect(await repository.listWithoutFolder()).toHaveLength(1);
-    expect(logger.entries.map(({ level }) => level)).toEqual(['error', 'error']);
+    // One entry, which says that they are there, and names both causes.
+    expect(logger.entries).toEqual([
+      {
+        level: 'error',
+        message: expect.stringContaining('is there without a folder') as string,
+        fields: {
+          error: 'PersonFolderError',
+          problem: 'no-data',
+          affects: 'everybody',
+          takingBack: { error: 'TypeError', code: 'GONE' },
+        },
+      },
+    ]);
     expect(logger.contains('marker')).toBe(false);
   });
 
-  it('goes on when the person was saved and only the answer was lost', async () => {
-    const { people, repository, folders } = await world();
+  it('goes on when the person was saved and only the answer was lost, and leaves that in the log', async () => {
+    const { people, repository, folders, logger } = await world();
     const add = repository.add.bind(repository);
     repository.add = async (person) => {
       await add(person);
-      throw new Error('The connection is gone');
+      throw Object.assign(new Error('The connection of Zoë is gone'), { code: 'ECONNRESET' });
     };
     const person = personOf(await people.add(owner, { profile: ZOE, consent: SELF }));
     expect(person.consent?.wording).toBe(SELF.wording);
     expect(await folders.open(person.id)).toContain(person.id);
+    expect(logger.entries).toMatchObject([
+      { level: 'warn', fields: { error: 'Error', code: 'ECONNRESET' } },
+    ]);
+    expect(logger.contains('Zoë')).toBe(false);
   });
 
   it('makes no folder when the person was not saved, and says so', async () => {
@@ -188,7 +207,7 @@ describe('[isolation-rule-1] adding a person', () => {
     const zoe = personOf(await people.add(owner, { profile: ZOE }));
     await expect(people.add(stranger, { profile: BEN })).rejects.toThrow('already taken');
     expect(await repository.find(taken)).toEqual(zoe);
-    expect(await people.list(stranger)).toEqual([]);
+    expect(await people.list(stranger)).toEqual(NOBODY);
   });
 
   it('refuses the same person twice, and says who it is', async () => {
@@ -210,16 +229,19 @@ describe('[isolation-rule-1] adding a person', () => {
   });
 
   it('finishes a person who had no folder yet when they are added again, and never removes them', async () => {
-    const { people, repository, folders } = await world();
+    const { people, repository, folders, logger } = await world();
     const remove = repository.removeWithoutFolder.bind(repository);
     folders.mounted = false;
     repository.removeWithoutFolder = () => Promise.reject(new Error('gone'));
-    await expect(people.add(owner, { profile: ZOE })).rejects.toThrow();
+    const failed = { ok: false, reason: 'folder-failed' };
+    expect(await people.add(owner, { profile: ZOE })).toEqual(failed);
     repository.removeWithoutFolder = remove;
     const [half] = await repository.listWithoutFolder();
 
-    await expect(people.add(owner, { profile: ZOE })).rejects.toMatchObject({ problem: 'no-data' });
+    expect(await people.add(owner, { profile: ZOE })).toEqual(failed);
     expect(await repository.listFor(owner.accountId)).toEqual([half]);
+    expect(logger.entries).toHaveLength(2);
+    expect(logger.entries[1]).toMatchObject({ level: 'error', fields: { problem: 'no-data' } });
 
     folders.mounted = true;
     const result = await people.add(owner, { profile: ZOE });
@@ -310,18 +332,18 @@ describe('[isolation-rule-2] who may see and change a person', () => {
   it('lists only the people of the actor, and none for an admin', async () => {
     const { people, zoe } = await worldWithZoe();
     const ben = personOf(await people.add(manager, { profile: BEN }));
-    expect(await people.list(owner)).toEqual([zoe]);
-    expect(await people.list(viewer)).toEqual([zoe]);
-    expect(new Set(await people.list(manager))).toEqual(new Set([zoe, ben]));
-    expect(await people.list(stranger)).toEqual([]);
-    expect(await people.list(admin)).toEqual([]);
+    expect(await people.list(owner)).toEqual({ people: [zoe], unreadable: [] });
+    expect(await people.list(viewer)).toEqual({ people: [zoe], unreadable: [] });
+    expect(new Set((await people.list(manager)).people)).toEqual(new Set([zoe, ben]));
+    expect(await people.list(stranger)).toEqual(NOBODY);
+    expect(await people.list(admin)).toEqual(NOBODY);
   });
 
   it('lets the access check decide about each person on the list', async () => {
     const { people, repository, zoe } = await worldWithZoe();
     repository.listFor = () => Promise.resolve([zoe.id, nobody]);
-    expect(await people.list(stranger)).toEqual([]);
-    expect(await people.list(owner)).toEqual([zoe]);
+    expect(await people.list(stranger)).toEqual(NOBODY);
+    expect(await people.list(owner)).toEqual({ people: [zoe], unreadable: [] });
   });
 });
 
@@ -337,10 +359,10 @@ describe('[consent] who agreed, to what and for whom', () => {
     });
     clock.advanceMs(60_000);
     const guardian: AgreedTo = { givenFor: 'guardian', wording: 'I am the guardian.' };
-    const given = await people.giveConsent(manager, zoe.id, { basedOn: 1, ...guardian });
+    const given = await people.giveConsent(owner, zoe.id, { basedOn: 1, ...guardian });
     expect(personOf(given).consent).toEqual({
       ...guardian,
-      givenBy: manager.accountId,
+      givenBy: owner.accountId,
       givenAt: clock.now(),
       profileVersion: 1,
     });
@@ -348,6 +370,39 @@ describe('[consent] who agreed, to what and for whom', () => {
       ok: true,
       consents: [zoe.consent, personOf(given).consent],
     });
+  });
+
+  it.each<[string, AgreedTo]>([
+    ['for themselves', SELF],
+    ['as a guardian', { ...SELF, givenFor: 'guardian' }],
+  ])(
+    'is only for the owner to give, not for a helper who may change the person: %s',
+    async (_for, consent) => {
+      const { people, repository, zoe } = await worldWithZoe();
+      // Also when the owner was given a right, as a leftover from before.
+      repository.grant(zoe.id, owner.accountId, 'view');
+      const refused = { ok: false, reason: 'only-owner-consents' };
+      const changed = { basedOn: 1, profile: { ...ZOE, city: 'Perth' }, consent };
+      const same = { basedOn: 1, profile: ZOE, consent };
+      expect(await people.giveConsent(manager, zoe.id, { basedOn: 1, ...consent })).toEqual(
+        refused,
+      );
+      expect(await people.changeProfile(manager, zoe.id, changed)).toEqual(refused);
+      expect(await people.changeProfile(manager, zoe.id, same)).toEqual(refused);
+      expect(await repository.find(zoe.id)).toEqual(zoe);
+      expect(await repository.listConsents(zoe.id)).toHaveLength(1);
+      expect(
+        personOf(await people.giveConsent(owner, zoe.id, { basedOn: 1, ...consent })),
+      ).toMatchObject({ consent: { givenBy: owner.accountId, givenFor: consent.givenFor } });
+    },
+  );
+
+  it('ends when a helper changes the details, until the owner agrees to the new ones', async () => {
+    const { people, zoe } = await worldWithZoe();
+    const change = { basedOn: 1, profile: { ...ZOE, city: 'Perth' } };
+    expect(personOf(await people.changeProfile(manager, zoe.id, change)).consent).toBeUndefined();
+    const again = await people.giveConsent(owner, zoe.id, { basedOn: 2, ...SELF });
+    expect(personOf(again).consent).toMatchObject({ profileVersion: 2 });
   });
 
   it.each<[string, Record<string, unknown>]>([
@@ -378,21 +433,45 @@ describe('[consent] who agreed, to what and for whom', () => {
     ['city', { city: 'Perth' }],
     ['region', { region: '' }],
     ['country', { country: 'Austraalia' }],
-    ['place', { place: 'other', country: 'Atlantis' }],
-  ])('has to be given again after a change of %s', async (_field, change) => {
+  ])('has to be given again after a change of only %s', async (field, change) => {
     const { people, zoe } = await worldWithZoe();
-    const input = { basedOn: 1, profile: { ...ZOE, ...change }, placeConfirmed: true };
+    const profile = { ...ZOE, ...change };
+    const input = { basedOn: 1, profile, placeConfirmed: true };
     const changed = personOf(await people.changeProfile(owner, zoe.id, input));
     expect(changed).toMatchObject({ profileVersion: 2, consent: undefined });
+    // Nothing but this one field is another one, and what was typed is what is there.
+    const now: Record<string, unknown> = { ...changed.profile };
+    expect({ ...now, [field]: undefined }).toEqual({ ...ZOE, [field]: undefined });
+    expect(now[field] ?? '').toEqual(field === 'replyOnly' ? '' : profile[field as 'city']);
     const answer = await people.listConsents(owner, zoe.id);
     expect(answer).toEqual({ ok: true, consents: [zoe.consent] });
+  });
+
+  it('has to be given again after a change of only place, which decides the law that letters name', async () => {
+    const { people } = await world();
+    // Without a region, no other field says which state it is.
+    const inTexas = {
+      name: 'Tex Example',
+      email: 'tex@example.org',
+      country: 'United States',
+      place: 'us_other',
+    };
+    const add = { profile: inTexas, placeConfirmed: true, consent: SELF };
+    const { id } = personOf(await people.add(owner, add));
+    const profile = { ...inTexas, place: 'colorado' };
+    const moved = await people.changeProfile(owner, id, {
+      basedOn: 1,
+      profile,
+      placeConfirmed: true,
+    });
+    expect(personOf(moved)).toMatchObject({ profile, profileVersion: 2, consent: undefined });
   });
 
   it('can be given together with the change', async () => {
     const { people, zoe } = await worldWithZoe();
     const input = { basedOn: 1, profile: { ...ZOE, city: 'Perth' }, consent: SELF };
-    const changed = personOf(await people.changeProfile(manager, zoe.id, input));
-    expect(changed.consent).toMatchObject({ givenBy: manager.accountId, profileVersion: 2 });
+    const changed = personOf(await people.changeProfile(owner, zoe.id, input));
+    expect(changed.consent).toMatchObject({ givenBy: owner.accountId, profileVersion: 2 });
   });
 
   it('stays when the same details are saved again, or when a setting changes', async () => {
@@ -429,7 +508,7 @@ describe('[consent] who agreed, to what and for whom', () => {
     const { people, repository, zoe } = await worldWithZoe();
     const addConsent = repository.addConsent.bind(repository);
     repository.addConsent = async (personId, basedOn, consent) => {
-      await repository.changeProfile(personId, basedOn, BEN, undefined);
+      await repository.changeProfile(personId, basedOn, { profile: BEN });
       return addConsent(personId, basedOn, consent);
     };
     const result = await people.giveConsent(owner, zoe.id, { basedOn: 1, ...SELF });
@@ -495,6 +574,208 @@ describe('[people] what is asked before anything is saved', () => {
     expect(await people.giveConsent(owner, zoe.id, { basedOn: 1, ...SELF })).toEqual(gone);
     expect(await people.changeProfile(owner, zoe.id, { basedOn: 1, profile: ZOE })).toEqual(gone);
     expect(await people.changeSettings(owner, zoe.id, { displayName: 'Zoë' })).toEqual(gone);
-    expect(await people.list(owner)).toEqual([]);
+    expect(await people.list(owner)).toEqual(NOBODY);
+  });
+});
+
+describe('[people] the same person twice, by a change of the details', () => {
+  /** Zoë with a mistake in her name, and then once more without it. */
+  async function twice(): Promise<World & { readonly wrong: Person; readonly right: Person }> {
+    const made = await world();
+    const mistake = { ...ZOE, name: 'Zoë Exmaple' };
+    const wrong = personOf(await made.people.add(owner, { profile: mistake, consent: SELF }));
+    const right = personOf(await made.people.add(owner, { profile: ZOE, consent: SELF }));
+    made.repository.grant(wrong.id, manager.accountId, 'manage');
+    return { ...made, wrong, right };
+  }
+
+  it.each([
+    ['the same name', ZOE],
+    ['other capitals', { ...ZOE, name: 'ZOË EXAMPLE' }],
+    ['a character that nobody sees', { ...ZOE, name: 'Zoë\u200b Exam\u2060ple' }],
+  ])('is refused, and says who it is: %s', async (_what, profile) => {
+    const { people, repository, wrong, right } = await twice();
+    const result = await people.changeProfile(owner, wrong.id, {
+      basedOn: 1,
+      profile,
+      consent: SELF,
+    });
+    expect(result).toEqual({ ok: false, reason: 'already-added', personId: right.id });
+    expect(await repository.find(wrong.id)).toEqual(wrong);
+    expect(await repository.listConsents(wrong.id)).toHaveLength(1);
+  });
+
+  it('[isolation-rule-2] is not checked for a helper, who would learn whom else the owner has', async () => {
+    const { people, wrong } = await twice();
+    const result = await people.changeProfile(manager, wrong.id, { basedOn: 1, profile: ZOE });
+    expect(personOf(result).profile).toEqual(ZOE);
+    expect(JSON.stringify(result)).not.toContain('already-added');
+  });
+
+  it('[isolation-rule-2] says nothing about people of other accounts, also shared ones', async () => {
+    const { people, repository, right } = await twice();
+    const ben = personOf(await people.add(manager, { profile: BEN }));
+    repository.grant(right.id, manager.accountId, 'manage');
+    const result = await people.changeProfile(manager, ben.id, { basedOn: 1, profile: ZOE });
+    expect(personOf(result).profile).toEqual(ZOE);
+  });
+
+  it('does not lock those who are the same already, so that they can still be corrected', async () => {
+    const { people, wrong } = await twice();
+    await people.changeProfile(manager, wrong.id, { basedOn: 1, profile: ZOE });
+    const moved = { ...ZOE, city: 'Perth' };
+    const result = await people.changeProfile(owner, wrong.id, { basedOn: 2, profile: moved });
+    expect(personOf(result).profile).toEqual(moved);
+  });
+});
+
+describe('[people] a person whose record cannot be read', () => {
+  /** Zoë, who is damaged, and Ben, both of the owner, and somebody of the helper's own. */
+  async function damaged(): Promise<
+    World & { readonly zoe: Person; readonly ben: Person; readonly own: Person }
+  > {
+    const made = await worldWithZoe();
+    const ben = personOf(await made.people.add(owner, { profile: BEN }));
+    const own = personOf(await made.people.add(manager, { profile: BEN }));
+    made.repository.makeUnreadable(made.zoe.id);
+    return { ...made, ben, own };
+  }
+  const unreadable = { ok: false, reason: 'unreadable' };
+
+  it('hides nobody else, and is named', async () => {
+    const { people, zoe, ben, own } = await damaged();
+    expect(await people.list(owner)).toEqual({ people: [ben], unreadable: [zoe.id] });
+    expect(await people.list(manager)).toEqual({ people: [own], unreadable: [zoe.id] });
+    expect(await people.list(viewer)).toEqual({ people: [], unreadable: [zoe.id] });
+    expect(await people.list(stranger)).toEqual(NOBODY);
+    expect(await people.find(owner, zoe.id)).toEqual(unreadable);
+    expect(await people.find(stranger, zoe.id)).toEqual({ ok: false, reason: 'no_access' });
+  });
+
+  it('is in the log once, with the column and the kind of failure, and no value', async () => {
+    const { people, repository, logger, zoe } = await damaged();
+    for (const who of [owner, manager, owner]) await people.list(who);
+    await people.find(owner, zoe.id);
+    const entry = {
+      level: 'error',
+      message: expect.stringContaining('cannot be read') as string,
+      fields: { personId: zoe.id, column: 'person.other_emails', error: 'UnreadablePersonError' },
+    };
+    expect(logger.entries).toEqual([entry]);
+    expect(logger.contains('Zoë')).toBe(false);
+
+    // Once it was fine again, the next damage is another failure.
+    await people.changeProfile(owner, zoe.id, { basedOn: 0, profile: ZOE });
+    repository.makeUnreadable(zoe.id);
+    await people.list(owner);
+    expect(logger.entries).toEqual([entry, entry]);
+  });
+
+  it('names the class of the error that the database gave', async () => {
+    const { people, repository, logger, zoe } = await worldWithZoe();
+    const cause = Object.assign(new RangeError('marker'), { code: 'DAMAGED' });
+    repository.find = () =>
+      Promise.reject(new UnreadablePersonError(zoe.id, 'consent.given_at', { cause }));
+    await people.list(owner);
+    expect(logger.entries).toMatchObject([
+      { fields: { column: 'consent.given_at', error: 'RangeError', code: 'DAMAGED' } },
+    ]);
+    expect(logger.contains('marker')).toBe(false);
+  });
+
+  it('is something else than a database that does not answer, which fails the whole list', async () => {
+    const { people, repository, logger } = await damaged();
+    const gone = new Error('The connection is gone');
+    repository.find = () => Promise.reject(gone);
+    await expect(people.list(owner)).rejects.toBe(gone);
+    // Whoever called handles it, and leaves the entry.
+    expect(logger.entries).toEqual([]);
+  });
+
+  it('is repaired when the details are entered again, with a new consent', async () => {
+    const { people, repository, folders, zoe, ben } = await damaged();
+    folders.writeLetters(zoe.id, 'letters');
+    const profile = { ...ZOE, city: 'Perth' };
+    const input = { basedOn: 0, profile, consent: SELF };
+    const repaired = personOf(await people.changeProfile(owner, zoe.id, input));
+    expect(repaired).toEqual({
+      id: zoe.id,
+      displayName: ZOE.name,
+      startingSet: 'people-search',
+      reviewMode: 'every_batch',
+      profile,
+      profileVersion: 2,
+      consent: { ...zoe.consent, profileVersion: 2 },
+    });
+    expect(await people.list(owner)).toEqual({ people: [repaired, ben], unreadable: [] });
+    expect(await repository.listConsents(zoe.id)).toEqual([zoe.consent, repaired.consent]);
+    expect(await repository.findOwner(zoe.id)).toBe(owner.accountId);
+    expect(folders.readLetters(zoe.id)).toBe('letters');
+  });
+
+  it('counts no earlier consent after the repair, also when the details are the same', async () => {
+    const { people, zoe } = await damaged();
+    const repaired = await people.changeProfile(owner, zoe.id, { basedOn: 1, profile: ZOE });
+    expect(personOf(repaired)).toMatchObject({ profile: ZOE, consent: undefined });
+  });
+
+  it('can be repaired by a helper who may change them, and by nobody else', async () => {
+    const { people, repository, zoe } = await damaged();
+    const input = { basedOn: 0, profile: ZOE };
+    for (const [who, reason] of [
+      [viewer, 'insufficient_right'],
+      [stranger, 'no_access'],
+      [admin, 'no_access'],
+    ] as const) {
+      expect(await people.changeProfile(who, zoe.id, input)).toEqual({ ok: false, reason });
+    }
+    await expect(repository.find(zoe.id)).rejects.toThrow(UnreadablePersonError);
+    expect(await people.changeProfile(manager, zoe.id, input)).toMatchObject({ ok: true });
+  });
+
+  it('is asked the same questions as anybody else before the repair', async () => {
+    const { people, repository, zoe, ben } = await damaged();
+    const save = (profile: unknown): Promise<PersonResult> =>
+      people.changeProfile(owner, zoe.id, { basedOn: 0, profile });
+    expect(await save({ ...ZOE, name: '' })).toMatchObject({ reason: 'invalid' });
+    expect(await save({ ...ZOE, country: 'Atlantis', place: 'other' })).toMatchObject({
+      reason: 'confirm-place',
+    });
+    expect(await save(BEN)).toEqual({ ok: false, reason: 'already-added', personId: ben.id });
+    await expect(repository.find(zoe.id)).rejects.toThrow(UnreadablePersonError);
+  });
+
+  it('is not repaired twice: the second one sees what the first one entered', async () => {
+    const { people, repository, zoe } = await damaged();
+    const replace = repository.replaceUnreadable.bind(repository);
+    repository.replaceUnreadable = async (personId, change) => {
+      await replace(personId, { profile: { ...ZOE, city: 'Perth' } });
+      return replace(personId, change);
+    };
+    const result = await people.changeProfile(owner, zoe.id, { basedOn: 0, profile: ZOE });
+    expect(result).toMatchObject({
+      reason: 'changed-since',
+      person: { profile: { city: 'Perth' }, profileVersion: 2 },
+    });
+  });
+
+  it('takes no consent and no setting before the repair', async () => {
+    const { people, repository, zoe } = await damaged();
+    const change = { displayName: 'Marker' };
+    expect(await people.giveConsent(owner, zoe.id, { basedOn: 1, ...SELF })).toEqual(unreadable);
+    expect(await people.changeSettings(owner, zoe.id, change)).toEqual(unreadable);
+    expect(await repository.listConsents(zoe.id)).toHaveLength(1);
+    const repaired = await people.changeProfile(owner, zoe.id, { basedOn: 0, profile: ZOE });
+    expect(personOf(repaired).displayName).toBe(ZOE.name);
+  });
+
+  it('says so when only an earlier consent cannot be read', async () => {
+    const { people, repository, logger, zoe } = await worldWithZoe();
+    repository.listConsents = (personId) =>
+      Promise.reject(new UnreadablePersonError(personId, 'consent.given_at'));
+    expect(await people.listConsents(owner, zoe.id)).toEqual(unreadable);
+    expect(await people.find(owner, zoe.id)).toMatchObject({ ok: true });
+    expect(await people.listConsents(owner, zoe.id)).toEqual(unreadable);
+    expect(logger.entries).toMatchObject([{ fields: { column: 'consent.given_at' } }]);
   });
 });

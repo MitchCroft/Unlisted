@@ -139,6 +139,8 @@ describe('[people] the same person', () => {
     expect(isSamePerson(ZOE, { name: 'ZOË EXAMPLE', email: 'Requests@Example.org' })).toBe(true);
     // The same letters, written in two ways.
     expect(isSamePerson(ZOE, { ...ZOE, name: 'Zoe\u0308 Example' })).toBe(true);
+    // Nobody sees that these are there.
+    expect(isSamePerson(ZOE, { ...ZOE, name: '\ufeffZoë\u200b Exam\u00adple' })).toBe(true);
   });
 
   it('is not somebody with only one of them', () => {
