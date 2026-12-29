@@ -151,6 +151,18 @@ describe('[mail-contract] FakeSmtpServer', () => {
     expect(await client.send({ ...letter, raw: 'Subject: x\n\nLöschung bitte' })).toMatch(/^250 /);
   });
 
+  it('refuses a limited letter with the chosen answer, and still takes the others', async () => {
+    const answer = '554 5.7.1 Message looks like spam';
+    const server = await start({ limitSubjectsContaining: 'Removal', limitAnswer: answer });
+    const client = await SmtpTestClient.connectAndLogIn(server);
+
+    expect(await client.send(letter)).toBe(answer);
+    expect(await client.send({ ...letter, raw: 'Subject: x\n\nRemoval' })).toMatch(/^250 /);
+    expect(server.messages.map((message) => message.raw)).toEqual([
+      'Subject: x\r\n\r\nRemoval\r\n',
+    ]);
+  });
+
   it('writes numbered .eml files when given a directory', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'fake-smtp-'));
     try {
