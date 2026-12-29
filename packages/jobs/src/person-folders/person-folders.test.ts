@@ -18,6 +18,11 @@ describePersonFoldersContract('fake', (people) => {
       folders.lose(personId);
       return Promise.resolve();
     },
+    writeLetters: (personId, letters) => {
+      folders.writeLetters(personId, letters);
+      return Promise.resolve();
+    },
+    readLetters: (personId) => Promise.resolve(folders.readLetters(personId)),
     close: () => Promise.resolve(),
   });
 });

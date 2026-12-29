@@ -1,6 +1,7 @@
-import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { PersonId } from '@unlisted/core';
 import type { FakeKnownPeople } from '@unlisted/testing';
 import { DiskPersonFolders } from './disk-person-folders.js';
 import type { PersonFoldersHarness } from './person-folders-contract.js';
@@ -18,6 +19,7 @@ export async function createDiskHarness(people: FakeKnownPeople): Promise<DiskHa
   const dataRoot = join(outside, 'data');
   const [disk, mountPoint] = [join(outside, 'disk'), join(outside, 'mount-point')];
   await mkdir(dataRoot, { mode: 0o755 });
+  const folderOf = (personId: PersonId): string => join(dataRoot, 'people', personId);
   return {
     folders: new DiskPersonFolders({ dataRoot, people, userId: process.geteuid?.() }),
     outside,
@@ -32,7 +34,9 @@ export async function createDiskHarness(people: FakeKnownPeople): Promise<DiskHa
       await rename(dataRoot, mountPoint);
       await rename(disk, dataRoot);
     },
-    lose: (personId) => rm(join(dataRoot, 'people', personId), { recursive: true }),
+    lose: (personId) => rm(folderOf(personId), { recursive: true }),
+    writeLetters: (personId, letters) => writeFile(join(folderOf(personId), 'state.json'), letters),
+    readLetters: (personId) => readFile(join(folderOf(personId), 'state.json'), 'utf8'),
     close: () => rm(outside, { recursive: true }),
   };
 }

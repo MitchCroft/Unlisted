@@ -9,7 +9,7 @@ import {
 import { FakeKnownPeople } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/** What the suite needs from one implementation: the folders, and ways to lose them. */
+/** What the suite needs from one implementation: the folders, what is in them, and ways to lose them. */
 export interface PersonFoldersHarness {
   readonly folders: PersonFolders;
   /** The disk with everybody's folders is no longer mounted. What it was mounted on stays. */
@@ -17,6 +17,9 @@ export interface PersonFoldersHarness {
   mount(): Promise<void>;
   /** One person's folder is gone, for example because a restore left it out. */
   lose(personId: PersonId): Promise<void>;
+  /** Puts a record of letters into a person's folder, as a job does. */
+  writeLetters(personId: PersonId, letters: string): Promise<void>;
+  readLetters(personId: PersonId): Promise<string | undefined>;
   close(): Promise<void>;
 }
 
@@ -154,6 +157,17 @@ export function describePersonFoldersContract(
         await folders.create(alice);
         await expect(folders.open(alice)).resolves.toContain(alice);
         await refusal(folders.create(alice), 'already-made');
+      });
+
+      it('keeps the letters in a folder that the database no longer knows about', async () => {
+        // The record does not last, as when an older database is restored later.
+        vi.spyOn(people, 'recordFolder').mockResolvedValueOnce();
+        await folders.create(alice);
+        await harness.writeLetters(alice, 'sent to broker.example.org');
+        await refusal(folders.open(alice), 'never-made');
+        await folders.create(alice);
+        await expect(folders.open(alice)).resolves.toContain(alice);
+        expect(await harness.readLetters(alice)).toBe('sent to broker.example.org');
       });
 
       it('goes on when the folder was recorded but the answer was lost', async () => {

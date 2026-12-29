@@ -222,7 +222,12 @@ describe('[isolation-rule-1] making a person folder', () => {
     });
 
     // Otherwise a power cut could keep the record and lose the folder, which then looks like a loss.
-    it('makes sure that a power cut cannot take the folder away again', async () => {
+    it.each([
+      ['the folder', () => Promise.resolve()],
+      // That call may have stopped before it came to this.
+      ['a folder that an earlier call left', () => mkdir(hers, { mode: 0o700 })],
+    ])('makes sure that a power cut cannot take %s away again', async (_what, before) => {
+      await before();
       const recordFolder = vi.spyOn(people, 'recordFolder').mockImplementation(() => {
         expect(flushed).toEqual([everybody]);
         return Promise.resolve();
