@@ -19,8 +19,8 @@ export function upstreamMcpCommand(python: string): McpCommand {
 }
 
 /**
- * How long a server gets to stop by itself before it is killed. When the app stops, it gives a job 5
- * seconds to end, and this has to leave some of that over.
+ * How long a server gets to stop by itself before it is killed. When the app stops, it gives a job 6.5
+ * seconds to end (`stopWithinMs` in packages/jobs), and this has to leave some of that over.
  */
 export const STOP_GRACE_MS = 3_000;
 

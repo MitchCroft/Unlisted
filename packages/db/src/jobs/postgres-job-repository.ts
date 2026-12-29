@@ -1,0 +1,102 @@
+import type {
+  Job,
+  JobClaim,
+  JobEnd,
+  JobId,
+  JobRepository,
+  JobStart,
+  NewJob,
+  PersonId,
+  RunningJob,
+} from '@unlisted/core';
+import { asJobId } from '@unlisted/core';
+import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { PostgresQueryError } from '../postgres-errors.js';
+import type { PostgresDatabase } from '../postgres.js';
+import * as schema from '../schema/postgres.js';
+import { counted, ended, fromRow, nextInTurn, queued, started } from './job-row.js';
+
+const { job } = schema;
+
+export class PostgresJobRepository implements JobRepository {
+  constructor(private readonly db: PostgresDatabase) {}
+
+  async add(added: NewJob): Promise<void> {
+    await this.db.insert(job).values(queued(added));
+  }
+
+  async find(personId: PersonId, jobId: JobId): Promise<Job | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(job)
+      .where(and(eq(job.id, jobId), eq(job.personId, personId)));
+    return row === undefined ? undefined : fromRow(row);
+  }
+
+  async claimNext(claim: JobClaim): Promise<Job | undefined> {
+    try {
+      // A job that another process is claiming right now is skipped, not waited for. Postgres refuses a
+      // damaged value when it is written, so the row can always be read back.
+      const [row] = await this.db
+        .update(job)
+        .set(started(claim))
+        .where(eq(job.id, nextInTurn(claim.except, sql`for update of waiting skip locked`)))
+        .returning();
+      return row === undefined ? undefined : fromRow(row);
+    } catch (error) {
+      if (startsSecondJob(error)) return undefined;
+      throw error;
+    }
+  }
+
+  async listRunning(): Promise<readonly RunningJob[]> {
+    const rows = await this.db
+      .select({ id: job.id, mark: job.mark, beat: counted(job.beat) })
+      .from(job)
+      .where(eq(job.state, 'running'));
+    return rows.map(({ id, ...row }) => ({ id: asJobId(id), ...row }));
+  }
+
+  async beat(start: JobStart): Promise<boolean> {
+    const updated = await this.db
+      .update(job)
+      .set({ beat: sql`${counted(job.beat)} + 1` })
+      .where(running(start))
+      .returning({ id: job.id });
+    return updated.length > 0;
+  }
+
+  async finish(start: JobStart, end: JobEnd): Promise<boolean> {
+    return this.end(running(start), end);
+  }
+
+  async failAbandoned(abandoned: RunningJob, finishedAt: Date): Promise<boolean> {
+    const end = { state: 'failed', exitCode: undefined, finishedAt } as const;
+    return this.end(and(running(abandoned), eq(counted(job.beat), abandoned.beat)), end);
+  }
+
+  private async end(which: SQL | undefined, end: JobEnd): Promise<boolean> {
+    const updated = await this.db
+      .update(job)
+      .set(ended(end))
+      .where(which)
+      .returning({ id: job.id });
+    return updated.length > 0;
+  }
+}
+
+function running({ id, mark }: JobStart): SQL | undefined {
+  return and(eq(job.id, id), eq(job.state, 'running'), eq(job.mark, mark));
+}
+
+/**
+ * Two jobs that were added for one person at the same moment can both look like the first one, to two
+ * processes that claim at the same moment. The database then refuses the slower process.
+ */
+function startsSecondJob(error: unknown): boolean {
+  return (
+    error instanceof PostgresQueryError &&
+    error.code === '23505' &&
+    error.constraint === 'job_one_running_per_person'
+  );
+}
