@@ -107,7 +107,8 @@ const guarded = new WeakSet();
 /**
  * Makes every query of this database, in and out of transactions, fail with `SqliteQueryError`. The
  * database's session and the columns of its schema are changed in place, because Drizzle's query
- * builders each hold on to them. A column still reads and writes as before; only its error differs.
+ * builders each hold on to them. A column still writes as before and reads every value that it can
+ * write; what it cannot have written is an error, see `isDamaged`.
  */
 export function keepValuesOutOfErrors<Schema extends Record<string, unknown>>(
   db: BetterSQLite3Database<Schema>,
@@ -132,13 +133,37 @@ function guardColumn(table: string, column: SQLiteColumn): void {
   if (guarded.has(column)) return;
   guarded.add(column);
   const read = column.mapFromDriverValue.bind(column);
-  column.mapFromDriverValue = (value) => {
+  column.mapFromDriverValue = (stored) => {
+    let value: unknown;
     try {
-      return read(value);
+      value = read(stored);
     } catch {
       throw new UnreadableValue(table, column.name);
     }
+    if (isDamaged(column, stored, value)) throw new UnreadableValue(table, column.name);
+    return value;
   };
+}
+
+/**
+ * SQLite stores text in a column of any type, and Drizzle then reads an invalid time, a "no" or the
+ * text itself, without an error. Postgres refuses such a value when it is written. Any number passes
+ * in a number column, also a fraction, because the app can write one. Drizzle never asks a column to
+ * read an empty value.
+ */
+function isDamaged({ dataType }: SQLiteColumn, stored: unknown, value: unknown): boolean {
+  switch (dataType) {
+    case 'number':
+      return typeof stored !== 'number';
+    case 'boolean':
+      return stored !== 0 && stored !== 1;
+    case 'date':
+      return (
+        typeof stored !== 'number' || !(value instanceof Date) || Number.isNaN(value.getTime())
+      );
+    default:
+      return false;
+  }
 }
 
 /** The same function, failing without values. */
