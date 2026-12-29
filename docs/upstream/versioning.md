@@ -21,13 +21,15 @@ pip refuses a file whose hash differs. Install it into its own virtual environme
 
 CI installs the pinned release for every pull request and runs the whole test suite with it, through [`.github/scripts/without-network.sh`](../../.github/scripts/without-network.sh). That script takes away or replaces every way out that we know of, checks each one before the command starts, and stops if a check fails or cannot be made:
 
-- **Network:** only a loopback is left. Only Unix, IPv4, IPv6 and netlink sockets can be made, because others, such as those that connect a virtual machine to its host, do not belong to the separated network. systemd sets this limit. `io_uring` and 32-bit system calls, which could get around it, are refused.
+- **Network:** only a loopback is left. Only Unix, IPv4, IPv6 and netlink sockets can be made, because others, such as those that connect a virtual machine to its host, do not belong to the separated network. systemd sets this limit. `io_uring` and 32-bit system calls, which could get around it, are refused. The limit does not cover `socketpair()`, which Node needs to start programs. It only makes two sockets that are connected to each other, so it leads nowhere. On GitHub's machines, only Unix sockets came out of it when all 256 kinds were asked for, but asking made the kernel load its own code for some of the others.
 - **Other processes and shared memory:** other processes are hidden, and shared memory is the command's own.
+- **Key store of the kernel:** refused, because it belongs to the user and is shared with the machine.
 - **Devices:** `/dev` holds only `null`, `zero`, `full`, `random`, `urandom`, `tty` and terminals of its own.
-- **Disk:** read-only except `node_modules` and the job summary. `/run`, `/tmp`, `/var`, `/snap`, `/sys/kernel/security` and the Android tools are empty.
+- **Disk:** read-only except `node_modules` and the job summary. `/run`, `/tmp`, `/var`, `/snap`, `/boot`, `/sys`, `/proc/pressure` and the Android tools are empty. The script asks the kernel for every file and folder whether the command can change it, and stops at one that is not expected.
+- **Time:** the run may take 30 minutes. It is ended earlier when the script ends or gets a signal to stop. If the script is killed outright it cannot do that, and the 30 minutes apply.
 - **Socket files and named pipes:** these can reach a service outside without a network, even on a read-only disk. The script searches the whole machine for them, and for other devices.
 
-A folder that can be entered but not listed could hide a socket file. GitHub's machines differ in which ones they have, so the script finds them, covers each with an empty folder and prints its name; the search afterwards stops if one is left. If a test fails because it needs such a folder, its name is in the log. If the search stops at a socket file, a named pipe or a device, and no test needs its folder, add the folder to the `hidden` list in the script.
+A folder that can be entered but not listed could hide a socket file. GitHub's machines differ in which ones they have, so the script finds them, covers each with an empty folder and prints its name; the search afterwards stops if one is left. If a test fails because it needs such a folder, its name is in the log. If a search stops at a socket file, a named pipe, a device or something that can be changed, and no test needs its folder, add the folder to the `hidden` list in the script.
 
 A hostile release could still change `node_modules` or what the tests report, so no step may follow that one.
 
