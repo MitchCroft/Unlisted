@@ -32,14 +32,28 @@ export class PostgresQueryError extends Error {
      * is false, nothing of this query was saved.
      */
     readonly outcomeUnknown: boolean,
+    /** Says why in the message when there is no code. It must hold no value and no address. */
+    explanation = 'no error code',
   ) {
-    const reason = code ?? 'no error code';
+    const reason = code ?? explanation;
     super(
       (outcomeUnknown
         ? `No clear answer from Postgres (${reason}), so any changes may or may not have been saved`
         : `Postgres query failed (${reason})`) + `: ${query ?? 'unknown query'}`,
     );
   }
+}
+
+const connectionTimeouts = new WeakSet<Error>();
+
+/**
+ * For work that was never sent, because it got no connection in time. It is a plain error without a
+ * code, because the server shows the operator the message of such an error when the start fails.
+ */
+export function connectionTimeout(what: string, limitMs: number): Error {
+  const error = new Error(`${what} within ${String(limitMs / 1000)} seconds`);
+  connectionTimeouts.add(error);
+  return error;
 }
 
 /** `canSave` is false for a query that cannot save anything by itself, such as one in a transaction. */
@@ -53,13 +67,15 @@ function withoutValues(error: unknown, canSave: boolean, query?: string): Postgr
     return typeof value === 'string' ? value : undefined;
   };
   const code = text('code');
+  const timeout = reason instanceof Error && connectionTimeouts.has(reason) ? reason : undefined;
   return new PostgresQueryError(
     fromDrizzle ? error.query : query,
     code,
     text('table'),
     text('column'),
     text('constraint'),
-    canSave && !refused(code, text('severity')),
+    canSave && timeout === undefined && !refused(code, text('severity')),
+    timeout?.message,
   );
 }
 
