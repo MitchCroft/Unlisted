@@ -7,3 +7,19 @@
 **Why.** The app is self-hosted, so the goal is protection against external data leaks while keeping automated sending and reading working. Using the login identity as a key would stop automation, so it is a later optional mode (user-held keys with unlock windows).
 
 **Consequences.** If the key is lost, stored credentials cannot be recovered; people's folders and request history stay readable and each person must reconnect their mailbox. A key-loss runbook is part of open-source readiness. Implementation: `AesGcmSecretBox`.
+
+## Addition: what a sealed value is tied to (issue #72)
+
+**Decision.** `SecretBox.seal` and `open` take a context: the kind of record (`mail-connection`, `notification-channel` or `auth-provider`), its owner and its id. AES-GCM checks it as associated data, and it is not stored. A value copied to another person, another record or another use does not open. A new kind of secret adds a kind.
+
+**Two sides.** `CredentialStore` is for requests: it saves secrets and says `none`, `stored` or `reconnect`, never the secret. `CredentialReader` is for the worker and is the only way to get a secret back. A secret in plaintext travels as a `Secret`, which prints as `[secret]` in logs, JSON and test snapshots.
+
+**When a stored secret does not open** (another key, or a changed value), the connection says `reconnect` and the stored value stays as it is until the person connects again. Putting the right key back makes it work again.
+
+**Consequences.**
+
+- Settings and secret of a mailbox are always saved together, so changing the server means entering the password again. Otherwise someone who may change the settings, but does not know the password, could have it sent to a server of theirs.
+- Only the secret is tied. Someone who can write to the database can still change a mailbox's server address, which is stored in plaintext. Protecting against a person with that access is not a goal of version 1.
+- A tool that gives a record a new id, such as a future import, makes its secret unreadable. The person then connects again.
+- A record holds one sealed text. A feature that needs two secrets in one record puts both in that text.
+- What is tied, and how it is written as bytes, is part of the format. Changing it needs a new version after `v1`. Nothing was stored before this addition, so `v1` includes it.
