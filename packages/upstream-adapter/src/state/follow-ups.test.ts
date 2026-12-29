@@ -214,6 +214,15 @@ describe('[read-state-defensively] what became of the reminder', () => {
       },
     ],
     [
+      'it waits as a form, and a follow-up about that form waits too',
+      'queued',
+      {
+        request: { ...AS_FORM, state: 'form_followup', form_previous: 'form' },
+        log: [...PLACED, 'Form or verification link broken.'],
+        mail: [{ label: 'answer-form_broken' }],
+      },
+    ],
+    [
       'it went as a form',
       'sent',
       {
@@ -268,6 +277,30 @@ describe('[read-state-defensively] what became of the reminder', () => {
     const request = { ...REMINDED, ...ANSWERED, via: 'form' };
     const given = { request, log: [...PLACED, ...DEMAND], broker: { email: '' } };
     expect(read(given)).toMatchObject({ reminder: 'none', answer: 'not_sent' });
+  });
+
+  // Upstream leaves `form_previous` behind when the broker writes while the form is on hold.
+  const ON_HOLD = [...PLACED, 'Form or verification link broken.'];
+  it.each<[string, Json, Given]>([
+    ['asked for an ID', ANSWERED, { log: [...ON_HOLD, ...DEMAND], broker: { email: '' } }],
+    [
+      'asked for an ID and got our answer',
+      ANSWERED,
+      { log: [...ON_HOLD, ...DEMAND, 'Answer wants id sent.'] },
+    ],
+    [
+      'reported an opt-out',
+      { state: 'suppressed' },
+      { log: [...ON_HOLD, 'Reply: suppressed.'], broker: { email: '' } },
+    ],
+    [
+      'named a new address, and the letter went there',
+      { state: 'sent', via: undefined },
+      { log: [...ON_HOLD, 'Reply: moved.', SENT] },
+    ],
+  ])('is none when its form was on hold, and then the broker %s', (_what, now, given) => {
+    const request = { ...AS_FORM, form_previous: 'form', ...now };
+    expect(read({ ...given, request }).reminder).toBe('none');
   });
 
   it.each([

@@ -187,6 +187,41 @@ describe
         expect(await person.call('fdb_chase')).toMatchObject({ reminders: [] });
       });
 
+      it('does not say that a reminder waits after the broker wrote while its form was on hold', async (test) => {
+        const [person, { ref }] = await overdue(test);
+        editBroker(person, { email: '' });
+        await person.call('fdb_chase');
+        await person.call('fdb_form_problem', { ref, reason: 'broken' });
+        expect(await read(person)).toMatchObject({ state: 'form_blocked', reminder: 'queued' });
+        await person.call('fdb_read_reply', { ref, text: ID_DEMAND });
+        expect(await read(person)).toMatchObject({ state: 'answered', reminder: 'none' });
+        expect(await person.call('fdb_forms')).toMatchObject({ forms: [] });
+        expect(await person.call('fdb_chase')).toMatchObject({ reminders: [] });
+      });
+
+      it('says the same when the broker has an address again, and our answer went', async (test) => {
+        const [person, letter] = await overdue(test);
+        editBroker(person, { email: '' });
+        await person.call('fdb_chase');
+        await person.call('fdb_form_problem', { ref: letter.ref, reason: 'broken' });
+        editBroker(person, { email: ALPHA.email });
+        await person.receiveIdDemand(letter);
+        await person.call('fdb_send');
+        expect(person.delivered).toEqual([ALPHA.email]);
+        const request = await read(person);
+        expect(request).toMatchObject({ state: 'answered', answer: 'sent', reminder: 'none' });
+        expect(status(request)).toMatchObject({
+          bucket: 'waiting_on_broker',
+          note: 'No reminder will go to this broker.',
+        });
+
+        // Nothing is left that upstream could send or ask for.
+        expect(await person.call('fdb_chase')).toMatchObject({ reminders: [] });
+        await person.call('fdb_send');
+        expect(person.delivered).toHaveLength(1);
+        expect(await person.call('fdb_forms')).toMatchObject({ forms: [] });
+      });
+
       it('does not take a reminder for sent when its form was never submitted, although upstream does', async (test) => {
         const [person, { ref }] = await overdue(test);
         editBroker(person, { email: '' });
