@@ -9,7 +9,7 @@ import type { MailSettings } from '../mail/mail-settings.js';
  * upstream's commands, environment variables or state.json shape.
  *
  * Every method first asks `PersonFolders` for the person's folder, and passes on its
- * `PersonFolderError`. So a folder that is gone is never taken for a person nobody was written to for.
+ * `PersonFolderError`. So a folder that is gone never looks like "nothing was sent yet".
  * A method that does not finish its work throws an `UpstreamError`. Sending and reading mail can stop
  * halfway, so there the reason is part of the result.
  *
@@ -280,7 +280,10 @@ export type UpstreamProblem =
    * file. No job can run until somebody puts it right. It never means that nothing was sent.
    */
   | 'unreadable-record'
-  /** The system did not save, for example because the disk is full. Part of it may have changed. */
+  /**
+   * The system did not read or save something, for example because the disk is full. Part of the work
+   * may be saved.
+   */
   | 'disk'
   /** Upstream did not start, failed, or was cut off. Its work may be saved all the same. */
   | 'not-finished';

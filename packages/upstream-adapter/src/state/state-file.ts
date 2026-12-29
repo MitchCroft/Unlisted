@@ -5,8 +5,9 @@ import { UpstreamError } from '@unlisted/core';
 import { DamagedStateError } from './errors.js';
 
 /**
- * Twice what a letter and a follow-up for every broker would take, and eight times the largest record
- * measured. A larger file is not a record, and parsing it could take all of the app's memory.
+ * Eight times the largest record measured (2.0 MB), and about three times what a letter, a form text
+ * and a follow-up for each of the 1,023 brokers would take. Parsing a file is slow and takes much
+ * memory when it is made for that: up to 2 seconds and 460 MB at this size, and all of it at more.
  */
 export const LARGEST_RECORD = 16 * 1024 * 1024;
 

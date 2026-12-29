@@ -1,9 +1,10 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   asRequestRef,
   UpstreamError,
   type AddReplyResult,
   type BrokerReply,
+  type Clock,
   type FormProblem,
   type LetterId,
   type MailboxLogin,
@@ -25,6 +26,7 @@ import {
   type WaitingForm,
   type WaitingLetter,
 } from '@unlisted/core';
+import { FakeClock } from './fake-clock.js';
 
 export interface FakeBroker {
   readonly key: string;
@@ -65,9 +67,13 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   mailProblem: MailProblem | undefined;
 
   private readonly people = new Map<PersonId, FakePerson>();
+  private made = 0;
 
   /** With `folders`, it refuses people without a folder, as the real one does. */
-  constructor(private readonly folders?: Pick<PersonFolders, 'open'>) {}
+  constructor(
+    private readonly folders?: Pick<PersonFolders, 'open'>,
+    private readonly clock: Clock = new FakeClock(),
+  ) {}
 
   /** Puts a broker's answer in the person's mailbox. `readReplies` finds it. */
   receive(personId: PersonId, reply: BrokerReply): void {
@@ -95,7 +101,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     const forms = next.filter(({ email }) => email === undefined).slice(0, options.forms);
     for (const broker of [...letters, ...forms]) {
       const request: FakeRequest = {
-        ref: asRequestRef(`req-${randomBytes(4).toString('hex')}`),
+        ref: asRequestRef(`req-${this.nextId()}`),
         broker,
         state: 'draft',
         via: broker.email === undefined ? 'form' : 'email',
@@ -123,7 +129,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
 
   async markSent(personId: PersonId, letter: LetterId): Promise<void> {
     const person = await this.begin('markSent', personId);
-    markSent(person, letter);
+    markSent(person, letter, this.clock.now());
   }
 
   async listForms(personId: PersonId): Promise<readonly WaitingForm[]> {
@@ -181,7 +187,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     ];
     for (const letter of going) {
       this.delivered.push({ personId, letter });
-      markSent(person, letter);
+      markSent(person, letter, this.clock.now());
     }
     return {
       ...nothing,
@@ -201,7 +207,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     const replies = person.mailbox.splice(0);
     for (const reply of replies) {
       answer(person, reply);
-      person.mailRead.push(`<${randomBytes(8).toString('hex')}@example.org>`);
+      person.mailRead.push(`<${this.nextId()}@example.org>`);
     }
     return { ...nothing, replies };
   }
@@ -216,6 +222,12 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     const saved = JSON.stringify([person.profile, requests, waiting, mailRead]);
     const fingerprint = createHash('sha256').update(saved).digest('hex');
     return { fingerprint, requests, waiting, mailRead };
+  }
+
+  /** Eight digits, as upstream's references have. */
+  private nextId(): string {
+    this.made += 1;
+    return this.made.toString(16).padStart(8, '0');
   }
 
   private async begin(method: keyof UpstreamGateway, personId: PersonId): Promise<FakePerson> {
@@ -323,7 +335,7 @@ function takeFollowUp(person: FakePerson, { ref, followUp }: LetterId): void {
   person.followUps.splice(index, 1);
 }
 
-function markSent(person: FakePerson, letter: LetterId): void {
+function markSent(person: FakePerson, letter: LetterId, now: Date): void {
   const request = requestOf(person, letter.ref);
   if (letter.followUp !== undefined) {
     takeFollowUp(person, letter);
@@ -337,7 +349,7 @@ function markSent(person: FakePerson, letter: LetterId): void {
     delete request.sentLetter;
   }
   request.state = 'sent';
-  request.sentAt = new Date();
+  request.sentAt = now;
 }
 
 /** What a reply changes: an ID demand is answered, a form takes the place of the letter. */

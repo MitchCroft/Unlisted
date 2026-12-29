@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asPersonId, PersonFolderError, UpstreamError, type PersonProfile } from '@unlisted/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { EVERY_JOB, EVERY_METHOD } from './gateway/every-method.test-helper.js';
+import { EVERY_METHOD } from './gateway/every-method.test-helper.js';
+import { stubUpstreamGateway } from './gateway/stub.js';
 import type { JobEnvironmentInput } from './job-environment.js';
 import { UpstreamMcpError, type ToolArguments, type ToolResult } from './mcp/index.js';
 import { fixtureText } from './state/fixtures.test-helper.js';
@@ -200,6 +201,8 @@ describe('[state-contract] readRecord', () => {
   });
 });
 
-it('[upstream-contract] has a job for every method but readRecord', () => {
-  expect(EVERY_JOB).toHaveLength(EVERY_METHOD.length - 1);
+describe('[isolation-rule-1] the stub that the server has until the gateway is wired in', () => {
+  it.each(EVERY_METHOD)('refuses %s', async (_method, call) => {
+    await expect(call(stubUpstreamGateway(), person)).rejects.toThrow('not implemented yet');
+  });
 });
