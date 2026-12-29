@@ -280,7 +280,7 @@ Presets are plain data files, so anyone can add one without code:
 - Known limitations and a support status (`supported`, `unsupported`).
 - IMAP folders to read, for example the spam folder (Gmail’s is `[Gmail]/Spam` in English-language accounts), passed to upstream as `FDB_IMAP_FOLDERS`. The list replaces upstream’s own choice, so it always includes `INBOX`. With no folders to name, the app leaves the variable out: an empty value makes upstream read nothing. It is needed only where the server does not mark its junk folder, because upstream reads a marked one by itself. Upstream reports folders that do not exist, and the wizard shows that as a setup problem.
 
-The wizard detects the preset from the profile email's domain and preselects it. Gmail is selected when nothing matches. There is also a "custom server" option with host, port, security mode and username fields.
+The wizard detects the preset from the profile email's domain and preselects it. Gmail is selected when nothing matches. There is also a "custom server" option with host, port, security mode and username fields. Sending and reading each have their own host, port and security mode (implicit TLS or STARTTLS, never unencrypted), and share one username and password.
 
 **Gmail setup guide** (the default path): turn on two-step verification, create an app password, copy the 16-character code, paste it into the app. Each step has a screenshot and a link to the right Google page. This is the highest-friction part of onboarding and deserves the most design effort.
 
