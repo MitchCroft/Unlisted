@@ -370,6 +370,58 @@ describe
         expect(zoe.delivered).toEqual([]);
       });
 
+      it('[read-state-defensively] a mail with a very long address or Message-ID does not lock the person out', async (test) => {
+        const zoe = await personWith(test.onTestFinished, ALPHA, BRAVO);
+        const gateway = gatewayFor({ [person]: zoe.home });
+        const [alpha, bravo] = await zoe.recordLetters();
+        if (!alpha || !bravo) throw new Error('Expected 2 letters');
+        const to = `${'a'.repeat(90_000)}@alpha.example.org`;
+        zoe.receive({
+          from: 'privacy@alpha.example.org',
+          subject: `Re: ${alpha.ref}`,
+          body: `Please send your request to ${to} instead.`,
+        });
+        const ids = [1, 2, 3].map((n) => `<${'{'.repeat(200_000)}${String(n)}@example.org>`);
+        for (const messageId of ids) {
+          const from = 'privacy@bravo.example.org';
+          zoe.receive({ from, subject: `Re: ${bravo.ref}`, body: 'We received it.', messageId });
+        }
+        await zoe.checkInbox();
+
+        const record = await gateway.readRecord(person);
+        expect(record.waiting).toMatchObject([{ ref: alpha.ref, to }]);
+        expect(record.mailRead).toEqual(expect.arrayContaining(ids));
+        await gateway.setProfile(person, PROFILE, NEVER_STOPS);
+        await zoe.call('fdb_send', { accept_warning: 'yes' });
+        expect(zoe.delivered).toEqual([to]);
+      });
+
+      // Before the @, upstream takes letters and digits of every script, `_`, `.`, `+` and `-`.
+      it.for([
+        ['an address in another script', '日本٣', '<1@example.org>'],
+        ['an address of odd characters', '__proto__.+-', '<1@example.org>'],
+        ['a very long address in another script', 'é'.repeat(1_000), '<1@example.org>'],
+        ['a Message-ID that looks like the record', 'dpo', '<"],"requests":{"\\u0000\\">'],
+        ['a Message-ID of control characters', 'dpo', '<\0\u0007\u001b\u0085\u202e\u2028@x>'],
+      ] as const)(
+        '[read-state-defensively] a mail with %s does not lock the person out',
+        async ([_what, name, messageId], test) => {
+          const zoe = await personWith(test.onTestFinished, ALPHA);
+          const [letter] = await zoe.recordLetters();
+          const to = `${name}@alpha.example.org`;
+          zoe.receive({
+            from: 'privacy@alpha.example.org',
+            subject: `Re: ${letter?.ref ?? ''}`,
+            body: `Please send your request to ${to} instead.`,
+            messageId,
+          });
+          await zoe.checkInbox();
+          const record = await gatewayFor({ [person]: zoe.home }).readRecord(person);
+          expect(record.waiting).toMatchObject([{ to }]);
+          expect(record.mailRead).toHaveLength(1);
+        },
+      );
+
       it('[state-contract] after a change of details, upstream gives the new name beside a form text with the old one, and a move can set an answer aside', async (test) => {
         const zoe = await personWith(test.onTestFinished, ALPHA, BRAVO);
         const gateway = gatewayFor({ [person]: zoe.home });

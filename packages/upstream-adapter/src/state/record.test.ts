@@ -7,8 +7,7 @@ import { fixtureNames, fixtureText } from './fixtures.test-helper.js';
 import { waitingLetters } from './letters.js';
 import { viewState } from './parse-state.js';
 import { parseUpstreamRecord } from './record.js';
-import { MOST_PARTS, readStateFile } from './state-file.js';
-import { LONGEST_NAME } from './upstream-text.js';
+import { LARGEST_RECORD, MOST_PARTS, readStateFile } from './state-file.js';
 
 type Json = Record<string, unknown>;
 
@@ -91,31 +90,53 @@ describe('[read-state-defensively] a record that is made to be slow', () => {
     expect(reads).toEqual({ name: 1, email: 1 });
   });
 
-  it.each(['name', 'email'])('is refused when a broker has a very long %s', (key) => {
-    const text = (length: number): string =>
-      record((_, _request, broker) => (broker[key] = 'x'.repeat(length)));
-    expect(parseUpstreamRecord(text(LONGEST_NAME)).waiting).toHaveLength(1);
-    expect(() => parseUpstreamRecord(text(LONGEST_NAME + 1))).toThrow(DamagedStateError);
+  // A broker can write 100,000 letters before the @, and upstream believes it (live-upstream.test.ts).
+  it('is read when a broker has a very long name and address', () => {
+    const name = 'x'.repeat(1_000_000);
+    const email = `${name}@alpha.example.org`;
+    const text = record((_, _request, broker) => Object.assign(broker, { name, email }));
+    expect(parseUpstreamRecord(text).waiting).toMatchObject([{ brokerName: name, to: email }]);
   });
 
-  it.each(['{', '[', ','])('is refused when it has too many of %s', async (part) => {
+  it.each([
+    ['records', '{'],
+    ['lists', '['],
+    ['fields', ':'],
+  ])('is refused when it has too many %s', async (_what, part) => {
     writeFileSync(join(home, 'state.json'), part.repeat(MOST_PARTS));
     expect((await readStateFile(home))?.length).toBe(MOST_PARTS);
     writeFileSync(join(home, 'state.json'), part.repeat(MOST_PARTS + 1));
     await expect(readStateFile(home)).rejects.toThrow('too many parts');
   });
 
-  it('has far more room than any recorded one needs', () => {
+  it.each([
+    ['in one text', `"${'{[:'.repeat(MOST_PARTS)}"`],
+    ['in a text with quotes and backslashes', `"\\\\${'{[:\\"\\\\'.repeat(MOST_PARTS)}"`],
+    ['between many texts', `[${'"{[:",'.repeat(MOST_PARTS)}""]`],
+  ])('is read, whatever the texts in it hold (%s)', async (_what, text) => {
+    writeFileSync(join(home, 'state.json'), text);
+    expect((await readStateFile(home))?.length).toBe(text.length);
+  });
+
+  it('has its parts counted again after a text with quotes and backslashes', async () => {
+    const text = '"\\\\" "\\"{" "\\\\\\"[" ';
+    writeFileSync(join(home, 'state.json'), text + ':'.repeat(MOST_PARTS));
+    expect((await readStateFile(home))?.length).toBe(text.length + MOST_PARTS);
+    writeFileSync(join(home, 'state.json'), text + ':'.repeat(MOST_PARTS + 1));
+    await expect(readStateFile(home)).rejects.toThrow('too many parts');
+  });
+
+  it('reaches the limit in size before the one in parts, when it is one that upstream wrote', () => {
     for (const name of fixtureNames()) {
-      const text = fixtureText(name);
-      expect(text.replace(/[^[{,]/g, '').length).toBeLessThan(MOST_PARTS / 10);
-      const brokers = Object.values(
-        (JSON.parse(text) as { brokers: Record<string, Json> }).brokers,
-      );
-      const longest = Math.max(
-        ...brokers.map(({ name, email }) => Math.max(String(name).length, String(email).length)),
-      );
-      expect(longest).toBeLessThan(LONGEST_NAME / 5);
+      const { brokers, ...rest } = JSON.parse(fixtureText(name)) as Json;
+      const partsIn = (value: unknown): number =>
+        JSON.stringify(value)
+          .replace(/"(?:[^"\\]|\\.)*"/g, '')
+          .match(/[[{:]/g)?.length ?? 0;
+      // The list of brokers does not grow with use. A character takes a byte or more, so a real record
+      // has fewer parts for its size than this.
+      const perCharacter = partsIn(rest) / JSON.stringify(rest, null, 1).length;
+      expect(partsIn(brokers) + perCharacter * LARGEST_RECORD).toBeLessThan(MOST_PARTS);
     }
   });
 });

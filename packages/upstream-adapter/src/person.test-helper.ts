@@ -96,6 +96,7 @@ export interface Mail {
   readonly from: string;
   readonly subject?: string;
   readonly body: string;
+  readonly messageId?: string;
   /** More header lines, for example `In-Reply-To: <...>`. */
   readonly headers?: readonly string[];
 }
@@ -230,9 +231,12 @@ export class Person {
   }
 
   /** Puts a mail in the person's mailbox. */
-  receive({ from, subject = 'Your request', body, headers = [] }: Mail, folder = 'INBOX'): void {
+  receive(
+    { from, subject = 'Your request', body, messageId, headers = [] }: Mail,
+    folder = 'INBOX',
+  ): void {
     this.received += 1;
-    const id = `<received-${String(this.received)}@example.com>`;
+    const id = messageId ?? `<received-${String(this.received)}@example.com>`;
     this.imap.deliver(folder, {
       raw: [
         `From: ${from}`,

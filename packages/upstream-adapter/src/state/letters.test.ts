@@ -145,6 +145,16 @@ describe('[state-contract] the letters that wait', () => {
     ]);
   });
 
+  // Upstream takes a new address from a reply when it is on the broker's own domain. In front of the @
+  // it takes letters and digits of every script, also ones that are newer than what Node knows.
+  it.each(['dpö', '日本', '٣', 'privacy+1', 'a_.-', '\u0378', '\u{1e900}', '__proto__'])(
+    'shows a letter to %s@..., as a reply can name it',
+    (name) => {
+      const to = `${name}@alpha.example.org`;
+      expect(waiting(state((_, { alpha }) => (alpha['email'] = to)))[1]).toMatchObject({ to });
+    },
+  );
+
   it('marks a letter that upstream leaves to the person', () => {
     const [answer, first] = waiting(state((_, { alpha }) => (alpha['unseen'] = true)));
     expect(answer?.byHandOnly).toBe(false);
