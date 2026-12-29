@@ -11,11 +11,11 @@ type JsonRecord = Readonly<Record<string, unknown>>;
 export function parseUpstreamState(text: string): UpstreamStateView {
   const state = parseJson(text);
   const brokers = isRecord(state['brokers']) ? state['brokers'] : {};
-  const queuedMail = readQueue(state['mail'] ?? []);
+  const queuedMail = readQueue(state['mail']);
   const answersQueued = new Set(
     queuedMail.filter((mail) => mail.label.startsWith('answer-')).map((mail) => mail.ref),
   );
-  const requests = state['requests'] ?? {};
+  const requests = state['requests'] === undefined ? {} : state['requests'];
   if (!isRecord(requests)) throw new DamagedStateError('its requests are not a map');
   return {
     requests: Object.entries(requests).map(([ref, request]) =>
@@ -38,6 +38,7 @@ function parseJson(text: string): JsonRecord {
 }
 
 function readQueue(mail: unknown): QueuedMail[] {
+  if (mail === undefined) return [];
   if (!Array.isArray(mail)) throw new DamagedStateError('its mail queue is not a list');
   return mail.map((item: unknown) => {
     const fields = new Fields(item, 'a queued mail');
@@ -46,7 +47,7 @@ function readQueue(mail: unknown): QueuedMail[] {
       label: fields.required('label'),
       ...present('subject', fields.take('subject', isString)),
       ...present('body', fields.take('body', isString)),
-      extra: {},
+      extra: fields.rest(),
     };
   });
 }

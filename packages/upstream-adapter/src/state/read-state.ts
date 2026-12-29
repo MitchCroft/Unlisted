@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DamagedStateError } from './errors.js';
 import { parseUpstreamState } from './parse-state.js';
 import type { UpstreamStateView } from './state-view.js';
 
@@ -9,14 +10,23 @@ import type { UpstreamStateView } from './state-view.js';
  * file means upstream has not saved anything for this person yet.
  */
 export async function readUpstreamState(home: string): Promise<UpstreamStateView> {
-  let text: string;
+  let bytes: Uint8Array;
   try {
-    text = await readFile(join(home, 'state.json'), 'utf8');
+    bytes = await readFile(join(home, 'state.json'));
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
       return { requests: [], queuedMail: [] };
     }
     throw error;
   }
-  return parseUpstreamState(text);
+  return parseUpstreamState(decode(bytes));
+}
+
+/** Strict, as upstream is: replacing bad bytes would quietly change what the person sees. */
+function decode(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new DamagedStateError('it is not valid UTF-8');
+  }
 }
