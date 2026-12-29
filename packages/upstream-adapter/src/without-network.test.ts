@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import {
   chmodSync,
@@ -6,12 +6,15 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -42,6 +45,21 @@ const SEARCH_DEV =
 const searchForChangeable = (folder: string) =>
   `case "$*" in *-writable*) shift; exec /usr/bin/find ${folder} "$@";; esac`;
 
+// Really searches, but a small made-up disk instead of the machine's own: every path the script names is
+// looked for on that disk. Only root could mount another file system on it, so a link leads to one, and
+// find follows links: a search that keeps to one file system does not follow that link. What the command
+// could change is marked by what others may do with it, because root can change everything.
+const searchDisk = (disk: string) => `for argument in "$@"; do
+  shift
+  case "$argument" in
+    ${disk}/*) ;;
+    /*) argument="${disk}\${argument%/}";;
+    -writable) set -- "$@" -perm; argument=-o=w;;
+  esac
+  set -- "$@" "$argument"
+done
+exec /usr/bin/find -L "$@"`;
+
 // Runs the script's own Python, but first changes what Python sees. In CI these tests already run cut
 // off, and on another machine they do not, so without this the answer would depend on the machine.
 const pythonAfter = (change: string) =>
@@ -67,7 +85,7 @@ describe.skipIf(process.platform !== 'linux')(
 
     function check(
       tools: Partial<typeof CUT_OFF>,
-      { githubActions = 'true', within = [] as string[] } = {},
+      { githubActions = 'true', within = [] as string[], cwd = process.cwd(), summary = '' } = {},
     ) {
       for (const [name, body] of Object.entries({ ...CUT_OFF, ...tools })) {
         const path = join(directory, name);
@@ -79,10 +97,12 @@ describe.skipIf(process.platform !== 'linux')(
         [...within, 'bash', SCRIPT, '--inside', 'true', MEMORY_OUTSIDE, 'echo', 'the command ran'],
         {
           encoding: 'utf8',
+          cwd,
           env: {
             PATH: `${directory}${delimiter}/usr/bin:/bin`,
             HOME: directory,
             GITHUB_ACTIONS: githubActions,
+            GITHUB_STEP_SUMMARY: summary,
           },
         },
       );
@@ -261,6 +281,123 @@ describe.skipIf(process.platform !== 'linux')(
       expect(stderr).toMatch(/could gain rights|has rights of its own|can be changed/);
     });
 
+    describe('on a made-up disk', () => {
+      let disk: string;
+      let checkout: string;
+      let summary: string;
+
+      beforeEach(() => {
+        disk = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-disk-')));
+        checkout = join(disk, 'home/checkout');
+        summary = join(disk, 'home/summary');
+        mkdirSync(join(checkout, 'node_modules'), { recursive: true });
+        mkdirSync(join(checkout, 'packages/some/node_modules'), { recursive: true });
+        symlinkSync(sharedMemory, join(disk, 'other'));
+        expect(statSync(join(disk, 'other')).dev).not.toBe(statSync(disk).dev);
+      });
+
+      afterEach(() => {
+        rmSync(disk, { recursive: true });
+      });
+
+      function place(path: string) {
+        const full = join(disk, path);
+        mkdirSync(dirname(full), { recursive: true });
+        return full;
+      }
+
+      const search = (find: string) => check({ find }, { cwd: checkout, summary });
+
+      // The places that a message of the script names, as they are called on the disk.
+      const named = (stderr: string, before: string) =>
+        (stderr.split(before)[1] ?? '')
+          .split('\nIf no test needs')[0]
+          ?.split('\n')
+          .map((path) => path.replace(disk, ''))
+          .sort();
+
+      it('names everything that can be changed, on every file system, except its own', () => {
+        const unexpected = [
+          '/boot/some.file',
+          '/dev/some.file',
+          '/etc/some.file',
+          '/home/checkout/packages/node_modules/some.file',
+          '/home/checkout/packages/some/deeper/node_modules/some.file',
+          '/home/checkout/some.file',
+          '/home/some.file',
+          '/mnt/some.file',
+          '/opt/some.file',
+          '/other/deeper/some.file',
+          '/proc/pressure/cpu',
+          '/proc/sys/kernel/some.limit',
+          '/root/some.file',
+          '/running/some.file',
+          '/snap/some.file',
+          '/srv/some.file',
+          '/sys/fs/cgroup/some.max',
+          '/tmp.other/some.file',
+          '/usr/local/some.file',
+          '/var/tmp/some.file',
+        ];
+        const expected = [
+          '/dev/shm/some.file',
+          '/home/checkout/node_modules/some.file',
+          '/home/checkout/packages/some/node_modules/some.file',
+          '/home/summary',
+          '/proc/1/some.file',
+          '/proc/sys/kernel/ns_last_pid',
+          '/run/some.file',
+          '/tmp/some.file',
+        ];
+        for (const path of [...unexpected, ...expected]) {
+          const file = place(path);
+          writeFileSync(file, '');
+          chmodSync(file, 0o666);
+        }
+        const { status, stdout, stderr } = search(searchDisk(disk));
+        expect(named(stderr, 'the command can change more than it should: ')).toEqual(unexpected);
+        expect(status).toBe(1);
+        expect(stdout).toBe('');
+      });
+
+      // A disk cannot hold every folder that someone could add, so this looks at the list itself.
+      it('leaves only its own places out of the search for what can be changed', () => {
+        const asked = join(directory, 'asked');
+        search(`case "$*" in *-writable*) printf '%s\\n' "$@" > ${asked};; esac`);
+        const words = readFileSync(asked, 'utf8').split('\n');
+        const own = [
+          join(checkout, 'node_modules'),
+          join(checkout, 'packages/some/node_modules'),
+          '/run',
+          '/tmp',
+          '/dev/shm',
+        ];
+        expect(words.filter((_, index) => words[index - 1] === '-path')).toEqual([
+          '/proc/[0-9]*',
+          '/proc/sys/kernel/ns_last_pid',
+          ...own.flatMap((folder) => [folder, `${folder}/*`]),
+          summary,
+        ]);
+      });
+
+      it('names the pipes on every file system, also in the places of its own', () => {
+        const pipes = [
+          '/dev/shm/some.pipe',
+          '/home/checkout/node_modules/some.pipe',
+          '/other/deeper/some.pipe',
+          '/run/some.pipe',
+          '/tmp/some.pipe',
+        ];
+        expect(spawnSync('mkfifo', pipes.map(place)).status).toBe(0);
+        const { status, stdout, stderr } = search(searchDisk(disk));
+        expect(named(stderr, 'named pipes or devices: ')).toEqual(
+          pipes.map((path) => `${path} (a named pipe)`),
+        );
+        expect(status).toBe(1);
+        expect(stdout).toBe('');
+      });
+    });
+
     it('stops when there is a named pipe in shared memory', () => {
       const pipe = join(sharedMemory, 'some.pipe');
       expect(spawnSync('mkfifo', [pipe]).status).toBe(0);
@@ -334,19 +471,30 @@ describe.skipIf(process.platform !== 'linux')(
 );
 
 // Runs only the part of the script that asks systemd for the run. A stand-in for sudo notes what it is
-// asked and starts nothing: never let a test start a real systemd, which can run boot-time clean-up.
+// asked and starts nothing: never let a test start a real systemd, which can run boot-time clean-up. For
+// it, a unit exists once its process has written its number down, and as with systemd, only a unit that
+// exists can be stopped.
 describe.skipIf(process.platform !== 'linux')(
   '[contract-tests] what without-network.sh asks of systemd',
   () => {
     let directory: string;
     let asked: string;
+    let started: ChildProcess[];
 
     beforeEach(() => {
       directory = mkdtempSync(join(tmpdir(), 'unlisted-sudo-'));
       asked = join(directory, 'asked');
+      started = [];
     });
 
-    afterEach(() => {
+    // The script goes first: without the stand-in it would find the real sudo.
+    afterEach(async () => {
+      for (const script of started) {
+        if (script.exitCode !== null || script.signalCode !== null) continue;
+        const exit = once(script, 'exit');
+        script.kill('SIGKILL');
+        await exit;
+      }
       rmSync(directory, { recursive: true });
     });
 
@@ -357,15 +505,23 @@ describe.skipIf(process.platform !== 'linux')(
         `#!/bin/sh
 case "$*" in
   *systemd-run*) cat > /dev/null; printf '%s\\n' "$@" > ${asked}; ${systemdRun};;
-  *) echo "$*" >> ${asked}.stop; [ ! -e ${asked}.pid ] || kill "$(cat ${asked}.pid)";;
+  *) [ ! -e ${asked}.refused ] || exit 1;;
+esac
+case "$*" in
+  *systemctl*)
+    echo "$*" >> ${asked}.stop
+    [ -e ${asked}.pid ] || { sleep 0.3; exit 5; }
+    kill "$(cat ${asked}.pid)" && touch ${asked}.ended;;
 esac
 `,
       );
       chmodSync(path, 0o755);
-      return spawn('bash', [SCRIPT, 'echo', 'the command'], {
-        stdio: 'ignore',
+      const script = spawn('bash', [SCRIPT, 'echo', 'the command'], {
+        stdio: ['ignore', 'ignore', 'pipe'],
         env: { PATH: `${directory}${delimiter}/usr/bin:/bin`, HOME: directory },
       });
+      started.push(script);
+      return script;
     }
 
     const unit = () => /^--unit=(.+)$/m.exec(readFileSync(asked, 'utf8'))?.[1];
@@ -405,5 +561,78 @@ esac
         expect(stopped()).toBe(`--non-interactive systemctl stop ${unit() ?? ''}\n`);
       },
     );
+
+    // Waits until the script has asked for the run, and has asked to stop it if "stops" is given.
+    async function requests(stops = 0) {
+      await vi.waitFor(() => {
+        expect(existsSync(asked)).toBe(true);
+        if (stops > 0) expect(stopped().split('\n').length).toBeGreaterThan(stops);
+      }, 5000);
+    }
+
+    it.each([
+      ['SIGINT', 'SIGTERM'],
+      ['SIGTERM', 'SIGTERM'],
+      ['SIGHUP', 'SIGINT'],
+    ] as const)(
+      'stops the run when it gets %s before systemd knows the unit, also when %s follows',
+      async (first, second) => {
+        const script = start(`sleep 1; echo $$ > ${asked}.pid && exec sleep 30`);
+        const exit = once(script, 'exit');
+        await requests();
+        script.kill(first);
+        await requests(1);
+        script.kill(second);
+        const [status] = (await exit) as [number];
+        expect(status).toBe(1);
+        expect(existsSync(`${asked}.ended`)).toBe(true);
+        expect(new Set(stopped().trim().split('\n'))).toEqual(
+          new Set([`--non-interactive systemctl stop ${unit() ?? ''}`]),
+        );
+      },
+    );
+
+    it('stops a run that systemd-run leaves behind while the script tries for the first time', async () => {
+      const script = start(
+        `until [ -e ${asked}.stop ]; do sleep 0.05; done; sleep 30 & echo $! > ${asked}.pid; exit 1`,
+      );
+      const exit = once(script, 'exit');
+      await requests();
+      script.kill('SIGTERM');
+      const [status] = (await exit) as [number];
+      expect(status).toBe(1);
+      expect(existsSync(`${asked}.ended`)).toBe(true);
+    });
+
+    it('waits for the end of a start that fails after a signal, and then leaves', async () => {
+      const script = start(`sleep 1; touch ${asked}.over; exit 1`);
+      const exit = once(script, 'exit');
+      await requests();
+      script.kill('SIGTERM');
+      const [status] = (await exit) as [number];
+      expect(status).toBe(1);
+      expect(existsSync(`${asked}.over`)).toBe(true);
+    });
+
+    it('says so and leaves when it is no longer allowed to stop the run', async () => {
+      const script = start(`echo $$ > ${asked}.pid && exec sleep 30`);
+      let said = '';
+      script.stderr.on('data', (text: Buffer) => (said += text.toString()));
+      const exit = once(script, 'close');
+      try {
+        await vi.waitFor(() => {
+          expect(existsSync(`${asked}.pid`)).toBe(true);
+        }, 5000);
+        writeFileSync(`${asked}.refused`, '');
+        script.kill('SIGTERM');
+        await vi.waitFor(() => {
+          expect(said).toContain(`could not stop the run ${unit() ?? ''}`);
+          expect(script.exitCode).toBe(1);
+        }, 3000);
+      } finally {
+        process.kill(Number(readFileSync(`${asked}.pid`, 'utf8')));
+        await exit;
+      }
+    });
   },
 );
