@@ -27,6 +27,7 @@ export interface JobRunnerParts {
 }
 
 type Outcome = Omit<JobEnd, 'finishedAt'>;
+type Work = 'claim' | 'look' | 'record';
 
 const FAILED: Outcome = { state: 'failed', exitCode: undefined };
 
@@ -50,7 +51,8 @@ export class JobRunner {
   private loops: readonly Promise<void>[] = [];
   private stopping = false;
   private readonly pauses = new Set<() => void>();
-  private outOfReach = false;
+  /** What the database did not answer to when it was last tried. */
+  private readonly unanswered = new Set<Work>();
 
   constructor(private readonly parts: JobRunnerParts) {
     const { repository, clock, logger } = parts;
@@ -61,8 +63,10 @@ export class JobRunner {
   /** Call it once, when the database is open and the person folders are set up. */
   start(): void {
     this.loops = [
-      this.repeat(this.limits.pollEveryMs, () => this.startWaitingJobs()),
-      this.repeat(this.limits.beatEveryMs, () => this.abandoned.look((id) => this.held.has(id))),
+      this.repeat('claim', this.limits.pollEveryMs, () => this.startWaitingJobs()),
+      this.repeat('look', this.limits.beatEveryMs, () =>
+        this.abandoned.look((id) => this.held.has(id)),
+      ),
     ];
   }
 
@@ -95,13 +99,13 @@ export class JobRunner {
     return true;
   }
 
-  private async repeat(everyMs: number, work: () => Promise<void>): Promise<void> {
+  private async repeat(what: Work, everyMs: number, work: () => Promise<void>): Promise<void> {
     while (!this.stopping) {
       try {
         await work();
-        this.reached();
+        this.answered(what);
       } catch (error) {
-        this.notReached(error);
+        this.notAnswered(what, error);
       }
       await this.pause(everyMs);
     }
@@ -206,10 +210,10 @@ export class JobRunner {
       try {
         // False when an earlier try was saved after all, or when the job is not there any more.
         await this.parts.repository.finish(job.id, end);
-        this.reached();
+        this.answered('record');
         return;
       } catch (error) {
-        this.notReached(error);
+        this.notAnswered('record', error);
       }
       await new Promise<void>((resolve) => {
         this.parts.timers.after(this.limits.pollEveryMs, resolve);
@@ -231,19 +235,20 @@ export class JobRunner {
     });
   }
 
-  private reached(): void {
-    if (this.outOfReach) this.parts.logger.info('The job queue can be reached again');
-    this.outOfReach = false;
+  private answered(what: Work): void {
+    if (this.unanswered.delete(what) && this.unanswered.size === 0) {
+      this.parts.logger.info('The job queue can be reached again');
+    }
   }
 
-  private notReached(error: unknown): void {
-    if (!this.outOfReach) {
+  private notAnswered(what: Work, error: unknown): void {
+    if (this.unanswered.size === 0) {
       this.parts.logger.warn(
         'Cannot reach the job queue. Trying again until it answers',
         describeError(error),
       );
     }
-    this.outOfReach = true;
+    this.unanswered.add(what);
   }
 }
 

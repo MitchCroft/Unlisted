@@ -168,6 +168,7 @@ describe('[job-cycle] JobRunner', () => {
     app.interference = (_method, call) => call();
     await world.pass(3 * SECOND);
     expect(world.handler.started).toEqual(['job-1']);
+    await world.pass(MINUTE);
     expect(world.logger.entries).toEqual([
       {
         level: 'warn',
@@ -300,6 +301,36 @@ describe('[isolation-rule-4] two jobs of one person never overlap', () => {
       expect(world.handler.overlapped).toBe(false);
     },
   );
+
+  it('counts the time without contact from when the claim was sent, not from when it was answered', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    world.startApp({
+      prepare: (app) => {
+        const claims = slowClaims(world, 40 * SECOND);
+        app.interference = (method, call) =>
+          method === 'beat' ? Promise.reject(new Error('no connection')) : claims(method, call);
+      },
+    });
+    await world.pass(59 * SECOND);
+    expect(world.handler.of('job-1').stop.aborted).toBe(false);
+    await world.pass(2 * SECOND);
+    expect(world.handler.of('job-1').stop.aborted).toBe(true);
+  });
+
+  it('when only the signs of life do not get through, and the job does not stop', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    await world.queue('job-2', ann);
+    const app = world.startApp();
+    app.interference = (method, call) =>
+      method === 'beat' ? Promise.reject(new Error('no connection')) : call();
+    await world.pass(HOUR);
+    expect(world.handler.of('job-1').stop.aborted).toBe(true);
+    // The process itself knows better than its missing signs of life.
+    expect(await world.state('job-1')).toBe('running');
+    expect(world.handler.started).toEqual(['job-1']);
+  });
 
   it('goes on with a job when the database was away for less than a minute', async () => {
     const world = new World();
@@ -701,6 +732,24 @@ describe('[job-cycle] stopping the runner', () => {
     await world.pass(3 * SECOND);
     expect(await world.state('job-1')).toBe('failed');
     expect(world.handler.started).toEqual(['job-1', 'job-2']);
+  });
+
+  it('does not tell a job to stop that has ended and only waits to be recorded', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const app = world.startApp();
+    await world.pass(MINUTE);
+    app.interference = (method, call) =>
+      method === 'finish' ? Promise.reject(new Error('no connection')) : call();
+    world.handler.of('job-1').end();
+    await world.pass(MINUTE);
+    void app.runner.stop();
+    await world.pass(2 * MINUTE);
+    expect(world.handler.of('job-1').stop.aborted).toBe(false);
+    expect(world.logger.contains('told to stop')).toBe(false);
+    app.interference = (_method, call) => call();
+    await world.pass(MINUTE);
+    expect(await world.state('job-1')).toBe('done');
   });
 
   it('does not start a job whose claim was answered after the runner was told to stop', async () => {

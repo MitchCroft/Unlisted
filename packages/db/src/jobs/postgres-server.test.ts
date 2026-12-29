@@ -1,0 +1,118 @@
+import { asJobId } from '@unlisted/core';
+import { RecordingLogger } from '@unlisted/testing';
+import { eq } from 'drizzle-orm';
+import pg from 'pg';
+import { describe, expect, it } from 'vitest';
+import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
+import { APP } from '../test-support.js';
+import { createJobRepository } from './index.js';
+import { ann, ben, inOrder, runTogether, seedPeople, waitingJob } from './test-support.js';
+
+/**
+ * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
+ * session, so nothing there ever happens at the same moment.
+ */
+const serverUrl = process.env['UNLISTED_TEST_POSTGRES_URL'];
+
+/** A new database with three processes on it, each with connections of its own. */
+async function withThreeProcesses(
+  run: (
+    ...databases: [PostgresAppDatabase, PostgresAppDatabase, PostgresAppDatabase]
+  ) => Promise<void>,
+): Promise<void> {
+  const admin = new pg.Client({ connectionString: serverUrl });
+  await admin.connect();
+  const name = `unlisted_jobs_test_${String(process.pid)}`;
+  await admin.query(`CREATE DATABASE ${name}`);
+  const url = new URL(serverUrl ?? '');
+  url.pathname = name;
+  const open = (): Promise<PostgresAppDatabase> =>
+    preparePostgres(connectPostgres(url.href, new RecordingLogger()), APP);
+  const databases: [PostgresAppDatabase, PostgresAppDatabase, PostgresAppDatabase] = [
+    await open(),
+    await open(),
+    await open(),
+  ];
+  try {
+    await seedPeople(databases[0]);
+    await run(...databases);
+  } finally {
+    await Promise.all(databases.map((database) => database.close()));
+    await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+    await admin.end();
+  }
+}
+
+describe.skipIf(serverUrl === undefined)('[isolation-rule-4] real Postgres server', () => {
+  it('runs one job of a person at a time, in order, with three runners', async () => {
+    await withThreeProcesses(async (...databases) => {
+      const seen = await runTogether(databases, 25);
+      expect(seen).toMatchObject({ overlaps: 0, states: new Set(['done']) });
+      expect(seen.atOnce).toBeGreaterThan(1);
+      expect(inOrder(seen, 25)).toBe(true);
+    });
+  });
+
+  it('gives a job to one of many that ask at the same moment', async () => {
+    await withThreeProcesses(async (...databases) => {
+      const repositories = databases.map((database) => createJobRepository(database));
+      const [repository] = repositories;
+      for (let round = 0; round < 40; round += 1) {
+        const [first, second] = [`a-${String(round)}`, `b-${String(round)}`];
+        await repository?.add(waitingJob(first, ann));
+        await repository?.add(waitingJob(second, ann));
+        const claims = await Promise.all(
+          [...repositories, ...repositories].map((one) => one.claimNext(APP.clock.now())),
+        );
+        expect(claims.filter((job) => job !== undefined).map(({ id }) => id)).toEqual([first]);
+        for (const id of [first, second]) {
+          if (id === second) expect((await repository?.claimNext(APP.clock.now()))?.id).toBe(id);
+          await repository?.finish(asJobId(id), {
+            state: 'done',
+            exitCode: 0,
+            finishedAt: APP.clock.now(),
+          });
+        }
+      }
+    });
+  });
+
+  it('does not wait for a claim that another process has not finished', async () => {
+    await withThreeProcesses(async (one, two) => {
+      const repository = createJobRepository(two);
+      await repository.add(waitingJob('job-ann', ann));
+      await repository.add(waitingJob('job-ann-later', ann));
+      await repository.add(waitingJob('job-ben', ben));
+      await one.db.transaction(async (transaction) => {
+        await createJobRepository({ ...one, db: transaction }).claimNext(APP.clock.now());
+        expect((await repository.claimNext(APP.clock.now()))?.id).toBe('job-ben');
+        expect(await repository.claimNext(APP.clock.now())).toBeUndefined();
+      });
+    });
+  });
+
+  it('starts nothing when two jobs of a person were queued at the same moment and both look first', async () => {
+    await withThreeProcesses(async (one, two) => {
+      const repository = createJobRepository(two);
+      await repository.add(waitingJob('job-2', ann));
+      let claim: ReturnType<typeof repository.claimNext> | undefined;
+      await one.db.transaction(async (transaction) => {
+        await createJobRepository({ ...one, db: transaction }).claimNext(APP.clock.now());
+        // It got the same number, and its id comes first. The claim cannot see that job-2 is taken.
+        await repository.add(waitingJob('job-1', ann));
+        await two.db
+          .update(two.schema.job)
+          .set({ sequence: 1 })
+          .where(eq(two.schema.job.id, 'job-1'));
+        claim = repository.claimNext(APP.clock.now());
+        const first = await Promise.race([
+          claim.then(() => 'answered'),
+          new Promise((resolve) => setTimeout(resolve, 200, 'waits')),
+        ]);
+        expect(first).toBe('waits');
+      });
+      expect(await claim).toBeUndefined();
+      expect(await repository.listRunning()).toEqual([{ id: 'job-2', beat: 0 }]);
+    });
+  });
+});
