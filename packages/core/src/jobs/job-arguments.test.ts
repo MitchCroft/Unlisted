@@ -1,40 +1,100 @@
 import { describe, expect, it } from 'vitest';
 import { JobArgumentError, checkJobArguments, type JobArguments } from './job-arguments.js';
 
+const HASH = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
 describe('[isolation-rule-6] checkJobArguments', () => {
-  it.each<[JobArguments]>([
-    [{}],
-    [{ approved: ['req-549c0580', 'req-549c0580:final-notice', 'req-1:answer-wants_id'] }],
-    [{ fingerprint: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' }],
-    [{ mailbox: '3f2b8c1e-0d4a-4b6f-9a57-1c2d3e4f5a6b', limit: 10, all: false, skip: [] }],
-  ])('accepts references and fingerprints: %j', (given) => {
+  it.each<[string, JobArguments]>([
+    ['nothing', {}],
+    ['the small set to start with', { brokers: 'people-search' }],
+    ['all brokers, with limits', { brokers: 'all', atMostLetters: 20, atMostForms: 0 }],
+    ['an approval of what was shown', { approved: HASH, atMostLetters: 50 }],
+    [
+      'letters to set aside',
+      {
+        action: 'set-aside',
+        letters: ['req-549c0580', 'req-549c0580:final-notice', 'req-1a2b3c4d:answer-wants_id'],
+      },
+    ],
+    ['a letter that was sent by hand', { action: 'mark-sent', letters: ['req-1a2b3c4d:reminder'] }],
+    [
+      'a follow-up of a kind that the app does not know yet',
+      { action: 'set-aside', letters: ['req-1a2b3c4d:second-reminder'] },
+    ],
+    [
+      'a form that does not work',
+      { action: 'report-form', letters: ['req-549c0580'], problem: 'demands-id' },
+    ],
+  ])('accepts %s', (_what, given) => {
     expect(() => {
       checkJobArguments(given);
     }).not.toThrow();
   });
 
-  it.each<[string, unknown]>([
-    ['a sentence', { note: 'Please delete marker' }],
-    ['an email address', { to: 'marker@example.org' }],
-    ['a phone number', { to: '+61491570156' }],
-    ['a path', { folder: '/marker/people' }],
-    ['a path that goes up', { folder: '../marker' }],
-    ['a letter in a list', { approved: ['req-1', 'marker\nmarker'] }],
-    ['an empty text', { to: '' }],
-    ['a very long text', { to: 'marker'.repeat(30) }],
-    ['text in the name', { 'marker name': true }],
-    ['something inside something', { person: { name: 'marker' } }],
-    ['a list of other things', { approved: [{ name: 'marker' }] }],
-    ['no value', { to: null }],
-    ['a number that JSON does not have', { count: Number.NaN }],
-  ])('refuses %s, without repeating it', (_what, given) => {
-    let error: unknown;
-    try {
-      checkJobArguments(given as JobArguments);
-    } catch (thrown) {
-      error = thrown;
+  /** Made-up personal data in every form in which it could be handed over by mistake. */
+  const PRIVATE: readonly [string, unknown][] = [
+    ['a first name', 'Marker'],
+    ['a name', 'Marker Example'],
+    ['a name like a reference', 'marker-example'],
+    ['a birth date', '1980-01-31'],
+    ['a birth date as a number', 19_800_131],
+    ['a phone number', '61491570156'],
+    ['a phone number with a plus', '+61491570156'],
+    ['a phone number as a number', 61_491_570_156],
+    ['an email address', 'marker@example.org'],
+    ['a password', 'hunter2marker'],
+    ['a password in letters and numbers of the length of a hash', 'marker12'.repeat(8)],
+    ['a path', '/marker/people'],
+    ['a sentence', 'Dear Marker'],
+    ['two lines after a reference', 'req-549c0580\nmarker'],
+    ['a name after a reference', 'req-549c0580:Marker Example'],
+    ['a number after a reference', 'req-549c0580:61491570156'],
+    ['a name in place of a reference', 'req-marker'],
+    ['nothing at all', ''],
+    ['no value', null],
+    ['something inside something', { name: 'marker' }],
+    ['a list in a list', [['marker']]],
+  ];
+  const NAMES = [
+    'brokers',
+    'atMostLetters',
+    'atMostForms',
+    'approved',
+    'action',
+    'letters',
+    'problem',
+  ];
+
+  it.each(PRIVATE)('refuses %s, wherever it stands, without repeating it', (_what, value) => {
+    const given = [
+      ...NAMES.map((name) => ({ [name]: value })),
+      { letters: [value] },
+      { letters: ['req-549c0580', value] },
+      { note: value },
+    ];
+    for (const one of given) {
+      let error: unknown;
+      try {
+        checkJobArguments(one);
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error, JSON.stringify(one)).toBeInstanceOf(JobArgumentError);
+      expect(String(error).toLowerCase()).not.toMatch(/marker|1980|614915/);
     }
-    expect(error).toBeInstanceOf(JobArgumentError);
-    expect(String(error)).not.toContain('marker');
+  });
+
+  it.each<[string, unknown]>([
+    ['a name that it does not know', { marker: true }],
+    ['a name that every object has', { constructor: 'marker' }],
+    ['a number below zero', { atMostLetters: -1 }],
+    ['half a letter', { atMostLetters: 1.5 }],
+    ['a number that JSON does not have', { atMostLetters: Number.NaN }],
+    ['more letters than there are brokers', { atMostLetters: 100_000 }],
+    ['one reference that is not in a list', { letters: 'req-549c0580' }],
+  ])('refuses %s', (_what, given) => {
+    expect(() => {
+      checkJobArguments(given as JobArguments);
+    }).toThrow(JobArgumentError);
   });
 });

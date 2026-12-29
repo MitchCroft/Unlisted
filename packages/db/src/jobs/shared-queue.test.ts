@@ -2,9 +2,10 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { JobId } from '@unlisted/core';
+import type { JobHandler, JobHold, JobId } from '@unlisted/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { preparePostgres } from '../postgres.js';
+import type { AppDatabase, SqliteAppDatabase } from '../open-database.js';
 import { openSqlite } from '../sqlite.js';
 import { APP, connectPglite, sharedPostgres, withTempFolder } from '../test-support.js';
 import { createJobRepository } from './index.js';
@@ -22,36 +23,85 @@ import {
 const emptyPostgres = sharedPostgres();
 
 describe('[isolation-rule-4] two runners on one database', () => {
-  const expected = { overlaps: 0, states: new Set(['done']) };
+  type Databases = readonly [AppDatabase, AppDatabase];
 
-  it('never run two jobs of a person at once on SQLite, each with a connection of its own', async () => {
+  async function onSqlite(run: (...databases: Databases) => Promise<void>): Promise<void> {
     await withTempFolder(async (folder) => {
       const path = join(folder, 'unlisted.db');
-      const databases = [await openSqlite({ path, ...APP }), await openSqlite({ path, ...APP })];
+      const one = await openSqlite({ path, ...APP });
+      const two = await openSqlite({ path, ...APP });
       try {
-        for (const database of databases.slice(0, 1)) await seedPeople(database);
-        const seen = await runTogether(databases, 10);
-        expect(seen).toMatchObject(expected);
-        expect(seen.atOnce).toBeGreaterThan(1);
-        expect(inOrder(seen, 10)).toBe(true);
+        await run(one, two);
       } finally {
-        for (const database of databases) await database.close();
+        await one.close();
+        await two.close();
       }
     });
-  });
+  }
 
-  // The in-process Postgres has one session. Real connections are in `postgres-server.test.ts`.
-  it('never run two jobs of a person at once on Postgres', async () => {
+  /** The in-process Postgres has one session. Real connections are in `postgres-server.test.ts`. */
+  async function onPostgres(run: (...databases: Databases) => Promise<void>): Promise<void> {
     const client = await emptyPostgres();
-    const databases = [
+    await run(
       await preparePostgres(connectPglite(client), APP),
       await preparePostgres(connectPglite(client), APP),
-    ];
-    for (const database of databases.slice(0, 1)) await seedPeople(database);
-    const seen = await runTogether(databases, 10);
-    expect(seen).toMatchObject(expected);
-    expect(seen.atOnce).toBeGreaterThan(1);
-    expect(inOrder(seen, 10)).toBe(true);
+    );
+  }
+
+  // The work itself takes less than a second. The limit is for a machine that is busy with others.
+  describe.each([
+    ['SQLite, each with a connection of its own', onSqlite],
+    ['Postgres', onPostgres],
+  ])('on %s', { timeout: 60_000 }, (_name, withDatabases) => {
+    it('never run two jobs of a person at once', async () => {
+      await withDatabases(async (one, two) => {
+        await seedPeople(one);
+        const seen = await runTogether([one, two], 10);
+        expect(seen).toMatchObject({ overlaps: 0, states: new Set(['done']) });
+        expect(seen.atOnce).toBeGreaterThan(1);
+        expect(inOrder(seen, 10)).toBe(true);
+      });
+    });
+
+    it('notice it when the database loses the start of a job and the other one starts it', async () => {
+      await withDatabases(async (one, two) => {
+        await seedPeople(one);
+        const repository = createJobRepository(one);
+        await repository.add(waitingJob('job-1', ann));
+        const holds: JobHold[] = [];
+        let end: () => void = () => undefined;
+        const handler: JobHandler = {
+          run: (_job, hold) => {
+            holds.push(hold);
+            return new Promise((resolve) => {
+              end = () => {
+                resolve({ outcome: 'done' });
+              };
+              hold.stop.addEventListener('abort', () => {
+                resolve({ outcome: 'failed' });
+              });
+            });
+          },
+        };
+        const limits = { pollEveryMs: 10, beatEveryMs: 500 };
+        const [first, second] = [runnerOn(one, handler, limits), runnerOn(two, handler, limits)];
+        first.start();
+        await expect.poll(() => holds.length).toBe(1);
+        // As after a failover to a server that was behind.
+        const { db, schema } = one as SqliteAppDatabase;
+        await db.update(schema.job).set({ state: 'queued', mark: '', startedAt: null });
+        second.start();
+        await expect.poll(() => holds.length).toBe(2);
+        await expect.poll(() => holds.map(({ stop }) => stop.aborted)).toEqual([true, false]);
+        expect(await holds[0]?.confirm()).toBe(false);
+        expect(await holds[1]?.confirm()).toBe(true);
+        end();
+        await expect.poll(() => stateOf(repository, ann, 'job-1')).toBe('done');
+        expect(await first.stop()).toBe(true);
+        expect(await second.stop()).toBe(true);
+        expect(holds).toHaveLength(2);
+      });
+    });
   });
 });
 

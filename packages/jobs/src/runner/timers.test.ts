@@ -45,6 +45,16 @@ describe.each([
     expect(called).toEqual(['called']);
   });
 
+  it('says how much time has passed', async () => {
+    const { timers, pass } = create();
+    const before = timers.now();
+    await pass(50);
+    const after = timers.now();
+    // Node may be a fraction of a millisecond early.
+    expect(after - before).toBeGreaterThanOrEqual(49);
+    expect(after - before).toBeLessThan(5000);
+  });
+
   it('lets a callback set the next one', async () => {
     const { timers, pass } = create();
     let count = 0;

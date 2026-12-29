@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
 import { APP } from '../test-support.js';
 import { createJobRepository } from './index.js';
-import { ann, ben, inOrder, runTogether, seedPeople, waitingJob } from './test-support.js';
+import { ann, ben, claimAs, inOrder, runTogether, seedPeople, waitingJob } from './test-support.js';
 
 /**
  * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
@@ -62,16 +62,19 @@ describe.skipIf(serverUrl === undefined)('[isolation-rule-4] real Postgres serve
         await repository?.add(waitingJob(first, ann));
         await repository?.add(waitingJob(second, ann));
         const claims = await Promise.all(
-          [...repositories, ...repositories].map((one) => one.claimNext(APP.clock.now())),
+          [...repositories, ...repositories].map((one) => one.claimNext(claimAs('mark'))),
         );
         expect(claims.filter((job) => job !== undefined).map(({ id }) => id)).toEqual([first]);
         for (const id of [first, second]) {
-          if (id === second) expect((await repository?.claimNext(APP.clock.now()))?.id).toBe(id);
-          await repository?.finish(asJobId(id), {
-            state: 'done',
-            exitCode: 0,
-            finishedAt: APP.clock.now(),
-          });
+          if (id === second) expect((await repository?.claimNext(claimAs('mark')))?.id).toBe(id);
+          await repository?.finish(
+            { id: asJobId(id), mark: 'mark' },
+            {
+              state: 'done',
+              exitCode: 0,
+              finishedAt: APP.clock.now(),
+            },
+          );
         }
       }
     });
@@ -84,9 +87,9 @@ describe.skipIf(serverUrl === undefined)('[isolation-rule-4] real Postgres serve
       await repository.add(waitingJob('job-ann-later', ann));
       await repository.add(waitingJob('job-ben', ben));
       await one.db.transaction(async (transaction) => {
-        await createJobRepository({ ...one, db: transaction }).claimNext(APP.clock.now());
-        expect((await repository.claimNext(APP.clock.now()))?.id).toBe('job-ben');
-        expect(await repository.claimNext(APP.clock.now())).toBeUndefined();
+        await createJobRepository({ ...one, db: transaction }).claimNext(claimAs('mark'));
+        expect((await repository.claimNext(claimAs('mark')))?.id).toBe('job-ben');
+        expect(await repository.claimNext(claimAs('mark'))).toBeUndefined();
       });
     });
   });
@@ -97,14 +100,14 @@ describe.skipIf(serverUrl === undefined)('[isolation-rule-4] real Postgres serve
       await repository.add(waitingJob('job-2', ann));
       let claim: ReturnType<typeof repository.claimNext> | undefined;
       await one.db.transaction(async (transaction) => {
-        await createJobRepository({ ...one, db: transaction }).claimNext(APP.clock.now());
+        await createJobRepository({ ...one, db: transaction }).claimNext(claimAs('mark'));
         // It got the same number, and its id comes first. The claim cannot see that job-2 is taken.
         await repository.add(waitingJob('job-1', ann));
         await two.db
           .update(two.schema.job)
           .set({ sequence: 1 })
           .where(eq(two.schema.job.id, 'job-1'));
-        claim = repository.claimNext(APP.clock.now());
+        claim = repository.claimNext(claimAs('mark'));
         const first = await Promise.race([
           claim.then(() => 'answered'),
           new Promise((resolve) => setTimeout(resolve, 200, 'waits')),
@@ -112,7 +115,7 @@ describe.skipIf(serverUrl === undefined)('[isolation-rule-4] real Postgres serve
         expect(first).toBe('waits');
       });
       expect(await claim).toBeUndefined();
-      expect(await repository.listRunning()).toEqual([{ id: 'job-2', beat: 0 }]);
+      expect(await repository.listRunning()).toEqual([{ id: 'job-2', mark: 'mark', beat: 0 }]);
     });
   });
 });

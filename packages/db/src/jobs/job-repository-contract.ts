@@ -1,5 +1,14 @@
-import { asAccountId, asJobId, asPersonId } from '@unlisted/core';
-import type { AccountId, JobId, JobRepository, NewJob, PersonId } from '@unlisted/core';
+import { JobArgumentError, asAccountId, asJobId, asPersonId } from '@unlisted/core';
+import type {
+  AccountId,
+  JobArguments,
+  JobClaim,
+  JobId,
+  JobRepository,
+  JobStart,
+  NewJob,
+  PersonId,
+} from '@unlisted/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 /** What the suite needs from one implementation. */
@@ -9,6 +18,10 @@ export interface JobRepositoryHarness {
   readonly inAnotherProcess: JobRepository;
   removePerson(personId: PersonId): Promise<void>;
   removeAccount(accountId: AccountId): Promise<void>;
+  /**
+   * Makes the queue as it is now come back later, as when a database loses changes that it confirmed.
+   */
+  remember(): Promise<() => Promise<void>>;
   close(): Promise<void>;
 }
 
@@ -30,6 +43,15 @@ export const CONTRACT_PEOPLE: readonly [PersonId, AccountId][] = [
 
 const at = (minute: number): Date => new Date(Date.UTC(2026, 11, 29, 1, minute, 2, 345));
 const id = asJobId;
+
+/** One start of a job. The marks are given out by the tests, one for each job unless it matters. */
+const start = (jobId: string, mark = 'mark-1'): JobStart => ({ id: id(jobId), mark });
+const next = (more: Partial<JobClaim> = {}): JobClaim => ({
+  mark: 'mark-1',
+  startedAt: at(1),
+  except: [],
+  ...more,
+});
 
 function newJob(jobId: string, personId: PersonId, more: Partial<NewJob> = {}): NewJob {
   return {
@@ -67,10 +89,10 @@ export function describeJobRepositoryContract(
     const add = async (...added: readonly NewJob[]): Promise<void> => {
       for (const job of added) await jobs.add(job);
     };
-    const claim = async (from = jobs): Promise<JobId | undefined> =>
-      (await from.claimNext(at(1)))?.id;
+    const claim = async (from = jobs, more: Partial<JobClaim> = {}): Promise<JobId | undefined> =>
+      (await from.claimNext(next(more)))?.id;
     const done = (jobId: JobId): Promise<boolean> =>
-      jobs.finish(jobId, { state: 'done', exitCode: 0, finishedAt: at(9) });
+      jobs.finish(start(jobId), { state: 'done', exitCode: 0, finishedAt: at(9) });
     /** Starts and ends jobs one after another until none is left. */
     const claimAll = async (): Promise<JobId[]> => {
       const order: JobId[] = [];
@@ -85,7 +107,7 @@ export function describeJobRepositoryContract(
     it('returns a job as it was added, waiting', async () => {
       const job = newJob('job-1', ann, {
         kind: 'act',
-        arguments: { skip: ['req-1', 'req-2:final-notice'], seen: 'a1b2', count: 2, all: false },
+        arguments: { action: 'set-aside', letters: ['req-1a2b3c4d', 'req-1a2b3c4d:final-notice'] },
         requestedBy: helper,
       });
       await add(job);
@@ -111,14 +133,14 @@ export function describeJobRepositoryContract(
     });
 
     it('has nothing to start while nothing waits', async () => {
-      expect(await jobs.claimNext(at(1))).toBeUndefined();
+      expect(await jobs.claimNext(next())).toBeUndefined();
       expect(await jobs.listRunning()).toEqual([]);
     });
 
     it('starts a job once, whoever asks', async () => {
-      const job = newJob('job-1', ann, { arguments: { approved: ['req-1'] } });
+      const job = newJob('job-1', ann, { arguments: { brokers: 'all', atMostLetters: 20 } });
       await add(job);
-      expect(await jobs.claimNext(at(1))).toEqual({
+      expect(await jobs.claimNext(next())).toEqual({
         ...job,
         state: 'running',
         startedAt: at(1),
@@ -127,7 +149,7 @@ export function describeJobRepositoryContract(
       });
       expect(await claim(others)).toBeUndefined();
       expect(await claim()).toBeUndefined();
-      expect(await others.listRunning()).toEqual([{ id: id('job-1'), beat: 0 }]);
+      expect(await others.listRunning()).toEqual([{ ...start('job-1'), beat: 0 }]);
     });
 
     it('starts no second job for a person until the first has ended', async () => {
@@ -166,9 +188,9 @@ export function describeJobRepositoryContract(
     it('gives the turn to whoever waited longest since their last job, whatever the clock says', async () => {
       await add(newJob('a-1', ann), newJob('b-1', ben));
       // The clock goes back a day between the two.
-      expect((await jobs.claimNext(at(24 * 60)))?.id).toBe('a-1');
+      expect(await claim(jobs, { startedAt: at(24 * 60) })).toBe('a-1');
       await done(id('a-1'));
-      expect((await jobs.claimNext(at(0)))?.id).toBe('b-1');
+      expect(await claim(jobs, { startedAt: at(0) })).toBe('b-1');
       await done(id('b-1'));
       await add(newJob('b-2', ben), newJob('a-2', ann));
       expect(await claimAll()).toEqual(['a-2', 'b-2']);
@@ -177,10 +199,10 @@ export function describeJobRepositoryContract(
     it('records how a job ended, once', async () => {
       await add(newJob('job-1', ann));
       const end = { state: 'failed', exitCode: 1, finishedAt: at(5) } as const;
-      expect(await jobs.finish(id('job-1'), end)).toBe(false);
+      expect(await jobs.finish(start('job-1'), end)).toBe(false);
       await claim();
-      expect(await jobs.finish(id('job-1'), end)).toBe(true);
-      expect(await jobs.finish(id('job-1'), { ...end, state: 'done', exitCode: 0 })).toBe(false);
+      expect(await jobs.finish(start('job-1'), end)).toBe(true);
+      expect(await jobs.finish(start('job-1'), { ...end, state: 'done', exitCode: 0 })).toBe(false);
       expect(await jobs.find(ann, id('job-1'))).toMatchObject({
         state: 'failed',
         startedAt: at(1),
@@ -194,7 +216,7 @@ export function describeJobRepositoryContract(
     it('records a job that ended without an exit code', async () => {
       await add(newJob('job-1', ann));
       await claim();
-      await jobs.finish(id('job-1'), { state: 'done', exitCode: undefined, finishedAt: at(5) });
+      await jobs.finish(start('job-1'), { state: 'done', exitCode: undefined, finishedAt: at(5) });
       expect(await jobs.find(ann, id('job-1'))).toMatchObject({
         state: 'done',
         exitCode: undefined,
@@ -205,42 +227,84 @@ export function describeJobRepositoryContract(
       await add(newJob('job-1', ann), newJob('job-2', ben), newJob('job-3', ann));
       await claim();
       await claim();
-      expect(await jobs.beat(id('job-1'))).toBe(true);
-      expect(await jobs.beat(id('job-1'))).toBe(true);
+      expect(await jobs.beat(start('job-1'))).toBe(true);
+      expect(await jobs.beat(start('job-1'))).toBe(true);
       const running = await others.listRunning();
       expect([...running].sort((a, b) => (a.id < b.id ? -1 : 1))).toEqual([
-        { id: id('job-1'), beat: 2 },
-        { id: id('job-2'), beat: 0 },
+        { ...start('job-1'), beat: 2 },
+        { ...start('job-2'), beat: 0 },
       ]);
-      expect(await jobs.beat(id('job-3'))).toBe(false);
-      expect(await jobs.beat(id('missing'))).toBe(false);
+      expect(await jobs.beat(start('job-3'))).toBe(false);
+      expect(await jobs.beat(start('missing'))).toBe(false);
       await done(id('job-1'));
-      expect(await jobs.beat(id('job-1'))).toBe(false);
+      expect(await jobs.beat(start('job-1'))).toBe(false);
     });
 
     it('ends an abandoned job as failed, which lets the next one start', async () => {
       await add(newJob('job-1', ann), newJob('job-2', ann));
       await claim();
-      expect(await others.failAbandoned({ id: id('job-1'), beat: 0 }, at(7))).toBe(true);
+      expect(await others.failAbandoned({ ...start('job-1'), beat: 0 }, at(7))).toBe(true);
       expect(await jobs.find(ann, id('job-1'))).toMatchObject({
         state: 'failed',
         finishedAt: at(7),
         exitCode: undefined,
       });
       // The app that ran it turns out to be there after all: what it says comes too late.
-      expect(await jobs.beat(id('job-1'))).toBe(false);
+      expect(await jobs.beat(start('job-1'))).toBe(false);
       expect(await done(id('job-1'))).toBe(false);
       expect(await jobs.find(ann, id('job-1'))).toMatchObject({ state: 'failed' });
       expect(await claim()).toBe('job-2');
+    });
+
+    it('leaves the people alone who are named', async () => {
+      await add(newJob('job-1', ann), newJob('job-2', ben), newJob('job-3', cleo));
+      expect(await claim(jobs, { except: [ann, cleo] })).toBe('job-2');
+      expect(await claim(jobs, { except: [ann, cleo] })).toBeUndefined();
+      expect(await jobs.find(ann, id('job-1'))).toMatchObject({ state: 'queued' });
+      expect(await claim(jobs, { except: [cleo] })).toBe('job-1');
+    });
+
+    it('takes nothing from somebody whose start has another mark', async () => {
+      await add(newJob('job-1', ann));
+      await claim(jobs, { mark: 'mark-new' });
+      const old = start('job-1', 'mark-old');
+      expect(await jobs.beat(old)).toBe(false);
+      expect(await jobs.finish(old, { state: 'done', exitCode: 0, finishedAt: at(5) })).toBe(false);
+      expect(await jobs.failAbandoned({ ...old, beat: 0 }, at(5))).toBe(false);
+      expect(await jobs.listRunning()).toEqual([{ ...start('job-1', 'mark-new'), beat: 0 }]);
+      expect(await jobs.beat(start('job-1', 'mark-new'))).toBe(true);
+    });
+
+    it('refuses the first start of a job when the database forgot it and started the job again', async () => {
+      await add(newJob('job-1', ann));
+      const bringBack = await harness?.remember();
+      expect(await claim(jobs, { mark: 'mark-1' })).toBe('job-1');
+      await bringBack?.();
+      expect(await jobs.beat(start('job-1', 'mark-1'))).toBe(false);
+      expect(await claim(others, { mark: 'mark-2' })).toBe('job-1');
+      expect(await jobs.beat(start('job-1', 'mark-1'))).toBe(false);
+      expect(await others.beat(start('job-1', 'mark-2'))).toBe(true);
+    });
+
+    it.each<[string, unknown]>([
+      ['a sentence', { letters: ['Dear marker'] }],
+      ['an address', { letters: ['marker@example.org'] }],
+      ['a name', { approved: 'marker' }],
+      ['something else', { note: 'marker' }],
+    ])('refuses arguments with %s, whoever adds the job', async (_what, given) => {
+      const adding = jobs.add(newJob('job-1', ann, { arguments: given as JobArguments }));
+      await expect(adding).rejects.toThrow(JobArgumentError);
+      await expect(adding).rejects.not.toThrow(/marker/);
+      expect(await jobs.find(ann, id('job-1'))).toBeUndefined();
     });
 
     it('leaves a job alone that gave a sign of life in the meantime, or is not running', async () => {
       await add(newJob('job-1', ann), newJob('job-2', ann));
       await claim();
       const [seen] = await others.listRunning();
-      await jobs.beat(id('job-1'));
+      await jobs.beat(start('job-1'));
       expect(seen && (await others.failAbandoned(seen, at(7)))).toBe(false);
-      expect(await others.failAbandoned({ id: id('job-2'), beat: 0 }, at(7))).toBe(false);
+      expect(await others.failAbandoned({ ...start('job-2'), beat: 0 }, at(7))).toBe(false);
       expect(await jobs.find(ann, id('job-1'))).toMatchObject({ state: 'running' });
       expect(await jobs.find(ann, id('job-2'))).toMatchObject({ state: 'queued' });
     });
@@ -248,25 +312,25 @@ export function describeJobRepositoryContract(
     it('forgets who asked when that account is deleted, and keeps the job', async () => {
       await add(newJob('job-1', ann, { requestedBy: helper }));
       await harness?.removeAccount(helper);
-      expect(await jobs.claimNext(at(1))).toMatchObject({ id: 'job-1', requestedBy: undefined });
+      expect(await jobs.claimNext(next())).toMatchObject({ id: 'job-1', requestedBy: undefined });
     });
 
     it('removes the jobs of a person who is deleted, waiting and running', async () => {
       await add(newJob('job-1', ann), newJob('job-2', ann), newJob('job-3', ben));
       await claim();
       await harness?.removePerson(ann);
-      expect(await jobs.beat(id('job-1'))).toBe(false);
+      expect(await jobs.beat(start('job-1'))).toBe(false);
       expect(await done(id('job-1'))).toBe(false);
       expect(await claimAll()).toEqual(['job-3']);
     });
 
     it('does not share what it returns', async () => {
-      const list = ['req-1'];
-      await add(newJob('job-1', ann, { arguments: { approved: list } }));
-      list.push('req-2');
-      const job = await jobs.claimNext(at(1));
-      (job?.arguments['approved'] as string[]).push('req-3');
-      expect((await jobs.find(ann, id('job-1')))?.arguments).toEqual({ approved: ['req-1'] });
+      const list = ['req-1a2b3c4d'];
+      await add(newJob('job-1', ann, { arguments: { letters: list } }));
+      list.push('req-2a2b3c4d');
+      const job = await jobs.claimNext(next());
+      (job?.arguments.letters as string[]).push('req-3a2b3c4d');
+      expect((await jobs.find(ann, id('job-1')))?.arguments).toEqual({ letters: ['req-1a2b3c4d'] });
     });
   });
 }

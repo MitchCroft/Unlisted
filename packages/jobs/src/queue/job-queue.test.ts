@@ -17,6 +17,7 @@ import { describe, expect, it } from 'vitest';
 import { JobQueue } from './job-queue.js';
 
 const ann = asPersonId('person-ann');
+const anyClaim = { mark: 'mark', startedAt: new Date(), except: [] };
 const user = (id: string, role: Actor['role'] = 'user'): Actor => ({
   accountId: asAccountId(id),
   role,
@@ -42,7 +43,7 @@ describe('[isolation-rule-2] JobQueue', () => {
     const queue = setUp(repository);
     expect(await queue.add(owner, ann, 'prepare')).toEqual({ queued: true, jobId: 'id-1' });
     const manager = user('account-manager');
-    expect(await queue.add(manager, ann, 'act', { skip: ['req-1'] })).toMatchObject({
+    expect(await queue.add(manager, ann, 'act', { letters: ['req-1a2b3c4d'] })).toMatchObject({
       queued: true,
     });
     expect(await repository.find(ann, asJobId('id-2'))).toEqual({
@@ -50,7 +51,7 @@ describe('[isolation-rule-2] JobQueue', () => {
       personId: ann,
       kind: 'act',
       state: 'queued',
-      arguments: { skip: ['req-1'] },
+      arguments: { letters: ['req-1a2b3c4d'] },
       requestedBy: 'account-manager',
       createdAt: new Date('2026-12-29T00:00:00Z'),
       startedAt: undefined,
@@ -70,7 +71,7 @@ describe('[isolation-rule-2] JobQueue', () => {
       queued: false,
       reason,
     });
-    expect(await repository.claimNext(new Date())).toBeUndefined();
+    expect(await repository.claimNext(anyClaim)).toBeUndefined();
   });
 });
 
@@ -78,9 +79,9 @@ describe('[isolation-rule-6] JobQueue', () => {
   it('queues nothing when the arguments hold text', async () => {
     const repository = new FakeJobRepository();
     await expect(
-      setUp(repository).add(owner, ann, 'act', { skip: ['Dear marker'] }),
+      setUp(repository).add(owner, ann, 'act', { letters: ['Dear marker'] }),
     ).rejects.toThrow(JobArgumentError);
-    expect(await repository.claimNext(new Date())).toBeUndefined();
+    expect(await repository.claimNext(anyClaim)).toBeUndefined();
   });
 });
 

@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { AccessService, asAccountId, asJobId, asPersonId } from '@unlisted/core';
-import type { JobHandler, JobId, JobRepository, NewJob, PersonId } from '@unlisted/core';
+import type { JobClaim, JobHandler, JobId, JobRepository, NewJob, PersonId } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 // By path, not by name: this package does not depend on the other one, only these tests do.
 import { JobRunner, NodeTimers, type JobLimits } from '../../../jobs/src/index.js';
@@ -29,6 +30,8 @@ export const waitingJob = (id: string, personId: PersonId): NewJob => ({
   createdAt: START,
 });
 
+export const claimAs = (mark: string): JobClaim => ({ mark, startedAt: START, except: [] });
+
 export function runnerOn(
   database: AppDatabase,
   handler: JobHandler,
@@ -40,6 +43,7 @@ export function runnerOn(
     handlers: { prepare: handler },
     clock: APP.clock,
     timers: new NodeTimers(),
+    ids: { newId: randomUUID },
     logger: new RecordingLogger(),
     limits,
   });

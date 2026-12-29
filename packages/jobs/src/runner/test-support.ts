@@ -5,6 +5,7 @@ import type {
   Job,
   JobHandler,
   JobHandlers,
+  JobHold,
   JobId,
   JobRepository,
   JobResult,
@@ -33,6 +34,7 @@ export const cleo = asPersonId('person-cleo');
 export interface HandlerRun {
   readonly job: Job;
   readonly stop: StopSignal;
+  readonly confirm: () => Promise<boolean>;
   readonly end: (result?: JobResult) => void;
   readonly fail: (error: unknown) => void;
 }
@@ -43,7 +45,7 @@ export class ControlledHandler implements JobHandler {
   overlapped = false;
   private readonly busy = new Set<PersonId>();
 
-  async run(job: Job, stop: StopSignal): Promise<JobResult> {
+  async run(job: Job, hold: JobHold): Promise<JobResult> {
     if (this.busy.has(job.personId)) this.overlapped = true;
     this.busy.add(job.personId);
     try {
@@ -51,7 +53,8 @@ export class ControlledHandler implements JobHandler {
         const end = (result: JobResult = { outcome: 'done', exitCode: 0 }): void => {
           resolve(result);
         };
-        this.runs.push({ job, stop, end, fail: reject });
+        const { stop } = hold;
+        this.runs.push({ job, stop, confirm: () => hold.confirm(), end, fail: reject });
       });
     } finally {
       this.busy.delete(job.personId);
@@ -69,7 +72,7 @@ export class ControlledHandler implements JobHandler {
   }
 }
 
-type Method = keyof JobRepository;
+export type Method = keyof JobRepository | keyof AccessRepository;
 /** Stands between a process and the database. It can fail, wait, or answer something else. */
 export type Interference = <T>(method: Method, call: () => Promise<T>) => Promise<T>;
 
@@ -78,23 +81,46 @@ const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
 /** One process of the app. After `crash` nothing it does reaches the database, and its timers stop. */
 export class AppProcess {
   readonly runner: JobRunner;
+  /** Those of this process: they stand still while it is frozen, and end with it. */
+  readonly timers: Timers;
   /** What the database does to this process's calls. */
   interference: Interference = (_method, call) => call();
   private alive = true;
+  private frozen = false;
+  private thawed: Promise<void> = Promise.resolve();
+  private endFreeze: () => void = () => undefined;
+  private marks = 0;
 
-  constructor(world: World, limits: Partial<JobLimits>, handlers: JobHandlers) {
-    const timers: Timers = {
-      after: (milliseconds, callback) =>
-        world.timers.after(milliseconds, () => {
-          if (this.alive) callback();
-        }),
+  constructor(
+    world: World,
+    readonly name: string,
+    { limits = {}, handlers = {}, handlersOf }: AppOptions,
+  ) {
+    this.timers = {
+      now: () => world.timers.now(),
+      after: (milliseconds, callback) => {
+        let cancelled = false;
+        const callBack = (): void => {
+          if (this.isAlive() && !cancelled) callback();
+        };
+        const cancel = world.timers.after(milliseconds, () => {
+          if (this.frozen) void this.thawed.then(() => world.timers.after(1, callBack));
+          else callBack();
+        });
+        return () => {
+          cancelled = true;
+          cancel();
+        };
+      },
     };
+    const { repository, rights } = this.connect(world);
     this.runner = new JobRunner({
-      repository: this.connect(world.repository),
-      access: new AccessService(world.accessRepository),
-      handlers,
+      repository,
+      access: new AccessService(rights),
+      handlers: handlersOf?.(this) ?? handlers,
       clock: world.clock,
-      timers,
+      timers: this.timers,
+      ids: { newId: () => `mark-${name}-${String((this.marks += 1))}` },
       logger: world.logger,
       limits,
     });
@@ -104,11 +130,27 @@ export class AppProcess {
     this.alive = false;
   }
 
-  private isAlive(): boolean {
+  /**
+   * Nothing in the process goes on until `thaw`, as with `docker pause`. What was already sent still
+   * arrives, and time passes. Afterwards it hears the answers that came before the timers that are
+   * due, which is the harder order: its signs of life have not failed yet.
+   */
+  freeze(): void {
+    this.frozen = true;
+    this.thawed = new Promise((resolve) => (this.endFreeze = resolve));
+  }
+
+  thaw(): void {
+    this.frozen = false;
+    this.endFreeze();
+  }
+
+  isAlive(): boolean {
     return this.alive;
   }
 
-  private connect(database: JobRepository): JobRepository {
+  private connect(world: World): { repository: JobRepository; rights: AccessRepository } {
+    const { repository: database } = world;
     const call = async <T>(method: Method, run: () => Promise<T>): Promise<T> => {
       if (!this.isAlive()) return never();
       const answer = await this.interference(method, run).then(
@@ -117,16 +159,24 @@ export class AppProcess {
           throw error;
         },
       );
+      await this.thawed;
       return this.isAlive() ? answer() : never();
     };
     return {
-      add: (job) => call('add', () => database.add(job)),
-      find: (person, job) => call('find', () => database.find(person, job)),
-      claimNext: (at) => call('claimNext', () => database.claimNext(at)),
-      listRunning: () => call('listRunning', () => database.listRunning()),
-      beat: (job) => call('beat', () => database.beat(job)),
-      finish: (job, end) => call('finish', () => database.finish(job, end)),
-      failAbandoned: (job, at) => call('failAbandoned', () => database.failAbandoned(job, at)),
+      repository: {
+        add: (job) => call('add', () => database.add(job)),
+        find: (person, job) => call('find', () => database.find(person, job)),
+        claimNext: (claim) => call('claimNext', () => database.claimNext(claim)),
+        listRunning: () => call('listRunning', () => database.listRunning()),
+        beat: (start) => call('beat', () => database.beat(start)),
+        finish: (start, end) => call('finish', () => database.finish(start, end)),
+        failAbandoned: (job, at) => call('failAbandoned', () => database.failAbandoned(job, at)),
+      },
+      rights: {
+        findOwner: (person) => call('findOwner', () => world.rights.findOwner(person)),
+        findGrant: (person, account) =>
+          call('findGrant', () => world.rights.findGrant(person, account)),
+      },
     };
   }
 }
@@ -134,6 +184,8 @@ export class AppProcess {
 export interface AppOptions {
   readonly limits?: Partial<JobLimits>;
   readonly handlers?: JobHandlers;
+  /** For handlers that need to know the process they run in. Used in place of `handlers`. */
+  readonly handlersOf?: (app: AppProcess) => JobHandlers;
   /** Runs before the runner starts, which looks for a job at once. */
   readonly prepare?: (app: AppProcess) => void;
 }
@@ -147,18 +199,13 @@ export class World {
   readonly handler = new ControlledHandler();
   /** Who may manage whom. A test replaces it to take rights away. */
   rights: AccessRepository = everybodyManagedBy(owner);
-  readonly accessRepository: AccessRepository = {
-    findOwner: (person) => this.rights.findOwner(person),
-    findGrant: (person, account) => this.rights.findGrant(person, account),
-  };
+  private apps = 0;
 
-  startApp({
-    limits = {},
-    handlers = { prepare: this.handler, act: this.handler },
-    prepare = () => undefined,
-  }: AppOptions = {}): AppProcess {
-    const app = new AppProcess(this, limits, handlers);
-    prepare(app);
+  startApp(options: AppOptions = {}): AppProcess {
+    this.apps += 1;
+    const handlers = { prepare: this.handler, act: this.handler };
+    const app = new AppProcess(this, `app${String(this.apps)}`, { handlers, ...options });
+    options.prepare?.(app);
     app.runner.start();
     return app;
   }

@@ -66,6 +66,7 @@ describe('[isolation-rule-4] jobs of two people on a real disk', () => {
       handlers: { prepare: writer },
       clock,
       timers: new NodeTimers(),
+      ids: new SequentialIdGenerator(),
       logger,
       limits: { pollEveryMs: 5 },
     });
