@@ -99,10 +99,11 @@ export class SqliteJobRepository implements JobRepository {
  * An id or a mark, or its bytes as hexadecimal digits when it is not plain text. A damaged file can
  * hold bytes that cannot be read, or that are not found again by what was read, and then nobody could
  * end that job. The app makes none that look like that, so whoever runs the job is told that it is not
- * theirs any more.
+ * theirs any more. The zero byte has its own condition, because `glob` does not look past it.
  */
 const readable = (column: Column): SQL<string> => sql<string>`(
-  case when typeof(${column}) = 'text' and ${column} not glob '*[^ -~]*' then ${column}
+  case when typeof(${column}) = 'text' and instr(${column}, char(0)) = 0
+    and ${column} not glob '*[^ -~]*' then ${column}
   else hex(${column}) end
 )`;
 
