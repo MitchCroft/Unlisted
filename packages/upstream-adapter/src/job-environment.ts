@@ -14,13 +14,13 @@ export type MailVariable =
   | 'FDB_IMAP_FOLDERS'
   | 'FDB_MAIL_CA_FILE';
 
-/** How the connection for reading mail is encrypted. Upstream has no unencrypted mode either. */
-export type ImapSecurity = MailSecurity;
+/** The settings that say how a connection is encrypted. Upstream has no unencrypted mode either. */
+type SecurityVariable = 'FDB_SMTP_SECURITY' | 'FDB_IMAP_SECURITY';
 
 export type MailEnvironment = Readonly<
-  Partial<Record<Exclude<MailVariable, 'FDB_IMAP_SECURITY'>, string>> & {
-    FDB_IMAP_SECURITY?: ImapSecurity;
-  }
+  Partial<
+    Record<Exclude<MailVariable, SecurityVariable>, string> & Record<SecurityVariable, MailSecurity>
+  >
 >;
 
 export interface JobEnvironmentInput {
@@ -44,29 +44,74 @@ export function buildJobEnvironment(input: JobEnvironmentInput): Record<string, 
   for (const [key, value] of Object.entries(input.inherited)) {
     env[key] = value;
   }
-  checkImapSettings(input.mail);
-  for (const [key, value] of Object.entries(input.mail)) {
-    env[key] = value;
+  for (const [name, value] of Object.entries<unknown>(input.mail)) {
+    env[name] = checkMailSetting(name, value);
   }
   return env;
 }
 
-/**
- * Refuses a port or security mode that upstream would refuse, or read as "not set" (an empty one).
- * Settings come from storage, so the types alone do not prove them. The errors leave out the value,
- * which could be a password typed in the wrong field.
- */
-function checkImapSettings(mail: Readonly<Record<string, unknown>>): void {
-  if ('FDB_IMAP_PORT' in mail && !isPort(mail['FDB_IMAP_PORT'])) {
-    throw new Error('FDB_IMAP_PORT must be a port number from 1 to 65535, or left out');
-  }
-  const security = mail['FDB_IMAP_SECURITY'];
-  if ('FDB_IMAP_SECURITY' in mail && security !== 'ssl' && security !== 'starttls') {
-    throw new Error('FDB_IMAP_SECURITY must be ssl or starttls, or left out');
-  }
+interface Rule {
+  readonly accepts: (value: string) => boolean;
+  /** Completes "<setting> must ...". */
+  readonly must: string;
 }
 
-/** Only digits, so nothing else, such as a line break, can be passed on with the number. */
-function isPort(value: unknown): boolean {
-  return typeof value === 'string' && /^[1-9][0-9]{0,4}$/.test(value) && Number(value) <= 65_535;
+const ANY_TEXT: Rule = {
+  accepts: () => true,
+  must: 'be text without line breaks or other control characters',
+};
+/** Only digits, so nothing else can be passed on with the number. */
+const PORT: Rule = {
+  accepts: (value) => /^[1-9][0-9]{0,4}$/.test(value) && Number(value) <= 65_535,
+  must: 'be a port number from 1 to 65535, or left out',
+};
+const SECURITY: Rule = {
+  accepts: (value) => value === 'ssl' || value === 'starttls',
+  must: 'be ssl or starttls, or left out',
+};
+/** With no name in the list, upstream reads no mail at all and does not say so. */
+const FOLDERS: Rule = {
+  accepts: (value) => value.split(',').some((name) => name.trim() !== ''),
+  must: 'name at least one folder, or be left out',
+};
+
+/** The only mail settings that a job gets. */
+const MAIL_RULES: Readonly<Record<MailVariable, Rule>> = {
+  FDB_SMTP_HOST: ANY_TEXT,
+  FDB_SMTP_PORT: PORT,
+  FDB_SMTP_SECURITY: SECURITY,
+  FDB_SMTP_USER: ANY_TEXT,
+  FDB_SMTP_PASS: ANY_TEXT,
+  FDB_IMAP_HOST: ANY_TEXT,
+  FDB_IMAP_PORT: PORT,
+  FDB_IMAP_SECURITY: SECURITY,
+  FDB_IMAP_FOLDERS: FOLDERS,
+  FDB_MAIL_CA_FILE: ANY_TEXT,
+};
+
+/** Control characters, the two line separators, and half characters, which would arrive changed. */
+const HIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u;
+
+/**
+ * Settings come from storage, so the types alone do not prove them. The errors name the setting and
+ * leave out the value: it can be the password, also in another field by mistake.
+ */
+function checkMailSetting(name: string, value: unknown): string {
+  if (!isMailVariable(name)) {
+    throw new Error(
+      /^FDB_[A-Z_]+$/.test(name)
+        ? `${name} is not a mail setting that a job may get`
+        : 'There is a mail setting with a name that a job may not get',
+    );
+  }
+  const rule = MAIL_RULES[name];
+  if (typeof value !== 'string' || !rule.accepts(value)) {
+    throw new Error(`${name} must ${rule.must}`);
+  }
+  if (HIDDEN.test(value)) throw new Error(`${name} must ${ANY_TEXT.must}`);
+  return value;
+}
+
+function isMailVariable(name: string): name is MailVariable {
+  return Object.hasOwn(MAIL_RULES, name);
 }
