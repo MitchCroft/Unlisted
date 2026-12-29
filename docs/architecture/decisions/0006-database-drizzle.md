@@ -15,5 +15,5 @@
 - SQLite: before a pending migration, a full copy is written to `backups/` beside the database file. It gets its final name only when complete, and unfinished copies are removed at the next start. If the copy fails, nothing is migrated.
 - SQLite files and the `backups/` folder are readable only by the app's user, including ones that existed before with wider permissions.
 - Postgres: the app cannot copy a server's data itself, so it refuses to migrate a database that holds any table (its own or another program's) unless the caller supplies a backup step.
-- PGlite has one session, so the Postgres lock is tested against a real server when `UNLISTED_TEST_POSTGRES_URL` is set (see `postgres-server.test.ts`). Those tests are skipped otherwise.
+- PGlite has one session, so the Postgres lock is tested against a real server when `UNLISTED_TEST_POSTGRES_URL` is set (see `postgres-server.test.ts`). Those tests are skipped otherwise. CI runs them on every pull request against a Postgres 16 container, in a step of their own before the one that has no network, and fails if any is skipped.
 - Migrations run with SQLite foreign keys off, because rebuilding a table would otherwise delete the rows that refer to it. References are checked afterwards and at every start.
