@@ -1,8 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { mapStatus, type StatusInput } from './status-mapping.js';
+import {
+  DAYS_AFTER_REMINDER,
+  mapStatus,
+  type AnswerProgress,
+  type ReminderProgress,
+} from './status-mapping.js';
+
+/** Everything that can be known of a request, as the read model passes it for every one. */
+interface Facts {
+  readonly upstreamState: string;
+  readonly hasFormSheet: boolean;
+  readonly ownPhoneCompany: boolean;
+  readonly answer: AnswerProgress;
+  readonly reminder: ReminderProgress;
+  readonly reminderAfterDays: number;
+  readonly regulator: string | null;
+  readonly autopilotSendsIt: boolean;
+  readonly remindedAt: Date | undefined;
+  readonly now: Date;
+}
 
 const REGULATOR = 'the Example Privacy Commissioner';
-const base: StatusInput = {
+const DAY = 86_400_000;
+// The clocks change within 14 days of this in Sydney, Auckland and London, but not in New York.
+const REMINDED_AT = new Date('2027-03-25T09:30:00Z');
+const later = (milliseconds: number): Date => new Date(REMINDED_AT.getTime() + milliseconds);
+const base: Facts = {
   upstreamState: 'sent',
   hasFormSheet: false,
   ownPhoneCompany: false,
@@ -10,8 +33,13 @@ const base: StatusInput = {
   reminder: 'not_written',
   reminderAfterDays: 30,
   regulator: REGULATOR,
+  autopilotSendsIt: false,
+  remindedAt: undefined,
+  now: later(0),
 };
 const WAIT = 'We wait 30 days before a reminder.';
+const REMINDER_WAITS = 'A reminder is written and waits to be sent.';
+const COMPLAIN = `The reminder went more than 14 days ago. You can complain to ${REGULATOR}.`;
 
 describe('[status-mapping] mapStatus', () => {
   it.each([
@@ -100,6 +128,15 @@ describe('[status-mapping] mapStatus', () => {
     });
   });
 
+  it.each([true, false])(
+    'does not read the phone company\'s "done" as deleted, because the account stays (form sheet: %s)',
+    (hasFormSheet) => {
+      expect(
+        mapStatus({ ...base, upstreamState: 'done', ownPhoneCompany: true, hasFormSheet }),
+      ).toEqual({ kind: 'mapped', bucket: 'they_say_resolved', label: 'They say it is done' });
+    },
+  );
+
   it('reports a state it does not know as unmapped', () => {
     expect(mapStatus({ ...base, upstreamState: 'something_new' })).toEqual({
       kind: 'unmapped',
@@ -108,8 +145,153 @@ describe('[status-mapping] mapStatus', () => {
   });
 });
 
+/** Every way to wait on the broker, and what its note says before anything about the reminder. */
+const WAITING: readonly (readonly [string, Partial<Facts>, string])[] = [
+  ['sent', { upstreamState: 'sent' }, ''],
+  ['a submitted form', { upstreamState: 'sent', hasFormSheet: true }, ''],
+  ['acknowledged', { upstreamState: 'acknowledged' }, ''],
+  ['an answer that went', { upstreamState: 'answered', answer: 'sent' }, ''],
+  [
+    'an answer set aside',
+    { upstreamState: 'answered', answer: 'set_aside' },
+    'The answer was not sent. ',
+  ],
+  ['an opt-out', { upstreamState: 'suppressed' }, 'So far they say only that you are opted out. '],
+];
+
+describe('[status-mapping] a reminder that waits to be sent', () => {
+  const queued: Facts = { ...base, reminder: 'queued', remindedAt: REMINDED_AT };
+
+  it.each(WAITING)('needs the person: %s', (_name, input, before) => {
+    expect(mapStatus({ ...queued, ...input })).toEqual({
+      kind: 'mapped',
+      bucket: 'needs_you',
+      label: 'Reminder ready',
+      note: `${before}${REMINDER_WAITS}`,
+    });
+  });
+
+  it.each(WAITING)('stays with the broker when autopilot sends it: %s', (_name, input) => {
+    const status = mapStatus({ ...queued, ...input, autopilotSendsIt: true });
+    expect(status).toMatchObject({
+      bucket: 'waiting_on_broker',
+      note: expect.stringContaining(REMINDER_WAITS) as string,
+    });
+    // The rest of what is known about the request is the same as before the reminder was written.
+    const { label } = mapStatus({ ...base, ...input }) as { label: string };
+    expect(status).toMatchObject({ label });
+  });
+
+  it('asks for the answer first when both wait, because approving sends both', () => {
+    const both = { ...queued, upstreamState: 'answered', answer: 'queued' } as const;
+    expect(mapStatus(both)).toMatchObject({ bucket: 'needs_you', label: 'Answer drafted' });
+  });
+
+  it('counts no days while it waits, however long ago it was written', () => {
+    expect(mapStatus({ ...queued, now: later(100 * DAY) })).toMatchObject({
+      bucket: 'needs_you',
+      label: 'Reminder ready',
+    });
+  });
+});
+
+describe('[status-mapping] a reminder that went', () => {
+  const reminded: Facts = { ...base, reminder: 'sent', remindedAt: REMINDED_AT };
+  const over = later(DAYS_AFTER_REMINDER * DAY + 1000);
+
+  it.each(WAITING)(
+    'needs escalation after 14 days without a result: %s',
+    (_name, input, before) => {
+      expect(mapStatus({ ...reminded, ...input, now: over })).toEqual({
+        kind: 'mapped',
+        bucket: 'needs_escalation',
+        label: 'No result after the reminder',
+        note: `${before}${COMPLAIN}`,
+      });
+    },
+  );
+
+  // Upstream counts 14 times 24 hours, so the answer is the same in every time zone.
+  it.each([
+    ['at once', later(0), 'waiting_on_broker'],
+    ['after 13 days', later(13 * DAY), 'waiting_on_broker'],
+    ['a second before 14 days', later(14 * DAY - 1000), 'waiting_on_broker'],
+    ['after exactly 14 days', later(14 * DAY), 'waiting_on_broker'],
+    ['a second after 14 days', later(14 * DAY + 1000), 'needs_escalation'],
+    ['at a clock that stands before the reminder', later(-20 * DAY), 'waiting_on_broker'],
+  ])('is at the right place %s', (_name, now, bucket) => {
+    expect(mapStatus({ ...reminded, now })).toMatchObject({ bucket });
+  });
+
+  it.each([
+    ['is missing', undefined],
+    ['cannot be read', new Date(Number.NaN)],
+  ])('keeps waiting when the date of the reminder %s', (_name, remindedAt) => {
+    expect(mapStatus({ ...reminded, remindedAt, now: over })).toMatchObject({
+      bucket: 'waiting_on_broker',
+      label: 'Sent and waiting',
+    });
+  });
+
+  it.each(WAITING)('stays where it is when the place has no regulator: %s', (_name, input) => {
+    const status = mapStatus({ ...reminded, ...input, regulator: null, now: over });
+    expect(status).toMatchObject({
+      bucket: 'waiting_on_broker',
+      note: expect.stringContaining('We have no regulator to name for this place.') as string,
+    });
+  });
+
+  it.each(['not_written', 'none'] as const)(
+    'does not count the days of a reminder that is "%s"',
+    (reminder) => {
+      expect(mapStatus({ ...reminded, reminder, now: over })).toMatchObject({
+        bucket: 'waiting_on_broker',
+      });
+    },
+  );
+
+  it.each([
+    ...['draft', 'form', 'form_blocked', 'form_followup', 'done', 'no_record', 'refused'],
+    ...['id_wall', 'bounced'],
+  ])('gives way to what the broker did afterwards: %s', (upstreamState) => {
+    expect(mapStatus({ ...reminded, upstreamState, now: over })).toEqual(
+      mapStatus({ ...base, upstreamState }),
+    );
+  });
+
+  it('gives way to an opt-out that settles the request', () => {
+    const optedOut = { ...reminded, upstreamState: 'suppressed', now: over };
+    for (const settled of [{ hasFormSheet: true }, { ownPhoneCompany: true }]) {
+      expect(mapStatus({ ...optedOut, ...settled })).toMatchObject({ bucket: 'they_say_resolved' });
+    }
+  });
+
+  it('names nobody while an answer still waits to go', () => {
+    const waiting = { ...reminded, answer: 'queued', now: over } as const;
+    expect(mapStatus({ ...waiting, upstreamState: 'answered' })).toEqual({
+      kind: 'mapped',
+      bucket: 'needs_you',
+      label: 'Answer drafted',
+    });
+    expect(mapStatus({ ...waiting, upstreamState: 'suppressed' })).toMatchObject({
+      bucket: 'waiting_on_broker',
+    });
+  });
+
+  it('asks for the missing answer first when none could go, and says who to complain to', () => {
+    const unanswered = { ...reminded, upstreamState: 'answered', answer: 'not_sent' } as const;
+    const note = 'The broker asked for something, and no answer went from here.';
+    const shown = { kind: 'mapped', bucket: 'needs_you', label: 'Answer not sent' };
+    expect(mapStatus({ ...unanswered, now: later(DAY) })).toEqual({ ...shown, note });
+    expect(mapStatus({ ...unanswered, now: over })).toEqual({
+      ...shown,
+      note: `${note} ${COMPLAIN}`,
+    });
+  });
+});
+
 describe('[honest-wording] mapStatus', () => {
-  const note = (input: Partial<StatusInput>): string | undefined => {
+  const note = (input: Partial<Facts>): string | undefined => {
     const status = mapStatus({ ...base, ...input });
     return status.kind === 'mapped' ? status.note : undefined;
   };
@@ -145,10 +327,14 @@ describe('[honest-wording] mapStatus', () => {
       [true, false].flatMap((ownPhoneCompany) =>
         (['queued', 'sent', 'set_aside', 'not_sent'] as const).flatMap((answer) =>
           (['not_written', 'queued', 'sent', 'none'] as const).flatMap((reminder) =>
-            [REGULATOR, null].map((regulator): StatusInput => ({
-              ...{ upstreamState, hasFormSheet, ownPhoneCompany },
-              ...{ answer, reminder, regulator, reminderAfterDays: 30 },
-            })),
+            [REGULATOR, null].flatMap((regulator) =>
+              [true, false].flatMap((autopilotSendsIt) =>
+                [later(DAY), later(15 * DAY)].map((now): Facts => ({
+                  ...{ upstreamState, hasFormSheet, ownPhoneCompany, answer, reminder, regulator },
+                  ...{ autopilotSendsIt, now, remindedAt: REMINDED_AT, reminderAfterDays: 30 },
+                })),
+              ),
+            ),
           ),
         ),
       ),
@@ -170,6 +356,20 @@ describe('[honest-wording] mapStatus', () => {
     const claims = shown.filter(({ text }) => /delet/i.test(text));
     expect(claims).not.toEqual([]);
     for (const { text } of claims) expect(text).toMatch(/^They say /);
+  });
+
+  it('never says "deleted" of the person\'s own phone company, which was not asked for it', () => {
+    for (const { input, text } of shown.filter(({ input }) => input.ownPhoneCompany)) {
+      expect(text, input.upstreamState).not.toMatch(/delet/i);
+    }
+  });
+
+  it('names the regulator to complain to only once the days after the reminder are over', () => {
+    const named = shown.filter(({ text }) => text.includes('You can complain to'));
+    expect(named).not.toEqual([]);
+    for (const { input } of named) {
+      expect(input).toMatchObject({ reminder: 'sent', regulator: REGULATOR, now: later(15 * DAY) });
+    }
   });
 
   it('never says that a broker holds nothing, only that they say so', () => {
