@@ -253,6 +253,97 @@ describe('[isolation-rule-2] an error inside the check refuses the request', () 
   });
 });
 
+describe('[isolation-rule-2] a failed check is logged without what was thrown', () => {
+  /** Stands for a stored value. */
+  const MARKER = 'made-up-private-value';
+
+  const checkFailed = {
+    statusCode: 500,
+    error: 'Internal Server Error',
+    message: 'Something went wrong',
+  };
+
+  class MadeUpLookupError extends Error {}
+
+  /** Asks for a person whose access lookup throws this. */
+  async function refusalFor(thrown: unknown, loggingFails = false) {
+    const { app, logger, repository } = setup();
+    vi.spyOn(repository, 'findOwner').mockImplementation(() => {
+      throw thrown;
+    });
+    if (loggingFails) {
+      vi.spyOn(logger, 'error').mockImplementation(() => {
+        throw new Error(MARKER);
+      });
+    }
+    const handler = vi.fn(() => 'x');
+    // A route can answer errors in its own way. That must not replace the gate's refusal.
+    const errorHandler = vi.fn(() => 'answered by the route');
+    const config: FastifyContextConfig = { access: { person: 'view' } };
+    app.get('/people/:personId', { config, errorHandler }, handler);
+    const response = await app.inject({ url: `/people/${PERSON}`, headers: as(owner) });
+    expect(handler).not.toHaveBeenCalled();
+    expect(errorHandler).not.toHaveBeenCalled();
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toEqual(checkFailed);
+    expect(JSON.stringify(response.headers)).not.toContain(MARKER);
+    expect(logger.contains(MARKER)).toBe(false);
+    return logger.entries;
+  }
+
+  it('so a name that was set on the error stays out of the log', async () => {
+    const error = new MadeUpLookupError(MARKER, {
+      cause: Object.assign(new Error(MARKER), { code: '23505' }),
+    });
+    error.name = MARKER;
+    expect(await refusalFor(error)).toEqual([
+      {
+        level: 'error',
+        message: 'Access check failed, request refused',
+        fields: {
+          method: 'GET',
+          route: '/people/:personId',
+          error: 'MadeUpLookupError',
+          code: '23505',
+        },
+      },
+    ]);
+  });
+
+  it.each([
+    ['a string', MARKER],
+    ['nothing', undefined],
+    ['an object with a status of its own', { statusCode: 200, message: MARKER }],
+    ['an error with a status of its own', Object.assign(new Error(MARKER), { statusCode: 404 })],
+  ])('when what is thrown is %s', async (_what, thrown) => {
+    expect(await refusalFor(thrown)).toHaveLength(1);
+  });
+
+  it('when the error throws while its details are read', async () => {
+    const error = new Error(MARKER);
+    const fails = {
+      get: () => {
+        throw new Error(MARKER);
+      },
+    };
+    Object.defineProperties(error, { name: fails, code: fails, cause: fails, statusCode: fails });
+    expect(await refusalFor(error)).toHaveLength(1);
+  });
+
+  it('and refused all the same when even its type cannot be read', async () => {
+    const error = new Proxy(new Error(MARKER), {
+      getPrototypeOf: () => {
+        throw new Error(MARKER);
+      },
+    });
+    await refusalFor(error);
+  });
+
+  it('and refused all the same when the logger fails', async () => {
+    await refusalFor(new Error(MARKER), true);
+  });
+});
+
 describe('[isolation-rule-1] no route takes a file path', () => {
   const access = 'public';
 
