@@ -41,7 +41,7 @@ The report is printed, and added to the job summary in GitHub Actions. Replies t
 
 - **Another version than the recorded one:** the test passes whatever changed. Read the report.
 - **The recorded version:** any difference fails, because then the corpus itself is wrong.
-- **`UNLISTED_UPSTREAM_DIR` not set:** the test is skipped. That includes CI until [#51](https://github.com/MitchCroft/Unlisted/issues/51) is done.
+- **`UNLISTED_UPSTREAM_DIR` not set:** the test is skipped and says so in the log. That includes CI until [#51](https://github.com/MitchCroft/Unlisted/issues/51) is done.
 
 ## After reviewing a new version
 
@@ -53,7 +53,7 @@ This rewrites the version and every `observedClass`, and touches nothing else. C
 
 ## Adding a reply
 
-1. Remove every name, address, phone number, link and ticket number. Use `example.org` and made-up people. A test catches addresses, links and long numbers, but not names.
+1. Remove every name, address, phone number, link and ticket number. Use `example.org` and made-up people. A test catches addresses, links (with or without `http`) and numbers of eight digits or more, but not names.
 2. Add a line with a new `id`, the `source`, the `expectedClass` and any class as `observedClass`.
 3. Run `record.ts` on the pinned version to fill in the real `observedClass`.
 
