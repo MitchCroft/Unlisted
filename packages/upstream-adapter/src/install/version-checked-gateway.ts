@@ -1,12 +1,21 @@
 import type {
+  AddReplyResult,
+  FormProblem,
+  LetterId,
+  MailboxLogin,
+  PastedReply,
   PersonId,
   PersonProfile,
+  PrepareOptions,
   PrepareResult,
   ReadRepliesResult,
+  RequestRef,
   SendOptions,
   SendResult,
+  StopSignal,
   UpstreamGateway,
-  UpstreamRequest,
+  UpstreamRecord,
+  WaitingForm,
 } from '@unlisted/core';
 import { SUPPORTED_UPSTREAM_VERSIONS, isSupportedUpstreamVersion } from '../supported-versions.js';
 import type { InstalledVersionReader } from './installed-version.js';
@@ -27,8 +36,8 @@ export class UnsupportedUpstreamVersionError extends Error {
 /**
  * Wraps the real gateway and refuses to start a job unless the installed upstream is a supported
  * version (docs/design.md, Integration rules, rule 3). It checks before every job, because the
- * installed package can change while the app runs. Listing requests reads a file and starts no job,
- * so people can still see their requests when the version is wrong.
+ * installed package can change while the app runs. `readRecord` reads a file and starts no job, so
+ * people can still see their requests when the version is wrong.
  */
 export class VersionCheckedGateway implements UpstreamGateway {
   constructor(
@@ -36,31 +45,80 @@ export class VersionCheckedGateway implements UpstreamGateway {
     private readonly installed: InstalledVersionReader,
   ) {}
 
-  async setProfile(personId: PersonId, profile: PersonProfile): Promise<void> {
-    await this.requireSupportedVersion();
-    await this.inner.setProfile(personId, profile);
+  async setProfile(personId: PersonId, profile: PersonProfile, stop: StopSignal): Promise<void> {
+    await this.requireSupportedVersion(stop);
+    return this.inner.setProfile(personId, profile, stop);
   }
 
-  async prepare(personId: PersonId): Promise<PrepareResult> {
-    await this.requireSupportedVersion();
-    return this.inner.prepare(personId);
+  async prepare(
+    personId: PersonId,
+    what: PrepareOptions,
+    stop: StopSignal,
+  ): Promise<PrepareResult> {
+    await this.requireSupportedVersion(stop);
+    return this.inner.prepare(personId, what, stop);
   }
 
-  async sendQueued(personId: PersonId, options: SendOptions): Promise<SendResult> {
-    await this.requireSupportedVersion();
-    return this.inner.sendQueued(personId, options);
+  async setAside(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void> {
+    await this.requireSupportedVersion(stop);
+    return this.inner.setAside(personId, letter, stop);
   }
 
-  async readReplies(personId: PersonId): Promise<ReadRepliesResult> {
-    await this.requireSupportedVersion();
-    return this.inner.readReplies(personId);
+  async markSent(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void> {
+    await this.requireSupportedVersion(stop);
+    return this.inner.markSent(personId, letter, stop);
   }
 
-  listRequests(personId: PersonId): Promise<readonly UpstreamRequest[]> {
-    return this.inner.listRequests(personId);
+  async listForms(personId: PersonId, stop: StopSignal): Promise<readonly WaitingForm[]> {
+    await this.requireSupportedVersion(stop);
+    return this.inner.listForms(personId, stop);
   }
 
-  private async requireSupportedVersion(): Promise<void> {
+  async reportForm(
+    personId: PersonId,
+    ref: RequestRef,
+    problem: FormProblem,
+    stop: StopSignal,
+  ): Promise<void> {
+    await this.requireSupportedVersion(stop);
+    return this.inner.reportForm(personId, ref, problem, stop);
+  }
+
+  async addReply(
+    personId: PersonId,
+    reply: PastedReply,
+    stop: StopSignal,
+  ): Promise<AddReplyResult> {
+    await this.requireSupportedVersion(stop);
+    return this.inner.addReply(personId, reply, stop);
+  }
+
+  async sendQueued(
+    personId: PersonId,
+    mailbox: MailboxLogin,
+    what: SendOptions,
+    stop: StopSignal,
+  ): Promise<SendResult> {
+    await this.requireSupportedVersion(stop);
+    return this.inner.sendQueued(personId, mailbox, what, stop);
+  }
+
+  async readReplies(
+    personId: PersonId,
+    mailbox: MailboxLogin,
+    stop: StopSignal,
+  ): Promise<ReadRepliesResult> {
+    await this.requireSupportedVersion(stop);
+    return this.inner.readReplies(personId, mailbox, stop);
+  }
+
+  readRecord(personId: PersonId): Promise<UpstreamRecord> {
+    return this.inner.readRecord(personId);
+  }
+
+  /** The inner gateway refuses a job that was told to stop, so its version does not matter. */
+  private async requireSupportedVersion(stop: StopSignal): Promise<void> {
+    if (stop.aborted) return;
     const version = await this.installed.read();
     if (version === undefined || !isSupportedUpstreamVersion(version)) {
       throw new UnsupportedUpstreamVersionError(version);

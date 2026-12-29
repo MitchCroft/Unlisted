@@ -1,4 +1,4 @@
-import { SubprocessUpstreamGateway } from '@unlisted/upstream-adapter';
+import { stubUpstreamGateway } from '@unlisted/upstream-adapter';
 import { openDatabase } from '@unlisted/db';
 import packageJson from '../package.json' with { type: 'json' };
 import { RandomUuidGenerator, SystemClock } from './compose.js';
@@ -22,7 +22,7 @@ async function main(): Promise<void> {
     clock: new SystemClock(),
     logger,
     ids: new RandomUuidGenerator(),
-    upstream: new SubprocessUpstreamGateway(),
+    upstream: stubUpstreamGateway(),
     appVersion: packageJson.version,
     openDatabase,
   });
