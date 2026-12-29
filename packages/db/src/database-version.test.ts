@@ -11,6 +11,7 @@ import { migrationsFolderFor, type Dialect } from './migrations.js';
 import { preparePostgres } from './postgres.js';
 import { openSqlite } from './sqlite.js';
 import {
+  OWN_DATABASE_ADVICE,
   START,
   addMigration,
   connectPglite,
@@ -283,6 +284,76 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
       await expect(database.start(migrations, '0.1.0')).rejects.toThrow(
         `(migrations recorded: ${String(current)}; this app supports up to version ${String(current)})`,
       );
+    });
+  });
+
+  it.each([
+    ['a table', 'CREATE TABLE later (label text)', 'later'],
+    ['a view', 'CREATE VIEW later AS SELECT 1 AS label', 'later'],
+    ['an index', 'CREATE INDEX later_idx ON account (status)', 'later_idx'],
+    [
+      'two of them',
+      'CREATE TABLE later (label text); CREATE INDEX later_idx ON later (label)',
+      'later, later_idx',
+    ],
+  ])(
+    'stays as it was, without a copy, when %s has a name that the upgrade needs',
+    async (_case, create, names) => {
+      await withDatabase(async ({ database, migrations }) => {
+        await database.start(migrations, '0.1.0');
+        await database.run(create);
+        const versions = await database.query(VERSIONS);
+        await addMigration(migrations, 'later', [
+          'CREATE TABLE "later" (id integer)',
+          'CREATE UNIQUE INDEX "later_idx" ON "later" ("id")',
+        ]);
+        const error: unknown = await database
+          .start(migrations, '0.2.0')
+          .catch((reason: unknown) => reason);
+        expect(String(error)).toContain(`names are already used in this database: ${names}.`);
+        expect(String(error)).toContain(OWN_DATABASE_ADVICE);
+        // The server hides a message with quotes, because it may come from a library.
+        expect(String(error)).not.toContain('"');
+        expect(await database.query(VERSIONS)).toEqual(versions);
+        expect(await database.backups()).toBe(0);
+      });
+    },
+  );
+
+  it.each([
+    [
+      'takes a name of the app again after a rename',
+      ['ALTER TABLE event RENAME TO older', 'CREATE TABLE "event" (id integer)'],
+    ],
+    [
+      'takes an earlier name of the app again',
+      ['ALTER TABLE renamed RENAME TO older', 'CREATE TABLE "renamed" (id integer)'],
+    ],
+    [
+      'makes the index of a table again that it made anew',
+      [
+        'CREATE TABLE "new_reply" (id integer, received_at integer)',
+        'DROP TABLE reply',
+        'ALTER TABLE new_reply RENAME TO reply',
+        'CREATE INDEX "reply_received_idx" ON "reply" ("received_at")',
+      ],
+    ],
+    [
+      'removes what has the name first',
+      ['DROP TABLE IF EXISTS "extra"', 'CREATE TABLE "extra" (id integer)'],
+    ],
+    ['takes what is there', ['CREATE TABLE IF NOT EXISTS "extra" (id integer)']],
+  ])('goes up when an upgrade %s', async (_case, statements) => {
+    await withDatabase(async ({ database, migrations }) => {
+      await addMigration(migrations, 'earlier', [
+        'CREATE TABLE "first_name" (id integer)',
+        'ALTER TABLE "first_name" RENAME TO "renamed"',
+      ]);
+      await database.start(migrations, '0.1.0');
+      await database.run('CREATE TABLE extra (label text)');
+      await addMigration(migrations, 'later', statements);
+      await database.start(migrations, '0.2.0');
+      expect(await database.query(VERSIONS)).toHaveLength(current + 2);
     });
   });
 

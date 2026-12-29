@@ -252,18 +252,21 @@ describe('[database-version] Postgres database in which a name of the app is in 
   it.each([
     ...TABLE_NAMES_IN_USE,
     ['a type', `CREATE TYPE reply AS ENUM ('one')`, 'reply'] as const,
-  ])('is refused when %s has the name of another of its tables', async (_case, create, names) => {
-    const client = await emptyPostgres();
-    await client.exec(create);
-    const before = await wholeDatabase(client);
-    const error: unknown = await preparePostgres(connectPglite(client), {
-      ...APP,
-      backup: noBackup,
-    }).catch((reason: unknown) => reason);
-    expect(String(error)).toContain(`already used in this database: ${names}.`);
-    expect(String(error)).not.toContain('marker');
-    expect(await wholeDatabase(client)).toEqual(before);
-  });
+  ])(
+    'is refused when %s has the name of another of its tables or indexes',
+    async (_case, create, names) => {
+      const client = await emptyPostgres();
+      await client.exec(create);
+      const before = await wholeDatabase(client);
+      const error: unknown = await preparePostgres(connectPglite(client), {
+        ...APP,
+        backup: noBackup,
+      }).catch((reason: unknown) => reason);
+      expect(String(error)).toContain(`already used in this database: ${names}.`);
+      expect(String(error)).not.toContain('marker');
+      expect(await wholeDatabase(client)).toEqual(before);
+    },
+  );
 
   it('is refused, with the advice to restore a backup first, when all of its history is gone', async () => {
     await withPendingMigration(async ({ client, connection }) => {

@@ -323,7 +323,7 @@ describe('[database-version] SQLite database that is refused', () => {
     ...TABLE_NAMES_IN_USE,
     ['a table in capitals', 'CREATE TABLE Account (label text)', 'account'] as const,
   ])(
-    'is unchanged and not copied when %s has the name of another of its tables',
+    'is unchanged and not copied when %s has the name of another of its tables or indexes',
     async (_case, create, names) => {
       await withDatabaseFile(async (setup) => {
         setup.run(create);
