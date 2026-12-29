@@ -103,12 +103,14 @@ const REQUEST_PARTS = ['params', 'querystring', 'query', 'headers', 'body'];
  * Field names at any depth in what a route accepts, and whatever hides field names from this
  * check. What the route answers with is not looked at.
  *
- * Only plain JSON Schema can be read. Fields that a schema does not mention are not seen.
+ * Only plain JSON Schema can be read. Fields that a schema does not mention are not seen here;
+ * declared-input.ts makes sure that they never reach a handler.
  */
 function schemaFields(schema: unknown): { names: string[]; unreadable: string[] } {
   const names: string[] = [];
   const unreadable: string[] = [];
-  const seen = new Set<object>();
+  // Per part, because two parts may share one schema and have different rules.
+  let seen = new Set<object>();
 
   const visit = (value: unknown): void => {
     if (typeof value === 'function') unreadable.push('parts that are not JSON Schema');
@@ -126,6 +128,9 @@ function schemaFields(schema: unknown): { names: string[]; unreadable: string[] 
         }
       } else if (key === 'patternProperties') {
         unreadable.push('patternProperties');
+      } else if (key === '$id') {
+        // Fastify uses whichever schema it already knows by that name.
+        unreadable.push('an $id');
       } else if (/^\$\w*ref$/i.test(key) && typeof child === 'string') {
         // A reference within the same schema is visited anyway.
         if (!child.startsWith('#')) unreadable.push(`a reference to "${child}"`);
@@ -137,6 +142,7 @@ function schemaFields(schema: unknown): { names: string[]; unreadable: string[] 
 
   if (typeof schema === 'object' && schema !== null) {
     for (const [part, value] of entries(schema)) {
+      seen = new Set();
       if (part === 'params') {
         // The checked parameter may be described; its name was looked at in the address.
         const before = names.length;

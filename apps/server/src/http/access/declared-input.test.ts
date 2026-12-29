@@ -128,7 +128,7 @@ describe('[isolation-rule-1] a request with input the route does not declare is 
 describe('[isolation-rule-1] a schema that lets undeclared fields through stops the start', () => {
   const loose = { type: 'object', properties: { name: text } };
 
-  it.each([
+  it.each<[string, object, string]>([
     ['an open body', { body: loose }, 'body'],
     ['an open query', { querystring: loose }, 'querystring'],
     ['an open query under its short name', { query: loose }, 'querystring'],
