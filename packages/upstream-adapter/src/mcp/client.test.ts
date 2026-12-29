@@ -1,6 +1,7 @@
 import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RecordingLogger } from '@unlisted/testing';
 import type { JobEnvironmentInput } from '../job-environment.js';
@@ -371,9 +372,23 @@ describe('[no-secrets-in-logs] what the MCP client logs and throws', () => {
     },
   );
 
-  it('does not repeat a password that Node refuses to pass on', async () => {
+  it('does not repeat a password that the job environment refuses', async () => {
+    const refused = client().withSession(
+      { ...job, mail: { FDB_SMTP_PASS: `${PASSWORD}\0` } },
+      (session) => session.listTools(),
+    );
+    const error: unknown = await refused.catch((reason: unknown) => reason);
+    expect(error).toMatchObject({
+      message: expect.stringMatching(/^FDB_SMTP_PASS must/) as string,
+    });
+    expect(inspect(error, { showHidden: true, depth: null })).not.toContain(PASSWORD);
+    expect(logger.contains(PASSWORD)).toBe(false);
+  });
+
+  it('does not repeat a value that Node refuses to pass on', async () => {
+    // Mail settings are checked before, so this comes from another variable.
     const error = await failureOf(
-      client().withSession({ ...job, mail: { FDB_SMTP_PASS: `${PASSWORD}\0` } }, (session) =>
+      client().withSession({ ...job, inherited: { LANG: `${PASSWORD}\0` } }, (session) =>
         session.listTools(),
       ),
     );

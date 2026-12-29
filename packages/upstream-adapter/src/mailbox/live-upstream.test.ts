@@ -217,7 +217,8 @@ describe
             { from: BRAVO.email, subject: `[${bravo?.ref ?? ''}]`, body: DELETED },
             person.imap.spamFolder,
           );
-          if (folders !== undefined) person.settings = { FDB_IMAP_FOLDERS: folders };
+          if (folders === '') person.refusedByTheApp = { FDB_IMAP_FOLDERS: folders };
+          else if (folders !== undefined) person.settings = { FDB_IMAP_FOLDERS: folders };
 
           expect((await person.checkInbox()).folders_not_found ?? []).toEqual(missing);
           expect(await person.states(letters)).toEqual(states);
@@ -451,21 +452,19 @@ describe
         );
 
         it.for([
-          ['a letter outside ASCII', 'zo\u00e9@example.org'],
-          ['an invisible character', 'zoe@example.org\u200b'],
-        ] as const)(
-          'a user name with %s stops sending and reading before the login, so the app refuses it',
-          async ([, username], test) => {
-            const person = await create(test, { brokers: [ALPHA] });
-            await person.writeLetters({ limit: '1' });
-            const before = person.savedState;
-            person.settings = { FDB_SMTP_USER: username };
-            const reason = "'ascii' codec can't encode character";
-            expect(await person.refusal('fdb_send', { accept_warning: 'yes' })).toContain(reason);
-            expect(await person.refusal('fdb_check_inbox')).toContain(reason);
-            expect(person.savedState).toBe(before);
-          },
-        );
+          ['a user name with a letter outside ASCII', { FDB_SMTP_USER: 'zo\u00e9@example.org' }],
+          ['a user name with an invisible character', { FDB_SMTP_USER: 'zoe@example.org\u200b' }],
+          ['a password with a letter outside ASCII', { FDB_SMTP_PASS: 'synthetic-p\u00e4ss' }],
+        ] as const)('%s stops sending and reading before the login', async ([, settings], test) => {
+          const person = await create(test, { brokers: [ALPHA] });
+          await person.writeLetters({ limit: '1' });
+          const before = person.savedState;
+          person.settings = settings;
+          const reason = "'ascii' codec can't encode character";
+          expect(await person.refusal('fdb_send', { accept_warning: 'yes' })).toContain(reason);
+          expect(await person.refusal('fdb_check_inbox')).toContain(reason);
+          expect(person.savedState).toBe(before);
+        });
 
         it('a command says what is wrong and exits with 1', async (test) => {
           const { person } = await writtenToAlpha(test);

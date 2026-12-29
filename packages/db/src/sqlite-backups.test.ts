@@ -1,6 +1,15 @@
 import type * as fs from 'node:fs';
-import { unlinkSync } from 'node:fs';
-import { cp, mkdir, readdir, rename, symlink, writeFile } from 'node:fs/promises';
+import { fsyncSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
+import {
+  cp,
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  symlink,
+  truncate,
+  writeFile,
+} from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { asAccountId } from '@unlisted/core';
 import { FakeClock, RecordingLogger } from '@unlisted/testing';
@@ -13,16 +22,23 @@ import {
   APP,
   START,
   addMigration,
+  keepFirstMigrations,
   readJournal,
   seedAccounts,
   withTempFolder,
 } from './test-support.js';
 
-// The real functions, except that a test can make one delete fail. File permissions cannot do that
-// here, because they do not apply to root, which is who runs the tests in some containers.
+// The real functions, except that a test can make one fail or see the order of calls. File permissions
+// cannot make one fail here, because they do not apply to root, which is who runs the tests in some containers.
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
-  return { ...actual, unlinkSync: vi.fn(actual.unlinkSync) };
+  return {
+    ...actual,
+    fsyncSync: vi.fn(actual.fsyncSync),
+    readdirSync: vi.fn(actual.readdirSync),
+    renameSync: vi.fn(actual.renameSync),
+    unlinkSync: vi.fn(actual.unlinkSync),
+  };
 });
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -89,6 +105,32 @@ function change(path: string, statement: string): void {
   client.exec(statement);
   client.close();
 }
+
+/** A whole database that holds this many migrations, as a real copy of that version does. */
+function writeCopy(file: string, version: number): void {
+  change(file, 'CREATE TABLE __drizzle_migrations (hash text); CREATE TABLE filler (content text)');
+  for (let step = 0; step < version; step += 1) {
+    change(file, `INSERT INTO __drizzle_migrations VALUES ('step')`);
+  }
+}
+
+function setClock(clock: FakeClock, time: Date): void {
+  clock.advanceMs(time.getTime() - clock.now().getTime());
+}
+
+/** Upgrades by one version with the clock at that time, and returns the name of the copy it made. */
+async function upgradeAt({ clock, migrationsFolder, start }: Setup, time: Date): Promise<string> {
+  setClock(clock, time);
+  const { entries } = await readJournal(migrationsFolder);
+  const tag = `later_${String(entries.length)}`;
+  await addMigration(migrationsFolder, tag, [`CREATE TABLE ${tag} (id integer)`]);
+  const database = await start();
+  await database.close();
+  return basename(database.backupFile ?? '');
+}
+
+const day = (number: number): Date => new Date(START.getTime() + number * DAY_MS);
+const IN_1970 = new Date(60_000);
 
 const sorted = (...names: readonly string[]): string[] => [...names].sort();
 
@@ -222,7 +264,7 @@ describe('[backup-retention] What is never removed', () => {
       await symlink(elsewhere, backups);
       await restart();
       expect(await left()).toEqual(before);
-      expect(logger.entries.map(({ level }) => level)).toContain('warn');
+      expect(logger.entries.map(({ level }) => level)).toEqual(['warn']);
       expect(logger.contains(dirname(path))).toBe(false);
     });
   });
@@ -353,6 +395,375 @@ describe('[backup-retention] While a migration keeps failing', () => {
       await database.close();
       expect(basename(database.backupFile ?? '')).toBe(copyName(0));
       expect(await left()).toEqual(sorted(copyName(0), copyName(-3)));
+    });
+  });
+});
+
+describe('[backup-retention] The copy that an upgrade used again', () => {
+  it('stays for that start, also when another of the same version is newer', async () => {
+    await withDatabase(async (setup) => {
+      const { path, clock, migrationsFolder, restart, left } = setup;
+      const good = `${migrationsFolder}-good`;
+      await cp(migrationsFolder, good, { recursive: true });
+      await addMigration(migrationsFolder, 'broken', ['DROP TABLE no_such_table']);
+      await expect(restart()).rejects.toThrow('no_such_table');
+      change(path, `UPDATE account SET status = 'ACTIVE'`);
+      setClock(clock, day(1));
+      await expect(restart()).rejects.toThrow('no_such_table');
+      change(path, `UPDATE account SET status = 'active'`);
+      await rename(migrationsFolder, `${migrationsFolder}-broken`);
+      await rename(good, migrationsFolder);
+      expect(await upgradeAt(setup, day(60))).toBe(copyName(0));
+      expect(await left()).toEqual(sorted(copyName(0), copyName(-1)));
+    });
+  });
+});
+
+describe('[backup-retention] When the clock was wrong', () => {
+  it('keeps the copy of an upgrade in 1970 once the clock is right', async () => {
+    await withDatabase(async (setup) => {
+      const earlier = await upgradeAt(setup, day(1));
+      const latest = await upgradeAt(setup, IN_1970);
+      setClock(setup.clock, day(2));
+      await setup.restart();
+      expect(await setup.left()).toEqual(sorted(earlier, latest));
+      setClock(setup.clock, day(60));
+      await setup.restart();
+      expect(await setup.left()).toEqual(sorted(earlier, latest));
+    });
+  });
+
+  it('keeps the copy of the latest upgrade when one start is a year ahead', async () => {
+    await withDatabase(async (setup) => {
+      await upgradeAt(setup, day(1));
+      await upgradeAt(setup, day(2));
+      const latest = await upgradeAt(setup, day(3));
+      setClock(setup.clock, day(368));
+      await setup.restart();
+      expect(await setup.left()).toEqual([latest]);
+      setClock(setup.clock, day(4));
+      await setup.restart();
+      expect(await setup.left()).toEqual([latest]);
+    });
+  });
+
+  it('keeps the copy of the latest upgrade when the clock went back between two', async () => {
+    await withDatabase(async (setup) => {
+      const earlier = await upgradeAt(setup, day(10));
+      const latest = await upgradeAt(setup, day(9));
+      setClock(setup.clock, day(60));
+      await setup.restart();
+      expect(await setup.left()).toEqual(sorted(earlier, latest));
+    });
+  });
+
+  it('removes nothing while the clock is earlier than a recorded upgrade, and says so', async () => {
+    await withDatabase(async (setup) => {
+      const { path, clock, logger, restart, put, left } = setup;
+      const latest = await upgradeAt(setup, day(365));
+      const old = [40, 50, 60, 70].map((days) => copyName(days));
+      await put(...old);
+      setClock(clock, day(1));
+      await restart();
+      expect(await left()).toEqual(sorted(latest, ...old));
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.stringMatching(/delete .* by hand, in the "backups" folder/) as string,
+          fields: { kept: 3, until: day(365).toISOString() },
+        },
+      ]);
+      expect(logger.contains(dirname(path))).toBe(false);
+      setClock(clock, day(365));
+      await restart();
+      expect(await left()).toEqual([latest]);
+    });
+  });
+
+  it('says nothing about the clock when there is nothing to remove', async () => {
+    await withDatabase(async (setup) => {
+      const latest = await upgradeAt(setup, day(365));
+      setClock(setup.clock, day(1));
+      await setup.restart();
+      expect(await setup.left()).toEqual([latest]);
+      expect(setup.logger.entries).toEqual([]);
+    });
+  });
+
+  it.each([
+    ['text', `'synthetic'`],
+    ['a number that is no date', '9e999'],
+  ])('removes nothing when the time of an upgrade is %s, and says so', async (_name, value) => {
+    await withDatabase(async ({ path, logger, restart, put, left }) => {
+      change(path, `UPDATE database_version SET applied_at = ${value} WHERE version = 2`);
+      await put(copyName(1), copyName(40));
+      await restart();
+      expect(await left()).toEqual(sorted(copyName(1), copyName(40)));
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.stringMatching(/delete .* by hand, in the "backups" folder/) as string,
+          fields: { kept: 1 },
+        },
+      ]);
+      expect(logger.contains('synthetic')).toBe(false);
+    });
+  });
+
+  it('still removes old copies when an upgrade has no recorded time', async () => {
+    await withDatabase(async ({ path, logger, restart, put, left }) => {
+      change(path, 'UPDATE database_version SET applied_at = NULL WHERE version = 1');
+      await put(copyName(1), copyName(40));
+      await restart();
+      expect(await left()).toEqual([copyName(1)]);
+      expect(logger.entries.map(({ level }) => level)).toEqual(['info']);
+    });
+  });
+
+  it.each([
+    ['in 1970', IN_1970],
+    ['two days behind', day(18)],
+  ])('keeps the copy of an upgrade that began %s and corrected the clock', async (_name, wrong) => {
+    await withDatabase(async (setup) => {
+      const { path, backups, clock, migrationsFolder, logger, restart, left } = setup;
+      const good = `${migrationsFolder}-good`;
+      await cp(migrationsFolder, good, { recursive: true });
+      await addMigration(migrationsFolder, 'broken', ['DROP TABLE no_such_table']);
+      setClock(clock, day(19));
+      await expect(restart()).rejects.toThrow('no_such_table');
+      await rename(migrationsFolder, `${migrationsFolder}-broken`);
+      await rename(good, migrationsFolder);
+      change(path, `UPDATE account SET status = 'changed'`);
+      await addMigration(migrationsFolder, 'fixed', ['CREATE TABLE fixed (id integer)']);
+      setClock(clock, day(20));
+      // Only the first time read in this start is wrong.
+      const times = [wrong];
+      const corrected = { now: () => times.shift() ?? clock.now() };
+      const { appVersion } = APP;
+      const database = await openSqlite({
+        path,
+        clock: corrected,
+        appVersion,
+        migrationsFolder,
+        logger,
+      });
+      await database.close();
+      const used = basename(database.backupFile ?? '');
+      setClock(clock, day(60));
+      await restart();
+      expect(await left()).toEqual(sorted(copyName(-19), used));
+      const copy = new Database(join(backups, used), { readonly: true });
+      expect(copy.prepare('SELECT status FROM account').pluck().all()).toEqual(['changed']);
+      copy.close();
+    });
+  });
+
+  it('keeps every copy of the version, when a failed try has a later date than the upgrade', async () => {
+    await withDatabase(async (setup) => {
+      const { path, clock, migrationsFolder, restart, left } = setup;
+      const good = `${migrationsFolder}-good`;
+      await cp(migrationsFolder, good, { recursive: true });
+      await addMigration(migrationsFolder, 'broken', ['DROP TABLE no_such_table']);
+      await expect(restart()).rejects.toThrow('no_such_table');
+      await rename(migrationsFolder, `${migrationsFolder}-broken`);
+      await rename(good, migrationsFolder);
+      change(path, `UPDATE account SET status = 'changed'`);
+      const used = await upgradeAt(setup, IN_1970);
+      setClock(clock, day(1));
+      await restart();
+      expect(await left()).toEqual(sorted(copyName(0), used));
+    });
+  });
+
+  it('keeps the copy of the latest upgrade after an older copy was restored', async () => {
+    await withDatabase(async (setup) => {
+      const { path, backups, migrationsFolder, clock, restart, left } = setup;
+      const older = `${migrationsFolder}-older`;
+      await cp(migrationsFolder, older, { recursive: true });
+      const first = await upgradeAt(setup, day(1));
+      const second = await upgradeAt(setup, day(2));
+      await cp(join(backups, first), path);
+      await rename(migrationsFolder, `${migrationsFolder}-newer`);
+      await rename(older, migrationsFolder);
+      change(path, `UPDATE account SET status = 'changed'`);
+      const latest = await upgradeAt(setup, IN_1970);
+      setClock(clock, day(60));
+      await restart();
+      expect(await left()).toEqual(sorted(first, second, latest));
+    });
+  });
+
+  it('keeps copies with the same time, because their order is unknown', async () => {
+    await withDatabase(async ({ clock, restart, put, left }) => {
+      const same = [2, 3, 4, 5].map((version) => copyName(1, { version }));
+      await put(...same, copyName(2));
+      await restart();
+      expect(await left()).toEqual(sorted(...same));
+      setClock(clock, day(60));
+      await restart();
+      expect(await left()).toEqual(sorted(...same));
+    });
+  });
+
+  it('keeps all that share the third place', async () => {
+    await withDatabase(async ({ restart, put, left }) => {
+      const kept = [
+        copyName(1, { version: 5 }),
+        copyName(2, { version: 4 }),
+        copyName(3, { version: 3 }),
+        copyName(3, { version: 2 }),
+      ];
+      await put(...kept, copyName(4, { version: 1 }));
+      await restart();
+      expect(await left()).toEqual(sorted(...kept));
+    });
+  });
+
+  it('keeps the copy from before the version table existed', async () => {
+    await withDatabase(async (setup) => {
+      const { path, clock, migrationsFolder, start, restart, put, left } = setup;
+      const all = `${migrationsFolder}-all`;
+      await cp(migrationsFolder, all, { recursive: true });
+      await keepFirstMigrations(migrationsFolder, 1);
+      for (const suffix of ['', '-wal', '-shm']) {
+        await rename(`${path}${suffix}`, `${path}-first${suffix}`).catch(() => undefined);
+      }
+      await restart();
+      await rename(migrationsFolder, `${migrationsFolder}-first`);
+      await rename(all, migrationsFolder);
+      setClock(clock, IN_1970);
+      const database = await start();
+      await database.close();
+      const latest = basename(database.backupFile ?? '');
+      expect(latest).toContain('.v1.1970-');
+      const unnumbered = copyName(50).replace(/\.v\d+/, '');
+      await put(copyName(0, { version: 0 }), unnumbered);
+      setClock(clock, day(1));
+      await restart();
+      expect(await left()).toEqual(sorted(copyName(0, { version: 0 }), latest, unnumbered));
+    });
+  });
+});
+
+describe('[backup-retention] A copy that is not what its name says', () => {
+  it('does not take the place of a whole one when it is cut short or unreadable', async () => {
+    await withDatabase(async ({ backups, restart, put, left }) => {
+      const whole = copyName(40, { version: 3 });
+      const cut = copyName(1, { version: 4 });
+      const half = copyName(2, { version: 4 });
+      const empty = copyName(3, { version: 4 });
+      for (const name of [whole, cut, half]) writeCopy(join(backups, name), name === whole ? 3 : 4);
+      const { length } = await readFile(join(backups, cut));
+      await truncate(join(backups, cut), length - 10);
+      await truncate(join(backups, half), length / 2);
+      await writeFile(join(backups, empty), '');
+      await put(copyName(50, { version: 5 }));
+      // Neither is needed: a whole one that is older, and an empty one past 30 days.
+      writeCopy(join(backups, copyName(41, { version: 2 })), 2);
+      await writeFile(join(backups, copyName(70, { version: 4 })), '');
+      await restart();
+      // The damaged copies stay as long as they would have: they may still be of some use.
+      expect(await left()).toEqual(sorted(whole, cut, half, empty, copyName(50, { version: 5 })));
+    });
+  });
+
+  it('does not take the place of a whole one from before the first migration', async () => {
+    await withDatabase(async ({ backups, restart, put, left }) => {
+      const whole = copyName(40, { version: 0 });
+      change(join(backups, whole), 'CREATE TABLE made_by_another_program (id integer)');
+      const damaged = [copyName(1, { version: 1 }), copyName(2, { version: 0 })];
+      await put(...damaged);
+      await restart();
+      expect(await left()).toEqual(sorted(whole, ...damaged));
+    });
+  });
+
+  it('is never removed and never counted when it holds another version', async () => {
+    await withDatabase(async ({ backups, restart, left }) => {
+      const real = [copyName(40, { version: 3 }), copyName(50, { version: 2 })];
+      const renamed = [copyName(1, { version: 9 }), copyName(60, { version: 1 })];
+      writeCopy(join(backups, real[0] ?? ''), 3);
+      writeCopy(join(backups, real[1] ?? ''), 2);
+      for (const name of renamed) writeCopy(join(backups, name), 4);
+      await restart();
+      expect(await left()).toEqual(sorted(real[0] ?? '', ...renamed));
+    });
+  });
+
+  it('gets no files of SQLite beside it when it is looked at', async () => {
+    await withDatabase(async ({ backups, restart, left }) => {
+      const opened = copyName(1, { version: 3 });
+      writeCopy(join(backups, opened), 3);
+      change(join(backups, opened), 'PRAGMA journal_mode = WAL');
+      writeCopy(join(backups, copyName(40, { version: 2 })), 2);
+      writeCopy(join(backups, copyName(50, { version: 1 })), 1);
+      await restart();
+      expect(await left()).toEqual(sorted(opened, copyName(40, { version: 2 })));
+    });
+  });
+});
+
+describe('[backup-retention] Looking inside a copy', () => {
+  it('changes neither it nor a journal that was left beside it', async () => {
+    await withDatabase(async ({ backups, restart, left }) => {
+      const copy = copyName(1, { version: 3 });
+      writeCopy(join(backups, copy), 3);
+      const before = await readFile(join(backups, copy));
+      // SQLite would take this for an interrupted change and clear it up, if it could write.
+      await writeFile(join(backups, `${copy}-journal`), 'synthetic');
+      await restart();
+      expect(await left()).toEqual(sorted(copy, `${copy}-journal`));
+      expect((await readFile(join(backups, copy))).equals(before)).toBe(true);
+    });
+  });
+
+  it('closes it again', async () => {
+    await withDatabase(async ({ backups, restart }) => {
+      const copy = join(backups, copyName(1, { version: 3 }));
+      writeCopy(copy, 3);
+      const close = vi.spyOn(Database.prototype, 'close');
+      try {
+        await restart();
+        const closed = close.mock.contexts.map((client) => (client as Database.Database).name);
+        expect(closed).toContain(copy);
+      } finally {
+        close.mockRestore();
+      }
+    });
+  });
+});
+
+describe('[backup-retention] The backups folder', () => {
+  it('does not stop the start when it cannot be read', async () => {
+    await withDatabase(async ({ path, logger, start, put, left }) => {
+      await put(copyName(1), copyName(40));
+      const refuse = (): never => {
+        throw Object.assign(new Error(`EACCES: permission denied, scandir '${path}'`), {
+          code: 'EACCES',
+        });
+      };
+      vi.mocked(readdirSync).mockImplementationOnce(refuse).mockImplementationOnce(refuse);
+      const database = await start();
+      expect(database.db.select().from(database.schema.account).all()).toHaveLength(1);
+      await database.close();
+      expect(await left()).toHaveLength(2);
+      expect(logger.entries).toContainEqual({
+        level: 'warn',
+        message: expect.any(String) as string,
+        fields: { code: 'EACCES' },
+      });
+      expect(logger.contains(dirname(path))).toBe(false);
+    });
+  });
+
+  it('gets a copy under its final name only after it was flushed to disk', async () => {
+    await withDatabase(async (setup) => {
+      vi.mocked(fsyncSync).mockClear();
+      vi.mocked(renameSync).mockClear();
+      await upgradeAt(setup, day(1));
+      const [flushed = Infinity] = vi.mocked(fsyncSync).mock.invocationCallOrder;
+      const [named = 0] = vi.mocked(renameSync).mock.invocationCallOrder;
+      expect(flushed).toBeLessThan(named);
     });
   });
 });

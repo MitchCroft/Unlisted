@@ -131,6 +131,8 @@ export class Person {
   readonly home: string;
   /** Mail settings that replace the working ones, for example a wrong password or the port of a relay. */
   settings: MailEnvironment = {};
+  /** Variables that a tool call gets although the app refuses them, to see what upstream does. */
+  refusedByTheApp: Readonly<Record<string, string>> = {};
 
   private constructor(
     private readonly python: string,
@@ -346,8 +348,10 @@ export class Person {
   }
 
   private session(name: string, args: ToolArguments, options?: CallOptions): Promise<ToolResult> {
+    const { program, args: programArgs } = upstreamMcpCommand(this.python);
+    const variables = Object.entries(this.refusedByTheApp).map(([key, value]) => `${key}=${value}`);
     return new UpstreamMcpClient({
-      command: upstreamMcpCommand(this.python),
+      command: { program: '/usr/bin/env', args: [...variables, program, ...programArgs] },
       logger: new RecordingLogger(),
     }).withSession(this.job, (session) => session.callTool(name, args, options));
   }
