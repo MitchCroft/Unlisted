@@ -1266,6 +1266,14 @@ describe('[error-replies] a failure once the answer is on its way', () => {
       },
       'during',
     ],
+    [
+      'answers with what it reads',
+      ({ raw }, reply) => {
+        reply.raw.writeHead(200);
+        return pipeline(raw, reply.raw);
+      },
+      'during',
+    ],
   ])(
     'is not made up when the person leaves halfway through an upload and the handler %s',
     async (_name, work, when) => {
@@ -1320,6 +1328,36 @@ describe('[error-replies] a failure once the answer is on its way', () => {
       },
       'during',
       hungUp,
+    ],
+    [
+      'because it cuts the connection when the disk is full',
+      ({ raw }) => {
+        const reading = pipeline(raw, store());
+        const full = Object.assign(new Error(MARKER), { code: 'ENOSPC', syscall: 'write' });
+        raw.socket.destroy(full);
+        return reading;
+      },
+      'during',
+      hungUp,
+    ],
+    [
+      'because the place that it writes to closed too early, and the person leaves meanwhile',
+      async ({ raw }, reply) => {
+        const left = until(reply.raw, 'close');
+        reply.raw.writeHead(200).write('first');
+        const closing = new Writable({
+          write: () => {
+            closing.destroy();
+          },
+        });
+        try {
+          await pipeline(raw, closing);
+        } finally {
+          await left;
+        }
+      },
+      'during',
+      stopped,
     ],
     [
       'because it breaks off the request over another connection',
