@@ -116,7 +116,7 @@ Each point here and in section 5, and the alias From and Bcc in section 6, has a
 - **An out-of-office reply is `unclear` by itself.** It is `received` when its text also has receipt wording, such as "thank you for your email". An "Out of office:" or "Automatic reply:" subject does not make it `received`: "Automatic reply: I am out of the office until Monday" is `unclear`. Such a subject at the start of the text, or a mail marked as automatic by its headers, does one thing only: a reply that would be `refused` becomes `received`.
 - **The classifier moves fast.** `1.0.0.post202612161956` (16 Dec) reads 194 of the 915 texts differently from the pinned version, 35 of them as an answer that closes the request where the pinned version keeps it open. For example, it read "Your email address has been removed from our mailing list" as `done`. Most of the texts are upstream's tests for fixes made since, so a large difference is expected.
 - `classify` also takes rules a person taught, whether the mail was sent automatically, the letter that was answered and the company's name. The corpus uses none of these, so a real reply can be read differently: `read_reply` first removes sentences quoted from our own letters, then passes all four.
-- Newer request states exist beyond the first design: `suppressed`, `form_blocked`, `form_followup`, `id_wall`. They have no place in the status mapping yet (see `mapStatus`, which returns `unmapped`).
+- Newer request states exist beyond the first design: `suppressed`, `form_blocked`, `form_followup`, `id_wall`. `mapStatus` has a place for each.
 
 ### Reading the mailbox
 
@@ -141,6 +141,33 @@ Tested with the fake mail servers in `packages/upstream-adapter/src/mailbox/live
 - A demand that comes after a broker said "deleted" or "nothing held" changes nothing.
 - `fdb_read_reply` for a letter that is still a draft marks the letter as sent.
 - These points are covered by `packages/upstream-adapter/src/reply-rules/live-upstream.test.ts`.
+
+### Reminders, and answers that did not go
+
+- **Upstream reminds once.** `fdb_chase` (and `auto`) writes a reminder when the waiting time is over and the request has no `reminded` time. After that it never writes another.
+- **`reminded` is set when the reminder is written, not when it is sent.** While it waits, it is a `reminder` in `mail`. When it is sent, `reminded` is set again, to that moment. So a reminder has gone only if `reminded` is set and `mail` holds no `reminder` for the request.
+- **Then it waits 14 days from the sending** (`SILENCE_DAYS`) and names the regulator, where the place has one. While the reminder is still queued it names nobody, however long that takes. Where there is no regulator, nothing follows.
+- **The regulator is only in the answer to `fdb_chase`.** The request stays `sent`, so `state.json` does not show that the 14 days are over.
+- **The wait is in the request's own `due_at`, and can be longer than the number for the place.** For New Zealand the count pauses from 25 December to 15 January: a letter of 29 December 2026 is due after 52 days, while `DEADLINE_DAYS` says 35.
+- **Setting a reminder aside removes `reminded`,** so the next `fdb_chase` writes it again. A broker that the person skips gets none, **but answers to it are still written and sent**. Its form stays in the state `form`, although `fdb_forms` no longer lists it. No reminder goes either to a broker that upstream took off its list, or that is outside the regional coverage (read).
+- **Where the broker has no email address, the reminder becomes a form:** the request goes back to `form` with `reminded` set, and nothing is queued. Marking it as submitted sets `due_at` to 14 days later.
+- **A request is `answered` from the moment the answer is written, and stays so if the answer never goes.** Three cases look alike once the queue is empty:
+
+  | What became of the answer            | `answers`      | Last log line about it                   |
+  | ------------------------------------ | -------------- | ---------------------------------------- |
+  | Sent                                 | Names its kind | "Answer wants id sent."                  |
+  | Set aside                            | Kind removed   | "Answer wants id set aside, not sent."   |
+  | The broker has no address to send to | Names its kind | "Answer written (wants_id)." and no more |
+
+  In the third case the text is only in the answer to that one `fdb_read_reply` call, so the app has to keep it. `fdb_mark_sent` does not change such a request. It stays `answered` until something else changes it.
+
+  `answers` can also hold the kind of an earlier answer that did go, so only the log tells them apart.
+
+- **Upstream sets a waiting answer aside by itself** when a later reply makes it out of date. If that reply is a second "use our form" after the form was submitted, no new answer takes its place, and the request stays `answered`.
+- **`suppressed` can hide a waiting answer.** After a follow-up about a form was sent, a demand queues an answer. If the broker then reports an opt-out, the request becomes `suppressed` and the answer stays in the queue, and goes with the next send.
+- **An opt-out through a form settles a request that also asked for deletion.** The text for the form is the normal request, for California "delete all personal information". Upstream sends no reminder after it, but says "Deletion is unconfirmed" and counts it as "opted out, deletion unconfirmed". Only a phone company was asked for no more than an opt-out (read).
+- **`form_blocked` is not always a broken form.** It is also what follows when the person declines to give more details and there is no email thread.
+- These points are covered by `packages/upstream-adapter/src/reminders/live-upstream.test.ts`.
 
 ### Parts the app does not use
 

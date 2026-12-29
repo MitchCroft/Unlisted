@@ -64,6 +64,13 @@ const START_LOCK = 7_112_026;
  */
 const CONNECTION_LIMIT_MS = 30_000;
 
+/**
+ * How long a connection may be quiet before the system checks whether the other side still answers,
+ * so that a query does not wait for a server that is gone. It does not limit a slow query: a server
+ * that is still working answers the check.
+ */
+const KEEP_ALIVE_AFTER_MS = 30_000;
+
 type ConnectCallback = Parameters<pg.Pool['connect']>[0];
 
 /** Every query and transaction gets its connection through `connect`, also inside the driver. */
@@ -72,7 +79,12 @@ class LimitedPool extends pg.Pool {
     connectionString: string,
     private readonly limitMs: number,
   ) {
-    super({ connectionString, connectionTimeoutMillis: limitMs });
+    super({
+      connectionString,
+      connectionTimeoutMillis: limitMs,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: KEEP_ALIVE_AFTER_MS,
+    });
   }
 
   override connect(): Promise<pg.PoolClient>;

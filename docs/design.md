@@ -458,7 +458,7 @@ Form needed · form\
 They say deleted · done\
 Draft ready · draft\
 Sent and waiting · sent, acknowledged\
-They hold nothing · no\_record\
+They say they hold nothing · no\_record\
 Answer drafted · answered\
 Refused twice · refused\
 Complaint steps · from chase\
@@ -470,7 +470,7 @@ you submit\
 needs an answer\
 You act · Waiting on the broker · They say it is resolved · Needs escalation
 
-A broker bounce with no form on file ends as `bounced`. Replies classed `click_link` or `unclear` also need the user, but they are reply classes, not request states, so they appear as action cards (see Core workflows). Brokers that said done or nothing held are asked again after upstream's re-ask interval, so those two states are not permanent. Newer states also need a place in the mapping below: `suppressed` (opted out, deletion unconfirmed), `form_blocked` (on hold, no email follow-up), `form_followup` and `id_wall` (their only form demands ID). A `sent` request may be a submitted form rather than an email, so the adapter must read `via` before saying “emailed”.
+A broker bounce with no form on file ends as `bounced`. Replies classed `click_link` or `unclear` also need the user, but they are reply classes, not request states, so they appear as action cards (see Core workflows). Brokers that said done or nothing held are asked again after upstream's re-ask interval, so those two states are not permanent. A `sent` request may be a submitted form rather than an email, so the adapter must read `via` before saying “emailed”.
 
 ### State mapping
 
@@ -478,14 +478,33 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 | --- | --- | --- | --- |
 | Needs you | `draft` (also `draft` with a form sheet) | Draft ready, or Form needed | Review and approve the letter, or complete the broker's form and mark it submitted |
 | Needs you | `form` | Form needed | Complete the form personally, then mark it submitted |
-| Needs you | `answered`, while the answer is still unsent | Answer drafted | Review the answer to the broker |
-| Waiting on broker | `sent`, `acknowledged`, and `answered` once sent | Sent and waiting | None. Until the reminder has gone, shown as “we wait N days before a reminder”. Upstream reminds once. After that the request says that the reminder has gone; if 14 more days pass without a result, upstream names the regulator, where the place has one. N is upstream's number for the place, usually 30 or 45, and is never called a legal deadline: the letter gives the legal time where it has one. |
+| Needs you | `form_blocked` | Form problem: try again, or find a different way | The form failed, or the person declined to give it more details, and there is no email thread to follow up on. Try the form again, or look for another route |
+| Needs you | `form_followup`, and `answered` while the answer is still unsent | Answer drafted | Review the answer to the broker |
+| Needs you | `answered`, when upstream had no address to send the answer to | Answer not sent | Answer the broker personally |
+| Waiting on broker | `sent`, `acknowledged` | Sent and waiting, or Form submitted and waiting | None. See the notes below |
+| Waiting on broker | `answered`, once the answer went | Answer sent and waiting | None. See the notes below |
+| Waiting on broker | `answered`, when the answer was set aside, by the person or by upstream after a later reply | Answer set aside | None, but it says that the answer was not sent. See the notes below |
+| Waiting on broker | `suppressed`, for a request made by letter | They say you are opted out. Deletion not confirmed | None. See the notes below |
+| They say resolved | `suppressed`, for a request made through a form | They say you are opted out. Deletion not confirmed | None. The form asked for deletion too, but upstream treats the request as settled and sends no reminder |
+| They say resolved | `suppressed`, from the person's own phone company | They say you are opted out | None. The opt-out was all that was asked |
 | They say resolved | `done` | They say deleted | None. Asked again later. |
-| They say resolved | `no_record` | They hold nothing | None. Asked again later. |
+| They say resolved | `no_record` | They say they hold nothing | None. Asked again later. |
 | Needs escalation | `refused` | Refused twice | Approve the final notice, then follow the complaint guide |
-| Closed | `bounced` | Address dead | Use the form if one exists, otherwise nothing more can be done |
+| Needs escalation | `id_wall` | Their only form demands ID | Follow the complaint guide |
+| Closed | `bounced` | Their email address does not work | Use the form if one exists, otherwise nothing more can be done |
 
-Whether an `answered` request needs the user depends on the mail queue, so the adapter must read the queue as well as the request state.
+Each waiting request has a note that says what happens next. Upstream reminds **once**.
+
+| Reminder | Note |
+| --- | --- |
+| Not written | “We wait N days before a reminder.” |
+| Written, and still in the mail queue | “A reminder is written and waits to be sent.” |
+| Gone | “The reminder has gone. We wait 14 days after it for a result, then tell you who to complain to: …” Where the place has no regulator: “The reminder has gone. We have no regulator to name for this place.” |
+| None will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this broker.” |
+
+N is how long upstream waits for this request, taken from the request's own due date. It is usually 30 or 45, but can be longer than the number for the place: in New Zealand upstream does not count 25 December to 15 January, so a letter of 29 December waits 52 days, not 35. N is never called a legal deadline: the letter gives the legal time where it has one.
+
+Upstream marks a reminder as made when it writes it, and a request as `answered` when it writes the answer. So the adapter must read the mail queue as well as the request, and for an answer that is no longer queued also the request's log, which alone says whether it was sent or set aside. A state that a later upstream version adds is reported as unmapped until it has a place here. The words are in `packages/core/src/status/status-mapping.ts`.
 
 ### Dashboard requirements
 
@@ -521,7 +540,7 @@ The app holds mailbox credentials and personal details for several people, which
 | Abuse limits | Rate-limit logins, invite redemption, test-connection and run-now actions. Cap sends per person per day. |
 | Process isolation | Containers run as non-root with a read-only root filesystem where practical. Only the data volume is writable. No container-runtime socket is mounted. Jobs run as separate processes with a scrubbed environment. |
 | Error replies | One handler answers every error in the server's own words (`apps/server/src/http/errors.ts`). A reply never holds an error's message, a stored value, SQL, a stack trace or what the person sent. Input that fails its check is answered with the name of the field and what is wrong with it. |
-| Logging | No letter text, reply text, addresses or secrets at normal log levels. Job logs are scrubbed and expire. A request that fails with a 5xx status is logged with its method, the route's pattern, and the class and code of the error, nothing else. |
+| Logging | No letter text, reply text, addresses or secrets at normal log levels. Job logs are scrubbed and expire. A request that fails with a 5xx status is logged with its method, the route's pattern, and the class and code of the error, nothing else. The same goes for an answer that breaks off halfway and for a request that fails after it was answered, but not for a person who closes the page early. |
 | Telemetry | None. The app does not phone home and does not check for updates by itself. |
 | Retention | Stored reply text has a configurable retention. Attachments are never stored: the app points to the mailbox for them. Deleting a person deletes their folder, rows and queued notifications. |
 | Consent | Each person's onboarding records consent to send requests in their name. A parent or guardian gives it for a child. |

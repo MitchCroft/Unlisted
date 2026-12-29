@@ -1,5 +1,11 @@
 import { STATUS_CODES } from 'node:http';
-import type { FastifyInstance, FastifyReply, FastifyRequest, FastifyServerOptions } from 'fastify';
+import {
+  LogController,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+  type FastifyServerOptions,
+} from 'fastify';
 import type { Logger } from '@unlisted/core';
 
 /**
@@ -12,17 +18,28 @@ import type { Logger } from '@unlisted/core';
 export interface ErrorReplies {
   /** For errors that Fastify meets before it knows the route. No hook runs for those. */
   readonly beforeRouting: NonNullable<FastifyServerOptions['frameworkErrors']>;
+  /** For errors that Fastify meets when the answer is already on its way. */
+  readonly afterSending: LogController;
   /** Call it before any route or plug-in is added. */
   readonly install: (app: FastifyInstance) => void;
 }
 
 export function errorReplies(logger: Logger): ErrorReplies {
+  const log = failureLog(logger);
   const answer = (error: unknown, request: FastifyRequest, reply: FastifyReply): void => {
-    useLastResort(request, reply, logger);
+    if (reply.raw.headersSent) {
+      // Too late for a reply, whatever the status.
+      log.once('A request failed', error, request, reply);
+      // Cutting the connection shows that a part is missing. An answer that ended may still be on
+      // its way, and is complete.
+      if (!reply.raw.writableEnded) reply.raw.destroy();
+      return;
+    }
+    useLastResort(request, reply, log);
     const statusCode = statusOf(error);
     // Logged first, because sending the reply can throw.
     // Anything below 500 is about the request, not a fault of the server.
-    if (statusCode >= 500) logger.error('A request failed', describe(error, request));
+    if (statusCode >= 500) log.once('A request failed', error, request, reply);
     for (const name of ABOUT_THE_ABANDONED_BODY) {
       reply.removeHeader(name);
       // A stream that failed has its headers here already.
@@ -37,12 +54,112 @@ export function errorReplies(logger: Logger): ErrorReplies {
   };
   return {
     beforeRouting: answer,
+    afterSending: new FailuresAfterSending(log),
     install: (app) => {
       app.setErrorHandler(answer);
+      logThrowsAfterAnswering(app, log);
       // Fastify's own answer repeats the whole address, and with it the query.
       app.setNotFoundHandler((_request, reply) => reply.code(404).send(replyBody(404)));
     },
   };
+}
+
+const AFTER_THE_ANSWER = 'A request failed after it was answered';
+
+type LogFailure = (
+  message: string,
+  error: unknown,
+  request: FastifyRequest,
+  reply: FastifyReply,
+) => void;
+
+interface FailureLog {
+  readonly always: LogFailure;
+  /** Only the first failure of a request: one that breaks off an answer often causes others. */
+  readonly once: LogFailure;
+}
+
+function failureLog(logger: Logger): FailureLog {
+  const logged = new WeakSet<FastifyRequest>();
+  const always: LogFailure = (message, error, request, reply) => {
+    if (personLeft(error, reply)) return;
+    logged.add(request);
+    try {
+      logger.error(message, describeError(error, request));
+    } catch {
+      // There is nowhere left to report it, and the request and the server must carry on.
+    }
+  };
+  return {
+    always,
+    once: (message, error, request, reply) => {
+      if (!logged.has(request)) always(message, error, request, reply);
+    },
+  };
+}
+
+const CLOSED_EARLY = 'ERR_STREAM_PREMATURE_CLOSE';
+
+/**
+ * Whether the error only says that the person closed the page or lost the connection. A stream that
+ * stops too early gives the same code. But then the connection is still there, or was closed by us
+ * because of that error, which the socket remembers. And once the whole answer was sent, nobody left
+ * it early: Node calls it destroyed then too.
+ */
+function personLeft(error: unknown, reply: FastifyReply): boolean {
+  return (
+    property(error, 'code') === CLOSED_EARLY &&
+    reply.raw.destroyed &&
+    !reply.raw.writableFinished &&
+    property(property(reply.request.raw.socket, 'errored'), 'code') !== CLOSED_EARLY
+  );
+}
+
+/** Fastify tells only this object about these errors. Its own logger, which is off, gets the rest. */
+class FailuresAfterSending extends LogController {
+  constructor(private readonly log: FailureLog) {
+    super();
+  }
+
+  override streamError(error: unknown, request: FastifyRequest, reply: FastifyReply): void {
+    this.log.once('An answer broke off halfway', error, request, reply);
+  }
+
+  /** The answer to HEAD leaves the stream out, so it is complete. */
+  override headStreamError(error: unknown, request: FastifyRequest, reply: FastifyReply): void {
+    this.log.once(AFTER_THE_ANSWER, error, request, reply);
+  }
+
+  override promiseRejectedAfterSent(
+    error: unknown,
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ): void {
+    this.log.once(AFTER_THE_ANSWER, error, request, reply);
+  }
+
+  override requestCompleted(error: unknown, request: FastifyRequest, reply: FastifyReply): void {
+    if (error === undefined || error === null) return;
+    // Once everything was sent, only an `onResponse` hook can fail, which is a failure of its own.
+    const log = reply.raw.writableFinished ? this.log.always : this.log.once;
+    log(AFTER_THE_ANSWER, error, request, reply);
+  }
+}
+
+/** For a handler that is not async, Fastify reports only that there was a second answer. */
+function logThrowsAfterAnswering(app: FastifyInstance, log: FailureLog): void {
+  app.addHook('onRoute', (route) => {
+    const { handler } = route;
+    route.handler = function (request, reply) {
+      try {
+        return handler.call(this, request, reply);
+      } catch (error) {
+        if (!reply.sent) throw error;
+        log.once(AFTER_THE_ANSWER, error, request, reply);
+        return undefined;
+      }
+    };
+  });
 }
 
 const JSON_TYPE = 'application/json; charset=utf-8';
@@ -62,7 +179,7 @@ const ABOUT_THE_ABANDONED_BODY = [
  * first error on, `send` writes a fixed reply past all hooks. The error reply itself is the one call
  * that still goes the normal way.
  */
-function useLastResort(request: FastifyRequest, reply: FastifyReply, logger: Logger): void {
+function useLastResort(request: FastifyRequest, reply: FastifyReply, log: FailureLog): void {
   const normalSend = reply.send.bind(reply);
   let isErrorReply = true;
   reply.send = (payload?: unknown) => {
@@ -79,7 +196,7 @@ function useLastResort(request: FastifyRequest, reply: FastifyReply, logger: Log
       for (const name of raw.getHeaderNames()) raw.removeHeader(name);
       raw.writeHead(500, { 'content-type': JSON_TYPE }).end(JSON.stringify(replyBody(500)));
     }
-    logger.error('An error reply could not be sent as usual', describe(payload, request));
+    log.always('An error reply could not be sent as usual', payload, request, reply);
     return reply;
   };
 }
@@ -110,7 +227,7 @@ function replyBody(statusCode: number, explanation?: string) {
  * there libraries put what another server answered them, which says nothing about this request.
  */
 function statusOf(error: unknown): number {
-  if (!(error instanceof Error)) return 500;
+  if (!isError(error)) return 500;
   const statusCode = property(error, 'statusCode');
   return typeof statusCode === 'number' &&
     Number.isInteger(statusCode) &&
@@ -158,20 +275,41 @@ function namesIn(schemaPath: unknown): string[] {
   return names;
 }
 
-/** What the log may know about a failed request: the route's pattern, never the address itself. */
-function describe(error: unknown, request: FastifyRequest) {
+export interface ErrorDescription extends Readonly<Record<string, unknown>> {
+  readonly method: string;
+  readonly route: string | undefined;
+  /** The class of an error, or the type of anything else that was thrown. */
+  readonly error: string;
+  readonly code: string | undefined;
+}
+
+/**
+ * What the log may know about a failed request: the route's pattern, never the address itself.
+ * It takes anything that can be thrown, and never throws itself.
+ */
+export function describeError(error: unknown, request: FastifyRequest): ErrorDescription {
   return {
     method: request.method,
     route: request.routeOptions.url,
-    error: error instanceof Error ? classOf(error) : typeof error,
+    error: isError(error) ? classOf(error) : typeof error,
     code: codeOf(error),
   };
 }
 
+/** Real names and codes are shorter. Anything longer would only fill the log. */
+const LONGEST_NAME = 64;
+
 /** Comes from the class itself. What is set on the error, such as `name`, can be anything. */
 function classOf(error: Error): string {
-  const type = property(Object.getPrototypeOf(error), 'constructor');
-  return typeof type === 'function' ? type.name : 'Error';
+  let prototype: unknown;
+  try {
+    prototype = Object.getPrototypeOf(error);
+  } catch {
+    return 'Error';
+  }
+  const type = property(prototype, 'constructor');
+  const name = typeof type === 'function' ? property(type, 'name') : undefined;
+  return typeof name === 'string' ? name.slice(0, LONGEST_NAME) : 'Error';
 }
 
 /** Such as `ENOENT`, `FST_ERR_VALIDATION` or `23505`, which is how Postgres writes one. */
@@ -180,17 +318,27 @@ const CODE = /^(?:[A-Z][A-Z0-9_]*|[0-9A-Z]{5})$/;
 /** Drizzle wraps the driver's error, so the code can be further down. */
 function codeOf(error: unknown): string | undefined {
   let current = error;
-  for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
+  for (let depth = 0; depth < 5 && isError(current); depth += 1) {
     const code = property(current, 'code');
-    if (typeof code === 'string' && CODE.test(code)) return code;
+    if (typeof code === 'string' && code.length <= LONGEST_NAME && CODE.test(code)) return code;
     current = property(current, 'cause');
   }
   return undefined;
 }
 
+/** False if it cannot even be asked, which a proxy can bring about. */
+function isError(value: unknown): value is Error {
+  try {
+    return value instanceof Error;
+  } catch {
+    return false;
+  }
+}
+
 /** Undefined too if reading it throws, so that an odd error is still answered and logged. */
 function property(value: unknown, name: string): unknown {
-  if (typeof value !== 'object' || value === null) return undefined;
+  if ((typeof value !== 'object' && typeof value !== 'function') || value === null)
+    return undefined;
   try {
     return Reflect.get(value, name) as unknown;
   } catch {
