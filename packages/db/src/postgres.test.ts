@@ -315,6 +315,26 @@ describe('[database-version] Postgres database in which a name of the app is in 
     });
   });
 
+  it('is not one whose unique constraint becomes an index with the same name', async () => {
+    await withPendingMigration(async ({ connection, migrationsFolder }) => {
+      const backup = (): Promise<void> => Promise.resolve();
+      const start = { ...APP, migrationsFolder, backup };
+      await addMigration(migrationsFolder, '0002_constraint', [
+        'CREATE TABLE "later" (id integer, CONSTRAINT "later_one" UNIQUE ("id"))',
+        'ALTER TABLE "later" ADD CONSTRAINT "later_two" UNIQUE ("id")',
+      ]);
+      await preparePostgres(connection, start);
+      await addMigration(migrationsFolder, '0003_index', [
+        'ALTER TABLE "later" DROP CONSTRAINT "later_one", DROP CONSTRAINT "later_two"',
+        'CREATE UNIQUE INDEX "later_one" ON "later" ("id")',
+        'CREATE UNIQUE INDEX "later_two" ON "later" ("id")',
+      ]);
+      await expect(preparePostgres(connection, start)).resolves.toMatchObject({
+        dialect: 'postgres',
+      });
+    });
+  });
+
   it('is not one that stores the versions in another order', async () => {
     await withPendingMigration(async ({ client, connection, migrationsFolder }) => {
       await client.exec(`UPDATE database_version SET app_version = 'moved' WHERE version = 1`);

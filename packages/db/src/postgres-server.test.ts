@@ -708,6 +708,22 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
     });
   });
 
+  it('says plainly that a step needs a table that was moved out of public', async () => {
+    await withTempFolder(async (later) => {
+      await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+      await addMigration(later, '9999_later', [
+        'ALTER TABLE "job" ADD CONSTRAINT "job_later_fk" FOREIGN KEY ("person_id") REFERENCES "public"."person"("id")',
+      ]);
+      await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
+        await admin.query('ALTER TABLE person SET SCHEMA own');
+        const upgrade = { migrationsFolder: later, backup };
+        const shown = await refusal(admin, connectAsUser('public,own'), upgrade);
+        expect(shown).toContain('a step that does not fit this database (42P01): ALTER TABLE job');
+        expect(shown).toContain('moved out of the schema public: then move it back');
+      });
+    });
+  });
+
   it('says plainly that the name of a constraint is in use', async () => {
     await withTempFolder(async (later) => {
       await cp(migrationsFolderFor('postgres'), later, { recursive: true });

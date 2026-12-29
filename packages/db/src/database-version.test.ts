@@ -322,6 +322,30 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
 
   it.each([
     [
+      'the table is made anew',
+      [
+        'CREATE TABLE "new_reply" (id integer)',
+        'DROP TABLE "reply"',
+        'ALTER TABLE "new_reply" RENAME TO "reply"',
+      ],
+    ],
+    [
+      'the name is used again',
+      ['ALTER TABLE "reply" RENAME TO "older"', 'CREATE TABLE "reply" (id integer)'],
+    ],
+  ])('refuses a first start without a copy, also when later %s', async (_case, later) => {
+    await withDatabase(async ({ database, migrations }) => {
+      await database.run('CREATE TABLE reply (label text)');
+      await addMigration(migrations, 'later', later);
+      await expect(database.start(migrations, '0.1.0')).rejects.toThrow(
+        'names are already used in this database: reply.',
+      );
+      expect(await database.backups()).toBe(0);
+    });
+  });
+
+  it.each([
+    [
       'takes a name of the app again after a rename',
       ['ALTER TABLE event RENAME TO older', 'CREATE TABLE "event" (id integer)'],
     ],
@@ -342,6 +366,19 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
       'removes what has the name first',
       ['DROP TABLE IF EXISTS "extra"', 'CREATE TABLE "extra" (id integer)'],
     ],
+    [
+      'removes the index that has the name first',
+      ['DROP INDEX IF EXISTS "extra_idx"', 'CREATE INDEX "extra_idx" ON "event" ("person_id")'],
+    ],
+    [
+      'makes a table anew that had an index made by hand',
+      [
+        'CREATE TABLE "new_reply" (id integer, received_at integer)',
+        'DROP TABLE "reply"',
+        'ALTER TABLE "new_reply" RENAME TO "reply"',
+        'CREATE INDEX "by_hand_idx" ON "reply" ("received_at")',
+      ],
+    ],
     ['takes what is there', ['CREATE TABLE IF NOT EXISTS "extra" (id integer)']],
   ])('goes up when an upgrade %s', async (_case, statements) => {
     await withDatabase(async ({ database, migrations }) => {
@@ -350,7 +387,8 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
         'ALTER TABLE "first_name" RENAME TO "renamed"',
       ]);
       await database.start(migrations, '0.1.0');
-      await database.run('CREATE TABLE extra (label text)');
+      await database.run(`CREATE TABLE extra (label text); CREATE INDEX extra_idx ON extra (label);
+        CREATE INDEX by_hand_idx ON reply (received_at)`);
       await addMigration(migrations, 'later', statements);
       await database.start(migrations, '0.2.0');
       expect(await database.query(VERSIONS)).toHaveLength(current + 2);
