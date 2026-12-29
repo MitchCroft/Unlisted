@@ -274,3 +274,14 @@ export const auditEvent = sqliteTable(
     index('audit_event_occurred_idx').on(table.occurredAt),
   ],
 );
+
+/**
+ * One row for each migration that has run; the highest number is the version of the database. The
+ * migration history says the same thing in hashes, and a start refuses a database where they differ.
+ */
+export const databaseVersion = sqliteTable('database_version', {
+  version: integer('version').primaryKey(),
+  /** The version of the app that took this step. Null for a step from before the app recorded it. */
+  appVersion: text('app_version'),
+  appliedAt: time('applied_at'),
+});

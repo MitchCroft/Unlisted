@@ -4,7 +4,12 @@ import { openSqlite } from './sqlite.js';
 const [path = '', migrationsFolder = ''] = process.argv.slice(2);
 
 process.once('message', () => {
-  openSqlite({ path, migrationsFolder, clock: { now: () => new Date() } })
+  openSqlite({
+    path,
+    migrationsFolder,
+    clock: { now: () => new Date() },
+    appVersion: '0.0.0-test',
+  })
     .then(async (database) => {
       await database.close();
       return 'opened';
