@@ -13,10 +13,11 @@ export interface RecordedMigrations {
   readonly history: readonly string[];
   /**
    * What `database_version` holds as versions, lowest first. Another program may have made the table,
-   * so they need not be numbers. `absent` when nothing has that name, `name-taken` when something
-   * that is not the app's table has it, and `unreadable` when the table has no `version` column.
+   * so they need not be numbers. `absent` when nothing has that name, `out-of-sight` when only a
+   * schema that the connection does not look in has it, `name-taken` when something that is not the
+   * app's table has it, and `unreadable` when the table has no `version` column.
    */
-  readonly versions: readonly unknown[] | 'absent' | 'name-taken' | 'unreadable';
+  readonly versions: readonly unknown[] | 'absent' | 'out-of-sight' | 'name-taken' | 'unreadable';
   /** The app's columns of `database_version` that are missing or have another type. */
   readonly changedColumns: readonly string[];
 }
@@ -32,6 +33,37 @@ export function changedColumns(expected: readonly Column[], found: readonly Colu
   const plain = (type: string): string => type.toLowerCase().replaceAll(' ', '');
   const types = new Map(found.map(({ name, type }) => [name, plain(type)]));
   return expected.filter(({ name, type }) => types.get(name) !== plain(type)).map((c) => c.name);
+}
+
+const nameTaken = (name: string): Error =>
+  new Error(
+    `The name ${name} is already used by something else in this database, such as a view, ` +
+      'an index or a table spelled with capitals. Another program may have made it. ' +
+      'Use a database of its own for Unlisted, or restore a backup.',
+  );
+
+/** What has a name in the database. Only a `table` can be read and added to. */
+export type Holder = 'nothing' | 'table' | 'something-else';
+
+/**
+ * Whether there is a migration history to read. Refuses one that cannot be read or added to. That is
+ * never one that the app made: Drizzle and every version of the app make it with the same columns.
+ */
+export function hasHistory(
+  name: string,
+  holder: Holder,
+  expected: readonly Column[],
+  found: readonly Column[],
+): boolean {
+  if (holder === 'nothing') return false;
+  if (holder === 'something-else') throw nameTaken(name);
+  const changed = changedColumns(expected, found);
+  if (changed.length === 0) return true;
+  throw new Error(
+    `The table ${name}, which holds the migration history, does not have the columns that Unlisted ` +
+      `needs (${changed.join(', ')}). Another program may have made or changed it. ` +
+      'Use a database of its own for Unlisted, or restore a backup.',
+  );
 }
 
 export interface MigrationStep {
@@ -54,7 +86,7 @@ export interface VersionRow {
 }
 
 /** The migration that adds `database_version`. A database from before it has only the history. */
-const FIRST_NUMBERED_VERSION = 2;
+export const FIRST_NUMBERED_VERSION = 2;
 
 const numbersUpTo = (version: number): number[] =>
   version < FIRST_NUMBERED_VERSION ? [] : Array.from({ length: version }, (_, i) => i + 1);
@@ -76,11 +108,20 @@ export function planMigrations(
 ): MigrationPlan {
   const version = history.length;
   const known = readMigrationFiles({ migrationsFolder });
-  if (versions === 'name-taken') {
+  if (version > 0 && history[0] !== known[0]?.hash) {
     throw new Error(
-      'The name database_version is already used by something else in this database, such as a view, ' +
-        'an index or a table spelled with capitals. Another program may have made it. ' +
+      'The migration history in this database does not begin with the first step of Unlisted, so ' +
+        'another program that uses Drizzle, or a different version of Unlisted, may have made it. ' +
         'Use a database of its own for Unlisted, or restore a backup.',
+    );
+  }
+  if (versions === 'name-taken') throw nameTaken('database_version');
+  if (versions === 'out-of-sight') {
+    throw new Error(
+      `This database has a migration history (migrations recorded: ${String(version)}), but Unlisted ` +
+        'cannot see its table database_version. A table with that name is in a schema that is not in ' +
+        'the search path of the connection, or that its Postgres user may not use. Correct the ' +
+        'search path or the rights of the user. Restore a backup if it is not the table of Unlisted.',
     );
   }
   if (versions === 'unreadable') {
