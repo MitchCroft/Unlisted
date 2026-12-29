@@ -330,13 +330,13 @@ describe('[isolation-rule-2] a failed check is logged without what was thrown', 
     expect(await refusalFor(error)).toHaveLength(1);
   });
 
-  it('and refused all the same when even its type cannot be read', async () => {
+  it('when even the type of the error cannot be read', async () => {
     const error = new Proxy(new Error(MARKER), {
       getPrototypeOf: () => {
         throw new Error(MARKER);
       },
     });
-    await refusalFor(error);
+    expect(await refusalFor(error)).toHaveLength(1);
   });
 
   it('and refused all the same when the logger fails', async () => {

@@ -14,6 +14,7 @@ import {
   type Actor,
   type Logger,
 } from '@unlisted/core';
+import { describeError } from '../errors.js';
 import {
   changedInput,
   dropIgnoredQuery,
@@ -195,13 +196,9 @@ export function installAccessGate(
 function logFailedCheck(error: unknown, request: FastifyRequest, logger: Logger): void {
   try {
     // Database errors can repeat stored values, so only the kind of error is recorded.
-    logger.error('Access check failed, request refused', {
-      method: request.method,
-      route: request.routeOptions.url,
-      error: error instanceof Error ? error.name : typeof error,
-    });
+    logger.error('Access check failed, request refused', describeError(error, request));
   } catch {
-    // Reading an odd error can throw, and so can the logger. There is nowhere left to report it.
+    // There is nowhere left to report it.
   }
 }
 
