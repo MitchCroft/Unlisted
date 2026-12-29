@@ -12,10 +12,26 @@ export interface RecordedMigrations {
   /** The hash of each migration that has run, oldest first. */
   readonly history: readonly string[];
   /**
-   * The numbers in `database_version`, lowest first. `absent` when there is no such table, and
-   * `unreadable` when it has no `version` column, for example because another program made it.
+   * What `database_version` holds as versions, lowest first. Another program may have made the table,
+   * so they need not be numbers. `absent` when nothing has that name, `name-taken` when something
+   * that is not the app's table has it, and `unreadable` when the table has no `version` column.
    */
-  readonly versions: readonly number[] | 'absent' | 'unreadable';
+  readonly versions: readonly unknown[] | 'absent' | 'name-taken' | 'unreadable';
+  /** The app's columns of `database_version` that are missing or have another type. */
+  readonly changedColumns: readonly string[];
+}
+
+export interface Column {
+  readonly name: string;
+  readonly type: string;
+}
+
+/** The names of the expected columns that are not there with the same type. */
+export function changedColumns(expected: readonly Column[], found: readonly Column[]): string[] {
+  // The two sides differ in capitals and spaces: `timestamp (3)` in a migration is `timestamp(3)`.
+  const plain = (type: string): string => type.toLowerCase().replaceAll(' ', '');
+  const types = new Map(found.map(({ name, type }) => [name, plain(type)]));
+  return expected.filter(({ name, type }) => types.get(name) !== plain(type)).map((c) => c.name);
 }
 
 export interface MigrationStep {
@@ -43,6 +59,10 @@ const FIRST_NUMBERED_VERSION = 2;
 const numbersUpTo = (version: number): number[] =>
   version < FIRST_NUMBERED_VERSION ? [] : Array.from({ length: version }, (_, i) => i + 1);
 
+/** Anything but a number may be another program's data, so it is not repeated in a message. */
+const describeVersion = (value: unknown): string =>
+  Number.isInteger(value) ? String(value) : 'not a whole number';
+
 /**
  * Works out which migrations are waiting. The version of a database is how many have run.
  *
@@ -52,10 +72,17 @@ const numbersUpTo = (version: number): number[] =>
  */
 export function planMigrations(
   migrationsFolder: string,
-  { history, versions }: RecordedMigrations,
+  { history, versions, changedColumns: changed }: RecordedMigrations,
 ): MigrationPlan {
   const version = history.length;
   const known = readMigrationFiles({ migrationsFolder });
+  if (versions === 'name-taken') {
+    throw new Error(
+      'The name database_version is already used by something else in this database, such as a view, ' +
+        'an index or a table spelled with capitals. Another program may have made it. ' +
+        'Use a database of its own for Unlisted, or restore a backup.',
+    );
+  }
   if (versions === 'unreadable') {
     throw new Error(
       'The table database_version has no version column, so the version of this database cannot be ' +
@@ -65,7 +92,8 @@ export function planMigrations(
     );
   }
   // An empty table is refused too: this app never leaves one.
-  const recorded = versions === 'absent' ? versions : versions.join(', ') || 'none';
+  const recorded =
+    versions === 'absent' ? versions : versions.map(describeVersion).join(', ') || 'none';
   if (recorded !== (numbersUpTo(version).join(', ') || 'absent')) {
     throw new Error(
       `The database's version number does not match its migration history (versions recorded: ` +
@@ -86,6 +114,13 @@ export function planMigrations(
         `app has, which supports up to version ${String(known.length)}. It was migrated by a ` +
         'newer or different version of Unlisted. ' +
         'Run that version, or restore the backup taken before the upgrade.',
+    );
+  }
+  // Last, because a newer version may have changed the table itself, and that is what to say then.
+  if (changed.length > 0) {
+    throw new Error(
+      `The table database_version has been changed (columns: ${changed.join(', ')}), so an upgrade ` +
+        'could not be recorded in it. Restore a backup.',
     );
   }
   return {
