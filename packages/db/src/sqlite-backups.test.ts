@@ -1132,7 +1132,7 @@ describe('[backup-retention] A copy that is not what its name says', () => {
   });
 });
 
-describe('[backup-retention] A copy that cannot be used to go back', () => {
+describe('[backup-retention] A copy that is damaged or cannot be read', () => {
   /** An entry of the one warning about such copies. */
   const entry = (daysAgo: number, code: string, version = current): unknown => ({
     version,
@@ -1151,7 +1151,9 @@ describe('[backup-retention] A copy that cannot be used to go back', () => {
       const before = await left();
       const warning = {
         level: 'warn',
-        message: expect.stringContaining('damaged or cannot be read') as string,
+        message: expect.stringContaining(
+          'are damaged or could not be read at this start',
+        ) as string,
         fields: {
           count: 4,
           copies: [
@@ -1184,6 +1186,33 @@ describe('[backup-retention] A copy that cannot be used to go back', () => {
         },
       ]);
       expect(logger.contains(dirname(path))).toBe(false);
+    });
+  });
+
+  // Somebody who took it for damaged could delete the only way back.
+  it('is not called useless when another program has locked it, because it can be whole', async () => {
+    await withDatabase(async ({ path, backups, logger, restart, putWhole, left }) => {
+      putWhole(copyName(1), copyName(2));
+      const other = new Database(join(backups, copyName(1)));
+      try {
+        other.exec('BEGIN EXCLUSIVE');
+        await restart();
+      } finally {
+        other.close();
+      }
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.stringContaining('may still be good') as string,
+          fields: { count: 1, copies: [entry(1, 'SQLITE_BUSY')] },
+        },
+      ]);
+      expect(logger.contains('cannot be used')).toBe(false);
+      expect(logger.contains(dirname(path))).toBe(false);
+      expect(await left()).toEqual(sorted(copyName(1), copyName(2)));
+      logger.entries.length = 0;
+      await restart();
+      expect(logger.entries).toEqual([]);
     });
   });
 
