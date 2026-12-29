@@ -21,7 +21,7 @@ The principles are in [../design.md](../design.md), Testing strategy. This is th
 | Integration            | Server, worker, database and adapter with a test SMTP/IMAP server, mock OIDC provider and fake ntfy | `apps/server` (planned)                                                    |
 | Isolation and security | Start-up gate: every route declares its access. Matrix from the route list (planned)                | `apps/server/src/http/access`, `http/isolation` (planned)                  |
 | End-to-end UI          | Playwright, phone-sized screen                                                                      | `apps/web` (planned)                                                       |
-| Replay                 | Reply corpus and letter snapshots                                                                   | `fixtures/reply-corpus` and `packages/upstream-adapter` (planned)          |
+| Replay                 | Reply corpus; letter snapshots (planned)                                                            | `fixtures/reply-corpus` and `packages/upstream-adapter/src/reply-corpus`   |
 
 ## Commands
 

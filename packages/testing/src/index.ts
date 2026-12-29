@@ -3,3 +3,4 @@ export * from './fake-access-repository.js';
 export * from './recording-logger.js';
 export * from './sequential-id-generator.js';
 export * from './fake-upstream-gateway.js';
+export * from './mail/index.js';
