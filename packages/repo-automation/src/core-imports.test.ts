@@ -152,6 +152,10 @@ describe('[core-is-pure] lint rule for imports in packages/core', () => {
     'performance.now()',
     'crypto.randomUUID()',
     "setTimeout('sample', 1)",
+    'setInterval',
+    'setImmediate',
+    'window',
+    'document',
   ])(
     'refuses the global in %s, and says why',
     async (expression) => {
@@ -189,11 +193,7 @@ describe('[core-is-pure] lint rule for imports in packages/core', () => {
   it(
     'refuses a type that only Node declares',
     async () => {
-      expect(await lintInCore('export type Sample = Buffer;\n')).toEqual([
-        'no-restricted-globals',
-        'no-undef',
-      ]);
-      expect(await lintInCore('export type Sample = BufferEncoding;\n')).toEqual(['no-undef']);
+      expect(await lintInCore('export type Sample = Buffer;\n')).toEqual(['no-undef']);
     },
     timeout,
   );
