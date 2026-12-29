@@ -1,9 +1,15 @@
+import { EventEmitter } from 'node:events';
 import { connect } from 'node:net';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
-import type { FastifyRequest, FastifySchema, RouteHandlerMethod } from 'fastify';
+import {
+  LogController,
+  type FastifyRequest,
+  type FastifySchema,
+  type RouteHandlerMethod,
+} from 'fastify';
 import { asAccountId } from '@unlisted/core';
 import {
   FakeAccessRepository,
@@ -789,6 +795,372 @@ describe('[error-replies] a failure once the answer is on its way', () => {
       entry('A request failed'),
       entry(afterAnswer),
     ]);
+  });
+
+  /** Unlike `once` of Node, this does not fail when there is an error first. */
+  const until = (source: EventEmitter, event: string) =>
+    new Promise((resolve) => source.once(event, resolve));
+
+  /** Waits for what is still to be logged, however slow the machine is. */
+  const logged = (entries: readonly object[], expected: readonly object[]) =>
+    vi.waitFor(
+      () => {
+        expect(entries).toEqual(expected);
+      },
+      { timeout: 3_000 },
+    );
+
+  /** Asks and leaves, before the answer or in the middle of it, and gives what is logged. */
+  async function leave(
+    hook: object,
+    handler: RouteHandlerMethod,
+    when: 'before' | 'during' = 'before',
+  ) {
+    const { app, logger } = setup();
+    let gone: Promise<unknown> = Promise.resolve();
+    app.get('/thing/:id', { ...open, ...hook }, function (request, reply) {
+      gone = until(request.raw, 'close');
+      if (when === 'before') socket.destroy();
+      return handler.call(this, request, reply);
+    });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const { port } = app.server.address() as { port: number };
+    const socket = connect(port, '127.0.0.1');
+    socket.once('data', () => socket.destroy());
+    try {
+      socket.write(`GET /thing/${MARKER} HTTP/1.1\r\nhost: localhost\r\n\r\n`);
+      await until(socket, 'close');
+      await gone;
+      return logger.entries;
+    } finally {
+      await app.close();
+    }
+  }
+
+  const hookOfAbort = 'A hook for a request that broke off failed';
+  const neverAnswers = () => new Promise(() => undefined);
+  const neverAsked = () => 'never asked';
+
+  it.each<[string, (request: unknown, done: (error: Error) => void) => unknown, object]>([
+    ['rejects', () => Promise.reject(queryError()), {}],
+    [
+      'throws',
+      () => {
+        throw queryError();
+      },
+      {},
+    ],
+    [
+      'reports an error',
+      (_request, done) => {
+        done(queryError());
+      },
+      {},
+    ],
+    // The same code as when the person leaves, but this is about the work of the hook.
+    ['rejects because its own work stops too early', () => ownWork(), stopped],
+    [
+      'rejects with nothing',
+      () => Promise.reject(undefined as unknown as Error),
+      { error: 'FastifyError', code: 'FST_ERR_SEND_UNDEFINED_ERR' },
+    ],
+  ])('is logged once when an onRequestAbort hook %s', async (_name, onRequestAbort, fields) => {
+    const entries = await leave({ onRequestAbort }, neverAnswers);
+    await logged(entries, [entry(hookOfAbort, fields)]);
+  });
+
+  it('is logged next to that of an onRequestAbort hook, whichever comes first', async () => {
+    const hook = { onRequestAbort: () => Promise.reject(new Error(MARKER)) };
+    const ofHook = entry(hookOfAbort, { error: 'Error', code: undefined });
+    const later = await leave(hook, async (request) => {
+      await until(request.raw, 'close');
+      throw queryError();
+    });
+    await logged(later, [ofHook, entry('A request failed')]);
+    const { entries } = await ask((_request, reply) => reply.send(failing()), { hook });
+    await logged(entries, [entry(brokenOff), ofHook]);
+  });
+
+  const ofTrailer = 'A trailer of an answer failed';
+
+  type Trailer = (reply: Reply, payload: unknown, done: (error: Error) => void) => unknown;
+
+  it.each<[string, Trailer, object]>([
+    ['rejects', () => Promise.reject(queryError()), {}],
+    [
+      'reports an error',
+      (_reply, _payload, done) => {
+        done(queryError());
+      },
+      {},
+    ],
+    ['rejects because its own work stops too early', () => ownWork(), stopped],
+  ])('is logged once when a trailer %s', async (_name, trailer, fields) => {
+    for (const payload of [() => 'done', () => Readable.from(['done'])]) {
+      const { status, body, entries } = await ask((_request, reply) =>
+        reply.trailer('x-sum', trailer).send(payload()),
+      );
+      expect([status, body]).toEqual([200, 'done']);
+      expect(entries).toEqual([entry(ofTrailer, fields)]);
+    }
+  });
+
+  it('is logged next to that of a trailer', async () => {
+    const { body, entries } = await ask(async (_request, reply) => {
+      void reply.trailer('x-sum', () => Promise.reject(new Error(MARKER))).send('done');
+      await until(reply.raw, 'finish');
+      throw queryError();
+    });
+    expect(body).toBe('done');
+    await logged(entries, [
+      entry(ofTrailer, { error: 'Error', code: undefined }),
+      entry(afterAnswer),
+    ]);
+  });
+
+  const limited = { hook: { handlerTimeout: 100 } };
+  const timedOut = { error: 'FastifyError', code: 'FST_ERR_HANDLER_TIMEOUT' };
+
+  it.each<[string, (reply: Reply, request: FastifyRequest) => unknown]>([
+    ['a stream', (reply) => reply.send(endless())],
+    ['a web stream', (reply) => reply.send(Readable.toWeb(endless()))],
+    [
+      'a stream that listens to the limit',
+      (reply, { signal }) =>
+        reply.send(
+          Readable.from(
+            (async function* () {
+              yield 'first';
+              await wait(5_000, undefined, { signal });
+            })(),
+            { signal },
+          ),
+        ),
+    ],
+    ['a stream that the handler writes itself', (reply) => pipeline(endless(), reply.raw)],
+    [
+      'an answer that the handler never ends',
+      (reply) => {
+        reply.raw.writeHead(200).write('first');
+        return new Promise(() => undefined);
+      },
+    ],
+    [
+      'an answer whose handler rejects at the limit',
+      async (reply, { signal }) => {
+        reply.raw.writeHead(200).write('first');
+        await wait(5_000, undefined, { signal });
+      },
+    ],
+  ])("is logged once when the route's time limit cuts off %s", async (_name, handler) => {
+    const { status, body, entries } = await ask(
+      (request, reply) => handler(reply, request),
+      limited,
+    );
+    expect([status, body]).toEqual([200, undefined]);
+    expect(entries).toEqual([entry(brokenOff, timedOut)]);
+  });
+
+  it('is logged once when the time limit cuts off a stream that a hook answers with', async () => {
+    const preHandler = (_request: unknown, reply: Reply) => reply.send(endless());
+    const hook = { ...limited.hook, preHandler };
+    const { body, entries } = await ask(() => 'never asked', { hook });
+    expect([body, entries]).toEqual([undefined, [entry(brokenOff, timedOut)]]);
+  });
+
+  it.each<[string, object, (reply: Reply) => unknown]>([
+    ['before the answer has started', {}, () => undefined],
+    [
+      'before the answer has started and a hook delays it',
+      { onError: () => wait(5) },
+      () => undefined,
+    ],
+    [
+      'before an answer with a trailer has started',
+      {},
+      (reply) => reply.trailer('x-sum', () => Promise.resolve('made-up')),
+    ],
+  ])('is logged once when the time limit passes %s', async (_name, hook, prepare) => {
+    const handler: RouteHandlerMethod = async (_request, reply) => {
+      prepare(reply);
+      await until(reply.raw, 'finish');
+      throw queryError();
+    };
+    const { status, entries } = await ask(handler, { hook: { ...limited.hook, ...hook } });
+    expect(status).toBe(503);
+    expect(entries).toEqual([entry('A request failed', timedOut)]);
+  });
+
+  it('is not made up when a handler ends its answer in time, or at the limit', async () => {
+    const inTime = await ask((_request, reply) => reply.send(Readable.from(['done'])), limited);
+    expect([inTime.body, inTime.entries]).toEqual(['done', []]);
+    const atTheLimit = await ask((request, reply) => {
+      request.signal.addEventListener('abort', () => reply.raw.end('done'));
+      reply.raw.writeHead(200).flushHeaders();
+      return new Promise(() => undefined);
+    }, limited);
+    expect([atTheLimit.body, atTheLimit.entries]).toEqual(['done', []]);
+  });
+
+  it('is not made up when a listener takes over the answer at the limit and ends it later', async () => {
+    const { body, entries } = await ask((request, reply) => {
+      request.signal.addEventListener('abort', () => {
+        reply.hijack();
+        setImmediate(() => reply.raw.end('last'));
+      });
+      reply.raw.writeHead(200).write('first ');
+      return new Promise(() => undefined);
+    }, limited);
+    expect([body, entries]).toEqual(['first last', []]);
+  });
+
+  it('is not made up when the person leaves before the time limit', async () => {
+    const handler: RouteHandlerMethod = (_request, reply) => reply.send(endless());
+    expect(await leave({ handlerTimeout: 60_000 }, handler, 'during')).toEqual([]);
+  });
+
+  const answersFirst = async (_request: unknown, reply: Reply) => {
+    void reply.send('done');
+    await until(reply.raw, 'finish');
+    throw queryError();
+  };
+
+  it('is logged once when a hook fails while the stream that it answers with is on its way', async () => {
+    const preHandler = async (_request: unknown, reply: Reply) => {
+      const stream = endless();
+      void reply.send(stream);
+      // By the second part, the first one has been sent.
+      await until(stream, 'data');
+      await until(stream, 'data');
+      throw queryError();
+    };
+    const { status, body, entries } = await ask(neverAsked, { hook: { preHandler } });
+    expect([status, body]).toEqual([200, undefined]);
+    expect(entries).toEqual([entry('A request failed')]);
+  });
+
+  // Fastify tells nobody about these. If one of them starts to be logged, Fastify has changed:
+  // take it off the list in the comment on `ErrorReplies`.
+  it.each<[string, object, RouteHandlerMethod, number, object[]]>([
+    ['onRequest hook that has answered', { onRequest: answersFirst }, neverAsked, 200, []],
+    ['preParsing hook that has answered', { preParsing: answersFirst }, neverAsked, 200, []],
+    ['preValidation hook that has answered', { preValidation: answersFirst }, neverAsked, 200, []],
+    ['preHandler hook that has answered', { preHandler: answersFirst }, neverAsked, 200, []],
+    [
+      'onError hook',
+      { onError: () => Promise.reject(new Error(MARKER)) },
+      throws(queryError()),
+      500,
+      [entry('A request failed')],
+    ],
+  ])(
+    'is not logged yet when it is that of an %s',
+    async (_name, hook, handler, status, entries) => {
+      const answer = await ask(handler, { hook });
+      expect([answer.status, answer.entries]).toEqual([status, entries]);
+    },
+  );
+
+  it('is not logged yet when an onRequestAbort hook throws nothing', async () => {
+    const nothing: unknown = undefined;
+    const onRequestAbort = vi.fn(() => {
+      throw nothing;
+    });
+    expect(await leave({ onRequestAbort }, neverAnswers)).toEqual([]);
+    expect(onRequestAbort).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not logged yet when a trailer rejects with nothing', async () => {
+    const trailer = vi.fn(() => Promise.reject(undefined as unknown as Error));
+    const { body, entries } = await ask((_request, reply) =>
+      reply.trailer('x-sum', trailer).send('done'),
+    );
+    expect([body, entries]).toEqual(['done', []]);
+    expect(trailer).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not logged yet when it is that of an onTimeout hook', async () => {
+    const ran = new EventEmitter();
+    const hook = {
+      onTimeout: () => {
+        ran.emit('hook');
+        return Promise.reject(queryError());
+      },
+    };
+    const { app, logger } = setup();
+    let hookRan: Promise<unknown> | undefined;
+    app.get('/thing', { ...open, ...hook }, async (request) => {
+      hookRan = until(ran, 'hook');
+      request.raw.socket.setTimeout(20);
+      await hookRan;
+    });
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      await expect(fetch(`${address}/thing`)).rejects.toThrow('fetch failed');
+      expect(hookRan).toBeDefined();
+      await hookRan;
+    } finally {
+      await app.close();
+    }
+    expect(logger.entries).toEqual([]);
+  });
+
+  // The tests above cannot see a failure that a later Fastify reports in a new way, because nothing
+  // here would listen. If this one fails, see whether `FailuresAfterSending` needs the new method.
+  it('reaches us from Fastify only through the methods that we know', () => {
+    const methods = Object.getOwnPropertyNames(LogController.prototype);
+    expect(methods.sort()).toEqual([
+      'clientError',
+      'constructor',
+      'defaultErrorLog',
+      'fourOhFourFallback',
+      'headStreamError',
+      'headersAlreadySent',
+      'incomingRequest',
+      'isLogDisabled',
+      'notFoundInNotFoundHandler',
+      'onListenHookError',
+      'onRequestAbortError',
+      'promiseRejectedAfterSent',
+      'replyAlreadySent',
+      'replyThenRejection',
+      'requestCompleted',
+      'routeNotFound',
+      'serializerError',
+      'serverListening',
+      'serviceUnavailable',
+      'streamError',
+      'streamHeadersAlreadySent',
+      'streamPayloadNotClosable',
+      'trailerError',
+      'writeHeadError',
+    ]);
+  });
+
+  it('is none when a time limit passes for a request with a body, where Fastify drops it', async () => {
+    const { app, logger } = setup();
+    const schema = { body: { type: 'string' } };
+    const limit = 20;
+    app.post('/thing', { ...open, schema, handlerTimeout: limit }, async () => {
+      // Started after the limit and no shorter, so it cannot end first.
+      await wait(limit + 1);
+      return 'done';
+    });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const { port } = app.server.address() as { port: number };
+    const socket = connect(port, '127.0.0.1').setEncoding('utf8');
+    try {
+      // In one piece, so that the limit cannot pass before the body is there.
+      socket.write(
+        'POST /thing HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n' +
+          'content-type: application/json\r\ncontent-length: 2\r\n\r\n""',
+      );
+      const answer = (await socket.toArray()).join('');
+      expect(answer).toMatch(/^HTTP\/1\.1 200 OK\r\n[^]*done$/);
+    } finally {
+      await app.close();
+    }
+    expect(logger.entries).toEqual([]);
   });
 
   it.each<[string, (reply: Reply) => unknown]>([

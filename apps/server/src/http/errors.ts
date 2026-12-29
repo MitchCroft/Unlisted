@@ -14,6 +14,27 @@ import type { Logger } from '@unlisted/core';
  *
  * A handler that has something useful to say sends that reply itself, as in
  * `reply.code(409).send({ ... })`. An error thrown with a `statusCode` keeps only the status.
+ *
+ * A request that fails through a fault of the server is logged, except for the failures in this list.
+ * The app has none of them today. Whoever adds one must catch its errors and log them, with
+ * `describeError`:
+ *
+ * - an `onError` or `onTimeout` hook that fails
+ * - an `onRequest`, `preParsing`, `preValidation` or `preHandler` hook that fails when its answer has
+ *   already ended
+ * - an `onRequestAbort` hook that throws nothing, as in `throw undefined`, and a trailer that rejects
+ *   with nothing, which also sends the word "undefined"
+ * - a handler that fails after an `onResponse` hook of the same request has failed (#262)
+ *
+ * We drop the last one ourselves. Fastify tells nobody about the others. The tests notice if that
+ * changes, but not if a later Fastify starts to drop something else.
+ *
+ * Also know this before you use one of these:
+ *
+ * - A trailer can stop the whole server: if it throws after a stream, or gives a value that no header
+ *   can hold, nothing catches that. Let it reject with an error, or report one.
+ * - Once Fastify has read the body of a request, a `handlerTimeout` no longer passes, `onRequestAbort`
+ *   hooks no longer run, and `request.signal` is aborted although the person is still there.
  */
 export interface ErrorReplies {
   /** For errors that Fastify meets before it knows the route. No hook runs for those. */
@@ -58,6 +79,7 @@ export function errorReplies(logger: Logger): ErrorReplies {
     install: (app) => {
       app.setErrorHandler(answer);
       logThrowsAfterAnswering(app, log);
+      logTimeLimits(app, log);
       // Fastify's own answer repeats the whole address, and with it the query.
       app.setNotFoundHandler((_request, reply) => reply.code(404).send(replyBody(404)));
     },
@@ -65,6 +87,7 @@ export function errorReplies(logger: Logger): ErrorReplies {
 }
 
 const AFTER_THE_ANSWER = 'A request failed after it was answered';
+const BROKE_OFF = 'An answer broke off halfway';
 
 type LogFailure = (
   message: string,
@@ -77,20 +100,26 @@ interface FailureLog {
   readonly always: LogFailure;
   /** Only the first failure of a request: one that breaks off an answer often causes others. */
   readonly once: LogFailure;
+  /** A failure that counts by itself, whatever else is logged and whether or not the person left. */
+  readonly apart: LogFailure;
 }
 
 function failureLog(logger: Logger): FailureLog {
   const logged = new WeakSet<FastifyRequest>();
-  const always: LogFailure = (message, error, request, reply) => {
-    if (personLeft(error, reply)) return;
-    logged.add(request);
+  const apart: LogFailure = (message, error, request) => {
     try {
       logger.error(message, describeError(error, request));
     } catch {
       // There is nowhere left to report it, and the request and the server must carry on.
     }
   };
+  const always: LogFailure = (message, error, request, reply) => {
+    if (personLeft(error, reply)) return;
+    logged.add(request);
+    apart(message, error, request, reply);
+  };
   return {
+    apart,
     always,
     once: (message, error, request, reply) => {
       if (!logged.has(request)) always(message, error, request, reply);
@@ -122,7 +151,7 @@ class FailuresAfterSending extends LogController {
   }
 
   override streamError(error: unknown, request: FastifyRequest, reply: FastifyReply): void {
-    this.log.once('An answer broke off halfway', error, request, reply);
+    this.log.once(BROKE_OFF, error, request, reply);
   }
 
   /** The answer to HEAD leaves the stream out, so it is complete. */
@@ -144,6 +173,14 @@ class FailuresAfterSending extends LogController {
     const log = reply.raw.writableFinished ? this.log.always : this.log.once;
     log(AFTER_THE_ANSWER, error, request, reply);
   }
+
+  override onRequestAbortError(error: unknown, request: FastifyRequest, reply: FastifyReply): void {
+    this.log.apart('A hook for a request that broke off failed', error, request, reply);
+  }
+
+  override trailerError(error: unknown, request: FastifyRequest, reply: FastifyReply): void {
+    this.log.apart('A trailer of an answer failed', error, request, reply);
+  }
 }
 
 /** For a handler that is not async, Fastify reports only that there was a second answer. */
@@ -159,6 +196,31 @@ function logThrowsAfterAnswering(app: FastifyInstance, log: FailureLog): void {
         return undefined;
       }
     };
+  });
+}
+
+/**
+ * A time limit that passes when the answer has started cuts the connection. Fastify gives the reason
+ * only to the request's signal. All else that follows looks as if the person had left, or as if
+ * something else had failed.
+ */
+function logTimeLimits(app: FastifyInstance, log: FailureLog): void {
+  // The first hook, so its listener comes before those of the route.
+  app.addHook('onRequest', (request, reply, done) => {
+    if (request.routeOptions.handlerTimeout > 0) {
+      const { signal } = request;
+      signal.addEventListener('abort', () => {
+        if (property(signal.reason, 'code') !== 'FST_ERR_HANDLER_TIMEOUT') return;
+        // Another listener may still end the answer. This comes before what the cut itself causes.
+        process.nextTick(() => {
+          // An answer that had not started becomes an error reply, and is logged there.
+          // Fastify too leaves an answer alone that was ended or taken over by then.
+          if (!reply.raw.headersSent || reply.sent) return;
+          log.once(BROKE_OFF, signal.reason, request, reply);
+        });
+      });
+    }
+    done();
   });
 }
 
