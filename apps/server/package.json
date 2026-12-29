@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@unlisted/core": "*",
+    "@unlisted/db": "*",
     "@unlisted/upstream-adapter": "*",
     "fastify": "^5.0.0"
   },
