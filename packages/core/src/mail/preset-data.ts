@@ -30,13 +30,15 @@ const CUSTOM_SERVER: SupportedMailPreset = {
   appPassword: undefined,
 };
 
-/** Under these endings Microsoft gives, or gave, addresses to people. Not a complete list. */
+/**
+ * The endings of Microsoft's addresses for people. The source is upstream's own list of mail
+ * providers: `PROVIDERS` in its `person.py`. A test in the upstream adapter compares the two. Add no
+ * other without a source, because an address listed here by mistake cannot be used at all.
+ */
 const MICROSOFT_ENDINGS = {
-  outlook:
-    'com com.ar com.au com.br co.id co.nz co.th at be cl de dk es fr ie in it jp kr my ph pt sa sg',
-  hotmail:
-    'com com.ar com.au com.br com.tr co.jp co.nz co.th co.uk co.za be ca ch cl de dk es fi fr gr it nl no se sg',
-  live: 'com com.ar com.au com.mx com.my com.pt com.sg co.uk co.za at be ca cl de dk fi fr ie in it jp nl no se',
+  outlook: 'com com.au com.br co.id at be de dk es fr ie it jp pt',
+  hotmail: 'com com.au com.br co.jp co.uk be ca ch de dk es fr it nl no se',
+  live: 'com com.au com.pt co.uk at be ca de dk fr ie it jp nl no se',
   msn: 'com',
   windowslive: 'com',
 };

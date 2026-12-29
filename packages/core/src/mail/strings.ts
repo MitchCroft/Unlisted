@@ -21,6 +21,8 @@ export const PROBLEMS = {
   unknownField: 'There is something here that the app does not know. Passwords are kept apart.',
   controlCharacter: 'Remove the line break, tab or other hidden character.',
   noUsername: 'Enter the name you log in to your mailbox with. It is often your whole address.',
+  usernameCharacters:
+    'Use only letters without accents, digits and signs. A space or a hidden character may have been pasted along, so clear the field and type the name.',
   host: 'Enter only the name or IP address of the server, such as mail.example.org. The port has a field of its own.',
   port: 'Enter a whole number from 1 to 65535.',
   security: 'Choose SSL/TLS or STARTTLS. Mail is never sent or read without encryption.',

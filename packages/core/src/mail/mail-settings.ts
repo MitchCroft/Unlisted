@@ -144,7 +144,11 @@ function isPort(value: unknown): value is number {
 }
 
 function checkUsername(value: unknown, report: Report): string | undefined {
-  return checkText(value, 'username', 'noUsername', report);
+  const name = checkText(value, 'username', 'noUsername', report);
+  // Logging in fails with a letter outside ASCII, and on many versions of Python with a space.
+  if (name === undefined || /^[!-~]+$/.test(name)) return name;
+  report('username', 'usernameCharacters');
+  return undefined;
 }
 
 function checkMailboxes(value: unknown, report: Report): readonly string[] | undefined {
