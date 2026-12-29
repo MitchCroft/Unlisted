@@ -2,6 +2,7 @@ import type * as fs from 'node:fs';
 import {
   fstatSync,
   fsyncSync,
+  lstatSync,
   openSync,
   readdirSync,
   renameSync,
@@ -48,6 +49,7 @@ vi.mock('node:fs', async (importOriginal) => {
     openSync: vi.fn(actual.openSync),
     readdirSync: vi.fn(actual.readdirSync),
     renameSync: vi.fn(actual.renameSync),
+    statSync: vi.fn(actual.statSync),
     unlinkSync: vi.fn(actual.unlinkSync),
   };
 });
@@ -949,7 +951,7 @@ async function withoutDatabase(run: (setup: FirstStart) => Promise<void>): Promi
 function openFolder(handle: number, folders: readonly string[]): string | undefined {
   const { dev, ino } = fstatSync(handle);
   return folders.find((folder) => {
-    const one = statSync(folder);
+    const one = lstatSync(folder);
     return one.dev === dev && one.ino === ino;
   });
 }
@@ -1030,6 +1032,53 @@ describe('[database] The name of a new data folder', () => {
       expect(statSync(path).size).toBeGreaterThan(0);
     });
   });
+
+  // A mount point was there before the app started, so nothing above it can be new. What is above it
+  // may be on another disk, whose faults must not stop the start.
+  it.each([
+    ['the data folder', 0],
+    ['the folder above it', 1],
+    ['a folder further up', 2],
+  ])('is flushed no further than the mount point, when that is %s', async (_case, levels) => {
+    await withoutDatabase(async (setup) => {
+      const { path, above, restart } = setup;
+      const actual = await vi.importActual<typeof fs>('node:fs');
+      const onAnotherDisk = above.slice(levels);
+      vi.mocked(statSync).mockImplementation((file, options) => {
+        const stats = actual.statSync(file, options);
+        if (stats !== undefined && onAnotherDisk.some((folder) => folder === file)) stats.dev = -1;
+        return stats;
+      });
+      try {
+        const flushed = await flushedDuring(setup, restart);
+        expect(flushed).toEqual(beforeAnythingIsSaved(above.slice(0, levels)));
+      } finally {
+        vi.mocked(statSync).mockReset();
+      }
+      expect(statSync(path).size).toBeGreaterThan(0);
+    });
+  });
+
+  it.each(['EACCES', 'EIO'])(
+    'does not stop the start when a folder above cannot be looked at (%s), and is flushed no further',
+    async (code) => {
+      await withoutDatabase(async (setup) => {
+        const { path, above, restart } = setup;
+        const actual = await vi.importActual<typeof fs>('node:fs');
+        vi.mocked(statSync).mockImplementation((file, options) => {
+          if (file === above[1]) throw systemError(code, file);
+          return actual.statSync(file, options);
+        });
+        try {
+          const flushed = await flushedDuring(setup, restart);
+          expect(flushed).toEqual(beforeAnythingIsSaved(above.slice(0, 1)));
+        } finally {
+          vi.mocked(statSync).mockReset();
+        }
+        expect(statSync(path).size).toBeGreaterThan(0);
+      });
+    },
+  );
 
   it('stops the start with nothing saved when the disk fails to save it, and the next start tries again', async () => {
     await withoutDatabase(async (setup) => {
