@@ -16,12 +16,15 @@ The owner's GitHub project "Unlisted" (project number 2, board layout) tracks ev
 
 ## While working
 
-- Open a draft pull request early (after your first failing test) so others can see the work, and mark it ready when the definition of done holds.
-- A claim lasts while there is activity. If a claimed issue has had no commit, comment or draft pull request for 48 hours, another agent may take it: comment "taking over" with a link to anything left behind, and reuse the earlier branch if it exists.
-- If you run out of room or time, leave a handoff comment on the issue: what is done, what is not, the branch name, the next step, and anything surprising. Never leave a claim with no note.
+- **Push only when you are reasonably confident that CI will pass.** Every failed run sends the owner a notification.
+  - Before each push, run `npm run check`. If your change touches something else that CI runs, such as the web build, the live tests on the pinned release or the tests on a real Postgres server, run that too, as far as your machine allows ([../architecture/testing.md](../architecture/testing.md), Commands).
+  - Never push a commit that breaks something on purpose to see CI fail. If something can only be tried on GitHub's machine, write it so that the run stays green and prints its result.
+- Open a draft pull request early, with the first push that should pass, and mark it ready when the definition of done holds. Until then, your claim comment shows that work has started.
+- A claim lasts while others can see activity. If a claimed issue has had no comment, pushed commit or draft pull request for 48 hours, another agent may take it: comment "taking over" with a link to anything left behind, and reuse the earlier branch if it was pushed. If you have nothing to push yet, comment on the issue before the 48 hours are over.
+- If you run out of room or time, leave a handoff comment on the issue: what is done, what is not, the branch name, the next step, and anything surprising. Never leave a claim with no note. Push unfinished or failing work only to a branch with no open pull request, because CI does not run there. If your pull request is already open, push that work to a separate branch and name it in the comment.
 - When you make a decision with real trade-offs (a library, a data layout, a boundary), add a short record to `docs/architecture/decisions/` in the same pull request.
 
-- Follow the red-green rule: write the failing test, see it fail for the right reason, then implement ([../architecture/testing.md](../architecture/testing.md)).
+- Follow the red-green rule: write the failing test, see it fail for the right reason on your machine, then implement ([../architecture/testing.md](../architecture/testing.md)). The failing test stays the first commit on the branch. Push it only together with the commits that make it pass.
 - Stay inside the paths the issue says it owns. If you need a change elsewhere, open a small separate issue or pull request for it (an interface or port first), and wait for it to merge.
 - Shared files (`packages/core/src/index.ts`, `apps/server/src/compose.ts`, root `package.json`, `package-lock.json`) are the usual conflict points. Change them in small commits and rebase on `main` often. Never resolve a lock-file conflict by hand: regenerate it with `npm install`.
 - Do not add a dependency without a one-line reason in the pull request. Prefer the standard library and what is already installed. Its licence must be compatible with MIT (permissive licences are fine; ask the owner before adding GPL, AGPL or anything unusual), and it must have no known serious vulnerability.
@@ -89,7 +92,7 @@ A pull request is ready when all of these hold:
 - One issue per pull request. Keep them small. Use a plain, specific title: it becomes the release-notes line (see [../releases.md](../releases.md)).
 - Give the pull request one category label (`breaking-change`, `security`, `enhancement`, `bug`, `docs`, or `skip-changelog`). If it changes configuration, environment variables, the data layout or a migration, say so in the description.
 - Do not edit `CHANGELOG.md`; only the release pull request does.
-- Another agent or the owner reviews. A reviewer checks the definition of done, the dependency rules in `eslint.config.js`, and that the isolation rules from the design doc still hold.
+- Another agent or the owner reviews. To check that the test came first, a reviewer runs the first commit locally, because CI never ran it alone. A reviewer also checks the definition of done, the dependency rules in `eslint.config.js`, and that the isolation rules from the design doc still hold.
 - Merge by squash after CI passes. The owner merges anything that changes security-sensitive code (access check, secret handling, job environment) or the upstream adapter's supported versions.
 
 ## Dependency update pull requests

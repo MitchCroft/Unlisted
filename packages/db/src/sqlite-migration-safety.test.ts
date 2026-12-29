@@ -1,4 +1,4 @@
-import { cp, readFile, readdir } from 'node:fs/promises';
+import { cp, readFile, readdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FakeClock } from '@unlisted/testing';
 import Database from 'better-sqlite3';
@@ -182,7 +182,10 @@ const rebuild = (columns: string): string => `
 `;
 
 describe('[database-version] SQLite database that is refused', () => {
-  /** Runs with the file in either journal mode, because changing the mode would change the file. */
+  /**
+   * Runs with the file in either journal mode, because changing the mode would change the file. The
+   * program before closed it properly; the exception to "unchanged" when it did not has its own test.
+   */
   async function expectRefused(
     { path, run, start, backups }: Setup,
     migrationsFolder: string,
@@ -287,6 +290,45 @@ describe('[database-version] SQLite database that is refused', () => {
       run(`${DATA} ALTER TABLE database_version ADD note text`);
       await start(await withLater(WORKS));
       expect(contents(path)[4]).toHaveLength(current + 1);
+    });
+  });
+});
+
+/**
+ * The exception to "unchanged" and "as it was" above. Such a file is mostly left by an earlier run of
+ * the app that was cut off, and it can come from another program.
+ */
+describe('[database-version] SQLite database with committed changes in a -wal file left beside it', () => {
+  it.each([
+    ['is refused', `ALTER TABLE database_version DROP COLUMN app_version`, WORKS, CHANGED],
+    ['fails to upgrade', 'SELECT 1', ['DROP TABLE no_such_table'], 'no_such_table'],
+  ])('gets those changes in the file itself when it %s, and no others', async (...given) => {
+    const [, change, later, message] = given;
+    await withDatabaseFile(async ({ path, folder, run, start, withLater }) => {
+      await start(await withLater());
+      run(change);
+      // Copied while it is open, as if whoever has it open had been cut off.
+      const other = new Database(path);
+      try {
+        other.exec(DATA);
+        for (const suffix of ['', '-wal']) await cp(path + suffix, `${folder}/cut-off${suffix}`);
+      } finally {
+        other.close();
+      }
+      for (const suffix of ['', '-wal']) await rename(`${folder}/cut-off${suffix}`, path + suffix);
+      const bytes = await readFile(path);
+
+      await expect(start(await withLater(later))).rejects.toThrow(message);
+      expect((await readFile(path)).equals(bytes)).toBe(false);
+      expect(await readdir(folder)).not.toContain('unlisted.db-wal');
+      const client = new Database(path, { readonly: true });
+      try {
+        expect(client.prepare('SELECT id FROM account').all()).toEqual([{ id: 'account-1' }]);
+        expect(client.pragma('journal_mode', { simple: true })).toBe('wal');
+        expect(client.prepare('SELECT * FROM __drizzle_migrations').all()).toHaveLength(current);
+      } finally {
+        client.close();
+      }
     });
   });
 });

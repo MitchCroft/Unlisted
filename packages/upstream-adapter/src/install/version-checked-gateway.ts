@@ -116,7 +116,7 @@ export class VersionCheckedGateway implements UpstreamGateway {
     return this.inner.readRecord(personId);
   }
 
-  /** A job that was told to stop starts no process, not even for the version. The inner one refuses it. */
+  /** The inner gateway refuses a job that was told to stop, so its version does not matter. */
   private async requireSupportedVersion(stop: StopSignal): Promise<void> {
     if (stop.aborted) return;
     const version = await this.installed.read();
