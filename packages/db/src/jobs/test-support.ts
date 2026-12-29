@@ -36,6 +36,7 @@ export function runnerOn(
   database: AppDatabase,
   handler: JobHandler,
   limits: Partial<JobLimits>,
+  logger = new RecordingLogger(),
 ): JobRunner {
   return new JobRunner({
     repository: createJobRepository(database),
@@ -44,7 +45,7 @@ export function runnerOn(
     clock: APP.clock,
     timers: new NodeTimers(),
     ids: { newId: randomUUID },
-    logger: new RecordingLogger(),
+    logger,
     limits,
   });
 }

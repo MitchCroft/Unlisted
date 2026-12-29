@@ -32,12 +32,19 @@ export class AnswerLimit {
     private readonly atOnce: number,
   ) {}
 
-  /** Sends the call as soon as it may, and then waits for its answer, each for at most `limitMs`. */
-  async ask<T>(call: () => Promise<T>): Promise<T> {
+  /**
+   * Sends the call as soon as it may, and then waits for its answer, each for at most `limitMs`. A call
+   * that asks the database several questions, one after the other, has that long for each of them.
+   *
+   * What a call says after it was given up is dropped, also when it is an error. Whoever asked has
+   * heard `NoAnswerError` and has logged that where it matters, and it is the same outage. A claim
+   * looks at its late answer itself.
+   */
+  async ask<T>(call: () => Promise<T>, questions = 1): Promise<T> {
     await this.turn();
     let cancel: () => void = () => undefined;
     const timeUp = new Promise<never>((_resolve, reject) => {
-      cancel = this.timers.after(this.limitMs, () => {
+      cancel = this.timers.after(questions * this.limitMs, () => {
         reject(new NoAnswerError());
       });
     });
