@@ -190,27 +190,42 @@ describe('[state-contract] every recorded upstream state', () => {
 });
 
 describe('[status-mapping] states read from upstream', () => {
-  const view = parseUpstreamState(fixtureText('v1228'));
-  const status = (ref: string): ReturnType<typeof mapStatus> => {
-    const request = find(view, ref);
-    return mapStatus({ ...request, upstreamState: request.state });
+  const statuses = (name: string): Map<string, ReturnType<typeof mapStatus>> => {
+    const view = parseUpstreamState(fixtureText(name));
+    return new Map(
+      view.requests.map((request) => [
+        request.ref,
+        mapStatus({
+          upstreamState: request.state,
+          hasFormSheet: request.hasFormSheet,
+          ownPhoneCompany: request.brokerKey.startsWith('tel-'),
+          answer: request.answerQueued ? 'queued' : 'not_sent',
+          reminder: 'not_written',
+          reminderAfterDays: 30,
+          regulator: null,
+        }),
+      ]),
+    );
   };
 
-  it.each([
-    ['req-836017f1', 'suppressed'],
-    ['req-a5af62be', 'form_blocked'],
-    ['req-74e56030', 'form_followup'],
-    ['req-9be50a2d', 'id_wall'],
-  ])('passes %s through as %s, which is not mapped yet', (ref, upstreamState) => {
-    expect(status(ref)).toEqual({ kind: 'unmapped', upstreamState });
+  it.each(fixtureNames())('has a place for every request in %s', (name) => {
+    const all = [...statuses(name).values()];
+    expect(all).not.toEqual([]);
+    expect(all.filter(({ kind }) => kind === 'unmapped')).toEqual([]);
   });
 
   it.each([
-    ['req-c6348835', 'Draft ready'],
-    ['req-4c443394', 'Form needed'],
-    ['req-55598c7a', 'Answer drafted'],
-  ])('gives %s the inputs that make it "%s"', (ref, label) => {
-    expect(status(ref)).toMatchObject({ kind: 'mapped', label });
+    ['req-c6348835', 'needs_you', 'Draft ready'],
+    ['req-4c443394', 'needs_you', 'Form needed'],
+    ['req-55598c7a', 'needs_you', 'Answer drafted'],
+    ['req-a5af62be', 'needs_you', 'On hold'],
+    ['req-74e56030', 'needs_you', 'Answer drafted'],
+    ['req-3c050abf', 'waiting_on_broker', 'Sent and waiting'],
+    ['req-16723ebb', 'waiting_on_broker', 'Form submitted and waiting'],
+    ['req-836017f1', 'waiting_on_broker', 'They say you are opted out. Deletion not confirmed'],
+    ['req-9be50a2d', 'needs_escalation', 'Their only form demands ID'],
+  ])('gives %s the inputs that make it %s / "%s"', (ref, bucket, label) => {
+    expect(statuses('v1228').get(ref)).toMatchObject({ kind: 'mapped', bucket, label });
   });
 });
 

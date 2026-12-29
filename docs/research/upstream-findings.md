@@ -116,7 +116,7 @@ Each point here and in section 5, and the alias From and Bcc in section 6, has a
 - **An out-of-office reply is `unclear` by itself.** It is `received` when its text also has receipt wording, such as "thank you for your email". An "Out of office:" or "Automatic reply:" subject does not make it `received`: "Automatic reply: I am out of the office until Monday" is `unclear`. Such a subject at the start of the text, or a mail marked as automatic by its headers, does one thing only: a reply that would be `refused` becomes `received`.
 - **The classifier moves fast.** `1.0.0.post202612161956` (16 Dec) reads 194 of the 915 texts differently from the pinned version, 35 of them as an answer that closes the request where the pinned version keeps it open. For example, it read "Your email address has been removed from our mailing list" as `done`. Most of the texts are upstream's tests for fixes made since, so a large difference is expected.
 - `classify` also takes rules a person taught, whether the mail was sent automatically, the letter that was answered and the company's name. The corpus uses none of these, so a real reply can be read differently: `read_reply` first removes sentences quoted from our own letters, then passes all four.
-- Newer request states exist beyond the first design: `suppressed`, `form_blocked`, `form_followup`, `id_wall`. They have no place in the status mapping yet (see `mapStatus`, which returns `unmapped`).
+- Newer request states exist beyond the first design: `suppressed`, `form_blocked`, `form_followup`, `id_wall`. `mapStatus` has a place for each.
 
 ### Reading the mailbox
 
@@ -141,6 +141,26 @@ Tested with the fake mail servers in `packages/upstream-adapter/src/mailbox/live
 - A demand that comes after a broker said "deleted" or "nothing held" changes nothing.
 - `fdb_read_reply` for a letter that is still a draft marks the letter as sent.
 - These points are covered by `packages/upstream-adapter/src/reply-rules/live-upstream.test.ts`.
+
+### Reminders, and answers that did not go
+
+- **Upstream reminds once.** `fdb_chase` (and `auto`) writes a reminder when the waiting time is over and the request has no `reminded` time. After that it never writes another.
+- **`reminded` is set when the reminder is written, not when it is sent.** While it waits, it is a `reminder` in `mail`. When it is sent, `reminded` is set again, to that moment. So a reminder has gone only if `reminded` is set and `mail` holds no `reminder` for the request.
+- **Then it waits 14 days from the sending** (`SILENCE_DAYS`) and names the regulator, where the place has one. While the reminder is still queued it names nobody, however long that takes. Where there is no regulator, nothing follows.
+- **The regulator is only in the answer to `fdb_chase`.** The request stays `sent`, so `state.json` does not show that the 14 days are over.
+- **Setting a reminder aside removes `reminded`,** so the next `fdb_chase` writes it again. A broker that the person skips gets none. Nor does one that upstream took off its list, or that is outside the regional coverage (read).
+- **Where the broker has no email address, the reminder becomes a form:** the request goes back to `form` with `reminded` set, and nothing is queued. Marking it as submitted sets `due_at` to 14 days later.
+- **A request is `answered` from the moment the answer is written, and stays so if the answer never goes.** Three cases look alike once the queue is empty:
+
+  | What became of the answer            | `answers`      | Last log line about it                   |
+  | ------------------------------------ | -------------- | ---------------------------------------- |
+  | Sent                                 | Names its kind | "Answer wants id sent."                  |
+  | Set aside                            | Kind removed   | "Answer wants id set aside, not sent."   |
+  | The broker has no address to send to | Names its kind | "Answer written (wants_id)." and no more |
+
+  `answers` can also hold the kind of an earlier answer that did go, so only the log tells them apart.
+
+- These points are covered by `packages/upstream-adapter/src/reminders/live-upstream.test.ts`.
 
 ### Parts the app does not use
 
