@@ -119,7 +119,7 @@ describe('[migrations] migration files', () => {
   });
 
   it.each(['sqlite', 'postgres'] as const)(
-    'are in time order for %s, because an out-of-order one would be skipped',
+    'are in time order for %s, because a start would refuse a database that ran them out of order',
     async (dialect) => {
       const times = (await readJournal(migrationsFolderFor(dialect))).entries.map((e) => e.when);
       expect(times).toEqual([...new Set(times)].sort((a, b) => a - b));

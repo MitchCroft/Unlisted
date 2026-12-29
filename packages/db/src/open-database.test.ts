@@ -51,6 +51,16 @@ describe('[configuration] DATABASE_URL', () => {
     });
   });
 
+  it('records the app version it is given', async () => {
+    const database = await open('sqlite::memory:');
+    if (database.dialect !== 'sqlite') throw new Error('expected SQLite');
+    const { db, schema, close } = database;
+    const rows = db.select().from(schema.databaseVersion).all();
+    expect(rows.length).toBeGreaterThan(0);
+    expect(new Set(rows.map((row) => row.appVersion))).toEqual(new Set([APP.appVersion]));
+    await close();
+  });
+
   it('fails when Postgres cannot be reached, without revealing the password', async () => {
     const error: unknown = await open('postgres://user:synthetic-pass@127.0.0.1:1/x').catch(
       (reason: unknown) => reason,

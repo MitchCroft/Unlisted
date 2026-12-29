@@ -211,6 +211,10 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
     ['is ahead', `INSERT INTO database_version (version) VALUES (${String(current + 1)})`],
     ['is behind', `DELETE FROM database_version WHERE version = ${String(current)}`],
     ['misses a step', 'DELETE FROM database_version WHERE version = 1'],
+    [
+      'skips a number',
+      `UPDATE database_version SET version = ${String(current + 1)} WHERE version = ${String(current)}`,
+    ],
     ['is gone', 'DROP TABLE database_version'],
     ['has no history beside it', `DELETE FROM ${history}`],
   ])('is refused when the counter %s', async (_case, damage) => {
@@ -228,8 +232,40 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
     });
   });
 
+  it.each([
+    [
+      'cannot be read',
+      'CREATE TABLE database_version (label text)',
+      `The table database_version has no version column, so the version of this database cannot be ` +
+        `read (migrations recorded: 0; this app supports up to version ${String(current)}).`,
+    ],
+    [
+      'is an empty table that something else made',
+      'CREATE TABLE database_version (version integer)',
+      'version number does not match its migration history',
+    ],
+  ])('is refused, before a backup or any change, when it %s', async (_case, create, message) => {
+    await withDatabase(async ({ database, migrations }) => {
+      await database.run(create);
+      await expect(database.start(migrations, '0.1.0')).rejects.toThrow(message);
+      expect(await database.query('SELECT * FROM database_version')).toEqual([]);
+      await expect(database.query('SELECT * FROM account')).rejects.toThrow();
+      expect(await database.backups()).toBe(0);
+    });
+  });
+
+  it('is refused clearly when the column it was in has gone', async () => {
+    await withDatabase(async ({ database, migrations }) => {
+      await database.start(migrations, '0.1.0');
+      await database.run('ALTER TABLE database_version RENAME COLUMN version TO number');
+      await expect(database.start(migrations, '0.1.0')).rejects.toThrow(
+        `(migrations recorded: ${String(current)}; this app supports up to version ${String(current)})`,
+      );
+    });
+  });
+
   it.each(shipped.map((_, index) => index + 1))(
-    'goes from %i to the newest with the data intact, including a step that rewrites data',
+    'goes from %i to the newest with the data intact, running steps that rewrite data in order',
     async (from) => {
       await withDatabase(async ({ database, migrations, older }) => {
         await database.migrateWithoutCounter(await older(1));
@@ -242,26 +278,33 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
           before.set(table, await database.query(`SELECT * FROM ${table}`));
         }
         await database.start(await older(from), '0.1.0');
+        // Each step needs the one before it: the column first, then the old name, then the new one.
+        await addMigration(migrations, 'add', ['ALTER TABLE account ADD former_name text']);
+        await addMigration(migrations, 'copy', ['UPDATE account SET former_name = display_name']);
         await addMigration(migrations, 'rewrite', [
-          `UPDATE account SET display_name = upper(display_name) || ' (' || email || ')'`,
+          `UPDATE account SET display_name = upper(former_name) || ' (' || email || ')'`,
         ]);
         await database.start(migrations, '0.2.0');
 
         for (const [table, [row]] of before) {
           const expected =
             table === 'account'
-              ? { ...(row as object), display_name: 'SYNTHETIC NAME (one@example.org)' }
+              ? {
+                  ...(row as object),
+                  display_name: 'SYNTHETIC NAME (one@example.org)',
+                  former_name: 'Synthetic Name',
+                }
               : row;
           // Later versions may add columns, but what was there must still be there.
           expect(await database.query(`SELECT * FROM ${table}`)).toMatchObject([expected]);
         }
         const versions = (await database.query(VERSIONS)) as { version: number }[];
         expect(versions.map(({ version }) => version)).toEqual(
-          Array.from({ length: current + 1 }, (_, i) => i + 1),
+          Array.from({ length: current + 3 }, (_, i) => i + 1),
         );
         // Version 1 was reached before the app recorded who took each step, and it says so.
         expect(versions[0]).toEqual(step(1, null, null));
-        expect(versions.at(-1)).toEqual(step(current + 1, '0.2.0', minute(2)));
+        expect(versions.at(-1)).toEqual(step(current + 3, '0.2.0', minute(2)));
       });
     },
   );

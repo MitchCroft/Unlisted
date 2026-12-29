@@ -4,6 +4,7 @@ import { RecordingLogger } from '@unlisted/testing';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
+import { openDatabase } from './open-database.js';
 import { connectPostgres, preparePostgres, type PostgresConnection } from './postgres.js';
 import { APP, addMigration, seedAccounts, withTempFolder } from './test-support.js';
 
@@ -16,7 +17,7 @@ const serverUrl = process.env['UNLISTED_TEST_POSTGRES_URL'];
 const alice = asAccountId('account-alice');
 
 async function withServerDatabase(
-  run: (connect: () => PostgresConnection) => Promise<void>,
+  run: (connect: () => PostgresConnection, url: string) => Promise<void>,
 ): Promise<void> {
   const admin = new pg.Client({ connectionString: serverUrl });
   await admin.connect();
@@ -30,7 +31,7 @@ async function withServerDatabase(
       const connection = connectPostgres(url.href, new RecordingLogger());
       open.push(connection);
       return connection;
-    });
+    }, url.href);
   } finally {
     await Promise.all(open.map((connection) => connection.close()));
     await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
@@ -70,6 +71,20 @@ describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', ()
         expect(account?.displayName).toBe(`${alice}+`);
         expect(backups).toBe(1);
       });
+    });
+  });
+
+  it('records the app version given to openDatabase', async () => {
+    await withServerDatabase(async (_connect, url) => {
+      const database = await openDatabase({ url, ...APP, logger: new RecordingLogger() });
+      try {
+        if (database.dialect !== 'postgres') throw new Error('expected Postgres');
+        const rows = await database.db.select().from(database.schema.databaseVersion);
+        expect(rows.length).toBeGreaterThan(0);
+        expect(new Set(rows.map((row) => row.appVersion))).toEqual(new Set([APP.appVersion]));
+      } finally {
+        await database.close();
+      }
     });
   });
 
