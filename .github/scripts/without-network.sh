@@ -49,18 +49,35 @@ if [ "${1:-}" != --inside ]; then
   memory_outside=$(memory)
   unit=without-network-$$
 
+  # Seconds since the machine started. Unlike the clock, nobody can set these.
+  seconds() { cut -d . -f 1 /proc/uptime; }
+
+  could_not_stop() {
+    echo "without-network.sh: could not stop the run: $1. It may still be running, and then ends after 30 minutes at the latest. To stop it: sudo systemctl stop $unit" >&2
+  }
+
   # A signal can come before systemd knows the unit, and then there is nothing to stop yet. So this asks
   # again until the unit was stopped, or until systemd-run, which waits for the unit, had already ended
-  # before the last try. It gives up when sudo wants a password again, because then no try can succeed.
+  # before the last try. The kernel is asked for that, because after a signal bash can go on taking a
+  # program that has ended for a running one. A program that got the same number later has another parent.
+  ended_by_itself=
   stop() {
-    local starting
+    local running limit
+    limit=$(($(seconds) + 30)) || true
     while
-      starting=$(jobs -r)
-      ! sudo --non-interactive systemctl stop "$unit" 2> /dev/null && [ -n "$starting" ]
+      running=$(grep -sE "^[0-9]+ \(.*\) [^XZ] $$ " "/proc/${!:-none}/stat")
+      ! sudo --non-interactive systemctl stop "$unit" 2> /dev/null
     do
+      if [ -n "$ended_by_itself" ]; then return; fi
       if ! sudo --non-interactive true 2> /dev/null; then
-        echo "without-network.sh: could not stop the run $unit, because sudo refused. It ends after 30 minutes at the latest." >&2
-        break
+        could_not_stop 'sudo refused'
+        return
+      fi
+      if [ -z "$running" ]; then return; fi
+      # Also ends here when the time cannot be read.
+      if ! [ "$(seconds)" -lt "$limit" ]; then
+        could_not_stop 'systemd did not stop it within 30 seconds'
+        return
       fi
       sleep 0.2
     done
@@ -124,8 +141,11 @@ if [ "${1:-}" != --inside ]; then
     mount -o remount,bind,ro none /
     exec "${as_user[@]}" env --ignore-environment "${environment[@]}" bash "$4" --inside "${@:5}"
   ' bash "${GITHUB_STEP_SUMMARY:-}" "$(id -u)" "$(id -g)" "$0" "${GITHUB_ACTIONS:-}" "$memory_outside" "$@" &
-  wait "$!"
-  exit
+  status=0
+  wait "$!" || status=$?
+  # Above 128, a signal ended systemd-run, and the run may go on without it.
+  if [ "$status" -le 128 ]; then ended_by_itself=yes; fi
+  exit "$status"
 fi
 expected_github_actions=$2
 memory_outside=$3
