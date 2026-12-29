@@ -29,7 +29,18 @@ CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`,
 - `fdb_setup` cannot set `alias_domain` or `own_domain` (deliberate on upstream's part). It cannot set up mail at all.
 - Every MCP argument is declared as text, also numbers (`"20"`) and choices (`"yes"`). A refused or failed tool call is a normal answer with `isError: true` and the reason as text; the server stays up. An unknown tool is answered the same way. The reason can hold file paths, addresses and the mail server's words, so the app does not log it.
 - **A new profile has no brokers over MCP.** `fdb_write_letters` straight after `fdb_setup` writes 0 letters and reports no problem. `fdb_import_brokers` (or `fdb_routine`) has to run first.
-- **A send that is interrupted before the mail server accepts the first letter leaves the letters queued, and forgets the consent given with it.** The next `fdb_send` holds them again unless it also gets `accept_warning`. So the app passes `accept_warning` on every send for which it has recorded consent, not only the first. Not tested: an interruption between acceptance and the save, which could send that one letter twice.
+- **A send that is interrupted before the mail server accepts the first letter leaves the letters queued, and forgets the consent given with it.** The next `fdb_send` holds them again unless it also gets `accept_warning`. So the app passes `accept_warning` on every send for which it has recorded consent, not only the first.
+- **A send that is cut off after the mail server took a letter, but before upstream heard so, sends that letter twice.** Reproduced with the fake mail server by holding back its answer to the letter:
+
+  | Cut off at    | What upstream has recorded                                 | The next `fdb_send`                                                  |
+  | ------------- | ---------------------------------------------------------- | -------------------------------------------------------------------- |
+  | Letter 1 of 2 | Both still `draft`, no `sent_ids`, and no consent          | Holds them until it gets `accept_warning`, then sends letter 1 again |
+  | Letter 2 of 2 | Letter 1 `sent`, letter 2 still `draft`, and consent given | Sends letter 2 again, without asking for consent                     |
+  - Consent is saved with the first letter that is recorded, so it is asked again only if none was.
+  - The second copy has the same subject and a new Message-ID. Only the second ID is recorded, so a bounce of the first copy is not matched by it.
+  - Upstream does it without being interrupted too. It waits 60 seconds for the mail server, then gives up with the same record. After letter 1 its answer is "It failed: Connection unexpectedly closed". After letter 2 it is "1 sent and recorded, then it stopped", and it ends with "nothing will be sent twice", which is wrong in this case.
+  - Interrupting it does not close the gap: it does not learn that the letter was accepted. So after a send that failed or was cut off, the app has to say that one letter may have gone out and may be repeated.
+
 - The points above are covered by `packages/upstream-adapter/src/mcp/live-upstream.test.ts`.
 - `setup` is prompt-driven on the command line. Setup is not scriptable apart from `fdb_setup`.
 

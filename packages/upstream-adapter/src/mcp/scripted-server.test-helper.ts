@@ -39,11 +39,22 @@ const tools = {
   },
   deaf: (id) => {
     stayBusy();
+    // Node leaves the standard streams open when it destroys them.
+    process.stdin.once('close', () => {
+      require('node:fs').closeSync(0);
+      say(id, 'closed');
+    });
     process.stdin.destroy();
-    process.stdin.once('close', () => say(id, 'closed'));
   },
   chatty: (id) => {
-    process.stderr.write('x'.repeat(1_000_000));
+    // Waits while the pipe is full, as Python does.
+    for (let left = 1_000_000; left > 0; ) {
+      try {
+        left -= require('node:fs').writeSync(2, 'x'.repeat(Math.min(left, 10_000)));
+      } catch (error) {
+        if (error.code !== 'EAGAIN') throw error;
+      }
+    }
     say(id, 'done');
   },
   parent: (id) => {
