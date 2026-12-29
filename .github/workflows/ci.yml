@@ -78,6 +78,22 @@ jobs:
       # Runs upstream's code. The script takes away the network and makes the disk read-only, except
       # node_modules and the job summary. Keep this step last: a later one could run something that
       # upstream's code put in node_modules. (GitHub's own clean-up steps still follow, but use neither.)
+      - name: PROBE
+        run: |
+          cat > "$RUNNER_TEMP/probe.sh" <<'EOF'
+          echo "== user"; time find / -ignore_readdir_race -path /proc -prune -o -type s -printf '%p %M %u (socket)\n' -o -type d ! \( -readable -executable \) -prune \( -executable -o -uid "$(id -u)" \) -printf '%p %M %u (closed)\n'
+          echo "status $?"
+          echo "== writable"; time find / -ignore_readdir_race -path /proc -prune -o -path '*/node_modules' -prune -o \( -type d -o -type f \) -writable -print 2>/dev/null | while read -r f; do [ -w "$f" ] && echo "$f"; done | head -40
+          echo "== devices"; find /dev -writable ! -type l ! -type d | head -60
+          echo "== mounts"; cut -d' ' -f5,6,9- /proc/self/mountinfo
+          python3 -I -c 'import socket;s=socket.socket(socket.AF_VSOCK,socket.SOCK_STREAM);s.settimeout(3);print("vsock made");print(s.connect_ex((2,80)))'
+          unshare --user --map-current-user --pid --fork echo userns ok
+          EOF
+          sudo unshare --net --mount --pid --fork --mount-proc -- bash -c '
+            mount -t tmpfs tmpfs /run; cp "$1" /run/probe.sh; mount -t tmpfs tmpfs /tmp; mount -o remount,bind,ro /
+            echo "== root"; time find / -ignore_readdir_race -path /proc -prune -o -type s -print; echo "status $?"
+            exec setpriv --reuid "$2" --regid "$2" --clear-groups --no-new-privs env HOME=$HOME bash /run/probe.sh' x "$RUNNER_TEMP/probe.sh" "$(id -u)"
+        shell: bash {0}
       - name: Test without a network
         run: bash .github/scripts/without-network.sh npm test
         env:
