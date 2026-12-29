@@ -106,6 +106,27 @@ describe('[error-replies] an unexpected error', () => {
     }
   });
 
+  const unreadable = (name: string) =>
+    Object.defineProperty(new MadeUpQueryError(MARKER), name, {
+      get: () => {
+        throw new Error(MARKER);
+      },
+    });
+
+  it.each([
+    ['names a class of its own', Object.assign(queryError(), { constructor: { name: MARKER } })],
+    ['has no constructor', Object.assign(queryError(), { constructor: undefined })],
+    ['has a status that cannot be read', unreadable('statusCode')],
+    ['has a code that cannot be read', unreadable('code')],
+    ['has a cause that cannot be read', unreadable('cause')],
+  ])('that %s is still logged once, by its real class', async (_name, error) => {
+    const { response, logger } = await answerOf(throws(error));
+    expect(response.json()).toEqual(wentWrong);
+    expect(logger.entries).toMatchObject([
+      { message: 'A request failed', fields: { error: 'MadeUpQueryError', route: '/thing/:id' } },
+    ]);
+  });
+
   it('is answered the same way when a hook throws it', async () => {
     const { app } = setup();
     app.get('/thing', { ...open, preHandler: () => Promise.reject(queryError()) }, () => 'x');
@@ -120,6 +141,13 @@ describe('[error-replies] an unexpected error', () => {
       done();
     });
     expect((await app.inject('/thing')).json()).toEqual(wentWrong);
+  });
+});
+
+describe("[error-replies] Fastify's own logger", () => {
+  it('stays off, because it writes whole addresses and error messages', () => {
+    // A logger that writes has a level. The one that Fastify uses when it is off has none.
+    expect(setup().app.log).not.toHaveProperty('level');
   });
 });
 
@@ -402,6 +430,28 @@ describe('[error-replies] an error while replying', () => {
       return { a: 1 };
     });
     expect(response.json()).toEqual(wentWrong);
+  });
+
+  it('when a handler wrote part of the answer itself, the connection is cut', async () => {
+    const { app, logger } = setup();
+    app.get('/thing', open, async (_request, reply) => {
+      reply.raw.writeHead(200).write('first');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      throw queryError();
+    });
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      const response = await fetch(`${address}/thing`, { signal: AbortSignal.timeout(2_000) });
+      await expect(response.text()).rejects.toThrow('terminated');
+      expect(logger.entries[0]).toMatchObject({
+        message: 'A request failed',
+        fields: { error: 'MadeUpQueryError', code: '23505' },
+      });
+      expect(logger.contains(MARKER)).toBe(false);
+    } finally {
+      app.server.closeAllConnections();
+      await app.close();
+    }
   });
 
   it('when part of the answer is on its way, the connection is cut', async () => {
