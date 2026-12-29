@@ -32,7 +32,9 @@ export async function openDatabase(options: DatabaseOptions): Promise<AppDatabas
       ...(options.backupPostgres === undefined ? {} : { backup: options.backupPostgres }),
     });
   } catch (error) {
-    await connection.close();
+    // Not awaited: after some failures, such as a port out of range, the driver never finishes closing,
+    // and the caller would never hear why.
+    void connection.close().catch(() => undefined);
     throw error;
   }
 }
