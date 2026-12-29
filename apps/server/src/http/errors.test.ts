@@ -933,13 +933,25 @@ describe('[error-replies] a failure once the answer is on its way', () => {
     expect(entries).toEqual([entry(brokenOff, timedOut)]);
   });
 
+  it('is logged once when the time limit cuts off a stream that a hook answers with', async () => {
+    const preHandler = (_request: unknown, reply: Reply) => reply.send(endless());
+    const hook = { ...limited.hook, preHandler };
+    const { body, entries } = await ask(() => 'never asked', { hook });
+    expect([body, entries]).toEqual([undefined, [entry(brokenOff, timedOut)]]);
+  });
+
   it('is logged once when the time limit passes before the answer has started', async () => {
-    const { status, entries } = await ask(async () => {
-      await wait(120);
-      throw queryError();
-    }, limited);
-    expect(status).toBe(503);
-    expect(entries).toEqual([entry('A request failed', timedOut)]);
+    for (const hook of [{}, { onError: () => wait(5) }]) {
+      const { status, entries } = await ask(
+        async () => {
+          await wait(120);
+          throw queryError();
+        },
+        { hook: { ...limited.hook, ...hook } },
+      );
+      expect(status).toBe(503);
+      expect(entries).toEqual([entry('A request failed', timedOut)]);
+    }
   });
 
   it('is not made up when a handler ends its answer in time, or at the limit', async () => {
