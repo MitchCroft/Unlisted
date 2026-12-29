@@ -1,6 +1,6 @@
 import type { Timers } from '@unlisted/core';
 import { FakeTimers } from '@unlisted/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { NodeTimers } from './node-timers.js';
 
 interface Harness {
@@ -19,6 +19,7 @@ const node = (): Harness => ({
 
 /** Node may be a fraction of a millisecond early. */
 const ROUNDING = 1;
+const HOUR = 3_600_000;
 
 describe.each([
   ['FakeTimers', fake],
@@ -74,5 +75,20 @@ describe.each([
     for (let i = 0; i < 100 && count < 3; i += 1) await pass(20);
     await pass(50);
     expect(count).toBe(3);
+  });
+});
+
+describe('[job-cycle] NodeTimers', () => {
+  it('goes on evenly when somebody sets the time of day', () => {
+    const timers = new NodeTimers();
+    const before = timers.now();
+    try {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2040-01-01T00:00:00Z') });
+      expect(timers.now() - before).toBeLessThan(HOUR);
+      vi.setSystemTime(new Date('2001-01-01T00:00:00Z'));
+      expect(timers.now()).toBeGreaterThanOrEqual(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

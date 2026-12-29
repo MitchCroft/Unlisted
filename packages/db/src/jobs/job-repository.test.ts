@@ -1,5 +1,13 @@
 import { inspect } from 'node:util';
-import { asAccountId, asJobId, asPersonId, type NewJob } from '@unlisted/core';
+import {
+  UnreadableJobError,
+  asAccountId,
+  asJobId,
+  asPersonId,
+  type JobRepository,
+  type NewJob,
+  type PersonId,
+} from '@unlisted/core';
 import { FakeJobRepository } from '@unlisted/testing';
 import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
@@ -101,6 +109,125 @@ describe('[job-cycle] looking for the next job on SQLite', () => {
     // No table is read from end to end.
     expect(steps.filter((detail) => /^SCAN (?!CONSTANT ROW)/.test(detail))).toEqual([]);
     await close();
+  });
+});
+
+/** SQLite keeps text in a column for numbers, so a damaged file can hold anything there. */
+describe('[job-cycle] a damaged row on SQLite costs at most that one job', () => {
+  const ann = asPersonId('person-ann');
+  const ben = asPersonId('person-ben');
+
+  async function setUp(): Promise<{
+    jobs: JobRepository;
+    add: (id: string, personId: PersonId) => Promise<void>;
+    damage: (id: string, column: string, value: string | number) => void;
+    claim: (mark: string) => Promise<string | undefined>;
+  }> {
+    const database = await openTestSqlite();
+    const { db, schema } = database;
+    await db.insert(schema.account).values(seedAccounts(CONTRACT_ACCOUNTS));
+    await db
+      .insert(schema.person)
+      .values(CONTRACT_PEOPLE.map(([id, owner]) => seedPerson(id, owner)));
+    const jobs = createJobRepository(database);
+    return {
+      jobs,
+      add: (id, personId) =>
+        jobs.add({
+          id: asJobId(id),
+          personId,
+          kind: 'prepare',
+          arguments: {},
+          requestedBy: asAccountId('account-owner'),
+          createdAt: START,
+        }),
+      damage: (id, column, value) => {
+        db.run(sql`update job set ${sql.identifier(column)} = ${value} where id = ${id}`);
+      },
+      claim: async (mark) => (await jobs.claimNext({ mark, startedAt: START, except: [] }))?.id,
+    };
+  }
+  const end = { state: 'done', exitCode: 0, finishedAt: START } as const;
+
+  it.each(['created_at', 'attempt', 'arguments', 'exit_code', 'finished_at'])(
+    'when a waiting job cannot be read back because of %s: it says which one, and gives the next',
+    async (column) => {
+      const { jobs, add, damage, claim } = await setUp();
+      await add('job-1', ann);
+      await add('job-2', ben);
+      damage('job-1', column, '{marker');
+      const error = await claim('mark-1').catch((thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(UnreadableJobError);
+      expect(error).toMatchObject({ jobId: 'job-1', column });
+      expect(inspect(error, { depth: null, showHidden: true })).not.toContain('marker');
+      expect(await claim('mark-2')).toBe('job-2');
+      // It is ours, so it can be ended, and the person is free again.
+      expect(await jobs.finish({ id: asJobId('job-1'), mark: 'mark-1' }, end)).toBe(true);
+      await add('job-3', ann);
+      expect(await claim('mark-3')).toBe('job-3');
+    },
+  );
+
+  it.each(['beat', 'sequence', 'started_at', 'mark'])(
+    'and not even that when it is %s of a waiting job, which is written again at the start',
+    async (column) => {
+      const { jobs, add, damage, claim } = await setUp();
+      await add('job-1', ann);
+      damage('job-1', column, 'marker');
+      expect(await claim('mark-1')).toBe('job-1');
+      const start = { id: asJobId('job-1'), mark: 'mark-1' };
+      expect(await jobs.listRunning()).toEqual([{ ...start, beat: 0 }]);
+      expect(await jobs.beat(start)).toBe(true);
+      expect(await jobs.finish(start, end)).toBe(true);
+    },
+  );
+
+  it.each<[string, string | number]>([
+    ['text', 'marker'],
+    ['a number below zero', -5],
+    ['a number that is too large to count on', Number.MAX_SAFE_INTEGER],
+  ])('when a running job has %s in place of its signs of life', async (_what, value) => {
+    const { jobs, add, damage, claim } = await setUp();
+    await add('job-1', ann);
+    await add('job-2', ben);
+    await claim('mark-1');
+    await claim('mark-2');
+    damage('job-1', 'beat', value);
+    const listed = await jobs.listRunning();
+    expect(listed.map(({ id }) => id).sort()).toEqual(['job-1', 'job-2']);
+    // Nobody gives signs of life for it: whoever looks can end it.
+    const [damaged] = listed.filter(({ id }) => id === 'job-1');
+    if (damaged === undefined) throw new Error('not listed');
+    expect(await jobs.listRunning()).toContainEqual(damaged);
+    // Somebody does: the count changes, and is sound again.
+    expect(await jobs.beat({ id: damaged.id, mark: damaged.mark })).toBe(true);
+    expect(await jobs.failAbandoned(damaged, START)).toBe(false);
+    expect(await jobs.listRunning()).toContainEqual({ id: 'job-1', mark: 'mark-1', beat: 0 });
+    damage('job-1', 'beat', value);
+    expect(await jobs.failAbandoned(damaged, START)).toBe(true);
+    expect((await jobs.listRunning()).map(({ id }) => id)).toEqual(['job-2']);
+  });
+
+  it.each<[string, string | number]>([
+    ['text', 'marker'],
+    ['a number that is too large to count on', Number.MAX_SAFE_INTEGER],
+  ])('when a job that ended has %s as its place in the order', async (_what, value) => {
+    const { jobs, add, damage, claim } = await setUp();
+    await add('job-0', ann);
+    await claim('mark-0');
+    await jobs.finish({ id: asJobId('job-0'), mark: 'mark-0' }, end);
+    damage('job-0', 'sequence', value);
+    // The ids are in the other order, so only the places can decide.
+    const started: (string | undefined)[] = [];
+    for (const id of ['job-9', 'job-8', 'job-7', 'job-6']) await add(id, ann);
+    await add('job-1', ben);
+    for (const mark of ['a', 'b', 'c', 'd', 'e']) {
+      const id = await claim(mark);
+      started.push(id);
+      if (id !== undefined) await jobs.finish({ id: asJobId(id), mark }, end);
+    }
+    expect(started.filter((id) => id !== 'job-1')).toEqual(['job-9', 'job-8', 'job-7', 'job-6']);
+    expect(started.slice(0, 2)).toContain('job-1');
   });
 });
 

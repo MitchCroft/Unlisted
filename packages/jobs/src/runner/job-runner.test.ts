@@ -1,5 +1,5 @@
-import { PersonFolderError, asAccountId } from '@unlisted/core';
-import type { JobHandler, JobResult } from '@unlisted/core';
+import { PersonFolderError, UnreadableJobError, asAccountId, asJobId } from '@unlisted/core';
+import type { Job, JobArguments, JobHandler, JobKind, JobResult } from '@unlisted/core';
 import { FakeAccessRepository } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import {
@@ -20,13 +20,26 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 
+const wait = (world: World, milliseconds: number): Promise<void> =>
+  new Promise((resolve) => world.timers.after(milliseconds, resolve));
+
 /** The database saves everything at once, and answers only after this long. */
 const slow =
   (world: World, delayMs: number): Interference =>
   async (_method, call) => {
     const answer = await call();
-    await new Promise<void>((resolve) => world.timers.after(delayMs, resolve));
+    await wait(world, delayMs);
     return answer;
+  };
+
+const passOn: Interference = (_method, call) => call();
+
+/** What this answers to one method, in place of what the database says. */
+const answering =
+  (method: Method, change: (answer: unknown) => unknown): Interference =>
+  async <T>(called: Method, call: () => Promise<T>): Promise<T> => {
+    const answer = await call();
+    return called === method ? (change(answer) as T) : answer;
   };
 
 describe('[job-cycle] JobRunner', () => {
@@ -102,6 +115,11 @@ describe('[job-cycle] JobRunner', () => {
     expect(await world.job('job-1')).toMatchObject({ state: 'failed', exitCode: 1 });
     expect(await world.job('job-2')).toMatchObject({ state: 'failed', exitCode: undefined });
     expect(await world.job('job-3')).toMatchObject({ state: 'done', exitCode: undefined });
+    expect(world.logger.entries).toContainEqual({
+      level: 'warn',
+      message: 'A job failed, as its handler says',
+      fields: { jobId: 'job-1', kind: 'prepare', exitCode: 1 },
+    });
   });
 
   it.each<[string, JobHandler]>([
@@ -143,6 +161,69 @@ describe('[job-cycle] JobRunner', () => {
     });
   });
 
+  // A newer version of the app may have left these behind, or somebody changed the database.
+  it.each<[string, Partial<Job>, string, string]>([
+    [
+      'an argument that this version does not know',
+      { arguments: { atMostLetters: 5, onlyTheseBrokers: ['marker'] } as JobArguments },
+      'A job did not start: this version of the app does not know one of its arguments',
+      'prepare',
+    ],
+    [
+      'no arguments at all',
+      { arguments: null as unknown as JobArguments },
+      'A job did not start: this version of the app does not know one of its arguments',
+      'prepare',
+    ],
+    [
+      'a kind that this version does not know',
+      { kind: 'marker' as JobKind },
+      'A job did not start: this version of the app has no handler for its kind',
+      'unknown',
+    ],
+    [
+      'a kind that every object has',
+      { kind: 'constructor' as JobKind },
+      'A job did not start: this version of the app has no handler for its kind',
+      'unknown',
+    ],
+  ])('fails a job with %s, and says so without repeating it', async (_what, odd, message, kind) => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    await world.queue('job-2', ben);
+    const change = (job: unknown): unknown =>
+      (job as Job | undefined)?.id === 'job-1' ? { ...(job as Job), ...odd } : job;
+    world.startApp({ prepare: (app) => (app.interference = answering('claimNext', change)) });
+    await world.pass(3 * SECOND);
+    expect(await world.state('job-1')).toBe('failed');
+    expect(world.handler.started).toEqual(['job-2']);
+    expect(world.logger.entries).toEqual([
+      { level: 'warn', message, fields: { jobId: 'job-1', kind } },
+    ]);
+  });
+
+  it('fails a job whose record cannot be read back, at once, and says which one it is', async () => {
+    const world = new World();
+    for (const id of ['job-1', 'job-2']) await world.queue(id, ann);
+    await world.queue('job-3', ben);
+    const change = (job: unknown): unknown => {
+      if ((job as Job | undefined)?.id !== 'job-1') return job;
+      const cause = new RangeError('marker-text');
+      throw new UnreadableJobError(asJobId('job-1'), 'created_at', { cause });
+    };
+    world.startApp({ prepare: (app) => (app.interference = answering('claimNext', change)) });
+    await world.pass(3 * SECOND);
+    expect(await world.job('job-1')).toMatchObject({ state: 'failed', exitCode: undefined });
+    expect(world.handler.started).toEqual(['job-3', 'job-2']);
+    expect(world.logger.entries).toEqual([
+      {
+        level: 'error',
+        message: 'A job did not start: its record in the database could not be read',
+        fields: { jobId: 'job-1', column: 'created_at', error: 'RangeError' },
+      },
+    ]);
+  });
+
   it('gives the places of jobs that do not end to other people', async () => {
     const world = new World();
     await world.queue('job-a', ann);
@@ -164,19 +245,46 @@ describe('[job-cycle] JobRunner', () => {
     const app = world.startApp({
       prepare: (one) => (one.interference = () => Promise.reject(new TypeError('marker-text'))),
     });
-    await world.pass(10 * MINUTE);
-    app.interference = (_method, call) => call();
+    await world.pass(4 * MINUTE);
+    app.interference = passOn;
     await world.pass(3 * SECOND);
     expect(world.handler.started).toEqual(['job-1']);
-    await world.pass(MINUTE);
+    await world.pass(10 * MINUTE);
     expect(world.logger.entries).toEqual([
       {
         level: 'warn',
         message: 'The database refused or did not answer a call for the job queue. Trying again',
-        fields: { error: 'TypeError' },
+        fields: { during: expect.any(String) as string, error: 'TypeError' },
       },
       { level: 'info', message: 'The job queue works again', fields: {} },
     ]);
+  });
+
+  it('logs another cause during the same outage, and once that it lasts for long', async () => {
+    const world = new World();
+    let error: Error = new TypeError('marker-text');
+    const app = world.startApp({
+      prepare: (one) => (one.interference = () => Promise.reject(error)),
+    });
+    await world.pass(MINUTE);
+    error = new RangeError('marker-text');
+    await world.pass(HOUR);
+    const trying = 'The database refused or did not answer a call for the job queue. Trying again';
+    const during = expect.any(String) as string;
+    expect(world.logger.entries).toEqual([
+      { level: 'warn', message: trying, fields: { during, error: 'TypeError' } },
+      { level: 'warn', message: trying, fields: { during, error: 'RangeError' } },
+      {
+        level: 'error',
+        message:
+          'The job queue has not worked for 5 minutes, because the database refuses its calls or ' +
+          'does not answer them. If the rest of the app works, start the app again',
+        fields: {},
+      },
+    ]);
+    app.interference = passOn;
+    await world.pass(MINUTE);
+    expect(world.logger.entries.at(-1)?.message).toBe('The job queue works again');
   });
 });
 
@@ -322,6 +430,11 @@ describe('[isolation-rule-4] two jobs of one person never overlap', () => {
     expect(world.handler.of('job-1').stop.aborted).toBe(false);
     await world.pass(2 * SECOND);
     expect(world.handler.of('job-1').stop.aborted).toBe(true);
+    expect(world.logger.entries).toContainEqual({
+      level: 'warn',
+      message: 'A job was told to stop: the database could not be told that it is still running',
+      fields: { jobId: 'job-1', kind: 'prepare', error: 'Error' },
+    });
   });
 
   it('when only the signs of life do not get through, and the job does not stop', async () => {
@@ -571,6 +684,28 @@ describe('[isolation-rule-4] asking whether a job is still ours', () => {
     expect(await run.confirm()).toBe(false);
   });
 
+  it.each<[string, Interference]>([
+    ['refuses', () => Promise.reject(new Error('no connection'))],
+    ['does not answer', () => new Promise(() => undefined)],
+  ])('stops asking when the job ends while the database %s', async (_what, interference) => {
+    const world = new World();
+    const [app, run] = await running(world);
+    let beats = 0;
+    app.interference = (method, call) => {
+      if (method === 'beat') beats += 1;
+      return method === 'finish' ? call() : interference(method, call);
+    };
+    const answer = ask(run);
+    await world.pass(0);
+    run.fail(new Error('gave up'));
+    await world.pass(0);
+    expect(answer()).toBe(false);
+    expect(await world.state('job-1')).toBe('failed');
+    expect(await run.confirm()).toBe(false);
+    await world.pass(HOUR);
+    expect(beats).toBe(1);
+  });
+
   it('does not take an old yes for a new one after the process was frozen', async () => {
     const world = new World();
     const [app, run] = await running(world);
@@ -601,11 +736,11 @@ describe('[job-cycle] a database call that is never answered', () => {
       return new Promise(() => undefined);
     };
   };
-  const refusal = {
+  const refusal = (during: string): object => ({
     level: 'warn',
     message: 'The database refused or did not answer a call for the job queue. Trying again',
-    fields: { error: 'NoAnswerError' },
-  };
+    fields: { during, error: 'NoAnswerError' },
+  });
 
   it.each([
     ['was saved', true, 'failed', ['job-2', 'job-3']],
@@ -620,12 +755,14 @@ describe('[job-cycle] a database call that is never answered', () => {
       world.startApp({ prepare: (app) => (app.interference = swallowOne('claimNext', saved)) });
       await world.pass(9 * SECOND);
       expect(world.handler.started).toEqual([]);
-      await world.pass(5 * SECOND);
-      expect(world.handler.started).toEqual([started[0], ...(saved ? [] : ['job-2'])]);
-      expect(world.logger.entries).toContainEqual(refusal);
+      await world.pass(15 * SECOND);
+      // The claim without an answer keeps its place, because its job may start when it comes.
+      expect(world.handler.started).toEqual([started[0]]);
+      expect(world.logger.entries).toContainEqual(refusal('starting jobs'));
+      world.handler.of(started[0]).end();
       await world.pass(3 * MINUTE);
       expect(world.handler.started).toEqual(started);
-      expect(await world.state('job-1')).toBe(state);
+      expect(await world.state('job-1')).toBe(state === 'running' ? 'done' : state);
     },
   );
 
@@ -641,12 +778,12 @@ describe('[job-cycle] a database call that is never answered', () => {
     expect(world.handler.started).toEqual([]);
     expect(await world.state('job-1')).toBe('failed');
     expect(await world.state('job-2')).toBe('queued');
-    app.interference = (_method, call) => call();
+    app.interference = passOn;
     await world.pass(15 * SECOND);
     expect(world.handler.started).toEqual(['job-2', 'job-3']);
   });
 
-  it('ends a job at once whose claim is answered late, without starting it', async () => {
+  it('runs a job whose claim is answered late, when it is still ours', async () => {
     const world = new World();
     await world.queue('job-1', ann);
     await world.queue('job-2', ann);
@@ -657,21 +794,51 @@ describe('[job-cycle] a database call that is never answered', () => {
           const answer = await call();
           if (method === 'claimNext' && first) {
             first = false;
-            await new Promise<void>((resolve) => world.timers.after(20 * SECOND, resolve));
+            await wait(world, 90 * SECOND);
           }
           return answer;
         };
       },
     });
-    await world.pass(19 * SECOND);
+    await world.pass(89 * SECOND);
     expect(await world.state('job-1')).toBe('running');
-    await world.pass(4 * SECOND);
-    expect(await world.state('job-1')).toBe('failed');
-    expect(world.handler.started).toEqual(['job-2']);
+    expect(world.handler.started).toEqual([]);
+    await world.pass(20 * MINUTE);
+    expect(world.handler.started).toEqual(['job-1']);
+    expect(world.handler.of('job-1').stop.aborted).toBe(false);
+    world.handler.of('job-1').end();
+    await world.pass(3 * SECOND);
+    expect(await world.state('job-1')).toBe('done');
+    expect(world.handler.started).toEqual(['job-1', 'job-2']);
+  });
+
+  it('starts nothing for somebody it already works for when a claim comes through late', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    let claims = 0;
+    world.startApp({
+      prepare: (app) => {
+        app.interference = async (method, call) => {
+          if (method === 'claimNext') claims += 1;
+          // The first claim is under way for 5 minutes. By then nobody remembers who was free.
+          if (method === 'claimNext' && claims === 1) await wait(world, 5 * MINUTE);
+          return call();
+        };
+      },
+    });
+    await world.pass(MINUTE);
+    expect(world.handler.started).toEqual(['job-1']);
+    const [job] = await world.repository.listRunning();
+    if (job !== undefined) await world.repository.failAbandoned(job, world.clock.now());
+    await world.queue('job-2', ann);
+    await world.pass(10 * MINUTE);
+    expect(world.handler.of('job-1').stop.aborted).toBe(true);
+    expect(world.handler.started).toEqual(['job-1']);
+    expect(await world.state('job-2')).toBe('failed');
     expect(world.logger.entries).toContainEqual({
       level: 'warn',
-      message: 'A job did not start: the app is stopping, or the database took too long to answer',
-      fields: { jobId: 'job-1', kind: 'prepare' },
+      message: 'A job did not start: an earlier job of the same person goes on in this app',
+      fields: { jobId: 'job-2', kind: 'prepare' },
     });
   });
 
@@ -687,7 +854,7 @@ describe('[job-cycle] a database call that is never answered', () => {
       await world.pass(15 * SECOND);
       expect(await world.state('job-1')).toBe('done');
       expect(world.handler.started).toEqual(['job-1', 'job-2']);
-      expect(world.logger.entries).toContainEqual(refusal);
+      expect(world.logger.entries).toContainEqual(refusal('saving the end of a job'));
     },
   );
 
@@ -702,7 +869,7 @@ describe('[job-cycle] a database call that is never answered', () => {
       world.startApp({ prepare: (app) => (app.interference = swallowOne(method, false)) });
       await world.pass(4 * MINUTE);
       expect(await world.state('job-1')).toBe('failed');
-      expect(world.logger.entries).toContainEqual(refusal);
+      expect(world.logger.entries).toContainEqual(refusal('finding jobs that were cut off'));
     },
   );
 
@@ -724,6 +891,233 @@ describe('[job-cycle] a database call that is never answered', () => {
       });
     },
   );
+});
+
+describe('[job-cycle] the end of a job that cannot be saved', () => {
+  const message =
+    'The end of a job was not saved: it was removed, another process took it for abandoned, ' +
+    'or the database lost its start';
+
+  it('is in the log when the job was taken away just before', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    world.startApp();
+    await world.pass(SECOND);
+    const [job] = await world.repository.listRunning();
+    if (job !== undefined) await world.repository.failAbandoned(job, world.clock.now());
+    world.handler.of('job-1').end();
+    await world.pass(0);
+    expect(world.logger.entries).toEqual([
+      { level: 'warn', message, fields: { jobId: 'job-1', kind: 'prepare', state: 'done' } },
+    ]);
+  });
+
+  it('is not in the log when it was saved, and only the answer was lost', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const app = world.startApp();
+    await world.pass(SECOND);
+    let first = true;
+    app.interference = async (method, call) => {
+      const answer = await call();
+      if (method !== 'finish' || !first) return answer;
+      first = false;
+      throw new Error('connection lost');
+    };
+    world.handler.of('job-1').end();
+    await world.pass(MINUTE);
+    expect(await world.state('job-1')).toBe('done');
+    expect(world.logger.contains('was not saved')).toBe(false);
+  });
+});
+
+describe('[job-cycle] a database that does not answer for long', () => {
+  /** Counts the calls that are out at the same time, and how many there were of each method. */
+  class Counter {
+    out = 0;
+    most = 0;
+    readonly calls = new Map<Method, number>();
+
+    counting(interference: Interference): Interference {
+      return async (method, call) => {
+        this.out += 1;
+        this.most = Math.max(this.most, this.out);
+        this.calls.set(method, (this.calls.get(method) ?? 0) + 1);
+        try {
+          return await interference(method, call);
+        } finally {
+          this.out -= 1;
+        }
+      };
+    }
+  }
+
+  /** It answers what only reads, and holds up every change. So does Postgres without its standby. */
+  function holdUpChanges(): { interference: Interference; release: () => void } {
+    const reads: readonly Method[] = ['find', 'listRunning', 'findOwner', 'findGrant'];
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const interference: Interference = async (method, call) => {
+      if (!reads.includes(method)) await released;
+      return call();
+    };
+    return { interference, release };
+  }
+
+  it('has no more than 3 calls out, and no waiting job fails, while changes are held up', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    await world.queue('job-2', ben);
+    await world.queue('job-3', cleo);
+    const counter = new Counter();
+    const { interference, release } = holdUpChanges();
+    world.startApp({ prepare: (app) => (app.interference = counter.counting(interference)) });
+    await world.pass(HOUR);
+    expect(world.handler.started).toEqual([]);
+    expect(counter.most).toBeLessThanOrEqual(3);
+    release();
+    await world.pass(5 * SECOND);
+    // Both claims are answered now. That does not make it more than two at a time.
+    expect(world.handler.started).toEqual(['job-1', 'job-2']);
+    world.handler.of('job-1').end();
+    world.handler.of('job-2').end();
+    await world.pass(5 * SECOND);
+    world.handler.of('job-3').end();
+    await world.pass(0);
+    for (const id of ['job-1', 'job-2', 'job-3']) expect(await world.state(id)).toBe('done');
+  });
+
+  it('has no more than 3 calls out when that happens while jobs run', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    await world.queue('job-2', ben);
+    await world.queue('job-3', cleo);
+    const app = world.startApp();
+    await world.pass(MINUTE);
+    for (const id of ['job-1', 'job-2']) {
+      const run = world.handler.of(id);
+      run.stop.addEventListener('abort', () => {
+        run.end({ outcome: 'failed' });
+      });
+    }
+    const counter = new Counter();
+    const { interference, release } = holdUpChanges();
+    app.interference = counter.counting(interference);
+    await world.pass(HOUR);
+    expect(counter.most).toBeLessThanOrEqual(3);
+    expect(world.handler.of('job-1').stop.aborted).toBe(true);
+    expect(await world.state('job-3')).toBe('queued');
+    release();
+    await world.pass(MINUTE);
+    expect(await world.state('job-1')).toBe('failed');
+    expect(await world.state('job-2')).toBe('failed');
+    expect(await world.state('job-3')).toBe('running');
+  });
+
+  it('sends nothing more when nothing is answered, and says after a while that it stands still', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const counter = new Counter();
+    const silent: Interference = () => new Promise(() => undefined);
+    world.startApp({ prepare: (app) => (app.interference = counter.counting(silent)) });
+    await world.pass(HOUR);
+    expect([...counter.calls.values()].reduce((sum, count) => sum + count, 0)).toBe(3);
+    expect(world.logger.entries.filter(({ level }) => level === 'error')).toEqual([
+      {
+        level: 'error',
+        message:
+          'The job queue has not worked for 5 minutes, because the database refuses its calls or ' +
+          'does not answer them. If the rest of the app works, start the app again',
+        fields: {},
+      },
+    ]);
+  });
+
+  it('does not say that it stands still while late jobs run in all places', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    await world.queue('job-2', ben);
+    const { interference, release } = holdUpChanges();
+    world.startApp({ prepare: (app) => (app.interference = interference) });
+    await world.pass(3 * MINUTE);
+    release();
+    await world.pass(20 * MINUTE);
+    expect(world.handler.started).toEqual(['job-1', 'job-2']);
+    expect(world.logger.entries.filter(({ level }) => level === 'error')).toEqual([]);
+    expect(world.logger.entries.at(-1)?.message).toBe('The job queue works again');
+  });
+
+  it('claims less and less often while changes are answered, but always too late', async () => {
+    const world = new World();
+    const people = [ann, ben, cleo];
+    for (let i = 1; i <= 60; i += 1) await world.queue(`job-${String(i)}`, people[i % 3] ?? ann);
+    const counter = new Counter();
+    world.startApp({
+      prepare: (app) => {
+        app.interference = counter.counting(async (method, call) => {
+          const answer = await call();
+          if (['claimNext', 'beat', 'finish'].includes(method)) await wait(world, 11 * SECOND);
+          return answer;
+        });
+      },
+    });
+    await world.pass(HOUR);
+    expect(world.handler.started).toEqual([]);
+    // Each of these is a job that fails without having run.
+    expect(counter.calls.get('claimNext')).toBeLessThan(20);
+    expect(counter.most).toBeLessThanOrEqual(3);
+  });
+
+  it('ends a job at once whose record cannot be read, also when that answer is late', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    let first = true;
+    world.startApp({
+      prepare: (app) => {
+        app.interference = async (method, call) => {
+          const answer = await call();
+          if (method !== 'claimNext' || !first) return answer;
+          first = false;
+          await wait(world, 20 * SECOND);
+          throw new UnreadableJobError(asJobId('job-1'), undefined, { cause: new RangeError('x') });
+        };
+      },
+    });
+    await world.pass(21 * SECOND);
+    expect(await world.state('job-1')).toBe('failed');
+    expect(world.logger.entries).toContainEqual({
+      level: 'error',
+      message: 'A job did not start: its record in the database could not be read',
+      fields: { jobId: 'job-1', error: 'RangeError' },
+    });
+  });
+
+  /** So it is once a query has a time limit of its own (#270): the connection comes back unused. */
+  it('waits longer each time before it claims again, when the connection is closed in the end', async () => {
+    const world = new World();
+    const counter = new Counter();
+    const app = world.startApp({
+      prepare: (one) => {
+        one.interference = counter.counting(async (method, call) => {
+          const answer = await call();
+          if (method !== 'claimNext') return answer;
+          await wait(world, MINUTE);
+          throw new Error('closed');
+        });
+      },
+    });
+    await world.pass(HOUR);
+    expect(counter.calls.get('claimNext')).toBeLessThan(20);
+    app.interference = passOn;
+    await world.queue('job-1', ann);
+    await world.pass(6 * MINUTE);
+    expect(world.handler.started).toEqual(['job-1']);
+    // From here on it is as before.
+    world.handler.of('job-1').end();
+    await world.queue('job-2', ann);
+    await world.pass(3 * SECOND);
+    expect(world.handler.started).toEqual(['job-1', 'job-2']);
+  });
 });
 
 describe('[isolation-rule-4] a job that was cut off', () => {
@@ -1148,6 +1542,13 @@ describe('[job-cycle] stopping the runner', () => {
     // The server has 8 seconds in all, and closes the database in the last one and a half.
     await world.pass(6.5 * SECOND);
     expect(stopped).toBe(false);
+    expect(world.logger.entries.at(-1)).toEqual({
+      level: 'warn',
+      message:
+        'A job has not ended in time before the app stops. ' +
+        'It counts as failed about 2 minutes after the next start',
+      fields: { jobId: 'job-1', kind: 'prepare' },
+    });
     // Another process has started by now, and this one is still there.
     world.startApp();
     await world.pass(HOUR);
@@ -1175,6 +1576,67 @@ describe('[job-cycle] stopping the runner', () => {
     app.interference = (_method, call) => call();
     await world.pass(3 * SECOND);
     expect(await world.state('job-1')).toBe('done');
+    expect(world.timers.count).toBe(0);
+  });
+
+  it.each([
+    ['in time', 0],
+    ['late', 20 * SECOND],
+  ])('waits for a claim that is still out and answered %s', async (_when, before) => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const app = world.startApp({
+      prepare: (one) => {
+        one.interference = async (method, call) => {
+          const result = await call();
+          if (method === 'claimNext') await answered;
+          return result;
+        };
+      },
+    });
+    await world.pass(before);
+    let stopped: boolean | undefined;
+    void app.runner.stop().then((result) => (stopped = result));
+    await world.pass(5 * SECOND);
+    expect(stopped).toBeUndefined();
+    answer();
+    await world.pass(0);
+    expect(stopped).toBe(true);
+    expect(world.handler.started).toEqual([]);
+    expect(await world.state('job-1')).toBe('failed');
+    expect(world.logger.entries).toContainEqual({
+      level: 'warn',
+      message: 'A job did not start: the app is stopping',
+      fields: { jobId: 'job-1', kind: 'prepare' },
+    });
+  });
+
+  it('says that a job may be marked as running when a claim is not answered before the app stops', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const app = world.startApp({
+      prepare: (one) => {
+        one.interference = async (method, call) => {
+          const answer = await call();
+          return method === 'claimNext' ? new Promise(() => undefined) : answer;
+        };
+      },
+    });
+    await world.pass(MINUTE);
+    let stopped: boolean | undefined;
+    void app.runner.stop().then((result) => (stopped = result));
+    await world.pass(7 * SECOND);
+    expect(stopped).toBe(false);
+    expect(await world.state('job-1')).toBe('running');
+    expect(world.logger.entries.at(-1)).toEqual({
+      level: 'warn',
+      message:
+        'The app stops before the database has said whether one more job is marked as running. ' +
+        'Such a job counts as failed about 2 minutes after the next start',
+      fields: {},
+    });
     expect(world.timers.count).toBe(0);
   });
 

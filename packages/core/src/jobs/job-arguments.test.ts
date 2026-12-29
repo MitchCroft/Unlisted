@@ -99,6 +99,19 @@ describe('[isolation-rule-6] checkJobArguments', () => {
     }
   });
 
+  // The database of a newer or damaged app can hold anything there.
+  it.each<[string, unknown]>([
+    ['nothing', null],
+    ['no value', undefined],
+    ['a list', []],
+    ['a text', ''],
+    ['a number', 5],
+  ])('refuses %s in place of arguments', (_what, given) => {
+    expect(() => {
+      checkJobArguments(given as JobArguments);
+    }).toThrow(JobArgumentError);
+  });
+
   it.each<[string, unknown]>([
     ['a name that it does not know', { marker: true }],
     ['a name that every object has', { constructor: 'marker' }],

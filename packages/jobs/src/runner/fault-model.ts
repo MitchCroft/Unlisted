@@ -12,8 +12,12 @@ export const FAULTS = [
   'saved, never answered',
   'crash before',
   'saved, crash after',
+  'saved, answered after a minute',
+  'saved after a minute',
   'saved, frozen for 5 minutes',
   'confirmed, then lost by the database',
+  'confirmed, then lost with the last start',
+  'confirmed, then lost with the last start, and the app started again',
 ] as const;
 
 export interface Fault {
@@ -35,6 +39,10 @@ export interface Result {
   readonly reached: boolean;
   /** Every rule that was broken. */
   readonly broken: readonly string[];
+  /** Whether a job reached a handler more than once. */
+  readonly ranTwice: boolean;
+  /** Whether two upstream calls for one person overlapped. */
+  readonly overlapped: boolean;
 }
 
 const CALLS_PER_JOB = 3;
@@ -54,12 +62,29 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
   const broken: string[] = [];
   const reached = new Set<number>();
   const given: JobId[] = [];
-  const calls = new Map<JobId, number>();
+  /** Jobs of which one run got to its end. */
+  const complete = new Set<JobId>();
   const going = new Set<{ readonly app: AppProcess; readonly person: PersonId }>();
-  const has = (what: Fault['what']): boolean => faults.some((fault) => fault?.what === what);
-  // What nothing in the app can prevent, as decision 0008 says. Each needs two apps.
-  const mayOverlap = has('saved, frozen for 5 minutes') && apps === 2;
-  const mayRepeat = has('confirmed, then lost by the database');
+  let overlapped = false;
+  /** Undoes the last start of a job, and everything since. A failover loses more than one change. */
+  let undoLastStart: (() => void) | undefined;
+  let lostAt: number | undefined;
+
+  // What nothing in the app can prevent, as decision 0008 says. An app knows what it has started, but
+  // not what another one has, or it did itself before it was started again.
+  const has = (...any: Fault['what'][]): boolean =>
+    faults.some((fault) => fault !== undefined && any.includes(fault.what));
+  const losesStart = has(
+    'confirmed, then lost with the last start',
+    'confirmed, then lost with the last start, and the app started again',
+  );
+  const startedAgain = has(
+    'crash before',
+    'saved, crash after',
+    'confirmed, then lost with the last start, and the app started again',
+  );
+  const mayRunTwice = losesStart && (apps === 2 || startedAgain);
+  const mayOverlap = apps === 2 && (losesStart || has('saved, frozen for 5 minutes'));
 
   const handlerOf = (app: AppProcess): JobHandler => ({
     run: async ({ id, personId }, hold) => {
@@ -67,10 +92,15 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
       for (let call = 0; call < CALLS_PER_JOB; call += 1) {
         if (!(await hold.confirm())) return { outcome: 'failed' };
         const running = await world.repository.listRunning();
-        if (!running.some((job) => job.id === id && job.mark.startsWith(`mark-${app.name}-`))) {
+        const isOurs = running.some(
+          (job) => job.id === id && job.mark.startsWith(`mark-${app.name}-`),
+        );
+        // Nobody can know of a loss in the very moment between the yes and the call.
+        if (!isOurs && lostAt !== world.timers.now()) {
           broken.push(`${id} calls upstream although ${app.name} does not have it any more`);
         }
         if ([...going].some((other) => other.person === personId && other.app.isAlive())) {
+          overlapped = true;
           if (!mayOverlap) broken.push(`${id} calls upstream beside another call for that person`);
         }
         const entry = { app, person: personId };
@@ -80,8 +110,8 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
           hold.stop.addEventListener('abort', () => app.timers.after(CALL_ENDS_WITHIN, resolve));
         });
         going.delete(entry);
-        calls.set(id, (calls.get(id) ?? 0) + 1);
       }
+      complete.add(id);
       return { outcome: 'done' };
     },
   });
@@ -100,7 +130,15 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
           world.timers.after(10 * SECOND, startApp);
           return new Promise(() => undefined);
         };
-        app.interference = async (method, call) => {
+        const wait = (milliseconds: number): Promise<void> =>
+          new Promise((resolve) => world.timers.after(milliseconds, resolve));
+        app.interference = async (method, send) => {
+          const call: typeof send = async () => {
+            const undo = method === 'claimNext' ? world.repository.remember() : undefined;
+            const answer = await send();
+            if (undo !== undefined && answer !== undefined) undoLastStart = undo;
+            return answer;
+          };
           if (method === fault?.method) count += 1;
           const late = world.timers.now() > FAULTS_UNTIL;
           if (method !== fault?.method || count !== fault.call || late) return call();
@@ -112,6 +150,9 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
               return new Promise(() => undefined);
             case 'crash before':
               return crash();
+            case 'saved after a minute':
+              await wait(MINUTE);
+              return call();
             default:
           }
           const bringBack = world.repository.remember();
@@ -121,6 +162,9 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
               throw new Error('connection lost');
             case 'saved, never answered':
               return new Promise(() => undefined);
+            case 'saved, answered after a minute':
+              await wait(MINUTE);
+              return answer;
             case 'saved, crash after':
               return crash();
             case 'saved, frozen for 5 minutes':
@@ -131,6 +175,19 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
               return answer;
             case 'confirmed, then lost by the database':
               bringBack();
+              lostAt = world.timers.now();
+              return answer;
+            case 'confirmed, then lost with the last start':
+              (undoLastStart ?? bringBack)();
+              lostAt = world.timers.now();
+              return answer;
+            case 'confirmed, then lost with the last start, and the app started again':
+              (undoLastStart ?? bringBack)();
+              lostAt = world.timers.now();
+              world.timers.after(SECOND, () => {
+                app.crash();
+                world.timers.after(SECOND, startApp);
+              });
               return answer;
           }
         };
@@ -150,8 +207,8 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
     const state = await world.state(id);
     if (state !== 'done' && state !== 'failed') broken.push(`${id} is still ${String(state)}`);
     const runs = given.filter((one) => one === id).length;
-    if (runs > 1 && !(mayRepeat && apps === 2)) broken.push(`${id} ran ${String(runs)} times`);
-    if (state === 'done' && calls.get(id as JobId) !== CALLS_PER_JOB * runs) {
+    if (runs > 1 && !mayRunTwice) broken.push(`${id} ran ${String(runs)} times`);
+    if (state === 'done' && !complete.has(id as JobId)) {
       broken.push(`${id} counts as done and did not do everything`);
     }
   }
@@ -162,5 +219,12 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
     const state = await world.state(id);
     if (state !== 'done') broken.push(`afterwards ${id} is ${String(state)}`);
   }
-  return { reached: faults.every((fault, i) => fault === undefined || reached.has(i)), broken };
+  return {
+    reached: faults.every((fault, i) => fault === undefined || reached.has(i)),
+    broken,
+    ranTwice: ['job-1', 'job-2', 'job-3'].some(
+      (id) => given.filter((one) => one === id).length > 1,
+    ),
+    overlapped,
+  };
 }
