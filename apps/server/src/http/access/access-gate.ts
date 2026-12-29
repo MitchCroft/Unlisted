@@ -7,6 +7,7 @@ import {
   type Actor,
   type Logger,
 } from '@unlisted/core';
+import { openInputProblems, undeclaredInput } from './declared-input.js';
 import {
   parseAccess,
   routeProblems,
@@ -61,7 +62,7 @@ export function installAccessGate(
   app.decorate('declaredRoutes', declaredRoutes);
   app.decorateRequest('actor', null);
 
-  app.addHook('onRoute', (route) => {
+  app.addHook('onRoute', function (route) {
     // Fastify would still serve a route added from an onReady hook, without any hooks, if the
     // caller swallowed its error. Throwing here stops the route before it reaches the router.
     if (checked) {
@@ -74,15 +75,19 @@ export function installAccessGate(
       methods: [route.method].flat(),
       mayHaveTwin: route.routePath === '',
       route,
+      scope: this,
     });
   });
 
   app.addHook('onReady', (done) => {
     checked = true;
     const problems: string[] = [];
-    for (const { url, methods, route } of [...registered, ...slashTwins(app, registered)]) {
+    for (const { url, methods, route, scope } of [...registered, ...slashTwins(app, registered)]) {
       const access = route.config?.access;
-      const found = routeProblems({ url, access, schema: route.schema });
+      const found = [
+        ...routeProblems({ url, access, schema: route.schema }),
+        ...openInputProblems(route, scope),
+      ];
       const declared = parseAccess(access);
       for (const method of methods) {
         problems.push(...found.map((problem) => `${method} ${url} ${problem}`));
@@ -101,7 +106,7 @@ export function installAccessGate(
     if (request.is404) return;
     let refusal: Refusal | undefined;
     try {
-      refusal = await check(request, dependencies);
+      refusal = (await check(request, dependencies)) ?? checkInput(request);
     } catch (error) {
       // Database errors can repeat stored values, so only the kind of error is recorded.
       dependencies.logger.error('Access check failed, request refused', {
@@ -120,6 +125,8 @@ interface RegisteredRoute {
   readonly methods: readonly string[];
   readonly mayHaveTwin: boolean;
   readonly route: RouteOptions;
+  /** The app or plug-in that added the route, whose settings apply to it. */
+  readonly scope: FastifyInstance;
 }
 
 /**
@@ -133,7 +140,7 @@ function slashTwins(
   const announced = new Set(
     registered.flatMap(({ url, methods }) => methods.map((method) => `${method} ${url}`)),
   );
-  return registered.flatMap(({ url, methods, mayHaveTwin, route }) => {
+  return registered.flatMap(({ url, methods, mayHaveTwin, route, scope }) => {
     if (!mayHaveTwin) return [];
     const twin = `${url}/`;
     const { constraints } = route;
@@ -142,7 +149,9 @@ function slashTwins(
         !announced.has(`${method} ${twin}`) &&
         app.hasRoute({ method, url: twin, ...(constraints && { constraints }) }),
     );
-    return missing.length === 0 ? [] : [{ url: twin, methods: missing, mayHaveTwin: false, route }];
+    return missing.length === 0
+      ? []
+      : [{ url: twin, methods: missing, mayHaveTwin: false, route, scope }];
   });
 }
 
@@ -156,6 +165,16 @@ const REFUSALS = {
   notSignedIn: { statusCode: 401, error: 'Unauthorized', message: 'Sign in first' },
   notAllowed: { statusCode: 403, error: 'Forbidden', message: 'You may not do this' },
   notFound: { statusCode: 404, error: 'Not Found', message: 'Not found' },
+  undeclaredQuery: {
+    statusCode: 400,
+    error: 'Bad Request',
+    message: 'This address takes no query fields',
+  },
+  undeclaredBody: {
+    statusCode: 400,
+    error: 'Bad Request',
+    message: 'This address takes no request body',
+  },
   checkFailed: { statusCode: 500, error: 'Internal Server Error', message: 'Something went wrong' },
 } as const satisfies Record<string, Refusal>;
 
@@ -182,6 +201,13 @@ async function check(
   // Someone with no access gets the same answer as for a person that does not exist, so the answer
   // does not confirm that the person exists. A delegate with too few rights already knows.
   return decision.reason === 'insufficient_right' ? REFUSALS.notAllowed : REFUSALS.notFound;
+}
+
+/** Fastify checks input against a route's schema. This covers the parts that have no schema. */
+function checkInput(request: FastifyRequest): Refusal | undefined {
+  const undeclared = undeclaredInput(request);
+  if (undeclared === undefined) return undefined;
+  return undeclared === 'query' ? REFUSALS.undeclaredQuery : REFUSALS.undeclaredBody;
 }
 
 /** Anything but a complete account counts as nobody, whatever the types promise. */
