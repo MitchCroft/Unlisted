@@ -25,6 +25,7 @@ import {
   type RecordedMigrations,
   type VersionRow,
 } from './migrations.js';
+import { warnIfChangesCanBeLost } from './postgres-durability.js';
 import { PostgresQueryError, connectionTimeout, keepValuesOutOfErrors } from './postgres-errors.js';
 import * as schema from './schema/postgres.js';
 
@@ -64,6 +65,8 @@ export interface PostgresPrepareOptions {
    * data itself, so without this step a database that already holds data is not migrated.
    */
   readonly backup?: () => Promise<void>;
+  /** Hears when Postgres is set to lose its last changes. */
+  readonly logger?: Logger;
 }
 
 /** Any fixed number will do, as long as every version of the app uses the same one. */
@@ -212,6 +215,7 @@ export async function preparePostgres(
   });
   const { db } = connection;
   keepValuesOutOfErrors(db);
+  if (options.logger !== undefined) await warnIfChangesCanBeLost(db, options.logger);
   return {
     dialect: 'postgres',
     db,
