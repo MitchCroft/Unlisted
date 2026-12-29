@@ -43,15 +43,25 @@ jobs:
       - run: npm run build -w @unlisted/web
       # These tests need a real server, so they cannot run in the last step, where the network is gone
       # and they are skipped. Without a server address they would be skipped here too, so a skipped
-      # test, or none at all, fails this step.
-      - name: Test on a real Postgres server
-        run: |
+      # test, or none at all, fails the step, and so does a server of another version. These are the
+      # oldest and newest versions that docs/design.md says are supported: change them together.
+      - name: Test on a real Postgres 16 server
+        run: &test-on-postgres |
+          version=$(psql "$UNLISTED_TEST_POSTGRES_URL" --no-psqlrc --tuples-only --no-align --command 'SHOW server_version')
+          echo "The server is Postgres $version"
+          [ "${version%%.*}" = "$POSTGRES_MAJOR" ]
+          results="$RUNNER_TEMP/postgres-$POSTGRES_MAJOR-tests.json"
           npx vitest run --project @unlisted/db postgres-server \
-            --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/postgres-tests.json"
-          jq --exit-status '.numTotalTests > 0 and .numPassedTests == .numTotalTests' \
-            "$RUNNER_TEMP/postgres-tests.json"
+            --reporter=verbose --reporter=json --outputFile.json="$results"
+          jq --exit-status '.numTotalTests > 0 and .numPassedTests == .numTotalTests' "$results"
         env:
+          POSTGRES_MAJOR: 16
           UNLISTED_TEST_POSTGRES_URL: postgres://postgres@127.0.0.1:5432/postgres
+      - name: Test on a real Postgres 19 server
+        run: *test-on-postgres
+        env:
+          POSTGRES_MAJOR: 19
+          UNLISTED_TEST_POSTGRES_URL: postgres://postgres@127.0.0.1:5433/postgres
       # Downloads the exact file named in upstream.lock.json. pip refuses any other hash, and
       # installing a wheel runs none of its code.
       - name: Install the pinned upstream release
