@@ -461,9 +461,7 @@ describe('[backup-retention] When the clock was wrong', () => {
     await withDatabase(async (setup) => {
       const { path, clock, logger, restart, put, left } = setup;
       const latest = await upgradeAt(setup, day(365));
-      // Of an earlier version, because the database reached the current one only at START. A copy of
-      // the current one dated before that would contradict itself, and would rightly stay.
-      const old = [40, 50, 60, 70].map((days) => copyName(days, { version: current - 1 }));
+      const old = [40, 50, 60, 70].map((days) => copyName(days));
       await put(...old);
       setClock(clock, day(1));
       await restart();
@@ -522,21 +520,24 @@ describe('[backup-retention] When the clock was wrong', () => {
     });
   });
 
-  it('keeps the copy of the latest upgrade when the clock was corrected during it', async () => {
+  it.each([
+    ['in 1970', IN_1970],
+    ['two days behind', day(18)],
+  ])('keeps the copy of an upgrade that began %s and corrected the clock', async (_name, wrong) => {
     await withDatabase(async (setup) => {
       const { path, backups, clock, migrationsFolder, logger, restart, left } = setup;
       const good = `${migrationsFolder}-good`;
       await cp(migrationsFolder, good, { recursive: true });
       await addMigration(migrationsFolder, 'broken', ['DROP TABLE no_such_table']);
-      setClock(clock, day(1));
+      setClock(clock, day(19));
       await expect(restart()).rejects.toThrow('no_such_table');
       await rename(migrationsFolder, `${migrationsFolder}-broken`);
       await rename(good, migrationsFolder);
       change(path, `UPDATE account SET status = 'changed'`);
       await addMigration(migrationsFolder, 'fixed', ['CREATE TABLE fixed (id integer)']);
-      setClock(clock, day(2));
-      // The first time read is that of the copy, the next one that of the upgrade.
-      const times = [IN_1970];
+      setClock(clock, day(20));
+      // Only the first time read in this start is wrong.
+      const times = [wrong];
       const corrected = { now: () => times.shift() ?? clock.now() };
       const { appVersion } = APP;
       const database = await openSqlite({
@@ -548,10 +549,9 @@ describe('[backup-retention] When the clock was wrong', () => {
       });
       await database.close();
       const used = basename(database.backupFile ?? '');
-      expect(used).toContain('.1970-');
-      setClock(clock, day(3));
+      setClock(clock, day(60));
       await restart();
-      expect(await left()).toEqual(sorted(copyName(-1), used));
+      expect(await left()).toEqual(sorted(copyName(-19), used));
       const copy = new Database(join(backups, used), { readonly: true });
       expect(copy.prepare('SELECT status FROM account').pluck().all()).toEqual(['changed']);
       copy.close();
