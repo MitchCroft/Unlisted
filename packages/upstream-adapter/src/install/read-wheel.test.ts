@@ -26,6 +26,19 @@ function twoLists(): Buffer {
   return buildZip([first, { ...second, comment: list }], { directorySize: list.length });
 }
 
+/**
+ * The first entry's comment or extra field is long enough to swallow the second entry's listing.
+ * Python then sees one file, where a reader that only counts entries sees two.
+ */
+function swallowed(lengthField: number): Buffer {
+  const archive = buildZip(both);
+  const list = archive.indexOf('PK\x01\x02');
+  archive.writeUInt16LE(46 + second.path.length, list + lengthField);
+  return archive;
+}
+
+const listLength = 2 * 46 + first.path.length + second.path.length;
+
 describe('[upstream-upgrade] readWheel', () => {
   it('reads stored and compressed files', () => {
     const files = readWheel(buildZip([...both, { path: 'a/empty.txt', content: '' }]));
@@ -60,7 +73,15 @@ describe('[upstream-upgrade] readWheel', () => {
     ['has an encrypted file', buildZip([{ ...first, flags: 1 }])],
     ['has a flag set', buildZip([{ ...first, flags: 0x800 }])],
     ['uses an unknown compression method', buildZip([{ ...first, method: 12 }])],
-    ['unpacks to an unreasonable size', buildZip([first, { ...second, declaredSize: 2 ** 31 }])],
+    ['is on another disk', buildZip([{ ...first, entryDisk: 1 }])],
+    ['needs a newer zip version', buildZip([{ ...first, version: 63 }])],
+    ['holds a file marked as a folder', buildZip([{ ...first, attributes: 0x10 }])],
+    ['hides a file in a comment', swallowed(32)],
+    ['hides a file in an extra field', swallowed(30)],
+    [
+      'has unexplained bytes in the list of files',
+      buildZip(both, { beforeEnd: junk, directorySize: listLength + junk.length }),
+    ],
     ['has two lists of files', twoLists()],
     ['has a comment on an entry', buildZip([first, { ...second, comment: junk }])],
     ['renames an entry', buildZip([{ ...first, extra: unicodePath('a/cli.py') }])],
@@ -81,6 +102,11 @@ describe('[upstream-upgrade] readWheel', () => {
     ['is one part of several', buildZip(both, { disk: 1 })],
   ])('refuses an archive that %s', (_problem, archive) => {
     expect(() => readWheel(archive)).toThrow(/^Cannot read the wheel: /);
+  });
+
+  it('refuses an archive that unpacks to an unreasonable size before unpacking it', () => {
+    const archive = buildZip([first, { ...second, declaredSize: 2 ** 31 }]);
+    expect(() => readWheel(archive)).toThrow(/too large/);
   });
 
   // Every fixed field before the name: version needed, flags, method, time, checksum, sizes, lengths.

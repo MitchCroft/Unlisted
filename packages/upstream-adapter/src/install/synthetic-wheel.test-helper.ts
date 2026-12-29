@@ -17,6 +17,10 @@ export interface SyntheticEntry {
   readonly extra?: Buffer;
   readonly comment?: Buffer;
   readonly attributes?: number;
+  /** The zip version needed to read the entry. */
+  readonly version?: number;
+  /** The number of the disk the entry is said to be on. */
+  readonly entryDisk?: number;
   /** Bytes after the compressed data, counted as part of it. */
   readonly packedTail?: Buffer;
   /** Bytes after the entry that nothing accounts for. */
@@ -56,7 +60,7 @@ export function buildZip(
     const header = (path: string, extra: Buffer): Buffer => {
       const name = Buffer.from(path, 'utf8');
       const fields = Buffer.alloc(26);
-      fields.writeUInt16LE(20, 0);
+      fields.writeUInt16LE(entry.version ?? 20, 0);
       fields.writeUInt16LE(entry.flags ?? 0, 2);
       fields.writeUInt16LE(entry.method ?? (stored ? 0 : 8), 4);
       fields.writeUInt32LE(entry.crc ?? crc32(content), 10);
@@ -82,6 +86,7 @@ export function buildZip(
     const comment = entry.comment ?? NOTHING;
     const tail = Buffer.alloc(14);
     tail.writeUInt16LE(comment.length, 0);
+    tail.writeUInt16LE(entry.entryDisk ?? 0, 2);
     tail.writeUInt32LE(entry.attributes ?? 0, 6);
     tail.writeUInt32LE(offset, 10);
     directory.push(

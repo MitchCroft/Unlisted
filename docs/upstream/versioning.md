@@ -40,9 +40,10 @@ npx tsx packages/upstream-adapter/src/install/cli.ts classify <pinned wheel> <ca
 
 It checks the first wheel against the lock file and prints JSON: `kind` (`data-only` or `code`), `from`, `to`, and every changed file. It never runs or unpacks upstream. An error exits with 1 and must stop an automatic upgrade.
 
+- **Refused with an error:** a wheel that is not newer than the pinned one, one whose version is not a full post-release string, one that contradicts itself (two versions, or a `RECORD` that is not a true list of its files), and any zip archive that is not in the plain form upstream uses. Python could read such an archive differently, so it could hide a change.
 - **Set aside, because it differs in every release or never runs:** the version stamp in `__init__.py` and in the package metadata, `RECORD`, the read-me text, and the build tool's version.
 - **Data:** JSON files under `fuck_data_brokers/data/`, whether changed, added or removed.
-- **Code:** everything else, including new dependencies, commands or licence text, files outside the package, and other kinds of file under `data/`. An unexpected file is therefore read by a person.
+- **Code:** everything else, including new dependencies, commands or licence text, a missing version stamp, files outside the package, and other kinds of file under `data/`. An unexpected file is therefore read by a person.
 
 Data and code move together (fields such as `only` and `business` need code that reads them), so never copy new data files into older code.
 

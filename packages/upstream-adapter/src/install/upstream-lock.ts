@@ -8,16 +8,19 @@ export interface UpstreamLock {
   readonly wheel: { readonly filename: string; readonly sha256: string };
 }
 
-const PACKAGE = 'fuck-data-brokers';
+export const UPSTREAM_PACKAGE = 'fuck-data-brokers';
+
+/** One full post-release string, written the way Python writes it. */
+export const FULL_UPSTREAM_VERSION = /^(0|[1-9]\d*)(\.(0|[1-9]\d*))*\.post(0|[1-9]\d*)$/;
 
 /** Checks a lock file strictly, so a mistake in it stops the build instead of loosening the pin. */
 export function parseUpstreamLock(value: unknown): UpstreamLock {
   const lock = record(value, 'the file');
   const wheel = record(lock['wheel'], 'wheel');
-  if (lock['package'] !== PACKAGE) throw invalid(`package must be ${PACKAGE}`);
+  if (lock['package'] !== UPSTREAM_PACKAGE) throw invalid(`package must be ${UPSTREAM_PACKAGE}`);
 
   const version = text(lock['version'], 'version');
-  if (!/^\d+(\.\d+)*\.post\d+$/.test(version)) {
+  if (!FULL_UPSTREAM_VERSION.test(version)) {
     throw invalid('version must be one full post-release string');
   }
   const filename = text(wheel['filename'], 'wheel.filename');
@@ -28,7 +31,7 @@ export function parseUpstreamLock(value: unknown): UpstreamLock {
   if (!/^[0-9a-f]{64}$/.test(sha256)) {
     throw invalid('wheel.sha256 must be 64 lower-case hexadecimal digits');
   }
-  return { package: PACKAGE, version, wheel: { filename, sha256 } };
+  return { package: UPSTREAM_PACKAGE, version, wheel: { filename, sha256 } };
 }
 
 export const UPSTREAM_LOCK = parseUpstreamLock(lockFile);
