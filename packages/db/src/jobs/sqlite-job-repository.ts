@@ -10,7 +10,7 @@ import type {
   RunningJob,
 } from '@unlisted/core';
 import { UnreadableJobError, asJobId } from '@unlisted/core';
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, sql, type Column, type SQL } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
 import { SqliteQueryError } from '../sqlite-errors.js';
@@ -53,7 +53,7 @@ export class SqliteJobRepository implements JobRepository {
 
   async listRunning(): Promise<readonly RunningJob[]> {
     const rows = await this.db
-      .select({ id: job.id, mark: job.mark, beat: counted(job.beat) })
+      .select({ id: readable(job.id), mark: readable(job.mark), beat: counted(job.beat) })
       .from(job)
       .where(eq(job.state, 'running'));
     return rows.map(({ id, ...row }) => ({ id: asJobId(id), ...row }));
@@ -74,7 +74,14 @@ export class SqliteJobRepository implements JobRepository {
 
   async failAbandoned(abandoned: RunningJob, finishedAt: Date): Promise<boolean> {
     const end = { state: 'failed', exitCode: undefined, finishedAt } as const;
-    return this.end(and(running(abandoned), eq(counted(job.beat), abandoned.beat)), end);
+    // Not `running`, which would never find a job whose id or mark is damaged.
+    const which = and(
+      eq(job.state, 'running'),
+      eq(readable(job.id), abandoned.id),
+      eq(readable(job.mark), abandoned.mark),
+      eq(counted(job.beat), abandoned.beat),
+    );
+    return this.end(which, end);
   }
 
   private async end(which: SQL | undefined, end: JobEnd): Promise<boolean> {
@@ -82,10 +89,22 @@ export class SqliteJobRepository implements JobRepository {
       .update(job)
       .set(ended(end))
       .where(which)
-      .returning({ id: job.id });
+      // Nothing that is stored, because reading a damaged value can fail.
+      .returning({ found: sql`1` });
     return updated.length > 0;
   }
 }
+
+/**
+ * An id or a mark, or its bytes as hexadecimal digits when it is not plain text. A damaged file can
+ * hold bytes that cannot be read, or that are not found again by what was read, and then nobody could
+ * end that job. The app makes none that look like that, so whoever runs the job is told that it is not
+ * theirs any more.
+ */
+const readable = (column: Column): SQL<string> => sql<string>`(
+  case when typeof(${column}) = 'text' and ${column} not glob '*[^ -~]*' then ${column}
+  else hex(${column}) end
+)`;
 
 function running({ id, mark }: JobStart): SQL | undefined {
   return and(eq(job.id, id), eq(job.state, 'running'), eq(job.mark, mark));
