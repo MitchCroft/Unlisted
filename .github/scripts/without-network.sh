@@ -9,21 +9,26 @@
 set -euo pipefail
 
 if [ "${1:-}" != --inside ]; then
-  # sudo replaces PATH even when told to keep the environment, so it is passed on separately.
-  exec sudo --preserve-env unshare --net -- bash -c '
+  # The environment goes through standard input, because the sudo on GitHub's machines drops it even
+  # when told to keep it. A test that no longer knows it runs in CI would skip instead of failing.
+  env --null | sudo --non-interactive unshare --net -- bash -c '
     set -euo pipefail
+    mapfile -d "" -t environment
     ip link set lo up
     exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
-      env PATH="$3" HOME="$4" bash "$5" --inside "${@:6}"
-  ' bash "$(id -u)" "$(id -g)" "$PATH" "$HOME" "$0" "$@"
+      env --ignore-environment "${environment[@]}" bash "$3" --inside "${@:4}"
+  ' bash "$(id -u)" "$(id -g)" "$0" "${GITHUB_ACTIONS:-}" "$@"
+  exit
 fi
-shift
+expected_github_actions=$2
+shift 2
 
 fail() {
   echo "without-network.sh: $1" >&2
   exit 1
 }
 
+[ "${GITHUB_ACTIONS:-}" = "$expected_github_actions" ] || fail 'the environment was not passed on'
 interfaces=$(ip -oneline address show up | awk '{ print $2 }' | sort -u)
 [ "$interfaces" = lo ] || fail "expected only the loopback interface, found: $interfaces"
 [ -z "$(ip route show)$(ip -6 route show | grep -v 'dev lo' || true)" ] || fail 'a route leads out'
