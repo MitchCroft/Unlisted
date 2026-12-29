@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asPersonId, type PersonId, type RequestRef, type WaitingLetter } from '@unlisted/core';
@@ -14,7 +22,7 @@ import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient, upstreamMcpCommand } from '../mcp/index.js';
 import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
-import { describeGatewayContract, type GatewayHarness } from './gateway-contract.js';
+import { BROKER_WRITES, describeGatewayContract, type GatewayHarness } from './gateway-contract.js';
 
 // The gateway on the real pinned release: the same suite that the fake passes, and what a fake
 // cannot show (docs/research/upstream-findings.md, sections 3 and 5).
@@ -67,8 +75,14 @@ describe
     () => {
       let upstream: Installation;
       let onFullDisk: Installation;
+      /** What the pinned release says that each broker on its list does. */
+      let brokerTypes: Readonly<Record<string, string>>;
 
       beforeAll(() => {
+        const types = join(upstreamDirectory ?? '', 'fuck_data_brokers/data/broker_types.json');
+        ({ types: brokerTypes } = JSON.parse(readFileSync(types, 'utf8')) as {
+          types: Record<string, string>;
+        });
         upstream = installUpstream(upstreamDirectory ?? '');
         onFullDisk = installUpstream(upstreamDirectory ?? '', DISK_FULL);
       });
@@ -165,11 +179,29 @@ describe
             await reply(
               ref,
               {
-                'an ID': 'Please send a copy of your government-issued photo ID.',
-                'their form': 'Please use our online form to submit your request.',
+                'an ID': BROKER_WRITES['asks for an ID'],
+                'their form': BROKER_WRITES['asks for its form'],
                 'another address': `Please send your request to dpo@${domain ?? ''} instead.`,
               }[what],
             );
+          },
+          addBroker: (name) => {
+            const domain = `${name.toLowerCase().replaceAll(' ', '-')}.example.org`;
+            return zoe.addBroker({ name, email: `privacy@${domain}` });
+          },
+          publishBrokerList: () => undefined,
+          isPeopleSearch: (brokerKey) => brokerTypes[brokerKey] === 'people-search',
+          waitingTimeIsOver: () => {
+            zoe.editState(({ requests }) => {
+              for (const request of Object.values(requests)) {
+                if (request['due_at'] !== 0) request['due_at'] = 1;
+              }
+            });
+          },
+          sendAll: async () => {
+            const before = zoe.delivered.length;
+            await zoe.call('fdb_send', { accept_warning: 'yes' });
+            return zoe.delivered.slice(before).map(String);
           },
         };
       });

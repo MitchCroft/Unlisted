@@ -5,10 +5,12 @@ import {
   FakePersonFolders,
   FakeUpstreamGateway,
   NEVER_STOPS,
+  type FakeBroker,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { EVERY_JOB, MAILBOX, MARKER_PASSWORD } from './every-method.test-helper.js';
 import {
+  BROKER_WRITES,
   describeGatewayContract,
   requestIn,
   twoLetters,
@@ -26,6 +28,28 @@ const KIND = {
   'another address': 'moved',
 } as const;
 
+/** What upstream makes of each text. */
+const READ_AS: readonly (readonly [text: string, kind: string])[] = [
+  [BROKER_WRITES['asks for an ID'], 'wants_id'],
+  [BROKER_WRITES['asks for its form'], 'use_form'],
+  [BROKER_WRITES['says it is deleted'], 'done'],
+  [BROKER_WRITES['has received it'], 'received'],
+];
+
+const listed = (name: string, more: Partial<FakeBroker>): FakeBroker => ({
+  key: `list-${name}`,
+  name: `Listed ${name}`,
+  ...more,
+});
+const BROKER_LIST: readonly FakeBroker[] = [
+  listed('Charlie', { email: 'privacy@charlie.example.org', peopleSearch: true }),
+  listed('Delta', { email: 'privacy@delta.example.org', peopleSearch: true }),
+  listed('Echo', { form: 'https://echo.example.org', peopleSearch: true }),
+  listed('Foxtrot', { email: 'privacy@foxtrot.example.org' }),
+  listed('Golf', { form: 'https://golf.example.org' }),
+  listed('Hotel', { form: 'https://hotel.example.org' }),
+];
+
 interface FakeHarness extends GatewayHarness {
   readonly gateway: FakeUpstreamGateway;
 }
@@ -37,7 +61,9 @@ async function createHarness(): Promise<FakeHarness> {
   await folders.setUp();
   await folders.create(person);
   await folders.create(newPerson);
-  const gateway = new FakeUpstreamGateway(folders);
+  const clock = new FakeClock();
+  const gateway = new FakeUpstreamGateway(folders, clock);
+  gateway.classify = (text) => READ_AS.find(([words]) => text.includes(words))?.[1] ?? 'unclear';
   gateway.brokers = [
     {
       key: 'a',
@@ -80,6 +106,26 @@ async function createHarness(): Promise<FakeHarness> {
         gateway.whileRunning = undefined;
         doThis();
       };
+    },
+    addBroker: (name) => {
+      const domain = `${name.toLowerCase().replaceAll(' ', '-')}.example.org`;
+      gateway.brokers = [...gateway.brokers, { key: name, name, email: `privacy@${domain}` }];
+      return Promise.resolve();
+    },
+    publishBrokerList: () => {
+      gateway.brokers = [...gateway.brokers, ...BROKER_LIST];
+    },
+    isPeopleSearch: (brokerKey) =>
+      gateway.brokers.some(({ key, peopleSearch }) => key === brokerKey && peopleSearch),
+    waitingTimeIsOver: () => {
+      clock.advanceMs(40 * 24 * 60 * 60 * 1000);
+    },
+    sendAll: async () => {
+      const before = gateway.delivered.length;
+      const { waiting } = await gateway.readRecord(person);
+      const what = { approved: waiting, acceptFirstLetterWarning: true };
+      await gateway.sendQueued(person, MAILBOX, what, NEVER_STOPS);
+      return gateway.delivered.slice(before).map(({ letter }) => letter.to);
     },
   };
 }

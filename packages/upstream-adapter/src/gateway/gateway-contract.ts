@@ -5,7 +5,9 @@ import type {
   UpstreamRequest,
   WaitingLetter,
 } from '@unlisted/core';
+import { describeDecisionsContract } from './decisions-contract.js';
 import { describeFolderContract } from './folder-contract.js';
+import { describePrepareContract } from './prepare-contract.js';
 import { describeReadRecordContract } from './read-record-contract.js';
 import { describeSetProfileContract } from './set-profile-contract.js';
 
@@ -33,7 +35,25 @@ export interface GatewayHarness {
   ) => Promise<void>;
   /** Does this when the next job has begun, before it changes anything. */
   readonly whileNextJobRuns: (doThis: () => void) => void;
+  /** The person adds a broker of this name, with an address of its own. */
+  readonly addBroker: (name: string) => Promise<void>;
+  /** From now on there is a list of brokers for `prepare` to fetch. The pinned release brings its own. */
+  readonly publishBrokerList: () => void;
+  /** Whether the list says that this broker shows people's details to anyone. */
+  readonly isPeopleSearch: (brokerKey: string) => boolean;
+  /** Every broker that got a letter had all the time that it has to answer. */
+  readonly waitingTimeIsOver: () => void;
+  /** Sends what waits, and gives who got a letter, in that order. */
+  readonly sendAll: () => Promise<readonly string[]>;
 }
+
+/** What a broker writes, in words that upstream understands. */
+export const BROKER_WRITES = {
+  'asks for an ID': 'Please send a copy of your government-issued photo ID.',
+  'asks for its form': 'Please use our online form to submit your request.',
+  'says it is deleted': 'We have deleted your personal information.',
+  'has received it': 'We received your request.',
+} as const;
 
 /** `cleanUp` is given what removes everything again. */
 export type CreateGatewayHarness = (
@@ -48,6 +68,8 @@ export function describeGatewayContract(create: CreateGatewayHarness): void {
   describeFolderContract(create);
   describeSetProfileContract(create);
   describeReadRecordContract(create);
+  describePrepareContract(create);
+  describeDecisionsContract(create);
 }
 
 /** What is read of one request. */
