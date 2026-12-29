@@ -1,6 +1,14 @@
 import { networkInterfaces } from 'node:os';
 import { mapStatus, type StatusView, type UpstreamRequest } from '@unlisted/core';
-import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  type TestContext,
+} from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import {
   installUpstream,
@@ -45,7 +53,7 @@ describe
       });
 
       /** A person whose one letter was sent and is a day past upstream's waiting time. */
-      async function overdue(test: TestContext): Promise<[Person, Letter]> {
+      async function overdue(test: Pick<TestContext, 'onTestFinished'>): Promise<[Person, Letter]> {
         const person = await Person.create(upstream.python, test.onTestFinished, {
           brokers: [ALPHA],
         });
@@ -70,12 +78,12 @@ describe
         return request;
       }
 
-      const status = (request: UpstreamRequest, now = new Date()): StatusView =>
+      const status = (request: UpstreamRequest, now = new Date(), byHandOnly = false): StatusView =>
         mapStatus({
           upstreamState: request.state,
           hasFormSheet: request.via === 'form',
           ownPhoneCompany: request.ownPhoneCompany,
-          byHandOnly: false,
+          byHandOnly,
           answer: request.answer,
           reminder: request.reminder,
           reminderAfterDays: request.reminderAfterDays,
@@ -176,6 +184,54 @@ describe
         expect(person.delivered).toEqual([]);
         expect(person.savedState).toContain('"label": "reminder"');
       });
+
+      /** Each ends with one letter that waits. */
+      const waits = {
+        'a first letter': async (person, { ref }) => {
+          const text = 'Please send your request to dpo@alpha.example.org instead.';
+          await person.call('fdb_read_reply', { ref, text });
+        },
+        'an answer': async (person, { ref }) => {
+          await person.call('fdb_read_reply', { ref, text: ID_DEMAND });
+        },
+        'a final notice': async (person, { ref }) => {
+          await person.call('fdb_read_reply', { ref, text: ID_DEMAND });
+          await person.call('fdb_send');
+          await person.call('fdb_read_reply', { ref, text: ID_DEMAND });
+        },
+        'a reminder': async (person) => {
+          await person.call('fdb_chase');
+        },
+      } satisfies Record<string, (person: Person, letter: Letter) => Promise<void>>;
+
+      it.each([
+        ['a first letter', 'first-letter', 'Draft ready', 'This letter'],
+        ['an answer', 'answer', 'Answer drafted', 'This answer'],
+        ['a final notice', 'final-notice', 'Refused twice', 'A final notice is written. This one'],
+        ['a reminder', 'reminder', 'Reminder ready', 'A reminder is written. This one'],
+      ] as const)(
+        'leaves %s to the person for a broker that nobody has looked at, and says so',
+        async (name, kind, label, start) => {
+          const [person, letter] = await overdue({ onTestFinished });
+          await waits[name](person, letter);
+          editBroker(person, { unseen: true });
+          const record = await readUpstreamRecord(person.home);
+          expect(record?.waiting).toMatchObject([{ kind, byHandOnly: true }]);
+          expect(status(await read(person), new Date(), true)).toMatchObject({
+            label,
+            note: `${start} does not go by itself: you have to send it yourself.`,
+          });
+
+          const before = person.delivered.length;
+          await person.call('fdb_send', { accept_warning: 'yes' });
+          expect(person.delivered).toHaveLength(before);
+          expect((await readUpstreamRecord(person.home))?.waiting).toEqual(record?.waiting);
+          // It was only that mark that held it back.
+          editBroker(person, { unseen: false });
+          await person.call('fdb_send', { accept_warning: 'yes' });
+          expect(person.delivered).toHaveLength(before + 1);
+        },
+      );
 
       it('writes no reminder after a move to a place with a list of its own, and says so', async (test) => {
         const [person] = await overdue(test);

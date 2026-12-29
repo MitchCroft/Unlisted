@@ -305,6 +305,48 @@ describe('[status-mapping] a broker whose letters go by hand only', () => {
     expect(mapStatus({ ...waiting, reminder: 'queued' })).toEqual(shown);
   });
 
+  it.each([
+    [
+      'draft',
+      'needs_you',
+      'Draft ready',
+      'This letter does not go by itself: you have to send it yourself.',
+    ],
+    [
+      'refused',
+      'needs_escalation',
+      'Refused twice',
+      'A final notice is written. This one does not go by itself: you have to send it yourself.',
+    ],
+  ])('says that the person sends the letter of a request in %s', (upstreamState, ...shown) => {
+    const [bucket, label, note] = shown;
+    expect(mapStatus({ ...byHand, upstreamState })).toEqual({
+      kind: 'mapped',
+      bucket,
+      label,
+      note,
+    });
+  });
+
+  it('says nothing of a final notice where the letter that waits is another one', () => {
+    const refused: Facts = { ...byHand, upstreamState: 'refused' };
+    for (const other of [{ answer: 'queued' }, { reminder: 'queued' }] as const) {
+      expect(mapStatus({ ...refused, ...other })).toEqual({
+        kind: 'mapped',
+        bucket: 'needs_escalation',
+        label: 'Refused twice',
+      });
+    }
+  });
+
+  it('says nothing of a letter where the request goes through a form', () => {
+    expect(mapStatus({ ...byHand, upstreamState: 'draft', hasFormSheet: true })).toEqual({
+      kind: 'mapped',
+      bucket: 'needs_you',
+      label: 'Form needed',
+    });
+  });
+
   it('says nothing of sending while neither waits', () => {
     const states = ['sent', 'acknowledged', 'answered', 'suppressed', 'form_followup', 'done'];
     for (const upstreamState of states) {
