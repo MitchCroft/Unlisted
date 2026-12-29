@@ -1020,6 +1020,11 @@ describe('[job-cycle] a database that does not answer for long', () => {
     const counter = new Counter();
     const silent: Interference = () => new Promise(() => undefined);
     world.startApp({ prepare: (app) => (app.interference = counter.counting(silent)) });
+    // The first call is given up after 10 seconds, and the 5 minutes count from then.
+    await world.pass(5 * MINUTE + 9 * SECOND);
+    expect(world.logger.entries.filter(({ level }) => level === 'error')).toEqual([]);
+    await world.pass(2 * SECOND);
+    expect(world.logger.entries.filter(({ level }) => level === 'error')).toHaveLength(1);
     await world.pass(HOUR);
     expect([...counter.calls.values()].reduce((sum, count) => sum + count, 0)).toBe(3);
     expect(world.logger.entries.filter(({ level }) => level === 'error')).toEqual([
@@ -1519,7 +1524,7 @@ describe('[job-cycle] stopping the runner', () => {
     await world.pass(MINUTE);
     const run = world.handler.of('job-1');
     run.stop.addEventListener('abort', () => {
-      // The MCP client gives upstream 5 seconds to end by itself.
+      // The MCP client gives upstream 3 seconds to end by itself. The rest is for a slow machine.
       timers.after(6 * SECOND, () => {
         run.end({ outcome: 'failed' });
       });

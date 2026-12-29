@@ -19,7 +19,7 @@ export interface JobLimits {
   readonly callsAtOnce: number;
   /**
    * How long `stop` waits for the jobs that it told to stop. It has to be longer than upstream gets to
-   * end by itself (`stopGraceMs` in packages/upstream-adapter): a job that ends later stays marked as
+   * end by itself (`STOP_GRACE_MS` in packages/upstream-adapter): a job that ends later stays marked as
    * running, and its person has to wait.
    */
   readonly stopWithinMs: number;
