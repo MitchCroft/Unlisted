@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import {
@@ -100,8 +101,9 @@ describe('[isolation-rule-1] a request with input the route does not declare is 
     const response = await app.inject({
       method: 'POST',
       url: '/thing',
-      headers: { 'transfer-encoding': 'chunked', 'content-type': 'application/json' },
-      payload: '{ not json',
+      headers: { 'content-type': 'application/json' },
+      // A string would be sent with its length. A stream is sent in chunks.
+      payload: Readable.from(['{ not json']),
     });
     expect(response.json()).toMatchObject({ message: 'This address takes no request body' });
     expect(handler).not.toHaveBeenCalled();
@@ -146,6 +148,11 @@ describe('[isolation-rule-1] a schema that lets undeclared fields through stops 
       'body#/definitions/a',
     ],
     [
+      'an open definition under its newer name',
+      { body: { ...object({ to: { $ref: '#/$defs/a' } }), $defs: { a: loose } } },
+      'body#/$defs/a',
+    ],
+    [
       'a reference to something other than a definition',
       { body: object({ to: { $ref: '#/properties/name' }, name: text }) },
       'body.to',
@@ -159,6 +166,7 @@ describe('[isolation-rule-1] a schema that lets undeclared fields through stops 
 
   it.each([
     ['nullable and listed values', object({ a: { type: ['string', 'null'] }, b: { enum: [1] } })],
+    ['one fixed value, or none at all', object({ a: { const: 1 }, b: false })],
     ['alternatives that are all closed', { oneOf: [object({ a: text }), object({ b: text })] }],
     ['conditions on a closed object', { ...object({ a: text }), anyOf: [{ required: ['a'] }] }],
     ['an added condition', { allOf: [object({ a: text }), { required: ['a'] }] }],
@@ -173,6 +181,19 @@ describe('[isolation-rule-1] a schema that lets undeclared fields through stops 
     const { app, handler } = setup();
     app.post('/thing', { ...open, schema: { body } }, handler);
     expect(await startError(app)).toBe('started');
+  });
+
+  it('a list whose first items are described apart, which only some validators know', async () => {
+    const { app, handler } = setup();
+    const body = { type: 'array', items: false, prefixItems: [{}] };
+    // Fastify's own validator does not know the keyword. This one refuses every input.
+    app.post(
+      '/thing',
+      { ...open, schema: { body }, validatorCompiler: () => () => false },
+      handler,
+    );
+    const message = await startError(app);
+    expect(message).toContain('POST /thing accepts fields it does not declare, in body[]:');
   });
 
   it('a body described by content type, because other types would not be checked', async () => {
@@ -208,9 +229,22 @@ describe('[isolation-rule-1] a schema that lets undeclared fields through stops 
         { ...open, schema, ...(where === 'route' && { validatorCompiler }) },
         handler,
       );
+      // Gives the plug-in a validator of its own, so the route's is what gets refused.
+      plugin.get('/ordinary', { ...open, schema }, handler);
       done();
     });
     expect(await startError(app)).toContain('GET /thing has a validator that does not refuse');
+  });
+
+  // Validators of other libraries answer with an object instead of true or false.
+  it.each([
+    ['drops them', { value: {}, error: undefined }, 'has a validator that does not refuse'],
+    ['refuses them', { error: new Error('refused') }, 'started'],
+  ])('a validator that answers with an object, if it %s', async (_name, answer, expected) => {
+    const { app, handler } = setup();
+    const schema = { body: object({}) };
+    app.post('/thing', { ...open, schema, validatorCompiler: () => () => answer }, handler);
+    expect(await startError(app)).toContain(expected);
   });
 });
 
