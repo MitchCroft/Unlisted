@@ -479,8 +479,9 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 | Needs you | `draft` (also `draft` with a form sheet) | Draft ready, or Form needed | Review and approve the letter, or complete the broker's form and mark it submitted |
 | Needs you | `form` | Form needed | Complete the form personally, then mark it submitted |
 | Needs you | `form_blocked` | Form problem: try again, or find a different way | The form failed, or the person declined to give it more details, and there is no email thread to follow up on. Try the form again, or look for another route |
-| Needs you | `form_followup`, and `answered` while the answer is still unsent | Answer drafted | Review the answer to the broker |
-| Needs you | `answered`, when upstream had no address to send the answer to | Answer not sent | Answer the broker personally |
+| Needs you | `form_followup`, and `answered` or `suppressed` while an answer waits to be sent | Answer drafted | Review the answer to the broker |
+| Needs you | `answered`, when no send takes the answer, for example because the broker has no address | Answer not sent | Answer the broker personally |
+| Needs you | `answered`, when upstream's record does not tell what became of the answer | Answer may not have gone | Look at the broker's reply, and answer it personally if needed |
 | Needs you | A waiting request whose reminder is written and still in the mail queue, unless autopilot will send it | Reminder ready | Review and approve the reminder |
 | Waiting on broker | `sent`, `acknowledged` | Sent and waiting, or Form submitted and waiting | None. See the notes below |
 | Waiting on broker | `answered`, once the answer went | Answer sent and waiting | None. See the notes below |
@@ -504,13 +505,15 @@ Each waiting request has a note that says what happens next. Upstream reminds **
 | Written, and still in the mail queue | “A reminder is written and waits to be sent.” The request is under “Needs you”, unless autopilot will send the reminder |
 | Gone, up to 14 days ago | “The reminder has gone. We wait 14 days after it for a result, then tell you who to complain to: …” Where the place has no regulator: “The reminder has gone. We have no regulator to name for this place.”, however long ago it went |
 | Gone, more than 14 days ago, where the place has a regulator | “The reminder went more than 14 days ago. You can complain to …” The request is under “Needs escalation” |
-| None will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this broker.” |
+| None went and none will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this broker.” |
+| Gone, and then the person skipped the broker, or upstream took it off its list. Upstream does no more then, and names no regulator | “No further reminder will go to this broker.” |
+| Upstream's record does not tell whether it went | “We cannot tell whether a reminder went.” |
 
 **The reminder can take a waiting request to another list:** see “Reminder ready” and “No result after the reminder” above. Whether autopilot will send the reminder is for the caller to say: it will not while an answer waits for review, while the person is paused, or for a letter that upstream leaves to be sent by hand. The 14 days are 14 times 24 hours from the moment the reminder went, as upstream counts them, so they are the same in every time zone. A reply that settles nothing, such as a receipt, does not start them again. Upstream saves nothing when they are over, so the list has to be worked out from the time now and not only after a job. A request with an answer to send, or with one that could not go, stays under “Needs you”.
 
-N is how long upstream waits for this request, taken from the request's own due date. It is usually 30 or 45, but can be longer than the number for the place: in New Zealand upstream does not count 25 December to 15 January, so a letter of 29 December waits 52 days, not 35. N is never called a legal deadline: the letter gives the legal time where it has one.
+N is how long upstream waits for this request, taken from the request's own due date. It is usually 30 or 45, but can be longer than the number for the place: in New Zealand upstream does not count 25 December to 15 January, so a letter of 29 December waits 52 days, not 35. A request without a due date gets no reminder. N is never called a legal deadline: the letter gives the legal time where it has one.
 
-Upstream marks a reminder as made when it writes it, and a request as `answered` when it writes the answer. So the adapter must read the mail queue as well as the request, and for an answer that is no longer queued also the request's log, which alone says whether it was sent or set aside. A state that a later upstream version adds is reported as unmapped until it has a place here. The words are in `packages/core/src/status/status-mapping.ts`.
+Upstream marks a reminder as made when it writes it, and a request as `answered` when it writes the answer. So the adapter must read the mail queue as well as the request, and for an answer that is no longer queued also the request's log, which alone says whether it was sent or set aside. What waits in the queue is only called waiting if a send takes it, which none does for a broker that is off the list or has no address. An answer that waits comes before a reminder that waits, and also counts after an opt-out. A state that a later upstream version adds is reported as unmapped until it has a place here. The words are in `packages/core/src/status/status-mapping.ts`.
 
 ### Dashboard requirements
 

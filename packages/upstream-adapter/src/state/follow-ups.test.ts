@@ -119,6 +119,11 @@ describe('[read-state-defensively] what became of the newest answer', () => {
     ],
     ['had no address', 'not_sent', { log: NEWER, broker: { email: '' } }],
     [
+      'asks to search again, and nothing says that it went',
+      'not_sent',
+      { log: [...EARLIER, 'Asked them to search by name and every address.'] },
+    ],
+    [
       'waits where no send takes it',
       'not_sent',
       { log: EARLIER, mail: [{ label: 'answer-form_broken' }], broker: { left_out: true } },
@@ -183,6 +188,11 @@ describe('[read-state-defensively] what became of the reminder', () => {
     ['none was written yet', 'not_written', {}],
     ['it waits', 'queued', { request: REMINDED, log: WRITTEN, mail: WAITING_REMINDER }],
     ['it went', 'sent', { request: REMINDED, log: WENT }],
+    [
+      'it went, and the broker lost its address and page after that',
+      'sent',
+      { request: REMINDED, log: WENT, broker: { email: '', website: '' } },
+    ],
     [
       'it was set aside, so that upstream writes it again',
       'not_written',
@@ -316,8 +326,11 @@ describe('[read-state-defensively] the other facts for a status', () => {
     expect(read({ request }).reminderAfterDays).toBe(whole);
   });
 
-  it('gives no days for a request without a due date', () => {
-    expect(read({ request: { due_at: 0 } })).not.toHaveProperty('reminderAfterDays');
+  it.each([
+    ['there is no due date', 0],
+    ['the clock stood wrong, and the due date is before the letter', SENT_AT - DAY],
+  ])('gives no days when %s', (_what, due) => {
+    expect(read({ request: { due_at: due } })).not.toHaveProperty('reminderAfterDays');
   });
 
   it("knows the person's own phone company", () => {
