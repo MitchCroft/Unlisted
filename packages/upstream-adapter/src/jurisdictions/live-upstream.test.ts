@@ -1,0 +1,32 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { JURISDICTION_EXPORT } from './jurisdictions.js';
+import { compareKeys } from './matrix.js';
+import { runProbe, type ProbeResult } from './run-probe.js';
+
+// The directory of an unpacked upstream wheel. Set it to compare the export with the real package:
+// see docs/research/jurisdiction-coverage.md. CI does not install upstream yet (issue #51).
+const upstreamDirectory = process.env['UNLISTED_UPSTREAM_DIR'];
+
+describe.skipIf(upstreamDirectory === undefined)(
+  '[jurisdictions] real upstream package (skipped unless UNLISTED_UPSTREAM_DIR is set)',
+  () => {
+    let result: ProbeResult;
+
+    beforeAll(async () => {
+      result = await runProbe(upstreamDirectory ?? '', JURISDICTION_EXPORT.asOf);
+    }, 180_000);
+
+    it('has the same places as the export', () => {
+      const keys = result.export.places.map((row) => row.key);
+      expect(compareKeys(JURISDICTION_EXPORT, keys)).toEqual({ missing: [], removed: [] });
+    });
+
+    it('regenerates to exactly the committed export', () => {
+      expect(result.export).toEqual(JURISDICTION_EXPORT);
+    });
+
+    it('tries to reach only the broker registry, and is refused', () => {
+      expect(result.blockedHosts).toEqual(['cppa.ca.gov']);
+    });
+  },
+);
