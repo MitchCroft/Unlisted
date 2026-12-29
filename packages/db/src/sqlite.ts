@@ -7,10 +7,12 @@ import { getTableConfig } from 'drizzle-orm/sqlite-core';
 import { SqliteAccessRepository } from './access/sqlite-access-repository.js';
 import {
   changedColumns,
+  hasHistory,
   migrationsFolderFor,
   planMigrations,
   versionRows,
   type Column,
+  type Holder,
   type MigrationStep,
   type RecordedMigrations,
   type VersionRow,
@@ -197,31 +199,46 @@ function applyMigrations(
   steps: readonly MigrationStep[],
   rows: VersionRow[],
 ): void {
-  client
-    .transaction(() => {
-      // Drizzle's own table, so that its tools can still read the history.
-      client.exec(
-        'CREATE TABLE IF NOT EXISTS __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)',
+  let broken: string[] = [];
+  const upgrade = client.transaction(() => {
+    // Drizzle's own table, so that its tools can still read the history.
+    client.exec(
+      'CREATE TABLE IF NOT EXISTS __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)',
+    );
+    const record = client.prepare(
+      'INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)',
+    );
+    for (const step of steps) {
+      for (const statement of step.statements) runMigrationStatement(client, statement);
+      record.run(step.hash, step.writtenAt);
+    }
+    // Its error is SQLite's own: these rows hold only version numbers and a time.
+    if (rows.length > 0) drizzle(client).insert(schema.databaseVersion).values(rows).run();
+    // Before the commit, so that everything above is undone.
+    broken = brokenReferences(client);
+    if (broken.length > 0) throw new Error('The upgrade would leave broken references');
+  });
+  try {
+    upgrade.immediate();
+  } catch (error) {
+    if (broken.length === 0) throw error;
+    // Everything is undone by now, so this is how the database was. An upgrade may repair such
+    // references, so they are no reason to stop before it.
+    const brokenBefore = brokenReferences(client);
+    if (brokenBefore.length === 0) {
+      throw new Error(
+        `The upgrade would leave broken references in: ${broken.join(', ')}. It was undone, so ` +
+          'the database is as it was. Run the version of Unlisted that you used before.',
+        { cause: error },
       );
-      const record = client.prepare(
-        'INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)',
-      );
-      for (const step of steps) {
-        for (const statement of step.statements) runMigrationStatement(client, statement);
-        record.run(step.hash, step.writtenAt);
-      }
-      // Its error is SQLite's own: these rows hold only version numbers and a time.
-      if (rows.length > 0) drizzle(client).insert(schema.databaseVersion).values(rows).run();
-      // Before the commit, so that everything above is undone.
-      const broken = brokenReferences(client);
-      if (broken.length > 0) {
-        throw new Error(
-          `The upgrade would leave broken references in: ${broken.join(', ')}. It was undone, so ` +
-            'the database is as it was. Run the version of Unlisted that you used before.',
-        );
-      }
-    })
-    .immediate();
+    }
+    throw new Error(
+      `The database already had broken references in: ${brokenBefore.join(', ')}. The upgrade was ` +
+        'undone, so the database is as it was, but earlier versions of Unlisted refuse it too. ' +
+        'Restore a backup from before the references broke; the copy made for this upgrade has them.',
+      { cause: error },
+    );
+  }
 }
 
 function runMigrationStatement(client: Database.Database, statement: string): void {
@@ -235,9 +252,19 @@ function runMigrationStatement(client: Database.Database, statement: string): vo
 
 const VERSION_TABLE = getTableConfig(schema.databaseVersion);
 
+const HISTORY_TABLE = '__drizzle_migrations';
+/** The columns that the app uses, as Drizzle and every version of the app make them. */
+const HISTORY_COLUMNS: readonly Column[] = [
+  { name: 'hash', type: 'text' },
+  { name: 'created_at', type: 'numeric' },
+];
+
 function recordedMigrations(client: Database.Database): RecordedMigrations {
+  const holder = holderOf(client, HISTORY_TABLE);
+  // SQLite cannot give the columns of a view whose table is gone.
+  const columns = holder === 'table' ? columnsOf(client, HISTORY_TABLE) : [];
   return {
-    history: hasTable(client, '__drizzle_migrations')
+    history: hasHistory(HISTORY_TABLE, holder, HISTORY_COLUMNS, columns)
       ? client
           .prepare<[], string>('SELECT hash FROM __drizzle_migrations ORDER BY created_at')
           .pluck()
@@ -247,22 +274,28 @@ function recordedMigrations(client: Database.Database): RecordedMigrations {
   };
 }
 
-function recordedVersions(
-  client: Database.Database,
-): Pick<RecordedMigrations, 'versions' | 'changedColumns'> {
-  // Tables, views and indexes share their names, and SQLite ignores capitals in them.
+/** Tables, views and indexes share their names, and SQLite ignores capitals in them. */
+function holderOf(client: Database.Database, name: string): Holder {
   const holder = client
     .prepare<[string], { type: string; name: string }>(
       `SELECT type, name FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type <> 'trigger'`,
     )
-    .get(VERSION_TABLE.name);
-  if (holder === undefined) return { versions: 'absent', changedColumns: [] };
-  if (holder.type !== 'table' || holder.name !== VERSION_TABLE.name) {
-    return { versions: 'name-taken', changedColumns: [] };
-  }
-  const columns = client
-    .prepare<[string], Column>('SELECT name, type FROM pragma_table_info(?)')
-    .all(VERSION_TABLE.name);
+    .get(name);
+  if (holder === undefined) return 'nothing';
+  return holder.type === 'table' && holder.name === name ? 'table' : 'something-else';
+}
+
+function columnsOf(client: Database.Database, table: string): Column[] {
+  return client.prepare<[string], Column>('SELECT name, type FROM pragma_table_info(?)').all(table);
+}
+
+function recordedVersions(
+  client: Database.Database,
+): Pick<RecordedMigrations, 'versions' | 'changedColumns'> {
+  const holder = holderOf(client, VERSION_TABLE.name);
+  if (holder === 'nothing') return { versions: 'absent', changedColumns: [] };
+  if (holder === 'something-else') return { versions: 'name-taken', changedColumns: [] };
+  const columns = columnsOf(client, VERSION_TABLE.name);
   const expected = VERSION_TABLE.columns.map((c) => ({ name: c.name, type: c.getSQLType() }));
   return {
     versions: columns.some(({ name }) => name === 'version')
@@ -275,13 +308,6 @@ function recordedVersions(
 /** Read without the schema, which would turn a damaged time into an invalid date. */
 function recordedUpgrades(db: SqliteAppDatabase['db']): RecordedUpgrade[] {
   return db.all(sql`SELECT version, applied_at AS "appliedAt" FROM database_version`);
-}
-
-function hasTable(client: Database.Database, name: string): boolean {
-  return (
-    client.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name) !==
-    undefined
-  );
 }
 
 /** Takes away other users' access to something made earlier, for example a restored copy. */
