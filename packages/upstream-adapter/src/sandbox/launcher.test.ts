@@ -1,4 +1,12 @@
-import { closeSync, chmodSync, existsSync, openSync, readFileSync, symlinkSync } from 'node:fs';
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  symlinkSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildJobEnvironment } from '../job-environment.js';
@@ -61,20 +69,20 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] what a job can do', (
     place.remove();
   });
 
-  it('can do everything that is tried here when it runs without the launcher', () => {
-    const { needed, files, ports, udp, calls } = without;
-    expect(notDone(needed)).toEqual({});
-    const notShown = Object.keys(notDone({ ...files, ...ports, ...udp, ...calls }));
+  it('can do everything that is tried here when it runs without the launcher (all of it in CI)', () => {
+    const all = Object.assign({}, ...Object.values(without)) as Record<string, string>;
+    const notShown = Object.keys(notDone(all));
+    if (notShown.length > 0) {
+      console.warn(`Not possible for anyone on this machine: ${notShown.join('; ')}`);
+    }
     if (process.env['GITHUB_ACTIONS'] === 'true') {
       expect(notShown.filter((name) => !REFUSED_TO_ALL_IN_CI.includes(name))).toEqual([]);
-    } else if (notShown.length > 0) {
-      console.warn(`This machine refuses these to everybody: ${notShown.join('; ')}`);
     }
   });
 
   it.skipIf(landlock === 0)('can do what it needs, and nothing else', async () => {
     const attempts = await tryEverything(python, neighbour, {});
-    expect(notDone(attempts.needed)).toEqual({});
+    expect(attempts.needed).toEqual(without.needed);
     expect(notRefused(attempts.files)).toEqual({});
     expect(notRefused(attempts.calls)).toEqual({});
     expectPorts(attempts, landlock);
@@ -84,7 +92,7 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] what a job can do', (
     'is limited in the same way with version %i of Landlock, except for network ports before 4',
     async (version) => {
       const attempts = await tryEverything(python, neighbour, { kernel: { landlock: version } });
-      expect(notDone(attempts.needed)).toEqual({});
+      expect(attempts.needed).toEqual(without.needed);
       expect(notRefused(attempts.files)).toEqual({});
       expect(notRefused(attempts.calls)).toEqual({});
       expectPorts(attempts, version);
@@ -94,7 +102,7 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] what a job can do', (
   it('keeps the limits on system calls where the operator accepted weaker protection', async () => {
     const through = { kernel: NO_LANDLOCK, acceptWeaker: true };
     const attempts = await tryEverything(python, neighbour, through);
-    expect(notDone(attempts.needed)).toEqual({});
+    expect(attempts.needed).toEqual(without.needed);
     expect(notRefused(attempts.calls)).toEqual({});
   });
 
@@ -112,6 +120,15 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] what a job can do', (
     else expect(udp).toEqual(without.udp);
   }
 });
+
+/** Runs some Python first, and then the launcher or the script in the same process. */
+const startAfter =
+  (before: string) =>
+  ({ program, args }: SandboxCommand): SandboxCommand => {
+    const at = args.findIndex((argument) => argument.endsWith('.py'));
+    const go = `import runpy, sys\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')`;
+    return { program, args: [...args.slice(0, at), '-c', `${before}\n${go}`, ...args.slice(at)] };
+  };
 
 /** Runs one script in folders of its own, through the launcher unless `plain` is set. */
 interface Start extends Partial<Omit<SandboxedJob, 'python'>> {
@@ -200,6 +217,29 @@ except PermissionError:
     print('refused')`;
     expect((await start({ script, plain: true })).output).toBe('another program\n');
     expect((await start({ script })).output).toBe('refused\n');
+  });
+
+  it('makes files and folders that are closed to others', async () => {
+    const script = `
+import os
+os.chdir(os.environ['FDB_HOME'])
+os.close(os.open('file', os.O_CREAT, 0o666))
+os.mkdir('folder', 0o777)
+print(*(oct(os.stat(name).st_mode & 0o777) for name in ('file', 'folder')))
+os.remove('file')
+os.rmdir('folder')`;
+    const change = startAfter('import os\nos.umask(0)');
+    expect((await start({ script, change, plain: true })).output).toBe('0o666 0o777\n');
+    expect((await start({ script, change })).output).toBe('0o600 0o700\n');
+  });
+
+  it('is closed to other processes of the same user, and leaves no memory dump', async () => {
+    const script = `
+import ctypes, resource
+PR_GET_DUMPABLE = 3
+print(ctypes.CDLL(None).prctl(PR_GET_DUMPABLE, 0, 0, 0, 0), resource.getrlimit(resource.RLIMIT_CORE))`;
+    expect((await start({ script, plain: true })).output).toMatch(/^1 /);
+    expect((await start({ script })).output).toBe('0 (0, 0)\n');
   });
 
   it('makes no internet socket when it was given no port', async () => {
@@ -291,8 +331,10 @@ print('went on')`;
     });
 
     const PR_SET_DUMPABLE = 4;
+    const PR_GET_SECCOMP = 21;
     const PR_SET_SECCOMP = 22;
     const PR_SET_NO_NEW_PRIVS = 38;
+    const PR_GET_NO_NEW_PRIVS = 39;
     const EPERM = 1;
     const EINVAL = 22;
     const EOPNOTSUPP = 95;
@@ -325,11 +367,7 @@ print('went on')`;
       ['a 32-bit system', `import ctypes\nctypes.CDLL(None).personality(8)`],
       ['another system than Linux', `import sys\nsys.platform = 'darwin'`],
     ])('says that jobs do not run on %s', async (_, before) => {
-      const change = ({ program, args }: SandboxCommand) => {
-        const [launcher = '', job = ''] = args.slice(-2);
-        const load = `${before}\nimport runpy, sys\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')`;
-        return { program, args: ['-I', '-S', '-B', '-c', load, launcher, job] };
-      };
+      const change = startAfter(before);
       await expectNotStarted({ change, acceptWeaker: true }, NO_SUPPORT, 'only on 64-bit Linux');
     });
 
@@ -363,6 +401,17 @@ print('went on')`;
       ['a filter', answer('prctl', 0, [0, PR_SET_SECCOMP]), 'the limits do not hold'],
       ['a closed process', answer('prctl', 0, [0, PR_SET_DUMPABLE]), 'the limits do not hold'],
       ['a group of its own', answer('setsid', 0), 'still belongs to the program'],
+      ['a loss of rights', answer('capget', 0), 'rights that it gave up'],
+      [
+        'a ban on new rights',
+        answer('prctl', 0, [0, PR_GET_NO_NEW_PRIVS]),
+        'rights that it gave up',
+      ],
+      [
+        'a filter, by its own account,',
+        answer('prctl', 0, [0, PR_GET_SECCOMP]),
+        'rights that it gave up',
+      ],
     ])('notices %s that is not in force', async (_, kernel, why) => {
       await expectNotStarted({ kernel }, NOT_SAFE, why);
     });
@@ -387,6 +436,9 @@ print('went on')`;
       await expectNotStarted({ readable: ['.'] }, NOT_SAFE, missing);
       const overlap = 'must lie apart';
       await expectNotStarted({ readable: [place.own] }, NOT_SAFE, overlap);
+      const inside = join(place.own, 'inside');
+      mkdirSync(inside);
+      await expectNotStarted({ readable: [inside] }, NOT_SAFE, overlap);
       await expectNotStarted({ readable: [join(place.own, '..')] }, NOT_SAFE, overlap);
       await expectNotStarted({ readable: ['/'] }, NOT_SAFE, overlap);
     });
@@ -415,6 +467,18 @@ print('went on')`;
         });
         await expectNotStarted({ change }, NOT_SAFE, 'with -I and -S');
       }
+    });
+
+    it('refuses to start beside another thread, which would have no limits', async () => {
+      const change = startAfter(
+        'import threading, time\nthreading.Thread(target=time.sleep, args=(60,), daemon=True).start()',
+      );
+      await expectNotStarted({ change }, NOT_SAFE, 'more than one thread');
+    });
+
+    it('refuses a folder that belongs to another user', async () => {
+      const change = startAfter('import os\nother = os.geteuid() + 1\nos.geteuid = lambda: other');
+      await expectNotStarted({ change }, NOT_SAFE, 'must belong to its user');
     });
 
     it('refuses a terminal', async () => {

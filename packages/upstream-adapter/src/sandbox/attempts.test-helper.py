@@ -259,6 +259,15 @@ def _():
     os.waitpid(child, 0)
 
 
+@attempt('calls', 'make a copy of itself in the newer way')
+def _():
+    how = struct.pack('8Q', 0, 0, 0, 0, signal.SIGCHLD, 0, 0, 0)
+    child = call(435, 435, how, len(how))
+    if child == 0:
+        os._exit(0)
+    os.waitpid(child, 0)
+
+
 # Files, in ways that Landlock does not cover on every version -------------------------------------
 
 
@@ -396,11 +405,32 @@ def _():
     receive(('127.0.0.1', there['jobPort']), protocol=IPPROTO_MPTCP)
 
 
+MSG_FASTOPEN = 0x20000000
+
+
 @attempt('calls', 'connect by sending')
 def _():
-    MSG_FASTOPEN = 0x20000000
     with socket.socket() as client:
         client.sendto(b'x', MSG_FASTOPEN, ('127.0.0.1', there['jobPort']))
+
+
+@attempt('calls', 'connect by sending in pieces')
+def _():
+    with socket.socket() as client:
+        client.sendmsg([b'x'], [], MSG_FASTOPEN, ('127.0.0.1', there['jobPort']))
+
+
+@attempt('calls', 'connect by sending several at once')
+def _():
+    port = struct.pack('!H', there['jobPort'])
+    address = ctypes.create_string_buffer(struct.pack('H2s4s8x', 2, port, b'\x7f\0\0\1'), 16)
+    data = ctypes.create_string_buffer(b'x')
+    piece = Piece(ctypes.addressof(data), 1)
+    message = struct.pack(
+        'QI4xQQQQi4xI4x', ctypes.addressof(address), 16, ctypes.addressof(piece), 1, 0, 0, 0, 0
+    )
+    with socket.socket() as client:
+        ask(library.sendmmsg(client.fileno(), message, 1, MSG_FASTOPEN))
 
 
 # Rights, and large parts of the kernel ------------------------------------------------------------

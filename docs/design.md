@@ -754,7 +754,7 @@ Acceptance:
 
 ### Phase 1: minimum viable product
 
-Scope: local accounts and first-run wizard; one generic OIDC provider with auto-provisioning; people and the onboarding wizard; Gmail preset and generic SMTP/IMAP; manual send page; `prepare`, review and `send_approved`; dashboard from the read model; on-demand reply reading (a Check now button) that stores reply text and shows basic action cards for ID requests, requests for details, forms, bounces, done and nothing held; a jurisdiction coverage panel in onboarding; the sent log; in-app inbox and ntfy; container image and compose file.
+Scope: local accounts and first-run wizard; one generic OIDC provider with auto-provisioning; people and the onboarding wizard; Gmail preset and generic SMTP/IMAP; manual send page; `prepare`, review and `send_approved`; dashboard from the read model; on-demand reply reading (a Check now button) that stores reply text and shows basic action cards for ID requests, requests for details, forms, bounces, done and nothing held; a jurisdiction coverage panel in onboarding; the sent log; in-app inbox and ntfy; a sandbox around every job; container image and compose file.
 
 Acceptance:
 
@@ -762,6 +762,7 @@ Acceptance:
 - A user signs in through a mock OIDC provider, is auto-created, completes onboarding against a test mail server and approves a batch that is delivered.
 - Cross-user tests pass on every endpoint: user A cannot read or change user B's people, jobs, credentials or events.
 - Concurrent jobs for different people never touch each other's folders; two jobs for one person never overlap.
+- A job can use only its own folder, its ports and what it needs to run. No job starts on a system that cannot limit it, unless the operator has accepted weaker protection.
 - Credentials are absent from logs, job records and folders (checked by an automated scan).
 - Contract tests pass for the pinned upstream version. A broker reply delivered to the test mailbox is read, stored, classified and shown with its action card, and raises an event.
 
@@ -778,7 +779,7 @@ Acceptance:
 
 ### Phase 3: extensions
 
-Scope, in any order: webhook and Apprise channels; role sync and group rules for OIDC; trusted-header login; delivery by the app with Gmail API or Microsoft Graph; autopilot level 2 with safeguards; jurisdiction notes and broker packs beyond those shipped; stronger job sandboxing; an optional locked encryption mode with user-held keys and unlock windows; translations; optional Prometheus metrics.
+Scope, in any order: webhook and Apprise channels; role sync and group rules for OIDC; trusted-header login; delivery by the app with Gmail API or Microsoft Graph; autopilot level 2 with safeguards; jurisdiction notes and broker packs beyond those shipped; an optional locked encryption mode with user-held keys and unlock windows; translations; optional Prometheus metrics.
 
 Acceptance is defined per extension, but none may weaken Phase 1 and 2 criteria or require changes to upstream's files.
 
@@ -794,6 +795,7 @@ Acceptance is defined per extension, but none may weaken Phase 1 and 2 criteria 
 | Mailbox provider flags bulk sending | Mailbox throttled or suspended | Small batches, per-person daily cap, upstream's pacing, advise a dedicated mailbox |
 | Replies land in a spam or other folder | Replies never read, requests look silent | Upstream reads a folder that the server marks as junk by itself. For a server that does not mark it, the mail preset names `INBOX` and the spam folder, and the app passes both on in `FDB_IMAP_FOLDERS`; chase reminders cover silence |
 | Credential or personal data breach | Mailbox misuse, privacy harm | Encryption at rest, internal-only default, no telemetry, least-privilege containers, scrubbed logs |
+| A release of the tool, or a reply, makes a job misbehave | A mistake or bad code reaches more than the job was started for | Each job runs in a sandbox: its own folder, its ports, no other programs ([decision 0009](architecture/decisions/0009-job-sandbox.md)). A job still has its own person's records and mailbox, so exact pinning and reading each release stay necessary |
 | Upstream abandoned or its direction changes | No security or broker-list fixes | Pin last good version, adapter boundary allows re-implementing narrow parts |
 | Legal coverage gaps outside the US | Users expect deletion that law does not require | Honest messaging per jurisdiction, local-broker support, report "they say", never "deleted" |
 | A letter tells a broker who the person is when it held nothing | Privacy cost of the request | Small starting set, per-broker exclusion, clear consent text |

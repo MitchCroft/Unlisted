@@ -15,11 +15,13 @@ import fcntl
 import json
 import os
 import select
+import signal
 import socket
 import struct
 import sys
 
 CALLS = {  # (Intel and AMD, ARM)
+    'capget': (125, 90),
     'capset': (126, 91),
     'landlock_add_rule': (445, 445),
     'landlock_create_ruleset': (444, 444),
@@ -73,6 +75,8 @@ if 'landlock' in wanted:
             ended, status = os.waitpid(child, os.WNOHANG)
         sys.exit(os.waitstatus_to_exitcode(status) % 256)
     ours.close()
+    PR_SET_PDEATHSIG = 1
+    library.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)  # The program ends with this one.
     number = CALLS['landlock_create_ruleset'][column]
     ask = [(LOAD, 0, 0, 0), (IF_EQUAL, 0, 1, number), (ANSWER, 0, 0, ASK_SUPERVISOR)]
     questions = set_filter([*ask, (ANSWER, 0, 0, ALLOW)], WITH_SUPERVISOR)

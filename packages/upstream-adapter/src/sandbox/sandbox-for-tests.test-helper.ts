@@ -80,7 +80,11 @@ export function sandboxOnThisMachine(): Promise<SandboxForTests | undefined> {
         return undefined;
       }
     },
-    check: (python) => checkSandbox({ python, acceptWeaker: true }),
+    check: async (python) => {
+      const found = await checkSandbox({ python, acceptWeaker: false });
+      // Asked for only here, so that a launcher which gives less than it could is not skipped.
+      return found.outcome === 'no-support' ? checkSandbox({ python, acceptWeaker: true }) : found;
+    },
     warn: console.warn,
   });
 }

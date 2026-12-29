@@ -9,7 +9,7 @@ Two parts of the Linux kernel do the work, and neither can be switched off again
 - A filter for system calls is a list of what the job may not do. It covers what Landlock does not,
   such as other processes, permissions and local sockets.
 
-Why each is needed, and what they do not cover: docs/architecture/decisions/0008-job-sandbox.md.
+Why each is needed, and what they do not cover: docs/architecture/decisions/0009-job-sandbox.md.
 
 If anything goes wrong, this process ends with one of the two exit codes below, and nothing of the
 job has run. Until the limits hold, only Python's standard library can be loaded. The messages go to
@@ -668,7 +668,8 @@ def check_limits(kernel, job, folder, version):
         errno.EAFNOSUPPORT,
         lambda: socket.socket(socket.AF_UNIX).close(),
     )
-    rights = ctypes.create_string_buffer(24)
+    # Filled with ones, so that an answer which says nothing does not pass for "no rights".
+    rights = ctypes.create_string_buffer(b'\xff' * 24, 24)
     kernel.call('capget', CAPABILITY_HEADER, rights)
     if (
         rights.raw != bytes(24)
