@@ -11,9 +11,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
 import { openSqlite, type SqliteAppDatabase } from './sqlite.js';
 import {
+  APP,
   START,
   addMigration,
   openTestSqlite,
+  readJournal,
   seedAccounts,
   seedPerson,
   withTempFolder,
@@ -22,6 +24,7 @@ import {
 const alice = asAccountId('account-alice');
 const bob = asAccountId('account-bob');
 const person = asPersonId('person-1');
+const { appVersion } = APP;
 
 interface Setup {
   readonly path: string;
@@ -39,7 +42,7 @@ async function withDatabaseFile(run: (setup: Setup) => Promise<void>): Promise<v
     await run({
       path,
       migrationsFolder,
-      open: () => openSqlite({ path, clock, migrationsFolder }),
+      open: () => openSqlite({ path, clock, appVersion, migrationsFolder }),
     });
   });
 }
@@ -106,7 +109,12 @@ describe('[migrations] SQLite start-up', () => {
 
       const backup = database.backupFile ?? '';
       expect(backup).toBe(
-        join(setup.path, '..', 'backups', 'unlisted.db.2026-12-29T00-00-00-000Z.before-migration'),
+        join(
+          setup.path,
+          '..',
+          'backups',
+          'unlisted.db.v2.2026-12-29T00-00-00-000Z.before-migration',
+        ),
       );
       expect(query(backup, 'SELECT display_name FROM account ORDER BY id')).toEqual([
         { display_name: alice },
@@ -189,7 +197,9 @@ describe('[migrations] SQLite start-up', () => {
       await cp(setup.migrationsFolder, newer, { recursive: true });
       await addMigration(newer, '0001_later', ['ALTER TABLE account ADD nickname text']);
       const clock = new FakeClock(START);
-      await (await openSqlite({ path: setup.path, clock, migrationsFolder: newer })).close();
+      await (
+        await openSqlite({ path: setup.path, clock, appVersion, migrationsFolder: newer })
+      ).close();
 
       await expect(setup.open()).rejects.toThrow('newer or different version of Unlisted');
     });
@@ -225,7 +235,7 @@ describe('[migrations] SQLite files left by an earlier run', () => {
       await symlink(setup.path, link);
       const { migrationsFolder } = setup;
       const clock = new FakeClock(START);
-      const database = await openSqlite({ path: link, clock, migrationsFolder });
+      const database = await openSqlite({ path: link, clock, appVersion, migrationsFolder });
       expect(database.backupFile).toContain(join(setup.path, '..', 'backups'));
       await database.close();
     });
@@ -303,8 +313,9 @@ describe('[migrations] SQLite with several processes starting at once', () => {
         [1, 2, 3].map(() => startProcess(setup.path, setup.migrationsFolder)),
       );
       expect(await Promise.all(started.map(openIn))).toEqual(['opened', 'opened', 'opened']);
+      const { entries } = await readJournal(setup.migrationsFolder);
       expect(query(setup.path, 'SELECT count(*) AS n FROM __drizzle_migrations')).toEqual([
-        { n: 1 },
+        { n: entries.length },
       ]);
     });
   });
@@ -317,7 +328,7 @@ describe('[migrations] SQLite with several processes starting at once', () => {
       const { path, migrationsFolder } = setup;
       const clock = new FakeClock(START);
       await expect(
-        openSqlite({ path, migrationsFolder, clock, lockTimeoutMs: 50 }),
+        openSqlite({ path, migrationsFolder, clock, appVersion, lockTimeoutMs: 50 }),
       ).rejects.toThrow('Another process is still starting');
       holder.close();
       await (await setup.open()).close();
@@ -347,9 +358,9 @@ describe('[migrations] SQLite with several processes starting at once', () => {
           },
           { timeout: 20_000 },
         );
-        await expect(
-          openSqlite({ path: setup.path, clock: new FakeClock(START), lockTimeoutMs: 50 }),
-        ).rejects.toThrow('Another process is still starting');
+        await expect(openSqlite({ path: setup.path, ...APP, lockTimeoutMs: 50 })).rejects.toThrow(
+          'Another process is still starting',
+        );
         const exit = once(child, 'exit');
         child.kill('SIGKILL');
         await exit;

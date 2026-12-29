@@ -113,9 +113,11 @@ describe('[subprocess-only-in-adapter] lint rule for child_process in the apps',
       expect(await lintAsFile(`export const s: unknown = require('${name}');\n`)).toEqual([
         '@typescript-eslint/no-require-imports',
       ]);
-      expect(await lintAsFile(`export const s: unknown = module.require('${name}');\n`)).toEqual([
-        'no-restricted-syntax',
-      ]);
+      for (const argument of [`'${name}'`, `\`${name}\``, `'${name}' as const`]) {
+        expect(
+          await lintAsFile(`export const s: unknown = module.require(${argument});\n`),
+        ).toEqual(['no-restricted-syntax']);
+      }
     },
     timeout,
   );
@@ -136,6 +138,9 @@ describe('[subprocess-only-in-adapter] lint rule for child_process in the apps',
     "import { createRequire as load } from 'node:module';\nvoid load;\n",
     "import * as m from 'node:module';\nexport const r = m.createRequire(import.meta.url);\n",
     "import { getBuiltinModule as load } from 'node:process';\nvoid load;\n",
+    "import { 'getBuiltinModule' as load } from 'node:process';\nvoid load;\n",
+    "import { 'createRequire' as load } from 'node:module';\nvoid load;\n",
+    "export { 'createRequire' as load } from 'node:module';\n",
     'export const s = process.getBuiltinModule(`node:child_process`);\n',
     "export const s = process.getBuiltinModule.call(process, 'node:child_process');\n",
     "export const s = process.getBuiltinModule('node:fs');\n",
@@ -165,6 +170,7 @@ describe('[subprocess-only-in-adapter] lint rule for child_process in the apps',
     "export const s = import('./child_process_status.js');\n",
     "export const s = import('child_process_status');\n",
     "export const s = import('node:child_process_status');\n",
+    "export const s: unknown = module.require('./child_process_status.js');\n",
     "export type S = import('node:fs').Stats;\n",
     "import * as s from 'node:fs';\nvoid s;\n",
   ])(
@@ -201,6 +207,11 @@ describe('[subprocess-only-in-adapter] lint rule for child_process in every pack
     'packages/not-written-yet/src/index.mts',
     'packages/not-written-yet/src/index.cts',
     'packages/db/src/test-support.ts',
+    'packages/not-written-yet/src/start.test-helper.ts',
+    // Vitest runs only `*.test.ts` in the packages, so these would be ordinary code that never runs.
+    'packages/not-written-yet/src/start.test.tsx',
+    'packages/not-written-yet/src/start.test.mts',
+    'packages/not-written-yet/src/start.test.cts',
     'apps/server/src/worker.mts',
     'apps/server/src/worker.cts',
     'apps/server/src/worker.test.mts',
@@ -232,10 +243,9 @@ describe('[subprocess-only-in-adapter] lint rule for child_process in every pack
     async () => {
       expect(await lintAsFile(staticImport, databaseTestFile)).toEqual([]);
       expect(await lintAsFile(dynamicImport, databaseTestFile)).toEqual([]);
-      for (const extension of ['ts', 'tsx', 'mts', 'cts']) {
-        const path = `packages/not-written-yet/src/start.test.${extension}`;
-        expect(await lintAsPath(path, staticImport)).toEqual([]);
-      }
+      expect(await lintAsPath('packages/not-written-yet/src/start.test.ts', staticImport)).toEqual(
+        [],
+      );
     },
     timeout,
   );

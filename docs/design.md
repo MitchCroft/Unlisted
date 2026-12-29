@@ -622,6 +622,7 @@ Tests are written before the code they check, and every bug fix starts with a te
 | Adapter contract | Upstream's commands and `state.json` behave as the adapter expects, per supported version | Temporary `FDB_HOME`, recorded fixtures | Every pull request and every upstream bump |
 | Provider contract | Every auth, mail and notify plug-in passes the same shared suite for its interface, so a new plug-in is tested by construction | Shared suite plus fakes | Every pull request |
 | Integration | Web app, worker, database and adapter together complete one job end to end | Compose test stack with a test SMTP/IMAP server, a mock OIDC provider and a fake ntfy | Every pull request |
+| Real Postgres server | What the in-process Postgres cannot show, because it has one session: starts that overlap take turns | A Postgres container beside the CI job, tests in `packages/db` | Every pull request |
 | Isolation and security | User A cannot reach user B's data on any endpoint. No secrets in logs or folders. Private-address URLs refused. No unexpected outbound hosts. | Matrix generated from the app's route list | Every pull request |
 | End-to-end UI | Onboarding, review, approve, status and action cards work on a phone-sized screen | Playwright | Smoke on every pull request, full run nightly |
 | Replay | Reply classification and letter text match recorded expectations | Reply corpus, letter snapshots per jurisdiction | Every pull request |
@@ -662,7 +663,7 @@ The default install is one container image and one compose file, with no require
 - **Runs as a non-root user.** The only writable path is the data volume.
 - **Health:** a `/healthz` endpoint and a container health check.
 - **Scheduler** is built into the worker. No host cron is needed. Starts are jittered to avoid synchronised load.
-- **Migrations** are forward-only and run at start-up, after an automatic backup copy of the database.
+- **Migrations** are forward-only and run at start-up, after an automatic backup copy of the database. The database holds its own version: a whole number that goes up by one with each migration, the same for SQLite and Postgres, stored with the app version and time of each step. The number, the migration history and the data change in one transaction. A start refuses a database whose number and history disagree, or that is newer than the app supports, and names both versions. An upgrade from any older version runs each step in order, including steps that rewrite data.
 - **Install the pinned release with pip** in the image build, from a lock file that has the exact post-release string and a hash. The image should have no other upstream code.
 - **Plan for state size.** Upstream keeps a full copy of the broker list for each person: 719 requests and 1,023 brokers made a 2.0 MB `state.json` and 698 letter files of 2.8 MB. A family of five is about 10 MB of state and 15 MB of letters. This is small, but backups and the per-person folder snapshots before each upgrade must count it.
 - **Keep each person’s folder on a local disk.** The lock is a file lock with a 10 second wait; it works on a local disk and on a bind mount of one. On a network drive without locks, upstream goes on without one and says nothing, so two jobs could write one state file and one would undo the other. Run one job at a time per person in the app as well, and do not rely only on upstream’s lock.
@@ -675,7 +676,7 @@ The default install is one container image and one compose file, with no require
 
 ### Operations
 
-- **Backups:** the database and the people folders together, with the encryption key stored separately. Documented restore steps. A restore test belongs in the release checklist.
+- **Backups:** the database and the people folders together, with the encryption key stored separately. Documented restore steps. A restore test belongs in the release checklist. The name of the copy made before a migration says which database version it holds (`unlisted.db.v3.<time>.before-migration`), and the same number can be read inside it (the highest `version` in the `database_version` table).
 - **Admin health page:** queue depth, last successful run per person (without content), failed jobs, upstream version, pending migrations.
 - **Logs:** structured, scrubbed. Optional metrics endpoint.
 - **Upgrades:** pull the new image. Snapshots are taken automatically before the first job on a new upstream version (see the update procedure).

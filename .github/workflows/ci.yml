@@ -11,6 +11,21 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        # The digest decides which image runs; the version is for readers. Dependabot does not update it.
+        image: postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+        env:
+          # No password: the server is empty, and only this machine can reach it.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        # Asks over TCP, because the temporary server that sets up the database answers only on a socket.
+        options: >-
+          --health-cmd "pg_isready --host 127.0.0.1 --username postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       # The last step runs upstream's code, so this job keeps no token on disk and saves no npm cache:
       # other workflows, with more rights, would use that cache.
@@ -26,6 +41,17 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm run build -w @unlisted/web
+      # These tests need a real server, so they cannot run in the last step, where the network is gone
+      # and they are skipped. Without a server address they would be skipped here too, so a skipped
+      # test, or none at all, fails this step.
+      - name: Test on a real Postgres server
+        run: |
+          npx vitest run --project @unlisted/db postgres-server \
+            --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/postgres-tests.json"
+          jq --exit-status '.numTotalTests > 0 and .numPassedTests == .numTotalTests' \
+            "$RUNNER_TEMP/postgres-tests.json"
+        env:
+          UNLISTED_TEST_POSTGRES_URL: postgres://postgres@127.0.0.1:5432/postgres
       # Downloads the exact file named in upstream.lock.json. pip refuses any other hash, and
       # installing a wheel runs none of its code.
       - name: Install the pinned upstream release
