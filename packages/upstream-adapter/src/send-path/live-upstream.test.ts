@@ -2,11 +2,16 @@ import { readFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
-import { TLSSocket } from 'node:tls';
 import { afterAll, beforeAll, describe, expect, it, vi, type TestContext } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import {
+  EMAIL,
+  installUpstream,
+  Person,
+  type Broker,
+  type Installation,
+} from '../person.test-helper.js';
 import { readUpstreamState } from '../state/index.js';
-import { EMAIL, installUpstream, Person, type Broker } from './person.test-helper.js';
 
 // What upstream does on the send path (docs/research/upstream-findings.md, sections 4 to 6), on the
 // real pinned release: see docs/upstream/versioning.md. The app's rules for consent, review and
@@ -32,40 +37,22 @@ describe
     '[contract-tests] upstream send path (skipped unless UNLISTED_UPSTREAM_DIR is set)',
     { timeout: 60_000 },
     () => {
-      let python: string;
-      let removeUpstream: () => void;
-      /** What a mail server says, by its port, in place of its usual "452 Too many messages". */
-      const refusals = new Map<number, string>();
+      let upstream: Installation;
 
       beforeAll(() => {
-        ({ python, remove: removeUpstream } = installUpstream(upstreamDirectory ?? ''));
-        // The fake mail server can refuse a letter's content only with a 452, so other refusals are
-        // put in its place on the way out. Nothing else is changed.
-        const write = Reflect.get(TLSSocket.prototype, 'write') as (data: unknown) => boolean;
-        vi.spyOn(TLSSocket.prototype, 'write').mockImplementation(function (
-          this: TLSSocket,
-          data: unknown,
-        ) {
-          const refusal = refusals.get(this.localPort ?? 0);
-          const limited = typeof data === 'string' && data.startsWith('452 ');
-          return write.call(this, refusal !== undefined && limited ? `${refusal}\r\n` : data);
-        });
+        upstream = installUpstream(upstreamDirectory ?? '');
       });
 
       afterAll(() => {
-        vi.restoreAllMocks();
-        removeUpstream();
+        upstream.remove();
       });
 
       // Tests that run side by side have to use their own onTestFinished, not the global one.
       const personWith = (test: TestContext, ...brokers: Broker[]): Promise<Person> =>
-        Person.create(python, brokers, test.onTestFinished);
-
-      /** From now on the mail server gives this answer to letters whose subject has this text. */
-      async function refuseLetters(person: Person, subject: string, answer: string): Promise<void> {
-        const server = await person.startMail({ limitSubjectsContaining: subject });
-        refusals.set(server.port, answer);
-      }
+        Person.create(upstream.python, test.onTestFinished, {
+          brokers,
+          profile: { country: 'Australia' },
+        });
 
       // First, because it takes longest: the others run beside it.
       it('a second run on the same folder gives up after ten seconds and changes nothing; another folder is not delayed', async (test) => {
@@ -151,7 +138,10 @@ describe
         it('fdb_send stores accept_warning, even when the only letter is refused', async (test) => {
           const person = await personWith(test, ALPHA);
           const [alpha] = await person.writeLetters();
-          await refuseLetters(person, alpha?.ref ?? '', '554 5.7.1 Message looks like spam');
+          await person.replaceSmtp({
+            limitSubjectsContaining: alpha?.ref ?? '',
+            limitAnswer: '554 5.7.1 Message looks like spam',
+          });
           expect(await person.call('fdb_send', { accept_warning: 'yes' })).toMatchObject({
             sent: [],
           });
@@ -199,17 +189,17 @@ describe
       });
 
       describe('the queue', () => {
-        // The app has the person approve the whole queue because of this. If it fails, upstream may
-        // have gained a way to send only some items: see "Consent and send-queue contract" in
-        // docs/design.md.
+        // The app has the person approve the whole queue because of this.
         it('nothing lets the caller name the items to send', async (test) => {
           const person = await personWith(test);
+          const hint =
+            'Upstream may have gained a way to send only some items: see "Consent and send-queue contract" in docs/design.md';
           const usage = async (command: string): Promise<string | undefined> =>
             /^usage: \S+ (.*(?:\n .*)*)/.exec(
               (await person.command(command, '--help')).output,
             )?.[1];
-          expect(await usage('send')).toBe('send [-h] [--limit LIMIT]');
-          expect(await usage('auto')).toBe('auto [-h] [--limit LIMIT] [--send] [--inbox]');
+          expect(await usage('send'), hint).toBe('send [-h] [--limit LIMIT]');
+          expect(await usage('auto'), hint).toBe('auto [-h] [--limit LIMIT] [--send] [--inbox]');
 
           const mcp = person.start('mcp');
           mcp.closeInput('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
@@ -217,7 +207,7 @@ describe
             result: { tools: { name: string; inputSchema: { properties: object } }[] };
           };
           const send = result.tools.find((tool) => tool.name === 'fdb_send');
-          expect(Object.keys(send?.inputSchema.properties ?? {})).toEqual([
+          expect(Object.keys(send?.inputSchema.properties ?? {}), hint).toEqual([
             'limit',
             'accept_warning',
           ]);
@@ -280,7 +270,7 @@ describe
           });
 
           await person.call('fdb_send');
-          const raw = person.mail.messages[0]?.raw ?? '';
+          const raw = person.smtp.messages[0]?.raw ?? '';
           const sent = /^Message-ID:\s*(<[^>]*>)/im.exec(raw)?.[1];
           expect(sent).toMatch(/@example\.org>$/);
           expect((await person.request(alpha)).sentIds).toEqual([...earlier.slice(1), sent]);
@@ -296,7 +286,7 @@ describe
             CHARLIE,
           );
           const letters = await person.writeLetters();
-          await person.startMail({ refuseRecipientsContaining: 'dead@' });
+          await person.replaceSmtp({ refuseRecipientsContaining: 'dead@' });
 
           await person.call('fdb_send', { accept_warning: 'yes' });
           expect(person.delivered).toEqual([CHARLIE.email]);
@@ -310,7 +300,7 @@ describe
         it('a 4xx refusal stops the run: earlier letters stay recorded, that one and the rest stay queued', async (test) => {
           const person = await personWith(test, ALPHA, BRAVO, CHARLIE);
           const letters = await person.writeLetters();
-          await person.startMail({ limitSubjectsContaining: letters[1]?.ref ?? '' });
+          await person.replaceSmtp({ limitSubjectsContaining: letters[1]?.ref ?? '' });
 
           const reason = await person.refusal('fdb_send', { accept_warning: 'yes' });
           expect(reason).toContain('1 sent and recorded, then it stopped');
@@ -322,7 +312,10 @@ describe
         it('a permanent refusal that speaks of a limit stops the run too', async (test) => {
           const person = await personWith(test, ALPHA, BRAVO);
           const letters = await twoLetters(person);
-          await refuseLetters(person, letters[0].ref, '550 5.7.1 Daily sending limit exceeded');
+          await person.replaceSmtp({
+            limitSubjectsContaining: letters[0].ref,
+            limitAnswer: '550 5.7.1 Daily sending limit exceeded',
+          });
 
           const reason = await person.refusal('fdb_send', { accept_warning: 'yes' });
           expect(reason).toContain('Your email provider stopped sending');
@@ -333,7 +326,10 @@ describe
         it('a letter refused for another reason stays queued, and goes last next time', async (test) => {
           const person = await personWith(test, ALPHA, BRAVO);
           const [alpha, bravo] = await twoLetters(person);
-          await refuseLetters(person, alpha.ref, '554 5.7.1 Message looks like spam');
+          await person.replaceSmtp({
+            limitSubjectsContaining: alpha.ref,
+            limitAnswer: '554 5.7.1 Message looks like spam',
+          });
 
           expect(await person.call('fdb_send', { accept_warning: 'yes' })).toMatchObject({
             sent: [bravo.ref],
@@ -343,7 +339,7 @@ describe
 
           await person.addBroker(CHARLIE);
           await person.writeLetters();
-          await person.startMail();
+          await person.replaceSmtp();
           await person.call('fdb_send');
           expect(person.delivered).toEqual([CHARLIE.email, ALPHA.email]);
           expect(await person.request(alpha)).toMatchObject({ state: 'sent', sendRefused: false });
@@ -352,7 +348,10 @@ describe
         it('three such refusals in a row stop the run', async (test) => {
           const person = await personWith(test, ALPHA, BRAVO, CHARLIE, DELTA);
           const letters = await person.writeLetters();
-          await refuseLetters(person, 'req-', '554 5.7.1 Message looks like spam');
+          await person.replaceSmtp({
+            limitSubjectsContaining: 'req-',
+            limitAnswer: '554 5.7.1 Message looks like spam',
+          });
 
           const reason = await person.refusal('fdb_send', { accept_warning: 'yes' });
           expect(reason).toContain('refused 3 letters in a row');
@@ -367,7 +366,7 @@ describe
         const letters = await twoLetters(person);
         // Hangs up in place of passing on the answer to letter 2.
         const relay = createServer((client) => {
-          const server = connect(person.mail.port, person.mail.host);
+          const server = connect(person.smtp.port, person.smtp.host);
           client.pipe(server);
           server.on('data', (data) => {
             if (person.delivered.length < 2) client.write(data);
@@ -381,7 +380,8 @@ describe
           relay.close();
         });
         await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
-        person.useRelay((relay.address() as AddressInfo).port);
+        const { port } = relay.address() as AddressInfo;
+        person.settings = { FDB_SMTP_PORT: String(port) };
 
         const reason = await person.refusal('fdb_send', { accept_warning: 'yes' });
         expect(reason).toContain('1 sent and recorded, then it stopped');
@@ -389,7 +389,7 @@ describe
         expect(person.delivered).toEqual([ALPHA.email, BRAVO.email]);
         expect(await person.states(letters)).toEqual(['sent', 'draft']);
 
-        person.useRelay(person.mail.port);
+        person.settings = {};
         await person.call('fdb_send');
         expect(person.delivered).toEqual([ALPHA.email, BRAVO.email, BRAVO.email]);
       });
@@ -403,7 +403,7 @@ describe
         await person.writeLetters();
         await person.call('fdb_send', { accept_warning: 'yes' });
 
-        const [message] = person.mail.messages;
+        const [message] = person.smtp.messages;
         expect(message).toMatchObject({
           envelopeFrom: 'alpha-synthetic-data@optout.example.org',
           envelopeTo: [ALPHA.email, EMAIL],

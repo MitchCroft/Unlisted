@@ -1,5 +1,11 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import type { FastifyInstance, FastifyReply, FastifyRequest, RouteOptions } from 'fastify';
+import type {
+  FastifyContextConfig,
+  FastifyInstance,
+  FastifyReply,
+  FastifyRequest,
+  RouteOptions,
+} from 'fastify';
 import {
   asAccountId,
   asPersonId,
@@ -28,10 +34,17 @@ export interface ActorSource {
 /** Until sessions exist, nobody is signed in. */
 export const nobodySignedIn: ActorSource = { actorFor: () => Promise.resolve(undefined) };
 
+/**
+ * Fastify copies a route's `config` once, when it adds the route, and requests carry that copy. This
+ * key puts the gate's own record of the route in it, so a request can be matched to the record.
+ */
+const RECORD = Symbol('route record of the access gate');
+
 declare module 'fastify' {
   interface FastifyContextConfig {
     access?: RouteAccess;
     unknownQuery?: UnknownQuery;
+    [RECORD]?: RegisteredRoute;
   }
   interface FastifyRequest {
     /** The account asking. Null on public routes, which do not look it up. */
@@ -56,6 +69,10 @@ export interface AccessGateDependencies {
  * Routes are checked once all of them are known, so one error names every problem, and a scope that
  * wraps third-party code can declare that code's routes with an `onRoute` hook of its own.
  *
+ * A route's declaration is copied when the route is added, after all such hooks. The route list and
+ * the check use only that copy, so nothing that changes the route or its `config` later, not even a
+ * request to it, changes who may use it.
+ *
  * A "not found" handler is not a route: it is open to anyone and must never serve a person's data.
  */
 export function installAccessGate(
@@ -74,32 +91,42 @@ export function installAccessGate(
     if (checked) {
       throw new Error(`${route.url} was added after the start-up check of routes`);
     }
-    // Fastify reuses `route` for another address, so the address is copied now. The declaration is
-    // read later, because hooks that run after this one may still add it.
-    registered.push({
+    // Fastify reuses `route` for another address, so the address is copied now.
+    const record: RegisteredRoute = {
       url: route.url,
       methods: [route.method].flat(),
       mayHaveTwin: route.routePath === '',
       route,
       scope: this,
+      declared: undefined,
+    };
+    registered.push(record);
+    // Hooks that run after this one may still declare the route. A hook added now goes to the end of
+    // the hooks that Fastify is running for this route, so it runs when they are done. If it ever
+    // did not, the route would count as undeclared and the server would not start.
+    this.addHook('onRoute', (added) => {
+      if (added !== route) return;
+      record.declared = copyDeclaration(route.config);
+      // A new object, because the old one may be frozen or shared with other routes.
+      route.config = { ...route.config, [RECORD]: record };
     });
   });
 
   app.addHook('onReady', (done) => {
     checked = true;
     const problems: string[] = [];
-    for (const { url, methods, route, scope } of [...registered, ...slashTwins(app, registered)]) {
-      const access = route.config?.access;
+    for (const entry of [...registered, ...slashTwins(app, registered)]) {
+      const { url, methods, route, scope, declared } = entry;
+      const access = declared?.access;
       const found = [
         ...routeProblems({ url, access, schema: route.schema }),
-        ...openInputProblems(route, scope),
+        ...openInputProblems(route, scope, declared?.unknownQuery),
       ];
-      const declared = parseAccess(access);
-      const ignoresUnknownQuery = route.config?.unknownQuery === 'ignore';
+      const ignoresUnknownQuery = declared?.unknownQuery === 'ignore';
       for (const method of methods) {
         problems.push(...found.map((problem) => `${method} ${url} ${problem}`));
-        if (declared !== undefined) {
-          declaredRoutes.push({ method, url, access: declared, ignoresUnknownQuery });
+        if (access !== undefined) {
+          declaredRoutes.push(Object.freeze({ method, url, access, ignoresUnknownQuery }));
         }
       }
     }
@@ -110,12 +137,17 @@ export function installAccessGate(
     );
   });
 
+  const recordOf = recordFinder();
   // onRequest is the first hook, so a refused request's body is never read.
   app.addHook('onRequest', async (request, reply) => {
-    if (request.is404) return;
+    const record = recordOf(request);
+    if (record === undefined && request.is404) return;
+    const declared = record?.declared;
     let refusal: Refusal | undefined;
     try {
-      refusal = (await check(request, dependencies)) ?? checkInput(request);
+      refusal =
+        (await check(request, declared?.access, dependencies)) ??
+        checkInput(request, declared?.unknownQuery);
     } catch (error) {
       // Database errors can repeat stored values, so only the kind of error is recorded.
       dependencies.logger.error('Access check failed, request refused', {
@@ -136,6 +168,37 @@ interface RegisteredRoute {
   readonly route: RouteOptions;
   /** The app or plug-in that added the route, whose settings apply to it. */
   readonly scope: FastifyInstance;
+  /** Set once, when every hook that may declare the route has run. */
+  declared: Declaration | undefined;
+}
+
+/** The gate's own copy of what a route's `config` said when the route was added. */
+interface Declaration {
+  /** Undefined if the route declared nothing that the gate understands. */
+  readonly access: RouteAccess | undefined;
+  /** Not checked yet: the start-up check refuses anything but 'ignore'. */
+  readonly unknownQuery: unknown;
+}
+
+function copyDeclaration(config: FastifyContextConfig | undefined): Declaration {
+  // parseAccess never returns the object it was given. The route list hands out this copy.
+  const access = parseAccess(config?.access);
+  return { access: Object.freeze(access), unknownQuery: config?.unknownQuery };
+}
+
+/**
+ * Finds the record of the route that a request is for. Handlers can write to the `config` that all
+ * requests to a route share, even to the record in it. So it is read only on the first request, before
+ * any handler could reach it, and from then on the object itself stands for the route.
+ */
+function recordFinder(): (request: FastifyRequest) => RegisteredRoute | undefined {
+  const known = new WeakMap<object, RegisteredRoute>();
+  return (request) => {
+    const { config } = request.routeOptions;
+    const found = known.get(config) ?? config[RECORD];
+    if (found !== undefined) known.set(config, found);
+    return found;
+  };
 }
 
 /**
@@ -149,7 +212,7 @@ function slashTwins(
   const announced = new Set(
     registered.flatMap(({ url, methods }) => methods.map((method) => `${method} ${url}`)),
   );
-  return registered.flatMap(({ url, methods, mayHaveTwin, route, scope }) => {
+  return registered.flatMap(({ url, methods, mayHaveTwin, route, scope, declared }) => {
     if (!mayHaveTwin) return [];
     const twin = `${url}/`;
     const { constraints } = route;
@@ -160,7 +223,7 @@ function slashTwins(
     );
     return missing.length === 0
       ? []
-      : [{ url: twin, methods: missing, mayHaveTwin: false, route, scope }];
+      : [{ url: twin, methods: missing, mayHaveTwin: false, route, scope, declared }];
   });
 }
 
@@ -189,9 +252,9 @@ const REFUSALS = {
 
 async function check(
   request: FastifyRequest,
+  declared: RouteAccess | undefined,
   { access, actorSource }: AccessGateDependencies,
 ): Promise<Refusal | undefined> {
-  const declared = parseAccess(request.routeOptions.config.access);
   if (declared === 'public') return undefined;
 
   const actor = parseActor(await actorSource.actorFor(request));
@@ -213,8 +276,8 @@ async function check(
 }
 
 /** Fastify checks input against a route's schema. This covers the parts that have no schema. */
-function checkInput(request: FastifyRequest): Refusal | undefined {
-  dropIgnoredQuery(request);
+function checkInput(request: FastifyRequest, unknownQuery: unknown): Refusal | undefined {
+  if (unknownQuery === 'ignore') dropIgnoredQuery(request);
   const undeclared = undeclaredInput(request);
   if (undeclared === undefined) return undefined;
   return undeclared === 'query' ? REFUSALS.undeclaredQuery : REFUSALS.undeclaredBody;

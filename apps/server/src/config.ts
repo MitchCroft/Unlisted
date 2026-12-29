@@ -32,7 +32,11 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
     baseUrl: required(env, 'BASE_URL'),
     dataRoot: required(env, 'DATA_ROOT'),
     masterKey,
-    databaseUrl: env['DATABASE_URL'] ?? 'sqlite:./data/unlisted.db',
+    // Set but empty stays empty, so the start fails instead of quietly using a new, empty database.
+    databaseUrl:
+      optionalSecret(env, 'DATABASE_URL', readFile)?.trim() ??
+      env['DATABASE_URL'] ??
+      'sqlite:./data/unlisted.db',
     logLevel: level,
     port: Number(env['PORT'] ?? '3000'),
   };
@@ -45,11 +49,32 @@ function required(env: Environment, name: string): string {
 }
 
 function secret(env: Environment, name: string, readFile: FileReader): string {
+  const value = optionalSecret(env, name, readFile);
+  if (value === undefined) throw new Error(`${name} or ${name}_FILE is required`);
+  return value;
+}
+
+/** The variable itself wins when both are set. */
+function optionalSecret(env: Environment, name: string, readFile: FileReader): string | undefined {
   const direct = env[name];
   if (direct !== undefined && direct !== '') return direct;
   const file = env[`${name}_FILE`];
-  if (file !== undefined && file !== '') return readFile(file);
-  throw new Error(`${name} or ${name}_FILE is required`);
+  if (file === undefined || file === '') return undefined;
+  let code: string;
+  try {
+    return readFile(file);
+  } catch (error) {
+    code = errorCode(error);
+  }
+  // The system's own error repeats the path, so it is neither quoted nor kept as the `cause`.
+  throw new Error(`The file named by ${name}_FILE cannot be read (${code})`);
+}
+
+function errorCode(error: unknown): string {
+  if (error instanceof Error && 'code' in error && typeof error.code === 'string') {
+    return error.code;
+  }
+  return 'unknown reason';
 }
 
 function defaultReader(path: string): string {
