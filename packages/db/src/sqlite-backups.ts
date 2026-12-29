@@ -75,9 +75,10 @@ export function backUp(
   path: string,
   version: number,
   startedAt: Date,
+  isSame: CompareCopies,
   logger: Logger | undefined,
 ): string {
-  const file = makeOrFindCopy(client, path, version, startedAt, logger);
+  const file = makeOrFindCopy(client, path, version, startedAt, isSame, logger);
   // Without this, a power cut could keep the upgrade but give the copy its unfinished name back, and
   // the next start would remove it. Done for every copy and for both folders, however long they have
   // been there: the start that made them may have been cut off before it came to this.
@@ -104,6 +105,7 @@ function makeOrFindCopy(
   path: string,
   version: number,
   startedAt: Date,
+  isSame: CompareCopies,
   logger: Logger | undefined,
 ): string {
   const stamp = startedAt.toISOString().replace(/[:.]/g, '-');
@@ -114,8 +116,9 @@ function makeOrFindCopy(
   try {
     client.prepare('VACUUM INTO ?').run(partial);
     const earlier = copiesOf(path).filter((copy) => copy.version === version);
+    const fresh = { file: partial, version, takenAt: startedAt.getTime() };
     // The newest one that is the same, so any between it and now has other data.
-    const same = earlier.find((copy) => isSameAs(partial, copy, logger));
+    const same = earlier.find((copy) => isSame(fresh, copy));
     if (same !== undefined && !hasWholeCopyBetween(earlier, same, startedAt)) {
       discard(partial, logger);
       return same.file;
@@ -193,11 +196,13 @@ export function removeOldBackups(
     clock,
     logger,
     justUsed,
+    isSame,
     readUpgrades,
   }: {
     readonly clock: Clock;
     readonly logger?: Logger | undefined;
     readonly justUsed: string | undefined;
+    readonly isSame: CompareCopies;
     /** The upgrades the open database has recorded. */
     readonly readUpgrades: () => readonly RecordedUpgrade[];
   },
@@ -216,43 +221,43 @@ export function removeOldBackups(
       .filter(({ takenAt }) => takenAt <= now)
       .map((copy) => ({ ...copy, holds: versionInside(copy.file) }))
       .filter(({ version, holds }) => holds === undefined || holds === version);
-    const different = withoutRepeats(datable, logger);
-    // Twice, so that a damaged copy never takes the place of a whole one, and is not removed sooner
-    // than a whole one either: part of it may still be of use.
-    const needed = new Set([
-      ...neededOf(different, situation),
-      ...neededOf(
-        different.filter(({ holds }) => holds !== undefined),
-        situation,
-      ),
-    ]);
-    const old = datable.filter((copy) => !needed.has(copy)).map(({ file }) => file);
+    const unneeded = (counted: readonly (typeof datable)[number][]): typeof datable => {
+      // Twice, so that a damaged copy never takes the place of a whole one, and is not removed sooner
+      // than a whole one either: part of it may still be of use.
+      const needed = new Set([
+        ...neededOf(counted, situation),
+        ...neededOf(
+          counted.filter(({ holds }) => holds !== undefined),
+          situation,
+        ),
+      ]);
+      return datable.filter((copy) => !needed.has(copy));
+    };
+    const old = unneeded(datable);
     const doubt = doubtAboutClock(upgrades, now);
     if (old.length > 0 && doubt !== undefined) {
       logger?.warn(doubt.message, { kept: old.length, ...doubt.fields });
       return [];
     }
-    return old;
+    // Only a copy that would go for want of a place can have been pushed out by repeated ones.
+    // Otherwise they are not compared, because that can mean reading them to their end.
+    const pushedOut = old.some(({ takenAt }) => isRecent(takenAt, now));
+    return (pushedOut ? unneeded(withoutRepeats(datable, isSame)) : old).map(({ file }) => file);
   });
   if (removed > 0) logger?.info('Removed old copies of the database', { removed });
 }
 
-/**
- * Leaves out each copy that a newer one repeats byte for byte, so that it does not push out one with
- * other data. Not looked at while all fit, because it can mean reading the copies to their end.
- */
-function withoutRepeats<T extends Copy>(
-  newestFirst: readonly T[],
-  logger: Logger | undefined,
-): T[] {
-  if (newestFirst.length <= COPIES_TO_KEEP) return [...newestFirst];
+/** Leaves out each copy that a newer one repeats byte for byte. */
+function withoutRepeats<T extends Copy>(newestFirst: readonly T[], isSame: CompareCopies): T[] {
   return newestFirst.filter(
     (copy, position) =>
       !newestFirst
         .slice(0, position)
-        .some((newer) => newer.version === copy.version && isSameAs(newer.file, copy, logger)),
+        .some((newer) => newer.version === copy.version && isSame(newer, copy)),
   );
 }
+
+const isRecent = (takenAt: number, now: number): boolean => now - takenAt <= DAYS_TO_KEEP * DAY_MS;
 
 function timesOf(upgrades: readonly RecordedUpgrade[]): Map<number, number> {
   return new Map(
@@ -319,7 +324,7 @@ function neededOf<T extends Copy>(copies: readonly T[], situation: Situation): T
     return (
       copy.takenAt === newest ||
       copy.file === justUsed ||
-      (newer.length < COPIES_TO_KEEP && now - copy.takenAt <= DAYS_TO_KEEP * DAY_MS) ||
+      (newer.length < COPIES_TO_KEEP && isRecent(copy.takenAt, now)) ||
       ((copy.version === highest || copy.version === from) &&
         mayBeLastOfItsVersion(copy, copies, upgradeTimes.get(copy.version + 1)))
     );
@@ -429,37 +434,51 @@ function logFailure(error: unknown, logger: Logger | undefined): void {
   logger?.warn('Could not remove an old or unfinished copy of the database', { code });
 }
 
-/** False when either cannot be read, so that a copy is made or kept rather than relied on or removed. */
-function isSameAs(newer: string, copy: Copy, logger: Logger | undefined): boolean {
-  try {
-    return haveSameContent(newer, copy.file);
-  } catch (error) {
-    logger?.warn('Could not compare a copy of the database with a newer one', {
-      code: codeOf(error) ?? 'unknown',
-      version: copy.version,
-      takenAt: new Date(copy.takenAt).toISOString(),
-    });
-    return false;
-  }
-}
+/** Whether two copies are the same byte for byte. */
+export type CompareCopies = (one: Copy, other: Copy) => boolean;
 
-function haveSameContent(one: string, other: string): boolean {
-  const handles: number[] = [];
-  try {
-    if (statSync(one).size !== statSync(other).size) return false;
-    const [a, b] = [openSync(one, 'r'), openSync(other, 'r')];
-    handles.push(a, b);
-    const left = Buffer.alloc(1024 * 1024);
-    const right = Buffer.alloc(left.length);
-    for (;;) {
-      const length = readSync(a, left);
-      if (readSync(b, right) !== length) return false;
-      if (length === 0) return true;
-      if (!left.subarray(0, length).equals(right.subarray(0, length))) return false;
+/**
+ * For one start. False when either copy cannot be read, so that a copy is made or kept rather than
+ * relied on or removed. A copy that could not be read is named in the log once and not tried again.
+ */
+export function copyComparer(logger: Logger | undefined): CompareCopies {
+  const unreadable = new Set<string>();
+  return (one, other) => {
+    if (unreadable.has(one.file) || unreadable.has(other.file)) return false;
+    const handles: number[] = [];
+    let reading = one;
+    try {
+      const { size } = statSync(one.file);
+      reading = other;
+      if (statSync(other.file).size !== size) return false;
+      reading = one;
+      const a = openSync(one.file, 'r');
+      handles.push(a);
+      reading = other;
+      const b = openSync(other.file, 'r');
+      handles.push(b);
+      const left = Buffer.alloc(1024 * 1024);
+      const right = Buffer.alloc(left.length);
+      for (;;) {
+        reading = one;
+        const length = readSync(a, left);
+        reading = other;
+        if (readSync(b, right) !== length) return false;
+        if (length === 0) return true;
+        if (!left.subarray(0, length).equals(right.subarray(0, length))) return false;
+      }
+    } catch (error) {
+      unreadable.add(reading.file);
+      logger?.warn('Could not read a copy of the database to compare it with another', {
+        code: codeOf(error) ?? 'unknown',
+        version: reading.version,
+        takenAt: new Date(reading.takenAt).toISOString(),
+      });
+      return false;
+    } finally {
+      for (const handle of handles) closeSync(handle);
     }
-  } finally {
-    for (const handle of handles) closeSync(handle);
-  }
+  };
 }
 
 /** The database holds personal data, so nobody but the app's own user may read it or its copies. */
