@@ -4,6 +4,7 @@ import {
   asRequestRef,
   UpstreamError,
   type AddReplyResult,
+  type AnswerProgress,
   type BrokerReply,
   type Clock,
   type FormProblem,
@@ -314,7 +315,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
 
   async readRecord(personId: PersonId): Promise<UpstreamRecord> {
     const person = await this.arrive('readRecord', personId);
-    const requests = person.requests.map(toRequest);
+    const requests = person.requests.map((request) => toRequest(person, request));
     const [waiting, mailRead] = [waitingFor(person), [...person.mailRead]];
     if (person.profile === undefined) {
       return { fingerprint: undefined, requests, waiting, mailRead };
@@ -393,6 +394,8 @@ interface FakeRequest {
   stateBefore?: string;
   /** The address that the broker named instead of the one on the list. */
   movedTo?: string;
+  /** What became of the newest answer, unless it waits. */
+  answer?: Extract<AnswerProgress, 'sent' | 'set_aside'>;
   readonly log: string[];
 }
 
@@ -494,17 +497,22 @@ function write(request: FakeRequest, profile: PersonProfile): void {
   ].join('\n');
 }
 
-function takeFollowUp(person: FakePerson, { ref, followUp }: LetterId): void {
+function takeFollowUp(
+  person: FakePerson,
+  { ref, followUp }: LetterId,
+  how: 'sent' | 'set_aside',
+): void {
   const index = person.followUps.findIndex(
     (mail) => mail.ref === ref && mail.followUp === followUp,
   );
   if (index < 0) throw refused();
-  person.followUps.splice(index, 1);
+  const [taken] = person.followUps.splice(index, 1);
+  if (taken?.kind === 'answer') requestOf(person, ref).answer = how;
 }
 
 /** Throws a follow-up away. It does not count, so upstream may write the same again. */
 function setAside(person: FakePerson, letter: LetterId): void {
-  takeFollowUp(person, letter);
+  takeFollowUp(person, letter, 'set_aside');
   const request = requestOf(person, letter.ref);
   if (letter.followUp === 'reminder') delete request.remindedAt;
   if (letter.followUp?.startsWith('answer-form_')) {
@@ -522,7 +530,7 @@ function goBack(request: FakeRequest): void {
 function markSent(person: FakePerson, letter: LetterId, now: Date): void {
   const request = requestOf(person, letter.ref);
   if (letter.followUp !== undefined) {
-    takeFollowUp(person, letter);
+    takeFollowUp(person, letter, 'sent');
     if (letter.followUp === 'reminder') request.remindedAt = now;
     if (letter.followUp.startsWith('answer-form_')) {
       if (request.stateBefore === 'form' && request.letterText !== undefined) {
@@ -577,6 +585,7 @@ function answer(person: FakePerson, reply: BrokerReply): BrokerReply {
     }
   } else if (kind === 'wants_id') {
     request.state = 'answered';
+    // Upstream says that it answered also when it has no address to send the answer to.
     const written = {
       subject: `Re: ${request.subject}`,
       text: 'You have asked for an identity document. I do not agree to send one.',
@@ -613,17 +622,22 @@ function waitingFor(person: FakePerson): WaitingLetter[] {
   });
 }
 
-function toRequest(request: FakeRequest): UpstreamRequest {
+function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
   const { ref, broker, state, via, sentAt, dueAt, remindedAt, sentLetter } = request;
+  const waits = (kind: WaitingLetter['kind']): boolean =>
+    person.followUps.some((mail) => mail.ref === ref && mail.kind === kind);
   return {
     ref,
     brokerKey: broker.key,
     brokerName: broker.name,
+    ownPhoneCompany: broker.key.startsWith('tel-'),
     state,
     via,
     log: [...request.log],
     sendRefused: false,
-    ...(sentAt === undefined ? {} : { sentAt }),
+    answer: waits('answer') ? 'queued' : (request.answer ?? 'not_sent'),
+    reminder: sentAt === undefined ? 'none' : 'not_written',
+    ...(sentAt === undefined ? {} : { sentAt, reminderAfterDays: 30 }),
     ...(dueAt === undefined ? {} : { dueAt }),
     ...(remindedAt === undefined ? {} : { remindedAt }),
     ...(sentLetter === undefined ? {} : { sentLetter }),

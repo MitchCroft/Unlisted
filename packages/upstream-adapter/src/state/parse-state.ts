@@ -19,17 +19,11 @@ export function viewState(state: JsonRecord): UpstreamStateView {
     if (!names.has(brokerKey)) names.set(brokerKey, brokerName(own(brokers, brokerKey)));
     return names.get(brokerKey) ?? brokerKey;
   };
-  const queuedMail = readQueue(state['mail']);
-  const answersQueued = new Set(
-    queuedMail.filter((mail) => mail.label.startsWith('answer-')).map((mail) => mail.ref),
-  );
   const requests = state['requests'] === undefined ? {} : state['requests'];
   if (!isRecord(requests)) throw new DamagedStateError('its requests are not a map');
   return {
-    requests: Object.entries(requests).map(([ref, request]) =>
-      readRequest(ref, request, nameOf, answersQueued.has(ref)),
-    ),
-    queuedMail,
+    requests: Object.entries(requests).map(([ref, request]) => readRequest(ref, request, nameOf)),
+    queuedMail: readQueue(state['mail']),
   };
 }
 
@@ -52,7 +46,6 @@ function readRequest(
   ref: string,
   request: unknown,
   nameOf: (brokerKey: string) => string,
-  answerQueued: boolean,
 ): RequestView {
   const fields = new Fields(request, 'a request');
   const brokerKey = fields.required('broker');
@@ -82,7 +75,6 @@ function readRequest(
     log: fields.take('log', isStrings) ?? [],
     sentIds: fields.take('sent_ids', isStrings) ?? [],
     sendRefused: fields.take('send_refused', isBoolean) ?? false,
-    answerQueued,
     hasFormSheet: via === 'form',
     extra: fields.rest(),
   };
