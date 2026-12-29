@@ -1,0 +1,229 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import {
+  FakeAccessRepository,
+  FakeClock,
+  FakeUpstreamGateway,
+  RecordingLogger,
+  SequentialIdGenerator,
+} from '@unlisted/testing';
+import { buildApp } from '../../app.js';
+import { compose } from '../../compose.js';
+import { loadConfig } from '../../config.js';
+
+const open = { config: { access: 'public' } } as const;
+const text = { type: 'string' };
+const object = (properties: object) => ({
+  type: 'object',
+  additionalProperties: false,
+  properties,
+});
+
+/** The real app, with nobody signed in. */
+function setup() {
+  const config = loadConfig({
+    BASE_URL: 'http://localhost:3000',
+    DATA_ROOT: '/tmp/unlisted-test',
+    SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
+  });
+  const app = buildApp(
+    compose(config, {
+      clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
+      logger: new RecordingLogger(),
+      ids: new SequentialIdGenerator(),
+      upstream: new FakeUpstreamGateway(),
+      accessRepository: new FakeAccessRepository(),
+    }),
+  );
+  return { app, handler: vi.fn((_request: { body: unknown; query: unknown }) => 'x') };
+}
+
+async function startError(app: FastifyInstance): Promise<string> {
+  try {
+    await app.ready();
+  } catch (error) {
+    return error instanceof Error ? error.message : 'not an Error';
+  }
+  return 'started';
+}
+
+describe('[isolation-rule-1] a request with input the route does not declare is refused', () => {
+  const withSchema = { querystring: object({ page: text }), body: object({ name: text }) };
+
+  it.each([
+    ['a query field, on a route with no schema', undefined, '?path=x', undefined],
+    ['a body field, on a route with no schema', undefined, '', { path: 'x' }],
+    [
+      'a query field, on a route that declares only a body',
+      { body: withSchema.body },
+      '?path=x',
+      { name: 'a' },
+    ],
+    [
+      'a body field, on a route that declares only a query',
+      { querystring: withSchema.querystring },
+      '',
+      { path: 'x' },
+    ],
+    ['a query field, next to a declared one', withSchema, '?page=1&path=x', { name: 'a' }],
+    ['a body field, next to a declared one', withSchema, '', { name: 'a', path: 'x' }],
+    [
+      'a nested body field',
+      { body: object({ list: { type: 'array', items: object({ name: text }) } }) },
+      '',
+      { list: [{ name: 'a', path: 'x' }] },
+    ],
+  ])('%s', async (_name, schema, query, payload) => {
+    const { app, handler } = setup();
+    app.post('/thing', { ...open, ...(schema && { schema }) }, handler);
+    const response = await app.inject({
+      method: 'POST',
+      url: `/thing${query}`,
+      ...(payload && { payload }),
+    });
+    expect(response.statusCode).toBe(400);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it.each(['GET', 'HEAD', 'DELETE'] as const)('a query or a body on %s', async (method) => {
+    const { app, handler } = setup();
+    app.route({ method, url: '/thing', ...open, handler });
+    const query = await app.inject({ method, url: '/thing?path=x' });
+    const body = await app.inject({ method, url: '/thing', payload: { path: 'x' } });
+    expect([query.statusCode, body.statusCode]).toEqual([400, 400]);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('a body of unstated length, without reading it', async () => {
+    const { app, handler } = setup();
+    app.post('/thing', open, handler);
+    const response = await app.inject({
+      method: 'POST',
+      url: '/thing',
+      headers: { 'transfer-encoding': 'chunked', 'content-type': 'application/json' },
+      payload: '{ not json',
+    });
+    expect(response.json()).toMatchObject({ message: 'This address takes no request body' });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('but someone who may not use the route hears only that', async () => {
+    const { app, handler } = setup();
+    app.get('/mine', { config: { access: 'signed-in' } }, handler);
+    expect((await app.inject('/mine?path=x')).statusCode).toBe(401);
+  });
+
+  it('and declared input, or none, still reaches the handler', async () => {
+    const { app, handler } = setup();
+    app.post('/none', open, handler);
+    app.post('/both', { ...open, schema: withSchema }, handler);
+    expect((await app.inject({ method: 'POST', url: '/none' })).statusCode).toBe(200);
+    const url = '/both?page=1';
+    const both = await app.inject({ method: 'POST', url, payload: { name: 'a' } });
+    expect(both.statusCode).toBe(200);
+    expect(handler.mock.calls[1]?.[0]).toMatchObject({ query: { page: '1' }, body: { name: 'a' } });
+  });
+});
+
+describe('[isolation-rule-1] a schema that lets undeclared fields through stops the start', () => {
+  const loose = { type: 'object', properties: { name: text } };
+
+  it.each([
+    ['an open body', { body: loose }, 'body'],
+    ['an open query', { querystring: loose }, 'querystring'],
+    ['an open query under its short name', { query: loose }, 'querystring'],
+    ['additionalProperties: true', { body: { ...loose, additionalProperties: true } }, 'body'],
+    ['no type, so a list gets through', { body: { ...object({}), type: undefined } }, 'body'],
+    ['a schema that accepts anything', { body: true }, 'body'],
+    ['an open nested object', { body: object({ to: loose }) }, 'body.to'],
+    ['a field with no type', { body: object({ to: {} }) }, 'body.to'],
+    ['open list items', { body: object({ to: { type: 'array', items: loose } }) }, 'body.to[]'],
+    ['a list with no items schema', { body: object({ to: { type: 'array' } }) }, 'body.to[]'],
+    ['an open alternative', { body: { anyOf: [object({}), loose] } }, 'body'],
+    [
+      'an open definition',
+      { body: { ...object({ to: { $ref: '#/definitions/a' } }), definitions: { a: loose } } },
+      'body#/definitions/a',
+    ],
+    [
+      'a reference to something other than a definition',
+      { body: object({ to: { $ref: '#/properties/name' }, name: text }) },
+      'body.to',
+    ],
+  ])('%s', async (_name, schema, place) => {
+    const { app, handler } = setup();
+    app.post('/thing', { ...open, schema }, handler);
+    const message = await startError(app);
+    expect(message).toContain(`POST /thing accepts fields it does not declare, in ${place}:`);
+  });
+
+  it.each([
+    ['nullable and listed values', object({ a: { type: ['string', 'null'] }, b: { enum: [1] } })],
+    ['alternatives that are all closed', { oneOf: [object({ a: text }), object({ b: text })] }],
+    ['conditions on a closed object', { ...object({ a: text }), anyOf: [{ required: ['a'] }] }],
+    ['an added condition', { allOf: [object({ a: text }), { required: ['a'] }] }],
+    [
+      'a definition that refers to itself',
+      {
+        ...object({ to: { $ref: '#/definitions/a' } }),
+        definitions: { a: object({ next: { $ref: '#/definitions/a' } }) },
+      },
+    ],
+  ])('but not %s', async (_name, body) => {
+    const { app, handler } = setup();
+    app.post('/thing', { ...open, schema: { body } }, handler);
+    expect(await startError(app)).toBe('started');
+  });
+
+  it('a body described by content type, because other types would not be checked', async () => {
+    const { app, handler } = setup();
+    const body = { ...object({}), content: { 'application/json': { schema: object({}) } } };
+    app.post('/thing', { ...open, schema: { body } }, handler);
+    expect(await startError(app)).toContain('POST /thing describes its body by content type');
+  });
+
+  it('a schema with an $id, which Fastify may swap for another schema', async () => {
+    const { app, handler } = setup();
+    app.addSchema({ $id: 'same', ...loose });
+    app.post('/thing', { ...open, schema: { body: { $id: 'same', ...object({}) } } }, handler);
+    const message = await startError(app);
+    expect(message).toContain('POST /thing has a schema with an $id');
+  });
+
+  it('a route that runs its handler even when the input is wrong', async () => {
+    const { app, handler } = setup();
+    const schema = { body: object({}) };
+    app.post('/thing', { ...open, schema, attachValidation: true }, handler);
+    expect(await startError(app)).toContain('POST /thing sets attachValidation');
+  });
+
+  it.each(['route', 'plug-in'])('a validator of the %s that lets them through', async (where) => {
+    const { app, handler } = setup();
+    const validatorCompiler = () => () => true;
+    const schema = { querystring: object({}) };
+    app.register((plugin, _options, done) => {
+      if (where === 'plug-in') plugin.setValidatorCompiler(validatorCompiler);
+      plugin.get(
+        '/thing',
+        { ...open, schema, ...(where === 'route' && { validatorCompiler }) },
+        handler,
+      );
+      done();
+    });
+    expect(await startError(app)).toContain('GET /thing has a validator that does not refuse');
+  });
+});
+
+describe('[isolation-rule-2] each part of a schema is looked at by itself', () => {
+  const shared = object({ personId: text });
+
+  it.each([
+    ['the whole schema', { params: shared, body: shared }],
+    ['a part of it', { params: object({ personId: shared }), body: object({ to: shared }) }],
+  ])('when params and body share %s', async (_name, schema) => {
+    const { app, handler } = setup();
+    app.post('/p/:personId', { config: { access: { person: 'view' } }, schema }, handler);
+    const message = await startError(app);
+    expect(message).toContain('POST /p/:personId has a field "personId"');
+  });
+});
