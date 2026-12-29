@@ -243,9 +243,12 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
       const before = await database.query(`SELECT hash FROM ${history}`);
       // With a migration waiting, a start that missed the problem would go on to change the data.
       await addMigration(migrations, 'later', ['CREATE TABLE later (id integer)']);
-      await expect(database.start(migrations, '0.2.0')).rejects.toThrow(
-        'version number does not match its migration history',
-      );
+      const error: unknown = await database
+        .start(migrations, '0.2.0')
+        .catch((reason: unknown) => reason);
+      expect(String(error)).toContain('version number does not match its migration history');
+      // A restore in place would also undo the changes of a program that shares the database.
+      expect(String(error)).toContain('database of its own');
       expect(await database.query(`SELECT hash FROM ${history}`)).toEqual(before);
       expect(await database.backups()).toBe(0);
     });

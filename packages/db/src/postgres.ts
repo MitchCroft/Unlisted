@@ -1,20 +1,23 @@
 import type { AccessRepository, Clock, Logger } from '@unlisted/core';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { getTableConfig, type PgDatabase, type PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import pg from 'pg';
 import { PostgresAccessRepository } from './access/postgres-access-repository.js';
 import {
+  FIRST_NUMBERED_VERSION,
   changedColumns,
+  hasHistory,
   migrationsFolderFor,
   planMigrations,
   versionRows,
   type Column,
+  type Holder,
   type MigrationStep,
   type RecordedMigrations,
   type VersionRow,
 } from './migrations.js';
-import { connectionTimeout, keepValuesOutOfErrors } from './postgres-errors.js';
+import { PostgresQueryError, connectionTimeout, keepValuesOutOfErrors } from './postgres-errors.js';
 import * as schema from './schema/postgres.js';
 
 export type PostgresDatabase = PgDatabase<PgQueryResultHKT, typeof schema>;
@@ -221,56 +224,140 @@ async function applyMigrations(
   });
 }
 
+const HISTORY_TABLE = 'drizzle.__drizzle_migrations';
+/** The columns that the app uses, as Drizzle and every version of the app make them. */
+const HISTORY_COLUMNS: readonly Column[] = [
+  { name: 'hash', type: 'text' },
+  { name: 'created_at', type: 'bigint' },
+];
+
+const PERMISSION_DENIED = '42501';
+
 async function recordedMigrations(db: PostgresDatabase): Promise<RecordedMigrations> {
-  const history = (await hasTable(db, 'drizzle.__drizzle_migrations'))
-    ? await db
-        .select({ hash: sql<string>`hash` })
-        .from(sql`drizzle.__drizzle_migrations`)
-        .orderBy(sql`created_at`)
-    : [];
-  return { history: history.map((row) => row.hash), ...(await recordedVersions(db)) };
+  try {
+    const history = await recordedHistory(db);
+    return { history, ...(await recordedVersions(db, history.length)) };
+  } catch (error) {
+    if (!(error instanceof PostgresQueryError) || error.code !== PERMISSION_DENIED) throw error;
+    throw new Error(
+      'The Postgres user that Unlisted connects as may not read the tables in which Unlisted ' +
+        `records its upgrades (${HISTORY_TABLE} and database_version). Another user or program may ` +
+        'have made them. Give the user the rights to these tables and to the schema drizzle, or ' +
+        'use a database of its own for Unlisted.',
+      { cause: error },
+    );
+  }
 }
 
-async function recordedVersions(
+async function recordedHistory(db: PostgresDatabase): Promise<string[]> {
+  const holder = await holderOf(db, HISTORY_TABLE);
+  const columns = await columnsOf(db, HISTORY_TABLE);
+  if (!hasHistory(HISTORY_TABLE, holder, HISTORY_COLUMNS, columns)) return [];
+  const rows = await db
+    .select({ hash: sql<string>`hash` })
+    .from(sql`drizzle.__drizzle_migrations`)
+    .orderBy(sql`created_at`);
+  return rows.map((row) => row.hash);
+}
+
+/**
+ * Tables, indexes and types share their names. A view or a table on another server is as good as a
+ * table when Postgres can add rows to it. `relevant` limits which holders count.
+ */
+async function holderOf(
   db: PostgresDatabase,
-): Promise<Pick<RecordedMigrations, 'versions' | 'changedColumns'>> {
+  name: string,
+  relevant: SQL = sql`true`,
+): Promise<Holder> {
   const [holder] = await db
-    .select({ kind: sql<string>`relkind` })
-    .from(sql`pg_catalog.pg_class`)
-    .where(sql`oid = to_regclass('database_version')`);
-  if (holder === undefined) return { versions: 'absent', changedColumns: [] };
-  // An index, for example. Tables, also partitioned or foreign ones, and views can be read.
-  if (!['r', 'p', 'f', 'v'].includes(holder.kind)) {
-    return { versions: 'name-taken', changedColumns: [] };
-  }
-  const columns: Column[] = await db
+    // 8 stands for adding rows.
+    .select({ table: sql<boolean>`relation and pg_relation_is_updatable(oid, true) & 8 = 8` })
+    .from(
+      sql`(
+        select oid, relnamespace as schema, true as relation
+          from pg_catalog.pg_class where oid = to_regclass(${name})
+        union all
+        select oid, typnamespace, false
+          from pg_catalog.pg_type where oid = to_regtype(${name})
+      ) as holder`,
+    )
+    .where(relevant)
+    .orderBy(sql`relation desc`)
+    .limit(1);
+  if (holder === undefined) return 'nothing';
+  return holder.table ? 'table' : 'something-else';
+}
+
+function columnsOf(db: PostgresDatabase, table: string): Promise<Column[]> {
+  return db
     .select({
       name: sql<string>`attname`,
       type: sql<string>`format_type(atttypid, atttypmod)`,
     })
     .from(sql`pg_catalog.pg_attribute`)
-    .where(sql`attrelid = to_regclass('database_version') and attnum > 0 and not attisdropped`);
-  const { databaseVersion } = schema;
-  const expected = getTableConfig(databaseVersion).columns.map((column) => ({
-    name: column.name,
-    type: column.getSQLType(),
-  }));
-  const changed = changedColumns(expected, columns);
-  if (!columns.some(({ name }) => name === 'version')) {
-    return { versions: 'unreadable', changedColumns: changed };
-  }
-  const rows = await db
-    .select({ version: databaseVersion.version })
-    .from(databaseVersion)
-    .orderBy(databaseVersion.version);
-  return { versions: rows.map((row) => row.version), changedColumns: changed };
+    .where(sql`attrelid = to_regclass(${table}) and attnum > 0 and not attisdropped`);
 }
 
-async function hasTable(db: PostgresDatabase, name: string): Promise<boolean> {
-  const [table] = await db
-    .select({ exists: sql<boolean>`to_regclass(${name}) is not null` })
-    .from(sql`(select 1) as one`);
-  return table?.exists === true;
+/**
+ * What is in the way of `database_version` before the app has made it: anything in the schema where
+ * the app will, and a table beside the app's own tables, which means that the history was lost. A new
+ * app has none yet, but its migrations need them in `public`. The connection can look in other
+ * schemas as well, where a table of another program does no harm.
+ */
+const IN_THE_WAY = sql`(
+  schema = (select oid from pg_catalog.pg_namespace where nspname = current_schema())
+  or relation and schema in (
+    select oid from pg_catalog.pg_namespace where nspname = 'public'
+    union all
+    select relnamespace from pg_catalog.pg_class where oid = to_regclass('account')
+  )
+)`;
+
+/** Once the app has made it, it is what the queries of the app find, in whichever schema that is. */
+const FOUND_BY_QUERIES = sql`relation`;
+
+async function recordedVersions(
+  db: PostgresDatabase,
+  version: number,
+): Promise<Pick<RecordedMigrations, 'versions' | 'changedColumns'>> {
+  const { databaseVersion } = schema;
+  const { name, columns: expected } = getTableConfig(databaseVersion);
+  const made = version >= FIRST_NUMBERED_VERSION;
+  const holder = await holderOf(db, name, made ? FOUND_BY_QUERIES : IN_THE_WAY);
+  if (holder === 'nothing') {
+    const outOfSight = made && (await isTableAnywhere(db, name));
+    return { versions: outOfSight ? 'out-of-sight' : 'absent', changedColumns: [] };
+  }
+  if (holder === 'something-else') return { versions: 'name-taken', changedColumns: [] };
+  const columns = await columnsOf(db, name);
+  const changed = changedColumns(
+    expected.map((column) => ({ name: column.name, type: column.getSQLType() })),
+    columns,
+  );
+  if (!columns.some((column) => column.name === 'version')) {
+    return { versions: 'unreadable', changedColumns: changed };
+  }
+  // As JSON, because the column can have any type. That keeps numbers and text apart, so that a
+  // message never shows digits out of a text.
+  const rows = await db.select({ version: sql`to_json(version)` }).from(databaseVersion);
+  const steps = Array.from({ length: version }, (_, index) => index + 1);
+  return {
+    versions: rows
+      // The right numbers count also as text: then only the type is wrong, which has its own message.
+      .map((row) => steps.find((step) => String(step) === String(row.version)) ?? row.version)
+      .sort((one, other) => Number(one) - Number(other)),
+    changedColumns: changed,
+  };
+}
+
+/** Also in a schema that the user may not use, or that the connection does not look in. */
+async function isTableAnywhere(db: PostgresDatabase, name: string): Promise<boolean> {
+  const found = await db
+    .select({ oid: sql`oid` })
+    .from(sql`pg_catalog.pg_class`)
+    .where(sql`relname = ${name} and relkind = 'r'`)
+    .limit(1);
+  return found.length > 0;
 }
 
 /** Tables that belong to something else count too, because a mistake here could harm them. */
