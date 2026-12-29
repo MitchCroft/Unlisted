@@ -118,6 +118,11 @@ export class HeldJob implements JobHold {
     this.setOver();
   }
 
+  /** Undefined as soon as the job is over, whatever the work does. */
+  unlessOver<T>(work: Promise<T>): Promise<T | undefined> {
+    return Promise.race([work, this.over]);
+  }
+
   /** Nothing of the job is running any more. The signs of life go on until `release`. */
   ended(): void {
     this.hasEnded = true;
@@ -133,11 +138,6 @@ export class HeldJob implements JobHold {
 
   private isOver(): boolean {
     return this.hasEnded || this.isToldToStop();
-  }
-
-  /** Undefined as soon as the job is over, whatever the work does. */
-  private unlessOver<T>(work: Promise<T>): Promise<T | undefined> {
-    return Promise.race([work, this.over]);
   }
 
   private scheduleBeat(): () => void {
@@ -162,10 +162,14 @@ export class HeldJob implements JobHold {
   /** True when the database has just confirmed that the job is ours. Never fails. */
   private async giveSignOfLife(): Promise<boolean> {
     const { repository, timers, answers } = this.parts;
-    // The call may first have to wait for its turn. That counts too, so this errs on the safe side.
-    const sentAt = timers.now();
+    // Set again when it is sent, because it may first have to wait for its turn.
+    let sentAt = timers.now();
+    const beat = (): Promise<boolean> => {
+      sentAt = timers.now();
+      return repository.beat(this.start);
+    };
     try {
-      if (!(await answers.ask(() => repository.beat(this.start)))) {
+      if (!(await answers.ask(beat))) {
         this.tellToStop('taken-away');
         return false;
       }

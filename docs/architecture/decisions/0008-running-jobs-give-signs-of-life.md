@@ -21,15 +21,17 @@
 **A database that does not answer.** The case to prepare for is a database that answers what only reads and holds up every change. So does Postgres while the standby server that it has to wait for is away.
 
 - Every call gets 10 seconds. After that the log says so once, and the process goes on. The call cannot be taken back, and keeps its connection until it is answered.
-- The queue never has more than three calls without an answer. The app has ten connections to Postgres, so the rest of it goes on. When three are out, the next call waits up to 10 seconds for its turn, and is then not sent.
+- The queue never has more than three calls without an answer. The app has ten connections to Postgres, so the rest of it goes on. When three are out, the next call waits up to 10 seconds for its turn, and is then not sent. A claim that is still waiting when the app stops is not sent either, so its job stays in the queue.
 - A claim that got no answer keeps one of the two places for running jobs. When the answer comes, the job starts, however late that is: before each start the process asks whether the job is still its own. It does not start beside an earlier job of the same person that still goes on in this process.
 - After a claim without an answer, the next one waits 10 seconds, then twice as long each time, up to 5 minutes. Before it, the process checks with a call that only reads whether the database answers at all. Where every change is answered, but always too late, each claim costs a job that fails without having run.
-- After 5 minutes in which the queue has not worked, the log says so as an error.
+- The check of the right to manage the person asks two questions, so it gets 20 seconds. If that is not enough, it is tried once more, and then the job fails. It is not tried for longer, because each try without an answer keeps one of the three calls, and a job that runs needs one for its signs of life.
+- After 5 minutes in which some of the queue's work has failed each time, the log says so as an error, and names that work. It advises to start the app again only when no job is running, because that would cut the job off.
 
 **A row that is damaged.** SQLite stores text in a column for numbers. One such row must not stop the queue.
 
 - Counters that the app cannot have reached are read as -1. So the order of new jobs stays right, and other people's jobs are listed.
 - A job whose record cannot be read back after the claim is marked as failed at once. The log names the job and the column.
+- An id or a mark of a running job that is not plain text is read as the hexadecimal digits of its bytes. So the app that runs the job is told that it is not its own any more, and the job ends as failed like any other that was cut off.
 
 **Consequences.**
 
@@ -44,14 +46,14 @@
   In the last two cases the job shows as running until then. Other people's jobs start at once.
 
 - A job is claimed once and never goes back to the queue. So a job whose claim was cut off, or whose start the database does not confirm within a minute, fails without having run, and the person has to start it again.
-- Two claims whose answers never come, on connections that stay open, stop new starts until the app is started again. The log says so after 5 minutes. A time limit for each query would end that (#270).
+- Two claims whose answers never come, on connections that stay open, stop new starts until the app is started again. Three such calls of any kind stop the whole queue: no job can then give a sign of life, so the running ones are told to stop after a minute. The log says so after 5 minutes. A time limit for each query would end that (#270).
 - A handler that takes no notice of being told to stop keeps its person locked for as long as it runs. It gives up its place, so other people's jobs go on, and the log says so. Only starting the app again ends that.
 - All processes on one database have to use the same interval.
 
 **What remains.** Upstream's own lock on the person's folder is the last protection in these cases. It covers one call of upstream, not a whole job. So two calls never write at the same moment, but one job can find what another has just written. A job that sends therefore has to compare what waits with what was approved before each batch (#166).
 
 - **A process that is frozen for more than 2 minutes and then goes on,** for example by `docker pause`, beside a second process on the same database. It cannot be told from one that is gone. A call of upstream that was going on is continued. No new one is started, because `confirm()` answers no.
-- **A job that ignores being told to stop,** in a process that cannot reach the database for more than 2 minutes, beside a second process.
+- **A job that ignores being told to stop,** in a process that cannot reach the database for more than 2 minutes, beside a second process. The same can happen when the job's row in SQLite is damaged, because the second process then marks the job as failed and can start the person's next one.
 - **Only the app is killed, and upstream goes on by itself.** This needs no second process. It was tried with the pinned release and the fake mail server: after the app was killed, 7 more letters went out in about 16 seconds. The next job, started within that time, was refused by upstream's lock. No letter went twice. In a container where the app is the first process it cannot happen, because everything ends with that process. Elsewhere the launcher of the sandbox should end upstream together with the app (#246).
 - **The database loses changes that it had confirmed,** so that a job which was started waits again. One process alone knows what it has started, and does not run it twice. After it was started again it does not know that any more, and runs the job a second time. That also needs no second process. With a second process, that one can start the job again at once. The first one learns that within 15 seconds, or before its next call of upstream. Until then the calls of both can overlap. When the loss comes in the moment between the yes and the call, that one call is still made. Which settings of Postgres prevent it is in [the design, Packaging](../../design.md#packaging). A server that was killed right after a claim had kept it with the default settings in 3 of 3 tries. With `synchronous_commit = off` the claim was lost in 1 of 3 tries here, and in 5 of 5 in the review of #245.
 
