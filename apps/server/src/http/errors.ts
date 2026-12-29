@@ -30,8 +30,11 @@ import type { Logger } from '@unlisted/core';
  * Fastify tells nobody about these. The tests notice if that changes, but not if a later Fastify
  * starts to drop something else.
  *
- * Work that waits on `request.signal` and stops because the person left has not failed, so that is
- * not logged either.
+ * Work that waits on `request.signal`, or reads an upload as a stream from `request.raw`, and stops
+ * because the person left has not failed, so that is not logged either. But the person leaving is
+ * logged as a failure if the handler hides that it is the cause. So let the error of an upload through
+ * as it is and not inside another one, and pass the reason on to an `AbortController` of your own, as
+ * in `own.abort(signal.reason)`.
  *
  * Also know this before you use one of these:
  *
@@ -161,20 +164,25 @@ function personLeft(error: unknown, reply: FastifyReply): boolean {
 }
 
 /**
- * Whether the error only passes on that `request.signal` aborted because the person closed the page
- * or lost the connection. The signal has other reasons to abort, and those are failures even if the
- * person leaves later: a time limit, which it names; a connection that we cut; and a request that was
- * read to its end, which Fastify does for one with a body before the handler runs.
+ * Whether the error only passes on that the person closed the page or lost the connection, as work
+ * learns it from `request.signal` or from an upload that it reads as a stream. Both can break off for
+ * other reasons too, and those are failures even if the person leaves later: a time limit, which the
+ * signal names; a connection that we cut; and a request that was read to its end, which Fastify does
+ * for one with a body before the handler runs.
  */
 function stoppedForLeaving(error: unknown, reply: FastifyReply): boolean {
-  if (!isAbort(error)) return false;
-  const { raw, signal } = reply.request;
+  const { raw } = reply.request;
+  return (
+    raw.readableAborted &&
+    (error === raw.errored || isAbortOf(reply.request.signal, error)) &&
+    closedFromOutside(reply)
+  );
+}
+
+function isAbortOf(signal: AbortSignal, error: unknown): boolean {
   const reason: unknown = signal.reason;
   return (
-    isAbort(reason) &&
-    (error === reason || property(error, 'cause') === reason) &&
-    raw.readableAborted &&
-    closedFromOutside(reply)
+    isAbort(error) && isAbort(reason) && (error === reason || property(error, 'cause') === reason)
   );
 }
 
@@ -184,10 +192,16 @@ const isAbort = (error: unknown) => property(error, 'name') === 'AbortError';
  * Whether the other side closed the connection, or it broke. Not if we cut it: then its end was never
  * read, and an error on it is the one that the answer or the request was destroyed with, if any. That
  * can be about another connection, such as one to a database.
+ *
+ * One cut of ours does count as the person leaving: with several requests sent at once over one
+ * connection (pipelining), when the handler of the first cuts it because another connection broke.
+ * For the second request, that error is not its own. Browsers do not send requests like that.
  */
 function closedFromOutside({ raw, request }: FastifyReply): boolean {
-  const { readableEnded, errored } = request.raw.socket;
-  if (readableEnded) return true;
+  // A `pipeline` that fails takes the socket away from the request that it read.
+  const { socket } = request.raw;
+  if (property(socket, 'readableEnded') === true) return true;
+  const errored = property(socket, 'errored');
   const isOurs = errored === raw.errored || errored === request.raw.errored;
   return !isOurs && property(errored, 'syscall') !== undefined;
 }

@@ -1101,6 +1101,16 @@ describe('[error-replies] a failure once the answer is on its way', () => {
       ({ signal }) => waitOn(AbortSignal.any([signal, new AbortController().signal])),
     ],
     [
+      'handler that passes the reason on to a controller of its own',
+      ({ signal }) => {
+        const own = new AbortController();
+        signal.addEventListener('abort', () => {
+          own.abort(signal.reason);
+        });
+        return waitOn(own.signal);
+      },
+    ],
+    [
       'handler that throws the reason of the signal itself',
       async ({ raw, signal }) => {
         await until(raw, 'close');
@@ -1306,6 +1316,26 @@ describe('[error-replies] a failure once the answer is on its way', () => {
       ({ raw }) => {
         const reading = pipeline(raw, store());
         raw.socket.destroy();
+        return reading;
+      },
+      'during',
+      hungUp,
+    ],
+    [
+      'because it breaks off the request over another connection',
+      ({ raw }) => {
+        const reading = pipeline(raw, store());
+        raw.destroy(connectionError());
+        return reading;
+      },
+      'during',
+      hungUp,
+    ],
+    [
+      'because it breaks off the answer over another connection',
+      ({ raw }, reply) => {
+        const reading = pipeline(raw, store());
+        reply.raw.destroy(connectionError());
         return reading;
       },
       'during',
