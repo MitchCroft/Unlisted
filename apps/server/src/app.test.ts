@@ -33,3 +33,16 @@ describe('[deployment-health] GET /healthz', () => {
     expect(response.json()).toEqual({ status: 'ok', time: '2026-12-29T01:02:03.000Z' });
   });
 });
+
+describe('[endpoint-coverage] routes open to anyone', () => {
+  // Written out on purpose: a new public route must be a visible change in review.
+  it('are exactly these', async () => {
+    const app = buildApp(testContainer());
+    await app.ready();
+    const open = app.declaredRoutes.filter((route) => route.access === 'public');
+    expect(open.map((route) => `${route.method} ${route.url}`).sort()).toEqual([
+      'GET /healthz',
+      'HEAD /healthz',
+    ]);
+  });
+});
