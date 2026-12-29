@@ -63,7 +63,8 @@ export interface CommandResult {
 export interface RunningCommand {
   /** Everything printed so far. */
   output(): string;
-  closeInput(): void;
+  /** Gives it this text, if any, and then nothing more. */
+  closeInput(text?: string): void;
   readonly finished: Promise<CommandResult>;
 }
 
@@ -195,7 +196,7 @@ export class Person {
     }
     return {
       output: () => output,
-      closeInput: () => child.stdin.end(),
+      closeInput: (text = '') => child.stdin.end(text),
       finished: new Promise((resolve, reject) => {
         child.on('error', reject);
         child.on('close', (code) => {

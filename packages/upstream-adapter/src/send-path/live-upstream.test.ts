@@ -80,15 +80,19 @@ describe
         const before = readFileSync(join(person.home, 'state.json'), 'utf8');
 
         const started = performance.now();
+        let refusedAfter = 0;
         const [command, reason, elsewhere] = await Promise.all([
           person.command('send'),
-          person.refusal('fdb_send', { accept_warning: 'yes' }),
+          person.refusal('fdb_send', { accept_warning: 'yes' }).finally(() => {
+            refusedAfter = performance.now() - started;
+          }),
           other.command('status'),
         ]);
         expect(command.code).toBe(1);
         expect(command.output).toContain('Another run of this tool is still working');
         expect(command.elapsedMs).toBeGreaterThan(10_000);
         expect(reason).toContain('Another run of this tool is still working');
+        expect(refusedAfter).toBeGreaterThan(10_000);
         expect(performance.now() - started).toBeLessThan(20_000);
         expect(elsewhere.code).toBe(0);
         expect(elsewhere.elapsedMs).toBeLessThan(5_000);
@@ -136,12 +140,52 @@ describe
           },
         );
 
-        it('accept_warning is stored, so a later send needs no consent', async (test) => {
+        it('fdb_write_letters stores accept_warning, so a later send needs no consent', async (test) => {
           const person = await personWith(test, ALPHA);
           await person.writeLetters({ accept_warning: 'yes' });
           expect(person.rawState().letters_warning_accepted).toBe(true);
           expect(await person.call('fdb_send')).not.toHaveProperty('new_letters_held');
           expect(person.delivered).toEqual([ALPHA.email]);
+        });
+
+        it('fdb_send stores accept_warning, even when the only letter is refused', async (test) => {
+          const person = await personWith(test, ALPHA);
+          const [alpha] = await person.writeLetters();
+          await refuseLetters(person, alpha?.ref ?? '', '554 5.7.1 Message looks like spam');
+          expect(await person.call('fdb_send', { accept_warning: 'yes' })).toMatchObject({
+            sent: [],
+          });
+          expect(person.rawState().letters_warning_accepted).toBe(true);
+        });
+
+        it('a form marked as submitted counts as having agreed too, although no letter ever went', async (test) => {
+          const person = await personWith(test, ALPHA);
+          await person.writeLetters();
+          // A person cannot add a broker that has only a form, so this one is from the shipped list.
+          await person.call('fdb_import_brokers');
+          const { forms } = (await person.call('fdb_forms', { limit: '1' })) as {
+            forms: { ref: string }[];
+          };
+          expect(forms).toHaveLength(1);
+          expect(await person.call('fdb_send')).toHaveProperty('new_letters_held');
+          expect(person.delivered).toEqual([]);
+
+          await person.call('fdb_mark_sent', { refs: forms[0]?.ref ?? '' });
+          expect(await person.call('fdb_send')).not.toHaveProperty('new_letters_held');
+          expect(person.delivered).toEqual([ALPHA.email]);
+          expect(person.rawState()).not.toHaveProperty('letters_warning_accepted');
+        });
+
+        it('a letter sent in a regional batch does not count as having agreed', async (test) => {
+          const person = await personWith(test, ALPHA, BRAVO);
+          const [alpha] = await twoLetters(person);
+          await person.call('fdb_mark_sent', { refs: alpha.ref });
+          // By hand: batches are only for a few places, where ordinary letters are not written.
+          person.editState((state) => {
+            Object.assign(state.requests[alpha.ref] ?? {}, { regional_batch: true });
+          });
+          expect(await person.call('fdb_send')).toHaveProperty('new_letters_held');
+          expect(person.delivered).toEqual([]);
         });
 
         it('someone who has sent one letter counts as having agreed, although nothing is stored', async (test) => {
@@ -155,6 +199,30 @@ describe
       });
 
       describe('the queue', () => {
+        // The app has the person approve the whole queue because of this. If it fails, upstream may
+        // have gained a way to send only some items: see "Consent and send-queue contract" in
+        // docs/design.md.
+        it('nothing lets the caller name the items to send', async (test) => {
+          const person = await personWith(test);
+          const usage = async (command: string): Promise<string | undefined> =>
+            /^usage: \S+ (.*(?:\n .*)*)/.exec(
+              (await person.command(command, '--help')).output,
+            )?.[1];
+          expect(await usage('send')).toBe('send [-h] [--limit LIMIT]');
+          expect(await usage('auto')).toBe('auto [-h] [--limit LIMIT] [--send] [--inbox]');
+
+          const mcp = person.start('mcp');
+          mcp.closeInput('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
+          const { result } = JSON.parse((await mcp.finished).output) as {
+            result: { tools: { name: string; inputSchema: { properties: object } }[] };
+          };
+          const send = result.tools.find((tool) => tool.name === 'fdb_send');
+          expect(Object.keys(send?.inputSchema.properties ?? {})).toEqual([
+            'limit',
+            'accept_warning',
+          ]);
+        });
+
         it('answers go first and are not counted in the limit, which is for first letters only', async (test) => {
           const person = await personWith(test, ALPHA, BRAVO, CHARLIE, DELTA);
           const [alpha, bravo, charlie, delta] = await person.writeLetters();
@@ -294,7 +362,7 @@ describe
         });
       });
 
-      it('a connection lost after the mail server took a letter: it goes twice, although upstream says it will not', async (test) => {
+      it('a connection lost after the mail server took a letter: the next send repeats it, although upstream says it will not', async (test) => {
         const person = await personWith(test, ALPHA, BRAVO);
         const letters = await twoLetters(person);
         // Hangs up in place of passing on the answer to letter 2.
