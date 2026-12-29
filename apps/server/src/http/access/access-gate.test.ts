@@ -1,0 +1,566 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { AccessService, asAccountId, asPersonId, type Actor } from '@unlisted/core';
+import {
+  FakeAccessRepository,
+  FakeClock,
+  FakeUpstreamGateway,
+  RecordingLogger,
+  SequentialIdGenerator,
+} from '@unlisted/testing';
+import { buildApp } from '../../app.js';
+import { compose } from '../../compose.js';
+import { loadConfig } from '../../config.js';
+
+const PERSON = '3f0c1b52-7d7e-4a55-9a0e-1c2d3e4f5a6b';
+const MISSING = '00000000-0000-4000-8000-000000000000';
+
+const owner: Actor = { accountId: asAccountId('owner'), role: 'user' };
+const stranger: Actor = { accountId: asAccountId('stranger'), role: 'user' };
+const viewer: Actor = { accountId: asAccountId('viewer'), role: 'user' };
+const manager: Actor = { accountId: asAccountId('manager'), role: 'user' };
+const admin: Actor = { accountId: asAccountId('admin'), role: 'admin' };
+const accounts = [owner, stranger, viewer, manager, admin];
+
+/** The real app. A request says who is asking with a plain `x-test-account` header. */
+function setup() {
+  const config = loadConfig({
+    BASE_URL: 'http://localhost:3000',
+    DATA_ROOT: '/tmp/unlisted-test',
+    SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
+  });
+  const logger = new RecordingLogger();
+  const repository = new FakeAccessRepository()
+    .addPerson(asPersonId(PERSON), owner.accountId)
+    .grant(asPersonId(PERSON), viewer.accountId, 'view')
+    .grant(asPersonId(PERSON), manager.accountId, 'manage');
+  const adapters = {
+    clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
+    logger,
+    ids: new SequentialIdGenerator(),
+    upstream: new FakeUpstreamGateway(),
+    accessRepository: repository,
+  };
+  const app = buildApp(
+    compose(config, {
+      ...adapters,
+      actorSource: {
+        actorFor: ({ headers }) =>
+          Promise.resolve(accounts.find((a) => a.accountId === headers['x-test-account'])),
+      },
+    }),
+  );
+  return { app, logger, repository, config, adapters };
+}
+
+const as = (actor: Actor) => ({ 'x-test-account': actor.accountId });
+
+async function startError(app: FastifyInstance): Promise<string> {
+  try {
+    await app.ready();
+  } catch (error) {
+    return error instanceof Error ? error.message : 'not an Error';
+  }
+  return 'started';
+}
+
+describe('[isolation-rule-2] a route must declare who may use it', () => {
+  it('refuses to start and names every undeclared route', async () => {
+    const { app } = setup();
+    app.get('/first', () => 'x');
+    app.post('/second', () => 'x');
+    const message = await startError(app);
+    expect(message).toContain('GET /first');
+    expect(message).toContain('POST /second');
+  });
+
+  it('names the HEAD route that Fastify adds by itself', async () => {
+    const { app } = setup();
+    app.get('/first', () => 'x');
+    expect(await startError(app)).toContain('HEAD /first');
+  });
+
+  it('refuses an undeclared route added by a plug-in, with its full address', async () => {
+    const { app } = setup();
+    app.register(
+      (plugin, _options, done) => {
+        plugin.get('/inside', () => 'x');
+        done();
+      },
+      { prefix: '/plugin' },
+    );
+    expect(await startError(app)).toContain('GET /plugin/inside');
+  });
+
+  it('lets a plug-in scope declare the routes of third-party code', async () => {
+    const { app } = setup();
+    app.register((plugin, _options, done) => {
+      plugin.addHook('onRoute', (route) => {
+        route.config = { ...route.config, access: 'public' };
+      });
+      plugin.get('/third-party', () => 'x');
+      done();
+    });
+    expect(await startError(app)).toBe('started');
+    expect((await app.inject('/third-party')).statusCode).toBe(200);
+  });
+
+  it.each(['everyone', { person: 'delete' }, {}, null])(
+    'refuses the unknown declaration %j',
+    async (access) => {
+      const { app } = setup();
+      app.get('/odd', { config: { access: access as never } }, () => 'x');
+      expect(await startError(app)).toContain('GET /odd');
+    },
+  );
+
+  it('refuses a person route without a personId parameter', async () => {
+    const { app } = setup();
+    app.get('/people/:id', { config: { access: { person: 'view' } } }, () => 'x');
+    const message = await startError(app);
+    expect(message).toContain('GET /people/:id');
+    expect(message).toContain('personId');
+  });
+
+  it.each(['public', 'signed-in', 'admin'] as const)(
+    'refuses a personId parameter on a %s route, where nothing would check it',
+    async (access) => {
+      const { app } = setup();
+      app.get('/people/:personId', { config: { access } }, () => 'x');
+      expect(await startError(app)).toContain('GET /people/:personId');
+    },
+  );
+});
+
+describe('[isolation-rule-2] the handler runs only when the check says yes', () => {
+  function withRoutes() {
+    const context = setup();
+    const handler = vi.fn(() => ({ ok: true }));
+    const { app } = context;
+    app.get('/people/:personId/thing', { config: { access: { person: 'view' } } }, handler);
+    app.post('/people/:personId/thing', { config: { access: { person: 'manage' } } }, handler);
+    app.get('/mine', { config: { access: 'signed-in' } }, handler);
+    app.get('/admin', { config: { access: 'admin' } }, handler);
+    return { ...context, handler };
+  }
+
+  const refused = [
+    ['nobody signed in', 'GET', `/people/${PERSON}/thing`, undefined, 401],
+    ['no such person', 'GET', `/people/${MISSING}/thing`, owner, 404],
+    ['no access', 'GET', `/people/${PERSON}/thing`, stranger, 404],
+    ['an admin who is not the owner', 'GET', `/people/${PERSON}/thing`, admin, 404],
+    ['view where manage is needed', 'POST', `/people/${PERSON}/thing`, viewer, 403],
+    ['no access, asked with HEAD', 'HEAD', `/people/${PERSON}/thing`, stranger, 404],
+    ['nobody on a signed-in route', 'GET', '/mine', undefined, 401],
+    ['nobody on an admin route', 'GET', '/admin', undefined, 401],
+    ['a user on an admin route', 'GET', '/admin', owner, 403],
+  ] as const;
+
+  it.each(refused)('refuses %s', async (_name, method, url, actor, status) => {
+    const { app, handler } = withRoutes();
+    const response = await app.inject({ method, url, headers: actor ? as(actor) : {} });
+    expect(response.statusCode).toBe(status);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  const allowed = [
+    ['the owner to view', 'GET', `/people/${PERSON}/thing`, owner],
+    ['the owner to manage', 'POST', `/people/${PERSON}/thing`, owner],
+    ['a view delegate to view', 'GET', `/people/${PERSON}/thing`, viewer],
+    ['a manage delegate to manage', 'POST', `/people/${PERSON}/thing`, manager],
+    ['any account on a signed-in route', 'GET', '/mine', stranger],
+    ['an admin on an admin route', 'GET', '/admin', admin],
+  ] as const;
+
+  it.each(allowed)('allows %s', async (_name, method, url, actor) => {
+    const { app, handler } = withRoutes();
+    const response = await app.inject({ method, url, headers: as(actor) });
+    expect(response.statusCode).toBe(200);
+    expect(handler).toHaveBeenCalledOnce();
+  });
+
+  it("answers the same for someone else's person and for one that does not exist", async () => {
+    const { app } = withRoutes();
+    const ask = (id: string) =>
+      app.inject({ url: `/people/${id}/thing`, headers: as(stranger) }).then((r) => r.body);
+    const body = await ask(PERSON);
+    expect(body).not.toBe('');
+    expect(await ask(MISSING)).toBe(body);
+    expect(await ask('not-a-uuid')).toBe(body);
+  });
+
+  it('refuses before it reads the request body', async () => {
+    const { app } = withRoutes();
+    const response = await app.inject({
+      method: 'POST',
+      url: `/people/${PERSON}/thing`,
+      headers: { 'content-type': 'application/json' },
+      payload: '{ not json',
+    });
+    expect(response.statusCode).toBe(401);
+  });
+
+  it('tells the handler who is asking', async () => {
+    const { app } = setup();
+    app.get('/who', { config: { access: 'signed-in' } }, (request) => request.actor);
+    const response = await app.inject({ url: '/who', headers: as(viewer) });
+    expect(response.json()).toEqual(viewer);
+  });
+
+  it('treats everyone as signed out when no source of accounts is supplied', async () => {
+    const { config, adapters } = setup();
+    const app = buildApp(compose(config, adapters));
+    app.get('/mine', { config: { access: 'signed-in' } }, () => 'x');
+    const response = await app.inject({ url: '/mine', headers: as(owner) });
+    expect(response.statusCode).toBe(401);
+  });
+
+  it('still answers "not found" for an address that is no route', async () => {
+    const { app } = setup();
+    expect((await app.inject('/nowhere')).statusCode).toBe(404);
+  });
+});
+
+describe('[isolation-rule-2] an error inside the check refuses the request', () => {
+  it('when the access lookup fails, without repeating the error to the caller or the log', async () => {
+    const { app, logger, repository } = setup();
+    const handler = vi.fn(() => 'x');
+    app.get('/people/:personId', { config: { access: { person: 'view' } } }, handler);
+    repository.findOwner = () => Promise.reject(new Error('stored value'));
+    const response = await app.inject({ url: `/people/${PERSON}`, headers: as(owner) });
+    expect(response.statusCode).toBe(500);
+    expect(response.body).not.toContain('stored value');
+    expect(handler).not.toHaveBeenCalled();
+    expect(logger.entries.map((entry) => entry.level)).toEqual(['error']);
+    expect(logger.contains('stored value')).toBe(false);
+    expect(logger.contains(PERSON)).toBe(false);
+  });
+
+  it('when finding out who is asking fails', async () => {
+    const { config, adapters } = setup();
+    const app = buildApp(
+      compose(config, {
+        ...adapters,
+        actorSource: { actorFor: () => Promise.reject(new Error('stored value')) },
+      }),
+    );
+    const handler = vi.fn(() => 'x');
+    app.get('/mine', { config: { access: 'signed-in' } }, handler);
+    const response = await app.inject('/mine');
+    expect(response.statusCode).toBe(500);
+    expect(response.body).not.toContain('stored value');
+    expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe('[isolation-rule-1] no route takes a file path', () => {
+  const access = 'public';
+
+  it.each(['/files/:path', '/files/:fileName', '/files/*'])(
+    'refuses the address %s',
+    async (url) => {
+      const { app } = setup();
+      app.get(url, { config: { access } }, () => 'x');
+      expect(await startError(app)).toContain(`GET ${url}`);
+    },
+  );
+
+  const text = { type: 'string' };
+  const object = (properties: object) => ({ type: 'object', properties });
+
+  it.each([
+    ['query', { querystring: object({ file_path: text }) }, 'file_path'],
+    ['body', { body: object({ directory: text }) }, 'directory'],
+    [
+      'nested body',
+      { body: object({ items: { type: 'array', items: object({ folder: text }) } }) },
+      'folder',
+    ],
+    ['shared-schema', { body: { $ref: 'shared#' } }, 'shared#'],
+  ])('refuses a %s field that is a path or cannot be checked', async (_name, schema, field) => {
+    const { app } = setup();
+    app.addSchema({ $id: 'shared', type: 'object', properties: { path: text } });
+    app.post('/thing', { config: { access }, schema }, () => 'x');
+    const message = await startError(app);
+    expect(message).toContain('POST /thing');
+    expect(message).toContain(field);
+  });
+
+  it('accepts ordinary fields, including ones that only contain such a word', async () => {
+    const { app } = setup();
+    const schema = { body: object({ profile: text, displayName: text }) };
+    app.post('/thing', { config: { access }, schema }, () => 'x');
+    expect(await startError(app)).toBe('started');
+  });
+
+  it.each(['not-a-uuid', '..%2F..%2Fetc', `${PERSON}x`, PERSON.toUpperCase()])(
+    'refuses the personId %s without looking it up',
+    async (id) => {
+      const { app, repository } = setup();
+      const lookup = vi.spyOn(repository, 'findOwner');
+      const handler = vi.fn(() => 'x');
+      app.get('/people/:personId', { config: { access: { person: 'view' } } }, handler);
+      const response = await app.inject({ url: `/people/${id}`, headers: as(owner) });
+      expect(response.statusCode).toBe(404);
+      expect(lookup).not.toHaveBeenCalled();
+      expect(handler).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('[isolation-rule-2] the shared check is AccessService', () => {
+  it('passes it the account, the person and the declared right', async () => {
+    const authorise = vi.spyOn(AccessService.prototype, 'authorise');
+    try {
+      const { app } = setup();
+      app.post('/people/:personId', { config: { access: { person: 'manage' } } }, () => 'x');
+      await app.inject({ method: 'POST', url: `/people/${PERSON}`, headers: as(owner) });
+      expect(authorise.mock.calls).toEqual([[owner, PERSON, 'manage']]);
+    } finally {
+      authorise.mockRestore();
+    }
+  });
+});
+
+describe('[isolation-rule-2] a route may not take a second person id', () => {
+  const person = { person: 'view' } as const;
+  const text = { type: 'string' };
+  const object = (properties: object) => ({ type: 'object', properties });
+
+  it.each([
+    '/p/:personId/x/:otherPersonId',
+    '/p/:personId/x/:person_id',
+    '/p/:personId/x/:personid2',
+    '/p/:personId/x/:person',
+  ])('refuses the address %s', async (url) => {
+    const { app } = setup();
+    app.get(url, { config: { access: person } }, () => 'x');
+    expect(await startError(app)).toContain(`GET ${url}`);
+  });
+
+  it('refuses one on a route that has no person check at all', async () => {
+    const { app } = setup();
+    app.get('/p/:person_id', { config: { access: 'public' } }, () => 'x');
+    expect(await startError(app)).toContain('person_id');
+  });
+
+  it.each([
+    ['body', { body: object({ personId: text }) }, 'personId'],
+    ['query', { querystring: object({ person_uuid: text }) }, 'person_uuid'],
+    ['nested body', { body: object({ to: object({ personIds: text }) }) }, 'personIds'],
+    ['header', { headers: object({ 'x-person-id': text }) }, 'x-person-id'],
+  ])('refuses one declared in the %s', async (_name, schema, field) => {
+    const { app } = setup();
+    app.post('/p/:personId', { config: { access: person }, schema }, () => 'x');
+    const message = await startError(app);
+    expect(message).toContain('POST /p/:personId');
+    expect(message).toContain(`"${field}"`);
+  });
+
+  it('accepts a schema for the checked personId, and details that are not ids', async () => {
+    const { app } = setup();
+    const schema = {
+      params: object({ personId: text }),
+      body: object({ personName: text, personalNote: text }),
+    };
+    app.post('/p/:personId', { config: { access: person }, schema }, () => 'x');
+    expect(await startError(app)).toBe('started');
+  });
+});
+
+describe('[isolation-rule-2] only a valid account counts as signed in', () => {
+  it.each([
+    null,
+    'owner',
+    {},
+    { accountId: 'owner' },
+    { accountId: '', role: 'user' },
+    { accountId: 7, role: 'user' },
+    { accountId: 'owner', role: 'root' },
+  ])('treats %j as nobody', async (answer) => {
+    const { config, adapters } = setup();
+    const app = buildApp(
+      compose(config, {
+        ...adapters,
+        actorSource: { actorFor: () => Promise.resolve(answer as never) },
+      }),
+    );
+    const handler = vi.fn(() => 'x');
+    app.get('/mine', { config: { access: 'signed-in' } }, handler);
+    app.get('/admin', { config: { access: 'admin' } }, handler);
+    app.get('/people/:personId', { config: { access: { person: 'view' } } }, handler);
+    for (const url of ['/mine', '/admin', `/people/${PERSON}`]) {
+      expect((await app.inject(url)).statusCode).toBe(401);
+    }
+    expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe('[endpoint-coverage] the route list holds every address that is served', () => {
+  const listed = (app: FastifyInstance) =>
+    app.declaredRoutes.map((route) => `${route.method} ${route.url}`).sort();
+
+  it('includes the trailing-slash twin of a "/" route under a prefix', async () => {
+    const { app } = setup();
+    const access = { person: 'manage' } as const;
+    app.register(
+      (plugin, _options, done) => {
+        plugin.post('/', { config: { access } }, () => 'x');
+        plugin.get('/', { config: { access } }, () => 'x');
+        done();
+      },
+      { prefix: '/people/:personId' },
+    );
+    await app.ready();
+    expect(listed(app)).toEqual([
+      'GET /healthz',
+      'GET /people/:personId',
+      'GET /people/:personId/',
+      'HEAD /healthz',
+      'HEAD /people/:personId',
+      'HEAD /people/:personId/',
+      'POST /people/:personId',
+      'POST /people/:personId/',
+    ]);
+    const twin = app.declaredRoutes.find((route) => route.url.endsWith('/'));
+    expect(twin?.access).toEqual(access);
+    const url = `/people/${PERSON}/`;
+    const post = (actor: Actor) => app.inject({ method: 'POST', url, headers: as(actor) });
+    expect((await post(owner)).statusCode).toBe(200);
+    expect((await post(stranger)).statusCode).toBe(404);
+  });
+
+  it('does not invent or repeat a twin', async () => {
+    const { app } = setup();
+    const options = { config: { access: 'public' } } as const;
+    app.register(
+      (plugin, _options, done) => {
+        plugin.post('/', { ...options, prefixTrailingSlash: 'no-slash' }, () => 'x');
+        done();
+      },
+      { prefix: '/one' },
+    );
+    app.register(
+      (plugin, _options, done) => {
+        plugin.post('', options, () => 'x');
+        plugin.post('/', { ...options, prefixTrailingSlash: 'slash' }, () => 'x');
+        done();
+      },
+      { prefix: '/two' },
+    );
+    await app.ready();
+    expect(listed(app)).toEqual([
+      'GET /healthz',
+      'HEAD /healthz',
+      'POST /one',
+      'POST /two',
+      'POST /two/',
+    ]);
+  });
+});
+
+describe('[isolation-rule-2] a route added too late is never served', () => {
+  it.each(['the app', 'a plug-in'])('in an onReady hook of %s', async (where) => {
+    const { app } = setup();
+    const handler = vi.fn(() => 'x');
+    const errorHandler = vi.fn(() => 'x');
+    const addLate = (scope: FastifyInstance) => {
+      scope.addHook('onReady', (done) => {
+        try {
+          scope.post(
+            '/late/:personId',
+            { config: { access: { person: 'view' } }, errorHandler },
+            handler,
+          );
+        } catch {
+          // Swallowed on purpose: this is the code the gate has to survive.
+        }
+        done();
+      });
+    };
+    if (where === 'the app') addLate(app);
+    else
+      app.register((plugin, _options, done) => {
+        addLate(plugin);
+        done();
+      });
+    await app.ready();
+    // The same answers as for an address that never existed. Bad JSON would reach the route's own
+    // error handler if the route were served.
+    for (const [payload, status] of [
+      ['{}', 404],
+      ['{ not json', 400],
+    ] as const) {
+      const response = await app.inject({
+        method: 'POST',
+        url: `/late/${PERSON}`,
+        headers: { 'content-type': 'application/json' },
+        payload,
+      });
+      expect(response.statusCode).toBe(status);
+    }
+    expect(handler).not.toHaveBeenCalled();
+    expect(errorHandler).not.toHaveBeenCalled();
+  });
+
+  it('at any moment while the server is starting', async () => {
+    const statuses = new Set<number>();
+    for (let wait = 0; wait < 60; wait += 1) {
+      for (const pause of [
+        () => Promise.resolve(),
+        () =>
+          new Promise<void>((resolve) => {
+            process.nextTick(resolve);
+          }),
+      ]) {
+        const { app } = setup();
+        const ready = app.ready();
+        for (let turn = 0; turn < wait; turn += 1) await pause();
+        try {
+          app.get('/late', { config: { access: 'signed-in' } }, () => 'x');
+        } catch {
+          // As above.
+        }
+        await ready;
+        statuses.add((await app.inject('/late')).statusCode);
+      }
+    }
+    expect([...statuses].sort()).toEqual([401, 404]);
+  });
+});
+
+describe('[isolation-rule-2] an undeclared route is refused at run time too', () => {
+  it.each([owner, admin])('even for a signed-in $role, after a refused start', async (actor) => {
+    const { app } = setup();
+    const handler = vi.fn(() => 'x');
+    app.get('/undeclared', handler);
+    expect(await startError(app)).toContain('GET /undeclared');
+    const response = await app.inject({ url: '/undeclared', headers: as(actor) });
+    expect(response.statusCode).toBe(403);
+    expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe('[isolation-rule-1] a schema the check cannot read is refused', () => {
+  class OtherLibrarySchema {
+    readonly shape = { path: 'string' };
+  }
+
+  it.each([
+    ['fields named by a pattern', { type: 'object', patternProperties: { '^p': {} } }],
+    ['a schema object from another library', new OtherLibrarySchema()],
+    ['a schema that holds functions', { kind: 'object', parse: () => true }],
+    ['such a schema deeper down', { type: 'object', properties: { a: new OtherLibrarySchema() } }],
+    ['a dynamic reference', { $dynamicRef: 'shared#thing' }],
+  ])('%s', async (_name, body) => {
+    const { app } = setup();
+    app.post(
+      '/thing',
+      { config: { access: 'public' }, schema: { body }, validatorCompiler: () => () => true },
+      () => 'x',
+    );
+    const message = await startError(app);
+    expect(message).toContain('POST /thing');
+    expect(message).toContain('cannot be checked');
+  });
+});

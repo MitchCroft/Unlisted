@@ -10,6 +10,7 @@ import type {
 import { AccessService } from '@unlisted/core';
 import { AesGcmSecretBox } from './infrastructure/aes-gcm-secret-box.js';
 import type { AppConfig } from './config.js';
+import { nobodySignedIn, type ActorSource } from './http/access/access-gate.js';
 
 /** Everything the application needs, built once. Services receive these through constructors. */
 export interface Container {
@@ -20,6 +21,7 @@ export interface Container {
   readonly secretBox: SecretBox;
   readonly upstream: UpstreamGateway;
   readonly access: AccessService;
+  readonly actorSource: ActorSource;
 }
 
 /**
@@ -34,6 +36,8 @@ export interface Adapters {
   readonly accessRepository: AccessRepository;
   /** Optional: defaults to AES-256-GCM with the configured master key. */
   readonly secretBox?: SecretBox;
+  /** Optional: who a request comes from. Defaults to nobody until sessions exist. */
+  readonly actorSource?: ActorSource;
 }
 
 /**
@@ -49,6 +53,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     secretBox: adapters.secretBox ?? new AesGcmSecretBox(config.masterKey),
     upstream: adapters.upstream,
     access: new AccessService(adapters.accessRepository),
+    actorSource: adapters.actorSource ?? nobodySignedIn,
   };
 }
 
