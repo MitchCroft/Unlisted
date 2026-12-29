@@ -92,6 +92,15 @@ A pull request is ready when all of these hold:
 - Another agent or the owner reviews. A reviewer checks the definition of done, the dependency rules in `eslint.config.js`, and that the isolation rules from the design doc still hold.
 - Merge by squash after CI passes. The owner merges anything that changes security-sensitive code (access check, secret handling, job environment) or the upstream adapter's supported versions.
 
+## Dependency update pull requests
+
+Dependabot opens routine and security update pull requests (`.github/dependabot.yml`). They follow the normal rules: `check` must pass, and the description is read before merging.
+
+- **Anyone may merge** a patch or minor update once `check` is green, provided the lock file is the only thing that changed besides the version numbers.
+- **The owner decides** on a major version bump, on any update to code that handles cryptography, authentication, sessions or the web server, and on any pull request labelled `security`.
+- If an update fails `check`, an agent may fix the breakage in the same pull request branch, but must not weaken a test, a lint rule or a type setting to do it. A fix that needs more than a small change becomes an issue.
+- A vulnerability alert with no fixed version yet gets an issue labelled `security` and `needs-owner`, naming the package, the severity and whether it is used at run time or only in development.
+
 ## Tooling notes for cloud sessions
 
 - Pull requests and issues go through the REST API. `gh pr create` uses GraphQL and is refused in cloud sessions. Use `gh api repos/MitchCroft/Unlisted/pulls -f title=... -f head=... -f base=main -f body=...`.
