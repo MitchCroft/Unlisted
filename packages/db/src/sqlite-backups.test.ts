@@ -4,6 +4,7 @@ import {
   fsyncSync,
   lstatSync,
   openSync,
+  readSync,
   readdirSync,
   renameSync,
   statSync,
@@ -47,6 +48,7 @@ vi.mock('node:fs', async (importOriginal) => {
     ...actual,
     fsyncSync: vi.fn(actual.fsyncSync),
     openSync: vi.fn(actual.openSync),
+    readSync: vi.fn(actual.readSync),
     readdirSync: vi.fn(actual.readdirSync),
     renameSync: vi.fn(actual.renameSync),
     statSync: vi.fn(actual.statSync),
@@ -714,6 +716,37 @@ describe('[backup-retention] Comparing more copies than are kept', () => {
         expect(await left()).toEqual(sorted(...names.slice(0, opensThatWork === 0 ? 4 : 3)));
         expect(warningsOf(logger)).toEqual([
           { code: 'EACCES', version: current, takenAt: day(-position - 1).toISOString() },
+        ]);
+        expect(logger.contains(dirname(path))).toBe(false);
+      });
+    },
+  );
+
+  it.each([
+    ['the newest', 0],
+    ['one in the middle', 2],
+  ])(
+    'removes nothing because of a failure and names the copy once, when %s opens but its content cannot be read',
+    async (_name, position) => {
+      await withDatabase(async ({ path, backups, logger, restart, left }) => {
+        const names = putWholeCopies(backups, 5);
+        const failing = join(backups, names[position] ?? '');
+        const { ino } = statSync(failing);
+        const { readSync: read } = await vi.importActual<typeof fs>('node:fs');
+        vi.mocked(readSync).mockImplementation((handle, buffer, ...rest) => {
+          // Looking inside gives a place to read from, and still works.
+          if (rest.length === 0 && fstatSync(handle).ino === ino) throw systemError('EIO', failing);
+          return read(handle, buffer, ...rest);
+        });
+        try {
+          await restart();
+        } finally {
+          vi.mocked(readSync).mockReset();
+        }
+        // What goes is past the 3 newest.
+        expect(await left()).toEqual(sorted(...names.slice(0, 3)));
+        expect(warningsOf(logger)).toEqual([
+          { code: 'EIO', version: current, takenAt: day(-position - 1).toISOString() },
         ]);
         expect(logger.contains(dirname(path))).toBe(false);
       });
