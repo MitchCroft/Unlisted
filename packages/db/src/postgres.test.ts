@@ -57,6 +57,51 @@ describe('[migrations] Postgres start-up', () => {
     });
   });
 
+  it('counts tables that are not its own as existing data', async () => {
+    const client = new PGlite();
+    const connection = connectPglite(client);
+    await client.query('CREATE TABLE someone_elses (id integer)');
+    await expect(preparePostgres(connection)).rejects.toThrow(
+      'must be backed up before it is migrated',
+    );
+
+    let backups = 0;
+    const backup = (): Promise<void> => {
+      backups += 1;
+      return Promise.resolve();
+    };
+    await preparePostgres(connection, { backup });
+    expect(backups).toBe(1);
+    await client.close();
+  });
+
+  it('can try again after the very first migration fails', async () => {
+    await withTempFolder(async (folder) => {
+      await cp(migrationsFolderFor('postgres'), folder, { recursive: true });
+      await addMigration(folder, '0001_broken', ['DROP TABLE no_such_table']);
+      const client = new PGlite();
+      const connection = connectPglite(client);
+      await expect(preparePostgres(connection, { migrationsFolder: folder })).rejects.toThrow();
+      await expect(preparePostgres(connection)).resolves.toMatchObject({ dialect: 'postgres' });
+      await client.close();
+    });
+  });
+
+  it('checks for pending migrations again once it has the lock', async () => {
+    await withPendingMigration(async ({ connection, migrationsFolder }) => {
+      let backups = 0;
+      const backup = (): Promise<void> => {
+        backups += 1;
+        return Promise.resolve();
+      };
+      const start = (): Promise<unknown> =>
+        preparePostgres(connection, { migrationsFolder, backup });
+      await Promise.all([start(), start(), start()]);
+      expect(backups).toBe(1);
+      await start();
+    });
+  });
+
   it('runs the backup step before the migration', async () => {
     await withPendingMigration(async ({ client, connection, migrationsFolder }) => {
       let namesAtBackup: unknown[] = [];

@@ -1,0 +1,86 @@
+import { cp } from 'node:fs/promises';
+import { asAccountId } from '@unlisted/core';
+import { RecordingLogger } from '@unlisted/testing';
+import pg from 'pg';
+import { describe, expect, it } from 'vitest';
+import { migrationsFolderFor } from './migrations.js';
+import { connectPostgres, preparePostgres, type PostgresConnection } from './postgres.js';
+import { addMigration, seedAccounts, withTempFolder } from './test-support.js';
+
+/**
+ * Opt-in: needs a real Postgres server and a user that may create databases. Each test makes a
+ * database of its own and removes it. For example:
+ * UNLISTED_TEST_POSTGRES_URL=postgres://postgres@127.0.0.1:5432/postgres npx vitest run packages/db
+ */
+const serverUrl = process.env['UNLISTED_TEST_POSTGRES_URL'];
+const alice = asAccountId('account-alice');
+
+async function withServerDatabase(
+  run: (connect: () => PostgresConnection) => Promise<void>,
+): Promise<void> {
+  const admin = new pg.Client({ connectionString: serverUrl });
+  await admin.connect();
+  const name = `unlisted_test_${String(process.pid)}`;
+  await admin.query(`CREATE DATABASE ${name}`);
+  const open: PostgresConnection[] = [];
+  try {
+    const url = new URL(serverUrl ?? '');
+    url.pathname = name;
+    await run(() => {
+      const connection = connectPostgres(url.href, new RecordingLogger());
+      open.push(connection);
+      return connection;
+    });
+  } finally {
+    await Promise.all(open.map((connection) => connection.close()));
+    await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+    await admin.end();
+  }
+}
+
+describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', () => {
+  it('creates a new database once when several connections start together', async () => {
+    await withServerDatabase(async (connect) => {
+      const starts = [connect(), connect(), connect()].map((one) => preparePostgres(one));
+      expect(await Promise.all(starts)).toHaveLength(3);
+      await preparePostgres(connect());
+    });
+  });
+
+  it('applies a slow migration once when several connections start together', async () => {
+    await withTempFolder(async (migrationsFolder) => {
+      await withServerDatabase(async (connect) => {
+        const { db, schema } = await preparePostgres(connect());
+        await db.insert(schema.account).values(seedAccounts([alice]));
+        await cp(migrationsFolderFor('postgres'), migrationsFolder, { recursive: true });
+        await addMigration(migrationsFolder, '0001_slow', [
+          'SELECT pg_sleep(0.5)',
+          `UPDATE account SET display_name = display_name || '+'`,
+        ]);
+        let backups = 0;
+        const backup = (): Promise<void> => {
+          backups += 1;
+          return Promise.resolve();
+        };
+        const connections = [connect(), connect(), connect()];
+        await Promise.all(
+          connections.map((one) => preparePostgres(one, { migrationsFolder, backup })),
+        );
+        const [account] = await db.select().from(schema.account);
+        expect(account?.displayName).toBe(`${alice}+`);
+        expect(backups).toBe(1);
+      });
+    });
+  });
+
+  it('is not locked out by a session that was cut off while it held the lock', async () => {
+    await withServerDatabase(async (connect) => {
+      const holder = connect();
+      const cutOff = holder.exclusively(async ({ db }) => {
+        await db.execute('SELECT pg_terminate_backend(pg_backend_pid())');
+      });
+      await expect(cutOff).rejects.toThrow();
+      await expect(preparePostgres(connect())).resolves.toMatchObject({ dialect: 'postgres' });
+    });
+  });
+});

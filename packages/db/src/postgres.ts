@@ -21,8 +21,17 @@ export interface PostgresAppDatabase {
 /** A connected client. The driver is chosen by the caller, so tests can use an in-process Postgres. */
 export interface PostgresConnection {
   readonly db: PostgresDatabase;
-  readonly applyMigrations: (migrationsFolder: string) => Promise<void>;
+  /**
+   * Runs one piece of work at a time, across every process that uses the database, on a session that
+   * holds the lock. The lock goes with the session, so a crash cannot leave it behind.
+   */
+  readonly exclusively: <T>(work: (session: MigrationSession) => Promise<T>) => Promise<T>;
   readonly close: () => Promise<void>;
+}
+
+export interface MigrationSession {
+  readonly db: PostgresDatabase;
+  readonly applyMigrations: (migrationsFolder: string) => Promise<void>;
 }
 
 export interface PostgresPrepareOptions {
@@ -44,7 +53,8 @@ export function connectPostgres(connectionString: string, logger: Logger): Postg
   const db = drizzle(pool, { schema });
   return {
     db,
-    applyMigrations: (migrationsFolder) => migrate(db, { migrationsFolder }),
+    exclusively: (work) =>
+      work({ db, applyMigrations: (migrationsFolder) => migrate(db, { migrationsFolder }) }),
     close: () => pool.end(),
   };
 }
@@ -66,7 +76,7 @@ export async function preparePostgres(
       }
       await options.backup();
     }
-    await connection.applyMigrations(migrationsFolder);
+    await connection.exclusively((session) => session.applyMigrations(migrationsFolder));
   }
   return {
     dialect: 'postgres',

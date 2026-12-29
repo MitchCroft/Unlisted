@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
@@ -25,12 +25,23 @@ export async function openTestSqlite(): Promise<SqliteAppDatabase> {
   return database;
 }
 
-/** Real Postgres compiled to WebAssembly, in memory, so tests need no server. */
+/**
+ * Real Postgres compiled to WebAssembly, in memory, so tests need no server. It has one session, so
+ * a Postgres lock could never make anything wait; a queue stands in for it. The real lock is tested
+ * against a real server in `postgres-server.test.ts`.
+ */
 export function connectPglite(client: PGlite): PostgresConnection {
   const db = drizzle(client, { schema: postgresSchema });
+  let last: Promise<unknown> = Promise.resolve();
   return {
     db,
-    applyMigrations: (migrationsFolder) => migrate(db, { migrationsFolder }),
+    exclusively: (work) => {
+      const run = (): ReturnType<typeof work> =>
+        work({ db, applyMigrations: (migrationsFolder) => migrate(db, { migrationsFolder }) });
+      const result = last.then(run, run);
+      last = result;
+      return result;
+    },
     close: () => client.close(),
   };
 }
@@ -73,7 +84,7 @@ export function seedPerson(
 }
 
 export async function withTempFolder(run: (folder: string) => Promise<void>): Promise<void> {
-  const folder = await mkdtemp(join(tmpdir(), 'unlisted-db-'));
+  const folder = await realpath(await mkdtemp(join(tmpdir(), 'unlisted-db-')));
   try {
     await run(folder);
   } finally {

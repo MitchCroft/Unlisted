@@ -23,6 +23,8 @@ export interface SqliteOptions {
   readonly clock: Clock;
   /** Defaults to the migrations this package ships. Tests add later ones. */
   readonly migrationsFolder?: string;
+  /** How long to wait for another process that is starting on the same file. */
+  readonly lockTimeoutMs?: number;
 }
 
 const IN_MEMORY = ':memory:';

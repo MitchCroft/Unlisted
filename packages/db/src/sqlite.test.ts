@@ -1,10 +1,13 @@
-import { cp, readdir, stat, writeFile } from 'node:fs/promises';
+import { fork, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { chmod, cp, mkdir, readdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { asAccountId, asPersonId } from '@unlisted/core';
 import { FakeClock } from '@unlisted/testing';
 import Database from 'better-sqlite3';
 import { eq } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
 import { openSqlite, type SqliteAppDatabase } from './sqlite.js';
 import {
@@ -132,7 +135,7 @@ describe('[migrations] SQLite start-up', () => {
       await addMigration(setup.migrationsFolder, '0001_broken', ['DROP TABLE no_such_table']);
       await expect(setup.open()).rejects.toThrow('no_such_table');
       // The clock has not moved, so the second attempt picks the same name.
-      await expect(setup.open()).rejects.toThrow('EEXIST');
+      await expect(setup.open()).rejects.toThrow('already exists');
       expect(await readdir(join(setup.path, '..', 'backups'))).toHaveLength(1);
     });
   });
@@ -191,6 +194,158 @@ describe('[migrations] SQLite start-up', () => {
       await expect(setup.open()).rejects.toThrow('newer or different version of Unlisted');
     });
   });
+});
+
+describe('[migrations] SQLite files left by an earlier run', () => {
+  it('makes existing files and the backups folder readable only by their owner', async () => {
+    await withDatabaseFile(async (setup) => {
+      await createWithData(setup);
+      const backups = join(setup.path, '..', 'backups');
+      await mkdir(backups);
+      // A second connection keeps the -wal and -shm files in place.
+      const other = new Database(setup.path);
+      other.exec(`UPDATE account SET status = 'invited'`);
+      const files = [setup.path, `${setup.path}-wal`, `${setup.path}-shm`];
+      for (const file of files) await chmod(file, 0o644);
+      await chmod(backups, 0o755);
+
+      const database = await setup.open();
+      for (const file of files) expect(await mode(file)).toBe(0o600);
+      expect(await mode(backups)).toBe(0o700);
+      await database.close();
+      other.close();
+    });
+  });
+
+  it('removes unfinished backups of this database and nothing else', async () => {
+    await withDatabaseFile(async (setup) => {
+      await createWithData(setup);
+      const backups = join(setup.path, '..', 'backups');
+      await mkdir(backups);
+      const finished = 'unlisted.db.2026-01-01T00-00-00-000Z.before-migration';
+      const kept = [finished, `other.db.2026-01-01T00-00-00-000Z.before-migration.partial`];
+      for (const name of [...kept, `${finished}.partial`, `${finished}.partial-journal`]) {
+        await writeFile(join(backups, name), 'synthetic');
+      }
+      await (await setup.open()).close();
+      expect((await readdir(backups)).sort()).toEqual([...kept].sort());
+    });
+  });
+});
+
+const children: ChildProcess[] = [];
+
+afterEach(() => {
+  for (const child of children.splice(0)) child.kill('SIGKILL');
+});
+
+/** Starts the app's database code in a process of its own, which then waits to be told to open. */
+async function startProcess(path: string, migrationsFolder: string): Promise<ChildProcess> {
+  const child = fork(
+    fileURLToPath(new URL('./open-in-own-process.ts', import.meta.url)),
+    [path, migrationsFolder],
+    { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+  );
+  children.push(child);
+  await once(child, 'message');
+  return child;
+}
+
+async function openIn(child: ChildProcess): Promise<unknown> {
+  const answer = once(child, 'message');
+  child.send('open');
+  const [message] = (await answer) as unknown[];
+  await once(child, 'exit');
+  return message;
+}
+
+/** Long enough for the other processes to arrive while it runs. */
+const SLOW = `CREATE TABLE slow AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000000) SELECT count(*) AS total FROM n`;
+
+describe('[migrations] SQLite with several processes starting at once', () => {
+  it('applies a migration once and makes one backup', { timeout: 60_000 }, async () => {
+    await withDatabaseFile(async (setup) => {
+      await createWithData(setup);
+      await addMigration(setup.migrationsFolder, '0001_slow', [
+        SLOW,
+        `UPDATE account SET display_name = display_name || '+'`,
+      ]);
+      const started = await Promise.all(
+        [1, 2, 3].map(() => startProcess(setup.path, setup.migrationsFolder)),
+      );
+      expect(await Promise.all(started.map(openIn))).toEqual(['opened', 'opened', 'opened']);
+
+      expect(query(setup.path, `SELECT display_name FROM account WHERE id = '${alice}'`)).toEqual([
+        { display_name: `${alice}+` },
+      ]);
+      expect(await readdir(join(setup.path, '..', 'backups'))).toHaveLength(1);
+      await (await setup.open()).close();
+    });
+  });
+
+  it('creates a new database once', { timeout: 60_000 }, async () => {
+    await withDatabaseFile(async (setup) => {
+      const started = await Promise.all(
+        [1, 2, 3].map(() => startProcess(setup.path, setup.migrationsFolder)),
+      );
+      expect(await Promise.all(started.map(openIn))).toEqual(['opened', 'opened', 'opened']);
+      expect(query(setup.path, 'SELECT count(*) AS n FROM __drizzle_migrations')).toEqual([
+        { n: 1 },
+      ]);
+    });
+  });
+
+  it('waits for the process that is migrating, then gives up clearly', async () => {
+    await withDatabaseFile(async (setup) => {
+      await createWithData(setup);
+      const holder = new Database(`${setup.path}.start-lock`);
+      holder.exec('BEGIN EXCLUSIVE');
+      const { path, migrationsFolder } = setup;
+      const clock = new FakeClock(START);
+      await expect(
+        openSqlite({ path, migrationsFolder, clock, lockTimeoutMs: 50 }),
+      ).rejects.toThrow('Another process is still starting');
+      holder.close();
+      await (await setup.open()).close();
+    });
+  });
+
+  it(
+    'is not locked out by a process that was killed while migrating',
+    { timeout: 60_000 },
+    async () => {
+      await withDatabaseFile(async (setup) => {
+        await createWithData(setup);
+        const endless = `${setup.migrationsFolder}-endless`;
+        await cp(setup.migrationsFolder, endless, { recursive: true });
+        await addMigration(endless, '0001_endless', [
+          'DELETE FROM person_access',
+          SLOW.replace('2000000', '1000000000000'),
+        ]);
+        const child = await startProcess(setup.path, endless);
+        child.send('open');
+        const backups = join(setup.path, '..', 'backups');
+        await vi.waitFor(
+          async () => {
+            expect(
+              (await readdir(backups)).filter((name) => !name.includes('partial')),
+            ).toHaveLength(1);
+          },
+          { timeout: 20_000 },
+        );
+        await expect(
+          openSqlite({ path: setup.path, clock: new FakeClock(START), lockTimeoutMs: 50 }),
+        ).rejects.toThrow('Another process is still starting');
+        const exit = once(child, 'exit');
+        child.kill('SIGKILL');
+        await exit;
+
+        const database = await setup.open();
+        expect(await database.accessRepository.findGrant(person, bob)).toBe('view');
+        await database.close();
+      });
+    },
+  );
 });
 
 describe('[isolation-rule-3] SQLite foreign keys', () => {
