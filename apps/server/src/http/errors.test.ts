@@ -1341,6 +1341,16 @@ describe('[error-replies] a failure once the answer is on its way', () => {
       hungUp,
     ],
     [
+      'because it cuts the connection with the error of a client that lost its server',
+      ({ raw }) => {
+        const reading = pipeline(raw, store());
+        raw.socket.destroy(Object.assign(new Error(MARKER), { code: 'ECONNRESET' }));
+        return reading;
+      },
+      'during',
+      hungUp,
+    ],
+    [
       'because the place that it writes to closed too early, and the person leaves meanwhile',
       async ({ raw }, reply) => {
         const left = until(reply.raw, 'close');
