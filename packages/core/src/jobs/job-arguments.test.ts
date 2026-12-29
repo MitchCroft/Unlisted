@@ -18,8 +18,20 @@ describe('[isolation-rule-6] checkJobArguments', () => {
     ],
     ['a letter that was sent by hand', { action: 'mark-sent', letters: ['req-1a2b3c4d:reminder'] }],
     [
-      'a follow-up of a kind that the app does not know yet',
-      { action: 'set-aside', letters: ['req-1a2b3c4d:second-reminder'] },
+      'every follow-up that upstream writes',
+      {
+        letters: [
+          'req-1a2b3c4d:answer-form_broken',
+          'req-1a2b3c4d:answer-form_details',
+          'req-1a2b3c4d:answer-partial',
+          'req-1a2b3c4d:answer-refused',
+          'req-1a2b3c4d:answer-use_form',
+          'req-1a2b3c4d:answer-wants_details',
+          'req-1a2b3c4d:answer-wants_id',
+          'req-1a2b3c4d:final-notice',
+          'req-1a2b3c4d:reminder',
+        ],
+      },
     ],
     [
       'a form that does not work',
@@ -48,6 +60,9 @@ describe('[isolation-rule-6] checkJobArguments', () => {
     ['a sentence', 'Dear Marker'],
     ['two lines after a reference', 'req-549c0580\nmarker'],
     ['a name after a reference', 'req-549c0580:Marker Example'],
+    ['a name like a follow-up after a reference', 'req-549c0580:marker-example'],
+    ['a name like an answer after a reference', 'req-549c0580:answer-marker'],
+    ['a name after a follow-up', 'req-549c0580:reminder-marker'],
     ['a number after a reference', 'req-549c0580:61491570156'],
     ['a name in place of a reference', 'req-marker'],
     ['nothing at all', ''],
@@ -91,6 +106,8 @@ describe('[isolation-rule-6] checkJobArguments', () => {
     ['half a letter', { atMostLetters: 1.5 }],
     ['a number that JSON does not have', { atMostLetters: Number.NaN }],
     ['more letters than there are brokers', { atMostLetters: 100_000 }],
+    ['a follow-up without a reference', { letters: ['final-notice'] }],
+    ['two follow-ups in one', { letters: ['req-549c0580:reminder:final-notice'] }],
     ['one reference that is not in a list', { letters: 'req-549c0580' }],
   ])('refuses %s', (_what, given) => {
     expect(() => {
