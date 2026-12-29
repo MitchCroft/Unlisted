@@ -134,6 +134,173 @@ describe('[isolation-rule-1] a request with input the route does not declare is 
   });
 });
 
+describe('[isolation-rule-1] a route may ignore query fields it does not know', () => {
+  const ignoring = { config: { access: 'public', unknownQuery: 'ignore' } } as const;
+  const querystring = object({ code: text, state: text });
+
+  it('and no route of the app does, except the ones listed here', async () => {
+    const { app } = setup();
+    await app.ready();
+    const found = app.declaredRoutes.filter((route) => route.ignoresUnknownQuery);
+    expect(found.map((route) => `${route.method} ${route.url}`)).toEqual([]);
+  });
+
+  it('and the route list says which routes do', async () => {
+    const { app, handler } = setup();
+    app.get('/ignores', ignoring, handler);
+    app.get('/strict', open, handler);
+    await app.ready();
+    const found = app.declaredRoutes.filter((route) => route.ignoresUnknownQuery);
+    expect(found.map((route) => `${route.method} ${route.url}`).sort()).toEqual([
+      'GET /ignores',
+      'HEAD /ignores',
+    ]);
+  });
+
+  it.each([
+    ['keeps the declared ones', { querystring }, { code: 'a', state: 'b' }],
+    ['keeps none if none is declared', undefined, {}],
+  ])('so its handler never sees them: it %s', async (_name, schema, expected) => {
+    const { app, handler } = setup();
+    // Copied when the handler runs, which is what the handler gets to see.
+    const seen: unknown[] = [];
+    handler.mockImplementation((request) => {
+      seen.push({ ...(request.query as object) });
+      return 'x';
+    });
+    app.get('/ignores', { ...ignoring, ...(schema && { schema }) }, handler);
+    app.get('/strict', { ...open, ...(schema && { schema }) }, handler);
+    const query = '?code=a&session_state=x&state=b&path=x&path=y&__proto__=x&toString=x';
+    expect((await app.inject(`/ignores${query}`)).statusCode).toBe(200);
+    expect(seen).toEqual([expected]);
+    expect((await app.inject(`/strict${query}`)).statusCode).toBe(400);
+    expect(handler).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['a declared field with a wrong value', '?page=x&other=x', undefined],
+    ['a missing field that is required', '?other=x', undefined],
+    ['a body field it does not declare', '?page=1&other=x', { name: 'a', path: 'x' }],
+  ])('but still refuses %s', async (_name, query, payload) => {
+    const { app, handler } = setup();
+    const schema = {
+      querystring: { ...object({ page: { type: 'integer' } }), required: ['page'] },
+      body: object({ name: text }),
+    };
+    app.post('/thing', { ...ignoring, schema }, handler);
+    const send = (url: string, body: object) =>
+      app.inject({ method: 'POST', url, payload: body }).then((response) => response.statusCode);
+    expect(await send('/thing?page=1&other=x', { name: 'a' })).toBe(200);
+    expect(await send(`/thing${query}`, payload ?? { name: 'a' })).toBe(400);
+    expect(handler).toHaveBeenCalledOnce();
+  });
+
+  it('but still refuses any body if it declares none', async () => {
+    const { app, handler } = setup();
+    app.post('/thing', ignoring, handler);
+    const response = await app.inject({ method: 'POST', url: '/thing', payload: { path: 'x' } });
+    expect(response.statusCode).toBe(400);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('and may put conditions on the fields it lists', async () => {
+    const { app, handler } = setup();
+    const conditions = { anyOf: [{ required: ['code'] }, { required: ['state'] }] };
+    app.get(
+      '/thing',
+      { ...ignoring, schema: { querystring: { ...querystring, ...conditions } } },
+      handler,
+    );
+    expect((await app.inject('/thing?code=a&other=x')).statusCode).toBe(200);
+    expect((await app.inject('/thing?other=x')).statusCode).toBe(400);
+  });
+
+  it.each([
+    ['in alternatives', { anyOf: [querystring] }],
+    ['in a definition', { $ref: '#/definitions/a', definitions: { a: querystring } }],
+  ])(
+    'but does not start if it lists its fields %s, where they are not found',
+    async (_n, query) => {
+      const { app, handler } = setup();
+      app.get('/thing', { ...ignoring, schema: { querystring: query } }, handler);
+      expect(await startError(app)).toContain('GET /thing ignores unknown query fields, so');
+    },
+  );
+
+  // The likeliest way to lose `iss`: a login answer is either a success, which has it, or an error.
+  const login = (listed: object) => ({
+    ...object({ state: text, code: text, error: text, ...listed }),
+    oneOf: [
+      { type: 'object', required: ['code'], properties: { code: text, iss: text } },
+      { type: 'object', required: ['error'], properties: { error: text } },
+    ],
+  });
+  const iss = { type: 'object', properties: { iss: text } };
+
+  it.each<[string, object]>([
+    ['one alternative', login({})],
+    ['an added condition', { ...querystring, allOf: [iss] }],
+    ['a condition', { ...querystring, if: { required: ['code'] }, then: iss }],
+    ['a list of required fields', { ...querystring, not: { required: ['iss'] } }],
+    ['a list of fields that need others', { ...querystring, dependencies: { code: ['iss'] } }],
+    ['the fields that need others', { ...querystring, dependencies: { iss: ['code'] } }],
+    ['a schema for when a field is there', { ...querystring, dependencies: { code: iss } }],
+    [
+      'a definition',
+      {
+        ...querystring,
+        allOf: [{ $ref: '#/definitions/a' }],
+        definitions: { a: object({ code: text, state: text, iss: text }) },
+      },
+    ],
+    [
+      'a reference to another field',
+      {
+        ...object({ code: object({ iss: text }) }),
+        allOf: [{ $ref: '#/properties/code' }],
+      },
+    ],
+  ])('but does not start if only %s names a field, which would be lost', async (_name, query) => {
+    const strict = setup();
+    strict.app.get('/thing', { ...open, schema: { querystring: query } }, strict.handler);
+    expect(await startError(strict.app)).toBe('started');
+
+    const { app, handler } = setup();
+    app.get('/thing', { ...ignoring, schema: { querystring: query } }, handler);
+    expect(await startError(app)).toContain(
+      'GET /thing ignores unknown query fields, so it would lose "iss"',
+    );
+  });
+
+  it('and keeps a field that is named in an alternative and listed too', async () => {
+    const { app, handler } = setup();
+    app.get('/thing', { ...ignoring, schema: { querystring: login({ iss: text }) } }, handler);
+    const response = await app.inject('/thing?code=a&iss=https://id.example.org&other=x');
+    expect(response.statusCode).toBe(200);
+    expect(handler.mock.calls[0]?.[0].query).toEqual({ code: 'a', iss: 'https://id.example.org' });
+  });
+
+  it('but does not start if only an alternative, not the schema itself, is closed', async () => {
+    const query = { ...querystring, additionalProperties: true, anyOf: [querystring] };
+    const strict = setup();
+    strict.app.get('/thing', { ...open, schema: { querystring: query } }, strict.handler);
+    expect(await startError(strict.app)).toBe('started');
+
+    const { app, handler } = setup();
+    app.get('/thing', { ...ignoring, schema: { querystring: query } }, handler);
+    expect(await startError(app)).toContain('GET /thing ignores unknown query fields, so its');
+  });
+
+  it.each(['refuse', true, null])(
+    'and does not start with the unknown setting %j',
+    async (value) => {
+      const { app, handler } = setup();
+      app.get('/thing', { config: { access: 'public', unknownQuery: value as never } }, handler);
+      expect(await startError(app)).toContain('GET /thing has an unknownQuery setting other than');
+    },
+  );
+});
+
 describe('[isolation-rule-1] a schema that lets undeclared fields through stops the start', () => {
   const loose = { type: 'object', properties: { name: text } };
 

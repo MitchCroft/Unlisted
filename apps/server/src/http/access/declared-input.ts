@@ -6,6 +6,70 @@ import type { FastifyInstance, FastifyRequest, RouteOptions } from 'fastify';
  * rules, rule 1). Headers are not covered: every request carries some that no route declares.
  */
 
+/**
+ * What a route does with query fields it does not declare. Without a setting, as on almost every
+ * route, the request is refused. `ignore` is for addresses that other services link to and may add
+ * fields to, such as the return address of a login. It never applies to a body.
+ */
+export type UnknownQuery = 'ignore';
+
+/**
+ * Removes the query fields that a route set to ignore them does not declare. Only `request.query`
+ * is cleaned: the raw address in `request.url` still has them, so a handler must not read it.
+ */
+export function dropIgnoredQuery(request: FastifyRequest): void {
+  const { config, schema } = request.routeOptions;
+  const { query } = request;
+  if (config.unknownQuery !== 'ignore' || typeof query !== 'object' || query === null) return;
+  const declared = listedFields(schema?.querystring);
+  for (const name of Object.keys(query)) {
+    if (!declared.has(name)) Reflect.deleteProperty(query, name);
+  }
+}
+
+/** The fields that a schema lists itself, which are the ones that `dropIgnoredQuery` keeps. */
+function listedFields(schema: unknown): Set<string> {
+  return new Set(hasKey(schema, 'properties') ? Object.keys(schema.properties ?? {}) : []);
+}
+
+/** Keywords that hold an object with a field name as each key. */
+const KEYED_BY_FIELD = [
+  'properties',
+  'dependencies',
+  'dependentRequired',
+  'dependentSchemas',
+] as const;
+
+/**
+ * Every field name anywhere in a schema: in alternatives, conditions, definitions and lists of
+ * required fields too. Fields of nested objects count as well, because a reference can point there.
+ */
+function namedFields(schema: unknown, seen = new Set<object>()): Set<string> {
+  const names = new Set<string>();
+  if (typeof schema !== 'object' || schema === null || seen.has(schema)) return names;
+  seen.add(schema);
+  const add = (found: Iterable<unknown>) => {
+    for (const name of found) if (typeof name === 'string') names.add(name);
+  };
+  const children = new Map<string, unknown>(Object.entries(schema));
+  const required = children.get('required');
+  if (Array.isArray(required)) add(required);
+  for (const keyword of [...KEYED_BY_FIELD, 'definitions', '$defs']) {
+    const group = children.get(keyword);
+    if (typeof group !== 'object' || group === null) continue;
+    children.delete(keyword);
+    // The names of definitions are not names of fields.
+    if (KEYED_BY_FIELD.some((known) => known === keyword)) add(Object.keys(group));
+    for (const child of Object.values(group) as unknown[]) {
+      // A list here names the other fields that this one needs.
+      if (Array.isArray(child)) add(child);
+      else add(namedFields(child, seen));
+    }
+  }
+  for (const child of children.values()) add(namedFields(child, seen));
+  return names;
+}
+
 /** Says what a request carries that its route has no schema for, or nothing. */
 export function undeclaredInput(request: FastifyRequest): 'query' | 'body' | undefined {
   const { schema } = request.routeOptions;
@@ -29,6 +93,30 @@ export function undeclaredInput(request: FastifyRequest): 'query' | 'body' | und
 export function openInputProblems(route: RouteOptions, scope: FastifyInstance): string[] {
   const problems: string[] = [];
   const { schema } = route;
+  const unknownQuery: unknown = route.config?.unknownQuery;
+  if (unknownQuery !== undefined && unknownQuery !== 'ignore') {
+    problems.push("has an unknownQuery setting other than 'ignore'; leave it out to refuse them");
+  }
+  // With this keyword, `properties` next to it names every field that the schema can accept.
+  const query = schema?.querystring;
+  if (
+    unknownQuery === 'ignore' &&
+    query !== undefined &&
+    !(hasKey(query, 'additionalProperties') && query.additionalProperties === false)
+  ) {
+    problems.push(
+      'ignores unknown query fields, so its query schema must list the known ones itself: properties and additionalProperties: false, not inside a reference or an alternative',
+    );
+  }
+  if (unknownQuery === 'ignore') {
+    const listed = listedFields(query);
+    for (const name of namedFields(query)) {
+      if (listed.has(name)) continue;
+      problems.push(
+        `ignores unknown query fields, so it would lose "${name}", which its query schema names but does not list in its own properties`,
+      );
+    }
+  }
   if (hasKey(schema?.body, 'content')) {
     problems.push(
       'describes its body by content type, so a body of any other type would not be checked',
