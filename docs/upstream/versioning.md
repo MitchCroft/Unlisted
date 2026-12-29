@@ -65,4 +65,4 @@ A contract test fails. Do not silence it. Either update the adapter and the char
 
 ## Contributing back
 
-Small changes that make the app's life easier are proposed upstream, never forked: `send --only REF`, non-interactive setup including alias and own domain, `list --json`, a no-network flag for `brokers` and `auto`, a state schema version, an option to keep reply text, and a consent flag option. Upstream's maintainer has declined some larger changes (a browser GUI, relay mode), so keep proposals small and in upstream's style.
+Small changes that make the app's life easier are proposed upstream, never forked: `send --only REF`, non-interactive setup including alias and own domain, `list --json`, a no-network flag for `brokers` and `auto`, a state schema version, an option to keep reply text, and a consent flag option. Upstream's maintainer has declined some larger changes (a browser GUI, relay mode), so keep proposals small and in upstream's style. The drafts are in [proposals](proposals/README.md). None is sent without the owner's approval.
