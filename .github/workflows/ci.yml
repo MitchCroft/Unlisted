@@ -33,6 +33,17 @@ jobs:
           - 127.0.0.1:5433:5432
         options: *postgres-options
     steps:
+      # Only saves time. The last step searches the disk for socket files, which is slow the first time
+      # the disk is read. This reads the same folders in the background, 16 at a time, while the other
+      # steps run. Its output is thrown away, so it cannot change that search, and it does no harm if it
+      # fails or is still running then.
+      - name: Read the disk in advance
+        run: |
+          read_folders() {
+            find / -maxdepth 3 '(' -path /proc -o -path /var -o -path /snap -o -path /usr/local/lib/android ')' -prune \
+              -o -type d -regex '/[^/]*/[^/]*/[^/]*' -print0 | xargs -0 -n 1 -P 16 sh -c 'find "$0" -type s'
+          }
+          read_folders > /dev/null 2>&1 < /dev/null &
       # The last step runs upstream's code, so this job keeps no token on disk and saves no npm cache:
       # other workflows, with more rights, would use that cache.
       - uses: actions/checkout@v7
@@ -76,8 +87,9 @@ jobs:
           python3 -I -m pip install --require-hashes --only-binary :all: --no-deps --no-compile \
             --target "$RUNNER_TEMP/upstream" -r "$RUNNER_TEMP/upstream-requirements.txt"
       # Runs upstream's code. The script takes away the network and makes the disk read-only, except
-      # node_modules and the job summary. Keep this step last: a later one could run something that
-      # upstream's code put in node_modules. (GitHub's own clean-up steps still follow, but use neither.)
+      # node_modules, shared memory and the job summary. Keep this step last: a later one could run
+      # something that upstream's code put there. (GitHub's own clean-up steps still follow, but use
+      # none of them.)
       - name: Test without a network
         run: bash .github/scripts/without-network.sh npm test
         env:
