@@ -103,6 +103,32 @@ describe('[consent-send-queue] sending in batches', () => {
     expect(sends(scripted).map(({ limit }) => limit)).toEqual(['10', '2']);
   });
 
+  it('sends no more than the limit when a letter leaves the queue without being tried', async () => {
+    const scripted = withFirstLetters(25, {
+      fdb_send: sending(({ ref }) => (ref === 'req-00000018' ? 'no such address' : 'taken')),
+    });
+    scripted.edit((state) => {
+      // The answer goes in the first batch, and its first letter would be the last of all.
+      state.mail.push({ ...state.mail[0], ref: 'req-00000018', label: 'answer-other' });
+    });
+    const result = await send(scripted, { limit: 10 });
+    expect(result.sent).toHaveLength(13);
+    expect(result.bounced).toHaveLength(2);
+    expect(sends(scripted)).toHaveLength(1);
+  });
+
+  it('sends no more than the limit when upstream keeps an answer back', async () => {
+    const scripted = withFirstLetters(25, {
+      fdb_send: sending(({ followUp }) =>
+        followUp === 'final-notice' ? 'kept back by upstream' : 'taken',
+      ),
+    });
+    const result = await send(scripted, { limit: 10 });
+    expect(result).toMatchObject({ bounced: [], refused: [], mayHaveGone: 'none' });
+    expect(result.sent).toHaveLength(12);
+    expect(sends(scripted)).toHaveLength(1);
+  });
+
   it.each([0, -1, 1.5, Number.NaN])('refuses a limit of %s and starts nothing', async (limit) => {
     const scripted = withFirstLetters(1);
     await expect(send(scripted, { limit })).rejects.toMatchObject({ problem: 'refused' });
@@ -412,6 +438,20 @@ describe('[failure-contract] a send that fails or is cut off', () => {
     expect(result.sent).toHaveLength(5);
     expect(result).not.toHaveProperty('stopped');
     expect(result).not.toHaveProperty('stoppedAt');
+  });
+
+  it('says that it stopped when only this batch went before the cut-off', async () => {
+    const scripted = withFirstLetters(25, {
+      fdb_send: async (args, self) => {
+        await sending()(args, self);
+        return cutOff();
+      },
+    });
+    const result = await send(scripted);
+    expect(result).toMatchObject({ stopped: 'interrupted', mayHaveGone: 'none' });
+    expect(result.sent).toHaveLength(13);
+    expect(result).not.toHaveProperty('stoppedAt');
+    expect(sends(scripted)).toHaveLength(1);
   });
 
   it.each(['is damaged', 'is gone'])(

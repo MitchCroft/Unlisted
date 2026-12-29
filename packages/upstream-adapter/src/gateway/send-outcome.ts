@@ -84,9 +84,8 @@ function* fatesOf(
     const letter = untold[at];
     if (letter === undefined) continue;
     yield [letter, 'sent'];
-    // With the first letter, upstream also records all else that waits for the request as sent. The
-    // mail server had refused that, or it would have gone before.
-    if (letter.followUp === undefined) return;
+    // It has passed the letters before this one. With the first letter, which is the last of its
+    // request, it also records the others as sent, although the mail server had refused them.
     untold.splice(0, at + 1);
   }
 }

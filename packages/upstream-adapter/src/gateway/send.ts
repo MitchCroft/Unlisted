@@ -112,7 +112,7 @@ class Sending {
     const { letters, first } = batch;
     const answer = await upstream.callTool(
       'fdb_send',
-      // Upstream takes no 0. With only follow-ups in the batch, no first letter waits that it sends.
+      // Upstream takes no 0. Without a first letter in the batch, none waits that it sends.
       { limit: String(Math.max(1, first)), ...(first > 0 ? { accept_warning: 'yes' } : {}) },
       { timeoutMs: TIME_LIMIT.toConnect + letters.length * TIME_LIMIT.forEachLetter },
     );
@@ -204,12 +204,13 @@ class Sending {
     const done = [...this.fates.values()].filter(({ id }) => id.followUp === undefined).length;
     // Every call tries a refused follow-up again, so then the rest goes in one call.
     const atOnce = followUps.every(isNew) ? FIRST_LETTERS_AT_ONCE : MOST_AT_ONCE;
-    const last = first
-      .filter(isNew)
-      .slice(0, Math.min(atOnce, this.options.limit - done))
-      .at(-1);
+    // More can be done than the limit: some leave the queue without being tried.
+    const left = Math.max(0, this.options.limit - done);
+    const last = first.filter(isNew).slice(0, Math.min(atOnce, left)).at(-1);
     const count = Math.min(MOST_AT_ONCE, last === undefined ? 0 : first.indexOf(last) + 1);
-    if (count === 0 && !followUps.some(isNew)) return undefined;
+    // Every call takes at least one first letter along, so there is none for follow-ups alone while
+    // one waits.
+    if (count === 0 && (first.length > 0 || !followUps.some(isNew))) return undefined;
     const going = new Set([...followUps, ...first.slice(0, count)]);
     return { record, letters: waiting.filter((letter) => going.has(letter)), first: count };
   }

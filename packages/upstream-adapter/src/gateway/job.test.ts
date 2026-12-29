@@ -59,4 +59,19 @@ describe("[isolation-rule-5] upstream's own mail settings in the person's folder
       expect(upstream.calls.map(([tool]) => tool)).toEqual(['fdb_status']);
     },
   );
+
+  it('are looked for before each call about one letter too', async () => {
+    const upstream = scripted({
+      fdb_status: (_args, { home }) => {
+        writeFileSync(join(home, 'mail.json'), '{}');
+        return { ok: true, value: {} };
+      },
+    });
+    const [letter] = (await upstream.gateway.readRecord(person)).waiting;
+    if (letter === undefined) throw new Error('Expected a letter');
+    await expect(upstream.gateway.setAside(person, letter, HELD.stop)).rejects.toMatchObject({
+      problem: 'other-mail-settings',
+    });
+    expect(upstream.calls.map(([tool]) => tool)).toEqual(['fdb_status']);
+  });
 });

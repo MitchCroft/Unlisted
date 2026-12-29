@@ -4,7 +4,7 @@ import { readUpstreamRecord } from '../state/index.js';
 import type { Answers, EditedState, ScriptedUpstream } from './scripted-upstream.test-helper.js';
 
 /** What the mail server does with a letter. Upstream writes each of these down before the next one. */
-export type Taken = 'taken' | 'no such address' | 'not now';
+export type Taken = 'taken' | 'no such address' | 'not now' | 'kept back by upstream';
 
 /**
  * `fdb_send` as the pinned release does it, without mail: follow-ups, then as many first letters as it
@@ -19,6 +19,7 @@ export const sending =
       if (letter.followUp === undefined && !first.includes(letter)) continue;
       const what = server(letter);
       if (typeof what === 'object') return what;
+      if (what === 'kept back by upstream') continue;
       scripted.edit((state) => {
         note(state, letter, what);
       });

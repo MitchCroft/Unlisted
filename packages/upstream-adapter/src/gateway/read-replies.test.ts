@@ -113,6 +113,19 @@ describe('[mail-contract] what reading the mailbox gives', () => {
     });
   });
 
+  it('does not count a letter as sent that waits again for another new address', async () => {
+    const upstream = inbox((_args, { edit }) => {
+      edit((state) => {
+        takeAsSent(state);
+        addLines(state, WAITING, 'Reply: moved.');
+        Object.assign(state.requests[WAITING] ?? {}, { state: 'draft' });
+      });
+      const kinds = ['received', 'moved'];
+      return { ok: true, value: { replies: kinds.map((kind) => ({ ref: WAITING, kind })) } };
+    });
+    expect(await read(upstream)).toMatchObject({ takenAsSent: [] });
+  });
+
   it('adds a reply that is in the record and not in the answer', async () => {
     const upstream = inbox((_args, { edit }) => {
       edit((state) => {
