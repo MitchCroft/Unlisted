@@ -82,7 +82,7 @@ async function withStoredSecrets(
     appVersion: '0.0.0-test',
     migrationsFolder,
   };
-  const save = (store: CredentialStore, id: string | undefined, secret?: Secret) =>
+  const save = (store: CredentialStore, id: string | undefined, secret: Secret) =>
     store.saveMailConnection({
       id,
       personId: first,
@@ -133,8 +133,8 @@ async function withStoredSecrets(
       const store = storeWith(box);
       // Again, so that the write-ahead log of the open database holds them too. SQLite writes nothing
       // for a value that has not changed, so they are taken away first.
-      await save(store, connectionId);
-      await store.saveChannelSecret(alice, 'channel-1', undefined);
+      await store.removeMailSecret(first, connectionId);
+      await store.removeChannelSecret(alice, 'channel-1');
       await save(store, connectionId, new Secret(PASSWORD));
       await store.saveChannelSecret(alice, 'channel-1', new Secret(TOKEN));
       await check({

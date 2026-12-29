@@ -86,7 +86,7 @@ describe('[encryption-at-rest] a credential that cannot be stored', () => {
     const harness = await create();
     try {
       const error: unknown = await harness.repository
-        .saveMailConnection({
+        .addMailConnection({
           id: 'mailbox-1',
           personId: asPersonId('nobody'),
           kind: 'smtp',

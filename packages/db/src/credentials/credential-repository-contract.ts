@@ -59,20 +59,20 @@ export function describeCredentialRepositoryContract(
     });
 
     it('returns a mailbox as it was saved', async () => {
-      await repository.saveMailConnection(mailbox);
+      await repository.addMailConnection(mailbox);
       expect(await repository.findMailConnection(first, 'mailbox-1')).toEqual(mailbox);
     });
 
     it('returns a mailbox without a preset or a secret, and with a test', async () => {
       const bare = { ...mailbox, preset: undefined, sealedSecret: undefined, lastTest: tested };
-      await repository.saveMailConnection(bare);
+      await repository.addMailConnection(bare);
       expect(await repository.findMailConnection(first, 'mailbox-1')).toEqual(bare);
     });
 
     it('replaces everything about a mailbox, and nothing about another', async () => {
       const other = { ...mailbox, id: 'mailbox-2', sealedSecret: 'sealed-2' };
-      await repository.saveMailConnection({ ...mailbox, lastTest: tested });
-      await repository.saveMailConnection(other);
+      await repository.addMailConnection({ ...mailbox, lastTest: tested });
+      await repository.addMailConnection(other);
       const replacement: StoredMailConnection = {
         id: 'mailbox-1',
         personId: first,
@@ -82,42 +82,84 @@ export function describeCredentialRepositoryContract(
         lastTest: undefined,
         sealedSecret: undefined,
       };
-      await repository.saveMailConnection(replacement);
+      expect(await repository.replaceMailConnection(replacement)).toBe(true);
       expect(await repository.listMailConnections(first)).toEqual([replacement, other]);
     });
 
     it('does not find a mailbox through another person', async () => {
-      await repository.saveMailConnection(mailbox);
+      await repository.addMailConnection(mailbox);
       expect(await repository.listMailConnections(second)).toEqual([]);
       expect(await repository.findMailConnection(second, 'mailbox-1')).toBeUndefined();
       expect(await repository.findMailConnection(first, 'missing')).toBeUndefined();
     });
 
     it('does not change or remove a mailbox through another person', async () => {
-      await repository.saveMailConnection(mailbox);
-      await expect(
-        repository.saveMailConnection({ ...mailbox, personId: second, sealedSecret: 'taken' }),
-      ).rejects.toThrow('This mail connection belongs to another person');
-      await repository.recordMailTest(second, 'mailbox-1', tested);
+      await repository.addMailConnection(mailbox);
+      const taken = { ...mailbox, personId: second, sealedSecret: 'taken' };
+      await expect(repository.addMailConnection(taken)).rejects.toThrow();
+      expect(await repository.replaceMailConnection(taken)).toBe(false);
+      expect(await repository.recordMailTest(second, 'mailbox-1', 'sealed-1', tested)).toBe(false);
+      await repository.removeMailSecret(second, 'mailbox-1');
       await repository.removeMailConnection(second, 'mailbox-1');
       expect(await repository.findMailConnection(first, 'mailbox-1')).toEqual(mailbox);
       expect(await repository.listMailConnections(second)).toEqual([]);
     });
 
     it('records a test without touching the rest', async () => {
-      await repository.saveMailConnection(mailbox);
-      await repository.recordMailTest(first, 'mailbox-1', tested);
+      await repository.addMailConnection(mailbox);
+      expect(await repository.recordMailTest(first, 'mailbox-1', 'sealed-1', tested)).toBe(true);
       expect(await repository.findMailConnection(first, 'mailbox-1')).toEqual({
         ...mailbox,
         lastTest: tested,
       });
     });
 
-    it('does not bring a removed mailbox back when its test ends', async () => {
-      await repository.saveMailConnection(mailbox);
+    it('does not record a test on what was saved after it began', async () => {
+      const newer = { ...mailbox, settings: { user: 'two@example.org' }, sealedSecret: 'sealed-2' };
+      await repository.addMailConnection(mailbox);
+      await repository.replaceMailConnection(newer);
+      expect(await repository.recordMailTest(first, 'mailbox-1', 'sealed-1', tested)).toBe(false);
+      await repository.addMailConnection({ ...newer, id: 'mailbox-2', sealedSecret: undefined });
+      expect(await repository.recordMailTest(first, 'mailbox-2', 'sealed-1', tested)).toBe(false);
+      expect((await repository.listMailConnections(first)).map((one) => one.lastTest)).toEqual([
+        undefined,
+        undefined,
+      ]);
+    });
+
+    it('takes away the secret and its test, and nothing else', async () => {
+      await repository.addMailConnection({ ...mailbox, lastTest: tested });
+      await repository.addMailConnection({ ...mailbox, id: 'mailbox-2' });
+      await repository.removeMailSecret(first, 'mailbox-1');
+      expect(await repository.listMailConnections(first)).toEqual([
+        { ...mailbox, sealedSecret: undefined },
+        { ...mailbox, id: 'mailbox-2' },
+      ]);
+    });
+
+    it('does not replace a mailbox by adding one', async () => {
+      await repository.addMailConnection(mailbox);
+      await expect(
+        repository.addMailConnection({ ...mailbox, sealedSecret: 'sealed-2' }),
+      ).rejects.toThrow();
+      expect(await repository.listMailConnections(first)).toEqual([mailbox]);
+    });
+
+    it('does not bring a removed mailbox back', async () => {
+      await repository.addMailConnection(mailbox);
       await repository.removeMailConnection(first, 'mailbox-1');
-      await repository.recordMailTest(first, 'mailbox-1', tested);
+      expect(await repository.replaceMailConnection(mailbox)).toBe(false);
+      expect(await repository.recordMailTest(first, 'mailbox-1', 'sealed-1', tested)).toBe(false);
+      await repository.removeMailSecret(first, 'mailbox-1');
       expect(await repository.listMailConnections(first)).toEqual([]);
+    });
+
+    it('lists mailboxes in the order of their ids', async () => {
+      for (const id of ['mailbox-2', 'mailbox-3', 'mailbox-1']) {
+        await repository.addMailConnection({ ...mailbox, id });
+      }
+      const ids = (await repository.listMailConnections(first)).map(({ id }) => id);
+      expect(ids).toEqual(['mailbox-1', 'mailbox-2', 'mailbox-3']);
     });
 
     it('saves, replaces and takes away the secret of a channel', async () => {

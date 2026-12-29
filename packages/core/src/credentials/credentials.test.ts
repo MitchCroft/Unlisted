@@ -4,7 +4,12 @@ import { asAccountId, asPersonId } from '../ids.js';
 import type { SecretBox, SecretContext } from '../ports/secret-box.js';
 import { CredentialReader } from './credential-reader.js';
 import { CredentialStore } from './credential-store.js';
-import { Secret, SecretUnreadableError } from './secret.js';
+import {
+  MailConnectionNotFoundError,
+  Secret,
+  SecretRequiredError,
+  SecretUnreadableError,
+} from './secret.js';
 
 const PASSWORD = 'marker-password';
 
@@ -88,14 +93,77 @@ describe('[isolation-rule-6] reading a mailbox', () => {
     expect((await reader.openMailConnection(first, id))?.credential).toEqual({ state: 'none' });
   });
 
-  it('forgets the last test when the settings change', async () => {
-    const { store } = setUp();
+  it('records a test on what was tested, and forgets it when the mailbox changes', async () => {
+    const { store, reader } = setUp();
     const input = { ...mailbox, personId: first, secret: new Secret(PASSWORD) };
     const { id } = await store.saveMailConnection(input);
     const test = { at: new Date(0), result: 'passed' };
-    await store.recordMailTest(first, id, test);
+    const tested = await reader.openMailConnection(first, id);
+    if (tested === undefined) throw new Error('expected a mailbox');
+    expect(await store.recordMailTest(tested, test)).toBe(true);
     expect((await store.findMailConnection(first, id))?.lastTest).toEqual(test);
+
     expect((await store.saveMailConnection({ ...input, id })).lastTest).toBeUndefined();
+    expect(await store.recordMailTest(tested, test)).toBe(false);
+    expect((await store.findMailConnection(first, id))?.lastTest).toBeUndefined();
+  });
+
+  it('records no test on a mailbox without a secret, which cannot log in', async () => {
+    const { store, reader } = setUp();
+    const { id } = await store.saveMailConnection({
+      ...mailbox,
+      personId: first,
+      secret: undefined,
+    });
+    const tested = await reader.openMailConnection(first, id);
+    if (tested === undefined) throw new Error('expected a mailbox');
+    expect(await store.recordMailTest(tested, { at: new Date(0), result: 'passed' })).toBe(false);
+  });
+
+  it('shows the version it opened to nobody', async () => {
+    const { store, reader, repository } = setUp();
+    const input = { ...mailbox, personId: first, secret: new Secret(PASSWORD) };
+    const { id } = await store.saveMailConnection(input);
+    const [stored] = await repository.listMailConnections(first);
+    const shown = JSON.stringify(await reader.openMailConnection(first, id));
+    expect(stored?.sealedSecret).toBeDefined();
+    expect(shown).not.toContain(stored?.sealedSecret);
+  });
+
+  it('refuses to change a mailbox without its password, and changes nothing', async () => {
+    const { store, repository } = setUp();
+    const input = { ...mailbox, personId: first };
+    const { id } = await store.saveMailConnection({ ...input, secret: new Secret(PASSWORD) });
+    const stored = await repository.listMailConnections(first);
+    const withAnotherKey = setUp(new TestBox(), repository).store;
+    for (const each of [store, withAnotherKey]) {
+      await expect(
+        each.saveMailConnection({ ...input, id, kind: 'other', secret: undefined }),
+      ).rejects.toThrow(SecretRequiredError);
+    }
+    expect(await repository.listMailConnections(first)).toEqual(stored);
+  });
+
+  it('takes the password away only when asked to', async () => {
+    const { store } = setUp();
+    const input = { ...mailbox, personId: first, secret: new Secret(PASSWORD) };
+    const { id } = await store.saveMailConnection(input);
+    await store.removeMailSecret(first, id);
+    expect(await store.findMailConnection(first, id)).toMatchObject({
+      settings,
+      secretState: 'none',
+    });
+  });
+
+  it('does not bring a mailbox back that was removed during an edit', async () => {
+    const { store } = setUp();
+    const input = { ...mailbox, personId: first, secret: new Secret(PASSWORD) };
+    const { id } = await store.saveMailConnection(input);
+    await store.removeMailConnection(first, id);
+    await expect(store.saveMailConnection({ ...input, id })).rejects.toThrow(
+      MailConnectionNotFoundError,
+    );
+    expect(await store.listMailConnections(first)).toEqual([]);
   });
 
   it('removes a mailbox with its secret', async () => {
@@ -118,7 +186,7 @@ describe('[isolation-rule-6] the secret of a notification channel', () => {
     expect(await store.channelSecretState(alice, 'channel-1')).toBe('stored');
     const opened = await reader.openChannelSecret(alice, 'channel-1');
     expect(opened?.state === 'stored' && opened.secret.reveal()).toBe(PASSWORD);
-    await store.saveChannelSecret(alice, 'channel-1', undefined);
+    await store.removeChannelSecret(alice, 'channel-1');
     expect(await reader.openChannelSecret(alice, 'channel-1')).toEqual({ state: 'none' });
   });
 
@@ -182,7 +250,7 @@ describe('[encryption-at-rest] a secret that cannot be stored', () => {
       store.saveMailConnection({ ...mailbox, id, personId: first, secret: new Secret(secret) });
     const { id } = await save(PASSWORD);
     const stored = await repository.listMailConnections(first);
-    repository.saveMailConnection = () => Promise.reject(new Error('disk full'));
+    repository.replaceMailConnection = () => Promise.reject(new Error('disk full'));
     await expect(save('another-marker', id)).rejects.toThrow(/^disk full$/);
     expect(await repository.listMailConnections(first)).toEqual(stored);
   });

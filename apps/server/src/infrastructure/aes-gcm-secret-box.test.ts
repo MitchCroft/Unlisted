@@ -44,26 +44,50 @@ describe('[encryption-at-rest] AesGcmSecretBox', () => {
     expect(() => box.open('v2.abc', mailbox)).toThrow(/Unrecognised/);
   });
 
+  const mail = (personId: string, connectionId: string): SecretContext => ({
+    kind: 'mail-connection',
+    personId: asPersonId(personId),
+    connectionId,
+  });
+  const channel = (accountId: string, channelId: string): SecretContext => ({
+    kind: 'notification-channel',
+    accountId: asAccountId(accountId),
+    channelId,
+  });
+  const provider = (providerId: string): SecretContext => ({ kind: 'auth-provider', providerId });
+
+  // Each pair differs in one part only, so leaving that part out of what is tied fails its test.
+  it.each<[string, SecretContext, SecretContext]>([
+    ['another person', mail('a', '1'), mail('b', '1')],
+    ['another mailbox of the same person', mail('a', '1'), mail('a', '2')],
+    ['another account', channel('a', '1'), channel('b', '1')],
+    ['another channel of the same account', channel('a', '1'), channel('a', '2')],
+    ['another login provider', provider('1'), provider('2')],
+    ['another purpose with the same ids', mail('a', '1'), channel('a', '1')],
+    ['mailbox ids that are the same when joined', mail('a', 'bc'), mail('ab', 'c')],
+    ['channel ids that are the same when joined', channel('a', 'bc'), channel('ab', 'c')],
+    ['ids that hold a separator', mail('a","b', 'c'), mail('a', 'b","c')],
+  ])('does not open for %s', (_case, sealedFor, other) => {
+    const sealed = box.seal('app-password-123', sealedFor);
+    expect(() => box.open(sealed, other)).toThrow(SecretUnreadableError);
+    expect(box.open(sealed, { ...sealedFor })).toBe('app-password-123');
+  });
+
+  // Values as an installation has them stored. If this fails, everybody would have to reconnect: a
+  // changed format needs a new version, and this one must still open.
   it.each<[string, SecretContext]>([
-    ['another person', { ...mailbox, personId: asPersonId('person-2') }],
-    ['another mailbox of the same person', { ...mailbox, connectionId: 'record-2' }],
     [
-      'a notification channel with the same ids',
-      {
-        kind: 'notification-channel',
-        accountId: asAccountId('person-1'),
-        channelId: 'record-1',
-      },
+      'v1.HPiN05BVSw0crbdM3cJow5uCcxZgqktKFx8w4H_lbwXuWyfLoTuNc5eH85c',
+      mail('person-1', 'record-1'),
     ],
-    ['a login provider with the same id', { kind: 'auth-provider', providerId: 'record-1' }],
     [
-      'ids that only read the same when joined',
-      { ...mailbox, personId: asPersonId('person-1","record'), connectionId: '1' },
+      'v1.bJhjoZ9qBCJwc8SYFcQnDIQWx-e-iSee2uv8SGOdBruZuglT5vJ0FUbh1_U',
+      channel('account-1', 'record-1'),
     ],
-  ])('does not open for %s', (_case, context) => {
-    const sealed = box.seal('app-password-123', mailbox);
-    expect(() => box.open(sealed, context)).toThrow(SecretUnreadableError);
-    expect(box.open(sealed, { ...mailbox })).toBe('app-password-123');
+    ['v1.66ouwvFwPeT9OCbA8r2VCiZHAW7VDKNaLKQs8lXF3OWagz0oCTZ9fGG0Od8', provider('record-1')],
+  ])('still opens what version 1 stored: %#', (sealed, context) => {
+    const stored = new AesGcmSecretBox(Buffer.alloc(32, 7));
+    expect(stored.open(sealed, context)).toBe('synthetic-secret');
   });
 
   it.each<[string, (sealed: string) => string]>([
