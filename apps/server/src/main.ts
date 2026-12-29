@@ -1,8 +1,10 @@
 import { SubprocessUpstreamGateway } from '@unlisted/upstream-adapter';
-import type { AccessRepository, Logger } from '@unlisted/core';
-import { buildApp } from './app.js';
-import { RandomUuidGenerator, SystemClock, compose } from './compose.js';
+import type { Logger } from '@unlisted/core';
+import { openDatabase } from '@unlisted/db';
+import packageJson from '../package.json' with { type: 'json' };
+import { RandomUuidGenerator, SystemClock } from './compose.js';
 import { loadConfig } from './config.js';
+import { startServer, type RunningServer } from './start-server.js';
 
 /** Writes JSON lines to the console. Fields are passed through as given; callers must never log secrets. */
 class ConsoleLogger implements Logger {
@@ -23,27 +25,43 @@ class ConsoleLogger implements Logger {
   }
 }
 
-/** Placeholder until the database layer exists (Phase 1): nobody has access to anyone. */
-const noAccessYet: AccessRepository = {
-  findOwner: () => Promise.resolve(undefined),
-  findGrant: () => Promise.resolve(undefined),
-};
+const logger = new ConsoleLogger();
 
 async function main(): Promise<void> {
-  const config = loadConfig(process.env);
-  const container = compose(config, {
+  const server = await startServer(loadConfig(process.env), {
     clock: new SystemClock(),
-    logger: new ConsoleLogger(),
+    logger,
     ids: new RandomUuidGenerator(),
     upstream: new SubprocessUpstreamGateway(),
-    accessRepository: noAccessYet,
+    appVersion: packageJson.version,
+    openDatabase,
   });
-  const app = buildApp(container);
-  await app.listen({ port: config.port, host: '0.0.0.0' });
-  container.logger.info('Unlisted server started', { port: config.port });
+  stopOnSignal(server);
+}
+
+/** The first signal stops the server cleanly. A second one ends the process at once. */
+function stopOnSignal(server: RunningServer): void {
+  const signals = ['SIGTERM', 'SIGINT'] as const;
+  const stop = (): void => {
+    for (const signal of signals) process.off(signal, stop);
+    server.stop().then(
+      () => {
+        logger.info('Unlisted server stopped');
+      },
+      () => {
+        logger.error('Unlisted server did not stop cleanly');
+        process.exitCode = 1;
+      },
+    );
+  };
+  for (const signal of signals) process.on(signal, stop);
 }
 
 main().catch((error: unknown) => {
-  console.error(error);
-  process.exitCode = 1;
+  // The message only: a printed error also shows its cause and the paths in its stack.
+  const reason = error instanceof Error ? error.message : 'unknown reason';
+  logger.error('Unlisted server did not start', { reason });
+  // Not exitCode: after some refused logins the Postgres driver leaves its connection open, and the
+  // process would stay until the server gives up on it.
+  process.exit(1);
 });
