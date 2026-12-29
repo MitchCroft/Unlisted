@@ -2,11 +2,14 @@ import { chmodSync, realpathSync, statSync } from 'node:fs';
 import type { AccessRepository, Clock, Logger } from '@unlisted/core';
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
+import { getTableConfig } from 'drizzle-orm/sqlite-core';
 import { SqliteAccessRepository } from './access/sqlite-access-repository.js';
 import {
+  changedColumns,
   migrationsFolderFor,
   planMigrations,
   versionRows,
+  type Column,
   type MigrationStep,
   type RecordedMigrations,
   type VersionRow,
@@ -102,10 +105,12 @@ function lockStart(path: string, timeout: number): () => void {
 function open(options: SqliteOptions): SqliteAppDatabase {
   const client = new Database(options.path);
   try {
-    client.pragma('journal_mode = WAL');
     client.pragma('busy_timeout = 5000');
     const db = drizzle(client, { schema });
     const backupFile = migrateSafely(client, db, options);
+    // Only now, because it is written into the file, and a database that is refused may belong to
+    // another program.
+    client.pragma('journal_mode = WAL');
     return {
       dialect: 'sqlite',
       db,
@@ -140,9 +145,16 @@ function migrateSafely(
     client.pragma('foreign_keys = OFF');
     const rows = versionRows(plan, options.appVersion, options.clock.now());
     applyMigrations(client, db, plan.pending, rows);
+  } else {
+    // Checked at every start, so that the app never runs on data that something else has broken.
+    const broken = brokenReferences(client);
+    if (broken.length > 0) {
+      throw new Error(
+        `The database has broken references in: ${broken.join(', ')}. ` +
+          'Restore the backup taken before the last upgrade.',
+      );
+    }
   }
-  // Checked at every start, so a restart cannot carry on past a migration that broke something.
-  assertReferencesIntact(client);
   client.pragma('foreign_keys = ON');
   return backupFile;
 }
@@ -172,9 +184,19 @@ function applyMigrations(
         record.run(step.hash, step.writtenAt);
       }
       if (rows.length > 0) db.insert(schema.databaseVersion).values(rows).run();
+      // Before the commit, so that everything above is undone.
+      const broken = brokenReferences(client);
+      if (broken.length > 0) {
+        throw new Error(
+          `The upgrade would leave broken references in: ${broken.join(', ')}. It was undone, so ` +
+            'the database is as it was. Run the version of Unlisted that you used before.',
+        );
+      }
     })
     .immediate();
 }
+
+const VERSION_TABLE = getTableConfig(schema.databaseVersion);
 
 function recordedMigrations(client: Database.Database): RecordedMigrations {
   return {
@@ -184,20 +206,33 @@ function recordedMigrations(client: Database.Database): RecordedMigrations {
           .pluck()
           .all()
       : [],
-    versions: recordedVersions(client),
+    ...recordedVersions(client),
   };
 }
 
-function recordedVersions(client: Database.Database): RecordedMigrations['versions'] {
-  if (!hasTable(client, 'database_version')) return 'absent';
-  const column = client
-    .prepare(`SELECT 1 FROM pragma_table_info('database_version') WHERE name = 'version'`)
-    .get();
-  if (column === undefined) return 'unreadable';
-  return client
-    .prepare<[], number>('SELECT version FROM database_version ORDER BY version')
-    .pluck()
-    .all();
+function recordedVersions(
+  client: Database.Database,
+): Pick<RecordedMigrations, 'versions' | 'changedColumns'> {
+  // Tables, views and indexes share their names, and SQLite ignores capitals in them.
+  const holder = client
+    .prepare<[string], { type: string; name: string }>(
+      `SELECT type, name FROM sqlite_master WHERE name = ? COLLATE NOCASE AND type <> 'trigger'`,
+    )
+    .get(VERSION_TABLE.name);
+  if (holder === undefined) return { versions: 'absent', changedColumns: [] };
+  if (holder.type !== 'table' || holder.name !== VERSION_TABLE.name) {
+    return { versions: 'name-taken', changedColumns: [] };
+  }
+  const columns = client
+    .prepare<[string], Column>('SELECT name, type FROM pragma_table_info(?)')
+    .all(VERSION_TABLE.name);
+  const expected = VERSION_TABLE.columns.map((c) => ({ name: c.name, type: c.getSQLType() }));
+  return {
+    versions: columns.some(({ name }) => name === 'version')
+      ? client.prepare<[]>('SELECT version FROM database_version ORDER BY version').pluck().all()
+      : 'unreadable',
+    changedColumns: changedColumns(expected, columns),
+  };
 }
 
 function hasTable(client: Database.Database, name: string): boolean {
@@ -213,15 +248,10 @@ function restrictToOwner(path: string): void {
   if (mode !== undefined && (mode & 0o077) !== 0) chmodSync(path, mode & 0o700);
 }
 
-function assertReferencesIntact(client: Database.Database): void {
-  const broken = client
+/** The tables with a row that refers to one that is not there. */
+function brokenReferences(client: Database.Database): string[] {
+  return client
     .prepare<[], string>('SELECT DISTINCT "table" FROM pragma_foreign_key_check ORDER BY 1')
     .pluck()
     .all();
-  if (broken.length > 0) {
-    throw new Error(
-      `The database has broken references in: ${broken.join(', ')}. ` +
-        'Restore the backup taken before the last upgrade.',
-    );
-  }
 }
