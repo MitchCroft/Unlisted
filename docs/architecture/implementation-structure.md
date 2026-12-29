@@ -9,24 +9,24 @@ apps/
   server/            Fastify HTTP API, worker loop, composition root (src/compose.ts, src/main.ts)
   web/               React (Vite) single-page app
 packages/
-  core/              Pure domain: ids, ports (interfaces), access check, status mapping, events. No I/O.
+  core/              Pure domain: ids, ports (interfaces), access check, status mapping, events, mail settings and presets. No I/O.
   upstream-adapter/  The ONLY code that knows upstream: environment, subprocess, MCP calls, state.json reading
   db/                Database: Drizzle schema and migrations for SQLite and Postgres, backup before migrating, repositories
   testing/           Fakes and test helpers shared by every package (fake clock, fake gateway, recording logger)
-  repo-automation/   Repository housekeeping run by GitHub Actions (marks issues ready when their dependencies close); depends on nothing else
+  repo-automation/   Repository housekeeping run by GitHub Actions (marks issues ready when their dependencies close), and checks of the whole repository that run as tests; depends on nothing else
 docs/                Design, research, architecture, agent workflow
 fixtures/            Recorded upstream states and the reply corpus (real behaviour, not invented)
 tools/reference-lab/ Python scripts from the research, kept as a reference for the TypeScript test helpers
 .github/             Issue and pull request templates, CI
 ```
 
-Planned additions, each its own issue: `packages/auth-local` and `packages/auth-oidc`, `packages/mail-presets`, `packages/notify-ntfy`, `packages/notify-inapp`, `packages/jobs` (queue, scheduler, per-person lock). A new package follows the same rules as the existing ones.
+Planned additions, each its own issue: `packages/auth-local` and `packages/auth-oidc`, `packages/notify-ntfy`, `packages/notify-inapp`, `packages/jobs` (queue, scheduler, per-person lock). A new package follows the same rules as the existing ones.
 
 ## Dependency rules (enforced by lint)
 
 ```
 apps/web ──► core
-apps/server ──► core, upstream-adapter, (db, auth-*, notify-*, mail-presets, jobs)
+apps/server ──► core, upstream-adapter, (db, auth-*, notify-*, jobs)
 upstream-adapter ──► core
 db ──► core
 testing ──► core (types only)
@@ -56,12 +56,13 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 ## What exists already
 
 - `core`: branded ids, ports, `AccessService.authorise` (isolation rule 2), `mapStatus` (the state-mapping table, with `unmapped` for the four newer states), event kinds and severities.
+- `core/src/mail`: `checkMailSettings`, and the mail presets as plain data (`preset-data.ts`). They are in `core` because the browser needs them too.
 - `upstream-adapter`: `buildJobEnvironment` (isolation rule 5), the supported-version list, the read-only `state.json` reader (`src/state`), the client that runs upstream's MCP server for one job (`src/mcp`), and a gateway stub.
 - `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`, and `startServer`, which opens the database, listens and stops cleanly.
 - `web`: a placeholder shell that proves the shared types reach the browser.
 - `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories.
-- `testing`: fakes for each existing port, and local SMTP and IMAP servers (`FakeSmtpServer`, `FakeImapServer`) for testing mail without a real mailbox.
-- `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow.
+- `testing`: fakes for each existing port, and local SMTP and IMAP servers (`FakeSmtpServer`, `FakeImapServer`) for testing mail without a real mailbox, and the guard that keeps tests from reaching other machines (`src/egress`).
+- `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow; the leak scan and the licence check, which run as tests (`src/checks`).
 
 ## Build order
 
