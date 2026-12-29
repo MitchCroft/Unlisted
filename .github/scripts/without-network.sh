@@ -7,10 +7,12 @@
 #
 # - have no network except a loopback of their own;
 # - cannot see other processes, or gain rights through sudo or a group such as docker;
-# - find /run and /tmp empty. Services leave socket files there, and a socket file works without a
-#   network, so it could be used to ask a service outside to connect for them;
-# - can read the rest of the disk but change only node_modules folders, shared memory and the job summary, so that nothing
-#   they leave behind runs in a later step. Everything in /tmp is gone when the command ends.
+# - find /run, /tmp, /var, /snap and the Android tools empty. Services leave socket files in the first
+#   three, and a socket file works without a network, so it could be used to ask a service outside to
+#   connect for them. The rest of the machine is searched for socket files;
+# - can read the rest of the disk but change only node_modules folders, shared memory and the job
+#   summary, so that nothing they leave behind runs in a later step. Everything in /run and /tmp is
+#   gone when the command ends.
 #
 # Before the command starts, the script checks this, and stops if a check fails or cannot be made. It
 # is not a virtual machine: it does not protect against a flaw in the kernel.
@@ -28,6 +30,11 @@ if [ "${1:-}" != --inside ]; then
     done
     mount -t tmpfs tmpfs /run
     mount -t tmpfs tmpfs /tmp
+    # Not needed by any test. /var, and on some GitHub machines /snap, hold folders that cannot be
+    # listed, which would stop the check below. The Android tools are slow to search.
+    for hidden in /var /snap /usr/local/lib/android; do
+      if [ -d "$hidden" ]; then mount -t tmpfs -o mode=755 tmpfs "$hidden"; fi
+    done
     mount -o remount,bind,ro /
     exec setpriv --reuid "$2" --regid "$3" --clear-groups --no-new-privs \
       env --ignore-environment "${environment[@]}" bash "$4" --inside "${@:5}"
@@ -66,8 +73,22 @@ for host in pypi.org 192.0.2.1; do
   esac
 done
 
-sockets=$(find /run /tmp -type s) || fail 'could not look for socket files'
-[ -z "$sockets" ] || fail "there are socket files: $sockets"
+# The real disk could be changed through the /proc of the processes outside. There, /proc/self is not
+# the number this process has here. A subshell prints its own number and then becomes readlink.
+numbers=$(echo "$BASHPID" && exec readlink /proc/self) || fail 'could not tell whose processes /proc shows'
+[[ $numbers =~ ^([0-9]+)$'\n'([0-9]+)$ ]] || fail 'could not tell whose processes /proc shows'
+[ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] || fail '/proc shows processes outside'
+
+# Everywhere the command can go, on every file system; /proc holds no files of its own. A folder it can
+# enter but not list could hide a socket file, and so could a closed one of its own, which it can open.
+sockets=$(
+  find / -ignore_readdir_race -path /proc -prune -o \
+    -type s -printf '%p (a socket file)\n' -o \
+    -type d ! \( -readable -executable \) -prune \( -executable -o -uid "$(id -u)" \) \
+    -printf '%p (a folder that cannot be searched)\n'
+) || fail 'could not look for socket files'
+[ -z "$sockets" ] || fail "there are, or could be, socket files: $sockets
+If no test needs what is there, add the folder to \"hidden\" in this script. Do not skip the check."
 
 grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status || fail 'the command could gain rights'
 grep -q '^CapEff:[[:space:]]*0*$' /proc/self/status || fail 'the command has rights of its own'
@@ -75,6 +96,6 @@ for place in . "$HOME" "${GITHUB_PATH:-.}"; do
   [ ! -w "$place" ] || fail "$place can be changed"
 done
 [ "$$" = 1 ] || fail 'processes outside can be seen'
-echo 'No network: only loopback is up, nothing outside can be reached, no socket files, no way to gain rights, and the disk is read-only except node_modules.'
+echo 'No network: only loopback is up, nothing outside can be reached, no socket files, no way to gain rights, and the disk is read-only except node_modules, shared memory and the job summary.'
 
 "$@"

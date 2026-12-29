@@ -9,7 +9,7 @@ apps/
   server/            Fastify HTTP API, worker loop, composition root (src/compose.ts, src/main.ts)
   web/               React (Vite) single-page app
 packages/
-  core/              Pure domain: ids, ports (interfaces), access check, status mapping, events. No I/O.
+  core/              Pure domain: ids, ports (interfaces), access check, status mapping, events, mail settings and presets. No I/O.
   upstream-adapter/  The ONLY code that knows upstream: environment, subprocess, MCP calls, state.json reading
   db/                Database: Drizzle schema and migrations for SQLite and Postgres, backup before migrating, repositories
   testing/           Fakes and test helpers shared by every package (fake clock, fake gateway, recording logger)
@@ -20,13 +20,13 @@ tools/reference-lab/ Python scripts from the research, kept as a reference for t
 .github/             Issue and pull request templates, CI
 ```
 
-Planned additions, each its own issue: `packages/auth-local` and `packages/auth-oidc`, `packages/mail-presets`, `packages/notify-ntfy`, `packages/notify-inapp`, `packages/jobs` (queue, scheduler, per-person lock). A new package follows the same rules as the existing ones.
+Planned additions, each its own issue: `packages/auth-local` and `packages/auth-oidc`, `packages/notify-ntfy`, `packages/notify-inapp`, `packages/jobs` (queue, scheduler, per-person lock). A new package follows the same rules as the existing ones.
 
 ## Dependency rules (enforced by lint)
 
 ```
 apps/web ──► core
-apps/server ──► core, upstream-adapter, (db, auth-*, notify-*, mail-presets, jobs)
+apps/server ──► core, upstream-adapter, (db, auth-*, notify-*, jobs)
 upstream-adapter ──► core
 db ──► core
 testing ──► core (types only)
@@ -39,22 +39,24 @@ core ──► nothing
 
 ## Ports (interfaces in `packages/core/src/ports`)
 
-| Port               | Purpose                                                 | Real implementation                                         | Test double                 |
-| ------------------ | ------------------------------------------------------- | ----------------------------------------------------------- | --------------------------- |
-| `Clock`            | Current time                                            | `SystemClock` (server)                                      | `FakeClock`                 |
-| `Logger`           | Scrubbed structured logs                                | Console JSON logger (server)                                | `RecordingLogger`           |
-| `IdGenerator`      | New random ids; person folder names come only from here | `RandomUuidGenerator`                                       | `SequentialIdGenerator`     |
-| `SecretBox`        | Seal and open stored credentials                        | `AesGcmSecretBox` (AES-256-GCM)                             | Real class with a fixed key |
-| `AccessRepository` | Who owns a person, who has a grant                      | `SqliteAccessRepository`, `PostgresAccessRepository` (db)   | `FakeAccessRepository`      |
-| `UpstreamGateway`  | Run upstream for a person                               | `SubprocessUpstreamGateway` (stub until Phase 0 tasks land) | `FakeUpstreamGateway`       |
-| `AuthProvider`     | Login method (local, OIDC)                              | Planned                                                     | Planned fake IdP            |
-| `NotifyChannel`    | In-app inbox, ntfy, later webhook                       | Planned                                                     | Planned fake ntfy           |
+| Port                   | Purpose                                                     | Real implementation                                               | Test double                 |
+| ---------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------- |
+| `Clock`                | Current time                                                | `SystemClock` (server)                                            | `FakeClock`                 |
+| `Logger`               | Scrubbed structured logs                                    | Console JSON logger (server)                                      | `RecordingLogger`           |
+| `IdGenerator`          | New random ids; person folder names come only from here     | `RandomUuidGenerator`                                             | `SequentialIdGenerator`     |
+| `SecretBox`            | Seal and open stored credentials                            | `AesGcmSecretBox` (AES-256-GCM)                                   | Real class with a fixed key |
+| `AccessRepository`     | Who owns a person, who has a grant                          | `SqliteAccessRepository`, `PostgresAccessRepository` (db)         | `FakeAccessRepository`      |
+| `CredentialRepository` | Mailboxes, and the sealed secrets of mailboxes and channels | `SqliteCredentialRepository`, `PostgresCredentialRepository` (db) | `FakeCredentialRepository`  |
+| `UpstreamGateway`      | Run upstream for a person                                   | `SubprocessUpstreamGateway` (stub until Phase 0 tasks land)       | `FakeUpstreamGateway`       |
+| `AuthProvider`         | Login method (local, OIDC)                                  | Planned                                                           | Planned fake IdP            |
+| `NotifyChannel`        | In-app inbox, ntfy, later webhook                           | Planned                                                           | Planned fake ntfy           |
 
 Mail transports are not a separate port in version 1: the adapter only assembles the environment variables upstream needs (see `buildJobEnvironment`). A delivery-by-the-app transport is a later extension.
 
 ## What exists already
 
 - `core`: branded ids, ports, `AccessService.authorise` (isolation rule 2), `mapStatus` (the state-mapping table, with `unmapped` for the four newer states), event kinds and severities.
+- `core/src/mail`: `checkMailSettings`, and the mail presets as plain data (`preset-data.ts`). They are in `core` because the browser needs them too.
 - `upstream-adapter`: `buildJobEnvironment` (isolation rule 5), the supported-version list, the read-only `state.json` reader (`src/state`), the client that runs upstream's MCP server for one job (`src/mcp`), and a gateway stub.
 - `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`, and `startServer`, which opens the database, listens and stops cleanly.
 - `web`: a placeholder shell that proves the shared types reach the browser.

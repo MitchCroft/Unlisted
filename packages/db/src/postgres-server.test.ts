@@ -27,6 +27,7 @@ const alice = asAccountId('account-alice');
 
 async function withServerDatabase(
   run: (connect: () => PostgresConnection, url: string) => Promise<void>,
+  connectionLimitMs?: number,
 ): Promise<void> {
   const admin = new pg.Client({ connectionString: serverUrl });
   await admin.connect();
@@ -37,7 +38,7 @@ async function withServerDatabase(
     const url = new URL(serverUrl ?? '');
     url.pathname = name;
     await run(() => {
-      const connection = connectPostgres(url.href, new RecordingLogger());
+      const connection = connectPostgres(url.href, new RecordingLogger(), connectionLimitMs);
       open.push(connection);
       return connection;
     }, url.href);
@@ -215,6 +216,8 @@ describe.skipIf(serverUrl === undefined)('[logging] real Postgres server', () =>
 class BreakableNetwork {
   /** Loses the connection when this SQL is sent: before the server gets it, or once it has answered. */
   loseAt: { readonly sql: string; readonly when: 'before' | 'after' } | undefined;
+  /** New connections are accepted, but nothing on them is passed on. */
+  silent = false;
   /** How often `loseAt` has happened. */
   losses = 0;
   private readonly sockets = new Set<Socket>();
@@ -239,6 +242,12 @@ class BreakableNetwork {
   }
 
   private join(app: Socket): void {
+    if (this.silent) {
+      this.sockets.add(app);
+      app.on('error', () => undefined);
+      app.on('close', () => this.sockets.delete(app));
+      return;
+    }
     const server = connectSocket(Number(this.target.port || 5432), this.target.hostname);
     const lose = (): void => {
       this.losses += 1;
@@ -285,7 +294,10 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
   }
 
   /** Also checks that nothing was thrown outside a promise, which would stop the app. */
-  async function withBreakableNetwork(run: (setup: Setup) => Promise<void>): Promise<void> {
+  async function withBreakableNetwork(
+    run: (setup: Setup) => Promise<void>,
+    connectionLimitMs?: number,
+  ): Promise<void> {
     const crashes: unknown[] = [];
     const recordCrash = (error: unknown): void => {
       crashes.push(error);
@@ -298,7 +310,7 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
         const url = new URL(serverDatabase);
         url.host = `127.0.0.1:${String(port)}`;
         const logger = new RecordingLogger();
-        const connection = connectPostgres(url.href, logger);
+        const connection = connectPostgres(url.href, logger, connectionLimitMs);
         try {
           const database = await preparePostgres(connection, APP);
           await run({ network, port, logger, connection, database });
@@ -588,6 +600,90 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
       expect(await db.$count(schema.account)).toBe(0);
       await insert();
       expect(await db.$count(schema.account)).toBe(1);
+    });
+  });
+
+  it('fails a query that the server does not answer while connecting, and works again later', async () => {
+    await withBreakableNetwork(async ({ network, logger, database: { db, schema } }) => {
+      await db.$count(schema.account);
+      network.silent = true;
+      network.cut();
+      await expect.poll(() => logger.entries.length).toBeGreaterThan(0);
+      const insert = (): Promise<unknown> =>
+        db.transaction((transaction) => transaction.insert(schema.account).values(marked));
+      const attempts = [db.insert(schema.account).values(marked), insert()];
+      for (const error of await Promise.all(attempts.map(cleanFailureOf))) {
+        expect(error.message).toContain('failed (no connection to Postgres within 0.5 seconds)');
+        expect(error.outcomeUnknown).toBe(false);
+      }
+      network.silent = false;
+      expect(await db.$count(schema.account)).toBe(0);
+      await insert();
+      expect(await db.$count(schema.account)).toBe(1);
+    }, 500);
+  });
+
+  it('fails a query that waits too long for a free connection, and nothing else', async () => {
+    await withBreakableNetwork(async ({ database: { db, schema } }) => {
+      let finish = (): void => undefined;
+      const finished = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      let busy = 0;
+      // As many as the pool holds.
+      const holders = Array.from({ length: 10 }, () =>
+        db.transaction(async (transaction) => {
+          await transaction.execute('select 1');
+          busy += 1;
+          await finished;
+          await transaction.execute('select 1');
+        }),
+      );
+      try {
+        await expect.poll(() => busy).toBe(10);
+        const waiting = [
+          db.insert(schema.account).values(marked),
+          db.transaction((transaction) => transaction.insert(schema.account).values(marked)),
+        ];
+        for (const error of await Promise.all(waiting.map(cleanFailureOf))) {
+          expect(error.message).toContain(
+            'failed (no free connection to Postgres within 0.5 seconds)',
+          );
+          expect(error.outcomeUnknown).toBe(false);
+        }
+      } finally {
+        finish();
+      }
+      await Promise.all(holders);
+      expect(await db.$count(schema.account)).toBe(0);
+    }, 500);
+  });
+
+  it('does not cut off a query that takes longer than the limit for connecting', async () => {
+    await withBreakableNetwork(async ({ database: { db } }) => {
+      const sleep = 'select pg_sleep(1.2)';
+      // The first one can use the connection that is open. The others need new ones.
+      await Promise.all([
+        db.execute(sleep),
+        db.execute(sleep),
+        db.transaction((transaction) => transaction.execute(sleep)),
+      ]);
+    }, 500);
+  });
+
+  it('does not cut off a migration, or a start that waits for it, after the limit for connecting', async () => {
+    await withTempFolder(async (migrationsFolder) => {
+      await withServerDatabase(async (connect) => {
+        const { db, schema } = await preparePostgres(connect(), APP);
+        const before = await db.$count(schema.databaseVersion);
+        await cp(migrationsFolderFor('postgres'), migrationsFolder, { recursive: true });
+        await addMigration(migrationsFolder, '9999_long', ['SELECT pg_sleep(1.2)']);
+        const backup = (): Promise<void> => Promise.resolve();
+        const start = (): Promise<unknown> =>
+          preparePostgres(connect(), { ...APP, migrationsFolder, backup });
+        await Promise.all([start(), start()]);
+        expect(await db.$count(schema.databaseVersion)).toBe(before + 1);
+      }, 500);
     });
   });
 });
