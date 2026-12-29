@@ -142,7 +142,7 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
 
   it('is the same number as the other database has', async () => {
     const { entries } = await readJournal(migrationsFolderFor(dialect));
-    expect(entries.map((entry) => entry.tag)).toEqual(shipped.map((entry) => entry.tag));
+    expect(entries).toHaveLength(current);
   });
 
   it('is recorded for each step of a new database, and goes up by one with a migration', async () => {

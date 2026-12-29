@@ -5,7 +5,6 @@ import { PGlite } from '@electric-sql/pglite';
 import type { AccountId, PersonId } from '@unlisted/core';
 import { FakeClock, RecordingLogger } from '@unlisted/testing';
 import { drizzle } from 'drizzle-orm/pglite';
-import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterAll, beforeAll } from 'vitest';
 import { openDatabase, type SqliteAppDatabase } from './open-database.js';
 import type { PostgresConnection } from './postgres.js';
@@ -40,8 +39,7 @@ export function connectPglite(client: PGlite): PostgresConnection {
   return {
     db,
     exclusively: (work) => {
-      const run = (): ReturnType<typeof work> =>
-        work({ db, applyMigrations: (migrationsFolder) => migrate(db, { migrationsFolder }) });
+      const run = (): ReturnType<typeof work> => work({ db });
       const result = last.then(run, run);
       last = result;
       return result;
@@ -77,6 +75,9 @@ export function sharedPostgres(): () => Promise<PGlite> {
       DROP SCHEMA public CASCADE;
       CREATE SCHEMA public;
     `);
+    // Settings and locks belong to the session, which the tests share. This cannot run together with
+    // other statements.
+    await client.exec('DISCARD ALL');
     return client;
   };
 }

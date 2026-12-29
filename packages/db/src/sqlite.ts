@@ -15,9 +15,15 @@ import { basename, dirname, join } from 'node:path';
 import type { AccessRepository, Clock } from '@unlisted/core';
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { SqliteAccessRepository } from './access/sqlite-access-repository.js';
-import { countPendingMigrations, migrationsFolderFor } from './migrations.js';
+import {
+  migrationsFolderFor,
+  planMigrations,
+  versionRows,
+  type MigrationStep,
+  type RecordedMigrations,
+  type VersionRow,
+} from './migrations.js';
 import * as schema from './schema/sqlite.js';
 
 export interface SqliteAppDatabase {
@@ -33,6 +39,8 @@ export interface SqliteAppDatabase {
 export interface SqliteOptions {
   readonly path: string;
   readonly clock: Clock;
+  /** Recorded with each migration this start applies. */
+  readonly appVersion: string;
   /** Defaults to the migrations this package ships. Tests add later ones. */
   readonly migrationsFolder?: string;
   /** How long to wait for another process that is starting on the same file. */
@@ -122,16 +130,17 @@ function migrateSafely(
   options: SqliteOptions,
 ): string | undefined {
   const migrationsFolder = options.migrationsFolder ?? migrationsFolderFor('sqlite');
-  const pending = countPendingMigrations(migrationsFolder, appliedMigrations(client));
+  const plan = planMigrations(migrationsFolder, recordedMigrations(client));
   let backupFile: string | undefined;
-  if (pending > 0) {
+  if (plan.pending.length > 0) {
     if (options.path !== IN_MEMORY && hasTables(client)) {
-      backupFile = backUp(client, options.path, options.clock);
+      backupFile = backUp(client, options.path, plan.version, options.clock);
     }
     // SQLite changes most things by rebuilding the table. With foreign keys on, dropping the old
     // table would delete every row that refers to it, and the setting cannot change in a transaction.
     client.pragma('foreign_keys = OFF');
-    migrate(db, { migrationsFolder });
+    const rows = versionRows(plan, options.appVersion, options.clock.now());
+    applyMigrations(client, db, plan.pending, rows);
   }
   // Checked at every start, so a restart cannot carry on past a migration that broke something.
   assertReferencesIntact(client);
@@ -143,15 +152,53 @@ function hasTables(client: Database.Database): boolean {
   return client.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table'`).get() !== undefined;
 }
 
-function appliedMigrations(client: Database.Database): string[] {
-  const table = client
-    .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'`)
-    .get();
-  if (table === undefined) return [];
-  return client
-    .prepare<[], string>('SELECT hash FROM __drizzle_migrations ORDER BY created_at')
-    .pluck()
-    .all();
+/** The data, the history and the version number change together or not at all. */
+function applyMigrations(
+  client: Database.Database,
+  db: BetterSQLite3Database<typeof schema>,
+  steps: readonly MigrationStep[],
+  rows: VersionRow[],
+): void {
+  client
+    .transaction(() => {
+      // Drizzle's own table, so that its tools can still read the history.
+      client.exec(
+        'CREATE TABLE IF NOT EXISTS __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)',
+      );
+      const record = client.prepare(
+        'INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)',
+      );
+      for (const step of steps) {
+        for (const statement of step.statements) client.exec(statement);
+        record.run(step.hash, step.writtenAt);
+      }
+      if (rows.length > 0) db.insert(schema.databaseVersion).values(rows).run();
+    })
+    .immediate();
+}
+
+function recordedMigrations(client: Database.Database): RecordedMigrations {
+  return {
+    history: hasTable(client, '__drizzle_migrations')
+      ? client
+          .prepare<[], string>('SELECT hash FROM __drizzle_migrations ORDER BY created_at')
+          .pluck()
+          .all()
+      : [],
+    versions: hasTable(client, 'database_version')
+      ? client
+          .prepare<[], number>('SELECT version FROM database_version ORDER BY version')
+          .pluck()
+          .all()
+      : [],
+  };
+}
+
+function hasTable(client: Database.Database, name: string): boolean {
+  return (
+    client.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(name) !==
+    undefined
+  );
 }
 
 const BACKUP_SUFFIX = '.before-migration';
@@ -160,13 +207,13 @@ const PARTIAL_SUFFIX = `${BACKUP_SUFFIX}.partial`;
 const backupFolder = (path: string): string => join(dirname(path), 'backups');
 
 /**
- * Writes a complete copy to `backups/` beside the database. The copy gets its final name only when
+ * Writes a complete copy to `backups/` beside the database, named after the version it holds. The copy gets its final name only when
  * it is finished, and an existing backup is never replaced. The caller holds the start lock, so no
  * other process can take the name in between.
  */
-function backUp(client: Database.Database, path: string, clock: Clock): string {
+function backUp(client: Database.Database, path: string, version: number, clock: Clock): string {
   const stamp = clock.now().toISOString().replace(/[:.]/g, '-');
-  const name = join(backupFolder(path), `${basename(path)}.${stamp}`);
+  const name = join(backupFolder(path), `${basename(path)}.v${String(version)}.${stamp}`);
   const file = `${name}${BACKUP_SUFFIX}`;
   const partial = `${name}${PARTIAL_SUFFIX}`;
   if (existsSync(file)) throw new Error(`The backup ${file} already exists`);
