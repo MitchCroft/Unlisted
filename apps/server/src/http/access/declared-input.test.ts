@@ -227,6 +227,70 @@ describe('[isolation-rule-1] a route may ignore query fields it does not know', 
     },
   );
 
+  // The likeliest way to lose `iss`: a login answer is either a success, which has it, or an error.
+  const login = (listed: object) => ({
+    ...object({ state: text, code: text, error: text, ...listed }),
+    oneOf: [
+      { type: 'object', required: ['code'], properties: { code: text, iss: text } },
+      { type: 'object', required: ['error'], properties: { error: text } },
+    ],
+  });
+  const iss = { type: 'object', properties: { iss: text } };
+
+  it.each<[string, object]>([
+    ['one alternative', login({})],
+    ['an added condition', { ...querystring, allOf: [iss] }],
+    ['a condition', { ...querystring, if: { required: ['code'] }, then: iss }],
+    ['a list of required fields', { ...querystring, not: { required: ['iss'] } }],
+    ['a list of fields that need others', { ...querystring, dependencies: { code: ['iss'] } }],
+    ['the fields that need others', { ...querystring, dependencies: { iss: ['code'] } }],
+    ['a schema for when a field is there', { ...querystring, dependencies: { code: iss } }],
+    [
+      'a definition',
+      {
+        ...querystring,
+        allOf: [{ $ref: '#/definitions/a' }],
+        definitions: { a: object({ code: text, state: text, iss: text }) },
+      },
+    ],
+    [
+      'a reference to another field',
+      {
+        ...object({ code: object({ iss: text }) }),
+        allOf: [{ $ref: '#/properties/code' }],
+      },
+    ],
+  ])('but does not start if only %s names a field, which would be lost', async (_name, query) => {
+    const strict = setup();
+    strict.app.get('/thing', { ...open, schema: { querystring: query } }, strict.handler);
+    expect(await startError(strict.app)).toBe('started');
+
+    const { app, handler } = setup();
+    app.get('/thing', { ...ignoring, schema: { querystring: query } }, handler);
+    expect(await startError(app)).toContain(
+      'GET /thing ignores unknown query fields, so it would lose "iss"',
+    );
+  });
+
+  it('and keeps a field that is named in an alternative and listed too', async () => {
+    const { app, handler } = setup();
+    app.get('/thing', { ...ignoring, schema: { querystring: login({ iss: text }) } }, handler);
+    const response = await app.inject('/thing?code=a&iss=https://id.example.org&other=x');
+    expect(response.statusCode).toBe(200);
+    expect(handler.mock.calls[0]?.[0].query).toEqual({ code: 'a', iss: 'https://id.example.org' });
+  });
+
+  it('but does not start if only an alternative, not the schema itself, is closed', async () => {
+    const query = { ...querystring, additionalProperties: true, anyOf: [querystring] };
+    const strict = setup();
+    strict.app.get('/thing', { ...open, schema: { querystring: query } }, strict.handler);
+    expect(await startError(strict.app)).toBe('started');
+
+    const { app, handler } = setup();
+    app.get('/thing', { ...ignoring, schema: { querystring: query } }, handler);
+    expect(await startError(app)).toContain('GET /thing ignores unknown query fields, so its');
+  });
+
   it.each(['refuse', true, null])(
     'and does not start with the unknown setting %j',
     async (value) => {
