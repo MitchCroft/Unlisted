@@ -271,11 +271,19 @@ function namesIn(schemaPath: unknown): string[] {
   return names;
 }
 
+export interface ErrorDescription extends Readonly<Record<string, unknown>> {
+  readonly method: string;
+  readonly route: string | undefined;
+  /** The class of an error, or the type of anything else that was thrown. */
+  readonly error: string;
+  readonly code: string | undefined;
+}
+
 /**
  * What the log may know about a failed request: the route's pattern, never the address itself.
  * It takes anything that can be thrown, and never throws itself.
  */
-export function describeError(error: unknown, request: FastifyRequest) {
+export function describeError(error: unknown, request: FastifyRequest): ErrorDescription {
   return {
     method: request.method,
     route: request.routeOptions.url,
