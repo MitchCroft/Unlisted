@@ -1,4 +1,4 @@
-import { createServer, type AddressInfo, type Socket } from 'node:net';
+import { createServer, Socket, type AddressInfo } from 'node:net';
 import { inspect } from 'node:util';
 import { asAccountId } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
@@ -92,6 +92,18 @@ describe('[connection-limit] a Postgres server that accepts a connection and nev
     expect((await failure).message).toBe('no connection to Postgres within 30 seconds');
   });
 
+  it('has the system check after 30 quiet seconds whether a connection still works', async () => {
+    const keepAlive = vi.spyOn(Socket.prototype, 'setKeepAlive');
+    try {
+      await withConnection(async (connection) => {
+        await failureOf(connection.db.execute('select 1'));
+      });
+      expect(keepAlive.mock.calls).toEqual([[true, 30_000]]);
+    } finally {
+      keepAlive.mockRestore();
+    }
+  });
+
   it('says that a query and a transaction failed, because neither was sent', async () => {
     await withConnection(async ({ db }) => {
       keepValuesOutOfErrors(db);
@@ -108,6 +120,7 @@ describe('[connection-limit] a Postgres server that accepts a connection and nev
         );
       }
       expect(query.message).toContain('insert into "account"');
+      expect(transaction).toMatchObject({ query: 'begin' });
     });
   });
 });
