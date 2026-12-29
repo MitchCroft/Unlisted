@@ -30,7 +30,7 @@ npm test              run every test once
 npm run test:watch    run tests as files change
 npm run typecheck     type-check every package
 npm run lint          lint everything
-npm run check         typecheck, lint, format check and test (CI also builds the web app and tests the real upstream)
+npm run check         typecheck, lint, format check and test (CI also builds the web app and tests the real upstream and a real Postgres server)
 ```
 
 ## Vitest 5 and jest-dom 8

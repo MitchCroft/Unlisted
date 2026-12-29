@@ -5,7 +5,6 @@ import { PGlite } from '@electric-sql/pglite';
 import type { AccountId, PersonId } from '@unlisted/core';
 import { FakeClock, RecordingLogger } from '@unlisted/testing';
 import { drizzle } from 'drizzle-orm/pglite';
-import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterAll, beforeAll } from 'vitest';
 import { openDatabase, type SqliteAppDatabase } from './open-database.js';
 import type { PostgresConnection } from './postgres.js';
@@ -15,11 +14,14 @@ import * as postgresSchema from './schema/postgres.js';
 
 export const START = new Date('2026-12-29T00:00:00Z');
 
+/** What the app supplies when it opens a database, besides the database itself. */
+export const APP = { clock: new FakeClock(START), appVersion: '0.0.0-test' };
+
 /** An in-memory SQLite database, opened the way the app opens one. */
 export async function openTestSqlite(): Promise<SqliteAppDatabase> {
   const database = await openDatabase({
     url: 'sqlite::memory:',
-    clock: new FakeClock(START),
+    ...APP,
     logger: new RecordingLogger(),
   });
   if (database.dialect !== 'sqlite') throw new Error('expected SQLite');
@@ -37,8 +39,7 @@ export function connectPglite(client: PGlite): PostgresConnection {
   return {
     db,
     exclusively: (work) => {
-      const run = (): ReturnType<typeof work> =>
-        work({ db, applyMigrations: (migrationsFolder) => migrate(db, { migrationsFolder }) });
+      const run = (): ReturnType<typeof work> => work({ db });
       const result = last.then(run, run);
       last = result;
       return result;
@@ -74,6 +75,9 @@ export function sharedPostgres(): () => Promise<PGlite> {
       DROP SCHEMA public CASCADE;
       CREATE SCHEMA public;
     `);
+    // Settings and locks belong to the session, which the tests share. This cannot run together with
+    // other statements.
+    await client.exec('DISCARD ALL');
     return client;
   };
 }
@@ -148,5 +152,12 @@ export async function addMigration(
     join(migrationsFolder, `${tag}.sql`),
     statements.join('\n--> statement-breakpoint\n'),
   );
+  await writeFile(join(migrationsFolder, 'meta', '_journal.json'), JSON.stringify(journal));
+}
+
+/** Turns a copy of the migrations folder into the one an older version of the app shipped. */
+export async function keepFirstMigrations(migrationsFolder: string, count: number): Promise<void> {
+  const journal = await readJournal(migrationsFolder);
+  journal.entries.splice(count);
   await writeFile(join(migrationsFolder, 'meta', '_journal.json'), JSON.stringify(journal));
 }

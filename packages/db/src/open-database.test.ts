@@ -1,13 +1,13 @@
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
-import { FakeClock, RecordingLogger } from '@unlisted/testing';
+import { RecordingLogger } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { openDatabase, parseDatabaseUrl, type AppDatabase } from './open-database.js';
-import { START, withTempFolder } from './test-support.js';
+import { APP, withTempFolder } from './test-support.js';
 
 const open = (url: string): Promise<AppDatabase> =>
-  openDatabase({ url, clock: new FakeClock(START), logger: new RecordingLogger() });
+  openDatabase({ url, ...APP, logger: new RecordingLogger() });
 
 describe('[configuration] DATABASE_URL', () => {
   it.each([
@@ -49,6 +49,16 @@ describe('[configuration] DATABASE_URL', () => {
       expect((await stat(path)).isFile()).toBe(true);
       await database.close();
     });
+  });
+
+  it('records the app version it is given', async () => {
+    const database = await open('sqlite::memory:');
+    if (database.dialect !== 'sqlite') throw new Error('expected SQLite');
+    const { db, schema, close } = database;
+    const rows = db.select().from(schema.databaseVersion).all();
+    expect(rows.length).toBeGreaterThan(0);
+    expect(new Set(rows.map((row) => row.appVersion))).toEqual(new Set([APP.appVersion]));
+    await close();
   });
 
   it('fails when Postgres cannot be reached, without revealing the password', async () => {

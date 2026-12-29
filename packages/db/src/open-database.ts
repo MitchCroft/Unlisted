@@ -10,6 +10,8 @@ export interface DatabaseOptions {
   /** The `DATABASE_URL` setting. It may hold a password, so it is never logged or put in an error. */
   readonly url: string;
   readonly clock: Clock;
+  /** The version of the app, which the database records with each migration. */
+  readonly appVersion: string;
   readonly logger: Logger;
   /** Takes a Postgres backup. Required before an existing Postgres database can be migrated. */
   readonly backupPostgres?: () => Promise<void>;
@@ -18,15 +20,17 @@ export interface DatabaseOptions {
 /** Opens the configured database, migrated and ready to use. For the composition root only. */
 export async function openDatabase(options: DatabaseOptions): Promise<AppDatabase> {
   const target = parseDatabaseUrl(options.url);
+  const { clock, appVersion } = options;
   if (target.dialect === 'sqlite') {
-    return openSqlite({ path: target.path, clock: options.clock });
+    return openSqlite({ path: target.path, clock, appVersion });
   }
   const connection = connectPostgres(target.connectionString, options.logger);
   try {
-    return await preparePostgres(
-      connection,
-      options.backupPostgres === undefined ? {} : { backup: options.backupPostgres },
-    );
+    return await preparePostgres(connection, {
+      clock,
+      appVersion,
+      ...(options.backupPostgres === undefined ? {} : { backup: options.backupPostgres }),
+    });
   } catch (error) {
     await connection.close();
     throw error;
