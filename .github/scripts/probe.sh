@@ -10,11 +10,12 @@ broken() { # name, sed expression
   timeout 120 bash $C echo THE-COMMAND-RAN 2>&1 | cut -c1-300 | head -12
   echo "status ${PIPESTATUS[0]}"
 }
-units() { systemctl list-units --all --no-legend 'without-network-*' | cat; }
+units() { systemctl list-units --all --no-legend 'without-network-*' | cut -c1-70; }
 systemctl --version | head -1; uname -r; systemctl is-system-running
 say MOUNTS-OUTSIDE; findmnt --raw -o TARGET,FSTYPE,OPTIONS | cut -c1-120
 say PLAIN; time bash $S bash -c 'echo THE-COMMAND-RAN; echo MOUNTS; cut -d" " -f5,6 /proc/self/mountinfo; ls -la /proc/pressure; ls -A /sys | wc -l; cat /proc/self/cgroup' 2>&1
-broken 'sys not covered' 's#android /sys; do#android /sys/kernel/security; do#'
+broken 'sys not covered' 's#android /sys /proc#android /sys/kernel/security /proc#'
+broken 'pressure not covered' 's#/sys /proc/pressure; do#/sys; do#'
 broken 'keys all' 's# add_key request_key keyctl##'
 broken 'add_key only' "s# add_key request_key# request_key#"
 broken 'request_key only' "s# add_key request_key# add_key#"

@@ -85,8 +85,9 @@ if [ "${1:-}" != --inside ]; then
     rmdir /run/dev
 
     # Not needed by any test. The first two hold much of what services leave, the Android tools are slow
-    # to search, and in /sys the user may change the resource limits of its other programs.
-    for hidden in /var /snap /usr/local/lib/android /sys; do
+    # to search, in /sys the user may change the resource limits of its other programs, and through
+    # /proc/pressure anyone may ask the kernel to watch the load of the whole machine.
+    for hidden in /var /snap /usr/local/lib/android /sys /proc/pressure; do
       if [ -d "$hidden" ]; then mount -t tmpfs -o mode=755 tmpfs "$hidden"; fi
     done
     # Folders that the command can enter or open but not list differ from machine to machine. Each is
@@ -215,9 +216,9 @@ ways_out=$(
 If no test needs what is there, add its folder to \"hidden\" in this script. Do not skip the check."
 
 # What the command can change, asked of the kernel for each file and folder. Devices were looked at above,
-# and a link only leads to something that is looked at itself. In /proc, only what belongs to the
-# command's own processes is left out.
-own=()
+# and a link only leads to something that is looked at itself. In /proc, what belongs to the command's
+# own processes is left out, and the file with the last process number, which counts only those.
+own=(! -path /proc/sys/kernel/ns_last_pid)
 for place in "$(pwd -P)"/{,*/*/}node_modules /run /tmp /dev/shm; do
   if [ -e "$place" ]; then own+=(! -path "$place" ! -path "$place/*"); fi
 done
