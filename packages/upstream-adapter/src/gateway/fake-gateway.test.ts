@@ -1,5 +1,6 @@
-import { asPersonId, type RequestRef } from '@unlisted/core';
+import { asPersonId, type RequestRef, type UpstreamRecord } from '@unlisted/core';
 import {
+  FakeClock,
   FakeKnownPeople,
   FakePersonFolders,
   FakeUpstreamGateway,
@@ -196,6 +197,30 @@ describe('[contract-tests] the fake gateway', () => {
       state: 'acknowledged',
       sentLetter: { text: first.text },
     });
+  });
+
+  it('keeps the first time that a letter went, and an answer that waits when a reply says nothing new', async () => {
+    const clock = new FakeClock();
+    const gateway = new FakeUpstreamGateway(undefined, clock);
+    const profile = { name: 'Zoë', email: 'zoe@example.org', place: 'australia' };
+    await gateway.setProfile(person, profile, NEVER_STOPS);
+    await gateway.prepare(person, { brokers: 'people-search' }, NEVER_STOPS);
+    const letter = (await gateway.readRecord(person)).waiting[0];
+    if (letter === undefined) throw new Error('Expected a letter');
+    const { ref } = letter;
+    const read = async (...kinds: string[]): Promise<UpstreamRecord> => {
+      for (const kind of kinds) gateway.receive(person, { ref, kind });
+      await gateway.readReplies(person, MAILBOX, NEVER_STOPS);
+      return gateway.readRecord(person);
+    };
+    const went = clock.now();
+    await gateway.markSent(person, letter, NEVER_STOPS);
+    clock.advanceMs(1_000);
+    expect((await read('moved')).requests).toMatchObject([{ state: 'draft', sentAt: went }]);
+    await gateway.markSent(person, letter, NEVER_STOPS);
+    const { requests, waiting } = await read('wants_id', 'received');
+    expect(requests).toMatchObject([{ sentAt: went }]);
+    expect(waiting).toMatchObject([{ ref, kind: 'answer' }]);
   });
 
   it('does not record a pasted reply to a letter that still waits, and does not set aside one that went before', async () => {

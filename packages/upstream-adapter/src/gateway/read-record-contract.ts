@@ -91,6 +91,16 @@ export function describeReadRecordContract(create: CreateGatewayHarness): void {
       });
     });
 
+    it('no longer has an answer that waited when the broker names another address', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const [letter, other] = await twoLetters(harness);
+      await harness.letterWent(letter.ref);
+      await harness.brokerAsksFor('an ID', letter.ref);
+      await harness.brokerAsksFor('another address', letter.ref);
+      const { waiting } = await harness.gateway.readRecord(harness.person);
+      expect(waiting).toEqual([{ ...letter, to: 'dpo@alpha.example.org' }, other]);
+    });
+
     it('gives the letter that went without a subject while a new letter waits in its place', async (test) => {
       const harness = await create(test.onTestFinished);
       const [letter] = await twoLetters(harness);
