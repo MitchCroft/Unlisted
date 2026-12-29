@@ -1,0 +1,34 @@
+/** One letter the server accepted. Numbers start at 1 and count accepted letters only. */
+export interface SavedMessage {
+  readonly number: number;
+  readonly envelopeFrom: string;
+  readonly envelopeTo: readonly string[];
+  /** The message as it was sent, after dot-unstuffing, with CRLF line endings. */
+  readonly raw: string;
+}
+
+export interface MailLogin {
+  readonly username: string;
+  readonly password: string;
+}
+
+export interface SmtpTestServerOptions {
+  /** Recipients containing this text are refused with a permanent 550. */
+  readonly refuseRecipientsContaining?: string;
+  /** Letters whose Subject contains this text are refused with a temporary 452. */
+  readonly limitSubjectsContaining?: string;
+  /** When set, any other login is refused. By default every login is accepted. */
+  readonly login?: MailLogin;
+  /** When set, each accepted letter is also written here as 001.eml, 002.eml and so on. */
+  readonly saveDirectory?: string;
+}
+
+/** What the shared contract test needs from a test SMTP server. */
+export interface SmtpTestServer {
+  readonly host: string;
+  readonly port: number;
+  /** The self-signed certificate a client has to trust. */
+  readonly certificatePem: string;
+  readonly messages: readonly SavedMessage[];
+  stop(): Promise<void>;
+}
