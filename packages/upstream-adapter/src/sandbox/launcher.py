@@ -29,8 +29,10 @@ import ssl
 import stat
 import struct
 import sys
+import tempfile
+import threading
 
-# Exit codes, which command.ts repeats. Python and upstream use neither.
+# Exit codes, which command.ts repeats. Python and upstream use neither, but a job could.
 NO_SUPPORT = 100  # This system lacks something that the limits need. An operator can change that.
 NOT_SAFE = 101  # The limits could not be set or do not hold, or the launcher was started wrongly.
 
@@ -41,6 +43,7 @@ NOT_SAFE = 101  # The limits could not be set or do not hold, or the launcher wa
 LOWEST_LANDLOCK = 1
 LANDLOCK_WITH_TCP_PORTS = 4
 LANDLOCK_WITH_SCOPES = 6
+LANDLOCK_WITH_LOG = 7
 LANDLOCK_WITH_UDP_PORTS = 10
 
 # The environment variables that a job may get. Anything else has been passed on by mistake.
@@ -57,7 +60,8 @@ SYSTEM_FILES = (
     '/usr/lib64',
     '/usr/local/lib',
     '/etc/ld.so.cache',
-    # Certificates of the authorities that vouch for mail servers and websites.
+    # Certificates of the authorities that vouch for mail servers and websites, and what this system
+    # accepts as a secure connection.
     '/etc/ssl/certs',
     '/etc/ssl/cert.pem',
     '/etc/ssl/openssl.cnf',
@@ -66,6 +70,7 @@ SYSTEM_FILES = (
     '/etc/pki/tls/certs',
     '/etc/pki/tls/openssl.cnf',
     '/etc/crypto-policies',
+    '/usr/share/crypto-policies',
     '/usr/share/ca-certificates',
     '/usr/local/share/ca-certificates',
     # How to look up a name.
@@ -100,8 +105,9 @@ SYSTEM_FILES = (
 #   kernel module, changing the clock and raw network access. The mount calls are listed all the
 #   same, because a process could get those rights inside a namespace of its own.
 # - If upstream or a new version of Python needs a call from this list, the live tests fail. They
-#   should run in the strict form, where a refused call ends the job, so that one which is quietly
-#   put up with is seen too. Before a call is taken off the list, find out what else it would allow.
+#   should run in the strict form, where a refusal ends the job, so that one which is quietly put up
+#   with is seen too. Before a call is taken off the list, find out what else it would allow.
+# - The names are in launcher.test.ts as well, so that a call which gets lost here is noticed.
 FIRST_NOT_REVIEWED = 471
 
 REFUSED = {
@@ -163,7 +169,7 @@ REFUSED = {
         'fspick': (433, 433),
     },
     # Landlock covers what is in a file and its name, but not these. A job does not need them in its
-    # own folder either: what it makes there is closed to others from the start (umask).
+    # own folder either. The folder stays closed to others, whatever the job makes in it.
     'change permissions, owners, times and other notes about a file': {
         'chmod': (90, None),
         'fchmod': (91, 52),
@@ -247,14 +253,19 @@ CALLS = {
     'clone3': (435, 435),
     'fcntl': (72, 25),
     'ioctl': (16, 29),
-    'landlock_create_ruleset': (444, 444),
     'landlock_add_rule': (445, 445),
+    'landlock_create_ruleset': (444, 444),
     'landlock_restrict_self': (446, 446),
+    'open': (2, None),
+    'openat': (257, 56),
+    'openat2': (437, 437),
     'prctl': (157, 167),
     'prlimit64': (302, 261),
+    'renameat2': (316, 276),
     'sendmmsg': (307, 269),
     'sendmsg': (46, 211),
     'sendto': (44, 206),
+    'setsockopt': (54, 208),
     'socket': (41, 198),
     'tgkill': (234, 131),
 }
@@ -289,6 +300,9 @@ class Kernel:
         self.column, self.architecture = PROCESSORS[machine]
         self.library = ctypes.CDLL(None, use_errno=True)
         self.library.syscall.restype = ctypes.c_long
+        # The filter fits how glibc works. musl, for one, needs a refused call to look up a name.
+        if not hasattr(self.library, 'gnu_get_libc_version'):
+            raise NoSupport('jobs need glibc, and this system has another C library')
 
     def number(self, name):
         return CALLS[name][self.column]
@@ -475,6 +489,7 @@ BIND_TCP, CONNECT_TCP, BIND_UDP, SEND_UDP = (1 << bit for bit in range(4))
 ABSTRACT_SOCKETS, SIGNALS = 1, 2
 RULE_FOR_PATH, RULE_FOR_PORT = 1, 2
 ASK_FOR_VERSION = 1
+DO_NOT_LOG = 1
 
 
 def landlock_version(kernel, accept_weaker):
@@ -527,7 +542,9 @@ def limit_files_and_ports(kernel, version, job, readable):
             allow_port(port, CONNECT_TCP | (SEND_UDP if udp else 0))
     if udp:
         allow_port(0, BIND_UDP)  # Any free port for the job's own end.
-    kernel.call('landlock_restrict_self', rules, 0)
+    # Some systems log what is refused, with its path. The path of a job's folder says whose it is, and
+    # check_limits would add some lines at every start.
+    kernel.call('landlock_restrict_self', rules, DO_NOT_LOG if version >= LANDLOCK_WITH_LOG else 0)
     os.close(rules)
 
 
@@ -543,6 +560,20 @@ CLONE_THREAD = 0x10000
 MSG_FASTOPEN = 0x20000000
 IPPROTO_USUAL_FOR_THE_TYPE = 0
 SOCKET_TYPE = 0xF  # The other bits are options, such as "do not wait".
+TCP_ULP = 31
+RENAME_WHITEOUT = 4
+
+# How a job may open a file. Landlock goes by what is asked for: to read, to write, or both. There is
+# also a value that asks for neither, and a file can be emptied without asking to write, which
+# Landlock covers from version 3 on. No program needs these two, so only the usual ways are left.
+OPEN_FOR = os.O_ACCMODE | os.O_TRUNC
+WAYS_TO_OPEN = (
+    os.O_RDONLY,
+    os.O_WRONLY,
+    os.O_RDWR,
+    os.O_WRONLY | os.O_TRUNC,
+    os.O_RDWR | os.O_TRUNC,
+)
 
 # What a job may do with an open file or socket besides reading and writing. Others of these calls
 # have the kernel signal another process, hold up every program that opens a file, change notes about
@@ -613,13 +644,21 @@ def limits_on_arguments(ports, refused):
     return {
         # Threads belong to the job. Anything else that clone makes is another process.
         'clone': must_have_bit(0, CLONE_THREAD, refused),
-        # A filter cannot see what clone3 is asked for. The C library then uses clone.
+        # A filter cannot see what these two are asked for. Programs then use clone and openat.
         'clone3': [(ANSWER, 0, 0, not_there)],
+        'openat2': [(ANSWER, 0, 0, not_there)],
+        'open': must_be_one_of(1, WAYS_TO_OPEN, refused, bits=OPEN_FOR),
+        'openat': must_be_one_of(2, WAYS_TO_OPEN, refused, bits=OPEN_FOR),
+        # It would leave a device in the place of the file.
+        'renameat2': must_not_have_bit(4, RENAME_WHITEOUT, refused),
         'socket': [
             *must_be_one_of(0, families, unknown),
             *must_be_one_of(1, types, unknown, bits=SOCKET_TYPE),
             *must_be_one_of(2, protocols, unknown),
         ],
+        # It can hand a connection to another part of the kernel, whose ports Landlock does not limit.
+        # Options with the same number that are not about TCP are refused too. No job needs them.
+        'setsockopt': must_not_be(2, (TCP_ULP,), refused),
         # Sending can also connect, which not every version of Landlock notices.
         'sendto': must_not_have_bit(3, MSG_FASTOPEN, refused),
         'sendmsg': must_not_have_bit(2, MSG_FASTOPEN, refused),
@@ -650,11 +689,12 @@ def filter_program(kernel, ports, refused):
             if numbers[kernel.column] is not None:
                 program += [(IF_EQUAL, 0, 1, numbers[kernel.column]), (ANSWER, 0, 0, refused)]
     for name, checks in limits_on_arguments(ports, refused).items():
-        program += [
-            (IF_EQUAL, 0, len(checks) + 1, kernel.number(name)),
-            *checks,
-            (ANSWER, 0, 0, ALLOW),
-        ]
+        if kernel.number(name) is not None:
+            program += [
+                (IF_EQUAL, 0, len(checks) + 1, kernel.number(name)),
+                *checks,
+                (ANSWER, 0, 0, ALLOW),
+            ]
     return [*program, (ANSWER, 0, 0, ALLOW)]
 
 
@@ -747,6 +787,22 @@ def limit(job):
     return version
 
 
+def end_when_refused(frame, event, what):
+    """For the strict form: ends the job where Python reports a refused file, port or kind of socket.
+
+    Python calls this for every error, also for one that the job then puts up with. The strict filter
+    cannot do the same: Landlock only ever answers with an error, and the C library itself tries kinds
+    of sockets that it can do without.
+    """
+    frame.f_trace_lines = False
+    error = what[1] if event == 'exception' else None
+    if isinstance(error, OSError) and error.errno in (errno.EACCES, errno.EAFNOSUPPORT):
+        where = f'{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}'
+        os.write(2, f'sandbox: refused in the strict form, at {where}\n'.encode())
+        signal.raise_signal(signal.SIGSYS)
+    return end_when_refused
+
+
 def run(job, version):
     kind, name = job['run']['kind'], job['run'].get('name')
     if kind == 'check':
@@ -756,6 +812,11 @@ def run(job, version):
     sys.argv = [name, *job['run']['arguments']]
     # At the end, so that upstream cannot replace a module of the standard library.
     sys.path += filter(os.path.isdir, job['readable'])
+    # Python would first try the folders that programs usually take, and be refused.
+    tempfile.tempdir = os.environ['FDB_HOME']
+    if job['strict']:
+        threading.settrace(end_when_refused)
+        sys.settrace(end_when_refused)
     if kind == 'module':
         runpy.run_module(name, run_name='__main__', alter_sys=True)
     else:

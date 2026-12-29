@@ -25,11 +25,17 @@ export interface SandboxedJob {
    * files: then the job runs with the filter for system calls alone.
    */
   readonly acceptWeaker: boolean;
-  /** For tests: a refused system call ends the job, so that a job which copes with it is noticed. */
+  /**
+   * For tests: a refusal ends the job, so that a job which copes with it is noticed. For files, ports
+   * and kinds of sockets that works where Python reports the error.
+   */
   readonly strict?: boolean;
 }
 
-/** How the launcher ends when it has run nothing of the job. Upstream uses neither code. */
+/**
+ * How the launcher ends when it does not start a job. Upstream uses neither code, but nothing keeps a
+ * job from it. So they are good for saying what is wrong, and no proof that nothing ran.
+ */
 export const SANDBOX_EXIT_CODES = {
   /** This system lacks something that the limits need. */
   noSupport: 100,
