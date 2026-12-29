@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor, type Dialect } from '../migrations.js';
 import { preparePostgres, type PostgresAppDatabase } from '../postgres.js';
 import {
+  APP,
   START,
   connectPglite,
   openTestSqlite,
@@ -93,8 +94,10 @@ async function latestSnapshot(dialect: Dialect): Promise<{ readonly id: string }
 }
 
 describe('[data-model] schema', () => {
-  it('has a table for every entity in the design', () => {
-    expect(Object.keys(shapes(sqliteSchema)).sort()).toEqual(ENTITIES);
+  it('has a table for every entity in the design, and one for the database version', () => {
+    expect(Object.keys(shapes(sqliteSchema)).sort()).toEqual(
+      [...ENTITIES, 'database_version'].sort(),
+    );
   });
 
   it('is the same in SQLite and Postgres', () => {
@@ -130,7 +133,7 @@ const personId = asPersonId('person-1');
 
 const emptyPostgres = sharedPostgres();
 const openTestPostgres = async (): Promise<PostgresAppDatabase> =>
-  preparePostgres(connectPglite(await emptyPostgres()));
+  preparePostgres(connectPglite(await emptyPostgres()), APP);
 
 /** The same rules are checked on both databases, because each enforces them itself. */
 describe.each([

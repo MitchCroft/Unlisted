@@ -1,13 +1,13 @@
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
-import { FakeClock, RecordingLogger } from '@unlisted/testing';
+import { RecordingLogger } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { openDatabase, parseDatabaseUrl, type AppDatabase } from './open-database.js';
-import { START, withTempFolder } from './test-support.js';
+import { APP, withTempFolder } from './test-support.js';
 
 const open = (url: string): Promise<AppDatabase> =>
-  openDatabase({ url, clock: new FakeClock(START), logger: new RecordingLogger() });
+  openDatabase({ url, ...APP, logger: new RecordingLogger() });
 
 describe('[configuration] DATABASE_URL', () => {
   it.each([

@@ -5,7 +5,7 @@ import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
 import { connectPostgres, preparePostgres, type PostgresConnection } from './postgres.js';
-import { addMigration, seedAccounts, withTempFolder } from './test-support.js';
+import { APP, addMigration, seedAccounts, withTempFolder } from './test-support.js';
 
 /**
  * Opt-in: needs a real Postgres server and a user that may create databases. Each test makes a
@@ -41,16 +41,16 @@ async function withServerDatabase(
 describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', () => {
   it('creates a new database once when several connections start together', async () => {
     await withServerDatabase(async (connect) => {
-      const starts = [connect(), connect(), connect()].map((one) => preparePostgres(one));
+      const starts = [connect(), connect(), connect()].map((one) => preparePostgres(one, APP));
       expect(await Promise.all(starts)).toHaveLength(3);
-      await preparePostgres(connect());
+      await preparePostgres(connect(), APP);
     });
   });
 
   it('applies a slow migration once when several connections start together', async () => {
     await withTempFolder(async (migrationsFolder) => {
       await withServerDatabase(async (connect) => {
-        const { db, schema } = await preparePostgres(connect());
+        const { db, schema } = await preparePostgres(connect(), APP);
         await db.insert(schema.account).values(seedAccounts([alice]));
         await cp(migrationsFolderFor('postgres'), migrationsFolder, { recursive: true });
         await addMigration(migrationsFolder, '0001_slow', [
@@ -64,7 +64,7 @@ describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', ()
         };
         const connections = [connect(), connect(), connect()];
         await Promise.all(
-          connections.map((one) => preparePostgres(one, { migrationsFolder, backup })),
+          connections.map((one) => preparePostgres(one, { ...APP, migrationsFolder, backup })),
         );
         const [account] = await db.select().from(schema.account);
         expect(account?.displayName).toBe(`${alice}+`);
@@ -80,7 +80,7 @@ describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', ()
         await db.execute('SELECT pg_terminate_backend(pg_backend_pid())');
       });
       await expect(cutOff).rejects.toThrow();
-      await expect(preparePostgres(connect())).resolves.toMatchObject({ dialect: 'postgres' });
+      await expect(preparePostgres(connect(), APP)).resolves.toMatchObject({ dialect: 'postgres' });
     });
   });
 });

@@ -15,11 +15,14 @@ import * as postgresSchema from './schema/postgres.js';
 
 export const START = new Date('2026-12-29T00:00:00Z');
 
+/** What the app supplies when it opens a database, besides the database itself. */
+export const APP = { clock: new FakeClock(START), appVersion: '0.0.0-test' };
+
 /** An in-memory SQLite database, opened the way the app opens one. */
 export async function openTestSqlite(): Promise<SqliteAppDatabase> {
   const database = await openDatabase({
     url: 'sqlite::memory:',
-    clock: new FakeClock(START),
+    ...APP,
     logger: new RecordingLogger(),
   });
   if (database.dialect !== 'sqlite') throw new Error('expected SQLite');
@@ -148,5 +151,12 @@ export async function addMigration(
     join(migrationsFolder, `${tag}.sql`),
     statements.join('\n--> statement-breakpoint\n'),
   );
+  await writeFile(join(migrationsFolder, 'meta', '_journal.json'), JSON.stringify(journal));
+}
+
+/** Turns a copy of the migrations folder into the one an older version of the app shipped. */
+export async function keepFirstMigrations(migrationsFolder: string, count: number): Promise<void> {
+  const journal = await readJournal(migrationsFolder);
+  journal.entries.splice(count);
   await writeFile(join(migrationsFolder, 'meta', '_journal.json'), JSON.stringify(journal));
 }
