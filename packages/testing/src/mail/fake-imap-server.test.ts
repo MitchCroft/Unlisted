@@ -130,6 +130,24 @@ describe('[mail-contract] FakeImapServer', () => {
     expect(await client.command('UID FETCH 2 (FLAGS)')).toEqual(['OK FETCH completed']);
   });
 
+  it('gives the UID once when a UID FETCH also asks for it', async () => {
+    const { client } = await connect({ inbox });
+    await client.command('EXAMINE INBOX');
+
+    expect(await client.command('UID FETCH 101 (UID FLAGS)')).toContain(
+      '* 1 FETCH (UID 101 FLAGS ())',
+    );
+  });
+
+  it('sends the exact bytes when a partial fetch cuts a character in two', async () => {
+    const { client } = await connect({ inbox: [reply('x', '2026-12-01', 'ö!')] });
+    await client.command('EXAMINE INBOX');
+
+    const [half] = await client.command('FETCH 1 BODY.PEEK[TEXT]<1.1>');
+    expect(half).toBe('* 1 FETCH (BODY[TEXT]<1> {1}\r\n\ufffd)');
+    expect((await client.command('NOOP')).at(-1)).toBe('OK NOOP completed');
+  });
+
   it('serves headers, parts of the text, size and arrival time', async () => {
     const { client } = await connect({ inbox });
     await client.command('EXAMINE INBOX');
