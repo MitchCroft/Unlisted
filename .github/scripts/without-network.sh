@@ -10,7 +10,7 @@
 #   machine to its host, do not belong to the separated network;
 # - cannot use the key store of the kernel, which belongs to the user and is shared with the machine;
 # - cannot see other processes, or gain rights through sudo or a group such as docker;
-# - find /run, /tmp, /var, /snap, /sys and the Android tools empty. Services leave socket files in the first
+# - find /run, /tmp, /var, /snap, /boot, /sys and the Android tools empty. Services leave socket files in the first
 #   three, and a socket file works without a network, so it could be used to ask a service outside to
 #   connect for them. The rest of the machine is searched for socket files, and for named pipes, which
 #   can be written to even on a read-only disk;
@@ -36,8 +36,9 @@ if [ "${1:-}" != --inside ]; then
   #
   # systemd sets the limits on system calls. io_uring is refused because it can make a socket without
   # the system call that is limited, and 32-bit calls because the limit does not cover them. The limit
-  # does not cover socketpair() either. That call stays, because Node needs it to start programs: the two
-  # sockets it makes are connected to each other, and not to anything outside.
+  # does not cover socketpair() either. That call stays, because Node needs it to start programs: it only
+  # makes two sockets that are connected to each other. Asked for an unusual kind, it gives none, but the
+  # kernel may load its own code for that kind.
   #
   # Without DefaultDependencies=no, systemd would first start whatever belongs to a normal start of the
   # machine and is not running, such as the clean-up that empties /tmp.
@@ -85,9 +86,10 @@ if [ "${1:-}" != --inside ]; then
     rmdir /run/dev
 
     # Not needed by any test. The first two hold much of what services leave, the Android tools are slow
-    # to search, in /sys the user may change the resource limits of its other programs, and through
-    # /proc/pressure anyone may ask the kernel to watch the load of the whole machine.
-    for hidden in /var /snap /usr/local/lib/android /sys /proc/pressure; do
+    # to search, /boot can be a disk of its own, which would not become read-only below, in /sys the user
+    # may change the resource limits of its other programs, and through /proc/pressure anyone may ask the
+    # kernel to watch the load of the whole machine.
+    for hidden in /var /snap /usr/local/lib/android /boot /sys /proc/pressure; do
       if [ -d "$hidden" ]; then mount -t tmpfs -o mode=755 tmpfs "$hidden"; fi
     done
     # Folders that the command can enter or open but not list differ from machine to machine. Each is
@@ -217,7 +219,9 @@ If no test needs what is there, add its folder to \"hidden\" in this script. Do 
 
 # What the command can change, asked of the kernel for each file and folder. Devices were looked at above,
 # and a link only leads to something that is looked at itself. In /proc, what belongs to the command's
-# own processes is left out, and the file with the last process number, which counts only those.
+# own processes is left out, and the file with the last process number, which counts only those. This
+# would miss a file of its own that it must first give itself the right to change. That is possible only
+# on a disk that is neither covered nor read-only, and GitHub's machines have none.
 own=(! -path /proc/sys/kernel/ns_last_pid)
 for place in "$(pwd -P)"/{,*/*/}node_modules /run /tmp /dev/shm; do
   if [ -e "$place" ]; then own+=(! -path "$place" ! -path "$place/*"); fi
