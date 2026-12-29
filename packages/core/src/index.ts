@@ -2,6 +2,7 @@ export * from './ids.js';
 export * from './access/authorise.js';
 export * from './credentials/index.js';
 export * from './events/events.js';
+export * from './mail/mail-password.js';
 export * from './mail/mail-presets.js';
 export * from './mail/mail-settings.js';
 export * from './places/places.js';

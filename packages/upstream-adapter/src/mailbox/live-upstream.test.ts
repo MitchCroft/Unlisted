@@ -1,6 +1,10 @@
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
+import { join } from 'node:path';
+import { checkMailPassword } from '@unlisted/core';
+import { FakeImapServer, FakeSmtpServer } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
 import type { MailEnvironment } from '../job-environment.js';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
@@ -464,6 +468,39 @@ describe
           expect(await person.refusal('fdb_send', { accept_warning: 'yes' })).toContain(reason);
           expect(await person.refusal('fdb_check_inbox')).toContain(reason);
           expect(person.savedState).toBe(before);
+        });
+
+        it('a password with every sign and a space at each end logs in, and an empty one counts as none', async (test) => {
+          const signs = Array.from({ length: 95 }, (_, index) => String.fromCharCode(32 + index));
+          const password = `${signs.join('')} `;
+          expect(checkMailPassword(password)).toEqual({ ok: true });
+
+          const person = await create(test, { brokers: [ALPHA] });
+          const login = { username: EMAIL, password };
+          const smtp = await FakeSmtpServer.start({ login });
+          test.onTestFinished(() => smtp.stop());
+          const imap = await FakeImapServer.start({ login });
+          test.onTestFinished(() => imap.stop());
+          const certificates = join(person.home, '..', 'signs.pem');
+          writeFileSync(certificates, smtp.certificatePem + imap.certificatePem);
+          const settings: MailEnvironment = {
+            FDB_SMTP_PORT: String(smtp.port),
+            FDB_IMAP_HOST: `localhost:${String(imap.port)}`,
+            FDB_MAIL_CA_FILE: certificates,
+          };
+
+          await person.writeLetters({ limit: '1' });
+          person.settings = { ...settings, FDB_SMTP_PASS: '' };
+          expect(await person.refusal('fdb_send', { accept_warning: 'yes' })).toContain(
+            'needs FDB_SMTP_PASS',
+          );
+          person.settings = { ...settings, FDB_SMTP_PASS: password.trim() };
+          expect(await person.refusal('fdb_check_inbox')).toContain('[AUTHENTICATIONFAILED]');
+
+          person.settings = { ...settings, FDB_SMTP_PASS: password };
+          await person.call('fdb_send', { accept_warning: 'yes' });
+          expect(smtp.messages).toHaveLength(1);
+          expect(await person.checkInbox()).toMatchObject({ new_replies: 0 });
         });
 
         it('a command says what is wrong and exits with 1', async (test) => {
