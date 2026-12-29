@@ -3,7 +3,7 @@
 ## For the owner (not for sending)
 
 - **Matters to Unlisted: medium.** You decided to send in small batches. A small limit does not give that today, so the app has to count the waiting follow-ups itself.
-- **Checked:** the send-path tests in #114 (in review): `send --limit 1` with two answers and two first letters waiting sent three.
+- **Checked:** the send-path tests in #114 (in review): `send --limit 1` with two answers and two first letters waiting sent three. The review of #114 confirmed that nothing else caps a run, and what a limit of 0 does.
 - **Not checked:** the change. It also changes `auto --send` and `send --limit 0`; the draft says how.
 - **Expect a discussion.** Letting follow-ups through may be on purpose, because they are part of a request that is already running.
 
@@ -13,7 +13,7 @@
 
 **The problem**
 
-`send --limit 1` can send any number of emails. The limit is applied to first letters only, and every waiting follow-up goes as well.
+`send --limit 1` can send any number of emails. The limit is applied to first letters only. Every waiting follow-up goes as well, and nothing else caps a run. `send --limit 0` sends all the follow-ups and no first letter.
 
 The `limit` of `fdb_send` is described as "How many (default 20)", so an assistant that passes 1 to try one letter can send dozens.
 

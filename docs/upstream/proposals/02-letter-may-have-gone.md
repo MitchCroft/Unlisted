@@ -15,9 +15,11 @@
 
 If the connection drops after the mail server has taken a letter, but before its "250 OK" arrives, the letter has gone and the tool does not know. It stays a draft, and the next `send` sends it again.
 
-The message says the opposite: "1 sent and recorded, then it stopped: … Run "send" again for the rest; nothing will be sent twice."
+If an earlier letter in that run was recorded, the message says the opposite: "1 sent and recorded, then it stopped: … Run "send" again for the rest; nothing will be sent twice."
 
-If it happens on the first letter, the message is only "That did not work: Connection unexpectedly closed", with no hint that a letter may be out.
+If it happens on the first letter of a run, the message is only "That did not work: Connection unexpectedly closed", with no hint that a letter may be out.
+
+If it happens right after a refused letter, the message names the refused one and says "nothing after it was tried", although the next letter may have gone.
 
 The 60-second timeout does the same with a slow server that has already taken the letter.
 
@@ -52,7 +54,7 @@ unsure = (trying + ' may have gone out: the connection was lost before your mail
           'run "sent ' + trying + '" before you run "send" again. Otherwise it is sent again.')
 ```
 
-Show that instead of "nothing will be sent twice", also when no letter was recorded before it. The docstrings of `send_all` and `smtp_send` make the same promise and would need the same exception.
+Show that instead of "nothing will be sent twice", also when no letter was recorded before it. The message for a server that hangs up after a refusal is written in `smtp_send`, and would need the same sentence about the next letter. The docstrings of `send_all` and `smtp_send` make the same promise and would need the same exception.
 
 A test for it, beside `test_a_connection_lost_half_way_never_causes_a_second_copy`:
 

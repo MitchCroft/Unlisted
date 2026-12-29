@@ -3,7 +3,7 @@
 ## For the owner (not for sending)
 
 - **Matters to Unlisted: high.** After one sent letter, upstream holds nothing back, so only the app's own record protects the person. The app must keep its own check even if this is merged.
-- **Checked:** the send-path tests in #114 (in review) show that one sent letter is enough, although no answer is stored. That marking a letter as sent by hand has the same effect was read in the code, and upstream's own test relies on it.
+- **Checked:** the send-path tests in #114 (in review) show that one sent letter is enough, although no answer is stored. The review of #114 confirmed the same for a submitted form, and found nothing that brings the question back, not even changing the profile to another person. That marking a letter as sent by hand has the same effect was read in the code, and upstream's own test relies on it.
 - **Not checked:** the change. Some upstream tests mark a letter as sent and then send more, so they may need the answer added.
 - **Expect a discussion.** The rule was made on purpose, for people who used the tool before the warning existed. The draft keeps that.
 
@@ -15,12 +15,13 @@
 
 The README says a scheduled `auto --send` "holds new first letters until you have answered" the warning about companies that may not have you yet.
 
-In fact one letter with a sent date counts as the answer, in `needs_letters_warning`. So these also count, though nobody was asked or the person said no:
+In fact one request with a sent date, outside a regional batch, counts as the answer, in `needs_letters_warning`. So these also count, though nobody was asked or the person said no:
 
 - one letter sent by hand from the send page and recorded with `sent`
+- a form you submitted yourself and recorded with `sent`, although no letter has gone
 - a reply read for a letter that was still down as not sent, which records it as sent
 
-After that, every other first letter goes without the question. Someone who answers "N" to `send`, then picks one company and writes to it by hand, has the next scheduled run write to the rest.
+After that, every other first letter goes without the question, and nothing brings it back. Someone who answers "N" to `send`, then picks one company and writes to it by hand, has the next scheduled run write to the rest.
 
 The docstring gives the reason: someone who sent a letter before the warning existed has already made that choice. That is fair, but the code does not check when the letter went.
 
