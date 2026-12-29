@@ -43,4 +43,6 @@ npm run dev:web      run the web app
 
 Work items are GitHub issues in `MitchCroft/Unlisted`, drafted in [docs/agents/backlog.md](docs/agents/backlog.md). Claim one, work in your own git worktree on an `agent/<issue>-<slug>` branch, stay inside the paths the issue owns, and open a small pull request. Details in [docs/agents/workflow.md](docs/agents/workflow.md).
 
+Anything you notice that is not part of your issue goes into a new issue (template "Found during other work"), with a link to what you were doing; do not fix it silently and do not leave it unrecorded. When you finish, list the issues you unblock in your pull request. Details are in [docs/agents/workflow.md](docs/agents/workflow.md).
+
 When something is unclear, check [docs/research/requirements-log.md](docs/research/requirements-log.md) for what the owner asked and decided, then ask the owner rather than guess.

@@ -12,6 +12,7 @@ packages/
   core/              Pure domain: ids, ports (interfaces), access check, status mapping, events. No I/O.
   upstream-adapter/  The ONLY code that knows upstream: environment, subprocess, MCP calls, state.json reading
   testing/           Fakes and test helpers shared by every package (fake clock, fake gateway, recording logger)
+  repo-automation/   Repository housekeeping run by GitHub Actions (marks issues ready when their dependencies close); depends on nothing else
 docs/                Design, research, architecture, agent workflow
 fixtures/            Recorded upstream states and the reply corpus (real behaviour, not invented)
 tools/reference-lab/ Python scripts from the research, kept as a reference for the TypeScript test helpers
@@ -56,6 +57,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`.
 - `web`: a placeholder shell that proves the shared types reach the browser.
 - `testing`: fakes for each existing port.
+- `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow.
 
 ## Build order
 

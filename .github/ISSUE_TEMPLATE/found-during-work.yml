@@ -1,0 +1,27 @@
+name: Found during other work
+description: Something an agent or person noticed while working on a different task
+labels: [found-during-work, needs-triage]
+body:
+  - type: input
+    id: origin
+    attributes:
+      label: Found while working on
+      description: The issue or pull request you were on, for example `#12`.
+    validations:
+      required: true
+  - type: textarea
+    id: finding
+    attributes:
+      label: What you found
+      description: What is wrong or missing, where (file and line, or screen), and how you know. Do not paste real personal data, letters, replies or credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested fix, if you have one
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: How to tell it is fixed
+      description: The first commit of the fix is a failing test. Say what that test shows.

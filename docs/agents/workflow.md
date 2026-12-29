@@ -24,6 +24,23 @@ The owner's GitHub project "Unlisted" (project number 2, board layout) tracks ev
 - Record anything learned about upstream (new behaviour, a surprise) in [../research/upstream-findings.md](../research/upstream-findings.md) in the same pull request, with a characterization test.
 - If the design doc is wrong or incomplete, fix `docs/design.md` in your pull request and say so in the description. The repository copy is the source of truth.
 
+## Things you find along the way
+
+Work you find that is not part of your issue is recorded, not dropped and not quietly fixed.
+
+1. Search open and closed issues first (`gh api search/issues -f q='repo:MitchCroft/Unlisted <keywords>'`). If it is already there, add a comment with what you saw instead of opening a duplicate.
+2. Otherwise open a new issue with the "Found during other work" template. Name the issue or pull request you were on, say where you saw it and how you know, and keep personal data out. It gets the labels `found-during-work` and `needs-triage` automatically. The owner triages it, sets labels, paths and dependencies, and may add `ready`.
+3. Do not fix it in your pull request unless it blocks your acceptance tests. If it does, say so in the pull request and keep the fix in its own commit.
+4. Findings about upstream's behaviour are different: record those in [../research/upstream-findings.md](../research/upstream-findings.md) in your pull request, as the rules above say.
+
+Anything left undone from your own issue becomes a new issue the same way, with the link to your pull request.
+
+## Finishing a task
+
+1. Before opening the pull request, list the open issues whose "Depends on" includes your issue (`gh api 'repos/MitchCroft/Unlisted/issues?state=open&per_page=100'` and look at the bodies). Put them in the description under "Unblocks: #N, #M".
+2. After your work merges, do not wait for the owner. A repository automation (`.github/workflows/unblock.yml`) gives `ready` to any open issue whose dependencies are all closed, and leaves a comment saying so. It skips issues that already have `ready`, that carry `needs-owner`, or that list no dependencies.
+3. If you have time left in your session, read the issues you listed under "Unblocks". If one is missing owned paths or acceptance tests ("Not fixed yet"), add them in a comment so the next agent can start at once. Do not edit another agent's claimed issue.
+
 ## Definition of done
 
 A pull request is ready when all of these hold:
@@ -41,6 +58,12 @@ A pull request is ready when all of these hold:
 - Another agent or the owner reviews. A reviewer checks the definition of done, the dependency rules in `eslint.config.js`, and that the isolation rules from the design doc still hold.
 - Merge by squash after CI passes. The owner merges anything that changes security-sensitive code (access check, secret handling, job environment) or the upstream adapter's supported versions.
 
+## Tooling notes for cloud sessions
+
+- Pull requests and issues go through the REST API. `gh pr create` uses GraphQL and is refused in cloud sessions. Use `gh api repos/MitchCroft/Unlisted/pulls -f title=... -f head=... -f base=main -f body=...`.
+- Agents cannot change repository settings, branch protection or the project board. Ask the owner.
+- If a test run is killed for lack of memory, run `npx vitest run --maxWorkers=2` and run `eslint`, `prettier` and the tests as separate commands.
+
 ## Safety rules for every agent
 
 - Never send real mail, contact real brokers, or use real mailboxes. Tests use fakes and `example.org` addresses.
@@ -51,4 +74,4 @@ A pull request is ready when all of these hold:
 
 ## Labels
 
-`ready` (can be started), `blocked` (waiting on another issue), `phase-0`, `phase-1`, `phase-2`, `phase-3`, `adapter`, `core`, `server`, `web`, `security`, `docs`, `upstream-contribution`, `needs-owner`.
+`ready` (can be started; added automatically when dependencies close), `blocked` (waiting on another issue), `found-during-work` (noticed while doing other work), `needs-triage` (the owner has not reviewed it yet), `phase-0`, `phase-1`, `phase-2`, `phase-3`, `adapter`, `core`, `server`, `web`, `security`, `docs`, `upstream-contribution`, `needs-owner`.
