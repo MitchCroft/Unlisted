@@ -8,7 +8,7 @@ const message = (password: unknown): string => {
 };
 
 /** Every character from the space to `~`: the ones that a login can carry. */
-const PLAIN = Array.from({ length: 95 }, (_, index) => String.fromCharCode(32 + index)).join('');
+const PLAIN = Array.from({ length: 95 }, (_, index) => String.fromCharCode(32 + index));
 
 const UNUSABLE = {
   'a letter with an accent': '\u00e4',
@@ -34,13 +34,13 @@ const UNUSABLE = {
 } as const;
 
 describe('[mail-password] a password that can log in is accepted', () => {
-  it.each([...PLAIN])('accepts %j, alone and in the middle', (character) => {
+  it.each(PLAIN)('accepts %j, alone and in the middle', (character) => {
     expect(checkMailPassword(character)).toEqual({ ok: true });
     expect(checkMailPassword(`synthetic${character}password`)).toEqual({ ok: true });
   });
 
   it.each([
-    PLAIN,
+    PLAIN.join(''),
     'abcd efgh ijkl mnop',
     ' synthetic password ',
     '   ',
