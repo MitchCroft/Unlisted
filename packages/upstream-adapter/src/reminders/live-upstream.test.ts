@@ -153,6 +153,7 @@ describe
 
       it('does not start the 14 days again when a receipt comes after the reminder', async (test) => {
         const [person, letter] = await reminded(test);
+        change(person, letter, { reminded: daysAgo(DAYS_AFTER_REMINDER - 1) });
         const { remindedAt } = await person.request(letter);
         expect(await reply(person, letter, RECEIPT)).toMatchObject({ kind: 'received' });
         expect(await person.request(letter)).toMatchObject({ state: 'acknowledged', remindedAt });
@@ -167,6 +168,7 @@ describe
         change(person, letter, { reminded: daysAgo(DAYS_AFTER_REMINDER - 1) });
         const { remindedAt } = await person.request(letter);
         await person.receiveIdDemand(letter);
+        expect(await person.request(letter)).toMatchObject({ state: 'answered', remindedAt });
         expect(await queued(person)).toEqual(['answer-wants_id']);
         expect(await isNamedAfter(DAYS_AFTER_REMINDER + 1, person, letter)).toBe(false);
 
