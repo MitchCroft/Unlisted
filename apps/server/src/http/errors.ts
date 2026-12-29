@@ -28,9 +28,11 @@ export function errorReplies(logger: Logger): ErrorReplies {
   const log = failureLog(logger);
   const answer = (error: unknown, request: FastifyRequest, reply: FastifyReply): void => {
     if (reply.raw.headersSent) {
-      // Too late for a reply, whatever the status. Cutting the connection shows that a part is missing.
+      // Too late for a reply, whatever the status.
       log.once('A request failed', error, request, reply);
-      reply.raw.destroy();
+      // Cutting the connection shows that a part is missing. An answer that ended may still be on
+      // its way, and is complete.
+      if (!reply.raw.writableEnded) reply.raw.destroy();
       return;
     }
     useLastResort(request, reply, log);
@@ -101,12 +103,14 @@ const CLOSED_EARLY = 'ERR_STREAM_PREMATURE_CLOSE';
 /**
  * Whether the error only says that the person closed the page or lost the connection. A stream that
  * stops too early gives the same code. But then the connection is still there, or was closed by us
- * because of that error, which the socket remembers.
+ * because of that error, which the socket remembers. And once the whole answer was sent, nobody left
+ * it early: Node calls it destroyed then too.
  */
 function personLeft(error: unknown, reply: FastifyReply): boolean {
   return (
     property(error, 'code') === CLOSED_EARLY &&
     reply.raw.destroyed &&
+    !reply.raw.writableFinished &&
     property(property(reply.request.raw.socket, 'errored'), 'code') !== CLOSED_EARLY
   );
 }
@@ -292,6 +296,9 @@ export function describeError(error: unknown, request: FastifyRequest): ErrorDes
   };
 }
 
+/** Real names and codes are shorter. Anything longer would only fill the log. */
+const LONGEST_NAME = 64;
+
 /** Comes from the class itself. What is set on the error, such as `name`, can be anything. */
 function classOf(error: Error): string {
   let prototype: unknown;
@@ -302,7 +309,7 @@ function classOf(error: Error): string {
   }
   const type = property(prototype, 'constructor');
   const name = typeof type === 'function' ? property(type, 'name') : undefined;
-  return typeof name === 'string' ? name : 'Error';
+  return typeof name === 'string' ? name.slice(0, LONGEST_NAME) : 'Error';
 }
 
 /** Such as `ENOENT`, `FST_ERR_VALIDATION` or `23505`, which is how Postgres writes one. */
@@ -313,7 +320,7 @@ function codeOf(error: unknown): string | undefined {
   let current = error;
   for (let depth = 0; depth < 5 && isError(current); depth += 1) {
     const code = property(current, 'code');
-    if (typeof code === 'string' && CODE.test(code)) return code;
+    if (typeof code === 'string' && code.length <= LONGEST_NAME && CODE.test(code)) return code;
     current = property(current, 'cause');
   }
   return undefined;
