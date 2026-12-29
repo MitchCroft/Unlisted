@@ -33,6 +33,13 @@ jobs:
           - 127.0.0.1:5433:5432
         options: *postgres-options
     steps:
+      # Only saves time. The last step searches the whole disk for socket files, which is slow the first
+      # time a disk is read. This reads the same folders in the background while the other steps run. Its
+      # output is thrown away, so it cannot change that search, and it does no harm if it is still running.
+      - name: Read the disk in advance
+        run: >-
+          nohup find / '(' -path /proc -o -path /var -o -path /usr/local/lib/android ')' -prune
+          -o -type s -print > /dev/null 2>&1 < /dev/null &
       # The last step runs upstream's code, so this job keeps no token on disk and saves no npm cache:
       # other workflows, with more rights, would use that cache.
       - uses: actions/checkout@v7
