@@ -206,6 +206,10 @@ export interface UpstreamRequest {
    */
   readonly reminderAfterDays?: number;
   readonly answer: AnswerProgress;
+  /**
+   * Means nothing once the request has a result, such as `done`, `refused` or `no_record`. It can
+   * still be `not_written` then, although no reminder comes.
+   */
   readonly reminder: ReminderProgress;
   /** When a reminder was written, or when it went. Only `reminder` says which. */
   readonly remindedAt?: Date;

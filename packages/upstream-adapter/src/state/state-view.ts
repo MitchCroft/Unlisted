@@ -23,7 +23,7 @@ export interface RequestView extends Omit<
   /** What has been answered so far, for example `wants_id` or `final_notice`. */
   readonly answers: readonly string[];
   readonly sentIds: readonly string[];
-  /** The state to return to, while `form_blocked` or `form_followup`. */
+  /** The state to return to, while `form_blocked` or `form_followup`. In any other it is out of date. */
   readonly formPrevious?: string;
   /** True when the request goes through the broker's form (input to `mapStatus`). */
   readonly hasFormSheet: boolean;

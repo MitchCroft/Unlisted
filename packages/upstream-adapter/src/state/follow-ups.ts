@@ -64,7 +64,9 @@ function reminderOf(
     case 'sent':
       return outlook === 'does no more' ? 'no_further' : 'sent';
     case 'on the forms page': {
-      const waits = state === 'form' || formPrevious === 'form';
+      // Upstream leaves `form_previous` behind when a reply takes the request out of these two states.
+      const isOnHold = state === 'form_blocked' || state === 'form_followup';
+      const waits = state === 'form' || (isOnHold && formPrevious === 'form');
       return waits && outlook !== 'does no more' ? 'queued' : 'none';
     }
     default:
