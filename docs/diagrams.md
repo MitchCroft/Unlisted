@@ -37,7 +37,8 @@ stateDiagram-v2
   sent: Sent and waiting, or Form submitted and waiting (sent, acknowledged)
   form: Form needed (form)
   answered: Answer drafted (answered)
-  done: They say deleted (done)
+  reminder: Reminder ready (a reminder waits in the mail queue)
+  done: They say deleted, or They say it is done (done, own phone company)
   no_record: They say they hold nothing (no_record)
   refused: Refused twice (refused)
   form_blocked: Form problem, try again or find a different way (form_blocked)
@@ -46,6 +47,7 @@ stateDiagram-v2
   opted_out_form: They say you are opted out. Deletion not confirmed (suppressed, asked by form)
   opt_out_done: They say you are opted out (suppressed, own phone company)
   id_wall: Their only form demands ID (id_wall)
+  no_result: No result after the reminder
   complaint: Complaint steps (from chase)
   [*] --> draft
   draft --> sent: send
@@ -67,7 +69,10 @@ stateDiagram-v2
   form_followup --> sent: follow-up goes
   form --> id_wall: demands ID, no email address
   id_wall --> complaint
-  sent --> complaint: 14 days after the one reminder
+  sent --> reminder: waiting time is over
+  reminder --> sent: reminder goes
+  sent --> no_result: 14 days after the one reminder, where there is a regulator
+  no_result --> complaint
 ```
 
-Colour key used in the app: you act (draft, form, answered, form_blocked, form_followup), waiting on the broker (sent, opted_out), they say it is resolved (done, no_record, opted_out_form, opt_out_done), needs escalation (refused, id_wall, complaint). A broker bounce with no form on file ends as `bounced`. Brokers that said done or nothing held are asked again after upstream's re-ask interval, so those two states are not permanent. An `answered` request whose answer has gone, or was set aside, waits on the broker like a sent one, although upstream still calls it `answered`.
+Colour key used in the app: you act (draft, form, answered, form_blocked, form_followup, reminder), waiting on the broker (sent, opted_out), they say it is resolved (done, no_record, opted_out_form, opt_out_done), needs escalation (refused, id_wall, no_result, complaint). A broker bounce with no form on file ends as `bounced`. Brokers that said done or nothing held are asked again after upstream's re-ask interval, so those two states are not permanent. An `answered` request whose answer has gone, or was set aside, waits on the broker like a sent one, although upstream still calls it `answered`. The two states about the reminder are the app's own: upstream leaves such a request as it was (`sent`, `acknowledged`, `answered` or `suppressed`). A reminder that autopilot will send does not need the person, so the request stays with the broker.
