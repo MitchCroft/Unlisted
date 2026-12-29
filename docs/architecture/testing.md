@@ -19,6 +19,7 @@ The principles are in [../design.md](../design.md), Testing strategy. This is th
 | Adapter contract       | Vitest against a temporary `FDB_HOME` and the pinned upstream                                       | `live-upstream.test.ts` in `packages/upstream-adapter` (more tests coming) |
 | Provider contract      | One shared suite per port, run against each implementation                                          | Beside the port in `packages/testing` (planned)                            |
 | Integration            | Server, worker, database and adapter with a test SMTP/IMAP server, mock OIDC provider and fake ntfy | `apps/server` (planned)                                                    |
+| Sandbox                | Each attempt with and without the launcher                                                          | `packages/upstream-adapter/src/sandbox`                                    |
 | Isolation and security | Start-up gate: every route declares its access. Matrix from the route list (planned)                | `apps/server/src/http/access`, `http/isolation` (planned)                  |
 | End-to-end UI          | Playwright, phone-sized screen                                                                      | `apps/web` (planned)                                                       |
 | Replay                 | Reply corpus; letter snapshots (planned)                                                            | `fixtures/reply-corpus` and `packages/upstream-adapter/src/reply-corpus`   |
@@ -58,6 +59,19 @@ What the current versions change about writing tests here:
 - **A config file with a `test` block imports `defineConfig` from `vitest/config`,** not from `vite`, which does not know the `test` key. This includes `apps/web/vite.config.ts`.
 - **jest-dom matchers are registered once,** by `import '@testing-library/jest-dom/vitest'` in `apps/web/src/test-setup.ts`. That import also supplies their types, and jest-dom 8 only supports Vitest 5, so raise the two together.
 - **Use a current Node 22** (`.nvmrc` picks the newest). `jsdom` 29 needs 22.13 or newer and ESLint's dependencies need 22.18. `jsdom` 30 and later need 22.22.2, which is why it stays at 29.
+
+## The sandbox
+
+A launcher limits what a job of upstream can use ([decision 0009](decisions/0009-job-sandbox.md)). Jobs do not start through it yet. Its tests are in `packages/upstream-adapter/src/sandbox`.
+
+**They need Linux with glibc, and Python 3.** The limits on files need Landlock (Linux 5.13 or newer, switched on), and those on network ports need Linux 6.7. What your machine cannot do is skipped, and a line that starts with `SKIPPED:` says what and why. In GitHub Actions the tests fail instead. A launcher that does not work for any other reason always fails.
+
+- **A refusal proves nothing by itself.** `attempts.test-helper.py` tries what a job needs and what it must not be able to do. It runs once on its own and then through the launcher. In GitHub Actions every attempt has to succeed on its own; elsewhere a line names the ones that did not. To add an attempt, add a function there: no other list has to change. If GitHub's machine refuses it to everybody, name it in `REFUSED_TO_ALL_IN_CI` in `launcher.test.ts`, with the reason.
+- **Attempts are safe on your machine.** They touch only files that the test made and `neighbour.test-helper.py`, a second program that the test starts. Where an attempt reaches every process, it uses signal 0, which only asks.
+- **Every refused call is on two lists**, the launcher's and `REFUSED_CALLS` in `launcher.test.ts`. A test compares them and has the kernel refuse each call, so that one which gets lost is noticed.
+- **The file rules must hold with every version of Landlock.** The attempts run with each older version that this kernel can stand in for, and a test compares the files beside the job's folder before and after.
+- **Other kernels are pretended.** `kernel.test-helper.py` starts a program for which the kernel seems to lack something, to have an older Landlock, or to say "done" and do nothing. A new check in the launcher gets a test like that, which also shows that the job has not run.
+- **Not covered here:** what upstream itself needs. The live upstream tests will show that once they start through the launcher ([#248](https://github.com/MitchCroft/Unlisted/issues/248)).
 
 ## Fakes
 

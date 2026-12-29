@@ -1,0 +1,105 @@
+import { chmodSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { checkSandbox } from './check.js';
+import { sandboxOnThisMachine } from './sandbox-for-tests.test-helper.js';
+import { onOtherKernel, Workplace, type OtherKernel } from './sandbox-runs.test-helper.js';
+
+const machine = await sandboxOnThisMachine();
+const python = machine?.python ?? '';
+const landlock = machine?.landlock ?? 0;
+
+/** Every test starts programs, which can take a while on a busy machine. */
+const SLOW = { timeout: 30_000 };
+
+describe.skipIf(machine === undefined)('[isolation-rule-5] the check of the sandbox', SLOW, () => {
+  let place: Workplace;
+
+  beforeEach(() => {
+    place = new Workplace();
+  });
+  afterEach(() => {
+    place.remove();
+  });
+
+  /** A program that starts Python on what looks like another kernel. */
+  function pythonOn(kernel: OtherKernel): string {
+    const { program, args } = onOtherKernel(python, kernel, { program: python, args: [] });
+    return standIn(
+      `os.execv(${JSON.stringify(program)}, ${JSON.stringify([program, ...args])} + sys.argv[1:])`,
+    );
+  }
+
+  /** A program that is started in the place of Python. */
+  function standIn(line: string): string {
+    const path = join(place.outside, 'program');
+    writeFileSync(path, `#!${python} -IS\nimport os, sys\n${line}\n`);
+    chmodSync(path, 0o700);
+    return path;
+  }
+
+  const answer = (number: number): OtherKernel => ({
+    answers: [{ call: 'landlock_create_ruleset', answer: number }],
+  });
+  const NOT_IN_KERNEL = answer(38);
+  const NOT_IN_FORCE: OtherKernel = { answers: [{ call: 'landlock_restrict_self', answer: 0 }] };
+
+  it.skipIf(landlock === 0).each([false, true])(
+    'says which limits hold on this machine (weaker protection accepted: %s)',
+    async (acceptWeaker) => {
+      const expected = { outcome: 'limited', files: true, ports: landlock >= 4, landlock };
+      expect(await checkSandbox({ python, acceptWeaker })).toEqual(expected);
+    },
+  );
+
+  it.skipIf(landlock < 3).each([
+    [3, false],
+    [4, true],
+  ])('says for version %i of Landlock whether ports are limited: %s', async (version, ports) => {
+    const kernel = { landlock: Math.min(version, landlock) };
+    const found = await checkSandbox({ python: pythonOn(kernel), acceptWeaker: false });
+    expect(found).toMatchObject({ outcome: 'limited', files: true, ports });
+  });
+
+  it('says what the system lacks, and that files are not limited once that is accepted', async () => {
+    const other = pythonOn(NOT_IN_KERNEL);
+    expect(await checkSandbox({ python: other, acceptWeaker: false })).toEqual({
+      outcome: 'no-support',
+      reason: 'Landlock, which limits files, is not part of this kernel',
+    });
+    expect(await checkSandbox({ python: other, acceptWeaker: true })).toEqual({
+      outcome: 'limited',
+      files: false,
+      ports: false,
+      landlock: 0,
+    });
+  });
+
+  it.skipIf(landlock === 0)(
+    'fails when the limits do not hold, even if weaker is accepted',
+    async () => {
+      const found = await checkSandbox({ python: pythonOn(NOT_IN_FORCE), acceptWeaker: true });
+      expect(found).toMatchObject({ outcome: 'failed' });
+      expect(found).toHaveProperty('reason', expect.stringContaining('the limits do not hold'));
+    },
+  );
+
+  it.each([
+    ['ends well and says nothing', 'pass', 'an unexpected answer'],
+    ['gives an answer of another shape', `print('{"files": 1}')`, 'an unexpected answer'],
+    ['ends without a reason', 'os._exit(100)', 'ended without saying why'],
+    ['is stopped', 'os.kill(os.getpid(), 9)', 'ended without saying why'],
+  ])('fails when Python %s', async (_, line, reason) => {
+    const found = await checkSandbox({ python: standIn(line), acceptWeaker: true });
+    expect(found).toHaveProperty('outcome', 'failed');
+    expect(found).toHaveProperty('reason', expect.stringContaining(reason));
+  });
+
+  it('fails when Python cannot be started, and names no path', async () => {
+    const missing = join(place.outside, 'none');
+    expect(await checkSandbox({ python: missing, acceptWeaker: true })).toEqual({
+      outcome: 'failed',
+      reason: 'Python could not be started',
+    });
+  });
+});

@@ -14,12 +14,14 @@ import {
 import type {
   AccountRole,
   AppEvent,
+  ConsentFor,
   EventKind,
   EventSeverity,
   JobArguments,
   JobKind,
   JobState,
   PersonRight,
+  StartingSet,
 } from '@unlisted/core';
 import type { AuditDetails, AuthProviderKind, Settings } from './types.js';
 
@@ -97,12 +99,41 @@ export const person = pgTable(
       .notNull()
       .references(() => account.id, { onDelete: 'restrict' }),
     displayName: text('display_name').notNull(),
+    fullName: text('full_name'),
+    email: text('email'),
+    otherEmails: json('other_emails').$type<readonly string[]>().notNull().default([]),
+    replyOnly: flag('reply_only').notNull().default(false),
+    city: text('city'),
+    region: text('region'),
+    country: text('country'),
     jurisdiction: text('jurisdiction'),
+    profileVersion: integer('profile_version').notNull().default(0),
+    startingSet: text('starting_set').$type<StartingSet>().notNull().default('people-search'),
     reviewMode: text('review_mode').notNull(),
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),
+    folderMadeAt: time('folder_made_at'),
   },
   (table) => [index('person_owner_idx').on(table.ownerAccountId)],
+);
+
+export const consent = pgTable(
+  'consent',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    profileVersion: integer('profile_version').notNull(),
+    givenBy: text('given_by').notNull(),
+    givenAt: time('given_at').notNull(),
+    givenFor: text('given_for').$type<ConsentFor>().notNull(),
+    wording: text('wording').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'consent_pk', columns: [table.personId, table.number] }),
+    check('consent_given_for_check', sql`${table.givenFor} in ('self', 'guardian')`),
+  ],
 );
 
 export const personAccess = pgTable(

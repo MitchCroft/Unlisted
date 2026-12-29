@@ -4,13 +4,16 @@ import {
   asAccountId,
   asJobId,
   asPersonId,
+  type Job,
   type JobRepository,
+  type JobResult,
   type NewJob,
   type PersonId,
 } from '@unlisted/core';
-import { FakeJobRepository } from '@unlisted/testing';
-import { eq, sql } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { FakeJobRepository, RecordingLogger } from '@unlisted/testing';
+import { eq, sql, type SQL } from 'drizzle-orm';
+import { describe, expect, it, vi } from 'vitest';
+import type { SqliteAppDatabase } from '../open-database.js';
 import { preparePostgres } from '../postgres.js';
 import {
   APP,
@@ -29,6 +32,7 @@ import {
   describeJobRepositoryContract,
   type JobRepositoryHarness,
 } from './job-repository-contract.js';
+import { runnerOn } from './test-support.js';
 
 const emptyPostgres = sharedPostgres();
 
@@ -120,7 +124,8 @@ describe('[job-cycle] a damaged row on SQLite costs at most that one job', () =>
   async function setUp(): Promise<{
     jobs: JobRepository;
     add: (id: string, personId: PersonId) => Promise<void>;
-    damage: (id: string, column: string, value: string | number) => void;
+    damage: (id: string, column: string, value: string | number | SQL) => void;
+    database: SqliteAppDatabase;
     claim: (mark: string) => Promise<string | undefined>;
   }> {
     const database = await openTestSqlite();
@@ -132,6 +137,7 @@ describe('[job-cycle] a damaged row on SQLite costs at most that one job', () =>
     const jobs = createJobRepository(database);
     return {
       jobs,
+      database,
       add: (id, personId) =>
         jobs.add({
           id: asJobId(id),
@@ -206,6 +212,93 @@ describe('[job-cycle] a damaged row on SQLite costs at most that one job', () =>
     damage('job-1', 'beat', value);
     expect(await jobs.failAbandoned(damaged, START)).toBe(true);
     expect((await jobs.listRunning()).map(({ id }) => id)).toEqual(['job-2']);
+  });
+
+  /** Bytes, which are no text even when they spell a word. */
+  const BYTES = sql`cast('mark' as blob)`;
+  /** It is read as another text, so nothing finds it again. */
+  const WRONG_BYTE = sql`cast(x'61ff6d' as text)`;
+  /** Much in SQLite takes text to end at the zero byte, and does not see what comes after it. */
+  const AFTER_ZERO = sql`cast(x'6100ff' as text)`;
+
+  it.each<[string, string, SQL]>([
+    ['bytes', 'mark', BYTES],
+    ['a wrong byte', 'mark', WRONG_BYTE],
+    ['a wrong byte after a zero byte', 'mark', AFTER_ZERO],
+    ['bytes', 'id', BYTES],
+    ['a wrong byte', 'id', WRONG_BYTE],
+    ['a wrong byte after a zero byte', 'id', AFTER_ZERO],
+  ])('when a running job has %s in its %s', async (_what, column, value) => {
+    const { jobs, add, damage, claim } = await setUp();
+    await add('job-1', ann);
+    await add('job-2', ben);
+    await claim('mark-1');
+    await claim('mark-2');
+    damage('job-1', column, value);
+    // The app that runs it is told that the job is not its own any more, and stops it.
+    expect(await jobs.beat({ id: asJobId('job-1'), mark: 'mark-1' })).toBe(false);
+    const listed = await jobs.listRunning();
+    expect(listed).toContainEqual({ id: 'job-2', mark: 'mark-2', beat: 0 });
+    const [damaged] = listed.filter(({ id }) => id !== 'job-2');
+    if (damaged === undefined) throw new Error('not listed');
+    // The same each time. Otherwise nobody could see that it gives no signs of life.
+    expect(typeof damaged.id).toBe('string');
+    expect(typeof damaged.mark).toBe('string');
+    expect(await jobs.listRunning()).toContainEqual(damaged);
+    expect(await jobs.failAbandoned(damaged, START)).toBe(true);
+    expect(await jobs.listRunning()).toEqual([{ id: 'job-2', mark: 'mark-2', beat: 0 }]);
+    await add('job-3', ann);
+    expect(await claim('mark-3')).toBe('job-3');
+  });
+
+  it.each<[string, SQL]>([
+    ['bytes', BYTES],
+    ['a wrong byte', WRONG_BYTE],
+    ['a wrong byte after a zero byte', AFTER_ZERO],
+  ])('when a waiting job has %s in its id', async (_what, value) => {
+    const { jobs, add, damage, claim } = await setUp();
+    await add('job-1', ann);
+    await add('job-2', ann);
+    damage('job-1', 'id', value);
+    // Whatever the claim says: the job is marked as running now, so the person is locked.
+    await claim('mark-1').catch(() => undefined);
+    const [damaged] = await jobs.listRunning();
+    if (damaged === undefined) throw new Error('not listed');
+    expect(await jobs.failAbandoned(damaged, START)).toBe(true);
+    expect(await claim('mark-2')).toBe('job-2');
+  });
+
+  it('and says in the log that a job with such a mark counts as failed', async () => {
+    const { add, damage, claim, database } = await setUp();
+    await add('job-1', ann);
+    await add('job-2', ann);
+    await claim('mark-1');
+    damage('job-1', 'mark', BYTES);
+    const logger = new RecordingLogger();
+    const started: string[] = [];
+    const handler = {
+      run: ({ id }: Job): Promise<JobResult> => {
+        started.push(id);
+        return Promise.resolve({ outcome: 'done' });
+      },
+    };
+    const runner = runnerOn(database, handler, { beatEveryMs: 5, pollEveryMs: 5 }, logger);
+    runner.start();
+    await vi.waitFor(() => {
+      expect(started).toEqual(['job-2']);
+    }, 10_000);
+    await runner.stop();
+    expect(database.db.get(sql`select state from job where id = 'job-1'`)).toEqual({
+      state: 'failed',
+    });
+    expect(logger.entries).toEqual([
+      {
+        level: 'warn',
+        message:
+          'A job was cut off: the app that ran it gave no sign of life any more. It counts as failed',
+        fields: { jobId: 'job-1' },
+      },
+    ]);
   });
 
   it.each<[string, string | number]>([
