@@ -16,6 +16,7 @@ const CUT_OFF = {
   curl: 'exit 6',
   readlink: 'echo $$',
   find: '',
+  id: 'exec /usr/bin/id "$@"',
 };
 
 // Really searches, but only /dev: a search of the whole disk can take a minute. Shared memory is a file
@@ -103,6 +104,11 @@ describe.skipIf(process.platform !== 'linux')(
         { readlink: 'exit 1' },
         'could not tell whose processes /proc shows',
       ],
+      [
+        '/proc gives an empty answer',
+        { readlink: '' },
+        'could not tell whose processes /proc shows',
+      ],
       ['there is a socket file', { find: 'echo /run/some.sock' }, 'socket files: /run/some.sock'],
       ['socket files cannot be looked for', { find: 'exit 1' }, 'could not look for socket files'],
     ])('stops before the command when %s', (_name, tools, message) => {
@@ -137,16 +143,18 @@ describe.skipIf(process.platform !== 'linux')(
     });
 
     // Root can list every folder, so there is nothing to find for it.
-    it.skipIf(process.getuid?.() === 0).each([
-      ['can be entered but not listed', 0o111],
-      ['is closed, but by the user, who can open it', 0o000],
-    ])('stops when a folder that %s could hide a socket file', (_name, mode) => {
+    it.skipIf(process.getuid?.() === 0).each<[string, number, Partial<typeof CUT_OFF>]>([
+      // The test cannot make a folder of someone else's, so the script is told that the user is another.
+      ["is someone else's and can be entered but not listed", 0o111, { id: 'echo 1' }],
+      ['is closed, but by the user, who can open it', 0o000, {}],
+    ])('stops when a folder that %s could hide a socket file', (_name, mode, tools) => {
       const folder = join(sharedMemory, 'closed');
       mkdirSync(folder);
       chmodSync(folder, mode);
-      const { status, stdout, stderr } = check({ find: SEARCH_DEV });
+      const { status, stdout, stderr } = check({ find: SEARCH_DEV, ...tools });
       chmodSync(folder, 0o700);
       expect(stderr).toContain(`${folder} (a folder that cannot be searched)\n`);
+      expect(stderr).toContain('add the folder to "hidden" in this script');
       expect(status).toBe(1);
       expect(stdout).toBe('');
     });

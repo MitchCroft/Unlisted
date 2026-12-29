@@ -75,7 +75,8 @@ done
 # The real disk could be changed through the /proc of the processes outside. There, /proc/self is not
 # the number this process has here. A subshell prints its own number and then becomes readlink.
 numbers=$(echo "$BASHPID" && exec readlink /proc/self) || fail 'could not tell whose processes /proc shows'
-[ "${numbers%%$'\n'*}" = "${numbers#*$'\n'}" ] || fail '/proc shows processes outside'
+[[ $numbers =~ ^([0-9]+)$'\n'([0-9]+)$ ]] || fail 'could not tell whose processes /proc shows'
+[ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] || fail '/proc shows processes outside'
 
 # Everywhere the command can go, on every file system; /proc holds no files of its own. A folder it can
 # enter but not list could hide a socket file, and so could a closed one of its own, which it can open.
@@ -85,7 +86,8 @@ sockets=$(
     -type d ! \( -readable -executable \) -prune \( -executable -o -uid "$(id -u)" \) \
     -printf '%p (a folder that cannot be searched)\n'
 ) || fail 'could not look for socket files'
-[ -z "$sockets" ] || fail "there are, or could be, socket files: $sockets"
+[ -z "$sockets" ] || fail "there are, or could be, socket files: $sockets
+If no test needs what is there, add the folder to \"hidden\" in this script. Do not skip the check."
 
 grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status || fail 'the command could gain rights'
 grep -q '^CapEff:[[:space:]]*0*$' /proc/self/status || fail 'the command has rights of its own'
