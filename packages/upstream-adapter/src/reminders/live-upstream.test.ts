@@ -27,6 +27,7 @@ const ALPHA: Broker = {
 const DAY = 86_400;
 const ID_DEMAND = 'Please send a copy of your government-issued photo ID.';
 const USE_FORM = 'Please use our online privacy request form.';
+const RECEIPT = 'We have received your request and will respond within 30 days.';
 const OPTED_OUT = 'You have been successfully opted out of the sale of your personal information.';
 
 interface Chased {
@@ -131,6 +132,69 @@ describe
           expect(await person.states([letter])).toEqual(['sent']);
         },
       );
+
+      /** Overdue, and its reminder went too. */
+      async function reminded(test: TestContext): Promise<[Person, Letter]> {
+        const [person, letter] = await overdue(test);
+        await chase(person);
+        await person.call('fdb_send');
+        expect(person.delivered).toEqual([ALPHA.email]);
+        return [person, letter];
+      }
+
+      /** Whether upstream names the regulator when the reminder went that many days ago. */
+      async function isNamedAfter(days: number, person: Person, letter: Letter): Promise<boolean> {
+        change(person, letter, { reminded: daysAgo(days) });
+        const { reminders, complaints } = await chase(person);
+        expect(reminders).toEqual([]);
+        expect(complaints.length).toBeLessThan(2);
+        return complaints.length > 0;
+      }
+
+      it('does not start the 14 days again when a receipt comes after the reminder', async (test) => {
+        const [person, letter] = await reminded(test);
+        const { remindedAt } = await person.request(letter);
+        expect(await reply(person, letter, RECEIPT)).toMatchObject({ kind: 'received' });
+        expect(await person.request(letter)).toMatchObject({ state: 'acknowledged', remindedAt });
+
+        expect(await isNamedAfter(DAYS_AFTER_REMINDER - 1, person, letter)).toBe(false);
+        expect(await isNamedAfter(DAYS_AFTER_REMINDER + 1, person, letter)).toBe(true);
+      });
+
+      it('does not start the 14 days again for a demand, but names nobody while the answer waits', async (test) => {
+        const [person, letter] = await reminded(test);
+        // The answer goes a day before the time is over.
+        change(person, letter, { reminded: daysAgo(DAYS_AFTER_REMINDER - 1) });
+        const { remindedAt } = await person.request(letter);
+        await person.receiveIdDemand(letter);
+        expect(await queued(person)).toEqual(['answer-wants_id']);
+        expect(await isNamedAfter(DAYS_AFTER_REMINDER + 1, person, letter)).toBe(false);
+
+        change(person, letter, { reminded: (remindedAt?.getTime() ?? 0) / 1000 });
+        await person.call('fdb_send');
+        expect(person.delivered).toHaveLength(2);
+        expect(await person.request(letter)).toMatchObject({ state: 'answered', remindedAt });
+        expect(await isNamedAfter(DAYS_AFTER_REMINDER - 1, person, letter)).toBe(false);
+        expect(await isNamedAfter(DAYS_AFTER_REMINDER + 1, person, letter)).toBe(true);
+      });
+
+      it('names nobody at exactly 14 days, and the regulator one second later', async (test) => {
+        const now = 1_798_545_600;
+        const still = installUpstream(
+          upstreamDirectory ?? '',
+          `import time\ntime.time = lambda: ${String(now)}.0\n`,
+        );
+        test.onTestFinished(still.remove);
+        const person = await Person.create(still.python, test.onTestFinished, { brokers: [ALPHA] });
+        const [letter] = await person.recordLetters();
+        if (letter === undefined) throw new Error('Expected a letter');
+
+        const fourteenDaysAgo = now - DAYS_AFTER_REMINDER * DAY;
+        change(person, letter, { due_at: now - 20 * DAY, reminded: fourteenDaysAgo });
+        expect(await chase(person)).toMatchObject({ reminders: [], complaints: [] });
+        change(person, letter, { reminded: fourteenDaysAgo - 1 });
+        expect((await chase(person)).complaints).toHaveLength(1);
+      });
 
       it('forgets a reminder that is set aside, and writes it again', async (test) => {
         const [person, letter] = await overdue(test);
