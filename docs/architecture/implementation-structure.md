@@ -12,7 +12,7 @@ packages/
   core/              Pure domain: ids, ports (interfaces), access check, status mapping, events, mail settings and presets. No I/O.
   upstream-adapter/  The ONLY code that knows upstream: environment, subprocess, MCP calls, state.json reading
   db/                Database: Drizzle schema and migrations for SQLite and Postgres, backup before migrating, repositories
-  jobs/              Upstream jobs: the folder of each person (queue, runner and per-person lock planned)
+  jobs/              Upstream jobs: the folder of each person, the queue and the runner
   testing/           Fakes and test helpers shared by every package (fake clock, fake gateway, recording logger)
   repo-automation/   Repository housekeeping run by GitHub Actions (marks issues ready when their dependencies close), and checks of the whole repository that run as tests; depends on nothing else
 docs/                Design, research, architecture, agent workflow
@@ -37,6 +37,7 @@ core ──► nothing
 
 - `packages/core` is pure. It may not import Node built-ins, Fastify, React or the database. A rule in `eslint.config.js` fails the build if it does. Anything that touches the outside world is a **port** (an interface in `core/src/ports`) with an implementation elsewhere.
 - Only `packages/upstream-adapter` may start subprocesses or mention upstream's commands, environment variables or `state.json` shape. Tests elsewhere may start this repository's own code as a separate process, but no other program.
+- `packages/db` does not depend on `packages/jobs`. Only its tests of a queue that several runners share import the runner, by its path.
 - Only `apps/server/src/compose.ts` (and `main.ts`) may choose concrete implementations. See [dependency-injection.md](dependency-injection.md).
 
 ## Ports (interfaces in `packages/core/src/ports`)
@@ -49,6 +50,8 @@ core ──► nothing
 | `SecretBox`            | Seal and open stored credentials                            | `AesGcmSecretBox` (AES-256-GCM)                                   | Real class with a fixed key |
 | `AccessRepository`     | Who owns a person, who has a grant                          | `SqliteAccessRepository`, `PostgresAccessRepository` (db)         | `FakeAccessRepository`      |
 | `CredentialRepository` | Mailboxes, and the sealed secrets of mailboxes and channels | `SqliteCredentialRepository`, `PostgresCredentialRepository` (db) | `FakeCredentialRepository`  |
+| `JobRepository`        | The job queue, with one running job per person              | `SqliteJobRepository`, `PostgresJobRepository` (db)               | `FakeJobRepository`         |
+| `Timers`               | Waits that do not depend on the time of day                 | `NodeTimers` (jobs)                                               | `FakeTimers`                |
 | `PersonFolders`        | Make and open a person's upstream folder                    | `DiskPersonFolders` (jobs)                                        | `FakePersonFolders`         |
 | `KnownPeople`          | Whose folder was made: asked and recorded by person folders | Planned (#167)                                                    | `FakeKnownPeople`           |
 | `UpstreamGateway`      | Run upstream for a person, and read what it recorded        | `SubprocessUpstreamGateway` (in parts: #166)                      | `FakeUpstreamGateway`       |
@@ -65,7 +68,8 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`, and `startServer`, which opens the database, listens and stops cleanly.
 - `web`: a placeholder shell that proves the shared types reach the browser.
 - `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories.
-- `jobs`: `DiskPersonFolders` (isolation rule 1). Nothing uses it yet.
+- `core/src/jobs`: what a job is, what its handler must do (`JobHandler`), and `checkJobArguments`, which keeps text out of job records.
+- `jobs`: `DiskPersonFolders` (isolation rule 1), `JobQueue` for requests that start a job, and `JobRunner`, which runs the jobs (isolation rule 4). Nothing uses them yet: the server starts the runner once there is a real handler (#170).
 - `testing`: fakes for each existing port, and local SMTP and IMAP servers (`FakeSmtpServer`, `FakeImapServer`) for testing mail without a real mailbox, and the guard that keeps tests from reaching other machines (`src/egress`).
 - `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow; the leak scan and the licence check, which run as tests (`src/checks`).
 
