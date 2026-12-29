@@ -366,7 +366,10 @@ export type MailProblem =
   | 'interrupted';
 
 export type UpstreamProblem =
-  /** Upstream does not accept what it was given. Nothing changed. */
+  /**
+   * Upstream does not accept what it was given. Nothing changed, except that upstream may have updated
+   * its broker list first.
+   */
   | 'refused'
   /** Another run holds the person's folder. Nothing changed. */
   | 'busy'

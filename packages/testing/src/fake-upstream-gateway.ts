@@ -173,7 +173,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   ): Promise<void> {
     const person = await this.begin('reportForm', personId, stop);
     const request = requestOf(person, ref);
-    const { state, sentAt, broker } = request;
+    const { state, sentAt } = request;
     if (problem === 'try-again') {
       if (state !== 'form_blocked') throw refused();
       goBack(request);
@@ -181,7 +181,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     }
     const waits = isFormWaiting(request);
     const isOpen = sentAt !== undefined && ['sent', 'acknowledged', 'answered'].includes(state);
-    const wentByMail = sentAt !== undefined && broker.email !== undefined;
+    const wentByMail = sentAt !== undefined && addressOf(request) !== undefined;
     if (problem === 'demands-id') {
       if (!waits && !(isOpen && request.via === 'form')) throw refused();
       if (wentByMail) answer(person, { ref, kind: 'wants_id' });
@@ -439,6 +439,8 @@ const whichRequest = (requests: readonly FakeRequest[]): AddReplyResult => ({
   mayAnswer: requests.map(({ ref }) => ref),
 });
 
+const addressOf = ({ movedTo, broker }: FakeRequest): string | undefined => movedTo ?? broker.email;
+
 const isFormWaiting = ({ state, via }: FakeRequest): boolean =>
   via === 'form' && (state === 'draft' || state === 'form');
 
@@ -452,9 +454,9 @@ const isLate = ({ state, via, dueAt, remindedAt }: FakeRequest, now: Date): bool
 
 function remind(person: FakePerson, request: FakeRequest, now: Date): void {
   request.remindedAt = now;
-  const { ref, broker, subject } = request;
+  const { ref, subject } = request;
   const text = 'I asked you to delete my personal information, and you did not answer.';
-  if (broker.email === undefined) {
+  if (addressOf(request) === undefined) {
     // It goes the way that the request went.
     request.state = 'form';
     request.text = text;
@@ -579,7 +581,7 @@ function answer(person: FakePerson, reply: BrokerReply): BrokerReply {
       subject: `Re: ${request.subject}`,
       text: 'You have asked for an identity document. I do not agree to send one.',
     };
-    if (request.broker.email === undefined) return { ...reply, unsendableAnswer: written };
+    if (addressOf(request) === undefined) return { ...reply, unsendableAnswer: written };
     person.followUps.push({ ref, followUp: 'answer-wants_id', kind: 'answer', ...written });
   } else if (['done', 'no_record', 'refused', 'suppressed', 'bounced'].includes(kind)) {
     request.state = kind;
@@ -599,11 +601,11 @@ function waitingFor(person: FakePerson): WaitingLetter[] {
     .filter(({ state, via }) => state === 'draft' && via === 'email')
     .map(({ ref, subject, text }) => ({ ref, kind: 'first-letter' as const, subject, text }));
   return [...followUps, ...first].map(({ subject, text, ...letter }) => {
-    const { broker, movedTo } = requestOf(person, letter.ref);
+    const request = requestOf(person, letter.ref);
     return {
       ...letter,
-      brokerName: broker.name,
-      to: movedTo ?? broker.email ?? '',
+      brokerName: request.broker.name,
+      to: addressOf(request) ?? '',
       subject,
       text,
       byHandOnly: false,
