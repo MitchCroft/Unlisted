@@ -5,7 +5,14 @@ import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
 import { openSqlite } from './sqlite.js';
-import { START, addMigration, readJournal, withTempFolder } from './test-support.js';
+import {
+  OWN_DATABASE_ADVICE,
+  START,
+  TABLE_NAMES_IN_USE,
+  addMigration,
+  readJournal,
+  withTempFolder,
+} from './test-support.js';
 
 interface Setup {
   readonly path: string;
@@ -159,6 +166,26 @@ describe('[migrations] SQLite migration that fails', () => {
     });
   });
 
+  it('says that another backup is needed when the references were broken before it', async () => {
+    await withDatabaseFile(async ({ path, run, start, withLater, backups }) => {
+      await start(await withLater());
+      run(`${DATA} DELETE FROM person`);
+      const bytes = await readFile(path);
+      for (const later of [WORKS, ['DELETE FROM account']]) {
+        const error: unknown = await start(await withLater(later)).catch((why: unknown) => why);
+        expect(String(error)).toContain(
+          'The database already had broken references in: person_access. The upgrade was undone, so',
+        );
+        expect(String(error)).toContain('Restore a backup from before the references broke');
+        // That version checks them at every start, so it would refuse this database as well.
+        expect(String(error)).not.toContain('Run the version of Unlisted that you used before');
+      }
+      expect((await readFile(path)).equals(bytes)).toBe(true);
+      expect(await backups()).toHaveLength(1);
+      await expect(start(await withLater())).rejects.toThrow('broken references in: person_access');
+    });
+  });
+
   it('may still repair references that were broken before it', async () => {
     await withDatabaseFile(async ({ run, start, withLater }) => {
       await start(await withLater());
@@ -173,6 +200,11 @@ const VERSION_TABLE =
 const NAME_TAKEN = 'The name database_version is already used by something else';
 const MISMATCH = 'version number does not match its migration history';
 const CHANGED = 'The table database_version has been changed';
+const HISTORY_TABLE =
+  'CREATE TABLE __drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)';
+const HISTORY_TAKEN = 'The name __drizzle_migrations is already used by something else';
+const UNUSABLE_HISTORY =
+  'The table __drizzle_migrations, which holds the migration history, cannot be used';
 /** Replaces the app's table by one with the same rows and other columns. */
 const rebuild = (columns: string): string => `
   ALTER TABLE database_version RENAME TO old_version;
@@ -231,10 +263,98 @@ describe('[database-version] SQLite database that is refused', () => {
       'CREATE TABLE database_version (label text)',
       'no version',
     ],
+    [
+      'a view has the name of the history',
+      `CREATE VIEW __drizzle_migrations AS SELECT 'a' AS hash, 1 AS created_at`,
+      HISTORY_TAKEN,
+    ],
+    [
+      'a view whose table is gone has the name of the history',
+      `CREATE TABLE marker (hash text, created_at numeric);
+        CREATE VIEW __drizzle_migrations AS SELECT * FROM marker; DROP TABLE marker`,
+      HISTORY_TAKEN,
+    ],
+    [
+      'a view whose table is gone has the name of the version table',
+      `CREATE TABLE marker (version integer);
+        CREATE VIEW database_version AS SELECT * FROM marker; DROP TABLE marker`,
+      NAME_TAKEN,
+    ],
+    [
+      'an index has the name of the history',
+      'CREATE TABLE other (hash text); CREATE INDEX __drizzle_migrations ON other (hash)',
+      HISTORY_TAKEN,
+    ],
+    [
+      'an index has the name of the history in capitals',
+      'CREATE TABLE other (hash text); CREATE INDEX __DRIZZLE_migrations ON other (hash)',
+      HISTORY_TAKEN,
+    ],
+    [
+      'a table has the name of the history in capitals',
+      HISTORY_TABLE.replace('__drizzle', '__DRIZZLE'),
+      HISTORY_TAKEN,
+    ],
+    [
+      'the history has no hash',
+      'CREATE TABLE __drizzle_migrations (id integer, created_at numeric)',
+      `${UNUSABLE_HISTORY} (hash is missing)`,
+    ],
+    [
+      'the history has other columns',
+      'CREATE TABLE __drizzle_migrations (label text)',
+      `${UNUSABLE_HISTORY} (hash is missing, created_at is missing)`,
+    ],
+    [
+      'the history is of another program that uses Drizzle',
+      `${HISTORY_TABLE}; INSERT INTO __drizzle_migrations VALUES (1, 'marker-5f1c', 1), (2, 'marker-6a2d', 2)`,
+      'The migration history in this database does not begin with the first step of Unlisted',
+    ],
   ])('is unchanged and not copied when %s', async (_case, create, message) => {
     await withDatabaseFile(async (setup) => {
       setup.run(create);
-      await expectRefused(setup, await setup.withLater(), message);
+      const shown = await expectRefused(setup, await setup.withLater(), message);
+      expect(shown).toContain(OWN_DATABASE_ADVICE);
+      expect(shown).not.toContain('marker');
+    });
+  });
+
+  it.each([
+    ...TABLE_NAMES_IN_USE,
+    ['a table in capitals', 'CREATE TABLE Account (label text)', 'account'] as const,
+  ])(
+    'is unchanged and not copied when %s has the name of another of its tables',
+    async (_case, create, names) => {
+      await withDatabaseFile(async (setup) => {
+        setup.run(create);
+        const shown = await expectRefused(
+          setup,
+          await setup.withLater(),
+          `already used in this database: ${names}.`,
+        );
+        expect(shown).not.toContain('marker');
+      });
+    },
+  );
+
+  it('is unchanged and not copied when all of its history is gone', async () => {
+    await withDatabaseFile(async (setup) => {
+      await setup.start(await setup.withLater());
+      setup.run(`${DATA} DROP TABLE __drizzle_migrations; DROP TABLE database_version`);
+      await expectRefused(
+        setup,
+        await setup.withLater(),
+        'If they are the tables of Unlisted, its migration history is gone. Restore a backup',
+      );
+    });
+  });
+
+  it('is not one with a trigger called account, because triggers have names of their own', async () => {
+    await withDatabaseFile(async ({ path, run, start, withLater }) => {
+      run(`CREATE TABLE other (label text);
+        CREATE TRIGGER account AFTER INSERT ON other BEGIN SELECT 1; END`);
+      await start(await withLater());
+      expect(contents(path)[4]).toHaveLength(current);
     });
   });
 
@@ -248,6 +368,35 @@ describe('[database-version] SQLite database that is refused', () => {
       setup.run(DATA + rebuild(columns));
       await expectRefused(setup, await setup.withLater(WORKS), message);
       await expectRefused(setup, await setup.withLater(), message);
+    });
+  });
+
+  it.each([
+    ['hash is missing', 'ALTER TABLE __drizzle_migrations RENAME hash TO checksum'],
+    ['created_at is missing', 'ALTER TABLE __drizzle_migrations DROP COLUMN created_at'],
+    [
+      'created_at has another type',
+      `ALTER TABLE __drizzle_migrations DROP COLUMN created_at;
+        ALTER TABLE __drizzle_migrations ADD created_at text`,
+    ],
+  ])('is unchanged and not copied when, in the history, %s', async (problem, change) => {
+    await withDatabaseFile(async (setup) => {
+      await setup.start(await setup.withLater());
+      setup.run(`${DATA} ${change}`);
+      await expectRefused(setup, await setup.withLater(WORKS), `${UNUSABLE_HISTORY} (${problem})`);
+      await expectRefused(setup, await setup.withLater(), `${UNUSABLE_HISTORY} (${problem})`);
+    });
+  });
+
+  it('is not one with a trigger that has a name of the app, because triggers have their own', async () => {
+    await withDatabaseFile(async ({ path, run, start, withLater }) => {
+      const triggers = ['database_version', '__drizzle_migrations'].map(
+        (name) => `CREATE TRIGGER ${name} AFTER INSERT ON other BEGIN SELECT 1; END;`,
+      );
+      run(`CREATE TABLE other (label text); ${triggers.join(' ')}`);
+      await start(await withLater());
+      await start(await withLater(WORKS));
+      expect(contents(path)[4]).toHaveLength(current + 1);
     });
   });
 

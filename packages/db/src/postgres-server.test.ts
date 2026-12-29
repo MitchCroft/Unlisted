@@ -14,9 +14,19 @@ import {
   preparePostgres,
   type PostgresAppDatabase,
   type PostgresConnection,
+  type PostgresPrepareOptions,
 } from './postgres.js';
 import { account } from './schema/postgres.js';
-import { APP, addMigration, seedAccounts, withTempFolder } from './test-support.js';
+import {
+  APP,
+  POSTGRES_NAMES_IN_USE,
+  addMigration,
+  keepFirstMigrations,
+  readJournal,
+  seedAccounts,
+  wholeDatabase,
+  withTempFolder,
+} from './test-support.js';
 
 /**
  * Opt-in: needs a real Postgres server and a user that may create databases. Each test makes a
@@ -157,6 +167,528 @@ describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', ()
       });
       await expect(cutOff).rejects.toThrow();
       await expect(preparePostgres(connect(), APP)).resolves.toMatchObject({ dialect: 'postgres' });
+    });
+  });
+});
+
+interface SharedDatabase {
+  /** The user that owns the server. */
+  readonly admin: pg.Client;
+  /** Connects as an ordinary user, whose name is also `user`. */
+  readonly connectAsUser: (searchPath?: string) => PostgresConnection;
+  readonly user: string;
+}
+
+/** A database that the app's user, who is not the owner, shares with other programs. */
+async function withOrdinaryUser(run: (shared: SharedDatabase) => Promise<void>): Promise<void> {
+  const user = `unlisted_test_user_${String(process.pid)}`;
+  await withServerDatabase(async (_connect, url) => {
+    const admin = new pg.Client({ connectionString: url });
+    await admin.connect();
+    const open: PostgresConnection[] = [];
+    try {
+      await admin.query(`CREATE ROLE ${user} LOGIN PASSWORD 'synthetic'`);
+      await admin.query(`GRANT CREATE ON DATABASE ${new URL(url).pathname.slice(1)} TO ${user}`);
+      const connectAsUser = (searchPath?: string): PostgresConnection => {
+        const own = new URL(url);
+        own.username = user;
+        own.password = 'synthetic';
+        if (searchPath !== undefined) {
+          own.searchParams.set('options', `-c search_path=${searchPath}`);
+        }
+        const connection = connectPostgres(own.href, new RecordingLogger());
+        open.push(connection);
+        return connection;
+      };
+      await run({ admin, connectAsUser, user });
+    } finally {
+      await Promise.all(open.map((connection) => connection.close()));
+      await admin.query(`DROP OWNED BY ${user} CASCADE`);
+      await admin.query(`DROP ROLE ${user}`);
+      await admin.end();
+    }
+  });
+}
+
+describe.skipIf(serverUrl === undefined)('[database-version] real Postgres server', () => {
+  const noBackup = (): Promise<void> => Promise.reject(new Error('the backup step ran'));
+  const backup = (): Promise<void> => Promise.resolve();
+
+  /** The error of a start that changed nothing. Without a backup step in `options`, none may run. */
+  async function refused(
+    admin: pg.Client,
+    connection: PostgresConnection,
+    options: Partial<PostgresPrepareOptions> = {},
+  ): Promise<unknown> {
+    const before = await wholeDatabase(admin);
+    const error: unknown = await preparePostgres(connection, {
+      ...APP,
+      backup: noBackup,
+      ...options,
+    }).catch((reason: unknown) => reason);
+    expect(await wholeDatabase(admin)).toEqual(before);
+    // The server hides a message with quotes, because it may come from a library.
+    expect(String(error)).not.toContain('"');
+    return error;
+  }
+
+  const refusal = async (...start: Parameters<typeof refused>): Promise<string> =>
+    String(await refused(...start));
+
+  it.each(POSTGRES_NAMES_IN_USE)(
+    'refuses a database before the backup step: %s',
+    async (_case, create, message) => {
+      await withServerDatabase(async (connect, url) => {
+        const admin = new pg.Client({ connectionString: url });
+        await admin.connect();
+        try {
+          await admin.query(create);
+          const shown = await refusal(admin, connect());
+          expect(shown).toContain(message);
+          expect(shown).not.toMatch(/marker|61400000000/);
+        } finally {
+          await admin.end();
+        }
+      });
+    },
+  );
+
+  it.each([
+    [
+      'the schema of the history',
+      'CREATE SCHEMA drizzle; CREATE TABLE drizzle.__drizzle_migrations (hash text, created_at bigint)',
+    ],
+    [
+      'the history itself',
+      `CREATE SCHEMA drizzle; CREATE TABLE drizzle.__drizzle_migrations (hash text, created_at bigint);
+        GRANT USAGE ON SCHEMA drizzle TO PUBLIC`,
+    ],
+    [
+      'the version table',
+      `CREATE TABLE database_version (version integer, app_version text, applied_at timestamptz(3))`,
+    ],
+  ])('says what is in the way when its user may not read %s', async (_case, create) => {
+    await withOrdinaryUser(async ({ admin, connectAsUser }) => {
+      await admin.query(`GRANT CREATE ON SCHEMA public TO PUBLIC; ${create}`);
+      const shown = await refusal(admin, connectAsUser());
+      expect(shown).toContain('The Postgres user that Unlisted connects as may not read');
+      expect(shown).toContain('use a database of its own for Unlisted');
+      expect(shown).not.toContain('query failed');
+    });
+  });
+
+  it.each([
+    ['its schema is not in the search path', 'SELECT 1', 'other'],
+    ['its user may not use the schema', 'REVOKE USAGE ON SCHEMA public FROM PUBLIC', undefined],
+  ])('says where to look when %s', async (_case, hide, searchPath) => {
+    await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+      await admin.query(
+        `GRANT CREATE ON SCHEMA public TO ${user}; CREATE SCHEMA other AUTHORIZATION ${user}`,
+      );
+      await preparePostgres(connectAsUser(), APP);
+      await admin.query(`REVOKE CREATE ON SCHEMA public FROM ${user}; ${hide}`);
+      const shown = await refusal(admin, connectAsUser(searchPath));
+      expect(shown).toContain('cannot see its table database_version');
+      expect(shown).toContain('Correct the search path or the rights of the user');
+    });
+  });
+
+  it.each([0, 1, 2])(
+    'upgrades version %i also when a later schema of the search path has a table of the same name',
+    async (version) => {
+      await withTempFolder(async (older) => {
+        await cp(migrationsFolderFor('postgres'), older, { recursive: true });
+        await keepFirstMigrations(older, version);
+        await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+          await admin.query(`GRANT CREATE ON SCHEMA public TO ${user}`);
+          const connect = (): PostgresConnection => connectAsUser('public,other');
+          if (version > 0) {
+            await preparePostgres(connect(), { ...APP, migrationsFolder: older });
+          }
+          // The user may look in the schema, but not read the table.
+          await admin.query(`
+            CREATE SCHEMA other;
+            GRANT USAGE ON SCHEMA other TO ${user};
+            CREATE TABLE other.database_version (label text);
+          `);
+          const { db, schema } = await preparePostgres(connect(), { ...APP, backup });
+          const { entries } = await readJournal(migrationsFolderFor('postgres'));
+          expect(await db.$count(schema.databaseVersion)).toBe(entries.length);
+          await preparePostgres(connect(), { ...APP, backup: noBackup });
+        });
+      });
+    },
+  );
+
+  it.each([
+    ['its upgrade from version 1 put it there', 1, 'SELECT 1'],
+    ['it was moved', 2, 'ALTER TABLE public.database_version SET SCHEMA own'],
+    ['another program has a table called account', 2, 'CREATE TABLE own.account (label text)'],
+  ])(
+    'upgrades with its version table and its other tables in two schemas or behind one: %s',
+    async (_case, version, change) => {
+      await withTempFolder(async (folder) => {
+        const [older, later] = [`${folder}/older`, `${folder}/later`] as const;
+        await cp(migrationsFolderFor('postgres'), older, { recursive: true });
+        await keepFirstMigrations(older, version);
+        await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+        await addMigration(later, '9999_later', ['CREATE TABLE later (id integer)']);
+        for (const searchPath of ['own,public', 'public,own']) {
+          await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+            await admin.query(
+              `GRANT CREATE ON SCHEMA public TO ${user}; CREATE SCHEMA own AUTHORIZATION ${user}`,
+            );
+            await preparePostgres(connectAsUser('public'), { ...APP, migrationsFolder: older });
+            await preparePostgres(connectAsUser('own,public'), { ...APP, backup });
+            await admin.query(change);
+            await preparePostgres(connectAsUser(searchPath), { ...APP, backup: noBackup });
+            const upgrade = { ...APP, migrationsFolder: later };
+            await preparePostgres(connectAsUser(searchPath), { ...upgrade, backup });
+            await preparePostgres(connectAsUser(searchPath), { ...upgrade, backup: noBackup });
+          });
+        }
+      });
+    },
+  );
+
+  it('refuses a first start clearly when public has the name and another schema comes first', async () => {
+    await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+      await admin.query(`
+        CREATE SCHEMA own AUTHORIZATION ${user};
+        CREATE TABLE public.database_version (label text);
+      `);
+      expect(await refusal(admin, connectAsUser('own,public'))).toContain(
+        'The table database_version has no version column',
+      );
+    });
+  });
+
+  /** Makes the app's database in `public` as the ordinary user, at an earlier version if given. */
+  async function withAppDatabase(
+    version: number | undefined,
+    run: (shared: SharedDatabase) => Promise<void>,
+  ): Promise<void> {
+    await withTempFolder(async (older) => {
+      await cp(migrationsFolderFor('postgres'), older, { recursive: true });
+      if (version !== undefined) await keepFirstMigrations(older, version);
+      await withOrdinaryUser(async (shared) => {
+        const { admin, connectAsUser, user } = shared;
+        await admin.query(`
+          GRANT CREATE ON SCHEMA public TO ${user};
+          CREATE SCHEMA own AUTHORIZATION ${user};
+          CREATE SCHEMA other AUTHORIZATION ${user};
+        `);
+        await preparePostgres(connectAsUser('public'), { ...APP, migrationsFolder: older });
+        await run(shared);
+      });
+    });
+  }
+
+  it.each([undefined, 'own,public', 'own', 'none'])(
+    'refuses a first start that would not make its tables in public: search path %s',
+    async (searchPath) => {
+      await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+        await admin.query(`
+          GRANT CREATE ON SCHEMA public TO ${user};
+          CREATE SCHEMA own AUTHORIZATION ${user};
+          CREATE SCHEMA AUTHORIZATION ${user};
+        `);
+        const shown = await refusal(admin, connectAsUser(searchPath));
+        expect(shown).toContain('Its tables have to be in the schema public');
+        expect(shown).toContain('Put public first in the search path');
+        expect(shown).not.toContain(user);
+        await preparePostgres(connectAsUser('public,own'), APP);
+      });
+    },
+  );
+
+  it.each([
+    ['own,other,public', 'CREATE TABLE other.database_version (label text)'],
+    ['own', 'SELECT 1'],
+    ['own,public', 'DROP TABLE public.database_version'],
+  ])(
+    'does not give an empty app beside the old data when the history is gone: search path %s',
+    async (searchPath, change) => {
+      await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
+        await admin.query(`DROP SCHEMA drizzle CASCADE; ${change}`);
+        const shown = await refusal(admin, connectAsUser(searchPath));
+        expect(shown).toContain('If Unlisted has used this database before');
+        expect(shown).toContain('Restore a backup');
+      });
+    },
+  );
+
+  it.each(['public,other', 'public,own,other'])(
+    'does not give an empty app when the tables were moved as well: search path %s',
+    async (searchPath) => {
+      await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
+        await admin.query(`
+          DROP SCHEMA drizzle CASCADE;
+          DO $$ DECLARE name text; BEGIN
+            FOR name IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
+              EXECUTE format('ALTER TABLE public.%I SET SCHEMA other', name);
+            END LOOP;
+          END $$;
+        `);
+        const shown = await refusal(admin, connectAsUser(searchPath));
+        expect(shown).toContain('version number does not match its migration history');
+        expect(shown).toContain('Restore a backup');
+      });
+    },
+  );
+
+  it.each([
+    [
+      'an account and a database_version',
+      `CREATE TABLE other.account (label text);
+        CREATE TABLE other.database_version (version integer, label text)`,
+    ],
+    [
+      'a database_version with the same columns',
+      `CREATE TABLE other.database_version
+        (version integer, app_version text, applied_at timestamptz(3))`,
+    ],
+  ])('starts beside another program that has %s later in the path', async (_case, create) => {
+    await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+      await admin.query(`
+        GRANT CREATE ON SCHEMA public TO ${user};
+        CREATE SCHEMA other;
+        GRANT USAGE ON SCHEMA other TO ${user};
+        ${create};
+      `);
+      await preparePostgres(connectAsUser('public,other'), { ...APP, backup });
+      await preparePostgres(connectAsUser('public,other'), { ...APP, backup: noBackup });
+    });
+  });
+
+  it.each([
+    ['version 1', 1, 'SELECT 1'],
+    [
+      'version 1, beside a table called account of another program',
+      1,
+      'CREATE TABLE own.account (label text)',
+    ],
+    ['version 1, beside a type called job', 1, `CREATE TYPE own.job AS ENUM ('one')`],
+    [
+      'version 2, whose version table is in sight',
+      2,
+      'ALTER TABLE public.database_version SET SCHEMA own',
+    ],
+  ])('says so when an upgrade does not find the tables: %s', async (_case, version, change) => {
+    await withAppDatabase(version, async ({ admin, connectAsUser }) => {
+      await admin.query(change);
+      const shown = await refusal(admin, connectAsUser('own'));
+      expect(shown).toContain('does not find the tables that this upgrade changes: job');
+      expect(shown).toContain('Correct the search path');
+      await preparePostgres(connectAsUser('own,public'), { ...APP, backup });
+    });
+  });
+
+  const INSERT_RIGHTS = 'INSERT on drizzle.__drizzle_migrations, INSERT on database_version';
+  it.each([
+    ['may not create schemas', 0, 'REVOKE CREATE ON DATABASE', 'CREATE on the database'],
+    ['may not create tables', 0, 'REVOKE CREATE ON SCHEMA public', 'CREATE on the schema public'],
+    [
+      'may not create the version table',
+      1,
+      'REVOKE CREATE ON SCHEMA public',
+      'CREATE on the schema public',
+    ],
+    [
+      'may only read',
+      2,
+      'read',
+      `CREATE on the schema drizzle, ${INSERT_RIGHTS}, ownership of the table job`,
+    ],
+    ['may do everything but does not own the tables', 2, 'all', 'ownership of the table job'],
+  ])('names the missing rights when its user %s', async (_case, version, rights, missing) => {
+    await withAppDatabase(version, async ({ admin, connectAsUser, user }) => {
+      const { rows } = await admin.query<{ name: string }>('SELECT current_database() AS name');
+      const kind = { read: 'SELECT', all: 'ALL' }[rights];
+      await admin.query(
+        kind === undefined
+          ? `${rights.replace('DATABASE', `DATABASE ${rows[0]?.name ?? ''}`)} FROM ${user}`
+          : `REASSIGN OWNED BY ${user} TO CURRENT_USER;
+              GRANT ${kind === 'ALL' ? 'ALL' : 'USAGE'} ON SCHEMA public, drizzle TO ${user};
+              GRANT ${kind} ON ALL TABLES IN SCHEMA public, drizzle TO ${user};
+              GRANT ${kind} ON ALL SEQUENCES IN SCHEMA drizzle TO ${user}`,
+      );
+      const shown = await refusal(admin, connectAsUser());
+      // Later migrations may alter more tables, which come after these.
+      expect(shown).toContain(`may not do what this upgrade needs. It lacks: ${missing}`);
+      expect(shown).not.toContain('query failed');
+      // Or the user could be given the table of another program, which the upgrade would then change.
+      expect(shown).toContain(
+        'If its search path finds a table of another program before one of Unlisted, correct the ' +
+          'search path instead.',
+      );
+    });
+  });
+
+  it('names the right to make tables for every upgrade that makes one', async () => {
+    await withTempFolder(async (later) => {
+      await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+      await addMigration(later, '9999_later', ['CREATE TABLE "later" (id integer)']);
+      await withAppDatabase(undefined, async ({ admin, connectAsUser, user }) => {
+        await admin.query(`
+          REVOKE CREATE ON SCHEMA public FROM ${user};
+          ALTER SCHEMA own OWNER TO CURRENT_USER;
+          GRANT USAGE ON SCHEMA own TO ${user};
+        `);
+        const upgrade = { migrationsFolder: later };
+        expect(await refusal(admin, connectAsUser('public'), upgrade)).toContain(
+          'It lacks: CREATE on the schema public.',
+        );
+        // The name of another schema can say something about another program.
+        expect(await refusal(admin, connectAsUser('own,public'), upgrade)).toContain(
+          'It lacks: CREATE on the first schema of its search path.',
+        );
+        await admin.query(`GRANT CREATE ON SCHEMA public TO ${user}`);
+        await preparePostgres(connectAsUser('public'), { ...APP, ...upgrade, backup });
+      });
+    });
+  });
+
+  it('upgrades for a user who may add only the columns that the app writes', async () => {
+    await withAppDatabase(2, async ({ admin, connectAsUser, user }) => {
+      await admin.query(`
+        ALTER SCHEMA drizzle OWNER TO CURRENT_USER;
+        GRANT USAGE, CREATE ON SCHEMA drizzle TO ${user};
+        ALTER TABLE drizzle.__drizzle_migrations OWNER TO CURRENT_USER;
+        GRANT SELECT, INSERT (hash, created_at) ON drizzle.__drizzle_migrations TO ${user};
+        GRANT USAGE ON ALL SEQUENCES IN SCHEMA drizzle TO ${user};
+        ALTER TABLE database_version OWNER TO CURRENT_USER;
+        GRANT SELECT, INSERT (version, app_version, applied_at) ON database_version TO ${user};
+      `);
+      await preparePostgres(connectAsUser(), { ...APP, backup });
+    });
+  });
+
+  it('does not take a table of another program for one that the upgrade makes itself', async () => {
+    await withTempFolder(async (later) => {
+      await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+      await addMigration(later, '9999_later', [
+        'CREATE TABLE "later" (id integer)',
+        'ALTER TABLE "later" ADD label text',
+      ]);
+      await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+        await admin.query(`
+          GRANT CREATE ON SCHEMA public TO ${user};
+          CREATE SCHEMA other;
+          GRANT USAGE ON SCHEMA other TO ${user};
+          CREATE TABLE other.job (label text);
+          CREATE TABLE other.later (label text);
+        `);
+        await preparePostgres(connectAsUser('public,other'), { ...APP, backup });
+        const upgrade = { ...APP, migrationsFolder: later, backup };
+        await preparePostgres(connectAsUser('public,other'), upgrade);
+      });
+    });
+  });
+
+  it('starts for a user who may only read when nothing has to be upgraded', async () => {
+    await withAppDatabase(undefined, async ({ admin, connectAsUser, user }) => {
+      await admin.query(`
+        REASSIGN OWNED BY ${user} TO CURRENT_USER;
+        REVOKE CREATE ON SCHEMA public FROM ${user};
+        GRANT USAGE ON SCHEMA drizzle TO ${user};
+        GRANT SELECT ON ALL TABLES IN SCHEMA public, drizzle TO ${user};
+      `);
+      await preparePostgres(connectAsUser(), { ...APP, backup: noBackup });
+    });
+  });
+
+  it.each([
+    ['CREATE INDEX "job_later"\n  ON "job" ("id")', 'CREATE INDEX job_later'],
+    ['CREATE INDEX "job_later" ON "job" ("id");', 'CREATE INDEX job_later ON job (id)'],
+  ])(
+    'says plainly that a right was missing when only the upgrade itself could show it: %j',
+    async (statement, step) => {
+      await withTempFolder(async (later) => {
+        await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+        await addMigration(later, '9999_later', [statement]);
+        await withAppDatabase(undefined, async ({ admin, connectAsUser, user }) => {
+          // The user owns the tables, but a new index also needs this right.
+          await admin.query(`REVOKE CREATE ON SCHEMA public FROM ${user}`);
+          const upgrade = { migrationsFolder: later, backup };
+          const error = await refused(admin, connectAsUser(), upgrade);
+          expect(String(error)).toContain(
+            `may not do what this upgrade needs. It was refused at: ${step}. The upgrade was undone`,
+          );
+          expect(error).toHaveProperty('cause', expect.any(PostgresQueryError));
+          expect(error).toHaveProperty('cause.code', '42501');
+        });
+      });
+    },
+  );
+
+  it('upgrades for a user who owns the tables only through another role', async () => {
+    await withAppDatabase(2, async ({ admin, connectAsUser, user }) => {
+      const owner = `${user}_owner`;
+      await admin.query(`CREATE ROLE ${owner}; GRANT ${owner} TO ${user}`);
+      try {
+        await admin.query(`
+          ALTER SCHEMA drizzle OWNER TO ${owner};
+          ALTER TABLE drizzle.__drizzle_migrations OWNER TO ${owner};
+          ALTER TABLE database_version OWNER TO ${owner};
+          ALTER TABLE job OWNER TO ${owner};
+        `);
+        await preparePostgres(connectAsUser(), { ...APP, backup });
+      } finally {
+        await admin.query(`REASSIGN OWNED BY ${owner} TO CURRENT_USER; DROP ROLE ${owner}`);
+      }
+    });
+  });
+
+  it('names the ownership that its user has only after a change of role', async () => {
+    await withAppDatabase(2, async ({ admin, connectAsUser, user }) => {
+      const owner = `${user}_owner`;
+      await admin.query(`CREATE ROLE ${owner}; GRANT ${owner} TO ${user} WITH INHERIT FALSE`);
+      try {
+        await admin.query(`ALTER TABLE job OWNER TO ${owner}`);
+        expect(await refusal(admin, connectAsUser())).toContain(
+          'It lacks: ownership of the table job',
+        );
+      } finally {
+        await admin.query(`REASSIGN OWNED BY ${owner} TO CURRENT_USER; DROP ROLE ${owner}`);
+      }
+    });
+  });
+
+  it('upgrades version 1 beside a type called database_version in public', async () => {
+    await withTempFolder(async (older) => {
+      await cp(migrationsFolderFor('postgres'), older, { recursive: true });
+      await keepFirstMigrations(older, 1);
+      await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+        await admin.query(
+          `GRANT CREATE ON SCHEMA public TO ${user}; CREATE SCHEMA own AUTHORIZATION ${user}`,
+        );
+        await preparePostgres(connectAsUser('public'), { ...APP, migrationsFolder: older });
+        await admin.query(`CREATE TYPE public.database_version AS ENUM ('one')`);
+        // The app makes its table in the first schema, where the type is not in the way.
+        await preparePostgres(connectAsUser('own,public'), { ...APP, backup });
+        await preparePostgres(connectAsUser('own,public'), { ...APP, backup: noBackup });
+        expect(await refusal(admin, connectAsUser('public'))).toContain('cannot see its table');
+      });
+    });
+  });
+
+  it('still finds its tables in public after a schema is put in front of it', async () => {
+    await withTempFolder(async (older) => {
+      await cp(migrationsFolderFor('postgres'), older, { recursive: true });
+      await keepFirstMigrations(older, 1);
+      await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+        await admin.query('GRANT CREATE ON SCHEMA public TO PUBLIC');
+        await preparePostgres(connectAsUser(), { ...APP, migrationsFolder: older });
+        await preparePostgres(connectAsUser(), { ...APP, backup });
+        await admin.query(`CREATE SCHEMA AUTHORIZATION ${user}`);
+        await preparePostgres(connectAsUser(), { ...APP, backup: noBackup });
+        // Losing the history must not look like a new database and give an empty app.
+        await admin.query('DROP SCHEMA drizzle CASCADE');
+        expect(await refusal(admin, connectAsUser())).toContain(
+          'version number does not match its migration history',
+        );
+      });
     });
   });
 });

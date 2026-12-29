@@ -3,7 +3,7 @@ import { connect, createServer, type AddressInfo, type Server } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { FakeSmtpServer, RecordingLogger } from '@unlisted/testing';
+import { FakeSmtpServer, NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
 import { PackageFolderVersionReader } from '../install/index.js';
 import type { MailEnvironment } from '../job-environment.js';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
@@ -84,6 +84,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       new UpstreamMcpClient({ command: upstreamMcpCommand(upstream.python), logger }).withSession(
         { home, mail: settings, inherited: { PATH: '/usr/bin:/bin' } },
         work,
+        NEVER_STOPS,
       );
 
     async function call(

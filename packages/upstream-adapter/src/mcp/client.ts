@@ -1,6 +1,6 @@
 import { access, constants, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import type { Logger } from '@unlisted/core';
+import { UpstreamError, type Logger, type StopSignal } from '@unlisted/core';
 import { buildJobEnvironment, type JobEnvironmentInput } from '../job-environment.js';
 import { UpstreamMcpError } from './errors.js';
 import { JsonRpcProcess, type McpCommand } from './json-rpc-process.js';
@@ -17,6 +17,12 @@ export function upstreamMcpCommand(python: string): McpCommand {
   // -I keeps the current folder and Python's own environment variables from replacing the package.
   return { program: python, args: ['-I', '-m', 'fuck_data_brokers', 'mcp'] };
 }
+
+/**
+ * How long a server gets to stop by itself before it is killed. When the app stops, it gives a job 6.5
+ * seconds to end (`stopWithinMs` in packages/jobs), and this has to leave some of that over.
+ */
+export const STOP_GRACE_MS = 3_000;
 
 /** Every upstream tool takes text, also for numbers ("20") and choices ("yes"). */
 export type ToolArguments = Readonly<Record<string, string>>;
@@ -37,7 +43,7 @@ export interface UpstreamMcpClientOptions {
   readonly logger: Logger;
   /** How long starting up and each call may take. */
   readonly timeoutMs?: number;
-  /** How long the server gets to stop by itself before it is killed. */
+  /** Replaces `STOP_GRACE_MS`. */
   readonly stopGraceMs?: number;
 }
 
@@ -51,24 +57,29 @@ export class UpstreamMcpClient {
 
   constructor(private readonly options: UpstreamMcpClientOptions) {
     this.timeoutMs = options.timeoutMs ?? 120_000;
-    this.stopGraceMs = options.stopGraceMs ?? 5_000;
+    this.stopGraceMs = options.stopGraceMs ?? STOP_GRACE_MS;
   }
 
   /**
    * Starts a server, does the work and stops the server. It settles only once the process has
    * ended, so the caller can then let another job use the same folder. The person's folder must
    * exist: upstream would take a missing one, such as an unmounted volume, for a new person.
+   *
+   * After `stop` it still settles only once the process has ended, and that is soon. When the work was
+   * done by then, its result stands.
    */
   async withSession<T>(
     job: JobEnvironmentInput,
     work: (session: McpSession) => Promise<T>,
+    stop: StopSignal,
   ): Promise<T> {
     try {
-      return await this.runSession(job, work);
+      return await this.runSession(job, work, stop);
     } catch (error) {
-      if (error instanceof UpstreamMcpError) {
+      // Neither message has anything from upstream or from a library in it.
+      if (error instanceof UpstreamMcpError || error instanceof UpstreamError) {
         this.options.logger.warn('Upstream job failed', {
-          failure: error.failure,
+          failure: error instanceof UpstreamError ? error.problem : error.failure,
           reason: error.message,
         });
       }
@@ -79,6 +90,7 @@ export class UpstreamMcpClient {
   private async runSession<T>(
     job: JobEnvironmentInput,
     work: (session: McpSession) => Promise<T>,
+    stop: StopSignal,
   ): Promise<T> {
     const { command, logger } = this.options;
     const environment = buildJobEnvironment(job);
@@ -89,7 +101,14 @@ export class UpstreamMcpClient {
         "Upstream was not started: the person's folder is missing or cannot be opened",
       );
     }
+    if (stop.aborted) {
+      throw new UpstreamMcpError('cancelled', 'Upstream was not started: the job was told to stop');
+    }
     const server = new JsonRpcProcess(command, environment, job.home, this.stopGraceMs);
+    const cancel = (): void => {
+      server.cancel();
+    };
+    stop.addEventListener('abort', cancel, { once: true });
     try {
       await server.request(
         'initialize',
@@ -121,6 +140,7 @@ export class UpstreamMcpClient {
       });
     } finally {
       await server.close();
+      stop.removeEventListener('abort', cancel);
     }
   }
 }

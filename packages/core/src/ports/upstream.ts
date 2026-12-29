@@ -1,27 +1,104 @@
+import type { Secret } from '../credentials/secret.js';
 import type { PersonId, RequestRef } from '../ids.js';
+import type { StopSignal } from '../jobs/job-handler.js';
+import type { MailSettings } from '../mail/mail-settings.js';
+import type { AnswerProgress, ReminderProgress } from '../status/status-mapping.js';
 
 /**
  * The only boundary that knows about the upstream tool (fuck-data-brokers). The real implementation
  * lives in packages/upstream-adapter and runs upstream as one subprocess per job, with a scrubbed
  * environment and the person's own folder as FDB_HOME. Nothing outside the adapter may mention
  * upstream's commands, environment variables or state.json shape.
+ *
+ * Every method first asks `PersonFolders` for the person's folder, and passes on its
+ * `PersonFolderError`. So a folder that is gone never looks like "nothing was sent yet".
+ * A method that does not finish its work throws an `UpstreamError`. Sending and reading mail can stop
+ * halfway, so there the reason is part of the result.
+ *
+ * The caller holds the person's lock. Only `readRecord` can also be used while a job is running. During
+ * a send, a letter may then be gone already and still be read as waiting.
+ *
+ * Every method but `readRecord` starts upstream, so it has to be given the signal that tells it to
+ * stop. It settles only when upstream's process has really ended, also after `stop`, and starts none
+ * when it was told before. It is then `not-finished`, or `interrupted` for sending and reading mail.
+ * What was done until then may be saved.
  */
 export interface UpstreamGateway {
-  /** Create or update the person's upstream profile. */
-  setProfile(personId: PersonId, profile: PersonProfile): Promise<void>;
-  /** Refresh lists and write the next batch of letters and reminders. Never sends. */
-  prepare(personId: PersonId): Promise<PrepareResult>;
-  /** Send what is queued. Upstream sends its whole queue; there is no per-request send. */
-  sendQueued(personId: PersonId, options: SendOptions): Promise<SendResult>;
-  /** Read the mailbox, classify replies, queue answers and notices. */
-  readReplies(personId: PersonId): Promise<ReadRepliesResult>;
-  /** Current requests for a person, read from upstream's files. */
-  listRequests(personId: PersonId): Promise<readonly UpstreamRequest[]>;
+  /**
+   * Creates or replaces the person's details. Rewrites the letter or form text of each request of
+   * which nothing has gone yet, and drops it when the broker does not cover the new place. Once
+   * something of a request went, all that waits for it keeps the old details: its follow-ups, the text
+   * for a form that the broker asked for, and its letter when that goes again. Some places also make
+   * upstream set follow-ups aside.
+   */
+  setProfile(personId: PersonId, profile: PersonProfile, stop: StopSignal): Promise<void>;
+  /**
+   * Refreshes the broker list and writes the next letters, forms and reminders. Never sends. When it
+   * fails, what it wrote until then waits like the rest, and the next time goes on from there.
+   */
+  prepare(personId: PersonId, what: PrepareOptions, stop: StopSignal): Promise<PrepareResult>;
+  /**
+   * Throws a waiting letter away. For a first letter this also leaves the broker out from now on. For
+   * an answer the request stays, and no new one comes before the broker writes again. A reminder is
+   * written again by the next `prepare`.
+   *
+   * `refused` if it does not wait, or not as it was `shown`. Also for what upstream has no way to set
+   * aside: a letter that goes again (its request has a `sentAt`), a form that the broker asked for or
+   * that a reminder became, and a first letter while something of another request waits for the same
+   * broker, which would go with it.
+   */
+  setAside(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void>;
+  /**
+   * The person sent this letter by hand, or submitted the form of this request. `refused` if it does
+   * not wait, or not as it was `shown`, so doing it twice changes nothing.
+   */
+  markSent(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void>;
+  /** The forms that wait for the person, with the page of each. Writes no new ones. */
+  listForms(personId: PersonId, stop: StopSignal): Promise<readonly WaitingForm[]>;
+  /**
+   * What went wrong with a broker's form. This can write a follow-up, or a letter in its place.
+   * `refused` if upstream's new broker list changed what waits for the request in the same moment.
+   */
+  reportForm(
+    personId: PersonId,
+    ref: RequestRef,
+    problem: FormProblem,
+    stop: StopSignal,
+  ): Promise<void>;
+  /** Reads a reply that the person pasted, and writes an answer if one is needed. */
+  addReply(personId: PersonId, reply: PastedReply, stop: StopSignal): Promise<AddReplyResult>;
+  /**
+   * Sends what waits. Upstream sends its whole queue; there is no per-request send. Throws only when
+   * no letter was tried. After that, whatever goes wrong is part of the result, also when the person's
+   * folder or record is gone since.
+   */
+  sendQueued(
+    personId: PersonId,
+    mailbox: MailboxLogin,
+    what: SendOptions,
+    stop: StopSignal,
+  ): Promise<SendResult>;
+  /** Reads the mailbox, classifies replies, writes answers and notices. */
+  readReplies(
+    personId: PersonId,
+    mailbox: MailboxLogin,
+    stop: StopSignal,
+  ): Promise<ReadRepliesResult>;
+  /** Everything upstream has recorded about the person. Reads a file, and runs nothing. */
+  readRecord(personId: PersonId): Promise<UpstreamRecord>;
 }
 
 export interface PersonProfile {
   readonly name: string;
+  /** Letters go from this address, and answers come back to it. */
   readonly email: string;
+  /** Other addresses that brokers may know the person by. None of them is `email`. */
+  readonly otherEmails?: readonly string[];
+  /**
+   * `email` is used for these requests only. Letters then ask brokers to search by `otherEmails`, of
+   * which there must be at least one, and not to add `email` to their records.
+   */
+  readonly replyOnly?: boolean;
   readonly city?: string;
   readonly region?: string;
   readonly country?: string;
@@ -29,32 +106,343 @@ export interface PersonProfile {
   readonly place: string;
 }
 
-export interface SendOptions {
-  /** Answers the first-letter warning. Without it upstream holds first letters. */
-  readonly acceptFirstLetterWarning: boolean;
-  readonly limit?: number;
+export interface PrepareOptions {
+  /** `people-search` is the small set to start with: sites that show people's details to anyone. */
+  readonly brokers: 'people-search' | 'all';
+  /** At most this many new first letters. */
+  readonly letters?: number;
+  /** At most this many new forms. */
+  readonly forms?: number;
 }
 
+/** How many of each were written. */
 export interface PrepareResult {
-  readonly written: number;
+  readonly letters: number;
+  readonly forms: number;
+  readonly reminders: number;
 }
 
-export interface SendResult {
-  readonly sent: number;
-  readonly heldForConsent: number;
-  readonly refused: number;
+/** Names one letter of a person. No two that wait have the same one. */
+export interface LetterId {
+  readonly ref: RequestRef;
+  /** Upstream's name for a follow-up. Left out, this is the first letter or the form. */
+  readonly followUp?: string;
 }
 
-export interface ReadRepliesResult {
-  readonly matched: number;
+/** A letter that is written and has not gone. */
+export interface WaitingLetter extends LetterId {
+  /** `other` is a follow-up of a kind that the app does not know. It is sent like the others. */
+  readonly kind: 'first-letter' | 'answer' | 'reminder' | 'final-notice' | 'other';
+  readonly brokerName: string;
+  /** The address that the broker list has now: upstream looks it up when it sends. */
+  readonly to: string;
+  readonly subject: string;
+  /** All of it, exactly as it will be sent. */
+  readonly text: string;
+  /** `sendQueued` leaves it out, because upstream wants the person to look at the address first. */
+  readonly byHandOnly: boolean;
+}
+
+/** A form that waits for the person, with the text for it: `formText` of its request. */
+export interface ShownForm {
+  readonly ref: RequestRef;
+  readonly formText: string;
+}
+
+/**
+ * What a person decides about, as they were shown it: one of `waiting`, or a form. It can be another
+ * one by the time the decision is carried out, because the person's details changed, or because
+ * upstream had a new broker list, which it also takes in at the start of a decision. Then the decision
+ * is not about what waits now, and the person has to look again.
+ *
+ * A job record cannot keep a letter. A job that keeps a hash of it compares that with the record when
+ * it runs, and passes the letter that it read there.
+ */
+export type ShownLetter = WaitingLetter | ShownForm;
+
+/** Fails to compile when `WaitingLetter` has a field that is not here. */
+const LETTER_FIELDS: Readonly<Record<keyof WaitingLetter, true>> = {
+  ref: true,
+  followUp: true,
+  kind: true,
+  brokerName: true,
+  to: true,
+  subject: true,
+  text: true,
+  byHandOnly: true,
+};
+
+/**
+ * Whether these are the same letters, each the same in every field. Their order does not count: it
+ * changes when a mail server refuses one, and the person agreed to the letters and not to an order.
+ */
+export function areSameLetters(
+  some: readonly WaitingLetter[],
+  others: readonly WaitingLetter[],
+): boolean {
+  const nameOf = ({ ref, followUp }: LetterId): string => JSON.stringify([ref, followUp ?? null]);
+  const byName = new Map(others.map((letter) => [nameOf(letter), letter]));
+  const fields = Object.keys(LETTER_FIELDS) as (keyof WaitingLetter)[];
+  return (
+    some.length === others.length &&
+    new Set(some.map(nameOf)).size === some.length &&
+    some.every((letter) => {
+      const other = byName.get(nameOf(letter));
+      return other !== undefined && fields.every((field) => letter[field] === other[field]);
+    })
+  );
+}
+
+/** One read of a person's record. Its parts always belong together. */
+export interface UpstreamRecord {
+  /**
+   * Is another one after every change, and holds no personal data. Undefined when upstream has saved
+   * nothing for this person yet. For somebody who had a record before, that means it was lost.
+   */
+  readonly fingerprint: string | undefined;
+  readonly requests: readonly UpstreamRequest[];
+  /**
+   * Every letter that a send could send, in the order they go. A few may stay behind: upstream also
+   * has rules by region that the record does not show.
+   */
+  readonly waiting: readonly WaitingLetter[];
+  /** The `Message-ID` of each mail that upstream has read, or `sha256:` and a hash if it had none. */
+  readonly mailRead: readonly string[];
 }
 
 /** A request as read from upstream; `state` is upstream's own state name, not yet mapped. */
 export interface UpstreamRequest {
   readonly ref: RequestRef;
+  /** Upstream's key for the broker. It stays the same when the broker's name changes. */
+  readonly brokerKey: string;
   readonly brokerName: string;
+  /** The broker is the person's own phone company, which is asked for an opt-out only. */
+  readonly ownPhoneCompany: boolean;
+  /** A `draft` with a `sentAt` went before, and its letter waits to go again. */
   readonly state: string;
   readonly via: 'email' | 'form' | 'unknown';
+  /** Upstream's key for the law that the letter cites. */
+  readonly law?: string;
+  /** When the letter went or the form was submitted. A letter that goes again keeps it. */
   readonly sentAt?: Date;
   readonly dueAt?: Date;
+  /**
+   * The days from `sentAt` to `dueAt`, which is how long upstream waits before a reminder. It is read
+   * from the request and not from the place data by `law`, because upstream stops the count on some
+   * days: a letter of 29 December to New Zealand waits 52 days, and the number for the place is 35.
+   * After a letter that went again, it still counts from the first time.
+   *
+   * Left out while the record has no due date, which is so until the letter goes. No reminder comes
+   * without one, so a reader then names no number, and does not take the one for the place instead.
+   */
+  readonly reminderAfterDays?: number;
+  readonly answer: AnswerProgress;
+  /**
+   * Means nothing once the request has a result, such as `done`, `refused` or `no_record`. It can
+   * still be `not_written` then, although no reminder comes.
+   */
+  readonly reminder: ReminderProgress;
+  /** When a reminder was written, or when it went. Only `reminder` says which. */
+  readonly remindedAt?: Date;
+  readonly noticeDueAt?: Date;
+  /**
+   * The last letter that went. `unknown` when one went and upstream no longer has it, or it cannot be
+   * told from one that did not go. Left out when none went. Upstream does not record the address.
+   */
+  readonly sentLetter?: SentLetter | 'unknown';
+  /** What goes into the broker's form, or went into it. */
+  readonly formText?: string;
+  /** Upstream's dated history lines, oldest first, exactly as written. */
+  readonly log: readonly string[];
+  readonly theirRef?: string;
+  readonly bouncedTo?: string;
+  /** The mail server refused a letter of this request. It goes last the next time. */
+  readonly sendRefused: boolean;
+}
+
+export interface SentLetter {
+  /** Left out when upstream only has the subject of a later letter. */
+  readonly subject?: string;
+  readonly text: string;
+}
+
+/** A broker's form that waits for the person to fill it in. */
+export interface WaitingForm {
+  readonly ref: RequestRef;
+  readonly brokerName: string;
+  /** Its address, from the broker list or from the broker's own reply. Empty if there is none. */
+  readonly page: string;
+  /** What to fill in, by upstream's name for the field. Empty if the person has to decide first. */
+  readonly enter: Readonly<Record<string, string>>;
+  /** Upstream's words about what the form asks for, when it has looked. */
+  readonly asksFor?: string;
+  readonly instructions?: string;
+}
+
+export type FormProblem =
+  /** It does not go through without an identity document. */
+  | 'demands-id'
+  /** It, or the link in their mail, does not work. */
+  | 'broken'
+  /** It asks for more personal details than the person wants to give. */
+  | 'asks-for-more'
+  /** An earlier problem is over: the person wants to try the form again. */
+  | 'try-again';
+
+export interface PastedReply {
+  readonly text: string;
+  /** Left out, upstream looks for it in the text. */
+  readonly ref?: RequestRef;
+}
+
+export type AddReplyResult =
+  | { readonly recorded: true; readonly reply: BrokerReply }
+  /**
+   * Nothing was recorded: the person has to say which request it answers. If they did, the text names
+   * only requests to other brokers, which are then in `mayAnswer`.
+   */
+  | {
+      readonly recorded: false;
+      readonly because: 'which-request';
+      readonly mayAnswer: readonly RequestRef[];
+    }
+  /**
+   * Nothing was recorded: the letter or form of this request still waits. Upstream would take the reply
+   * as proof that it went, and would never send it. If the person sent it, they mark it as sent first.
+   *
+   * This is also the answer for a letter that went, and waits to go again to a new address, when the
+   * reply is to the first one. The person can then only add it once the letter went or is marked as sent.
+   */
+  | { readonly recorded: false; readonly because: 'still-waits'; readonly ref: RequestRef };
+
+/** A reply that upstream read. What it changed is in the record. */
+export interface BrokerReply {
+  readonly ref: RequestRef;
+  /** Upstream's own name for what it means, not yet mapped. */
+  readonly kind: string;
+  /** An answer that waits nowhere, because upstream has no address for it. It is given only here. */
+  readonly unsendableAnswer?: { readonly subject: string; readonly text: string };
+}
+
+/** What it takes to log in to the person's mailbox. It is never logged, and never part of an error. */
+export interface MailboxLogin {
+  readonly settings: MailSettings;
+  readonly password: Secret;
+}
+
+export interface SendOptions {
+  /**
+   * What the person agreed to: `waiting`, as they were shown it. If anything else waits by now, or
+   * one of these changed, nothing is sent.
+   */
+  readonly approved: readonly WaitingLetter[];
+  /**
+   * Whether the person agreed that first letters may go to companies that do not have them yet.
+   * Without it, nothing goes while a first letter waits, not even a follow-up. One that is
+   * `byHandOnly` does not count. Upstream itself asks only until one letter went, and from then on has
+   * no way to send follow-ups alone.
+   */
+  readonly acceptFirstLetterWarning: boolean;
+  /** At most this many first letters. Follow-ups always go. */
+  readonly limit?: number;
+}
+
+export interface SendResult {
+  /** In the order they went. */
+  readonly sent: readonly LetterId[];
+  /** The mail server said that these addresses do not exist. */
+  readonly bounced: readonly LetterId[];
+  /** The mail server did not take these. They still wait. */
+  readonly refused: readonly LetterId[];
+  /** First letters that wait for the person to accept the warning. If there are any, nothing went. */
+  readonly heldForConsent: number;
+  /** Why it stopped early. Left out when everything was tried. */
+  readonly stopped?: MailProblem;
+  /**
+   * Letters that may have gone, although they are not in `sent`. Tell the person before they send
+   * again, because a broker can then get a letter twice.
+   *
+   * - `none`: `sent` has all of them.
+   * - `one`: it failed or was cut off, and the mail server may have taken one letter that still waits.
+   * - `any`: it began, and the person's record cannot be read since. Any approved letter may have gone.
+   */
+  readonly mayHaveGone: 'none' | 'one' | 'any';
+}
+
+export interface ReadRepliesResult {
+  readonly replies: readonly BrokerReply[];
+  /** Mail that changed nothing. The person has to look at it in their mailbox. */
+  readonly unconfirmed: readonly UnconfirmedMail[];
+  /**
+   * Requests whose letter upstream now counts as sent, only because another reply came in while it
+   * waited to go to a new address. Nobody sent it, and it no longer waits.
+   */
+  readonly takenAsSent: readonly RequestRef[];
+  /** Mailboxes in the settings that do not exist. The others were read. */
+  readonly foldersNotFound: readonly string[];
+  /** Why it stopped early. What it read before is in `replies` all the same. */
+  readonly stopped?: MailProblem;
+}
+
+export interface UnconfirmedMail {
+  readonly ref?: RequestRef;
+  readonly subject?: string;
+}
+
+/** Why sending or reading mail stopped early. */
+export type MailProblem =
+  | 'wrong-password'
+  | 'server-unreachable'
+  | 'bad-certificate'
+  /** The person's mail provider takes no more letters for now. */
+  | 'sending-limit'
+  /** Another run holds the person's folder. Nothing was tried. */
+  | 'busy'
+  /**
+   * There is no room to record what goes, for example because the disk is full. Nothing was tried:
+   * upstream would send the same letter again with every further send.
+   */
+  | 'disk-full'
+  /** What waits is not what the person agreed to. Nothing was tried. */
+  | 'letters-changed'
+  /** Any other reason, or it was cut off. */
+  | 'interrupted';
+
+export type UpstreamProblem =
+  /**
+   * Upstream does not accept what it was given. Nothing changed, except that upstream may have updated
+   * its broker list first.
+   */
+  | 'refused'
+  /** Another run holds the person's folder. Nothing changed. */
+  | 'busy'
+  /**
+   * The person's record is there, and cannot be read: it is damaged, too large, or not an ordinary
+   * file. No job can run until somebody puts it right. It never means that nothing was sent.
+   */
+  | 'unreadable-record'
+  /**
+   * The system did not read or save something, for example because the disk is full. Part of the work
+   * may be saved.
+   */
+  | 'disk'
+  /**
+   * Upstream did not start, failed, was cut off or was told to stop. Its work may be saved all the
+   * same.
+   */
+  | 'not-finished';
+
+/**
+ * Why upstream did not do what it was asked. The message is for the operator. It holds nothing from
+ * the person's record, no path and none of upstream's own words, which can repeat personal details.
+ * There is no `cause`, for the same reason.
+ */
+export class UpstreamError extends Error {
+  constructor(
+    readonly problem: UpstreamProblem,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'UpstreamError';
+  }
 }
