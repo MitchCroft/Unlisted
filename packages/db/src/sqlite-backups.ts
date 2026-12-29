@@ -216,12 +216,13 @@ export function removeOldBackups(
       .filter(({ takenAt }) => takenAt <= now)
       .map((copy) => ({ ...copy, holds: versionInside(copy.file) }))
       .filter(({ version, holds }) => holds === undefined || holds === version);
+    const different = withoutRepeats(datable, logger);
     // Twice, so that a damaged copy never takes the place of a whole one, and is not removed sooner
     // than a whole one either: part of it may still be of use.
     const needed = new Set([
-      ...neededOf(datable, situation),
+      ...neededOf(different, situation),
       ...neededOf(
-        datable.filter(({ holds }) => holds !== undefined),
+        different.filter(({ holds }) => holds !== undefined),
         situation,
       ),
     ]);
@@ -234,6 +235,23 @@ export function removeOldBackups(
     return old;
   });
   if (removed > 0) logger?.info('Removed old copies of the database', { removed });
+}
+
+/**
+ * Leaves out each copy that a newer one repeats byte for byte, so that it does not push out one with
+ * other data. Not looked at while all fit, because it can mean reading the copies to their end.
+ */
+function withoutRepeats<T extends Copy>(
+  newestFirst: readonly T[],
+  logger: Logger | undefined,
+): T[] {
+  if (newestFirst.length <= COPIES_TO_KEEP) return [...newestFirst];
+  return newestFirst.filter(
+    (copy, position) =>
+      !newestFirst
+        .slice(0, position)
+        .some((newer) => newer.version === copy.version && isSameAs(newer.file, copy, logger)),
+  );
 }
 
 function timesOf(upgrades: readonly RecordedUpgrade[]): Map<number, number> {
@@ -411,12 +429,12 @@ function logFailure(error: unknown, logger: Logger | undefined): void {
   logger?.warn('Could not remove an old or unfinished copy of the database', { code });
 }
 
-/** False when either cannot be read, so that the caller makes a copy of its own. */
-function isSameAs(fresh: string, copy: Copy, logger: Logger | undefined): boolean {
+/** False when either cannot be read, so that a copy is made or kept rather than relied on or removed. */
+function isSameAs(newer: string, copy: Copy, logger: Logger | undefined): boolean {
   try {
-    return haveSameContent(copy.file, fresh);
+    return haveSameContent(newer, copy.file);
   } catch (error) {
-    logger?.warn('Could not compare the database with an earlier copy, so that one is not used', {
+    logger?.warn('Could not compare a copy of the database with a newer one', {
       code: codeOf(error) ?? 'unknown',
       version: copy.version,
       takenAt: new Date(copy.takenAt).toISOString(),

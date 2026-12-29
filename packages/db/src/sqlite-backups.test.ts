@@ -532,6 +532,23 @@ describe('[backup-retention] An upgrade on the same data as in an earlier copy',
     });
   });
 
+  it('does not push out the copy of the upgrade before, because the same data counts once', async () => {
+    await withDatabase(async (setup) => {
+      const { path, left } = setup;
+      const upgradeBefore = await upgradeAt(setup, day(0));
+      const { failAt, repair } = await breakUpgrades(setup);
+      await failAt(day(1));
+      setStatus(path, 'changed');
+      await failAt(day(2));
+      setStatus(path, 'active');
+      await repair();
+      const used = await upgradeAt(setup, day(3));
+      const version = current + 1;
+      expect(used).toBe(copyName(-3, { version }));
+      expect(await left()).toEqual(sorted(upgradeBefore, copyName(-2, { version }), used));
+    });
+  });
+
   // The other copy is then dated after the upgrade, which shows that the dates cannot be trusted.
   it('uses the earlier copy again when the other one is dated later than now, and keeps both', async () => {
     await withDatabase(async (setup) => {
