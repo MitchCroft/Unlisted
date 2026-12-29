@@ -1,0 +1,354 @@
+import { readFileSync } from 'node:fs';
+import { connect, createServer, type AddressInfo } from 'node:net';
+import { networkInterfaces } from 'node:os';
+import { join } from 'node:path';
+import { TLSSocket } from 'node:tls';
+import { afterAll, beforeAll, describe, expect, it, vi, type TestContext } from 'vitest';
+import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { readUpstreamState } from '../state/index.js';
+import { EMAIL, installUpstream, Person, type Broker } from './person.test-helper.js';
+
+// What upstream does on the send path (docs/research/upstream-findings.md, sections 4 to 6), on the
+// real pinned release: see docs/upstream/versioning.md. The app's rules for consent, review and
+// interrupted sends rest on this, so a failure here means that those need another look.
+//
+// Upstream waits two seconds between letters, and that cannot be changed from outside. So the tests
+// use few letters and run side by side, each with a person and a mail server of its own.
+const upstreamDirectory = liveUpstreamDirectory('the send-path contract test', {
+  environment: process.env,
+  networkInterfaces: networkInterfaces(),
+  warn: console.warn,
+});
+
+const ALPHA: Broker = { name: 'Alpha Synthetic', email: 'privacy@alpha.example.org' };
+const BRAVO: Broker = { name: 'Bravo Synthetic', email: 'privacy@bravo.example.org' };
+const CHARLIE: Broker = { name: 'Charlie Synthetic', email: 'privacy@charlie.example.org' };
+const DELTA: Broker = { name: 'Delta Synthetic', email: 'privacy@delta.example.org' };
+const HELD = /New first letters were not sent|New letters were not sent/;
+
+describe
+  .skipIf(upstreamDirectory === undefined)
+  .concurrent(
+    '[contract-tests] upstream send path (skipped unless UNLISTED_UPSTREAM_DIR is set)',
+    { timeout: 60_000 },
+    () => {
+      let python: string;
+      let removeUpstream: () => void;
+      /** What a mail server says, by its port, in place of its usual "452 Too many messages". */
+      const refusals = new Map<number, string>();
+
+      beforeAll(() => {
+        ({ python, remove: removeUpstream } = installUpstream(upstreamDirectory ?? ''));
+        // The fake mail server can refuse a letter's content only with a 452, so other refusals are
+        // put in its place on the way out. Nothing else is changed.
+        const write = Reflect.get(TLSSocket.prototype, 'write') as (data: unknown) => boolean;
+        vi.spyOn(TLSSocket.prototype, 'write').mockImplementation(function (
+          this: TLSSocket,
+          data: unknown,
+        ) {
+          const refusal = refusals.get(this.localPort ?? 0);
+          const limited = typeof data === 'string' && data.startsWith('452 ');
+          return write.call(this, refusal !== undefined && limited ? `${refusal}\r\n` : data);
+        });
+      });
+
+      afterAll(() => {
+        vi.restoreAllMocks();
+        removeUpstream();
+      });
+
+      // Tests that run side by side have to use their own onTestFinished, not the global one.
+      const personWith = (test: TestContext, ...brokers: Broker[]): Promise<Person> =>
+        Person.create(python, brokers, test.onTestFinished);
+
+      /** From now on the mail server gives this answer to letters whose subject has this text. */
+      async function refuseLetters(person: Person, subject: string, answer: string): Promise<void> {
+        const server = await person.startMail({ limitSubjectsContaining: subject });
+        refusals.set(server.port, answer);
+      }
+
+      // First, because it takes longest: the others run beside it.
+      it('a second run on the same folder gives up after ten seconds and changes nothing; another folder is not delayed', async (test) => {
+        const person = await personWith(test, ALPHA, BRAVO);
+        const other = await personWith(test);
+        // Upstream holds the lock while it waits for an answer.
+        await person.writeLetters({ limit: '1' });
+        const letters = person.start('letters');
+        await vi.waitFor(() => {
+          expect(letters.output()).toContain('Write to them anyway? (y/N)');
+        }, 10_000);
+        const before = readFileSync(join(person.home, 'state.json'), 'utf8');
+
+        const started = performance.now();
+        const [command, reason, elsewhere] = await Promise.all([
+          person.command('send'),
+          person.refusal('fdb_send', { accept_warning: 'yes' }),
+          other.command('status'),
+        ]);
+        expect(command.code).toBe(1);
+        expect(command.output).toContain('Another run of this tool is still working');
+        expect(command.elapsedMs).toBeGreaterThan(10_000);
+        expect(reason).toContain('Another run of this tool is still working');
+        expect(performance.now() - started).toBeLessThan(20_000);
+        expect(elsewhere.code).toBe(0);
+        expect(elsewhere.elapsedMs).toBeLessThan(5_000);
+
+        expect(readFileSync(join(person.home, 'state.json'), 'utf8')).toBe(before);
+        expect(person.delivered).toEqual([]);
+        letters.closeInput();
+        await letters.finished;
+      });
+
+      describe('consent for first letters', () => {
+        it('letters asks without a terminal, and waits for an answer that never comes', async (test) => {
+          const person = await personWith(test, ALPHA);
+          const letters = person.start('letters');
+          await vi.waitFor(() => {
+            expect(letters.output()).toContain('Write to them anyway? (y/N)');
+          }, 10_000);
+          const ended = await Promise.race([
+            letters.finished,
+            new Promise((resolve) => setTimeout(resolve, 1_000, 'still waiting')),
+          ]);
+          expect(ended).toBe('still waiting');
+
+          letters.closeInput();
+          expect(await letters.finished).toMatchObject({ code: 130 });
+          expect((await readUpstreamState(person.home)).requests).toEqual([]);
+        });
+
+        it.for([['send'], ['auto', '--send', '--limit', '0']])(
+          '%s holds first letters without consent, but sends a queued answer',
+          async (command, test) => {
+            const person = await personWith(test, ALPHA, BRAVO);
+            const [alpha, bravo] = await twoLetters(person);
+            await person.receiveIdDemand(alpha);
+            // By hand, because upstream takes the letter this answers as consent: see the test below.
+            person.editState((state) => {
+              Object.assign(state.requests[alpha.ref] ?? {}, { sent_at: 0 });
+            });
+
+            const result = await person.command(...command);
+            expect(result.code).toBe(0);
+            expect(result.output).toMatch(HELD);
+            expect(person.delivered).toEqual([ALPHA.email]);
+            expect(await person.states([bravo])).toEqual(['draft']);
+          },
+        );
+
+        it('accept_warning is stored, so a later send needs no consent', async (test) => {
+          const person = await personWith(test, ALPHA);
+          await person.writeLetters({ accept_warning: 'yes' });
+          expect(person.rawState().letters_warning_accepted).toBe(true);
+          expect(await person.call('fdb_send')).not.toHaveProperty('new_letters_held');
+          expect(person.delivered).toEqual([ALPHA.email]);
+        });
+
+        it('someone who has sent one letter counts as having agreed, although nothing is stored', async (test) => {
+          const person = await personWith(test, ALPHA, BRAVO);
+          const [alpha] = await twoLetters(person);
+          await person.call('fdb_mark_sent', { refs: alpha.ref });
+          expect(await person.call('fdb_send')).not.toHaveProperty('new_letters_held');
+          expect(person.delivered).toEqual([BRAVO.email]);
+          expect(person.rawState()).not.toHaveProperty('letters_warning_accepted');
+        });
+      });
+
+      describe('the queue', () => {
+        it('answers go first and are not counted in the limit, which is for first letters only', async (test) => {
+          const person = await personWith(test, ALPHA, BRAVO, CHARLIE, DELTA);
+          const [alpha, bravo, charlie, delta] = await person.writeLetters();
+          if (!alpha || !bravo || !charlie || !delta) throw new Error('Expected four letters');
+          await person.receiveIdDemand(charlie);
+          await person.receiveIdDemand(delta);
+
+          expect((await person.command('send', '--limit', '1')).code).toBe(0);
+          expect(person.delivered).toEqual([CHARLIE.email, DELTA.email, ALPHA.email]);
+          expect(await person.states([alpha, bravo])).toEqual(['sent', 'draft']);
+        });
+
+        it('auto --send --limit 1 sends a queued answer and three first letters', async (test) => {
+          const person = await personWith(test, ALPHA, BRAVO, CHARLIE);
+          const [alpha] = await person.writeLetters();
+          if (!alpha) throw new Error('Expected a letter');
+          await person.receiveIdDemand(alpha);
+
+          // The limit is for writing: auto writes one more letter, to a broker on the shipped list.
+          expect((await person.command('auto', '--send', '--limit', '1')).code).toBe(0);
+          expect(person.delivered).toHaveLength(4);
+          expect(person.delivered.slice(0, 3)).toEqual([ALPHA.email, BRAVO.email, CHARLIE.email]);
+        });
+
+        it('letters go two seconds apart, and each is saved before the next one goes', async (test) => {
+          const person = await personWith(test, ALPHA, BRAVO);
+          const letters = await twoLetters(person);
+          const sending = person.call('fdb_send', { accept_warning: 'yes' });
+          const arrival = (count: number): Promise<number> =>
+            vi.waitFor(
+              () => {
+                expect(person.delivered).toHaveLength(count);
+                return performance.now();
+              },
+              { timeout: 10_000, interval: 10 },
+            );
+          const first = await arrival(1);
+          await vi.waitFor(async () => {
+            expect(await person.states(letters)).toEqual(['sent', 'draft']);
+          });
+          expect(person.delivered).toHaveLength(1);
+          expect((await arrival(2)) - first).toBeGreaterThan(1_800);
+          await sending;
+          expect(await person.states(letters)).toEqual(['sent', 'sent']);
+        });
+
+        it('sent_ids keeps the Message-IDs of the last ten letters', async (test) => {
+          const person = await personWith(test, ALPHA);
+          const [alpha] = await person.writeLetters();
+          if (!alpha) throw new Error('Expected a letter');
+          await person.receiveIdDemand(alpha);
+          const earlier = Array.from({ length: 10 }, (_, n) => `<${String(n)}@example.org>`);
+          person.editState((state) => {
+            Object.assign(state.requests[alpha.ref] ?? {}, { sent_ids: earlier });
+          });
+
+          await person.call('fdb_send');
+          const raw = person.mail.messages[0]?.raw ?? '';
+          const sent = /^Message-ID:\s*(<[^>]*>)/im.exec(raw)?.[1];
+          expect(sent).toMatch(/@example\.org>$/);
+          expect((await person.request(alpha)).sentIds).toEqual([...earlier.slice(1), sent]);
+        });
+      });
+
+      describe('refusals', () => {
+        it('a 550 recipient becomes form if the broker has a page, or else bounced, and the rest go', async (test) => {
+          const person = await personWith(
+            test,
+            { ...ALPHA, email: 'dead@alpha.example.org', website: 'https://alpha.example.org' },
+            { ...BRAVO, email: 'dead@bravo.example.org' },
+            CHARLIE,
+          );
+          const letters = await person.writeLetters();
+          await person.startMail({ refuseRecipientsContaining: 'dead@' });
+
+          await person.call('fdb_send', { accept_warning: 'yes' });
+          expect(person.delivered).toEqual([CHARLIE.email]);
+          expect(await Promise.all(letters.map((letter) => person.request(letter)))).toMatchObject([
+            { state: 'form', hasFormSheet: true, bouncedTo: 'dead@alpha.example.org' },
+            { state: 'bounced', hasFormSheet: false, bouncedTo: 'dead@bravo.example.org' },
+            { state: 'sent' },
+          ]);
+        });
+
+        it('a 4xx refusal stops the run: earlier letters stay recorded, that one and the rest stay queued', async (test) => {
+          const person = await personWith(test, ALPHA, BRAVO, CHARLIE);
+          const letters = await person.writeLetters();
+          await person.startMail({ limitSubjectsContaining: letters[1]?.ref ?? '' });
+
+          const reason = await person.refusal('fdb_send', { accept_warning: 'yes' });
+          expect(reason).toContain('1 sent and recorded, then it stopped');
+          expect(person.delivered).toEqual([ALPHA.email]);
+          expect(await person.states(letters)).toEqual(['sent', 'draft', 'draft']);
+          expect((await person.request(letters[1] ?? { ref: '', to: '' })).sendRefused).toBe(false);
+        });
+
+        it('a permanent refusal that speaks of a limit stops the run too', async (test) => {
+          const person = await personWith(test, ALPHA, BRAVO);
+          const letters = await twoLetters(person);
+          await refuseLetters(person, letters[0].ref, '550 5.7.1 Daily sending limit exceeded');
+
+          const reason = await person.refusal('fdb_send', { accept_warning: 'yes' });
+          expect(reason).toContain('Your email provider stopped sending');
+          expect(person.delivered).toEqual([]);
+          expect(await person.states(letters)).toEqual(['draft', 'draft']);
+        });
+
+        it('a letter refused for another reason stays queued, and goes last next time', async (test) => {
+          const person = await personWith(test, ALPHA, BRAVO);
+          const [alpha, bravo] = await twoLetters(person);
+          await refuseLetters(person, alpha.ref, '554 5.7.1 Message looks like spam');
+
+          expect(await person.call('fdb_send', { accept_warning: 'yes' })).toMatchObject({
+            sent: [bravo.ref],
+            refused: [expect.stringContaining('Message looks like spam') as string],
+          });
+          expect(await person.request(alpha)).toMatchObject({ state: 'draft', sendRefused: true });
+
+          await person.addBroker(CHARLIE);
+          await person.writeLetters();
+          await person.startMail();
+          await person.call('fdb_send');
+          expect(person.delivered).toEqual([CHARLIE.email, ALPHA.email]);
+          expect(await person.request(alpha)).toMatchObject({ state: 'sent', sendRefused: false });
+        });
+
+        it('three such refusals in a row stop the run', async (test) => {
+          const person = await personWith(test, ALPHA, BRAVO, CHARLIE, DELTA);
+          const letters = await person.writeLetters();
+          await refuseLetters(person, 'req-', '554 5.7.1 Message looks like spam');
+
+          const reason = await person.refusal('fdb_send', { accept_warning: 'yes' });
+          expect(reason).toContain('refused 3 letters in a row');
+          const requests = await Promise.all(letters.map((letter) => person.request(letter)));
+          expect(requests.map((request) => request.sendRefused)).toEqual([true, true, true, false]);
+          expect(await person.states(letters)).toEqual(['draft', 'draft', 'draft', 'draft']);
+        });
+      });
+
+      it('a connection lost after the mail server took a letter: it goes twice, although upstream says it will not', async (test) => {
+        const person = await personWith(test, ALPHA, BRAVO);
+        const letters = await twoLetters(person);
+        // Hangs up in place of passing on the answer to letter 2.
+        const relay = createServer((client) => {
+          const server = connect(person.mail.port, person.mail.host);
+          client.pipe(server);
+          server.on('data', (data) => {
+            if (person.delivered.length < 2) client.write(data);
+            else client.destroy();
+          });
+          client.on('error', () => server.destroy());
+          client.on('close', () => server.destroy());
+          server.on('error', () => client.destroy());
+        });
+        test.onTestFinished(() => {
+          relay.close();
+        });
+        await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
+        person.useRelay((relay.address() as AddressInfo).port);
+
+        const reason = await person.refusal('fdb_send', { accept_warning: 'yes' });
+        expect(reason).toContain('1 sent and recorded, then it stopped');
+        expect(reason).toContain('nothing will be sent twice');
+        expect(person.delivered).toEqual([ALPHA.email, BRAVO.email]);
+        expect(await person.states(letters)).toEqual(['sent', 'draft']);
+
+        person.useRelay(person.mail.port);
+        await person.call('fdb_send');
+        expect(person.delivered).toEqual([ALPHA.email, BRAVO.email, BRAVO.email]);
+      });
+
+      it('alias_domain: each letter goes From an address for that broker, with a hidden copy to the person', async (test) => {
+        const person = await personWith(test, { ...ALPHA, name: 'Alpha Synthetic Data Pty Ltd' });
+        // By hand, because fdb_setup refuses this setting.
+        person.editState((state) => {
+          state.profile['alias_domain'] = 'optout.example.org';
+        });
+        await person.writeLetters();
+        await person.call('fdb_send', { accept_warning: 'yes' });
+
+        const [message] = person.mail.messages;
+        expect(message).toMatchObject({
+          envelopeFrom: 'alpha-synthetic-data@optout.example.org',
+          envelopeTo: [ALPHA.email, EMAIL],
+        });
+        const headers = message?.raw.split('\r\n\r\n')[0];
+        expect(headers).toMatch(/^From: alpha-synthetic-data@optout\.example\.org$/m);
+        expect(headers).not.toMatch(/^Bcc:/im);
+      });
+    },
+  );
+
+async function twoLetters(person: Person) {
+  const [first, second] = await person.writeLetters();
+  if (!first || !second) throw new Error('Expected two letters');
+  return [first, second] as const;
+}
