@@ -15,6 +15,7 @@ import {
   type PostgresAppDatabase,
   type PostgresConnection,
 } from './postgres.js';
+import { account } from './schema/postgres.js';
 import { APP, addMigration, seedAccounts, withTempFolder } from './test-support.js';
 
 /**
@@ -208,6 +209,54 @@ describe.skipIf(serverUrl === undefined)('[logging] real Postgres server', () =>
         codes.push(error instanceof Error && 'code' in error ? error.code : undefined);
       }
       expect(codes).toEqual(['23505', '23505', '22P02']);
+    });
+  });
+});
+
+describe.skipIf(serverUrl === undefined)('[unsaved-transaction] real Postgres server', () => {
+  const [marked] = seedAccounts([asAccountId('marker-5f1c')]);
+  if (marked === undefined) throw new Error('expected an account');
+
+  /** Postgres then refuses everything until the end, and answers the commit with a rollback. */
+  const saveAndHideAFailure = async (
+    transaction: Pick<PostgresAppDatabase['db'], 'insert' | 'execute'>,
+  ): Promise<void> => {
+    await transaction.insert(account).values(marked);
+    await transaction.execute('select 1/0').catch(() => undefined);
+  };
+
+  it('fails a transaction that saved nothing because the app hid a failed query', async () => {
+    await withServerDatabase(async (connect) => {
+      const connection = connect();
+      const { db } = await preparePostgres(connection, APP);
+      for (const work of [
+        () => db.transaction(saveAndHideAFailure),
+        // Migrations run on a session like this one.
+        () => connection.exclusively((session) => session.db.transaction(saveAndHideAFailure)),
+      ]) {
+        const error: unknown = await work().catch((reason: unknown) => reason);
+        expect(error).toBeInstanceOf(PostgresQueryError);
+        expect(error).toMatchObject({ query: 'commit', outcomeUnknown: false });
+        expect(String(error)).toContain('nothing was saved');
+        expect(inspect(error, { depth: null, showHidden: true })).not.toContain(marked.id);
+        expect(await db.$count(account)).toBe(0);
+      }
+    });
+  });
+
+  it('saves a transaction in which the app handled the failure of a nested one', async () => {
+    await withServerDatabase(async (connect) => {
+      const { db } = await preparePostgres(connect(), APP);
+      const [kept] = seedAccounts([alice]);
+      if (kept === undefined) throw new Error('expected an account');
+      const result = await db.transaction(async (outer) => {
+        await outer.insert(account).values(kept);
+        // The nested one fails by itself, even though the app hid its failed query.
+        await expect(outer.transaction(saveAndHideAFailure)).rejects.toThrow(PostgresQueryError);
+        return 'done';
+      });
+      expect(result).toBe('done');
+      expect(await db.select().from(account)).toEqual([kept]);
     });
   });
 });
