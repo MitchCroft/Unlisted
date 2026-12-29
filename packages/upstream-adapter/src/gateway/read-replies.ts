@@ -26,7 +26,9 @@ const TOOL = 'fdb_check_inbox';
 const TIME_LIMIT_MS = 10 * 60_000;
 
 /** What `fdb_check_inbox` answers, apart from what the record tells better. */
-type Answer = Pick<ReadRepliesResult, 'replies' | 'unconfirmed' | 'foldersNotFound'>;
+interface Answer extends Pick<ReadRepliesResult, 'replies' | 'unconfirmed' | 'foldersNotFound'> {
+  readonly unreadable: number;
+}
 
 /**
  * Reads the mailbox once, and tries nothing again. Upstream saves the record once, after the last
@@ -71,14 +73,20 @@ export async function readReplies(
       stopped ??= 'interrupted';
     }
   }
-  const { replies = changes.replies, unconfirmed = [], foldersNotFound = [] } = answer ?? {};
+  const { replies = [], unconfirmed = [], unreadable = 0, foldersNotFound = [] } = answer ?? {};
+  const leftOut = without(changes.replies, replies);
+  if (answer !== undefined && unreadable + leftOut.length > 0) {
+    job.logger.warn('Upstream could not read some mail to the end', {
+      count: unreadable + leftOut.length,
+    });
+  }
   if (foldersNotFound.length > 0) {
     job.logger.warn('Some mailboxes in the settings do not exist', {
       count: foldersNotFound.length,
     });
   }
   return {
-    replies,
+    replies: [...replies, ...leftOut],
     unconfirmed,
     takenAsSent: changes.takenAsSent,
     foldersNotFound,
@@ -106,6 +114,22 @@ function changesBetween(before: UpstreamRecord, after: UpstreamRecord): Changes 
     if (!waits && lines.some((line) => line.startsWith('Sent. '))) takenAsSent.push(ref);
   }
   return { replies, takenAsSent };
+}
+
+/**
+ * The replies that upstream wrote down and did not name in its answer: all of them when there was none,
+ * and one that it failed on after it had written it down.
+ */
+function without(
+  recorded: readonly BrokerReply[],
+  answered: readonly BrokerReply[],
+): readonly BrokerReply[] {
+  const left = [...answered];
+  return recorded.filter(({ ref, kind }) => {
+    const at = left.findIndex((each) => each.ref === ref && each.kind === kind);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
 }
 
 /** For these, upstream only says that there is mail, and changes nothing. */
@@ -136,7 +160,8 @@ function toAnswer(value: unknown): Answer {
     const subject = / Subject: "(.*)"\.$/s.exec(text)?.[1];
     unconfirmed.push(subject === undefined ? {} : { subject });
   }
-  return { replies, unconfirmed, foldersNotFound };
+  const unreadable = found.filter((mail) => own(mail, 'kind') === 'unreadable').length;
+  return { replies, unconfirmed, unreadable, foldersNotFound };
 }
 
 const isListOfRecords = (value: unknown): value is JsonRecord[] =>

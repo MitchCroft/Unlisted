@@ -68,18 +68,22 @@ export function installUpstream(directory: string, startUp?: string): Installati
 
 /**
  * For `installUpstream`: the disk is full from the moment that this method of a mail connection is done,
- * for example `sendmail` of `smtplib.SMTP`.
+ * for example `sendmail` of `smtplib.SMTP`. With `times`, it has room again after so many failures.
  */
-export const diskFullAfter = (name: string, method: string): string => `
+export const diskFullAfter = (name: string, method: string, times = 1_000_000): string => `
 import errno, os, ${name.split('.')[0] ?? ''}
-work = ${name}.${method}
+work, replace, left = ${name}.${method}, os.replace, ${String(times)}
 
 def then_full(*args, **more):
     answer = work(*args, **more)
     os.replace = full
     return answer
 
-def full(*_, **__):
+def full(*args, **more):
+    global left
+    left -= 1
+    if left < 0:
+        return replace(*args, **more)
     raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), 'marker')
 
 ${name}.${method} = then_full

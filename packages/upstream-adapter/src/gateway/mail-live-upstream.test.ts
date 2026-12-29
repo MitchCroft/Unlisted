@@ -59,6 +59,7 @@ describe
       let upstream: Installation;
       let fullAfterLetter: Installation;
       let fullAfterMail: Installation;
+      let fullOnce: Installation;
 
       beforeAll(() => {
         const directory = upstreamDirectory ?? '';
@@ -68,9 +69,10 @@ describe
           FAST + diskFullAfter('smtplib.SMTP', 'sendmail'),
         );
         fullAfterMail = installUpstream(directory, FAST + diskFullAfter('imaplib.IMAP4', 'login'));
+        fullOnce = installUpstream(directory, FAST + diskFullAfter('imaplib.IMAP4', 'login', 1));
       });
       afterAll(() => {
-        for (const { remove } of [upstream, fullAfterLetter, fullAfterMail]) remove();
+        for (const { remove } of [upstream, fullAfterLetter, fullAfterMail, fullOnce]) remove();
       });
 
       interface Zoe {
@@ -419,6 +421,21 @@ describe
         });
         expect(zoe.savedState).toBe(before);
         expect(await zoe.checkInbox()).toMatchObject({ replies: [{ ref, kind: 'received' }] });
+      });
+
+      it('[mail-contract] tells of a reply that upstream recorded but left out of its answer, because it could not write the draft', async (test) => {
+        const { zoe, gateway, letters } = await personWith(test, [ALPHA], fullOnce);
+        const ref = letters[0]?.ref ?? '';
+        await zoe.call('fdb_mark_sent', { refs: ref });
+        const body = 'Please send a copy of your government-issued photo ID.';
+        zoe.receive({ from: ALPHA.email, subject: `Re: ${ref}`, body });
+        expect(await gateway.readReplies(person, zoe.mailbox, HELD)).toEqual({
+          ...NOTHING_READ,
+          replies: [{ ref, kind: 'wants_id' }],
+        });
+        expect((await gateway.readRecord(person)).waiting).toEqual([]);
+        // It is read by now, so no later look tells of it.
+        expect(await zoe.checkInbox()).toMatchObject({ new_replies: 0 });
       });
 
       it('[mail-contract] reads the mailboxes that exist, and names those that do not', async (test) => {

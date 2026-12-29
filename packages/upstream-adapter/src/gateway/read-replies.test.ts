@@ -90,6 +90,11 @@ describe('[mail-contract] what reading the mailbox gives', () => {
     expect(problems(upstream)).toEqual([
       {
         level: 'warn',
+        message: 'Upstream could not read some mail to the end',
+        fields: { count: 1 },
+      },
+      {
+        level: 'warn',
         message: 'Some mailboxes in the settings do not exist',
         fields: { count: 1 },
       },
@@ -106,6 +111,30 @@ describe('[mail-contract] what reading the mailbox gives', () => {
       replies: [{ ref: WAITING, kind: 'received' }],
       takenAsSent: [WAITING],
     });
+  });
+
+  it('adds a reply that is in the record and not in the answer', async () => {
+    const upstream = inbox((_args, { edit }) => {
+      edit((state) => {
+        addLines(state, SENT, 'Reply: received.', 'Reply: received.', 'Reply: done.');
+      });
+      return { ok: true, value: { replies: [{ ref: SENT, kind: 'received' }] } };
+    });
+    expect(await read(upstream)).toEqual({
+      ...NOTHING_READ,
+      replies: [
+        { ref: SENT, kind: 'received' },
+        { ref: SENT, kind: 'received' },
+        { ref: SENT, kind: 'done' },
+      ],
+    });
+    expect(problems(upstream)).toEqual([
+      {
+        level: 'warn',
+        message: 'Upstream could not read some mail to the end',
+        fields: { count: 2 },
+      },
+    ]);
   });
 
   it('does not count a change by the first call of the job as read mail', async () => {
