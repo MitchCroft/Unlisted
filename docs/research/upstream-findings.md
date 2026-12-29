@@ -68,20 +68,25 @@ CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`,
 
 The warning "Some of these companies may not have you yet. This letter gives them your name and email." is stored as `letters_warning_accepted`.
 
-- CLI `letters` prompts for it and **hangs without a terminal**.
-- `send` and `auto --send` hold first letters without consent but still send follow-ups.
-- MCP `fdb_send` with `accept_warning="yes"` sets the flag.
-- A person who has ever sent a letter (not by regional batch) counts as having answered.
+Each point here and in section 5, and the alias From and Bcc in section 6, has a named test in `packages/upstream-adapter/src/send-path/live-upstream.test.ts`, which runs the pinned release. Points marked "read" were only read in the code.
+
+- CLI `letters` prompts for it and **hangs without a terminal**, holding the folder's lock while it waits. If its input is closed instead, it writes nothing and exits with 130.
+- `send` and `auto --send` hold first letters without consent but still send follow-ups. **This combination hardly occurs**: a follow-up answers a letter that was sent, and that letter counts as consent (below). The test has to edit `state.json` to get there.
+- MCP `fdb_send` with `accept_warning="yes"` sets the flag. So does `fdb_write_letters`.
+- A person who has ever sent a letter (not by regional batch) counts as having answered. The flag itself stays unset, and `fdb_mark_sent` or reading a reply is enough. So after the first letter upstream no longer holds anything back, and only the app's own record says whether the person agreed.
 - Consequence for the app: it shows and records the consent itself, then passes it on. An autopilot that has not recorded consent appears to run and sends nothing, so the dashboard needs a distinct "held" status.
 
 ## 5. Send behaviour
 
 - `send` and `auto --send` send the **whole queue**, with follow-ups and queued answers first. There is no per-request send option. `first_refs` exists only for the regional batch (`optout-all`).
-- In `auto --send`, the send limit is `max(limit, 20)`. A queued `wants_id` answer was sent together with three first letters by `auto --send --limit 1` (4 sent).
+- **The limit counts first letters only.** `send --limit 1` with two answers and two first letters waiting sent both answers and one first letter. So a small limit does not make a small batch when many follow-ups wait. Without a limit, `send` and `fdb_send` stop at 20 first letters (read).
+- In `auto --send`, the send limit is `max(limit, 20)`. A queued `wants_id` answer was sent together with three first letters by `auto --send --limit 1` (4 sent). The `--limit` of `auto` is for writing new letters.
 - Letters go 2 seconds apart, and each is saved on server acceptance. `sent_ids` keeps the last 10 Message-IDs.
 - A **550 recipient refusal** turns the request into `form` (if the broker has a form) or `bounced`, with `bounced_to`. The other letters still go.
-- A 4xx refusal or a limit refusal raises and **stops the run**.
+- A 4xx refusal or a limit refusal raises and **stops the run**. A permanent refusal counts as a limit refusal when its text speaks of one, such as "550 Daily sending limit exceeded". Letters that went before it stay recorded, and `send_refused` is not set.
 - Other refusals set `send_refused`, and that letter is sent last next time. Three in a row stop the run.
+- **A connection that is lost after the mail server took a letter also sends that letter twice**, at once and without a time limit being reached (see section 2). Upstream ends its message with "nothing will be sent twice", which is wrong here.
+- **While another run holds the lock**, an MCP call is refused after the same 10 seconds as a command. The refusal is an ordinary one ("Another run of this tool is still working"), and nothing is sent or changed.
 - Consequence for the app: review before sending is approve-all-queued. The person approves the whole queue, and anything they do not want is set aside with `skip` first. Autopilot runs `auto` without `--send` and sends through the adapter only when the app's pause rule allows. If the app sent a letter itself and recorded it with `sent REF`, upstream's `sent_ids` bounce believability would be lost.
 
 ## 6. Sending address (`alias_domain`)
@@ -146,7 +151,7 @@ With outside network blocked and logged:
 - `reply_only` end to end.
 - Unread modules: `replies` (apart from `classify`), `registry`, `laws`, `templates`, `regions`, `coverage`, `batch`, `formcheck`, `telecom`, `simplelogin`, `cloudmail`, `gmail`, `mailapi`.
 - Whether upstream fixed the findings in its security analysis.
-- Wrong password, server down, mid-batch interruption.
+- Wrong password and server down.
 - The file lock on network or bind-mounted volumes (tested only on a local disk).
 - Whether state written by a newer upstream loads in the pinned version (only older states were tried), and whether upstream will add a state version field.
 - The text of the generated letter for 66 of the 73 jurisdictions that get one. Seven were read: see [jurisdiction-coverage.md](jurisdiction-coverage.md).
