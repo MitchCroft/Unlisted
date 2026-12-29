@@ -1,3 +1,4 @@
+import type * as fs from 'node:fs';
 import { unlinkSync } from 'node:fs';
 import { cp, mkdir, readdir, rename, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -20,7 +21,7 @@ import {
 // The real functions, except that a test can make one delete fail. File permissions cannot do that
 // here, because they do not apply to root, which is who runs the tests in some containers.
 vi.mock('node:fs', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs')>();
+  const actual = await importOriginal<typeof fs>();
   return { ...actual, unlinkSync: vi.fn(actual.unlinkSync) };
 });
 
@@ -313,6 +314,20 @@ describe('[backup-retention] While a migration keeps failing', () => {
     });
   });
 
+  it('leaves nothing unfinished behind when `backups` is a link', async () => {
+    await withDatabase(async ({ path, backups, clock, migrationsFolder, restart, left }) => {
+      const elsewhere = join(dirname(path), 'elsewhere');
+      await rename(backups, elsewhere);
+      await symlink(elsewhere, backups);
+      await addMigration(migrationsFolder, 'broken', ['DROP TABLE no_such_table']);
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await expect(restart()).rejects.toThrow('no_such_table');
+        clock.advanceMs(60_000);
+      }
+      expect(await left()).toEqual([copyName(0)]);
+    });
+  });
+
   it('does not take a damaged copy for a good one', async () => {
     await withDatabase(async ({ migrationsFolder, restart, put, left }) => {
       await put(copyName(1));
@@ -322,7 +337,7 @@ describe('[backup-retention] While a migration keeps failing', () => {
     });
   });
 
-  it('keeps the copy it used when the migration works at last, however old', async () => {
+  it('keeps both the copy it used and the newest when the migration works at last, however old', async () => {
     await withDatabase(async ({ clock, migrationsFolder, start, restart, put, left }) => {
       const fixed = `${migrationsFolder}-fixed`;
       await cp(migrationsFolder, fixed, { recursive: true });

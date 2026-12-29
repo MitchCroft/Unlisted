@@ -680,7 +680,7 @@ The default install is one container image and one compose file, with no require
 
 ### Operations
 
-- **Backups:** the database and the people folders together, with the encryption key stored separately. Documented restore steps. A restore test belongs in the release checklist. The name of the copy made before a migration says which database version it holds (`unlisted.db.v3.<time>.before-migration`), and the same number can be read inside it (the highest `version` in the `database_version` table).
+- **Backups:** the database and the people folders together, with the encryption key stored separately. Documented restore steps. A restore test belongs in the release checklist. The name of the copy made before a migration says which database version it holds (`unlisted.db.v3.<time>.before-migration`), and the same number can be read inside it (the highest `version` in the `database_version` table). After each successful start the app keeps at most 3 of these copies and none older than 30 days, except that the newest one stays whatever its age. It removes none after a failed migration or start, and restarts on a migration that keeps failing share one copy while the data is unchanged. A copy may still hold the data of a person who was deleted since, so the delete screen says so.
 - **Admin health page:** queue depth, last successful run per person (without content), failed jobs, upstream version, pending migrations.
 - **Logs:** structured, scrubbed. Optional metrics endpoint.
 - **Upgrades:** pull the new image. Snapshots are taken automatically before the first job on a new upstream version (see the update procedure).
