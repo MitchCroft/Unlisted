@@ -296,6 +296,14 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
       await expectRefused(/code is not of the version/);
     });
 
+    it.each([
+      ['text before it', `OLD_VERSION = '${VERSION}'`],
+      ['text after it', `VERSION = '${VERSION}' + 'x'`],
+    ])('refuses code where the version line has %s', async (_what, line) => {
+      writeFileSync(join(code, '__init__.py'), `"""Synthetic."""\n\n${line}\n`);
+      await expectRefused(/code is not of the version/);
+    });
+
     it('refuses version files without the code', async () => {
       rmSync(code, { recursive: true });
       await expectRefused(/__init__\.py is not in an ordinary folder/);
