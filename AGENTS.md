@@ -18,7 +18,7 @@ Everything else is indexed in [docs/README.md](docs/README.md).
 
 ```
 npm install          install everything; needs Node 22.18 or newer (or 24)
-npm run check        typecheck, lint, format check and test: run before every commit
+npm run check        typecheck, lint, format check and test: run before every push
 npm test             tests only
 npm run typecheck    type-check all packages
 npm run lint         lint
