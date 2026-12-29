@@ -923,3 +923,127 @@ describe('[migrations] The name of the copy made before an upgrade', () => {
     },
   );
 });
+
+interface FirstStart {
+  readonly path: string;
+  /** The folders above the data folder that the first start has to make, and the one they are in. */
+  readonly above: readonly string[];
+  readonly restart: () => Promise<void>;
+}
+
+/** An installation that has not started yet. */
+async function withoutDatabase(run: (setup: FirstStart) => Promise<void>): Promise<void> {
+  await withTempFolder(async (folder) => {
+    const path = join(folder, 'a', 'b', 'data', 'unlisted.db');
+    await run({
+      path,
+      above: [join(folder, 'a', 'b'), join(folder, 'a'), folder],
+      restart: async () => {
+        await (await openSqlite({ path, ...APP })).close();
+      },
+    });
+  });
+}
+
+/** Which of the folders this is. Folders on different disks can have the same number. */
+function openFolder(handle: number, folders: readonly string[]): string | undefined {
+  const { dev, ino } = fstatSync(handle);
+  return folders.find((folder) => {
+    const one = statSync(folder);
+    return one.dev === dev && one.ino === ino;
+  });
+}
+
+/** The folders above the data folder that the app flushes, each with the size of the database then. */
+async function flushedDuring(
+  { path, above }: FirstStart,
+  run: () => Promise<unknown>,
+): Promise<{ folder: string; databaseSize: number }[]> {
+  const { fsyncSync: flush } = await vi.importActual<typeof fs>('node:fs');
+  const flushed: { folder: string; databaseSize: number }[] = [];
+  vi.mocked(fsyncSync).mockImplementation((handle) => {
+    flush(handle);
+    const folder = openFolder(handle, above);
+    if (folder !== undefined) flushed.push({ folder, databaseSize: statSync(path).size });
+  });
+  try {
+    await run();
+  } finally {
+    vi.mocked(fsyncSync).mockReset();
+  }
+  return flushed;
+}
+
+describe('[database] The name of a new data folder', () => {
+  const beforeAnythingIsSaved = (above: readonly string[]): unknown =>
+    above.map((folder) => ({ folder, databaseSize: 0 }));
+
+  it('is on the disk before anything is saved in the database, as are those of new folders above it', async () => {
+    await withoutDatabase(async (setup) => {
+      const flushed = await flushedDuring(setup, setup.restart);
+      expect(flushed).toEqual(beforeAnythingIsSaved(setup.above));
+      expect(statSync(setup.path).size).toBeGreaterThan(0);
+      // The first start has done it, so later ones need not.
+      expect(await flushedDuring(setup, setup.restart)).toEqual([]);
+    });
+  });
+
+  it('is on the disk also when an earlier start was cut off after making the folder', async () => {
+    await withoutDatabase(async (setup) => {
+      await mkdir(dirname(setup.path), { recursive: true });
+      await writeFile(setup.path, '');
+      const flushed = await flushedDuring(setup, setup.restart);
+      expect(flushed).toEqual(beforeAnythingIsSaved(setup.above));
+    });
+  });
+
+  it.each([
+    ['is refused, as on some network drives', 'EINVAL', fsyncSync],
+    ['is refused, as on Windows', 'EPERM', fsyncSync],
+    ['needs a right that the app does not have', 'EACCES', openSync],
+  ])('does not stop the start when flushing a folder %s', async (_case, code, refusing) => {
+    await withoutDatabase(async ({ path, above, restart }) => {
+      const actual = await vi.importActual<typeof fs>('node:fs');
+      const refused: unknown[] = [];
+      const refuse = (folder: unknown): never => {
+        refused.push(folder);
+        throw systemError(code, String(folder));
+      };
+      if (refusing === openSync) {
+        vi.mocked(openSync).mockImplementation((file, ...rest) =>
+          above.some((folder) => folder === file) ? refuse(file) : actual.openSync(file, ...rest),
+        );
+      } else {
+        vi.mocked(fsyncSync).mockImplementation((handle) => {
+          const folder = openFolder(handle, above);
+          if (folder !== undefined) refuse(folder);
+          actual.fsyncSync(handle);
+        });
+      }
+      try {
+        await restart();
+      } finally {
+        vi.mocked(openSync).mockReset();
+        vi.mocked(fsyncSync).mockReset();
+      }
+      expect(refused).toEqual(above);
+      expect(statSync(path).size).toBeGreaterThan(0);
+    });
+  });
+
+  it('stops the start with nothing saved when the disk fails to save it, and the next start tries again', async () => {
+    await withoutDatabase(async (setup) => {
+      const { path, above, restart } = setup;
+      vi.mocked(fsyncSync).mockImplementationOnce(() => {
+        throw systemError('EIO', path);
+      });
+      try {
+        await expect(restart()).rejects.toThrow('EIO');
+      } finally {
+        vi.mocked(fsyncSync).mockReset();
+      }
+      expect(statSync(path).size).toBe(0);
+      expect(await flushedDuring(setup, restart)).toEqual(beforeAnythingIsSaved(above));
+    });
+  });
+});
