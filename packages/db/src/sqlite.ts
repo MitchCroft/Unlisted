@@ -142,13 +142,16 @@ function migrateSafely(client: Database.Database, options: SqliteOptions): strin
   const plan = planMigrations(migrationsFolder, recordedMigrations(client));
   let backupFile: string | undefined;
   if (plan.pending.length > 0) {
+    // Read once, for the name of the copy and the record of the upgrade. If the clock is corrected
+    // in between, two readings would hide that this copy is older by name than one made before it.
+    const startedAt = options.clock.now();
     if (options.path !== IN_MEMORY && hasTables(client)) {
-      backupFile = backUp(client, options.path, plan.version, options);
+      backupFile = backUp(client, options.path, plan.version, startedAt, options.logger);
     }
     // SQLite changes most things by rebuilding the table. With foreign keys on, dropping the old
     // table would delete every row that refers to it, and the setting cannot change in a transaction.
     client.pragma('foreign_keys = OFF');
-    const rows = versionRows(plan, options.appVersion, options.clock.now());
+    const rows = versionRows(plan, options.appVersion, startedAt);
     applyMigrations(client, plan.pending, rows);
   } else {
     // Checked at every start, so that the app never runs on data that something else has broken.

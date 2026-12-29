@@ -67,7 +67,7 @@ function copiesOf(path: string): Copy[] {
 
 /**
  * Makes sure `backups/` beside the database holds a complete copy of it as it is now, named after
- * the version it holds. The copy gets its final name only when it is finished, and an existing backup
+ * the version it holds and the time this start will record for the upgrade. The copy gets its final name only when it is finished, and an existing backup
  * is never replaced. The caller holds the start lock, so no other process can take the name in
  * between.
  *
@@ -79,9 +79,10 @@ export function backUp(
   client: Database.Database,
   path: string,
   version: number,
-  { clock, logger }: { readonly clock: Clock; readonly logger?: Logger | undefined },
+  startedAt: Date,
+  logger: Logger | undefined,
 ): string {
-  const stamp = clock.now().toISOString().replace(/[:.]/g, '-');
+  const stamp = startedAt.toISOString().replace(/[:.]/g, '-');
   const name = join(backupFolder(path), `${basename(path)}.v${String(version)}.${stamp}`);
   const file = `${name}${BACKUP_SUFFIX}`;
   const partial = `${name}${PARTIAL_SUFFIX}`;
@@ -266,16 +267,15 @@ function neededOf<T extends Copy>(copies: readonly T[], situation: Situation): T
       copy.file === justUsed ||
       (newer.length < COPIES_TO_KEEP && now - copy.takenAt <= DAYS_TO_KEEP * DAY_MS) ||
       ((copy.version === highest || copy.version === from) &&
-        mayBeLastOfItsVersion(copy, copies, upgradeTimes.get(copy.version + 1))) ||
-      // Dated before the database reached that version, so the clock was wrong when it was made.
-      (copy.version === from && copy.takenAt < (upgradeTimes.get(from) ?? -Infinity))
+        mayBeLastOfItsVersion(copy, copies, upgradeTimes.get(copy.version + 1)))
     );
   });
 }
 
 /**
- * Several copies of one version are left by upgrades that failed first. A copy dated after the
- * upgrade that left its version shows that the dates cannot be trusted, and then it may be any.
+ * Several copies of one version are left by upgrades that failed first. The copy of an upgrade has
+ * the time recorded for that upgrade, unless it used an earlier copy again. So a copy dated after it
+ * shows that the dates cannot be trusted, and then it may be any.
  */
 function mayBeLastOfItsVersion(
   copy: Copy,
