@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FAULTS, runWithFaults, type Fault, type Plan } from './fault-model.js';
+import { FAULTS, runWithFaults, type Exception, type Fault, type Plan } from './fault-model.js';
 
 const METHODS = [
   'claimNext',
@@ -14,7 +14,7 @@ interface Tried {
   readonly broken: string[];
   /** The methods at which the fault really happened. */
   readonly methods: Set<string>;
-  readonly exceptions: Set<string>;
+  readonly exceptions: Set<Exception>;
 }
 
 /** Tries each fault at the first calls of each method. */
@@ -26,8 +26,7 @@ async function tryAll(what: Fault['what'], planFor: (fault: Fault) => Plan): Pro
       if (!result.reached) break;
       tried.methods.add(method);
       tried.broken.push(...result.broken.map((rule) => `${method} ${String(call)}: ${rule}`));
-      if (result.ranTwice) tried.exceptions.add('a job ran twice');
-      if (result.overlapped) tried.exceptions.add('two calls for one person overlapped');
+      for (const exception of result.exceptions) tried.exceptions.add(exception);
     }
   }
   return tried;
@@ -37,6 +36,9 @@ const LOST = 'confirmed, then lost with the last start';
 const LOST_AND_AGAIN = 'confirmed, then lost with the last start, and the app started again';
 const TWICE = 'a job ran twice';
 const OVERLAP = 'two calls for one person overlapped';
+const LAST_CALL = 'a call right after the loss';
+
+type Expected = Partial<Record<Fault['what'], Exception[]>>;
 
 /**
  * Every order in which one call to the database can go wrong. `runWithFaults` says what is checked:
@@ -57,7 +59,8 @@ describe('[isolation-rule-4] a database call that is', { timeout: 60_000 }, () =
     }));
     expect(broken).toEqual([]);
     expect([...methods]).toEqual(withoutCrash);
-    expect([...exceptions]).toEqual(what === LOST_AND_AGAIN ? [TWICE] : []);
+    const expected: Expected = { [LOST]: [LAST_CALL], [LOST_AND_AGAIN]: [LAST_CALL, TWICE] };
+    expect([...exceptions].sort()).toEqual(expected[what] ?? []);
   });
 
   it.each(FAULTS)('%s: two apps on one database', async (what) => {
@@ -67,10 +70,10 @@ describe('[isolation-rule-4] a database call that is', { timeout: 60_000 }, () =
     }));
     expect(broken).toEqual([]);
     expect([...methods]).toEqual(withoutCrash);
-    const expected: Partial<Record<Fault['what'], string[]>> = {
+    const expected: Expected = {
       'saved, frozen for 5 minutes': [OVERLAP],
-      [LOST]: [TWICE, OVERLAP],
-      [LOST_AND_AGAIN]: [TWICE, OVERLAP],
+      [LOST]: [LAST_CALL, TWICE, OVERLAP],
+      [LOST_AND_AGAIN]: [LAST_CALL, TWICE, OVERLAP],
     };
     expect([...exceptions].sort()).toEqual(expected[what] ?? []);
   });
@@ -83,6 +86,10 @@ describe('[isolation-rule-4] a database call that is', { timeout: 60_000 }, () =
     }));
     expect(broken).toEqual([]);
     expect([...methods]).toEqual([...METHODS]);
-    expect([...exceptions]).toEqual(what === LOST || what === LOST_AND_AGAIN ? [TWICE] : []);
+    const expected: Expected = {
+      [LOST]: [LAST_CALL, TWICE],
+      [LOST_AND_AGAIN]: [LAST_CALL, TWICE],
+    };
+    expect([...exceptions].sort()).toEqual(expected[what] ?? []);
   });
 });

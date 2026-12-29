@@ -64,6 +64,7 @@ export class JobQueue {
     try {
       return (await this.repository.find(personId, jobId)) !== undefined;
     } catch {
+      // Whoever asked gets the first error. This one would only say the same again.
       return false;
     }
   }

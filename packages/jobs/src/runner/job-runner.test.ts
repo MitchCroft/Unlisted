@@ -212,7 +212,8 @@ describe('[job-cycle] JobRunner', () => {
       throw new UnreadableJobError(asJobId('job-1'), 'created_at', { cause });
     };
     world.startApp({ prepare: (app) => (app.interference = answering('claimNext', change)) });
-    await world.pass(3 * SECOND);
+    // In the same round, and the person is free again.
+    await world.pass(SECOND);
     expect(await world.job('job-1')).toMatchObject({ state: 'failed', exitCode: undefined });
     expect(world.handler.started).toEqual(['job-3', 'job-2']);
     expect(world.logger.entries).toEqual([
@@ -258,6 +259,21 @@ describe('[job-cycle] JobRunner', () => {
       },
       { level: 'info', message: 'The job queue works again', fields: {} },
     ]);
+  });
+
+  it('starts jobs again at once when the database only refused to, however long that was', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const app = world.startApp({
+      prepare: (one) => {
+        one.interference = (method, call) =>
+          method === 'claimNext' ? Promise.reject(new TypeError('marker-text')) : call();
+      },
+    });
+    await world.pass(20 * MINUTE + SECOND);
+    app.interference = passOn;
+    await world.pass(3 * SECOND);
+    expect(world.handler.started).toEqual(['job-1']);
   });
 
   it('logs another cause during the same outage, and once that it lasts for long', async () => {
@@ -975,6 +991,8 @@ describe('[job-cycle] a database that does not answer for long', () => {
     await world.pass(HOUR);
     expect(world.handler.started).toEqual([]);
     expect(counter.most).toBeLessThanOrEqual(3);
+    // While it only waits, and asks nothing, it does not say that all is well.
+    expect(world.logger.entries.map(({ level }) => level)).toEqual(['warn', 'error']);
     release();
     await world.pass(5 * SECOND);
     // Both claims are answered now. That does not make it more than two at a time.
@@ -1113,11 +1131,16 @@ describe('[job-cycle] a database that does not answer for long', () => {
     });
     await world.pass(HOUR);
     expect(counter.calls.get('claimNext')).toBeLessThan(20);
-    app.interference = passOn;
-    await world.queue('job-1', ann);
+    app.interference = counter.counting(passOn);
     await world.pass(6 * MINUTE);
+    // From here on it is as before: it claims at once, without a question before each claim.
+    const looks = (): number => counter.calls.get('listRunning') ?? 0;
+    const before = looks();
+    await world.pass(MINUTE);
+    expect(looks() - before).toBeLessThanOrEqual(5);
+    await world.queue('job-1', ann);
+    await world.pass(3 * SECOND);
     expect(world.handler.started).toEqual(['job-1']);
-    // From here on it is as before.
     world.handler.of('job-1').end();
     await world.queue('job-2', ann);
     await world.pass(3 * SECOND);

@@ -39,11 +39,15 @@ export interface Result {
   readonly reached: boolean;
   /** Every rule that was broken. */
   readonly broken: readonly string[];
-  /** Whether a job reached a handler more than once. */
-  readonly ranTwice: boolean;
-  /** Whether two upstream calls for one person overlapped. */
-  readonly overlapped: boolean;
+  /** What happened although it should not, where nothing in the app can prevent it. */
+  readonly exceptions: ReadonlySet<Exception>;
 }
+
+export type Exception =
+  | 'a job ran twice'
+  | 'two calls for one person overlapped'
+  /** The database lost the start between its yes and the call. */
+  | 'a call right after the loss';
 
 const CALLS_PER_JOB = 3;
 const CALL_TAKES = 20 * SECOND;
@@ -65,7 +69,7 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
   /** Jobs of which one run got to its end. */
   const complete = new Set<JobId>();
   const going = new Set<{ readonly app: AppProcess; readonly person: PersonId }>();
-  let overlapped = false;
+  const exceptions = new Set<Exception>();
   /** Undoes the last start of a job, and everything since. A failover loses more than one change. */
   let undoLastStart: (() => void) | undefined;
   let lostAt: number | undefined;
@@ -95,13 +99,13 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
         const isOurs = running.some(
           (job) => job.id === id && job.mark.startsWith(`mark-${app.name}-`),
         );
-        // Nobody can know of a loss in the very moment between the yes and the call.
-        if (!isOurs && lostAt !== world.timers.now()) {
-          broken.push(`${id} calls upstream although ${app.name} does not have it any more`);
+        if (!isOurs) {
+          if (lostAt === world.timers.now()) exceptions.add('a call right after the loss');
+          else broken.push(`${id} calls upstream although ${app.name} does not have it any more`);
         }
         if ([...going].some((other) => other.person === personId && other.app.isAlive())) {
-          overlapped = true;
-          if (!mayOverlap) broken.push(`${id} calls upstream beside another call for that person`);
+          if (mayOverlap) exceptions.add('two calls for one person overlapped');
+          else broken.push(`${id} calls upstream beside another call for that person`);
         }
         const entry = { app, person: personId };
         going.add(entry);
@@ -207,7 +211,10 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
     const state = await world.state(id);
     if (state !== 'done' && state !== 'failed') broken.push(`${id} is still ${String(state)}`);
     const runs = given.filter((one) => one === id).length;
-    if (runs > 1 && !mayRunTwice) broken.push(`${id} ran ${String(runs)} times`);
+    if (runs > 1) {
+      if (mayRunTwice) exceptions.add('a job ran twice');
+      else broken.push(`${id} ran ${String(runs)} times`);
+    }
     if (state === 'done' && !complete.has(id as JobId)) {
       broken.push(`${id} counts as done and did not do everything`);
     }
@@ -222,9 +229,6 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
   return {
     reached: faults.every((fault, i) => fault === undefined || reached.has(i)),
     broken,
-    ranTwice: ['job-1', 'job-2', 'job-3'].some(
-      (id) => given.filter((one) => one === id).length > 1,
-    ),
-    overlapped,
+    exceptions,
   };
 }

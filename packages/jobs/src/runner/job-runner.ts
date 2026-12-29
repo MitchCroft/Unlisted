@@ -380,7 +380,7 @@ export class JobRunner {
 
   private notAnswered(what: Work, error: unknown): void {
     const { logger, timers } = this.parts;
-    if (this.unanswered.size === 0 && !this.stopping) {
+    if (this.unanswered.size === 0) {
       this.cancelAlarm = timers.after(STANDS_STILL_AFTER_MS, () => {
         logger.error(
           'The job queue has not worked for 5 minutes, because the database refuses its calls or ' +
