@@ -248,7 +248,7 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
         .catch((reason: unknown) => reason);
       expect(String(error)).toContain('version number does not match its migration history');
       // A restore in place would also undo the changes of a program that shares the database.
-      expect(String(error)).toContain('database of its own');
+      expect(String(error)).toContain('Restore a backup, into a database of its own');
       expect(await database.query(`SELECT hash FROM ${history}`)).toEqual(before);
       expect(await database.backups()).toBe(0);
     });
