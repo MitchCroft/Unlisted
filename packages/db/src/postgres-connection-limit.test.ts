@@ -120,6 +120,7 @@ describe('[connection-limit] a Postgres server that accepts a connection and nev
         );
       }
       expect(query.message).toContain('insert into "account"');
+      expect(transaction).toMatchObject({ query: 'begin' });
     });
   });
 });
