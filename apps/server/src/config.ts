@@ -1,13 +1,23 @@
 import { readFileSync } from 'node:fs';
+import { isIP } from 'node:net';
+import { coverEverybody, parseRange, type AddressRange } from './config-addresses.js';
 
 /** The environment variables from docs/design.md, Deployment and packaging, Configuration. */
 export interface AppConfig {
+  /** The address that people open: scheme, host name and port, without a slash at the end. */
   readonly baseUrl: string;
   readonly dataRoot: string;
   readonly masterKey: Buffer;
   readonly databaseUrl: string;
   readonly logLevel: 'debug' | 'info' | 'warn' | 'error';
+  /** The IP address of the interface to listen on. `0.0.0.0` and `::` are every interface. */
+  readonly listenAddress: string;
   readonly port: number;
+  /**
+   * The reverse proxies whose `X-Forwarded-For` is believed. Only app-visitor-address.ts uses this:
+   * everything else takes the visitor's address from the request.
+   */
+  readonly trustedProxies: readonly AddressRange[];
 }
 
 export type Environment = Readonly<Record<string, string | undefined>>;
@@ -29,7 +39,7 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
     throw new Error('LOG_LEVEL must be debug, info, warn or error');
   }
   return {
-    baseUrl: required(env, 'BASE_URL'),
+    baseUrl: parseBaseUrl(required(env, 'BASE_URL')),
     dataRoot: required(env, 'DATA_ROOT'),
     masterKey,
     // Set but empty stays empty, so the start fails instead of quietly using a new, empty database.
@@ -38,8 +48,75 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
       env['DATABASE_URL'] ??
       'sqlite:./data/unlisted.db',
     logLevel: level,
-    port: Number(env['PORT'] ?? '3000'),
+    listenAddress: parseListenAddress(optional(env, 'LISTEN_ADDRESS') ?? '0.0.0.0'),
+    port: parsePort(optional(env, 'PORT') ?? '3000'),
+    trustedProxies: parseTrustedProxies(optional(env, 'TRUSTED_PROXIES')),
   };
+}
+
+/** Whether it is `https` or `localhost` is for the sign-in to check (#74). */
+function parseBaseUrl(value: string): string {
+  const text = value.trim();
+  if (!/^https?:\/\/[^\s/?#@\\]+\/?$/i.test(text) || !URL.canParse(text)) {
+    throw new Error(
+      'BASE_URL must be https:// or http:// with a host name and, if needed, a port, and nothing ' +
+        'after that, such as https://unlisted.example.org. The app needs a host name of its own, ' +
+        'so it cannot be under a path',
+    );
+  }
+  return new URL(text).origin;
+}
+
+function parseListenAddress(value: string): string {
+  if (isIP(value) === 0) {
+    throw new Error(
+      'LISTEN_ADDRESS must be the IP address of an interface, such as 127.0.0.1, or 0.0.0.0 for ' +
+        'every interface. It takes no name, port or brackets',
+    );
+  }
+  return value;
+}
+
+function parsePort(value: string): number {
+  if (!/^[1-9][0-9]{0,4}$/.test(value) || Number(value) > 65_535) {
+    throw new Error('PORT must be a whole number from 1 to 65535');
+  }
+  return Number(value);
+}
+
+function parseTrustedProxies(value: string | undefined): readonly AddressRange[] {
+  if (value === undefined) return [];
+  const ranges = value.split(',').map((entry, index) => {
+    const range = parseRange(entry.trim());
+    const name = `Entry ${String(index + 1)} of TRUSTED_PROXIES`;
+    if (range === 'not a range') {
+      throw new Error(
+        `${name} is not an IP address or range, such as 172.20.0.2 or 10.0.0.0/24. Entries are ` +
+          'separated by commas. It takes no names of hosts or containers',
+      );
+    }
+    // Not guessed: 172.20.0.2/16 can be meant as one address or as 65,536 of them.
+    if (range === 'not its first address') {
+      throw new Error(
+        `${name} is a range, but the address in it is not the first one of that range. Write the ` +
+          'first one, or leave out the slash and the number to name a single address',
+      );
+    }
+    return range;
+  });
+  if (coverEverybody(ranges)) {
+    throw new Error(
+      'TRUSTED_PROXIES covers every IPv4 address or every public IPv6 address, so anybody could ' +
+        'pretend to be somebody else. Name only the reverse proxy',
+    );
+  }
+  return ranges;
+}
+
+/** Empty or only spaces is "not set": a compose file passes on a variable that has no value so. */
+function optional(env: Environment, name: string): string | undefined {
+  const value = env[name]?.trim();
+  return value === '' ? undefined : value;
 }
 
 function required(env: Environment, name: string): string {

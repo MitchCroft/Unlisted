@@ -1,0 +1,106 @@
+import type { FastifyInstance } from 'fastify';
+import type { Logger } from '@unlisted/core';
+import { isInRanges, parseAddress, type IpAddress } from './config-addresses.js';
+import type { AppConfig } from './config.js';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    /**
+     * The IP address that a request comes from, for example to count failed sign-ins. Always use this
+     * one: behind a reverse proxy, `request.ip` is the address of the proxy.
+     *
+     * Undefined only if the connection was lost before the app could look. Count all of those
+     * together, so that nobody gets around a limit by hanging up. It is personal data and never goes
+     * into the log.
+     */
+    visitorAddress: string | undefined;
+  }
+}
+
+export interface VisitorAddressDependencies {
+  readonly config: Pick<AppConfig, 'trustedProxies'>;
+  readonly logger: Logger;
+}
+
+/** Headers with which a proxy tells whom a request is from and what was asked for. */
+const FORWARDED = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'forwarded'];
+
+const NOT_TRUSTED =
+  'A request has headers of a reverse proxy, but does not come from an address in TRUSTED_PROXIES, ' +
+  'so they were ignored. If you use a reverse proxy, name its address there: until then all of its ' +
+  'visitors count as one. If you do not, somebody sent such a header, and there is nothing to do. ' +
+  'This is logged only once per start';
+
+const UNREADABLE =
+  'A reverse proxy in TRUSTED_PROXIES did not give the address of a visitor in X-Forwarded-For as an ' +
+  'IP address without a port, so visitors may count as one. Check the settings of the proxy. This is ' +
+  'logged only once per start';
+
+/**
+ * The one place that decides which address a request comes from (docs/design.md, Network and reverse
+ * proxy). Install it before anything that uses the address.
+ *
+ * Fastify can do this itself with `trustProxy`, but then it also believes what the proxy says about
+ * the host and the protocol, which only `BASE_URL` decides here. It also gives back a header entry
+ * that is not an address, and skips empty ones, so that an entry which the visitor wrote can count
+ * (seen in version 5.12).
+ */
+export function installVisitorAddress(
+  app: FastifyInstance,
+  { config, logger }: VisitorAddressDependencies,
+): void {
+  const { trustedProxies } = config;
+  const warnAboutUntrusted = once(() => {
+    logger.warn(NOT_TRUSTED);
+  });
+  const warnAboutUnreadable = once(() => {
+    logger.warn(UNREADABLE);
+  });
+  app.decorateRequest('visitorAddress');
+
+  const isTrusted = (address: IpAddress) => isInRanges(address, trustedProxies);
+
+  /**
+   * Every proxy adds the address that it sees at the end. So from there, an entry can be believed as
+   * long as the one who wrote it is a trusted proxy. What is in front of the first other address can
+   * be made up by anybody.
+   */
+  const behind = (proxy: IpAddress, forwardedFor: string): IpAddress => {
+    let known = proxy;
+    if (forwardedFor.trim() === '') return known;
+    for (const entry of forwardedFor.split(',').reverse()) {
+      const next = parseAddress(entry.trim());
+      if (next === undefined) {
+        warnAboutUnreadable();
+        return known;
+      }
+      if (!isTrusted(next)) return next;
+      known = next;
+    }
+    return known;
+  };
+
+  app.addHook('onRequest', (request, _reply, done) => {
+    const { headers } = request;
+    const connection = parseAddress(request.raw.socket.remoteAddress ?? '');
+    if (connection !== undefined) {
+      if (isTrusted(connection)) {
+        const forwardedFor = String(headers['x-forwarded-for'] ?? '');
+        request.visitorAddress = behind(connection, forwardedFor).text;
+      } else {
+        if (FORWARDED.some((name) => headers[name] !== undefined)) warnAboutUntrusted();
+        request.visitorAddress = connection.text;
+      }
+    }
+    done();
+  });
+}
+
+function once(action: () => void): () => void {
+  let isDone = false;
+  return () => {
+    if (isDone) return;
+    isDone = true;
+    action();
+  };
+}
