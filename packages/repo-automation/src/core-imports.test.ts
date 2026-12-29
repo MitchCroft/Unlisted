@@ -107,7 +107,8 @@ describe('[core-is-pure] lint rule for imports in packages/core', () => {
   ])(
     'refuses, in %s, the path %s into another package',
     async (filePath, name) => {
-      const source = `import * as sample from '${name}';\nvoid sample;\n`;
+      // As JSON, so that a backslash in the path is still one in the source.
+      const source = `import * as sample from ${JSON.stringify(name)};\nvoid sample;\n`;
       expect(await lintInCore(source, filePath)).toEqual(['no-restricted-imports']);
     },
     timeout,
