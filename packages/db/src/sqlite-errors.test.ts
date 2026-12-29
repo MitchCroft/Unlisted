@@ -2,9 +2,19 @@ import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import Database from 'better-sqlite3';
-import { eq, is, max, min, relations, sql, type SQL } from 'drizzle-orm';
+import type { Table } from 'drizzle-orm';
+import { eq, getTableColumns, is, max, min, relations, sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { SQLiteTable, alias, getTableConfig, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
+import {
+  SQLiteTable,
+  alias,
+  blob,
+  getTableConfig,
+  numeric,
+  sqliteTable,
+  text,
+  type SQLiteColumn,
+} from 'drizzle-orm/sqlite-core';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
 import * as schema from './schema/sqlite.js';
@@ -39,9 +49,22 @@ async function failureOf(work: () => unknown): Promise<unknown> {
   throw new Error('expected the query to fail');
 }
 
+/** The error of what fails, and undefined for what works. */
+async function outcomeOf(work: () => unknown): Promise<unknown> {
+  try {
+    await work();
+    return undefined;
+  } catch (error) {
+    return error;
+  }
+}
+
 /** What a console prints, including the stack, the cause and every property. */
 const printed = (error: unknown): string =>
   inspect(error, { depth: null, showHidden: true, getters: true });
+
+/** How a console prints bytes that hold the marker. */
+const MARKER_BYTES = inspect(Buffer.from(MARKER)).slice('<Buffer '.length, -1);
 
 const DAMAGED_PROVIDER = sql`insert into auth_provider
   (id, kind, config, enabled, allowed_email_domains, group_rules)
@@ -100,9 +123,13 @@ describe('[logging] stored values stay out of SQLite errors', () => {
        INSERT INTO identity (id, provider_id) VALUES ('identity-1', 'provider-1')`,
     );
     db.run(DAMAGED_PROVIDER);
-    const error = await failureOf(() => db.query.identity.findMany({ with: { provider: true } }));
+    const read = () => db.query.identity.findMany({ with: { provider: true } });
+    const error = await failureOf(read);
     expect(printed(error)).not.toContain(MARKER);
     expect(error).toMatchObject({ table: 'auth_provider', column: 'config' });
+
+    db.run(sql`update auth_provider set config = '{"a":[1]}'`);
+    expect(await read()).toMatchObject([{ provider: { config: { a: [1] } } }]);
   });
 
   it('says which constraint a statement broke, without the values it carried', async () => {
@@ -332,7 +359,7 @@ const COLUMNS = Object.values<unknown>(schema)
     ]);
   });
 
-/** What the app can write, for each kind of column but text and JSON. */
+/** What the app can write, for each kind of column. */
 const NUMBERS = [0, 1, -1, 143, 1.5, 2 ** 31, -(2 ** 31) - 1, 2 ** 70, Infinity].concat(
   Number.MAX_SAFE_INTEGER,
   Number.MIN_SAFE_INTEGER,
@@ -344,7 +371,11 @@ const TIMES = [0, 1, -1, 999, 8.64e15, -8.64e15]
     Date.parse('1931-02-03T04:05:06.789Z'),
   )
   .map((time) => new Date(time));
+const TEXTS = ['', '0', '143', 'null', '{}', 'text with ünïcödé and \u0000'];
+const JSON_VALUES = [{}, [], { list: [1, null, { a: 'b' }] }, 'text', '', 5, false];
 const WRITABLE = new Map<string, readonly unknown[]>([
+  ['string', TEXTS],
+  ['json', JSON_VALUES],
   ['number', NUMBERS],
   ['date', TIMES],
   ['boolean', [true, false]],
@@ -374,27 +405,31 @@ function openWithoutRules() {
 }
 
 describe('[logging] a damaged value in a SQLite database is reported, not read as something else', () => {
-  it.each(COLUMNS.filter(([, , { dataType }]) => dataType !== 'string'))(
-    'reports text in %s, and leaves it as it is',
+  it.each(COLUMNS)(
+    'reports text and bytes that do not belong in %s, and leaves them as they are',
     async (name, table, column) => {
-      const db = openWithoutRules();
       const [tableName, columnName] = name.split('.');
-      db.run(sql`insert into ${table} (${sql.identifier(column.name)}) values (${DAMAGED})`);
+      const bytes = [Buffer.from(DAMAGED), Buffer.from(`{"${MARKER}":1}`), Buffer.alloc(0)];
+      for (const stored of column.dataType === 'string' ? bytes : [DAMAGED, ...bytes]) {
+        const db = openWithoutRules();
+        db.run(sql`insert into ${table} (${sql.identifier(column.name)}) values (${stored})`);
 
-      const error = await failureOf(() => db.select({ value: column }).from(table));
+        const error = await failureOf(() => db.select({ value: column }).from(table));
 
-      expect(printed(error)).not.toContain(MARKER);
-      expect(error).toMatchObject({
-        name: 'SqliteQueryError',
-        table: tableName,
-        column: columnName,
-      });
-      expect(String(error)).toContain(`cannot read ${name}`);
-      expect(db.values(sql`select ${column} from ${table}`)).toEqual([[DAMAGED]]);
+        expect(printed(error)).not.toContain(MARKER);
+        expect(printed(error)).not.toContain(MARKER_BYTES);
+        expect(error).toMatchObject({
+          name: 'SqliteQueryError',
+          table: tableName,
+          column: columnName,
+        });
+        expect(String(error)).toContain(`cannot read ${name}`);
+        expect(db.values(sql`select ${column} from ${table}`)).toEqual([[stored]]);
+      }
     },
   );
 
-  it.each(COLUMNS.filter(([, , { dataType }]) => dataType !== 'string' && dataType !== 'json'))(
+  it.each(COLUMNS)(
     'reads everything that can be written to %s, and an empty value as empty',
     (_name, table, column) => {
       const values = WRITABLE.get(column.dataType);
@@ -557,6 +592,18 @@ describe('[logging] a damaged value in a SQLite database is reported, not read a
     }
   });
 
+  it('says that a related record holds bytes, which SQLite cannot put into JSON', async () => {
+    const db = openWithoutRules();
+    db.run(sql`insert into person (id, display_name) values ('person-1', ${Buffer.from(MARKER)})`);
+    db.run(sql`insert into job (id, person_id) values ('job-1', 'person-1')`);
+    const error = await failureOf(() => db.query.job.findFirst({ with: { person: true } }));
+    expect(printed(error)).not.toContain(MARKER);
+    expect(printed(error)).not.toContain(MARKER_BYTES);
+    expect(error).toMatchObject({ name: 'SqliteQueryError', code: 'SQLITE_ERROR' });
+    expect(String(error)).toContain('JSON cannot hold BLOB values');
+    expect(String(error)).toContain('"person"');
+  });
+
   it('checks a lowest or highest value like its column, and leaves raw queries alone', async () => {
     const db = openWithoutRules();
     const { job } = schema;
@@ -578,5 +625,293 @@ describe('[logging] a damaged value in a SQLite database is reported, not read a
     expect(await db.select({ last: sql`max(${job.createdAt})` }).from(job)).toEqual([
       { last: DAMAGED },
     ]);
+  });
+});
+
+/** Values that fail while they are turned into what a column stores. */
+const REFUSED: [string, () => unknown][] = [
+  ['refers to itself', () => circular({})],
+  ['refers to itself deeper down', () => ({ list: [circular({})] })],
+  ['holds a number that JSON does not have', () => ({ [MARKER]: 1n })],
+  ['is nested too deeply', nestedTooDeeply],
+  ['fails in its own conversion', () => ({ toJSON: fail })],
+  ['fails in the conversion of a part', () => ({ [MARKER]: { toJSON: fail } })],
+  [
+    'fails when it is read',
+    () => Object.defineProperty({}, MARKER, { get: fail, enumerable: true }),
+  ],
+  ['fails with something that is no error', () => ({ toJSON: failWithText })],
+  ['is a proxy that fails when it is read', () => new Proxy({ [MARKER]: 1 }, { get: failForText })],
+  ['is a proxy that fails when it is listed', () => new Proxy({}, { ownKeys: fail })],
+  ['is a time that fails', () => Object.assign(new Date(), TIME_THAT_FAILS)],
+];
+
+/** Values that already fail when Drizzle asks them what they are. */
+const UNASKABLE: [string, () => unknown][] = [
+  ['has no prototype and refers to itself', () => circular(Object.create(null) as object)],
+  ['is a proxy without a kind', () => new Proxy({}, { getPrototypeOf: fail })],
+  ['names something else as its kind', () => Object.create({ constructor: MARKER }) as unknown],
+];
+
+function circular(object: object): object {
+  return Object.assign(object, { [MARKER]: object });
+}
+
+function nestedTooDeeply(): unknown {
+  let value: unknown = MARKER;
+  for (let depth = 0; depth < 100_000; depth += 1) value = { [MARKER]: value };
+  return value;
+}
+
+/** Everything about this error quotes the value. */
+function fail(): never {
+  throw Object.assign(new Error(`bad ${MARKER}`, { cause: new Error(MARKER) }), {
+    code: MARKER,
+    table: MARKER,
+    column: MARKER,
+    value: { [MARKER]: MARKER },
+  });
+}
+
+function failWithText(): never {
+  // eslint-disable-next-line @typescript-eslint/only-throw-error -- a value can throw anything
+  throw MARKER;
+}
+
+function failForText(_target: object, key: string | symbol): unknown {
+  return key === MARKER || key === 'toJSON' ? fail() : undefined;
+}
+
+const TIME_THAT_FAILS = { getTime: fail, toISOString: fail, toJSON: fail };
+
+/** The kinds of column that turn a value into something else, which can fail. */
+const CONVERTED = new Map([
+  ['json', true],
+  ['date', true],
+  ['boolean', false],
+  ['number', false],
+  ['string', false],
+]);
+
+/** The name of a column in the code. */
+function keyOf(table: Table, column: SQLiteColumn): string {
+  const entry = Object.entries(getTableColumns(table)).find(([, { name }]) => name === column.name);
+  if (entry === undefined) throw new Error(`no such column: ${column.name}`);
+  return entry[0];
+}
+
+function expectCannotWrite(error: unknown, name: string): void {
+  const [table, column] = name.split('.');
+  expect(printed(error)).not.toContain(MARKER);
+  expect(error).toMatchObject({ name: 'SqliteQueryError', table, column });
+  expect(String(error)).toContain(`cannot write ${name}`);
+  expect(error).not.toHaveProperty('cause');
+}
+
+describe('[logging] a value that cannot be written stays out of SQLite errors', () => {
+  it.each(COLUMNS)('names %s, and nothing of the value', async (name, table, column) => {
+    const converted = CONVERTED.get(column.dataType);
+    if (converted === undefined) throw new Error(`say if it can fail: ${column.dataType}`);
+    const db = openWithoutRules();
+    for (const [kind, value] of [...REFUSED, ...UNASKABLE]) {
+      const row = { [keyOf(table, column)]: value() };
+      const writes = [
+        () => db.insert(table).values(row as never),
+        () => db.insert(table).values([{}, row] as never),
+        () => db.update(table).set(row),
+      ];
+      for (const write of writes) {
+        const error = await outcomeOf(write);
+        expect(printed(error), kind).not.toContain(MARKER);
+        if (converted) expectCannotWrite(error, name);
+        else if (error !== undefined) expect(error).toMatchObject({ name: 'SqliteQueryError' });
+      }
+    }
+    if (converted) expect(await db.$count(table)).toBe(0);
+  });
+
+  it('covers every way to give a value to a query', async () => {
+    const db = openWithoutRules();
+    const { authProvider } = schema;
+    const other = alias(authProvider, 'other');
+    for (const [, value] of REFUSED) {
+      const config = value() as Record<string, never>;
+      const provider = { id: 'provider-1' } as typeof authProvider.$inferInsert;
+      const insert = () => db.insert(authProvider).values(provider);
+      const placeholder = sql.placeholder('config');
+      const writes = [
+        () => insert().onConflictDoUpdate({ target: authProvider.id, set: { config } }),
+        () =>
+          db
+            .insert(authProvider)
+            .values({ ...provider, config })
+            .returning()
+            .all(),
+        () =>
+          db
+            .insert(authProvider)
+            .values({ ...provider, config })
+            .toSQL(),
+        () =>
+          db
+            .insert(authProvider)
+            .values({ ...provider, config })
+            .prepare(),
+        () => db.update(authProvider).set({ config }).where(eq(authProvider.id, 'x')).run(),
+        () => db.select().from(authProvider).where(eq(authProvider.config, config)),
+        () => db.select().from(other).where(eq(other.config, config)).get(),
+        () => db.query.authProvider.findFirst({ where: eq(authProvider.config, config) }),
+        () => db.delete(authProvider).where(eq(authProvider.config, config)),
+        () => db.$count(authProvider, eq(authProvider.config, config)),
+        () => db.run(sql`select ${sql.param(config, authProvider.config)}`),
+        () => db.all(sql`select ${sql.param(config, authProvider.config)}`),
+        () =>
+          db.transaction((tx) =>
+            tx
+              .insert(authProvider)
+              .values({ ...provider, config })
+              .run(),
+          ),
+        () =>
+          db.transaction((tx) =>
+            tx.transaction((t) => t.update(authProvider).set({ config }).run()),
+          ),
+        () =>
+          db
+            .insert(authProvider)
+            .values({ ...provider, config: placeholder })
+            .prepare()
+            .run({ config }),
+      ];
+      for (const write of writes) {
+        expectCannotWrite(await failureOf(write), 'auth_provider.config');
+      }
+    }
+    for (const [, value] of UNASKABLE) {
+      const set = { config: value() as Record<string, never> };
+      const write = () =>
+        db
+          .insert(authProvider)
+          .values({ id: 'x' } as typeof authProvider.$inferInsert)
+          .onConflictDoUpdate({ target: authProvider.id, set });
+      expectCannotWrite(await failureOf(write), 'auth_provider.config');
+    }
+    expect(await db.$count(authProvider)).toBe(0);
+  });
+
+  it('covers kinds of columns, defaults and updates that the schema does not use yet', async () => {
+    let made: () => unknown = () => ({});
+    const kinds = sqliteTable('kinds', {
+      id: text('id'),
+      bytes: blob('bytes', { mode: 'json' }),
+      large: blob('large', { mode: 'bigint' }),
+      exact: numeric('exact', { mode: 'bigint' }),
+      preset: text('preset', { mode: 'json' }).$defaultFn(() => made()),
+      changed: text('changed', { mode: 'json' }).$onUpdateFn(() => made()),
+    });
+    const db = drizzle(new Database(':memory:'), { schema: { kinds } });
+    keepValuesOutOfErrors(db);
+    db.run(sql`create table kinds (id text, bytes blob, large blob, exact, preset text, changed)`);
+    const textThatFails = { toString: fail, [Symbol.toPrimitive]: fail };
+    for (const [key, value] of [
+      ['bytes', circular({})],
+      ['large', textThatFails],
+      ['exact', textThatFails],
+    ] as const) {
+      const error = await failureOf(() => db.insert(kinds).values({ [key]: value }));
+      expectCannotWrite(error, `kinds.${key}`);
+    }
+    for (const maker of [fail, ...[...REFUSED, ...UNASKABLE].map(([, value]) => value)]) {
+      made = maker;
+      expectCannotWrite(await failureOf(() => db.insert(kinds).values({})), 'kinds.preset');
+      const insert = db.insert(kinds).values({ preset: 1 });
+      expectCannotWrite(await failureOf(() => insert), 'kinds.changed');
+      const update = () => db.update(kinds).set({ id: 'x' });
+      expectCannotWrite(await failureOf(update), 'kinds.changed');
+    }
+    made = () => ({ made: true });
+    db.insert(kinds)
+      .values({ bytes: [1], large: 5n, exact: 6n })
+      .run();
+    expect(db.select().from(kinds).all()).toEqual([
+      {
+        id: null,
+        bytes: [1],
+        large: 5n,
+        exact: 6n,
+        preset: { made: true },
+        changed: { made: true },
+      },
+    ]);
+  });
+
+  it('keeps out a value that belongs to no column', async () => {
+    const db = openWithoutRules();
+    const unreadable = Object.defineProperty({}, 'getSQL', { get: fail });
+    const failures = [
+      () =>
+        db
+          .select()
+          .from(schema.account)
+          .where(sql`1 = ${unreadable}`),
+      () => db.run(sql`select ${unreadable}`),
+      () => db.all(sql`select ${unreadable}`),
+      () => db.get(sql`select ${{ toJSON: fail }}`),
+      () => db.all(sql`select ${circular({})}`.inlineParams()),
+      () => db.all(sql`select ${Symbol(MARKER)}`.inlineParams()),
+    ];
+    for (const failure of failures) {
+      const error = await failureOf(failure);
+      expect(printed(error)).not.toContain(MARKER);
+      expect(error).toMatchObject({ name: 'SqliteQueryError' });
+    }
+  });
+
+  it('names the table when a row itself cannot be read', async () => {
+    const db = openWithoutRules();
+    const row = new Proxy(markedAccount, { ownKeys: fail });
+    for (const write of [
+      () => db.insert(schema.account).values(row),
+      () => db.update(schema.account).set(row),
+    ]) {
+      const error = await failureOf(write);
+      expect(printed(error)).not.toContain(MARKER);
+      expect(error).toMatchObject({ name: 'SqliteQueryError', table: 'account' });
+    }
+  });
+
+  it('writes everything else as before, and keeps the advice of Drizzle', async () => {
+    const db = openWithoutRules();
+    const { authProvider } = schema;
+    const time = new Date('2026-12-29T10:20:30.123Z');
+    const values: [unknown, string][] = [
+      [{ b: 1, a: [true, null, undefined], none: undefined }, '{"b":1,"a":[true,null,null]}'],
+      [{ time, own: { toJSON: () => 'own' } }, '{"time":"2026-12-29T10:20:30.123Z","own":"own"}'],
+      [{ inner: Object.assign(Object.create(null) as object, { a: 1 }) }, '{"inner":{"a":1}}'],
+      [Object.freeze({ constructor: 'x', getSQL: 1 }), '{"constructor":"x","getSQL":1}'],
+      [new Proxy({ a: 1 }, {}), '{"a":1}'],
+      [new Map([['a', 1]]), '{}'],
+      ['text', '"text"'],
+    ];
+    for (const [value, stored] of values) {
+      const config = value as Record<string, never>;
+      db.delete(authProvider).run();
+      db.insert(authProvider)
+        .values({ id: 'x', config } as unknown as typeof authProvider.$inferInsert)
+        .run();
+      expect(db.values(sql`select config from auth_provider`)).toEqual([[stored]]);
+      db.update(authProvider).set({ config: {} }).run();
+      db.update(authProvider).set({ config }).run();
+      expect(db.values(sql`select config from auth_provider`)).toEqual([[stored]]);
+    }
+    db.update(authProvider)
+      .set({ id: sql`'y'`, groupRules: authProvider.config })
+      .run();
+    expect(db.values(sql`select id, group_rules from auth_provider`)).toEqual([['y', '"text"']]);
+
+    const row = (await failureOf(() => db.insert(authProvider).values([]))) as Error;
+    expect(row.message).toBe('values() must be called with at least one value');
+    const set = (await failureOf(() => db.update(authProvider).set({}))) as Error;
+    expect(set.message).toBe('No values to set');
   });
 });
