@@ -1,6 +1,6 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RecordingLogger } from '@unlisted/testing';
 import type { JobEnvironmentInput } from '../job-environment.js';
@@ -149,14 +149,38 @@ describe('[isolation-rule-5] the environment of the MCP server', () => {
       );
       expect(error.failure).toBe('folder');
       expect(error.message).toMatch(/person's folder/);
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: 'Upstream job failed',
+          fields: { failure: 'folder', reason: error.message },
+        },
+      ]);
       expect(`${error.message} ${JSON.stringify(logger.entries)}`).not.toContain(job.home);
     },
   );
 
-  it("never looks for a relative program in the person's folder", () => {
-    expect(upstreamMcpCommand('venv/bin/python').program).toBe(resolve('venv/bin/python'));
-    expect(upstreamMcpCommand('python3').program).toBe('python3');
-  });
+  // Upstream starts in the person's folder, where a relative path or an unusual PATH would look.
+  it.each(['python3', 'venv/bin/python', './python3', ''])(
+    'refuses a path to Python that is not absolute (%j)',
+    (python) => {
+      expect(() => upstreamMcpCommand(python)).toThrow(/absolute path/);
+    },
+  );
+
+  // Root can enter every folder, so this proves nothing there. CI does not run as root.
+  it.skipIf(process.getuid?.() === 0)(
+    "says that the person's folder is the problem when it cannot be entered",
+    async () => {
+      chmodSync(job.home, 0o600);
+      try {
+        const error = await failureOf(client().withSession(job, (session) => session.listTools()));
+        expect(error.failure).toBe('folder');
+      } finally {
+        chmodSync(job.home, 0o700);
+      }
+    },
+  );
 
   it('refuses a relative folder', async () => {
     await expect(
@@ -289,6 +313,15 @@ describe('[mcp-client] when the server misbehaves', () => {
       session.callTool('flood', { length: '10000000' }),
     );
     expect((result as unknown as { value: string }).value).toHaveLength(10_000_000);
+  });
+
+  it('limits each answer, not all the answers of a session together', async () => {
+    const lengths = await client().withSession(job, async (session) => {
+      const first = await session.callTool('flood', { length: '10000000' });
+      const second = await session.callTool('flood', { length: '10000000' });
+      return [first, second].map((result) => (result as unknown as { value: string }).value.length);
+    });
+    expect(lengths).toEqual([10_000_000, 10_000_000]);
   });
 
   it('gives up on an answer without a reasonable end', async () => {
