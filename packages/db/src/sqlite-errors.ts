@@ -4,10 +4,13 @@ import { BetterSQLiteSession, type BetterSQLite3Database } from 'drizzle-orm/bet
 import type { TablesRelationalConfig } from 'drizzle-orm/relations';
 import {
   SQLiteTable,
+  SQLiteText,
+  SQLiteTextJson,
   getTableConfig,
   type PreparedQueryConfig,
   type SQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
+import { guardColumns, guardSql, type Refuse } from './unwritable-values.js';
 
 interface Details {
   readonly code?: string | undefined;
@@ -25,7 +28,7 @@ interface Details {
  */
 export class SqliteQueryError extends Error {
   override readonly name = 'SqliteQueryError';
-  /** SQLite's own code, such as `SQLITE_CONSTRAINT_UNIQUE`. Undefined when a value was unreadable. */
+  /** SQLite's own code, such as `SQLITE_CONSTRAINT_UNIQUE`. Undefined when a value was at fault. */
   readonly code: string | undefined;
   readonly table: string | undefined;
   /** Several names, separated by commas, when a constraint covers several columns. */
@@ -33,7 +36,7 @@ export class SqliteQueryError extends Error {
   readonly constraint: string | undefined;
 
   constructor(
-    /** The SQL, with `?` where the values go. */
+    /** The SQL, with `?` where the values go. Undefined when it could not be put together. */
     readonly query: string | undefined,
     details: Details,
   ) {
@@ -55,6 +58,10 @@ class UnreadableValue extends Error {
     super('unreadable value');
   }
 }
+
+/** For a value that could not be turned into what is stored, so that nothing was sent. */
+const refuse: Refuse = (reason, table, column) =>
+  new SqliteQueryError(undefined, { table, column, reason });
 
 /** The error to throw in place of one that may hold values. */
 export function withoutValues(error: unknown, query?: string): SqliteQueryError {
@@ -87,6 +94,8 @@ function namesIn(code: string, message: string, query: string | undefined): Deta
     case 'SQLITE_CONSTRAINT_CHECK':
       return { constraint: /^CHECK constraint failed: (\w+)$/.exec(message)?.[1] };
     case 'SQLITE_ERROR': {
+      // Records that are read through a relation. SQLite does not say which column holds the bytes.
+      if (message === 'JSON cannot hold BLOB values') return { reason: message };
       const name =
         /^no such (?:table|column): (\S+)$/.exec(message)?.[1] ??
         /^(?:table|index|view|trigger) (\S+) already exists$/.exec(message)?.[1];
@@ -120,7 +129,10 @@ export function keepValuesOutOfErrors<Schema extends Record<string, unknown>>(
     throw new Error('Cannot find the session of the SQLite database to keep values out of errors.');
   }
   guardSession(session);
-  for (const table of Object.values(db._.fullSchema)) {
+  guardSql(session, refuse);
+  const { fullSchema } = db._;
+  guardColumns(fullSchema, refuse);
+  for (const table of Object.values(fullSchema)) {
     if (!is(table, SQLiteTable)) continue;
     const { name, columns }: TableColumns = getTableConfig(table);
     for (const column of columns) guardColumn(name, column);
@@ -146,13 +158,16 @@ function guardColumn(table: string, column: SQLiteColumn): void {
 }
 
 /**
- * SQLite stores text in a column of any type, and Drizzle then reads an invalid time, a "no" or the
- * text itself, without an error. Postgres refuses such a value when it is written. Any number passes
- * in a number column, also a fraction, because the app can write one. Drizzle never asks a column to
- * read an empty value.
+ * SQLite stores text and bytes in a column of any type, and Drizzle then reads an invalid time, a "no"
+ * or the value itself, without an error. Postgres refuses such a value when it is written. Bytes are
+ * damage in a JSON column too, even if they spell JSON: the app writes text, and SQLite never finds
+ * bytes when it looks for text. Any number passes in a number column, also a fraction, because the app
+ * can write one. Drizzle never asks a column to read an empty value.
  */
-function isDamaged({ dataType }: SQLiteColumn, stored: unknown, value: unknown): boolean {
-  switch (dataType) {
+function isDamaged(column: SQLiteColumn, stored: unknown, value: unknown): boolean {
+  // A number never gets here, because SQLite turns it into text in these columns.
+  if (is(column, SQLiteText) || is(column, SQLiteTextJson)) return typeof stored !== 'string';
+  switch (column.dataType) {
     case 'number':
       return typeof stored !== 'number';
     case 'boolean':

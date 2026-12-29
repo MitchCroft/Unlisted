@@ -30,6 +30,7 @@ const ENTITIES = [
   'account',
   'audit_event',
   'auth_provider',
+  'consent',
   'event',
   'identity',
   'job',
