@@ -41,15 +41,17 @@ let root: string;
 let packages: string;
 let distInfo: string;
 let file: string;
+let code: string;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'unlisted-version-'));
   packages = join(root, 'packages');
   distInfo = join(packages, `fuck_data_brokers-${VERSION}.dist-info`);
   file = join(distInfo, 'METADATA');
+  code = join(packages, 'fuck_data_brokers');
   mkdirSync(join(packages, 'bin'), { recursive: true });
-  mkdirSync(join(packages, 'fuck_data_brokers'));
-  install();
+  writeMetadata();
+  writeCode();
 });
 
 afterEach(() => {
@@ -57,49 +59,69 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function install(folder = distInfo, content: string | Buffer = METADATA): void {
+function writeMetadata(folder = distInfo, content: string | Buffer = METADATA): void {
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, 'METADATA'), content);
+}
+
+/** Upstream's code holds its version too. */
+function writeCode(version = VERSION): void {
+  mkdirSync(code, { recursive: true });
+  writeFileSync(join(code, '__init__.py'), `"""Synthetic – ü."""\n\nVERSION = '${version}'\n\n`);
+}
+
+/** Replaces the installed release by another. */
+function replaceWith(version: string): void {
+  rmSync(distInfo, { recursive: true });
+  const folder = join(packages, `fuck_data_brokers-${version}.dist-info`);
+  writeMetadata(folder, metadata({ version }));
+  writeCode(version);
 }
 
 function read(folder = packages): Promise<string | undefined> {
   return new PackageFolderVersionReader(folder).read();
 }
 
+/** Starts a job behind the check that the app makes before each one. */
+async function startJob(upstream = new FakeUpstreamGateway()): Promise<void> {
+  const reader = new PackageFolderVersionReader(packages);
+  await new VersionCheckedGateway(upstream, reader).prepare('p1' as PersonId);
+}
+
+async function expectJobRefused(reason: RegExp): Promise<void> {
+  const upstream = new FakeUpstreamGateway();
+  await expect(startJob(upstream)).rejects.toThrow(reason);
+  expect(upstream.calls).toEqual([]);
+}
+
 /** The version is unknown, and a job is refused because of that. */
 async function expectRefused(problem: RegExp): Promise<void> {
   await expect(read()).rejects.toThrow(problem);
-  const upstream = new FakeUpstreamGateway();
-  const gateway = new VersionCheckedGateway(upstream, new PackageFolderVersionReader(packages));
-  await expect(gateway.prepare('p1' as PersonId)).rejects.toThrow(problem);
-  expect(upstream.calls).toEqual([]);
+  await expectJobRefused(problem);
 }
 
 describe('[upstream-version] PackageFolderVersionReader', () => {
   it('gives the full version string from the files of the package, without a process', async () => {
     expect(await read()).toBe(VERSION);
+    await startJob();
   });
 
   it('gives a version that is not supported too, so that the refusal can name it', async () => {
-    renameSync(distInfo, join(packages, 'fuck_data_brokers-1.0.0.dist-info'));
-    install(join(packages, 'fuck_data_brokers-1.0.0.dist-info'), metadata({ version: '1.0.0' }));
+    replaceWith('1.0.0');
     expect(await read()).toBe('1.0.0');
+    await expectJobRefused(/upstream 1\.0\.0 is installed, which .* does not support/);
   });
 
   it('reads again every time, because the package can be replaced while the app runs', async () => {
     const reader = new PackageFolderVersionReader(packages);
     expect(await reader.read()).toBe(VERSION);
-    rmSync(distInfo, { recursive: true });
-    install(
-      join(packages, `fuck_data_brokers-${OTHER_VERSION}.dist-info`),
-      metadata({ version: OTHER_VERSION }),
-    );
+    replaceWith(OTHER_VERSION);
     expect(await reader.read()).toBe(OTHER_VERSION);
   });
 
   it('looks past other packages, as in the site-packages folder of a virtual environment', async () => {
     for (const name of ['pip-26.3', 'fuck_data_brokers_extra-1.0', 'not_fuck_data_brokers-1.0']) {
-      install(join(packages, `${name}.dist-info`), 'Name: other\nVersion: 1.0\n');
+      writeMetadata(join(packages, `${name}.dist-info`), 'Name: other\nVersion: 1.0\n');
     }
     expect(await read()).toBe(VERSION);
   });
@@ -111,8 +133,9 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
 
   it('gives nothing when upstream is not installed', async () => {
     rmSync(distInfo, { recursive: true });
-    install(join(packages, 'pip-26.3.dist-info'), 'Name: pip\nVersion: 26.3\n');
+    writeMetadata(join(packages, 'pip-26.3.dist-info'), 'Name: pip\nVersion: 26.3\n');
     expect(await read()).toBeUndefined();
+    await expectJobRefused(/upstream is not installed/);
   });
 
   it('refuses a path that is not absolute, which a job would look for in another folder', () => {
@@ -133,7 +156,7 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
     ['the same version in another spelling', `Fuck.Data--Brokers-${VERSION}.dist-info`],
     ['a name in capitals', 'FUCK_DATA_BROKERS-1.0.0.DIST-INFO'],
     // The Kelvin sign, which Python turns into a k.
-    ['a name that only looks different to Python', 'fuc\u212A_data_brokers-1.0.0.dist-info'],
+    ['a name that Python reads the same', 'fuc\u212A_data_brokers-1.0.0.dist-info'],
     ['a name with a line break', `fuck_data_brokers-1\n0.dist-info`],
     ['a name without a version', 'fuck_data_brokers.dist-info'],
     ['an older kind of installation', `fuck_data_brokers-${VERSION}.egg-info`],
@@ -148,6 +171,8 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
     ['another spelling', `fuck-data-brokers-${VERSION}.dist-info`, /unexpected name/],
     ['no version', 'fuck_data_brokers-.dist-info', /unexpected name/],
     ['a line break', `fuck_data_brokers-${VERSION}\n.dist-info`, /unexpected name/],
+    ['a space', `fuck_data_brokers-${VERSION} x.dist-info`, /unexpected name/],
+    ['two endings', `fuck_data_brokers-${VERSION}.dist-info.dist-info`, /unexpected name/],
     [
       'the ending of an older kind of installation',
       `fuck_data_brokers-${VERSION}.egg-info`,
@@ -200,7 +225,7 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
 
     beforeEach(() => {
       elsewhere = join(root, 'elsewhere');
-      install(elsewhere);
+      writeMetadata(elsewhere);
     });
 
     it('refuses a missing METADATA file', async () => {
@@ -230,13 +255,13 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
     it('refuses a folder of version files that is a link, even to a good one', async () => {
       rmSync(distInfo, { recursive: true });
       symlinkSync(elsewhere, distInfo);
-      await expectRefused(/not an ordinary folder/);
+      await expectRefused(/not in an ordinary folder/);
     });
 
     it('refuses a file in place of the folder', async () => {
       rmSync(distInfo, { recursive: true });
       writeFileSync(distInfo, METADATA);
-      await expectRefused(/not an ordinary folder/);
+      await expectRefused(/not in an ordinary folder/);
     });
 
     it.skipIf(process.getuid?.() === 0)('refuses a METADATA file it may not read', async () => {
@@ -258,43 +283,101 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
     });
   });
 
-  it.each<[string, () => void]>([
-    [
-      'grows',
-      () => {
-        appendFileSync(file, 'x');
-      },
-    ],
-    [
-      'shrinks',
-      () => {
-        truncateSync(file, 10);
-      },
-    ],
-    [
-      'is written again at the same length',
-      () => {
-        writeFileSync(file, METADATA);
-      },
-    ],
-    [
-      'is deleted',
-      () => {
-        rmSync(distInfo, { recursive: true });
-      },
-    ],
-  ])('refuses a METADATA file that %s while it is read', async (_what, change) => {
-    // Some systems note the time of a change in steps of a few milliseconds.
-    await sleep(20);
-    const handle = await open(file);
-    const files = Object.getPrototypeOf(handle) as FileHandle;
-    await handle.close();
-    const readChunk = Reflect.get(files, 'read') as (...args: unknown[]) => Promise<unknown>;
-    vi.spyOn(files, 'read').mockImplementationOnce(async function (this: FileHandle, ...args) {
-      const chunk = await readChunk.apply(this, args);
-      change();
-      return chunk as never;
+  describe('when the code is not what the version files say', () => {
+    it('refuses code of another version, which pip can leave behind for good', async () => {
+      // `pip install --target` into a folder with an older release keeps the old code, although it
+      // says that it installed the new one. Here somebody then removed the older version files.
+      writeCode(OTHER_VERSION);
+      await expectRefused(/code is not of the version/);
     });
-    await expect(read()).rejects.toThrow(/changed while it was read/);
+
+    it('refuses code without a version', async () => {
+      writeFileSync(join(code, '__init__.py'), `# ${VERSION}\n`);
+      await expectRefused(/code is not of the version/);
+    });
+
+    it('refuses version files without the code', async () => {
+      rmSync(code, { recursive: true });
+      await expectRefused(/__init__\.py is not in an ordinary folder/);
+      mkdirSync(code);
+      await expectRefused(/ENOENT/);
+    });
+
+    it('refuses code that is a link, even to good code', async () => {
+      const elsewhere = join(root, 'elsewhere');
+      renameSync(code, elsewhere);
+      symlinkSync(elsewhere, code);
+      await expectRefused(/__init__\.py is not in an ordinary folder/);
+      rmSync(code);
+      mkdirSync(code);
+      symlinkSync(join(elsewhere, '__init__.py'), join(code, '__init__.py'));
+      await expectRefused(/ELOOP/);
+    });
+  });
+
+  describe('when METADATA changes while it is read', () => {
+    /** What all open files have in common, so that a test can step in while the reader has one. */
+    let openFiles: FileHandle;
+
+    beforeEach(async () => {
+      // Some systems note the time of a change in steps of a few milliseconds.
+      await sleep(20);
+      const handle = await open(file);
+      openFiles = Object.getPrototypeOf(handle) as FileHandle;
+      await handle.close();
+    });
+
+    function afterTheFirstRead(change: () => void): void {
+      const readChunk = Reflect.get(openFiles, 'read') as (...args: unknown[]) => Promise<unknown>;
+      vi.spyOn(openFiles, 'read').mockImplementationOnce(async function (
+        this: FileHandle,
+        ...args
+      ) {
+        const chunk = await readChunk.apply(this, args);
+        change();
+        return chunk as never;
+      });
+    }
+
+    it.each<[string, () => void]>([
+      [
+        'grows',
+        () => {
+          appendFileSync(file, 'x');
+        },
+      ],
+      [
+        'shrinks',
+        () => {
+          truncateSync(file, 10);
+        },
+      ],
+      [
+        'is written again at the same length',
+        () => {
+          writeFileSync(file, METADATA);
+        },
+      ],
+      [
+        'is deleted',
+        () => {
+          rmSync(distInfo, { recursive: true });
+        },
+      ],
+    ])('refuses it when it %s', async (_what, change) => {
+      afterTheFirstRead(change);
+      await expect(read()).rejects.toThrow(/METADATA changed while it was read/);
+    });
+
+    it('sees a new length also where the time of a change is too coarse to tell', async () => {
+      const stat = Reflect.get(openFiles, 'stat') as (...args: unknown[]) => Promise<object>;
+      vi.spyOn(openFiles, 'stat').mockImplementation(async function (this: FileHandle, ...args) {
+        return Object.assign(await stat.apply(this, args), { ctimeNs: 0n }) as never;
+      });
+      afterTheFirstRead(() => {
+        truncateSync(file, 10);
+      });
+      await expect(read()).rejects.toThrow(/METADATA changed while it was read/);
+    });
   });
 });
