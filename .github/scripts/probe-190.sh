@@ -19,7 +19,7 @@ try 'IPC shared' 's/ --ipc / /'
 try 'machine /dev' 's|mount --move /run/dev /dev|umount /run/dev/pts /run/dev|'
 try 'machine shared memory' 's|mount --move /run/dev /dev|mount --bind /dev/shm /run/dev/shm; &|'
 try 'folders not covered' 's|mount -t tmpfs -o mode=755 tmpfs "$folder"|:|'
-try 'snap and var not in the list, but covered' 's|in /var /snap /usr/local/lib/android|in /usr/local/lib/android|'
+try 'snap and var not in the list, but covered' 's|in /var /snap /usr/local/lib/android /sys/kernel/security|in /usr/local/lib/android /sys/kernel/security|'
 sudo mkfifo -m 666 /opt/probe.pipe; try 'named pipe in /opt' ''; sudo rm /opt/probe.pipe
 sudo mknod -m 666 /opt/probe.null c 1 3; try 'device in /opt' ''; sudo rm /opt/probe.null
 sudo mkdir -m 711 /opt/probe-closed; try 'unlistable folder in /opt' ''; sudo rmdir /opt/probe-closed

@@ -66,8 +66,9 @@ if [ "${1:-}" != --inside ]; then
     mount --move /run/dev /dev
     rmdir /run/dev
 
-    # Not needed by any test, and slow to search.
-    for hidden in /var /snap /usr/local/lib/android; do
+    # Not needed by any test. The first two hold much of what services leave, the Android tools are slow
+    # to search, and the kernel keeps a device of its own in /sys/kernel/security.
+    for hidden in /var /snap /usr/local/lib/android /sys/kernel/security; do
       if [ -d "$hidden" ]; then mount -t tmpfs -o mode=755 tmpfs "$hidden"; fi
     done
     # Folders that the command can enter or open but not list differ from machine to machine. Each is
