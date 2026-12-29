@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
 import { preparePostgres, type PostgresConnection } from './postgres.js';
 import {
+  APP,
   addMigration,
   connectPglite,
   seedAccounts,
@@ -27,7 +28,7 @@ async function withPendingMigration(run: (setup: Setup) => Promise<void>): Promi
   await withTempFolder(async (folder) => {
     const client = await emptyPostgres();
     const connection = connectPglite(client);
-    const database = await preparePostgres(connection);
+    const database = await preparePostgres(connection, APP);
     await database.db.insert(database.schema.account).values(seedAccounts([alice]));
     const migrationsFolder = join(folder, 'migrations');
     await cp(migrationsFolderFor('postgres'), migrationsFolder, { recursive: true });
@@ -46,13 +47,13 @@ describe('[migrations] Postgres start-up', () => {
   it('needs no backup for an empty database or one that is up to date', async () => {
     const client = await emptyPostgres();
     const connection = connectPglite(client);
-    await preparePostgres(connection);
-    await expect(preparePostgres(connection)).resolves.toMatchObject({ dialect: 'postgres' });
+    await preparePostgres(connection, APP);
+    await expect(preparePostgres(connection, APP)).resolves.toMatchObject({ dialect: 'postgres' });
   });
 
   it('refuses to migrate existing data when no backup step is supplied', async () => {
     await withPendingMigration(async ({ client, connection, migrationsFolder }) => {
-      await expect(preparePostgres(connection, { migrationsFolder })).rejects.toThrow(
+      await expect(preparePostgres(connection, { ...APP, migrationsFolder })).rejects.toThrow(
         'must be backed up before it is migrated',
       );
       expect(await displayNames(client)).toEqual([{ display_name: alice }]);
@@ -63,7 +64,7 @@ describe('[migrations] Postgres start-up', () => {
     const client = await emptyPostgres();
     const connection = connectPglite(client);
     await client.query('CREATE TABLE someone_elses (id integer)');
-    await expect(preparePostgres(connection)).rejects.toThrow(
+    await expect(preparePostgres(connection, APP)).rejects.toThrow(
       'must be backed up before it is migrated',
     );
 
@@ -72,7 +73,7 @@ describe('[migrations] Postgres start-up', () => {
       backups += 1;
       return Promise.resolve();
     };
-    await preparePostgres(connection, { backup });
+    await preparePostgres(connection, { ...APP, backup });
     expect(backups).toBe(1);
   });
 
@@ -82,8 +83,12 @@ describe('[migrations] Postgres start-up', () => {
       await addMigration(folder, '0001_broken', ['DROP TABLE no_such_table']);
       const client = await emptyPostgres();
       const connection = connectPglite(client);
-      await expect(preparePostgres(connection, { migrationsFolder: folder })).rejects.toThrow();
-      await expect(preparePostgres(connection)).resolves.toMatchObject({ dialect: 'postgres' });
+      await expect(
+        preparePostgres(connection, { ...APP, migrationsFolder: folder }),
+      ).rejects.toThrow();
+      await expect(preparePostgres(connection, APP)).resolves.toMatchObject({
+        dialect: 'postgres',
+      });
     });
   });
 
@@ -95,7 +100,7 @@ describe('[migrations] Postgres start-up', () => {
         return Promise.resolve();
       };
       const start = (): Promise<unknown> =>
-        preparePostgres(connection, { migrationsFolder, backup });
+        preparePostgres(connection, { ...APP, migrationsFolder, backup });
       await Promise.all([start(), start(), start()]);
       expect(backups).toBe(1);
       await start();
@@ -108,7 +113,7 @@ describe('[migrations] Postgres start-up', () => {
       const backup = async (): Promise<void> => {
         namesAtBackup = await displayNames(client);
       };
-      await preparePostgres(connection, { migrationsFolder, backup });
+      await preparePostgres(connection, { ...APP, migrationsFolder, backup });
       expect(namesAtBackup).toEqual([{ display_name: alice }]);
       expect(await displayNames(client)).toEqual([{ display_name: 'changed' }]);
     });
@@ -117,19 +122,37 @@ describe('[migrations] Postgres start-up', () => {
   it('does not migrate when the backup step fails', async () => {
     await withPendingMigration(async ({ client, connection, migrationsFolder }) => {
       const backup = (): Promise<void> => Promise.reject(new Error('disk full'));
-      await expect(preparePostgres(connection, { migrationsFolder, backup })).rejects.toThrow(
-        'disk full',
-      );
+      await expect(
+        preparePostgres(connection, { ...APP, migrationsFolder, backup }),
+      ).rejects.toThrow('disk full');
       expect(await displayNames(client)).toEqual([{ display_name: alice }]);
     });
   });
 
   it('refuses a database that a newer version has already migrated', async () => {
     await withPendingMigration(async ({ connection, migrationsFolder }) => {
-      await preparePostgres(connection, { migrationsFolder, backup: () => Promise.resolve() });
-      await expect(preparePostgres(connection)).rejects.toThrow(
+      await preparePostgres(connection, {
+        ...APP,
+        migrationsFolder,
+        backup: () => Promise.resolve(),
+      });
+      await expect(preparePostgres(connection, APP)).rejects.toThrow(
         'newer or different version of Unlisted',
       );
     });
+  });
+});
+
+describe('[testing] the shared in-process Postgres', () => {
+  it('does not carry settings or locks from one test to the next', async () => {
+    const before = await emptyPostgres();
+    await before.exec(`SET TIME ZONE 'Australia/Hobart'; SELECT pg_advisory_lock(1)`);
+    const after = await emptyPostgres();
+    expect((await after.query('SHOW TIME ZONE')).rows).not.toEqual([
+      { TimeZone: 'Australia/Hobart' },
+    ]);
+    expect((await after.query(`SELECT 1 FROM pg_locks WHERE locktype = 'advisory'`)).rows).toEqual(
+      [],
+    );
   });
 });
