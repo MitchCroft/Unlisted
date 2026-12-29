@@ -58,6 +58,7 @@ const REMINDERS = keys<ReminderProgress>({
   unknown: true,
 });
 const REMINDER_WAITS = 'A reminder is written and waits to be sent.';
+const REMINDER_NEEDS_YOU = `${REMINDER_WAITS} You have to approve it first.`;
 const COMPLAIN = `The reminder went more than 14 days ago. You can complain to ${REGULATOR}.`;
 
 describe('[status-mapping] mapStatus', () => {
@@ -211,7 +212,7 @@ describe('[status-mapping] a reminder that waits to be sent', () => {
       kind: 'mapped',
       bucket: 'needs_you',
       label: 'Reminder ready',
-      note: `${before}${REMINDER_WAITS}`,
+      note: `${before}${REMINDER_NEEDS_YOU}`,
     });
   });
 
@@ -221,6 +222,7 @@ describe('[status-mapping] a reminder that waits to be sent', () => {
       bucket: 'waiting_on_broker',
       note: expect.stringContaining(REMINDER_WAITS) as string,
     });
+    expect(status).not.toMatchObject({ note: expect.stringContaining('approve') as string });
     // The rest of what is known about the request is the same as before the reminder was written.
     const { label } = mapStatus({ ...base, ...input }) as { label: string };
     expect(status).toMatchObject({ label });
@@ -229,6 +231,20 @@ describe('[status-mapping] a reminder that waits to be sent', () => {
   it('asks for the answer first when both wait, because approving sends both', () => {
     const both = { ...queued, upstreamState: 'answered', answer: 'queued' } as const;
     expect(mapStatus(both)).toMatchObject({ bucket: 'needs_you', label: 'Answer drafted' });
+  });
+
+  it.each([
+    ['not_sent', 'Answer not sent', 'and no answer went from here.'],
+    ['unknown', 'Answer may not have gone', 'and we cannot tell whether an answer went.'],
+  ] as const)('is mentioned beside an answer that is "%s"', (answer, label, end) => {
+    const both = { ...queued, upstreamState: 'answered', answer } as const;
+    const note = `The broker asked for something, ${end}`;
+    const shown = { kind: 'mapped', bucket: 'needs_you', label };
+    expect(mapStatus(both)).toEqual({ ...shown, note: `${note} ${REMINDER_NEEDS_YOU}` });
+    expect(mapStatus({ ...both, autopilotSendsIt: true })).toEqual({
+      ...shown,
+      note: `${note} ${REMINDER_WAITS}`,
+    });
   });
 
   it('counts no days while it waits, however long ago it was written', () => {
@@ -360,7 +376,13 @@ describe('[honest-wording] mapStatus', () => {
   });
 
   it('does not say that a reminder has gone while it waits to be sent', () => {
-    expect(note({ reminder: 'queued' })).toBe('A reminder is written and waits to be sent.');
+    expect(note({ reminder: 'queued', autopilotSendsIt: true })).toBe(REMINDER_WAITS);
+  });
+
+  it('says that a reminder needs the approval of the person only where it does', () => {
+    expect(note({ reminder: 'queued' })).toBe(
+      'A reminder is written and waits to be sent. You have to approve it first.',
+    );
   });
 
   it('says what follows the reminder, with a regulator only where there is one', () => {
