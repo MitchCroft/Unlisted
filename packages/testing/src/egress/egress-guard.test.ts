@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
-import { connect, createServer, type AddressInfo, type Server } from 'node:net';
+import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect as connectTls } from 'node:tls';
@@ -62,6 +62,12 @@ describe('[test-egress] connections to other machines', () => {
     }).toThrow(target);
   });
 
+  it('refuses a socket that is written to at once', async () => {
+    const socket = connect(25, outside);
+    socket.write('hello');
+    expect(await failure(socket)).toMatchObject({ code: 'ERR_TEST_EGRESS' });
+  });
+
   it('leaves loopback alone, for sockets and for fetch', async () => {
     const server = createHttpServer((_request, response) => response.end('here'));
     server.listen(0, '127.0.0.1');
@@ -90,7 +96,7 @@ describe('[test-egress] connections to other machines', () => {
   it.skipIf(process.platform === 'win32')('leaves socket files alone', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'unlisted-egress-'));
     const path = join(directory, 's');
-    const server: Server = createServer((socket) => socket.end());
+    const server = createServer((socket) => socket.end());
     server.listen(path);
     await once(server, 'listening');
     try {

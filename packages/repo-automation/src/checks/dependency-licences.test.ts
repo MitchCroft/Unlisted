@@ -53,6 +53,8 @@ describe('[dependency-licences] the rule', () => {
     '(MIT',
     'MIT)',
     'MIT ISC',
+    '(MIT ISC OR MIT',
+    'OR MIT',
   ])('refuses %s', (license) => {
     expect(problemsWith({ license })).toEqual([`@scope/sample: ${license} is not allowed`]);
   });

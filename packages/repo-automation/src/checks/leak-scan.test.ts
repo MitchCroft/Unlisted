@@ -144,6 +144,7 @@ describe('[leak-scan] recorded replies and letters', () => {
   it.each([
     'Deleted on 12.12.2026, 10/12/2026, 29-12-2026 and 2026-12-29.',
     'Write to privacy@broker1.example.org or see https://www.example.org/optout-form.',
+    'See https://example.org. If not, see https://example.org/unsubscribe.',
     'Ticket 48213 is closed. Error 550 5.1.1, reference [req-b7fd9dfd], req-12345678.',
   ])('leaves alone: %s', (text) => {
     expect(rulesIn(text, corpus)).toEqual([]);
@@ -169,7 +170,14 @@ describe('[leak-scan] recorded upstream states', () => {
 
   it('accepts the published address of a company in its own list, wherever it is repeated', () => {
     const text = state({
-      requests: { r: { bounced_to: published, sent_at: 1798496781, id: `<1.2@example.org>` } },
+      requests: {
+        r: {
+          bounced_to: published,
+          sent_at: 1798496781,
+          notice_due: 1799111641,
+          id: `<1.2@example.org>`,
+        },
+      },
     });
     expect(scanText(file, text).findings).toEqual([]);
   });
