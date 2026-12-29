@@ -1,6 +1,6 @@
 name: Found during other work
 description: Something an agent or person noticed while working on a different task
-labels: [found-during-work, needs-triage]
+labels: [found-during-work]
 body:
   - type: input
     id: origin
@@ -20,6 +20,23 @@ body:
     id: suggestion
     attributes:
       label: Suggested fix, if you have one
+  - type: dropdown
+    id: triage
+    attributes:
+      label: Triage
+      description: Simple means an obvious fix that changes nothing a user or operator would notice and is not security-sensitive. See docs/agents/workflow.md. Add the matching label (`ready` or `needs-owner`).
+      options:
+        - Simple, self-triaged (label ready)
+        - Needs an owner decision (label needs-owner)
+    validations:
+      required: true
+  - type: input
+    id: why
+    attributes:
+      label: Why that triage
+      description: One line.
+    validations:
+      required: true
   - type: textarea
     id: acceptance
     attributes:

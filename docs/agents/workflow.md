@@ -29,11 +29,37 @@ The owner's GitHub project "Unlisted" (project number 2, board layout) tracks ev
 Work you find that is not part of your issue is recorded, not dropped and not quietly fixed.
 
 1. Search open and closed issues first (`gh api search/issues -f q='repo:MitchCroft/Unlisted <keywords>'`). If it is already there, add a comment with what you saw instead of opening a duplicate.
-2. Otherwise open a new issue with the "Found during other work" template. Name the issue or pull request you were on, say where you saw it and how you know, and keep personal data out. It gets the labels `found-during-work` and `needs-triage` automatically. The owner triages it, sets labels, paths and dependencies, and may add `ready`.
+2. Otherwise open a new issue with the "Found during other work" template. Name the issue or pull request you were on, say where you saw it and how you know, and keep personal data out. Label it `found-during-work`, set the area labels, state the paths it owns and its acceptance tests, then triage it yourself (next section).
 3. Do not fix it in your pull request unless it blocks your acceptance tests. If it does, say so in the pull request and keep the fix in its own commit.
 4. Findings about upstream's behaviour are different: record those in [../research/upstream-findings.md](../research/upstream-findings.md) in your pull request, as the rules above say.
 
 Anything left undone from your own issue becomes a new issue the same way, with the link to your pull request.
+
+### Triage: agents decide the simple ones
+
+A human is needed only when there is a non-obvious decision that affects functionality, operation or security. The agent that opens the issue judges which case it is and writes one line saying why.
+
+**Self-triage as simple.** Add `ready` (and no `needs-owner`) when every one of these is true:
+
+- The fix is obvious: one reasonable way to do it, and the design doc, a test or the code's own comments already say what is correct.
+- It is small and stays inside one package or a few files, with no new dependency.
+- It changes nothing a user, an operator or an upstream run would notice: no new behaviour, default, setting, wording of a status, data format, migration or endpoint.
+- It does not touch security-sensitive code (access checks, secret handling, authentication, the job environment, logging of personal data) or the upstream adapter's supported versions.
+- It does not weaken a test, a lint rule or a type setting.
+
+Typical examples: a typo or wrong link in the docs, a missing test for behaviour the design already specifies, a bug where the code contradicts a passing-by-design test or the design doc, dead code, an error message that names the wrong thing.
+
+Write "Self-triaged as simple: <reason>" in the issue. Any agent may then claim it like any other `ready` issue and fix it in its own small pull request. The owner can audit these by filtering on `found-during-work`, and can reverse a call by removing `ready` and adding `needs-owner` (waiting on an owner decision or action; agents never start these).
+
+**Ask the owner.** Add `needs-owner` (and not `ready`) when any of these is true, or when you are not sure:
+
+- There is a real choice between reasonable approaches and it affects functionality, operation, privacy, cost or security.
+- The design doc is silent or contradicts itself on it, or the fix would change the design.
+- It touches security-sensitive code or the upstream adapter's supported versions.
+- It changes what a user sees or what an operator must configure or migrate.
+- It involves upstream's behaviour in a way that is not yet recorded in `docs/research/`.
+
+Describe the options and your recommendation in the issue so the owner can answer in one line.
 
 ## Finishing a task
 
@@ -74,4 +100,4 @@ A pull request is ready when all of these hold:
 
 ## Labels
 
-`ready` (can be started; added automatically when dependencies close), `blocked` (waiting on another issue), `found-during-work` (noticed while doing other work), `needs-triage` (the owner has not reviewed it yet), `phase-0`, `phase-1`, `phase-2`, `phase-3`, `adapter`, `core`, `server`, `web`, `security`, `docs`, `upstream-contribution`, `needs-owner`.
+`ready` (can be started; added automatically when dependencies close), `blocked` (waiting on another issue), `found-during-work` (noticed while doing other work), `phase-0`, `phase-1`, `phase-2`, `phase-3`, `adapter`, `core`, `server`, `web`, `security`, `docs`, `upstream-contribution`, `needs-owner` (waiting on an owner decision or action; agents do not start these).
