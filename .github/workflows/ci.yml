@@ -15,8 +15,8 @@ jobs:
       postgres-16:
         # The digests decide which images run; the versions are for readers. Dependabot does not update them.
         image: postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+        # No password: the servers are empty, and only this machine can reach them.
         env: &postgres-env
-          # No password: the servers are empty, and only this machine can reach them.
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 127.0.0.1:5432:5432
