@@ -11,6 +11,7 @@ export function buildApp(container: Container): FastifyInstance {
     // Refuse undeclared fields. Fastify's default is to drop them silently and carry on.
     ajv: { customOptions: { removeAdditional: false } },
     frameworkErrors: errors.beforeRouting,
+    logController: errors.afterSending,
   });
   errors.install(app);
 
