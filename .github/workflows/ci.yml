@@ -26,6 +26,15 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm run build -w @unlisted/web
+      # These tests need a real server, so they cannot run in the last step, where the network is gone
+      # and they are skipped. Without a server address they would be skipped here too, so a skipped
+      # test, or none at all, fails this step.
+      - name: Test on a real Postgres server
+        run: |
+          npx vitest run --project @unlisted/db postgres-server \
+            --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/postgres-tests.json"
+          jq --exit-status '.numTotalTests > 0 and .numPassedTests == .numTotalTests' \
+            "$RUNNER_TEMP/postgres-tests.json"
       # Downloads the exact file named in upstream.lock.json. pip refuses any other hash, and
       # installing a wheel runs none of its code.
       - name: Install the pinned upstream release
