@@ -12,6 +12,7 @@ packages/
   core/              Pure domain: ids, ports (interfaces), access check, status mapping, events, mail settings and presets. No I/O.
   upstream-adapter/  The ONLY code that knows upstream: environment, subprocess, MCP calls, state.json reading
   db/                Database: Drizzle schema and migrations for SQLite and Postgres, backup before migrating, repositories
+  jobs/              Upstream jobs: the folder of each person (queue, runner and per-person lock planned)
   testing/           Fakes and test helpers shared by every package (fake clock, fake gateway, recording logger)
   repo-automation/   Repository housekeeping run by GitHub Actions (marks issues ready when their dependencies close), and checks of the whole repository that run as tests; depends on nothing else
 docs/                Design, research, architecture, agent workflow
@@ -20,7 +21,7 @@ tools/reference-lab/ Python scripts from the research, kept as a reference for t
 .github/             Issue and pull request templates, CI
 ```
 
-Planned additions, each its own issue: `packages/auth-local` and `packages/auth-oidc`, `packages/notify-ntfy`, `packages/notify-inapp`, `packages/jobs` (queue, scheduler, per-person lock). A new package follows the same rules as the existing ones.
+Planned additions, each its own issue: `packages/auth-local` and `packages/auth-oidc`, `packages/notify-ntfy`, `packages/notify-inapp`. A new package follows the same rules as the existing ones.
 
 ## Dependency rules (enforced by lint)
 
@@ -29,7 +30,8 @@ apps/web ──► core
 apps/server ──► core, upstream-adapter, (db, auth-*, notify-*, jobs)
 upstream-adapter ──► core
 db ──► core
-testing ──► core (types only)
+jobs ──► core
+testing ──► core (types, and the errors that fakes throw)
 core ──► nothing
 ```
 
@@ -47,6 +49,8 @@ core ──► nothing
 | `SecretBox`            | Seal and open stored credentials                            | `AesGcmSecretBox` (AES-256-GCM)                                   | Real class with a fixed key |
 | `AccessRepository`     | Who owns a person, who has a grant                          | `SqliteAccessRepository`, `PostgresAccessRepository` (db)         | `FakeAccessRepository`      |
 | `CredentialRepository` | Mailboxes, and the sealed secrets of mailboxes and channels | `SqliteCredentialRepository`, `PostgresCredentialRepository` (db) | `FakeCredentialRepository`  |
+| `PersonFolders`        | Make and open a person's upstream folder                    | `DiskPersonFolders` (jobs)                                        | `FakePersonFolders`         |
+| `KnownPeople`          | Whose folder was made: asked and recorded by person folders | Planned (#167)                                                    | `FakeKnownPeople`           |
 | `UpstreamGateway`      | Run upstream for a person                                   | `SubprocessUpstreamGateway` (stub until Phase 0 tasks land)       | `FakeUpstreamGateway`       |
 | `AuthProvider`         | Login method (local, OIDC)                                  | Planned                                                           | Planned fake IdP            |
 | `NotifyChannel`        | In-app inbox, ntfy, later webhook                           | Planned                                                           | Planned fake ntfy           |
@@ -61,6 +65,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`, and `startServer`, which opens the database, listens and stops cleanly.
 - `web`: a placeholder shell that proves the shared types reach the browser.
 - `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories.
+- `jobs`: `DiskPersonFolders` (isolation rule 1). Nothing uses it yet.
 - `testing`: fakes for each existing port, and local SMTP and IMAP servers (`FakeSmtpServer`, `FakeImapServer`) for testing mail without a real mailbox, and the guard that keeps tests from reaching other machines (`src/egress`).
 - `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow; the leak scan and the licence check, which run as tests (`src/checks`).
 
