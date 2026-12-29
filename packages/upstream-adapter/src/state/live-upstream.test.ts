@@ -187,6 +187,33 @@ describe
         expect(await person.call('fdb_chase')).toMatchObject({ reminders: [] });
       });
 
+      it('cannot see that upstream holds back a broker that it ties to some places', async (test) => {
+        const [person, { ref }] = await overdue(test);
+        const text = 'Please send your request to dpo@alpha.example.org instead.';
+        await person.call('fdb_read_reply', { ref, text });
+        // Upstream treats a broker with this mark, which it has no evidence for, as one of those.
+        editBroker(person, { batch_only: true });
+        const record = await readUpstreamRecord(person.home);
+        expect(record?.requests).toMatchObject([{ state: 'draft' }]);
+        expect(record?.waiting).toMatchObject([{ ref, to: 'dpo@alpha.example.org' }]);
+
+        await person.call('fdb_send', { accept_warning: 'yes' });
+        expect(person.delivered).toEqual([]);
+        await expect(person.call('fdb_mark_sent', { refs: ref })).rejects.toThrow(
+          'No verified route',
+        );
+        // Its totals say so, but not for a request with an opt-out.
+        const states = async (): Promise<unknown> =>
+          ((await person.call('fdb_status')) as { by_state: unknown }).by_state;
+        expect(await states()).toEqual({
+          'outside current regional coverage, no further requests': 1,
+        });
+        await person.call('fdb_read_reply', { ref, text: OPTED_OUT });
+        expect(await read(person)).toMatchObject({ state: 'suppressed', reminder: 'not_written' });
+        expect(await states()).toEqual({ 'opted out, deletion unconfirmed': 1 });
+        expect(await person.call('fdb_chase')).toMatchObject({ reminders: [] });
+      });
+
       it('does not say that a reminder waits after the broker wrote while its form was on hold', async (test) => {
         const [person, { ref }] = await overdue(test);
         editBroker(person, { email: '' });
