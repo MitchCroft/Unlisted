@@ -1,4 +1,4 @@
-export type UpstreamMcpFailure = 'start' | 'timeout' | 'stopped' | 'protocol';
+export type UpstreamMcpFailure = 'folder' | 'start' | 'timeout' | 'stopped' | 'protocol';
 
 /**
  * Upstream's MCP server could not be used. The message never holds anything upstream printed,

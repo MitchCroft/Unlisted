@@ -13,7 +13,7 @@ const say = (id, value, isError = false) =>
 // Busy, as a Python tool is: the end of its input does not stop it.
 const stayBusy = () => setInterval(() => {}, 1000);
 const tools = {
-  look: (id, args, line) => say(id, { args, env: process.env, pid: process.pid, line }),
+  look: (id, args, line) => say(id, { args, env: process.env, pid: process.pid, cwd: process.cwd(), line }),
   refuse: (id, args) => say(id, 'Refused for ' + args.name, true),
   slow: (id) => setTimeout(() => say(id, 'late'), 300),
   hang: () => stayBusy(),
@@ -33,6 +33,27 @@ const tools = {
     process.exitCode = 3;
     process.stdin.destroy();
   },
+  linger: (id) => {
+    stayBusy();
+    say(id, process.pid);
+  },
+  deaf: (id) => {
+    stayBusy();
+    process.stdin.destroy();
+    process.stdin.once('close', () => say(id, 'closed'));
+  },
+  chatty: (id) => {
+    process.stderr.write('x'.repeat(1_000_000));
+    say(id, 'done');
+  },
+  parent: (id) => {
+    const { pid } = require('node:child_process').spawn(
+      process.execPath, ['-e', 'setTimeout(() => {}, 20_000)'], { stdio: 'inherit' });
+    stayBusy();
+    process.on('SIGINT', () => {});
+    say(id, pid);
+  },
+  flood: (id, args) => say(id, 'x'.repeat(Number(args.length))),
   noise: () => process.stdout.write('not json ' + process.env.FDB_SMTP_PASS + '\n'),
   otherid: (id) => say(id + 1, 'x'),
   rpcerror: (id) => write({ jsonrpc: '2.0', id, error: { code: -32603, message: 'It failed: ' + process.env.FDB_SMTP_PASS } }),

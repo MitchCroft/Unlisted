@@ -1,6 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RecordingLogger } from '@unlisted/testing';
 import type { JobEnvironmentInput } from '../job-environment.js';
@@ -15,16 +15,21 @@ import type { McpCommand } from './json-rpc-process.js';
 import { scriptedServer } from './scripted-server.test-helper.js';
 
 const PASSWORD = 'synthetic-mailbox-password';
-const job: JobEnvironmentInput = {
-  home: '/data/people/p1',
-  mail: { FDB_SMTP_PASS: PASSWORD },
-  inherited: { LANG: 'C.UTF-8' },
-};
 
+let job: JobEnvironmentInput;
 let logger: RecordingLogger;
 
 beforeEach(() => {
   logger = new RecordingLogger();
+  job = {
+    home: realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-mcp-home-'))),
+    mail: { FDB_SMTP_PASS: PASSWORD },
+    inherited: { LANG: 'C.UTF-8' },
+  };
+});
+
+afterEach(() => {
+  rmSync(job.home, { recursive: true });
 });
 
 const client = (
@@ -123,10 +128,34 @@ describe('[isolation-rule-5] the environment of the MCP server', () => {
     const result = await client().withSession(job, (session) => session.callTool('look'));
     expect(result).toMatchObject({ ok: true });
     expect((result as unknown as { value: { env: unknown } }).value.env).toEqual({
-      FDB_HOME: '/data/people/p1',
+      FDB_HOME: job.home,
       FDB_SMTP_PASS: PASSWORD,
       LANG: 'C.UTF-8',
     });
+  });
+
+  it("starts in the person's folder", async () => {
+    const result = await client().withSession(job, (session) => session.callTool('look'));
+    expect(result).toMatchObject({ ok: true, value: { cwd: job.home } });
+  });
+
+  it.each(['missing', 'a file'])(
+    "says that the person's folder is the problem, without its path (%s)",
+    async (kind) => {
+      const home = join(job.home, 'not-a-folder');
+      if (kind === 'a file') writeFileSync(home, '');
+      const error = await failureOf(
+        client().withSession({ ...job, home }, (session) => session.listTools()),
+      );
+      expect(error.failure).toBe('folder');
+      expect(error.message).toMatch(/person's folder/);
+      expect(`${error.message} ${JSON.stringify(logger.entries)}`).not.toContain(job.home);
+    },
+  );
+
+  it("never looks for a relative program in the person's folder", () => {
+    expect(upstreamMcpCommand('venv/bin/python').program).toBe(resolve('venv/bin/python'));
+    expect(upstreamMcpCommand('python3').program).toBe('python3');
   });
 
   it('refuses a relative folder', async () => {
@@ -215,6 +244,60 @@ describe('[mcp-client] when the server misbehaves', () => {
       expect(error.failure).toBe('protocol');
     },
   );
+
+  it('stops a server that does not end when its input does', async () => {
+    const result = await client().withSession(job, (session) => session.callTool('linger'));
+    expect(isRunning((result as unknown as { value: number }).value)).toBe(false);
+  });
+
+  it('survives a server that stops reading', async () => {
+    const error = await failureOf(
+      client().withSession(job, async (session) => {
+        await session.callTool('deaf');
+        return session.callTool('look', {}, { timeoutMs: 200 });
+      }),
+    );
+    expect(error.failure).toBe('timeout');
+  });
+
+  it('is not held up by a server that prints a lot of errors', async () => {
+    const result = await client().withSession(job, (session) =>
+      session.callTool('chatty', {}, { timeoutMs: 3_000 }),
+    );
+    expect(result).toEqual({ ok: true, value: 'done' });
+  });
+
+  it('returns even if something the server started keeps running', async () => {
+    let child = 0;
+    try {
+      const error = await failureOf(
+        client().withSession(job, async (session) => {
+          child = ((await session.callTool('parent')) as unknown as { value: number }).value;
+          return session.callTool('hang', {}, { timeoutMs: 100 });
+        }),
+      );
+      expect(error.failure).toBe('timeout');
+      // Only the server itself is killed: see JsonRpcProcess.
+      expect(isRunning(child)).toBe(true);
+    } finally {
+      if (child > 0) process.kill(child, 'SIGKILL');
+    }
+  });
+
+  it('accepts an answer far larger than any upstream gives', async () => {
+    const result = await client().withSession(job, (session) =>
+      session.callTool('flood', { length: '10000000' }),
+    );
+    expect((result as unknown as { value: string }).value).toHaveLength(10_000_000);
+  });
+
+  it('gives up on an answer without a reasonable end', async () => {
+    const error = await failureOf(
+      client().withSession(job, (session) => session.callTool('flood', { length: '20000000' })),
+    );
+    expect(error.failure).toBe('protocol');
+    expect(error.message).toMatch(/flood.*too large/);
+  });
 
   it('stops the server when the work itself fails, and passes that failure on', async () => {
     let pid = 0;
