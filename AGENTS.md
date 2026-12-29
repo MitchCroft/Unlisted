@@ -45,4 +45,6 @@ Work items are GitHub issues in `MitchCroft/Unlisted`, drafted in [docs/agents/b
 
 Anything you notice that is not part of your issue goes into a new issue (template "Found during other work"), with a link to what you were doing; do not fix it silently and do not leave it unrecorded. Triage it yourself: simple and obvious fixes get `ready` and can be picked up by any agent; anything with a real choice that affects functionality, operation or security gets `needs-owner`. When you finish, list the issues you unblock in your pull request. Details are in [docs/agents/workflow.md](docs/agents/workflow.md).
 
+Pull request titles become release notes: write them for a reader, add one category label, and never edit `CHANGELOG.md` (see [docs/releases.md](docs/releases.md)).
+
 When something is unclear, check [docs/research/requirements-log.md](docs/research/requirements-log.md) for what the owner asked and decided, then ask the owner rather than guess.

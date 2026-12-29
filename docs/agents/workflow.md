@@ -16,10 +16,16 @@ The owner's GitHub project "Unlisted" (project number 2, board layout) tracks ev
 
 ## While working
 
+- Open a draft pull request early (after your first failing test) so others can see the work, and mark it ready when the definition of done holds.
+- A claim lasts while there is activity. If a claimed issue has had no commit, comment or draft pull request for 48 hours, another agent may take it: comment "taking over" with a link to anything left behind, and reuse the earlier branch if it exists.
+- If you run out of room or time, leave a handoff comment on the issue: what is done, what is not, the branch name, the next step, and anything surprising. Never leave a claim with no note.
+- When you make a decision with real trade-offs (a library, a data layout, a boundary), add a short record to `docs/architecture/decisions/` in the same pull request.
+
 - Follow the red-green rule: write the failing test, see it fail for the right reason, then implement ([../architecture/testing.md](../architecture/testing.md)).
 - Stay inside the paths the issue says it owns. If you need a change elsewhere, open a small separate issue or pull request for it (an interface or port first), and wait for it to merge.
 - Shared files (`packages/core/src/index.ts`, `apps/server/src/compose.ts`, root `package.json`, `package-lock.json`) are the usual conflict points. Change them in small commits and rebase on `main` often. Never resolve a lock-file conflict by hand: regenerate it with `npm install`.
-- Do not add a dependency without a one-line reason in the pull request. Prefer the standard library and what is already installed.
+- Do not add a dependency without a one-line reason in the pull request. Prefer the standard library and what is already installed. Its licence must be compatible with MIT (permissive licences are fine; ask the owner before adding GPL, AGPL or anything unusual), and it must have no known serious vulnerability.
+- New or changed GitHub workflows declare the minimum `permissions` they need and never run untrusted text (issue bodies, pull request titles, branch names) through a shell. Prefer actions from GitHub itself; ask before adding a third-party action.
 - Do not weaken a test, lint rule or type setting to make a change pass. If a rule is wrong, raise it in an issue.
 - Record anything learned about upstream (new behaviour, a surprise) in [../research/upstream-findings.md](../research/upstream-findings.md) in the same pull request, with a characterization test.
 - If the design doc is wrong or incomplete, fix `docs/design.md` in your pull request and say so in the description. The repository copy is the source of truth.
@@ -80,7 +86,9 @@ A pull request is ready when all of these hold:
 
 ## Pull requests and review
 
-- One issue per pull request. Keep them small. Use a plain, specific title.
+- One issue per pull request. Keep them small. Use a plain, specific title: it becomes the release-notes line (see [../releases.md](../releases.md)).
+- Give the pull request one category label (`breaking-change`, `security`, `enhancement`, `bug`, `docs`, or `skip-changelog`). If it changes configuration, environment variables, the data layout or a migration, say so in the description.
+- Do not edit `CHANGELOG.md`; only the release pull request does.
 - Another agent or the owner reviews. A reviewer checks the definition of done, the dependency rules in `eslint.config.js`, and that the isolation rules from the design doc still hold.
 - Merge by squash after CI passes. The owner merges anything that changes security-sensitive code (access check, secret handling, job environment) or the upstream adapter's supported versions.
 
