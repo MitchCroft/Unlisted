@@ -115,8 +115,9 @@ function open(options: SqliteOptions): SqliteAppDatabase {
     client.pragma('busy_timeout = 5000');
     const db = drizzle(client, { schema });
     // First, because it can refuse, and then the file must still be as it was. There is one exception,
-    // for every refusal and every failed upgrade: if another program left committed changes in a -wal
-    // file beside it, SQLite moves them into the file on closing. Nothing is lost by that.
+    // for every refusal and every failed upgrade: if an earlier run that was cut off, or another
+    // program, left committed changes in a -wal file beside it, SQLite moves them into the file on
+    // closing. Nothing is lost by that.
     keepValuesOutOfErrors(db);
     // Each commit waits for the disk. The driver's own setting for a write-ahead log does not, and
     // then a power cut can undo the last ones. Set before migrating, to cover that as well: unlike

@@ -294,7 +294,10 @@ describe('[database-version] SQLite database that is refused', () => {
   });
 });
 
-/** The exception to "unchanged" and "as it was" above. The changes are the other program's own. */
+/**
+ * The exception to "unchanged" and "as it was" above. Such a file is mostly left by an earlier run of
+ * the app that was cut off, and it can come from another program.
+ */
 describe('[database-version] SQLite database with committed changes in a -wal file left beside it', () => {
   it.each([
     ['is refused', `ALTER TABLE database_version DROP COLUMN app_version`, WORKS, CHANGED],
@@ -304,7 +307,7 @@ describe('[database-version] SQLite database with committed changes in a -wal fi
     await withDatabaseFile(async ({ path, folder, run, start, withLater }) => {
       await start(await withLater());
       run(change);
-      // Copied while a program has it open, as if that program had been cut off.
+      // Copied while it is open, as if whoever has it open had been cut off.
       const other = new Database(path);
       try {
         other.exec(DATA);
