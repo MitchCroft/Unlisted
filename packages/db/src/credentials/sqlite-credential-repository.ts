@@ -35,25 +35,42 @@ export class SqliteCredentialRepository implements CredentialRepository {
     return row === undefined ? undefined : fromRow(row, personId);
   }
 
-  async saveMailConnection(connection: StoredMailConnection): Promise<void> {
-    const row = toRow(connection);
-    const saved = await this.db
-      .insert(mailConnection)
-      .values(row)
-      .onConflictDoUpdate({
-        target: mailConnection.id,
-        set: row,
-        // Never moves a mailbox to another person.
-        setWhere: eq(mailConnection.personId, connection.personId),
-      })
-      .returning({ id: mailConnection.id });
-    if (saved.length === 0) throw new Error('This mail connection belongs to another person');
+  async addMailConnection(connection: StoredMailConnection): Promise<void> {
+    await this.db.insert(mailConnection).values(toRow(connection));
   }
 
-  async recordMailTest(personId: PersonId, connectionId: string, test: MailTest): Promise<void> {
-    await this.db
+  async replaceMailConnection(connection: StoredMailConnection): Promise<boolean> {
+    const replaced = await this.db
+      .update(mailConnection)
+      .set(toRow(connection))
+      .where(ownConnection(connection.personId, connection.id))
+      .returning({ id: mailConnection.id });
+    return replaced.length > 0;
+  }
+
+  async recordMailTest(
+    personId: PersonId,
+    connectionId: string,
+    testedSealedSecret: string,
+    test: MailTest,
+  ): Promise<boolean> {
+    const recorded = await this.db
       .update(mailConnection)
       .set({ lastTestAt: test.at, lastTestResult: test.result })
+      .where(
+        and(
+          ownConnection(personId, connectionId),
+          eq(mailConnection.encryptedSecret, testedSealedSecret),
+        ),
+      )
+      .returning({ id: mailConnection.id });
+    return recorded.length > 0;
+  }
+
+  async removeMailSecret(personId: PersonId, connectionId: string): Promise<void> {
+    await this.db
+      .update(mailConnection)
+      .set({ encryptedSecret: null, lastTestAt: null, lastTestResult: null })
       .where(ownConnection(personId, connectionId));
   }
 

@@ -7,8 +7,9 @@ import type {
 } from '../ports/credential-repository.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import type { SecretBox } from '../ports/secret-box.js';
+import type { OpenedMailConnection } from './credential-reader.js';
 import { openSecret, type SecretState } from './open-secret.js';
-import type { Secret } from './secret.js';
+import { MailConnectionNotFoundError, SecretRequiredError, type Secret } from './secret.js';
 
 /** A mailbox as the app shows it: whether a secret is stored and works, never the secret. */
 export interface MailConnection extends MailConnectionDetails {
@@ -23,6 +24,7 @@ export interface NewMailConnection {
   readonly preset: string | undefined;
   /** Never a password or token: these are stored and returned in plaintext. */
   readonly settings: Readonly<Record<string, unknown>>;
+  /** Required when replacing a mailbox. */
   readonly secret: Secret | undefined;
 }
 
@@ -55,9 +57,13 @@ export class CredentialStore {
    * Adds or replaces a mailbox. Settings and secret always change together: if the server could be
    * changed on its own, a person with access to the mailbox's settings but not its password could
    * point it at a server of theirs and be sent the password.
+   *
+   * Throws `SecretRequiredError` for a replacement without a secret, and
+   * `MailConnectionNotFoundError` when the mailbox to replace is not there. Neither changes anything.
    */
   async saveMailConnection(connection: NewMailConnection): Promise<MailConnection> {
     const { personId, kind, preset, settings, secret } = connection;
+    if (connection.id !== undefined && secret === undefined) throw new SecretRequiredError();
     const id = connection.id ?? this.ids.newId();
     const stored: StoredMailConnection = {
       id,
@@ -70,12 +76,27 @@ export class CredentialStore {
         secret &&
         this.box.seal(secret.reveal(), { kind: 'mail-connection', personId, connectionId: id }),
     };
-    await this.repository.saveMailConnection(stored);
+    if (connection.id === undefined) {
+      await this.repository.addMailConnection(stored);
+    } else if (!(await this.repository.replaceMailConnection(stored))) {
+      throw new MailConnectionNotFoundError();
+    }
     return describeMailConnection(this.box, stored);
   }
 
-  recordMailTest(personId: PersonId, connectionId: string, test: MailTest): Promise<void> {
-    return this.repository.recordMailTest(personId, connectionId, test);
+  /**
+   * Records how a login with an opened mailbox went. False, with nothing recorded, when the mailbox
+   * was saved or removed since it was opened, or has no secret to log in with.
+   */
+  async recordMailTest(tested: OpenedMailConnection, test: MailTest): Promise<boolean> {
+    const { personId, id, version } = tested;
+    if (version === undefined) return false;
+    return this.repository.recordMailTest(personId, id, version.reveal(), test);
+  }
+
+  /** The only way to take a password away and keep the mailbox. */
+  removeMailSecret(personId: PersonId, connectionId: string): Promise<void> {
+    return this.repository.removeMailSecret(personId, connectionId);
   }
 
   removeMailConnection(personId: PersonId, connectionId: string): Promise<void> {
@@ -93,15 +114,15 @@ export class CredentialStore {
     return openSecret(this.box, stored.sealedSecret, context).state;
   }
 
-  /** Replaces the secret of an existing channel, or takes it away. */
-  async saveChannelSecret(
-    accountId: AccountId,
-    channelId: string,
-    secret: Secret | undefined,
-  ): Promise<void> {
+  /** Replaces the secret of an existing channel. */
+  async saveChannelSecret(accountId: AccountId, channelId: string, secret: Secret): Promise<void> {
     const context = { kind: 'notification-channel', accountId, channelId } as const;
-    const sealed = secret && this.box.seal(secret.reveal(), context);
+    const sealed = this.box.seal(secret.reveal(), context);
     await this.repository.saveChannelSecret(accountId, channelId, sealed);
+  }
+
+  removeChannelSecret(accountId: AccountId, channelId: string): Promise<void> {
+    return this.repository.saveChannelSecret(accountId, channelId, undefined);
   }
 }
 

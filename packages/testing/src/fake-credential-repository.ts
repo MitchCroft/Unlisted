@@ -38,19 +38,39 @@ export class FakeCredentialRepository implements CredentialRepository {
     return Promise.resolve(structuredClone(this.ownConnection(personId, connectionId)));
   }
 
-  saveMailConnection(connection: StoredMailConnection): Promise<void> {
-    const existing = this.connections.get(connection.id);
-    if (existing !== undefined && existing.personId !== connection.personId) {
-      return Promise.reject(new Error('This mail connection belongs to another person'));
+  addMailConnection(connection: StoredMailConnection): Promise<void> {
+    if (this.connections.has(connection.id)) {
+      return Promise.reject(new Error('This id is already taken'));
     }
     this.connections.set(connection.id, structuredClone(connection));
     return Promise.resolve();
   }
 
-  recordMailTest(personId: PersonId, connectionId: string, test: MailTest): Promise<void> {
+  replaceMailConnection(connection: StoredMailConnection): Promise<boolean> {
+    if (this.ownConnection(connection.personId, connection.id) === undefined) {
+      return Promise.resolve(false);
+    }
+    this.connections.set(connection.id, structuredClone(connection));
+    return Promise.resolve(true);
+  }
+
+  recordMailTest(
+    personId: PersonId,
+    connectionId: string,
+    testedSealedSecret: string,
+    test: MailTest,
+  ): Promise<boolean> {
+    const existing = this.ownConnection(personId, connectionId);
+    if (existing?.sealedSecret !== testedSealedSecret) return Promise.resolve(false);
+    this.connections.set(connectionId, { ...existing, lastTest: structuredClone(test) });
+    return Promise.resolve(true);
+  }
+
+  removeMailSecret(personId: PersonId, connectionId: string): Promise<void> {
     const existing = this.ownConnection(personId, connectionId);
     if (existing !== undefined) {
-      this.connections.set(connectionId, { ...existing, lastTest: structuredClone(test) });
+      const bare = { ...existing, sealedSecret: undefined, lastTest: undefined };
+      this.connections.set(connectionId, bare);
     }
     return Promise.resolve();
   }

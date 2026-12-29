@@ -5,9 +5,15 @@ import type {
 } from '../ports/credential-repository.js';
 import type { SecretBox } from '../ports/secret-box.js';
 import { openSecret, type OpenedSecret } from './open-secret.js';
+import { Secret } from './secret.js';
 
 export interface OpenedMailConnection extends MailConnectionDetails {
   readonly credential: OpenedSecret;
+  /**
+   * What `CredentialStore.recordMailTest` needs to tell whether the mailbox was saved again since.
+   * Undefined when no secret is stored. It is the sealed value, so it is kept out of logs too.
+   */
+  readonly version: Secret | undefined;
 }
 
 /**
@@ -30,7 +36,8 @@ export class CredentialReader {
     const { kind, preset, settings, lastTest, sealedSecret } = stored;
     const context = { kind: 'mail-connection', personId, connectionId } as const;
     const credential = openSecret(this.box, sealedSecret, context);
-    return { id: connectionId, personId, kind, preset, settings, lastTest, credential };
+    const version = sealedSecret === undefined ? undefined : new Secret(sealedSecret);
+    return { id: connectionId, personId, kind, preset, settings, lastTest, credential, version };
   }
 
   /** Undefined when the account has no such channel. */

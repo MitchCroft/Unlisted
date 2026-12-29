@@ -36,10 +36,22 @@ export interface CredentialRepository {
     personId: PersonId,
     connectionId: string,
   ): Promise<StoredMailConnection | undefined>;
-  /** Adds a mailbox, or replaces everything about it. Fails when the id belongs to another person. */
-  saveMailConnection(connection: StoredMailConnection): Promise<void>;
-  /** Leaves everything else as it is. Does nothing when the mailbox is gone. */
-  recordMailTest(personId: PersonId, connectionId: string, test: MailTest): Promise<void>;
+  /** Fails when the id is taken. */
+  addMailConnection(connection: StoredMailConnection): Promise<void>;
+  /** Replaces everything about a mailbox. False, with nothing changed, when it does not exist. */
+  replaceMailConnection(connection: StoredMailConnection): Promise<boolean>;
+  /**
+   * Records a test if the mailbox still holds the sealed value it was tested with. Every save seals
+   * anew, so another value means that something was saved since. False when nothing was recorded.
+   */
+  recordMailTest(
+    personId: PersonId,
+    connectionId: string,
+    testedSealedSecret: string,
+    test: MailTest,
+  ): Promise<boolean>;
+  /** Takes away the secret and the last test. Leaves the settings. */
+  removeMailSecret(personId: PersonId, connectionId: string): Promise<void>;
   removeMailConnection(personId: PersonId, connectionId: string): Promise<void>;
 
   /** Undefined when the account has no such channel. */

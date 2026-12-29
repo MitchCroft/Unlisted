@@ -18,8 +18,9 @@
 
 **Consequences.**
 
-- Settings and secret of a mailbox are always saved together, so changing the server means entering the password again. Otherwise someone who may change the settings, but does not know the password, could have it sent to a server of theirs.
+- Settings and secret of a mailbox are always saved together, so changing the server means entering the password again, and a change without one is refused. Taking a password away is an action of its own. Otherwise someone who may change the settings, but does not know the password, could have it sent to a server of theirs.
 - Only the secret is tied. Someone who can write to the database can still change a mailbox's server address, which is stored in plaintext. Protecting against a person with that access is not a goal of version 1.
 - A tool that gives a record a new id, such as a future import, makes its secret unreadable. The person then connects again.
+- Every save seals anew, so the sealed value also tells which version of the settings a login test was about. A result that arrives after a newer save is not recorded.
 - A record holds one sealed text. A feature that needs two secrets in one record puts both in that text.
 - What is tied, and how it is written as bytes, is part of the format. Changing it needs a new version after `v1`. Nothing was stored before this addition, so `v1` includes it.

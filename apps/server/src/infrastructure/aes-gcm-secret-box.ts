@@ -10,8 +10,9 @@ const VERSION = 'v1';
 /**
  * Credentials-only encryption with AES-256-GCM and one server-held master key
  * (docs/design.md, Encryption at rest). Output format: `v1.<base64url iv|tag|ciphertext>`.
- * A fresh random IV is used for every call, and any change to the stored value fails to open. The
- * context is authenticated with it, so a value copied to another record or person fails too.
+ * A fresh random IV is used for every call, and any change to the bytes it holds fails to open. (The
+ * base64 decoder ignores a few characters, such as spaces; they change nothing.) The context is
+ * authenticated with it, so a value copied to another record or person fails too.
  */
 export class AesGcmSecretBox implements SecretBox {
   private readonly key: Buffer;
