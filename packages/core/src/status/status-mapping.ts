@@ -86,7 +86,6 @@ export type StatusInput = RequestFacts & ReminderFacts;
 export const DAYS_AFTER_REMINDER = 14;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
-const REMINDER_WAITS = 'A reminder is written and waits to be sent.';
 const ONLY_OPTED_OUT = 'So far they say only that you are opted out.';
 
 export function mapStatus(input: StatusInput): StatusView {
@@ -172,7 +171,10 @@ function answered(input: StatusInput): StatusView {
       return mapped(
         'needs_you',
         'Answer not sent',
-        joined('The broker asked for something, and no answer went from here.', complaint(input)),
+        joined(
+          'The broker asked for something, and no answer went from here.',
+          besideTheAnswer(input),
+        ),
       );
     case 'unknown':
       return mapped(
@@ -180,10 +182,15 @@ function answered(input: StatusInput): StatusView {
         'Answer may not have gone',
         joined(
           'The broker asked for something, and we cannot tell whether an answer went.',
-          complaint(input),
+          besideTheAnswer(input),
         ),
       );
   }
+}
+
+/** What else the person should know of a request that is theirs because of its answer. */
+function besideTheAnswer(input: StatusInput): string | undefined {
+  return input.reminder === 'queued' ? reminderWaits(input) : complaint(input);
 }
 
 /**
@@ -192,7 +199,7 @@ function answered(input: StatusInput): StatusView {
  */
 function movedByReminder(input: StatusInput, known?: string): StatusView | undefined {
   if (input.reminder === 'queued' && !input.autopilotSendsIt) {
-    return mapped('needs_you', 'Reminder ready', joined(known, REMINDER_WAITS));
+    return mapped('needs_you', 'Reminder ready', joined(known, reminderWaits(input)));
   }
   const next = complaint(input);
   return next === undefined
@@ -214,6 +221,11 @@ function complaint(input: StatusInput): string | undefined {
   return `The reminder went more than ${String(DAYS_AFTER_REMINDER)} days ago. You can complain to ${input.regulator}.`;
 }
 
+function reminderWaits(input: Extract<StatusInput, { reminder: 'queued' }>): string {
+  const waits = 'A reminder is written and waits to be sent.';
+  return input.autopilotSendsIt ? waits : `${waits} You have to approve it first.`;
+}
+
 function whatComesNext(input: StatusInput): string {
   switch (input.reminder) {
     case 'not_written':
@@ -221,7 +233,7 @@ function whatComesNext(input: StatusInput): string {
         ? 'We wait before a reminder.'
         : `We wait ${String(input.reminderAfterDays)} days before a reminder.`;
     case 'queued':
-      return REMINDER_WAITS;
+      return reminderWaits(input);
     case 'sent':
       return input.regulator === null
         ? 'The reminder has gone. We have no regulator to name for this place.'

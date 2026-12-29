@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { StopSignal } from '@unlisted/core';
+import { UpstreamError, type StopSignal } from '@unlisted/core';
 import { NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
 import type { JobEnvironmentInput } from '../job-environment.js';
 import {
@@ -202,6 +202,18 @@ describe('[isolation-rule-5] the environment of the MCP server', () => {
       }
     },
   );
+
+  it('logs why the work was not done, also when the caller itself refused it', async () => {
+    const refusal = new UpstreamError('refused', 'Not done: a reason');
+    await expect(client().withSession(job, () => Promise.reject(refusal))).rejects.toBe(refusal);
+    expect(logger.entries).toEqual([
+      {
+        level: 'warn',
+        message: 'Upstream job failed',
+        fields: { failure: 'refused', reason: 'Not done: a reason' },
+      },
+    ]);
+  });
 
   it('refuses a relative folder', async () => {
     await expect(

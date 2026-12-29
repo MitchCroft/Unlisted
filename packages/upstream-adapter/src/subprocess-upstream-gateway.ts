@@ -1,7 +1,6 @@
 import type {
   AddReplyResult,
   FormProblem,
-  LetterId,
   MailboxLogin,
   PastedReply,
   PersonId,
@@ -12,6 +11,7 @@ import type {
   RequestRef,
   SendOptions,
   SendResult,
+  ShownLetter,
   StopSignal,
   UpstreamGateway,
   UpstreamRecord,
@@ -46,11 +46,11 @@ export class SubprocessUpstreamGateway implements UpstreamGateway {
   ): Promise<PrepareResult> {
     return prepare(await this.jobFor(personId, stop), what);
   }
-  async setAside(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void> {
-    return setAside(await this.jobFor(personId, stop), letter);
+  async setAside(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void> {
+    return setAside(await this.jobFor(personId, stop), shown);
   }
-  async markSent(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void> {
-    return markSent(await this.jobFor(personId, stop), letter);
+  async markSent(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void> {
+    return markSent(await this.jobFor(personId, stop), shown);
   }
   async listForms(personId: PersonId, stop: StopSignal): Promise<readonly WaitingForm[]> {
     return listForms(await this.jobFor(personId, stop));

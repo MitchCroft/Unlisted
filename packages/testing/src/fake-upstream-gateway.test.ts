@@ -19,14 +19,16 @@ async function answered(broker: { readonly email?: string; readonly form?: strin
     if (request === undefined) throw new Error('Expected a request');
     return request;
   };
-  const { ref } = await read();
-  await gateway.markSent(person, { ref }, NEVER_STOPS);
+  const { ref, formText = '' } = await read();
+  const [letter] = (await gateway.readRecord(person)).waiting;
+  await gateway.markSent(person, letter ?? { ref, formText }, NEVER_STOPS);
   gateway.classify = () => 'wants_id';
   await gateway.addReply(person, { ref, text: 'Your ID, please.' }, NEVER_STOPS);
-  return { gateway, read, answer: { ref, followUp: 'answer-wants_id' } };
+  const [answer] = (await gateway.readRecord(person)).waiting;
+  return { gateway, read, answer };
 }
 
-// The suite of the gateways has what the pinned release does too. These need `markSent` or `setAside`.
+// The shared suite of the gateways has the reminders, and compares all of this with the pinned release.
 describe('[contract-tests] what the fake gateway says of an answer and a reminder', () => {
   it('says that an answer waits, and that it went', async () => {
     const { gateway, read, answer } = await answered({ email });
@@ -36,12 +38,14 @@ describe('[contract-tests] what the fake gateway says of an answer and a reminde
       reminder: 'not_written',
       reminderAfterDays: 30,
     });
+    if (answer === undefined) throw new Error('Expected an answer');
     await gateway.markSent(person, answer, NEVER_STOPS);
     expect(await read()).toMatchObject({ state: 'answered', answer: 'sent' });
   });
 
   it('says that an answer was set aside', async () => {
     const { gateway, read, answer } = await answered({ email });
+    if (answer === undefined) throw new Error('Expected an answer');
     await gateway.setAside(person, answer, NEVER_STOPS);
     expect(await read()).toMatchObject({ state: 'answered', answer: 'set_aside' });
   });
