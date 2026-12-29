@@ -59,10 +59,30 @@ describe('[read-state-defensively] the state file', () => {
   });
 
   it.each([
-    ['a link to another file', (other: string) => symlinkSync(other, file)],
-    ['a link to nothing', () => symlinkSync(join(home, 'nothing'), file)],
-    ['a file with a second name', (other: string) => linkSync(other, file)],
-    ['a folder', () => mkdirSync(file)],
+    [
+      'a link to another file',
+      (other: string) => {
+        symlinkSync(other, file);
+      },
+    ],
+    [
+      'a link to nothing',
+      () => {
+        symlinkSync(join(home, 'nothing'), file);
+      },
+    ],
+    [
+      'a file with a second name',
+      (other: string) => {
+        linkSync(other, file);
+      },
+    ],
+    [
+      'a folder',
+      () => {
+        mkdirSync(file);
+      },
+    ],
     ['a pipe, without waiting for somebody to write to it', () => execFileSync('mkfifo', [file])],
   ])('is refused when it is %s', async (_what, make) => {
     const other = join(home, 'other.json');
@@ -99,7 +119,10 @@ describe('[read-state-defensively] the state file', () => {
   ])('is refused when something else writes into it at that moment (%s)', async (_what, now) => {
     writeFileSync(file, 'before');
     utimesSync(file, 1, 1); // some systems give two writes at almost the same moment the same time
-    await expect(readDuring(() => writeFileSync(file, now))).rejects.toThrow(DamagedStateError);
+    const read = readDuring(() => {
+      writeFileSync(file, now);
+    });
+    await expect(read).rejects.toThrow(DamagedStateError);
   });
 
   /** Reads the file, and does this once the first part was read. */

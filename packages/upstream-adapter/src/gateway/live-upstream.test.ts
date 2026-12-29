@@ -1,12 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asPersonId, type PersonId, type RequestRef, type WaitingLetter } from '@unlisted/core';
@@ -54,7 +47,8 @@ os.replace = replace
 /** What a mail program shows of a message. */
 const READ_MAIL = `
 import email, email.policy, json, sys
-mail = email.message_from_bytes(sys.stdin.buffer.read(), policy=email.policy.default)
+raw = sys.stdin.buffer.read().replace(b'\\r\\n', b'\\n')
+mail = email.message_from_bytes(raw, policy=email.policy.default)
 print(json.dumps({'to': mail['To'], 'subject': mail['Subject'], 'text': mail.get_content()}))
 `;
 
@@ -171,7 +165,7 @@ describe
             body: `Dear\r\n\tCh\u2066arlie\u0085\u{1f600}\n\n${'long '.repeat(300)}\n.\n  end  \n`,
           });
           brokerOf(delta)['unseen'] = true;
-          (requests[echo.ref] ?? {})['send_refused'] = true;
+          Object.assign(requests[echo.ref] ?? {}, { send_refused: true });
         });
 
         const { waiting } = await gatewayFor({ [person]: zoe.home }).readRecord(person);
@@ -200,6 +194,55 @@ describe
             .filter(({ byHandOnly }) => !byHandOnly)
             .map(({ to, subject, text }) => ({ to, subject, text: withEnd(text) })),
         );
+      });
+
+      it('[state-contract] a letter that a broker sent on goes to the new address, or stays when its region does not allow it', async (test) => {
+        const zoe = await personWith(test.onTestFinished, ALPHA);
+        const gateway = gatewayFor({ [person]: zoe.home });
+        const [letter] = await zoe.recordLetters();
+        const text = 'Please send your request to dpo@alpha.example.org instead.';
+        expect(await zoe.call('fdb_read_reply', { ref: letter?.ref ?? '', text })).toMatchObject({
+          kind: 'moved',
+        });
+        const { waiting, requests } = await gateway.readRecord(person);
+        expect(waiting).toMatchObject([{ ref: letter?.ref, to: 'dpo@alpha.example.org' }]);
+        expect(requests).toMatchObject([
+          {
+            state: 'draft',
+            sentAt: expect.any(Date) as Date,
+            sentLetter: { subject: waiting[0]?.subject, text: waiting[0]?.text },
+          },
+        ]);
+
+        // The record does not show that upstream now keeps the letter back.
+        await gateway.setProfile(person, { ...PROFILE, place: 'hong_kong' });
+        expect((await gateway.readRecord(person)).waiting).toEqual(waiting);
+        await zoe.call('fdb_send', { accept_warning: 'yes' });
+        expect(zoe.delivered).toEqual([]);
+      });
+
+      it('[state-contract] any job can change what waits first, when upstream has newer broker lists', async (test) => {
+        const zoe = await personWith(test.onTestFinished);
+        const gateway = gatewayFor({ [person]: zoe.home });
+        await zoe.call('fdb_import_brokers');
+        await zoe.writeLetters({ limit: '1' });
+        zoe.editState((state) => {
+          const { brokers, requests } = state as typeof state & {
+            brokers: Record<string, Record<string, unknown>>;
+          };
+          const [request] = Object.values(requests);
+          Object.assign(brokers[String(request?.['broker'])] ?? {}, { email: ALPHA.email });
+          Object.assign(state, { lists: 'of an older version' });
+        });
+        const before = await gateway.readRecord(person);
+        expect(before.waiting).toMatchObject([{ to: ALPHA.email }]);
+
+        await zoe.call('fdb_status');
+
+        const after = await gateway.readRecord(person);
+        expect(after.waiting).toHaveLength(1);
+        expect(after.waiting[0]?.to).not.toBe(ALPHA.email);
+        expect(after.fingerprint).not.toBe(before.fingerprint);
       });
 
       it('[isolation-rule-1] upstream itself makes a folder that is missing, and says nothing', async (test) => {
@@ -247,12 +290,9 @@ describe
         const gateway = gatewayFor({ [person]: zoe.home });
         const broken = zoe.savedState.slice(0, -10);
         writeFileSync(join(zoe.home, 'state.json'), broken);
-        for (const work of [gateway.setProfile(person, PROFILE), gateway.readRecord(person)]) {
-          await expect(work).rejects.toMatchObject({
-            name: 'UpstreamError',
-            problem: 'unreadable-record',
-          });
-        }
+        const refused = { problem: 'unreadable-record' };
+        await expect(gateway.setProfile(person, PROFILE)).rejects.toMatchObject(refused);
+        await expect(gateway.readRecord(person)).rejects.toMatchObject(refused);
         expect(zoe.savedState).toBe(broken);
       });
     },

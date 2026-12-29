@@ -31,7 +31,7 @@ const FORM_REPLIES = ['req-74e56030', 'req-208b8e02'];
 type Json = Record<string, unknown>;
 
 /** A made-up person with one first letter and one answer waiting, for two brokers. */
-function state(change: (state: Json, parts: Parts) => void = () => undefined): string {
+function state(change: (all: Json, parts: Parts) => unknown = () => undefined): string {
   const parts: Parts = {
     alpha: { name: 'Alpha Synthetic', email: 'privacy@alpha.example.org' },
     bravo: { name: 'Bravo Synthetic', email: 'privacy@bravo.example.org' },
@@ -98,13 +98,11 @@ describe('[state-contract] the letters that wait', () => {
     ['a follow-up', 'bravo', ['req-1']],
   ] as const)('leaves out %s to a broker that is off the list', (_what, broker, left) => {
     expect(refs(state())).toEqual(['req-2', 'req-1']);
-    expect(refs(state((_, parts) => void Object.assign(parts[broker], { left_out: true })))).toEqual(
-      left,
-    );
+    expect(refs(state((_, parts) => (parts[broker]['left_out'] = true)))).toEqual(left);
   });
 
   it('leaves out a follow-up whose request is gone, and one to a broker without an address', () => {
-    const gone = state((all) => void delete (all['requests'] as Json)['req-2']);
+    const gone = state((all) => delete (all['requests'] as Json)['req-2']);
     expect(refs(gone)).toEqual(['req-1']);
     const noAddress = state((_, { alpha, bravo }) => {
       alpha['email'] = '';
@@ -114,8 +112,8 @@ describe('[state-contract] the letters that wait', () => {
   });
 
   it('leaves out a form that waits, and shows a letter that was sent and goes again', () => {
-    expect(refs(state((_, { draft }) => void (draft['via'] = 'form')))).toEqual(['req-2']);
-    expect(refs(state((_, { draft }) => void (draft['sent_at'] = 1_798_506_841)))).toEqual([
+    expect(refs(state((_, { draft }) => (draft['via'] = 'form')))).toEqual(['req-2']);
+    expect(refs(state((_, { draft }) => (draft['sent_at'] = 1_798_506_841)))).toEqual([
       'req-2',
       'req-1',
     ]);
@@ -123,7 +121,11 @@ describe('[state-contract] the letters that wait', () => {
 
   it('gives each of several letters that wait for one broker', () => {
     const text = state((all, { answer, bravo }) => {
-      all['mail'] = [answer, { ...answer, label: 'reminder' }, { ...answer, label: 'something-new' }];
+      all['mail'] = [
+        answer,
+        { ...answer, label: 'reminder' },
+        { ...answer, label: 'something-new' },
+      ];
       (all['requests'] as Json)['req-3'] = request('req-3', 'bravo', 'draft', {
         subject: 'Again',
         body: 'Dear Bravo',
@@ -143,13 +145,13 @@ describe('[state-contract] the letters that wait', () => {
   });
 
   it('marks a letter that upstream leaves to the person', () => {
-    const [answer, first] = waiting(state((_, { alpha }) => void (alpha['unseen'] = true)));
+    const [answer, first] = waiting(state((_, { alpha }) => (alpha['unseen'] = true)));
     expect(answer?.byHandOnly).toBe(false);
     expect(first?.byHandOnly).toBe(true);
   });
 
   it('puts what the mail server refused last, as upstream does', () => {
-    expect(refs(state((_, { answered }) => void (answered['send_refused'] = true)))).toEqual([
+    expect(refs(state((_, { answered }) => (answered['send_refused'] = true)))).toEqual([
       'req-1',
       'req-2',
     ]);
@@ -169,7 +171,10 @@ describe('[state-contract] the letters that wait', () => {
   it('shows the text without the hidden characters that upstream takes out before it sends', () => {
     const [answer, first] = waiting(
       state((_, { draft, answer, alpha }) => {
-        Object.assign(draft, { subject: 'F\u202eirst\u0007', body: 'Dear\r\n\tAl\u2066pha\u0085\u{1f600}' });
+        Object.assign(draft, {
+          subject: 'F\u202eirst\u0007',
+          body: 'Dear\r\n\tAl\u2066pha\u0085\u{1f600}',
+        });
         answer['body'] = 'Zoë\u001b[2J\u200b';
         alpha['name'] = 'Alpha\u0000 \u202aSynthetic';
       }),
@@ -185,25 +190,34 @@ describe('[state-contract] the letters that wait', () => {
 
 describe('[read-state-defensively] a letter that waits, in a shape upstream does not write', () => {
   const NOT_WHAT_IS_SENT: readonly (readonly [string, (all: Json, parts: Parts) => void])[] = [
-    ['a broker that is not in the list', (all) => void delete (all['brokers'] as Json)['alpha']],
-    ['a broker called __proto__', (_, { draft }) => void (draft['broker'] = '__proto__')],
-    ['a broker called constructor', (_, { draft }) => void (draft['broker'] = 'constructor')],
-    ['a broker that is not a record', (all) => void ((all['brokers'] as Json)['bravo'] = 'Bravo')],
-    ['a list of brokers', (all) => void (all['brokers'] = [])],
-    ['a recipient that is not text', (_, { alpha }) => void (alpha['email'] = ['a@example.org'])],
-    ['a recipient with hidden characters', (_, { alpha }) => void (alpha['email'] = 'a@\u202eb.example')],
-    ['a recipient on two lines', (_, { bravo }) => void (bravo['email'] = 'a@example.org\nb')],
-    ['a first letter without a text', (_, { draft }) => void delete draft['body']],
-    ['a follow-up without a subject', (_, { answer }) => void delete answer['subject']],
-    ['a text that is a number', (_, { answer }) => void (answer['body'] = 7)],
-    ['a text with half a character', (_, { draft }) => void (draft['body'] = 'Dear \ud83d')],
-    ['a first letter with the reference of another', (_, { draft }) => void (draft['ref'] = 'req-2')],
-    ['a first letter without its reference', (_, { draft }) => void delete draft['ref']],
-    ['a follow-up that says it is a first letter', (_, { answer }) => void (answer['label'] = 'request')],
-    ['two follow-ups with one name', (all, { answer }) => void (all['mail'] = [answer, answer])],
-    ['a mark that is not yes or no', (_, { alpha }) => void (alpha['left_out'] = 'no')],
-    ['a mark for the person that is not yes or no', (_, { bravo }) => void (bravo['unseen'] = 1)],
-    ['an alias service that changes the recipient', (all) => void (all['simplelogin'] = { choice: 'auto' })],
+    ['a broker that is not in the list', (all) => delete (all['brokers'] as Json)['alpha']],
+    ['a broker called __proto__', (_, { draft }) => (draft['broker'] = '__proto__')],
+    ['a broker called constructor', (_, { draft }) => (draft['broker'] = 'constructor')],
+    ['a broker that is not a record', (all) => ((all['brokers'] as Json)['bravo'] = 'Bravo')],
+    ['a list of brokers', (all) => (all['brokers'] = [])],
+    ['a recipient that is not text', (_, { alpha }) => (alpha['email'] = ['a@example.org'])],
+    [
+      'a recipient with hidden characters',
+      (_, { alpha }) => (alpha['email'] = 'a@\u202eb.example'),
+    ],
+    ['a recipient on two lines', (_, { bravo }) => (bravo['email'] = 'a@example.org\nb')],
+    ['a first letter without a text', (_, { draft }) => delete draft['body']],
+    ['a follow-up without a subject', (_, { answer }) => delete answer['subject']],
+    ['a text that is a number', (_, { answer }) => (answer['body'] = 7)],
+    ['a text with half a character', (_, { draft }) => (draft['body'] = 'Dear \ud83d')],
+    ['a first letter with the reference of another', (_, { draft }) => (draft['ref'] = 'req-2')],
+    ['a first letter without its reference', (_, { draft }) => delete draft['ref']],
+    [
+      'a follow-up that says it is a first letter',
+      (_, { answer }) => (answer['label'] = 'request'),
+    ],
+    ['two follow-ups with one name', (all, { answer }) => (all['mail'] = [answer, answer])],
+    ['a mark that is not yes or no', (_, { alpha }) => (alpha['left_out'] = 'no')],
+    ['a mark for the person that is not yes or no', (_, { bravo }) => (bravo['unseen'] = 1)],
+    [
+      'an alias service that changes the recipient',
+      (all) => (all['simplelogin'] = { choice: 'auto' }),
+    ],
   ];
 
   it.each(NOT_WHAT_IS_SENT)('refuses %s, and repeats nothing of it', (_what, change) => {
@@ -219,12 +233,12 @@ describe('[read-state-defensively] a letter that waits, in a shape upstream does
   });
 
   it('refuses a list of read mail that is not a list of text', () => {
-    expect(() => parseUpstreamRecord(state((all) => void (all['read'] = [7])))).toThrow(
+    expect(() => parseUpstreamRecord(state((all) => (all['read'] = [7])))).toThrow(
       DamagedStateError,
     );
-    expect(parseUpstreamRecord(state((all) => void (all['read'] = ['<1@example.org>']))).mailRead).toEqual(
-      ['<1@example.org>'],
-    );
+    expect(
+      parseUpstreamRecord(state((all) => (all['read'] = ['<1@example.org>']))).mailRead,
+    ).toEqual(['<1@example.org>']);
   });
 });
 

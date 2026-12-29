@@ -13,15 +13,15 @@ export interface GatewayHarness {
   /** Is in the database, and has no folder yet. */
   readonly personWithoutFolder: PersonId;
   /** What happens when a disk is not mounted: the person's folder is gone. */
-  loseFolder(): void;
+  readonly loseFolder: () => void;
   /** Whether there is anything where the folder of this person was or would be. */
-  hasFolder(personId: PersonId): boolean;
+  readonly hasFolder: (personId: PersonId) => boolean;
   /** Writes a first letter to each of the two brokers. */
-  writeLetters(): Promise<void>;
+  readonly writeLetters: () => Promise<void>;
   /** Records that this first letter went. */
-  letterWent(ref: RequestRef): Promise<void>;
+  readonly letterWent: (ref: RequestRef) => Promise<void>;
   /** The broker answers a letter. */
-  brokerAsksFor(what: 'an ID' | 'their form', ref: RequestRef): Promise<void>;
+  readonly brokerAsksFor: (what: 'an ID' | 'their form', ref: RequestRef) => Promise<void>;
 }
 
 /** `cleanUp` is given what removes everything again. */

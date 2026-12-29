@@ -23,9 +23,10 @@ export function describeFolderContract(create: CreateGatewayHarness): void {
     it('is refused by every method when the folder was never made, and gets none', async (test) => {
       const harness = await create(test.onTestFinished);
       for (const [method, call] of EVERY_METHOD) {
-        await expect(call(harness.gateway, harness.personWithoutFolder), method).rejects.toMatchObject(
-          { name: 'PersonFolderError', problem: 'never-made' },
-        );
+        await expect(
+          call(harness.gateway, harness.personWithoutFolder),
+          method,
+        ).rejects.toMatchObject({ name: 'PersonFolderError', problem: 'never-made' });
         expect(harness.hasFolder(harness.personWithoutFolder), method).toBe(false);
       }
     });

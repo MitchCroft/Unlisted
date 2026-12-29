@@ -1,15 +1,17 @@
 import { asRequestRef } from '@unlisted/core';
 import { DamagedStateError } from './errors.js';
+import { isRecord, isString, isStrings, own, parseJsonRecord, type JsonRecord } from './json.js';
 import type { QueuedMail, RequestView, UpstreamStateView } from './state-view.js';
-
-type JsonRecord = Readonly<Record<string, unknown>>;
+import { nameAsUpstreamUses } from './upstream-text.js';
 
 /**
  * Reads the text of upstream's `state.json`. Unknown keys and missing optional ones are normal. A
  * file that upstream itself could not run from is refused, never read as "nothing sent yet".
  */
-export function parseUpstreamState(text: string): UpstreamStateView {
-  const state = parseJson(text);
+export const parseUpstreamState = (text: string): UpstreamStateView =>
+  viewState(parseJsonRecord(text));
+
+export function viewState(state: JsonRecord): UpstreamStateView {
   const brokers = isRecord(state['brokers']) ? state['brokers'] : {};
   const queuedMail = readQueue(state['mail']);
   const answersQueued = new Set(
@@ -23,18 +25,6 @@ export function parseUpstreamState(text: string): UpstreamStateView {
     ),
     queuedMail,
   };
-}
-
-function parseJson(text: string): JsonRecord {
-  let state: unknown;
-  try {
-    state = JSON.parse(text);
-  } catch {
-    // The parser's own message quotes the file, so it is not passed on.
-    throw new DamagedStateError('it is not valid JSON');
-  }
-  if (!isRecord(state)) throw new DamagedStateError('it does not hold a record');
-  return state;
 }
 
 function readQueue(mail: unknown): QueuedMail[] {
@@ -67,7 +57,7 @@ function readRequest(
   return {
     ref: asRequestRef(ref),
     brokerKey,
-    brokerName: brokerName(brokers[brokerKey]) ?? brokerKey,
+    brokerName: brokerName(own(brokers, brokerKey)) ?? brokerKey,
     state,
     via,
     ...present('law', fields.take('law', isString)),
@@ -140,15 +130,11 @@ function present<K extends string, V>(key: K, value: V | undefined): Partial<Rec
 }
 
 function brokerName(broker: unknown): string | undefined {
-  return isRecord(broker) && isString(broker['name']) ? broker['name'] : undefined;
+  const name = isRecord(broker) ? own(broker, 'name') : undefined;
+  return isString(name) ? nameAsUpstreamUses(name) : undefined;
 }
 
-const isString = (value: unknown): value is string => typeof value === 'string';
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
 const isForm = (value: unknown): value is 'form' => value === 'form';
-const isStrings = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every(isString);
 const isEpochSeconds = (value: unknown): value is number =>
   typeof value === 'number' && value >= 0 && !Number.isNaN(new Date(value * 1000).getTime());
-const isRecord = (value: unknown): value is JsonRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);

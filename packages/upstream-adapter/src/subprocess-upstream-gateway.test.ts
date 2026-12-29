@@ -5,7 +5,7 @@ import { asPersonId, PersonFolderError, UpstreamError, type PersonProfile } from
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EVERY_JOB, EVERY_METHOD } from './gateway/every-method.test-helper.js';
 import type { JobEnvironmentInput } from './job-environment.js';
-import { UpstreamMcpError, type McpSession, type ToolResult } from './mcp/index.js';
+import { UpstreamMcpError, type ToolArguments, type ToolResult } from './mcp/index.js';
 import { fixtureText } from './state/fixtures.test-helper.js';
 import { SubprocessUpstreamGateway } from './subprocess-upstream-gateway.js';
 
@@ -16,7 +16,7 @@ const gone = (): PersonFolderError => new PersonFolderError('missing', 'It is go
 let home: string;
 let opened: number;
 let jobs: JobEnvironmentInput[];
-let calls: Parameters<McpSession['callTool']>[];
+let calls: { tool: string; args: ToolArguments | undefined }[];
 let answer: () => Promise<ToolResult>;
 let open: () => Promise<string>;
 
@@ -46,8 +46,8 @@ const gateway = (): SubprocessUpstreamGateway =>
         jobs.push(job);
         return work({
           listTools: () => Promise.resolve([]),
-          callTool: (...call) => {
-            calls.push(call);
+          callTool: (tool, args) => {
+            calls.push({ tool, args });
             return answer();
           },
         });
@@ -64,12 +64,15 @@ async function failureOf(work: Promise<unknown>): Promise<unknown> {
 }
 
 describe('[isolation-rule-1] the folder of the real gateway', () => {
-  it.each(EVERY_METHOD)('is asked for before %s, which starts nothing without it', async (_method, call) => {
-    open = () => Promise.reject(gone());
-    await expect(call(gateway(), person)).rejects.toEqual(gone());
-    expect(opened).toBe(1);
-    expect(jobs).toEqual([]);
-  });
+  it.each(EVERY_METHOD)(
+    'is asked for before %s, which starts nothing without it',
+    async (_method, call) => {
+      open = () => Promise.reject(gone());
+      await expect(call(gateway(), person)).rejects.toEqual(gone());
+      expect(opened).toBe(1);
+      expect(jobs).toEqual([]);
+    },
+  );
 
   it.each(EVERY_METHOD)('is asked for again each time by %s', async (_method, call) => {
     const same = gateway();
@@ -83,7 +86,10 @@ describe('[isolation-rule-1] the folder of the real gateway', () => {
 
   it('that goes away while its record is read is not taken for a new person', async () => {
     open = () => {
-      if (opened === 1) return Promise.resolve(home).finally(() => rmSync(home, { recursive: true }));
+      if (opened === 1)
+        return Promise.resolve(home).finally(() => {
+          rmSync(home, { recursive: true });
+        });
       return Promise.reject(gone());
     };
     await expect(gateway().readRecord(person)).rejects.toEqual(gone());
@@ -112,9 +118,9 @@ describe('[upstream-contract] setProfile starts one job', () => {
     });
     expect(jobs).toEqual([{ home, mail: {}, inherited: { PATH: '/usr/bin' } }]);
     expect(calls).toEqual([
-      [
-        'fdb_setup',
-        {
+      {
+        tool: 'fdb_setup',
+        args: {
           name: 'Zoë',
           email: 'zoe@example.org',
           email2: 'a@example.org, b@example.org',
@@ -124,14 +130,17 @@ describe('[upstream-contract] setProfile starts one job', () => {
           country: '',
           place: 'australia',
         },
-      ],
+      },
     ]);
   });
 
   it.each([
     ['refused', 'That does not look like an email address: marker@example.org'],
     ['busy', 'Another run of this tool is still working (a marker). Nothing was changed.'],
-    ['unreadable-record', 'Your record of what was sent cannot be read: /marker/state.json is damaged.'],
+    [
+      'unreadable-record',
+      'Your record of what was sent cannot be read: /marker/state.json is damaged.',
+    ],
     ['unreadable-record', 'Expected a regular file with no links at /marker/state.json'],
     ['disk', "It failed: [Errno 28] No space left on device: '/marker'"],
     ['disk', "It failed: [Errno 122] Disk quota exceeded: '/marker'"],

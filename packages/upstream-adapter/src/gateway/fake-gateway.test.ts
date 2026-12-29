@@ -21,7 +21,12 @@ async function createHarness(): Promise<FakeHarness> {
   await folders.create(newPerson);
   const gateway = new FakeUpstreamGateway(folders);
   gateway.brokers = [
-    { key: 'a', name: 'Alpha Synthetic', email: 'privacy@alpha.example.org' },
+    {
+      key: 'a',
+      name: 'Alpha Synthetic',
+      email: 'privacy@alpha.example.org',
+      form: 'https://alpha.example.org',
+    },
     { key: 'b', name: 'Bravo Synthetic', email: 'privacy@bravo.example.org' },
   ];
   await gateway.setProfile(person, {
@@ -140,7 +145,12 @@ describe('[contract-tests] the fake gateway', () => {
     const { gateway } = await createHarness();
     gateway.brokers = [
       ...gateway.brokers,
-      { key: 'c', name: 'Charlie Synthetic', form: 'https://charlie.example.org', peopleSearch: true },
+      {
+        key: 'c',
+        name: 'Charlie Synthetic',
+        form: 'https://charlie.example.org',
+        peopleSearch: true,
+      },
     ];
     expect(await gateway.prepare(person, { brokers: 'people-search' })).toEqual({
       letters: 0,

@@ -41,11 +41,7 @@ export interface UpstreamGateway {
    * Sends what waits. Upstream sends its whole queue; there is no per-request send. Throws only when
    * nothing was sent.
    */
-  sendQueued(
-    personId: PersonId,
-    mailbox: MailboxLogin,
-    options: SendOptions,
-  ): Promise<SendResult>;
+  sendQueued(personId: PersonId, mailbox: MailboxLogin, options: SendOptions): Promise<SendResult>;
   /** Reads the mailbox, classifies replies, writes answers and notices. */
   readReplies(personId: PersonId, mailbox: MailboxLogin): Promise<ReadRepliesResult>;
   /** Everything upstream has recorded about the person. Reads a file, and runs nothing. */
