@@ -561,7 +561,7 @@ Upstream moves fast: its maintainer merges contributions often (177 non-merge co
 ### Update procedure
 
 1. A scheduled job checks PyPI once a day for the newest release and opens one pull request for it, not one per release. One per release would open about five a day.
-2. The job compares the new wheel with the pinned one. If only files under `data/` changed, it is a data-only release. If any `.py` file changed, it is a code release.
+2. The job compares the new wheel with the pinned one. If only JSON files under `data/` changed, it is a data-only release. If anything else changed, it is a code release. The version stamp that every release writes into `__init__.py` and the package metadata is set aside first.
 3. CI runs the contract tests below against the new version.
 4. A data-only release that passes merges on its own. A code release waits for a human who reads the diff, with attention to network calls, credential handling and anything on the send path.
 5. The deployment rebuilds the image. Before any job runs on the new version, the app snapshots every person's folder, so a bad release can be rolled back.
