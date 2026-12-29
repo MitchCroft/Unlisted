@@ -46,6 +46,10 @@ export interface SandboxCommand {
 /**
  * The command that runs a job in the sandbox. Its environment comes from `buildJobEnvironment`, where
  * FDB_HOME is the only folder that the job may change. That folder must be closed to other users.
+ *
+ * Only this process can start it, because the kernel ends a job as soon as the app ends, even if the
+ * app is killed. The kernel looks at the thread that started the job, not at the whole process. So
+ * start it from the main thread: a job that a worker thread started ends with that thread.
  */
 export function sandboxedCommand({ python, strict = false, ...job }: SandboxedJob): SandboxCommand {
   if (!isAbsolute(python)) {
@@ -54,6 +58,6 @@ export function sandboxedCommand({ python, strict = false, ...job }: SandboxedJo
   // -I and -S leave only the standard library to load from, and -B writes no compiled files.
   return {
     program: python,
-    args: ['-I', '-S', '-B', LAUNCHER, JSON.stringify({ ...job, strict })],
+    args: ['-I', '-S', '-B', LAUNCHER, JSON.stringify({ ...job, strict, startedBy: process.pid })],
   };
 }

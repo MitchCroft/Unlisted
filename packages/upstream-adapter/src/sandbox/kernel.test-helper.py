@@ -15,6 +15,7 @@ import ctypes
 import fcntl
 import json
 import os
+import select
 import signal
 import socket
 import struct
@@ -55,26 +56,25 @@ if 'landlock' in wanted:
     # The kernel asks a copy of this process what to answer when the program asks for the version of
     # Landlock. The program itself stays in the process that the test started.
     ours, theirs = socket.socketpair()
-    program_process = os.getpid()
     if os.fork() == 0:
-        PR_SET_PDEATHSIG = 1
-        library.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)  # The copy ends with the program.
-        if os.getppid() != program_process:
-            os._exit(0)
         theirs.close()
         _, [questions], _, _ = socket.recv_fds(ours, 1, 1)
         for stream in range(3):
             os.close(stream)  # The test waits until nobody can write to these any more.
+        signal.alarm(120)  # In case something below waits for a program that is no longer there.
         RECEIVE, SEND, CARRY_ON = 0xC0502100, 0xC0182101, 1
-        while True:
+        poll = select.poll()
+        poll.register(questions, select.POLLIN)
+        while not poll.poll()[0][1] & select.POLLHUP:  # Until the program has ended.
             question = bytearray(80)
-            with contextlib.suppress(OSError):  # The program can end before it gets its answer.
+            with contextlib.suppress(OSError):  # It can also end before it gets its answer.
                 fcntl.ioctl(questions, RECEIVE, question)
                 number, first, second, third = struct.unpack_from('Q24x3Q', question)
                 # The question about the version has no description of limits, and flag 1.
                 asks = (first, second, third) == (0, 0, 1)
                 answer = (wanted['landlock'], 0, 0) if asks else (0, 0, CARRY_ON)
                 fcntl.ioctl(questions, SEND, struct.pack('QqiI', number, *answer))
+        os._exit(0)
     ours.close()
     number = CALLS['landlock_create_ruleset'][column]
     ask = [(LOAD, 0, 0, 0), (IF_EQUAL, 0, 1, number), (ANSWER, 0, 0, ASK_SUPERVISOR)]

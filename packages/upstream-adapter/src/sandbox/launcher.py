@@ -23,6 +23,7 @@ import json
 import os
 import resource
 import runpy
+import signal
 import socket
 import ssl
 import stat
@@ -307,7 +308,14 @@ class Kernel:
 
 def read_job(arguments):
     """The job as command.ts describes it. Anything unexpected in it is refused, not ignored."""
-    shape = {'run': dict, 'readable': list, 'ports': list, 'acceptWeaker': bool, 'strict': bool}
+    shape = {
+        'run': dict,
+        'readable': list,
+        'ports': list,
+        'acceptWeaker': bool,
+        'strict': bool,
+        'startedBy': int,
+    }
     parts = {'module': ('name', 'arguments'), 'script': ('name', 'arguments'), 'check': ()}
     try:
         [text] = arguments
@@ -393,6 +401,7 @@ def what_to_read(job, folder):
 
 # The limits ---------------------------------------------------------------------------------------
 
+PR_SET_PDEATHSIG, PR_GET_PDEATHSIG = 1, 2
 PR_GET_DUMPABLE, PR_SET_DUMPABLE = 3, 4
 PR_GET_SECCOMP, PR_SET_SECCOMP = 21, 22
 PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS = 38, 39
@@ -415,6 +424,16 @@ def give_up_rights(kernel):
         kernel.call('prctl', PR_SET_DUMPABLE, 0, 0, 0, 0)
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.umask(0o077)
+
+
+def end_with_the_app(kernel, app):
+    """Has the kernel end this process as soon as the app ends, in whatever way that happens."""
+    with step('tie this job to the app'):
+        # Strictly, as soon as the thread that started this process ends: see command.ts.
+        kernel.call('prctl', PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
+    # The app could have ended just before that. This process then has another parent by now.
+    if os.getppid() != app:
+        raise NotSafe('the app that started this job has ended')
 
 
 # Landlock's rights for files, in the kernel's order (include/uapi/linux/landlock.h).
@@ -568,6 +587,11 @@ def must_be_one_of(position, values, answer, bits=0xFFFFFFFF):
     return [load_argument(position), (KEEP_BITS, 0, 0, bits), *compare, (ANSWER, 0, 0, answer)]
 
 
+def must_not_be(position, values, answer):
+    refuse = [((IF_EQUAL, 0, 1, value), (ANSWER, 0, 0, answer)) for value in values]
+    return [load_argument(position), *(line for pair in refuse for line in pair)]
+
+
 def must_have_bit(position, bit, answer):
     return [load_argument(position), (IF_ANY_BIT, 1, 0, bit), (ANSWER, 0, 0, answer)]
 
@@ -603,6 +627,8 @@ def limits_on_arguments(ports, refused):
         # For prlimit64, 0 also means the process itself.
         'tgkill': must_be_one_of(0, (myself,), refused),
         'prlimit64': must_be_one_of(0, (0, myself), refused),
+        # These two would undo what the launcher has settled about this process.
+        'prctl': must_not_be(0, (PR_SET_PDEATHSIG, PR_SET_DUMPABLE), refused),
         'fcntl': must_be_one_of(1, FCNTL.values(), refused),
         'ioctl': must_be_one_of(1, IOCTL.values(), refused),
     }
@@ -681,6 +707,10 @@ def check_limits(kernel, job, folder, version):
         or kernel.call('prctl', PR_GET_SECCOMP, 0, 0, 0, 0) != 2
     ):
         raise NotSafe('the limits do not hold: this process still has rights that it gave up')
+    ends_with_the_app = ctypes.create_string_buffer(4)
+    kernel.call('prctl', PR_GET_PDEATHSIG, ends_with_the_app, 0, 0, 0)
+    if ends_with_the_app.raw != struct.pack('i', signal.SIGKILL):
+        raise NotSafe('the limits do not hold: this process would go on without the app')
     if version:
         must_fail('read /proc', errno.EACCES, lambda: os.listdir('/proc/self'))
         must_fail(
@@ -703,6 +733,7 @@ def limit(job):
     readable = what_to_read(job, folder)
     version = landlock_version(kernel, job['acceptWeaker'])
     give_up_rights(kernel)
+    end_with_the_app(kernel, job['startedBy'])
     if version:
         with step('limit files and ports'):
             limit_files_and_ports(kernel, version, job, readable)

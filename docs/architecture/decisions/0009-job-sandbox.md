@@ -32,10 +32,18 @@ The filter lists what is refused, not what is allowed. A list of allowed calls w
 **The order matters.** Python starts with nothing but its standard library to load from. Then the launcher:
 
 1. refuses a job description, environment variable or folder that it does not expect, and closes files that it was given by mistake;
-2. leaves the group of the program that started it, gives up all rights, and closes its memory to other processes;
+2. leaves the group of the program that started it, gives up all rights, closes its memory to other processes, and ties itself to the app;
 3. sets the limits on files and ports, and then the filter;
 4. tries both from the inside: it reads a folder, opens a socket, connects to a port and starts a program that must all be refused. A kernel that says "done" and does nothing is noticed here;
 5. runs the job.
+
+## When the app ends
+
+The kernel ends a job as soon as the app ends, even if the app is killed. Without this, upstream would go on alone and could send more letters. If the app has ended before the job is tied to it, the job does not start. It cannot untie itself.
+
+- For upstream this is the same as running into the time limit of a job: a letter that was on its way can go twice.
+- An app that is asked to stop, and wants a job to finish, has to wait for it before it ends.
+- The kernel looks at the thread that started the job. The app has to start jobs from its main thread, because a job that a worker thread started ends with that thread.
 
 ## When the system cannot do it
 
