@@ -80,7 +80,8 @@ if [ "${1:-}" != --inside ]; then
       printf "Covered with an empty folder, because it cannot be listed: %q\n" "$folder"
       mount -t tmpfs -o mode=755 tmpfs "$folder"
     done
-    mount -o remount,bind,ro /
+    # Without "none", mount would look for the disk of /etc/fstab, whose device is no longer there.
+    mount -o remount,bind,ro none /
     exec "${as_user[@]}" env --ignore-environment "${environment[@]}" bash "$4" --inside "${@:5}"
   ' bash "${GITHUB_STEP_SUMMARY:-}" "$(id -u)" "$(id -g)" "$0" "${GITHUB_ACTIONS:-}" "$memory_outside" "$@"
   exit
