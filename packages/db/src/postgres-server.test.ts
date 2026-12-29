@@ -90,6 +90,56 @@ describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', ()
     });
   });
 
+  it('leaves everything as it was when a migration fails at the commit', async () => {
+    await withTempFolder(async (migrationsFolder) => {
+      await withServerDatabase(async (connect) => {
+        const { db, schema } = await preparePostgres(connect(), APP);
+        await db.insert(schema.account).values(seedAccounts([alice]));
+        const versions = await db.select().from(schema.databaseVersion);
+        await cp(migrationsFolderFor('postgres'), migrationsFolder, { recursive: true });
+        await addMigration(migrationsFolder, '9999_broken', [
+          `UPDATE account SET display_name = 'changed'`,
+          'CREATE TABLE child (id text REFERENCES account(id) DEFERRABLE INITIALLY DEFERRED)',
+          `INSERT INTO child VALUES ('nobody')`,
+        ]);
+        const backup = (): Promise<void> => Promise.resolve();
+        await expect(
+          preparePostgres(connect(), { ...APP, migrationsFolder, backup }),
+        ).rejects.toMatchObject({ code: '23503' });
+        expect(await db.select().from(schema.databaseVersion)).toEqual(versions);
+        expect(await db.select().from(schema.account)).toMatchObject([{ displayName: alice }]);
+        await preparePostgres(connect(), APP);
+      });
+    });
+  });
+
+  it('refuses an index named like the version table before the backup step', async () => {
+    await withServerDatabase(async (connect) => {
+      const connection = connect();
+      await connection.db.execute('CREATE TABLE other (version integer)');
+      await connection.db.execute('CREATE INDEX database_version ON other (version)');
+      const backup = (): Promise<void> => Promise.reject(new Error('the backup step ran'));
+      await expect(preparePostgres(connection, { ...APP, backup })).rejects.toThrow(
+        'The name database_version is already used by something else',
+      );
+    });
+  });
+
+  it('refuses a version table whose column types changed before the backup step', async () => {
+    await withTempFolder(async (migrationsFolder) => {
+      await withServerDatabase(async (connect) => {
+        const { db } = await preparePostgres(connect(), APP);
+        await db.execute('ALTER TABLE database_version ALTER applied_at TYPE text');
+        await cp(migrationsFolderFor('postgres'), migrationsFolder, { recursive: true });
+        await addMigration(migrationsFolder, '9999_later', ['CREATE TABLE later (id integer)']);
+        const backup = (): Promise<void> => Promise.reject(new Error('the backup step ran'));
+        await expect(
+          preparePostgres(connect(), { ...APP, migrationsFolder, backup }),
+        ).rejects.toThrow('The table database_version has been changed (columns: applied_at)');
+      });
+    });
+  });
+
   it('is not locked out by a session that was cut off while it held the lock', async () => {
     await withServerDatabase(async (connect) => {
       const holder = connect();
