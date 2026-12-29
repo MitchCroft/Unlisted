@@ -83,12 +83,11 @@ function openedAs(options: { dataRoot?: string; userId?: number | undefined }): 
 /** All of the mode, so that a set-group-id bit would show as well. */
 const mode = async (path: string): Promise<number> => (await stat(path)).mode & 0o7777;
 
-/** What the system says about one path, changed. */
-function pretend(path: string, change: Partial<Record<'uid' | 'mode', number>>): void {
-  vi.mocked(lstat).mockImplementation(async (asked) => {
-    const found = await realLstat(asked);
-    return asked === path ? Object.assign(found, change) : found;
-  });
+/** Changes what the system says about these paths. */
+function pretend(changes: Record<string, Partial<Record<'uid' | 'mode', number>>>): void {
+  vi.mocked(lstat).mockImplementation(async (asked) =>
+    Object.assign(await realLstat(asked), changes[String(asked)]),
+  );
 }
 
 /** An error of the system, which repeats the path in its message and in a field. */
@@ -159,7 +158,7 @@ describe('[isolation-rule-1] making a person folder', () => {
   });
 
   it('leaves nothing behind when the disk does not keep permissions', async () => {
-    pretend(hers, { mode: 0o040777 });
+    pretend({ [hers]: { mode: 0o040777 } });
     await refused(folders.create(alice), 'unsafe');
     expect(await readdir(everybody)).toEqual([]);
   });
@@ -249,7 +248,8 @@ describe('[isolation-rule-1] opening a person folder', () => {
   it("refuses a link, also one to another person's folder", async () => {
     await rm(hers, { recursive: true });
     await symlink(join(everybody, bob), hers);
-    await refused(folders.open(alice), 'unsafe');
+    const error = await refused(folders.open(alice), 'unsafe');
+    expect(error.message).toContain('is a link or a file');
     await expect(folders.open(bob)).resolves.toBe(join(everybody, bob));
   });
 
@@ -290,7 +290,7 @@ describe('[isolation-rule-1] opening a person folder', () => {
     });
 
     it('refuses one that belongs to another user', async () => {
-      pretend(path(), { uid: somebodyElse });
+      pretend({ [path()]: { uid: somebodyElse } });
       await refused(folders.open(alice), 'unsafe');
     });
 
@@ -303,11 +303,18 @@ describe('[isolation-rule-1] opening a person folder', () => {
     });
   });
 
-  it('accepts a DATA_ROOT that belongs to root and that others can read', async () => {
-    await chmod(dataRoot, 0o755);
-    pretend(dataRoot, { uid: 0 });
-    await expect(folders.open(alice)).resolves.toBe(hers);
+  it('accepts a DATA_ROOT that belongs to root and that others can read, and leaves it so', async () => {
+    const mine = { uid: somebodyElse };
+    pretend({ [dataRoot]: { uid: 0 }, [everybody]: mine, [hers]: mine });
+    const notRoot = openedAs({ userId: somebodyElse });
+    await expect(notRoot.open(alice)).resolves.toBe(hers);
     expect(await mode(dataRoot)).toBe(0o755);
+  });
+
+  it('accepts nothing below DATA_ROOT that belongs to root', async () => {
+    pretend({ [dataRoot]: { uid: 0 }, [everybody]: { uid: 0 }, [hers]: { uid: 0 } });
+    const notRoot = openedAs({ userId: somebodyElse });
+    await refused(notRoot.open(alice), 'unsafe');
   });
 
   it('takes away what others can read, for example after a restore', async () => {
@@ -338,7 +345,8 @@ describe('[isolation-rule-1] opening a person folder', () => {
 
   it('refuses everything on a system without file owners', async () => {
     const onWindows = openedAs({ userId: undefined });
-    await refused(onWindows.setUp(), 'unsafe');
+    const error = await refused(onWindows.setUp(), 'unsafe');
+    expect(error.message).toContain('Windows');
     await refused(onWindows.create(alice), 'unsafe');
     await refused(onWindows.open(alice), 'unsafe');
   });
