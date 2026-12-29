@@ -450,6 +450,23 @@ describe
           },
         );
 
+        it.for([
+          ['a letter outside ASCII', 'zo\u00e9@example.org'],
+          ['an invisible character', 'zoe@example.org\u200b'],
+        ] as const)(
+          'a user name with %s stops sending and reading before the login, so the app refuses it',
+          async ([, username], test) => {
+            const person = await create(test, { brokers: [ALPHA] });
+            await person.writeLetters({ limit: '1' });
+            const before = person.savedState;
+            person.settings = { FDB_SMTP_USER: username };
+            const reason = "'ascii' codec can't encode character";
+            expect(await person.refusal('fdb_send', { accept_warning: 'yes' })).toContain(reason);
+            expect(await person.refusal('fdb_check_inbox')).toContain(reason);
+            expect(person.savedState).toBe(before);
+          },
+        );
+
         it('a command says what is wrong and exits with 1', async (test) => {
           const { person } = await writtenToAlpha(test);
           person.settings = { FDB_SMTP_PASS: 'wrong' };

@@ -234,6 +234,8 @@ describe('[mail-presets] the name of the server', () => {
     '127.0.0.1.1',
     '\uff11\uff12\uff17.0.0.1',
     'localho\u017ft',
+    // The Kelvin sign, which becomes an ordinary k in small letters.
+    '\u212aelvin.example.org',
   ])('refuses the odd spelling %j, also when it would be the same machine', (host) => {
     expect(refused(starttlsFrom(host))).toEqual(['reading.host']);
     expect(refused(withServer('sending', { host }))).toEqual(['sending.host']);
@@ -258,8 +260,33 @@ describe('[mail-presets] the port, the user name and the mailboxes to read', () 
     expect(refused({ ...valid, username })).toEqual(['username']);
   });
 
+  it.each(['zoe', 'EXAMPLE\\zoe', 'zoe+removal@example.org', 'zoe%example.org'])(
+    'accepts the user name %j',
+    (username) => {
+      expect(refused({ ...valid, username })).toEqual([]);
+    },
+  );
+
+  it.each([
+    'zo\u00e9@example.org',
+    'zoe\u200b@example.org',
+    '\u200bzoe@example.org',
+    'zoe@example.org\u2060',
+    'zoe\u00a0smith',
+    'zoe smith',
+    'zoe @example.org',
+    '\uff5aoe',
+  ])('refuses the user name %j, and says that something may have been pasted along', (username) => {
+    const input = { ...valid, username };
+    expect(refused(input)).toEqual(['username']);
+    expect(messages(input)).toMatch(/^User name: .*space or a hidden character.*pasted/);
+    expect(messages(input)).not.toContain('zoe');
+  });
+
   it('refuses an empty list of mailboxes, which would read nothing', () => {
-    expect(refused({ ...valid, mailboxes: [] })).toEqual(['mailboxes']);
+    const input = { ...valid, mailboxes: [] };
+    expect(refused(input)).toEqual(['mailboxes']);
+    expect(messages(input)).toMatch(/^Mailboxes to read: Name at least one/);
   });
 
   it('leaves the choice of mailboxes to the mail server when there is no list', () => {

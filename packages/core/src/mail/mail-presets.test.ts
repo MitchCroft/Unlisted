@@ -26,6 +26,7 @@ describe('[mail-presets] the preset that is offered first', () => {
     'hotmail.com.example.org',
     'live.example.org',
     'nothotmail.com',
+    'hotmail.example',
   ])('is Gmail when nothing matches, as at %j', (domain) => {
     expect(presetForAddress(at(domain)).id).toBe('gmail');
   });
