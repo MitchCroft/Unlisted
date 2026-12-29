@@ -1,14 +1,18 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Container } from './compose.js';
 import { installAccessGate } from './http/access/access-gate.js';
+import { errorReplies } from './http/errors.js';
 
 /** Builds the HTTP app from an already composed container. It never builds its own dependencies. */
 export function buildApp(container: Container): FastifyInstance {
+  const errors = errorReplies(container.logger);
   const app = Fastify({
     logger: false,
     // Refuse undeclared fields. Fastify's default is to drop them silently and carry on.
     ajv: { customOptions: { removeAdditional: false } },
+    frameworkErrors: errors.beforeRouting,
   });
+  errors.install(app);
 
   // Before any route: every route must declare who may use it, or the server does not start.
   installAccessGate(app, container);

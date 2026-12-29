@@ -15,7 +15,13 @@
       "letter": "written",
       "letterSha256": "6440907239ba5a14c7d7dafb8bb4c7e50ae182a8e005f4658cab101398a28609",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 9,
+        "form": 21,
+        "workContacts": 1
+      }
     },
     {
       "key": "colorado",
@@ -29,7 +35,13 @@
       "letter": "written",
       "letterSha256": "a783233d0d8dc3c79195bd0d81f3ca7444ad6d89ae4390047a4da7ece3007675",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 8,
+        "form": 18,
+        "workContacts": 1
+      }
     },
     {
       "key": "connecticut",
@@ -43,7 +55,13 @@
       "letter": "written",
       "letterSha256": "bddae3c709390df98c40fc91ff4c7e9f1c17d25871a17210a3cadcb16483059a",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 8,
+        "form": 17,
+        "workContacts": 1
+      }
     },
     {
       "key": "delaware",
@@ -57,7 +75,13 @@
       "letter": "written",
       "letterSha256": "935fd2c5b4d578a2b83e4957d6e9d04df0003a9305d9730b72d6537039846f66",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 17,
+        "workContacts": 1
+      }
     },
     {
       "key": "indiana",
@@ -71,7 +95,13 @@
       "letter": "written",
       "letterSha256": "d4689421eb46e778033ec300c8467d00c7e426b5185b462ca461bd58238d8d23",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 19,
+        "workContacts": 1
+      }
     },
     {
       "key": "iowa",
@@ -85,7 +115,13 @@
       "letter": "written",
       "letterSha256": "89090075a17e16ff249cdc13011669982338e6d0c2061bcbf5725c6a42961cd0",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 19,
+        "workContacts": 1
+      }
     },
     {
       "key": "kentucky",
@@ -99,7 +135,13 @@
       "letter": "written",
       "letterSha256": "8e1f4fc6c77dc26f9f29d516cd57469b7b502579bd3c9713b12d9fa4dc498bde",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 18,
+        "workContacts": 1
+      }
     },
     {
       "key": "maryland",
@@ -113,7 +155,13 @@
       "letter": "written",
       "letterSha256": "3d30040b8cd0de5f9f498e62d58dce1578eee07ae65b522c8243cafcd36a4725",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 18,
+        "workContacts": 1
+      }
     },
     {
       "key": "minnesota",
@@ -127,7 +175,13 @@
       "letter": "written",
       "letterSha256": "c3833d10138d5a1e629f49a1f952c45167cddedf5775a7d4c89f4f0c38c7356c",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 19,
+        "workContacts": 1
+      }
     },
     {
       "key": "montana",
@@ -141,7 +195,13 @@
       "letter": "written",
       "letterSha256": "ef4d2b68a1b24455393d7853032e2ac01a7821b1f31e04805b20b2d3cae2af9b",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 18,
+        "workContacts": 1
+      }
     },
     {
       "key": "nebraska",
@@ -155,7 +215,13 @@
       "letter": "written",
       "letterSha256": "c403b7aa9ac2e8daa7aa8509b0c84a16f13d0e253f78dbd48ac7e1d44ba1bfcf",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 18,
+        "workContacts": 1
+      }
     },
     {
       "key": "new_hampshire",
@@ -169,7 +235,13 @@
       "letter": "written",
       "letterSha256": "4c18afac9feb61934e3f477a0d6b4719f4640b413431b8ca73e77e4fc2d110de",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 18,
+        "workContacts": 1
+      }
     },
     {
       "key": "new_jersey",
@@ -183,7 +255,13 @@
       "letter": "written",
       "letterSha256": "77aa4b781226fc27715d5db4a51b03cafdcfc369b7ee3a732b0caa8466b48a3f",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 19,
+        "workContacts": 1
+      }
     },
     {
       "key": "oregon",
@@ -197,7 +275,13 @@
       "letter": "written",
       "letterSha256": "4c9e48b5d6fb30c415252b57dffbeec234b758c9a0e623cd6306186a2b549f86",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 19,
+        "workContacts": 1
+      }
     },
     {
       "key": "rhode_island",
@@ -211,7 +295,13 @@
       "letter": "written",
       "letterSha256": "f0a4a59fe1471ae0acfd59c3729bb2fa006daf832de1ef675a36c7af592f3514",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 17,
+        "workContacts": 1
+      }
     },
     {
       "key": "tennessee",
@@ -225,7 +315,13 @@
       "letter": "written",
       "letterSha256": "6cec7e6d7e7b00b3995c1d1537a465c2f0736c97d325eff65a58fa52f6983726",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 18,
+        "workContacts": 1
+      }
     },
     {
       "key": "texas",
@@ -239,7 +335,13 @@
       "letter": "written",
       "letterSha256": "ab0dff1bdcca89959564a3421f4fbcb791d0c775f44f49904b4b439b200753af",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 20,
+        "workContacts": 1
+      }
     },
     {
       "key": "utah",
@@ -253,7 +355,13 @@
       "letter": "written",
       "letterSha256": "45f921b7b33189a1aeeaf50b4fefa3438fc6af0240e7c3ec3abc773347236c2c",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 8,
+        "form": 18,
+        "workContacts": 1
+      }
     },
     {
       "key": "virginia",
@@ -267,7 +375,13 @@
       "letter": "written",
       "letterSha256": "0281a26230146bf77e6ebd13aabc1631a585af9d795095741d65fec207794ca8",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 8,
+        "form": 19,
+        "workContacts": 1
+      }
     },
     {
       "key": "us_other",
@@ -281,7 +395,13 @@
       "letter": "written",
       "letterSha256": "788ed28ad078df6cff8e70fe7a0622983d71e90d3b99862d658587886724a0e8",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 17,
+        "workContacts": 1
+      }
     },
     {
       "key": "quebec",
@@ -295,7 +415,13 @@
       "letter": "written",
       "letterSha256": "d083695f9f9ee1661dd9ec8b2354f820ac81069fb584878153124714a2ea6ef4",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["CA"],
+      "localBrokers": {
+        "email": 3,
+        "form": 1,
+        "workContacts": 1
+      }
     },
     {
       "key": "canada_other",
@@ -309,7 +435,13 @@
       "letter": "written",
       "letterSha256": "a5eb27cb8ad18aee07985af7f5af501d3db02e3ef0842eb94d7f578cdf42e31a",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["CA"],
+      "localBrokers": {
+        "email": 3,
+        "form": 1,
+        "workContacts": 1
+      }
     },
     {
       "key": "eu",
@@ -323,7 +455,44 @@
       "letter": "written",
       "letterSha256": "0125721bf3ed57de774b0358babc807edeedd0438c92892a47914a8b4b2e1761",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": [
+        "AT",
+        "BE",
+        "BG",
+        "CY",
+        "CZ",
+        "DE",
+        "DK",
+        "EE",
+        "ES",
+        "FI",
+        "FR",
+        "GR",
+        "HR",
+        "HU",
+        "IE",
+        "IS",
+        "IT",
+        "LI",
+        "LT",
+        "LU",
+        "LV",
+        "MT",
+        "NL",
+        "NO",
+        "PL",
+        "PT",
+        "RO",
+        "SE",
+        "SI",
+        "SK"
+      ],
+      "localBrokers": {
+        "email": 73,
+        "form": 9,
+        "workContacts": 12
+      }
     },
     {
       "key": "spain",
@@ -337,7 +506,13 @@
       "letter": "written",
       "letterSha256": "07ecdadbe493725b1912853a74761df60864cea04c955de32e906250477e38a3",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["ES"],
+      "localBrokers": {
+        "email": 74,
+        "form": 9,
+        "workContacts": 12
+      }
     },
     {
       "key": "austria",
@@ -351,7 +526,13 @@
       "letter": "written",
       "letterSha256": "0125721bf3ed57de774b0358babc807edeedd0438c92892a47914a8b4b2e1761",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["AT"],
+      "localBrokers": {
+        "email": 73,
+        "form": 9,
+        "workContacts": 12
+      }
     },
     {
       "key": "netherlands",
@@ -365,7 +546,13 @@
       "letter": "written",
       "letterSha256": "0125721bf3ed57de774b0358babc807edeedd0438c92892a47914a8b4b2e1761",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["NL"],
+      "localBrokers": {
+        "email": 73,
+        "form": 9,
+        "workContacts": 12
+      }
     },
     {
       "key": "uk",
@@ -379,7 +566,13 @@
       "letter": "written",
       "letterSha256": "24a38b4cf758a5b15a60ff9f03fb6998ad673f5bdbde8ec1b0d793ed742e57ee",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["GB"],
+      "localBrokers": {
+        "email": 38,
+        "form": 3,
+        "workContacts": 3
+      }
     },
     {
       "key": "brazil",
@@ -393,7 +586,13 @@
       "letter": "written",
       "letterSha256": "cc87fb3c6a4704a1ba8871a10d16f530816c78b2ae5791e2f7d6cf21b24518a3",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["BR"],
+      "localBrokers": {
+        "email": 4,
+        "form": 2,
+        "workContacts": 0
+      }
     },
     {
       "key": "australia",
@@ -407,7 +606,13 @@
       "letter": "written",
       "letterSha256": "3bdd362f115a8c4244b9799c1661b906f45a2d477cab436f7bf1477b540b1066",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["AU"],
+      "localBrokers": {
+        "email": 8,
+        "form": 4,
+        "workContacts": 0
+      }
     },
     {
       "key": "new_zealand",
@@ -421,7 +626,13 @@
       "letter": "written",
       "letterSha256": "3c83df7c0f33219387f45fb6e92d05a4586f706f92bc91f25ab34944ca25b301",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["NZ"],
+      "localBrokers": {
+        "email": 3,
+        "form": 1,
+        "workContacts": 0
+      }
     },
     {
       "key": "switzerland",
@@ -435,7 +646,13 @@
       "letter": "written",
       "letterSha256": "f9d860c580ea468f809bdc2266bdfc2b5a1b4c54c6aeacfda1d0d87e8d785a32",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["CH"],
+      "localBrokers": {
+        "email": 7,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "mexico",
@@ -449,7 +666,13 @@
       "letter": "written",
       "letterSha256": "5b09131f19e05b98f5f22bea39fd3c91c28a5e99e50995411eafdb0f12d330a0",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["MX"],
+      "localBrokers": {
+        "email": 1,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "south_africa",
@@ -463,7 +686,13 @@
       "letter": "written",
       "letterSha256": "d668583deed79842719db48f8c7609f21d4f2978e66e24e80a50829f0bd4522a",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["ZA"],
+      "localBrokers": {
+        "email": 1,
+        "form": 1,
+        "workContacts": 0
+      }
     },
     {
       "key": "japan",
@@ -477,7 +706,13 @@
       "letter": "written",
       "letterSha256": "2a3c3fa1f85dc46424d4be1050032a9e5035513421a90b98f1579e8fb751802f",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["JP"],
+      "localBrokers": {
+        "email": 1,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "chile",
@@ -491,7 +726,13 @@
       "letter": "written",
       "letterSha256": "e7af3829efff441f2ab14c7aa0c043d965a03e07e63837b3019f5cf5b15725b7",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["CL"],
+      "localBrokers": {
+        "email": 1,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "argentina",
@@ -505,7 +746,13 @@
       "letter": "written",
       "letterSha256": "87088b1aa6b4aa93f01cf062e39c28e75df807df52d8a522d51c64b649b05bbe",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["AR"],
+      "localBrokers": {
+        "email": 2,
+        "form": 1,
+        "workContacts": 0
+      }
     },
     {
       "key": "colombia",
@@ -519,7 +766,13 @@
       "letter": "written",
       "letterSha256": "9c8b4395154afb1ec10b440767d05ec3a49dc43927e0138dc98bb256593cada3",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["CO"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "ecuador",
@@ -533,7 +786,13 @@
       "letter": "written",
       "letterSha256": "5844d78cd0cb60cf69425e10d89541c99d37f6d1c50a042dbb8e808072cb18ac",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["EC"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "peru",
@@ -547,7 +806,13 @@
       "letter": "written",
       "letterSha256": "70de87e914d8331a33a75786938389d960946d0fb21842e24fff4fcfdd088963",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["PE"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "uruguay",
@@ -561,7 +826,13 @@
       "letter": "written",
       "letterSha256": "4c35d9d7008906d47970b229a15c3add64ab27af1c910119ce82d09a8c9d444c",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["UY"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "israel",
@@ -575,7 +846,13 @@
       "letter": "written",
       "letterSha256": "92c878b317b0b73cc0b2a21235426b56933fdf1ee00ada634cac00c36cb483b0",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["IL"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "india",
@@ -589,7 +866,13 @@
       "letter": "written",
       "letterSha256": "621bf6b8e5ef86c0a7b421ff667dccfe4dd8d811a69cef250a09326af4c2ec11",
       "dateDependent": true,
-      "letterChangesOn": ["2027-05-13"]
+      "letterChangesOn": ["2027-05-13"],
+      "countries": ["IN"],
+      "localBrokers": {
+        "email": 2,
+        "form": 1,
+        "workContacts": 3
+      }
     },
     {
       "key": "nepal",
@@ -603,7 +886,13 @@
       "letter": "written",
       "letterSha256": "5bf555849d9c61342855d1f8a54429e9c2a37f0dfc532c3d9260101ee37bfb23",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["NP"],
+      "localBrokers": {
+        "email": 1,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "bhutan",
@@ -617,7 +906,13 @@
       "letter": "written",
       "letterSha256": "5bf555849d9c61342855d1f8a54429e9c2a37f0dfc532c3d9260101ee37bfb23",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["BT"],
+      "localBrokers": {
+        "email": 2,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "turkey",
@@ -631,7 +926,13 @@
       "letter": "written",
       "letterSha256": "6bdde822aa0befb15b3a5926a28945d8f45c5deb6f7d48a60ca6b78eac0f1bba",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["TR"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "south_korea",
@@ -645,7 +946,13 @@
       "letter": "written",
       "letterSha256": "e2fc5a609ceff05cdeb7d0a197d6cab1ce83d4515327504eac724bece203b890",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["KR"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "singapore",
@@ -659,7 +966,13 @@
       "letter": "written",
       "letterSha256": "446439e89c0ea9d8fca0b1cf0a4d1ae0c41aac5eab3b0598e10133543cb78872",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["SG"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "hong_kong",
@@ -673,7 +986,13 @@
       "letter": "none",
       "letterSha256": null,
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["HK"],
+      "localBrokers": {
+        "email": 1,
+        "form": 1,
+        "workContacts": 9
+      }
     },
     {
       "key": "taiwan",
@@ -687,7 +1006,13 @@
       "letter": "none",
       "letterSha256": null,
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["TW"],
+      "localBrokers": {
+        "email": 1,
+        "form": 1,
+        "workContacts": 9
+      }
     },
     {
       "key": "thailand",
@@ -701,7 +1026,13 @@
       "letter": "written",
       "letterSha256": "f8c5a4430dc6bb7b7f9dda74b204d23faa9b7fcf2294ec5e960102fc2f6aa075",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["TH"],
+      "localBrokers": {
+        "email": 3,
+        "form": 0,
+        "workContacts": 2
+      }
     },
     {
       "key": "albania",
@@ -715,7 +1046,13 @@
       "letter": "written",
       "letterSha256": "5b8168e81ac9769fe3b61adaed5a4e65765a3227a81649eb19c0514dcd79f98e",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["AL"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "bosnia_herzegovina",
@@ -729,7 +1066,13 @@
       "letter": "written",
       "letterSha256": "9ff49de7dc4c68c51c3821a9f4e9c879429d02a39a7b8c42afd7df2797877061",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["BA"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "kosovo",
@@ -743,7 +1086,13 @@
       "letter": "written",
       "letterSha256": "b80c4a138fd49f57209a99c32e51b4b99c60aa031057c5060164547ef437675f",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["XK"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "montenegro",
@@ -757,7 +1106,13 @@
       "letter": "written",
       "letterSha256": "5574ce1b965e71ae9aa164e156bcf473dac9e40265ae6205bd587e364972847b",
       "dateDependent": true,
-      "letterChangesOn": ["2027-03-19"]
+      "letterChangesOn": ["2027-03-19"],
+      "countries": ["ME"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "north_macedonia",
@@ -771,7 +1126,13 @@
       "letter": "written",
       "letterSha256": "ead69bebfe5f7fceb5c6d2a78fc51bdead86100869b61f0709641deb4ab1d9b3",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["MK"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "serbia",
@@ -785,7 +1146,13 @@
       "letter": "written",
       "letterSha256": "ead2eaff81109d77a1808eb4091be9ca002f62e472bc46bee965b7930b414adb",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["RS"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "ukraine",
@@ -799,7 +1166,13 @@
       "letter": "written",
       "letterSha256": "92c77e4529a9d8f5ac822050ec578725d92292158d0eeb75fd02368587fa1172",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["UA"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "moldova",
@@ -813,7 +1186,13 @@
       "letter": "written",
       "letterSha256": "a47d0d426cd777b21fa0d3f724f7e744c7fc4c44151dd8b164359fdba1cb4350",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["MD"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "costa_rica",
@@ -827,7 +1206,13 @@
       "letter": "written",
       "letterSha256": "85abd2a85a37b724083094759d582518d8354b800e25f7ea9250deb872bda6d9",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["CR"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "el_salvador",
@@ -841,7 +1226,13 @@
       "letter": "written",
       "letterSha256": "c2e2f0a6413dec1d7d8e4b7c29f5c555e23f5e532bb9a36fa386aab98c8b7bca",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["SV"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "nicaragua",
@@ -855,7 +1246,13 @@
       "letter": "written",
       "letterSha256": "7b19559c9109aab0b243726d85506e6a6c532e9a8aab906c6eee4fda04c572cf",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["NI"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "panama",
@@ -869,7 +1266,13 @@
       "letter": "written",
       "letterSha256": "faf533e9269a10dbefb6313ab1b2c6d7c32d97d1515f644610735074098add04",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["PA"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "dominican_republic",
@@ -883,7 +1286,13 @@
       "letter": "written",
       "letterSha256": "f3e0c386f18434010c48ab54654b5986b9982727b567218b7bddb6bb2f0a41f1",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["DO"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "jamaica",
@@ -897,7 +1306,13 @@
       "letter": "written",
       "letterSha256": "fe2ad428ac4b6b4fb18eb9958a91a1dae0c2bfadc77c20353912a4cf27e95a80",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["JM"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "barbados",
@@ -911,7 +1326,13 @@
       "letter": "written",
       "letterSha256": "d98629829389405ac7091f84d65469e041e2f8e195460408a8ba7da1e319a185",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["BB"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "bahamas",
@@ -925,7 +1346,13 @@
       "letter": "written",
       "letterSha256": "d6879890d00ffb1d386f0c9bdec3d23c53f7db1a2418732ad7b5e2bfa5911125",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["BS"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "belize",
@@ -939,7 +1366,13 @@
       "letter": "written",
       "letterSha256": "5bf555849d9c61342855d1f8a54429e9c2a37f0dfc532c3d9260101ee37bfb23",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["BZ"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "guatemala",
@@ -953,7 +1386,13 @@
       "letter": "written",
       "letterSha256": "5bf555849d9c61342855d1f8a54429e9c2a37f0dfc532c3d9260101ee37bfb23",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["GT"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "honduras",
@@ -967,7 +1406,13 @@
       "letter": "written",
       "letterSha256": "5bf555849d9c61342855d1f8a54429e9c2a37f0dfc532c3d9260101ee37bfb23",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["HN"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "trinidad_tobago",
@@ -981,7 +1426,13 @@
       "letter": "written",
       "letterSha256": "5bf555849d9c61342855d1f8a54429e9c2a37f0dfc532c3d9260101ee37bfb23",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["TT"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "guyana",
@@ -995,7 +1446,13 @@
       "letter": "written",
       "letterSha256": "5bf555849d9c61342855d1f8a54429e9c2a37f0dfc532c3d9260101ee37bfb23",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["GY"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "suriname",
@@ -1009,7 +1466,13 @@
       "letter": "written",
       "letterSha256": "5bf555849d9c61342855d1f8a54429e9c2a37f0dfc532c3d9260101ee37bfb23",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["SR"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 1
+      }
     },
     {
       "key": "paraguay",
@@ -1023,7 +1486,13 @@
       "letter": "written",
       "letterSha256": "5bf555849d9c61342855d1f8a54429e9c2a37f0dfc532c3d9260101ee37bfb23",
       "dateDependent": true,
-      "letterChangesOn": ["2027-11-27"]
+      "letterChangesOn": ["2027-11-27"],
+      "countries": ["PY"],
+      "localBrokers": {
+        "email": 0,
+        "form": 1,
+        "workContacts": 0
+      }
     },
     {
       "key": "philippines",
@@ -1037,7 +1506,13 @@
       "letter": "written",
       "letterSha256": "3f657d0f4e5a52bb2afa1011d463b2d38f736b00e3fdaf17ea4c584f088e562e",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["PH"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
     },
     {
       "key": "china",
@@ -1051,7 +1526,13 @@
       "letter": "none",
       "letterSha256": null,
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["CN"],
+      "localBrokers": {
+        "email": 8,
+        "form": 4,
+        "workContacts": 10
+      }
     },
     {
       "key": "macao",
@@ -1065,7 +1546,13 @@
       "letter": "none",
       "letterSha256": null,
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": ["MO"],
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 7
+      }
     },
     {
       "key": "other",
@@ -1079,7 +1566,1634 @@
       "letter": "written",
       "letterSha256": "5bf555849d9c61342855d1f8a54429e9c2a37f0dfc532c3d9260101ee37bfb23",
       "dateDependent": false,
-      "letterChangesOn": []
+      "letterChangesOn": [],
+      "countries": "any",
+      "localBrokers": {
+        "email": 0,
+        "form": 0,
+        "workContacts": 0
+      }
+    }
+  ],
+  "countries": [
+    {
+      "code": "AD",
+      "name": "Andorra",
+      "otherNames": []
+    },
+    {
+      "code": "AE",
+      "name": "United Arab Emirates",
+      "otherNames": []
+    },
+    {
+      "code": "AF",
+      "name": "Afghanistan",
+      "otherNames": []
+    },
+    {
+      "code": "AG",
+      "name": "Antigua and Barbuda",
+      "otherNames": []
+    },
+    {
+      "code": "AI",
+      "name": "Anguilla",
+      "otherNames": []
+    },
+    {
+      "code": "AL",
+      "name": "Albania",
+      "otherNames": []
+    },
+    {
+      "code": "AM",
+      "name": "Armenia",
+      "otherNames": []
+    },
+    {
+      "code": "AO",
+      "name": "Angola",
+      "otherNames": []
+    },
+    {
+      "code": "AQ",
+      "name": "Antarctica",
+      "otherNames": []
+    },
+    {
+      "code": "AR",
+      "name": "Argentina",
+      "otherNames": []
+    },
+    {
+      "code": "AS",
+      "name": "American Samoa",
+      "otherNames": []
+    },
+    {
+      "code": "AT",
+      "name": "Austria",
+      "otherNames": ["osterreich"]
+    },
+    {
+      "code": "AU",
+      "name": "Australia",
+      "otherNames": []
+    },
+    {
+      "code": "AW",
+      "name": "Aruba",
+      "otherNames": []
+    },
+    {
+      "code": "AX",
+      "name": "Aland Islands",
+      "otherNames": []
+    },
+    {
+      "code": "AZ",
+      "name": "Azerbaijan",
+      "otherNames": []
+    },
+    {
+      "code": "BA",
+      "name": "Bosnia and Herzegovina",
+      "otherNames": []
+    },
+    {
+      "code": "BB",
+      "name": "Barbados",
+      "otherNames": []
+    },
+    {
+      "code": "BD",
+      "name": "Bangladesh",
+      "otherNames": []
+    },
+    {
+      "code": "BE",
+      "name": "Belgium",
+      "otherNames": []
+    },
+    {
+      "code": "BF",
+      "name": "Burkina Faso",
+      "otherNames": []
+    },
+    {
+      "code": "BG",
+      "name": "Bulgaria",
+      "otherNames": []
+    },
+    {
+      "code": "BH",
+      "name": "Bahrain",
+      "otherNames": []
+    },
+    {
+      "code": "BI",
+      "name": "Burundi",
+      "otherNames": []
+    },
+    {
+      "code": "BJ",
+      "name": "Benin",
+      "otherNames": []
+    },
+    {
+      "code": "BL",
+      "name": "Saint Barthelemy",
+      "otherNames": []
+    },
+    {
+      "code": "BM",
+      "name": "Bermuda",
+      "otherNames": []
+    },
+    {
+      "code": "BN",
+      "name": "Brunei",
+      "otherNames": []
+    },
+    {
+      "code": "BO",
+      "name": "Bolivia",
+      "otherNames": []
+    },
+    {
+      "code": "BQ",
+      "name": "Bonaire, Sint Eustatius and Saba",
+      "otherNames": []
+    },
+    {
+      "code": "BR",
+      "name": "Brazil",
+      "otherNames": ["brasil"]
+    },
+    {
+      "code": "BS",
+      "name": "Bahamas",
+      "otherNames": ["thebahamas"]
+    },
+    {
+      "code": "BT",
+      "name": "Bhutan",
+      "otherNames": []
+    },
+    {
+      "code": "BV",
+      "name": "Bouvet Island",
+      "otherNames": []
+    },
+    {
+      "code": "BW",
+      "name": "Botswana",
+      "otherNames": []
+    },
+    {
+      "code": "BY",
+      "name": "Belarus",
+      "otherNames": []
+    },
+    {
+      "code": "BZ",
+      "name": "Belize",
+      "otherNames": []
+    },
+    {
+      "code": "CA",
+      "name": "Canada",
+      "otherNames": ["can"]
+    },
+    {
+      "code": "CC",
+      "name": "Cocos (Keeling) Islands",
+      "otherNames": []
+    },
+    {
+      "code": "CD",
+      "name": "Democratic Republic of the Congo",
+      "otherNames": []
+    },
+    {
+      "code": "CF",
+      "name": "Central African Republic",
+      "otherNames": []
+    },
+    {
+      "code": "CG",
+      "name": "Republic of the Congo",
+      "otherNames": []
+    },
+    {
+      "code": "CH",
+      "name": "Switzerland",
+      "otherNames": []
+    },
+    {
+      "code": "CI",
+      "name": "Ivory Coast",
+      "otherNames": []
+    },
+    {
+      "code": "CK",
+      "name": "Cook Islands",
+      "otherNames": []
+    },
+    {
+      "code": "CL",
+      "name": "Chile",
+      "otherNames": []
+    },
+    {
+      "code": "CM",
+      "name": "Cameroon",
+      "otherNames": []
+    },
+    {
+      "code": "CO",
+      "name": "Colombia",
+      "otherNames": []
+    },
+    {
+      "code": "CR",
+      "name": "Costa Rica",
+      "otherNames": []
+    },
+    {
+      "code": "CU",
+      "name": "Cuba",
+      "otherNames": []
+    },
+    {
+      "code": "CV",
+      "name": "Cabo Verde",
+      "otherNames": []
+    },
+    {
+      "code": "CW",
+      "name": "Curacao",
+      "otherNames": []
+    },
+    {
+      "code": "CX",
+      "name": "Christmas Island",
+      "otherNames": []
+    },
+    {
+      "code": "CY",
+      "name": "Cyprus",
+      "otherNames": []
+    },
+    {
+      "code": "CZ",
+      "name": "Czechia",
+      "otherNames": ["czechrepublic"]
+    },
+    {
+      "code": "DE",
+      "name": "Germany",
+      "otherNames": ["deutschland"]
+    },
+    {
+      "code": "DJ",
+      "name": "Djibouti",
+      "otherNames": []
+    },
+    {
+      "code": "DK",
+      "name": "Denmark",
+      "otherNames": []
+    },
+    {
+      "code": "DM",
+      "name": "Dominica",
+      "otherNames": []
+    },
+    {
+      "code": "DO",
+      "name": "Dominican Republic",
+      "otherNames": []
+    },
+    {
+      "code": "DZ",
+      "name": "Algeria",
+      "otherNames": []
+    },
+    {
+      "code": "EC",
+      "name": "Ecuador",
+      "otherNames": []
+    },
+    {
+      "code": "EE",
+      "name": "Estonia",
+      "otherNames": []
+    },
+    {
+      "code": "EG",
+      "name": "Egypt",
+      "otherNames": []
+    },
+    {
+      "code": "EH",
+      "name": "Western Sahara",
+      "otherNames": []
+    },
+    {
+      "code": "ER",
+      "name": "Eritrea",
+      "otherNames": []
+    },
+    {
+      "code": "ES",
+      "name": "Spain",
+      "otherNames": ["espana"]
+    },
+    {
+      "code": "ET",
+      "name": "Ethiopia",
+      "otherNames": []
+    },
+    {
+      "code": "FI",
+      "name": "Finland",
+      "otherNames": []
+    },
+    {
+      "code": "FJ",
+      "name": "Fiji",
+      "otherNames": []
+    },
+    {
+      "code": "FK",
+      "name": "Falkland Islands",
+      "otherNames": []
+    },
+    {
+      "code": "FM",
+      "name": "Micronesia",
+      "otherNames": []
+    },
+    {
+      "code": "FO",
+      "name": "Faroe Islands",
+      "otherNames": []
+    },
+    {
+      "code": "FR",
+      "name": "France",
+      "otherNames": []
+    },
+    {
+      "code": "GA",
+      "name": "Gabon",
+      "otherNames": []
+    },
+    {
+      "code": "GB",
+      "name": "United Kingdom",
+      "otherNames": ["uk", "greatbritain", "england", "wales", "scotland", "northernireland"]
+    },
+    {
+      "code": "GD",
+      "name": "Grenada",
+      "otherNames": []
+    },
+    {
+      "code": "GE",
+      "name": "Georgia",
+      "otherNames": []
+    },
+    {
+      "code": "GF",
+      "name": "French Guiana",
+      "otherNames": []
+    },
+    {
+      "code": "GG",
+      "name": "Guernsey",
+      "otherNames": []
+    },
+    {
+      "code": "GH",
+      "name": "Ghana",
+      "otherNames": []
+    },
+    {
+      "code": "GI",
+      "name": "Gibraltar",
+      "otherNames": []
+    },
+    {
+      "code": "GL",
+      "name": "Greenland",
+      "otherNames": []
+    },
+    {
+      "code": "GM",
+      "name": "Gambia",
+      "otherNames": []
+    },
+    {
+      "code": "GN",
+      "name": "Guinea",
+      "otherNames": []
+    },
+    {
+      "code": "GP",
+      "name": "Guadeloupe",
+      "otherNames": []
+    },
+    {
+      "code": "GQ",
+      "name": "Equatorial Guinea",
+      "otherNames": []
+    },
+    {
+      "code": "GR",
+      "name": "Greece",
+      "otherNames": []
+    },
+    {
+      "code": "GS",
+      "name": "South Georgia and the South Sandwich Islands",
+      "otherNames": []
+    },
+    {
+      "code": "GT",
+      "name": "Guatemala",
+      "otherNames": []
+    },
+    {
+      "code": "GU",
+      "name": "Guam",
+      "otherNames": []
+    },
+    {
+      "code": "GW",
+      "name": "Guinea-Bissau",
+      "otherNames": []
+    },
+    {
+      "code": "GY",
+      "name": "Guyana",
+      "otherNames": []
+    },
+    {
+      "code": "HM",
+      "name": "Heard Island and McDonald Islands",
+      "otherNames": []
+    },
+    {
+      "code": "HN",
+      "name": "Honduras",
+      "otherNames": []
+    },
+    {
+      "code": "HR",
+      "name": "Croatia",
+      "otherNames": []
+    },
+    {
+      "code": "HT",
+      "name": "Haiti",
+      "otherNames": []
+    },
+    {
+      "code": "HU",
+      "name": "Hungary",
+      "otherNames": []
+    },
+    {
+      "code": "ID",
+      "name": "Indonesia",
+      "otherNames": []
+    },
+    {
+      "code": "IE",
+      "name": "Ireland",
+      "otherNames": []
+    },
+    {
+      "code": "IL",
+      "name": "Israel",
+      "otherNames": []
+    },
+    {
+      "code": "IM",
+      "name": "Isle of Man",
+      "otherNames": []
+    },
+    {
+      "code": "IN",
+      "name": "India",
+      "otherNames": []
+    },
+    {
+      "code": "IO",
+      "name": "British Indian Ocean Territory",
+      "otherNames": []
+    },
+    {
+      "code": "IQ",
+      "name": "Iraq",
+      "otherNames": []
+    },
+    {
+      "code": "IR",
+      "name": "Iran",
+      "otherNames": []
+    },
+    {
+      "code": "IS",
+      "name": "Iceland",
+      "otherNames": []
+    },
+    {
+      "code": "IT",
+      "name": "Italy",
+      "otherNames": ["italia"]
+    },
+    {
+      "code": "JE",
+      "name": "Jersey",
+      "otherNames": []
+    },
+    {
+      "code": "JM",
+      "name": "Jamaica",
+      "otherNames": []
+    },
+    {
+      "code": "JO",
+      "name": "Jordan",
+      "otherNames": []
+    },
+    {
+      "code": "JP",
+      "name": "Japan",
+      "otherNames": []
+    },
+    {
+      "code": "KE",
+      "name": "Kenya",
+      "otherNames": []
+    },
+    {
+      "code": "KG",
+      "name": "Kyrgyzstan",
+      "otherNames": []
+    },
+    {
+      "code": "KH",
+      "name": "Cambodia",
+      "otherNames": []
+    },
+    {
+      "code": "KI",
+      "name": "Kiribati",
+      "otherNames": []
+    },
+    {
+      "code": "KM",
+      "name": "Comoros",
+      "otherNames": []
+    },
+    {
+      "code": "KN",
+      "name": "Saint Kitts and Nevis",
+      "otherNames": []
+    },
+    {
+      "code": "KP",
+      "name": "North Korea",
+      "otherNames": []
+    },
+    {
+      "code": "KR",
+      "name": "South Korea",
+      "otherNames": []
+    },
+    {
+      "code": "KW",
+      "name": "Kuwait",
+      "otherNames": []
+    },
+    {
+      "code": "KY",
+      "name": "Cayman Islands",
+      "otherNames": []
+    },
+    {
+      "code": "KZ",
+      "name": "Kazakhstan",
+      "otherNames": []
+    },
+    {
+      "code": "LA",
+      "name": "Laos",
+      "otherNames": []
+    },
+    {
+      "code": "LB",
+      "name": "Lebanon",
+      "otherNames": []
+    },
+    {
+      "code": "LC",
+      "name": "Saint Lucia",
+      "otherNames": []
+    },
+    {
+      "code": "LI",
+      "name": "Liechtenstein",
+      "otherNames": []
+    },
+    {
+      "code": "LK",
+      "name": "Sri Lanka",
+      "otherNames": []
+    },
+    {
+      "code": "LR",
+      "name": "Liberia",
+      "otherNames": []
+    },
+    {
+      "code": "LS",
+      "name": "Lesotho",
+      "otherNames": []
+    },
+    {
+      "code": "LT",
+      "name": "Lithuania",
+      "otherNames": []
+    },
+    {
+      "code": "LU",
+      "name": "Luxembourg",
+      "otherNames": []
+    },
+    {
+      "code": "LV",
+      "name": "Latvia",
+      "otherNames": []
+    },
+    {
+      "code": "LY",
+      "name": "Libya",
+      "otherNames": []
+    },
+    {
+      "code": "MA",
+      "name": "Morocco",
+      "otherNames": []
+    },
+    {
+      "code": "MC",
+      "name": "Monaco",
+      "otherNames": []
+    },
+    {
+      "code": "MD",
+      "name": "Moldova",
+      "otherNames": []
+    },
+    {
+      "code": "ME",
+      "name": "Montenegro",
+      "otherNames": []
+    },
+    {
+      "code": "MF",
+      "name": "Saint Martin",
+      "otherNames": []
+    },
+    {
+      "code": "MG",
+      "name": "Madagascar",
+      "otherNames": []
+    },
+    {
+      "code": "MH",
+      "name": "Marshall Islands",
+      "otherNames": []
+    },
+    {
+      "code": "MK",
+      "name": "North Macedonia",
+      "otherNames": []
+    },
+    {
+      "code": "ML",
+      "name": "Mali",
+      "otherNames": []
+    },
+    {
+      "code": "MM",
+      "name": "Myanmar",
+      "otherNames": []
+    },
+    {
+      "code": "MN",
+      "name": "Mongolia",
+      "otherNames": []
+    },
+    {
+      "code": "MP",
+      "name": "Northern Mariana Islands",
+      "otherNames": []
+    },
+    {
+      "code": "MQ",
+      "name": "Martinique",
+      "otherNames": []
+    },
+    {
+      "code": "MR",
+      "name": "Mauritania",
+      "otherNames": []
+    },
+    {
+      "code": "MS",
+      "name": "Montserrat",
+      "otherNames": []
+    },
+    {
+      "code": "MT",
+      "name": "Malta",
+      "otherNames": []
+    },
+    {
+      "code": "MU",
+      "name": "Mauritius",
+      "otherNames": []
+    },
+    {
+      "code": "MV",
+      "name": "Maldives",
+      "otherNames": []
+    },
+    {
+      "code": "MW",
+      "name": "Malawi",
+      "otherNames": []
+    },
+    {
+      "code": "MX",
+      "name": "Mexico",
+      "otherNames": []
+    },
+    {
+      "code": "MY",
+      "name": "Malaysia",
+      "otherNames": []
+    },
+    {
+      "code": "MZ",
+      "name": "Mozambique",
+      "otherNames": []
+    },
+    {
+      "code": "NA",
+      "name": "Namibia",
+      "otherNames": []
+    },
+    {
+      "code": "NC",
+      "name": "New Caledonia",
+      "otherNames": []
+    },
+    {
+      "code": "NE",
+      "name": "Niger",
+      "otherNames": []
+    },
+    {
+      "code": "NF",
+      "name": "Norfolk Island",
+      "otherNames": []
+    },
+    {
+      "code": "NG",
+      "name": "Nigeria",
+      "otherNames": []
+    },
+    {
+      "code": "NI",
+      "name": "Nicaragua",
+      "otherNames": []
+    },
+    {
+      "code": "NL",
+      "name": "Netherlands",
+      "otherNames": ["nederland", "thenetherlands", "holland"]
+    },
+    {
+      "code": "NO",
+      "name": "Norway",
+      "otherNames": []
+    },
+    {
+      "code": "NP",
+      "name": "Nepal",
+      "otherNames": []
+    },
+    {
+      "code": "NR",
+      "name": "Nauru",
+      "otherNames": []
+    },
+    {
+      "code": "NU",
+      "name": "Niue",
+      "otherNames": []
+    },
+    {
+      "code": "NZ",
+      "name": "New Zealand",
+      "otherNames": []
+    },
+    {
+      "code": "OM",
+      "name": "Oman",
+      "otherNames": []
+    },
+    {
+      "code": "PA",
+      "name": "Panama",
+      "otherNames": []
+    },
+    {
+      "code": "PE",
+      "name": "Peru",
+      "otherNames": []
+    },
+    {
+      "code": "PF",
+      "name": "French Polynesia",
+      "otherNames": []
+    },
+    {
+      "code": "PG",
+      "name": "Papua New Guinea",
+      "otherNames": []
+    },
+    {
+      "code": "PH",
+      "name": "Philippines",
+      "otherNames": []
+    },
+    {
+      "code": "PK",
+      "name": "Pakistan",
+      "otherNames": []
+    },
+    {
+      "code": "PL",
+      "name": "Poland",
+      "otherNames": []
+    },
+    {
+      "code": "PM",
+      "name": "Saint Pierre and Miquelon",
+      "otherNames": []
+    },
+    {
+      "code": "PN",
+      "name": "Pitcairn",
+      "otherNames": []
+    },
+    {
+      "code": "PR",
+      "name": "Puerto Rico",
+      "otherNames": []
+    },
+    {
+      "code": "PS",
+      "name": "Palestine",
+      "otherNames": []
+    },
+    {
+      "code": "PT",
+      "name": "Portugal",
+      "otherNames": []
+    },
+    {
+      "code": "PW",
+      "name": "Palau",
+      "otherNames": []
+    },
+    {
+      "code": "PY",
+      "name": "Paraguay",
+      "otherNames": []
+    },
+    {
+      "code": "QA",
+      "name": "Qatar",
+      "otherNames": []
+    },
+    {
+      "code": "RE",
+      "name": "Reunion",
+      "otherNames": []
+    },
+    {
+      "code": "RO",
+      "name": "Romania",
+      "otherNames": []
+    },
+    {
+      "code": "RS",
+      "name": "Serbia",
+      "otherNames": []
+    },
+    {
+      "code": "RU",
+      "name": "Russia",
+      "otherNames": []
+    },
+    {
+      "code": "RW",
+      "name": "Rwanda",
+      "otherNames": []
+    },
+    {
+      "code": "SA",
+      "name": "Saudi Arabia",
+      "otherNames": []
+    },
+    {
+      "code": "SB",
+      "name": "Solomon Islands",
+      "otherNames": []
+    },
+    {
+      "code": "SC",
+      "name": "Seychelles",
+      "otherNames": []
+    },
+    {
+      "code": "SD",
+      "name": "Sudan",
+      "otherNames": []
+    },
+    {
+      "code": "SE",
+      "name": "Sweden",
+      "otherNames": []
+    },
+    {
+      "code": "SG",
+      "name": "Singapore",
+      "otherNames": []
+    },
+    {
+      "code": "SH",
+      "name": "Saint Helena",
+      "otherNames": []
+    },
+    {
+      "code": "SI",
+      "name": "Slovenia",
+      "otherNames": []
+    },
+    {
+      "code": "SJ",
+      "name": "Svalbard and Jan Mayen",
+      "otherNames": []
+    },
+    {
+      "code": "SK",
+      "name": "Slovakia",
+      "otherNames": []
+    },
+    {
+      "code": "SL",
+      "name": "Sierra Leone",
+      "otherNames": []
+    },
+    {
+      "code": "SM",
+      "name": "San Marino",
+      "otherNames": []
+    },
+    {
+      "code": "SN",
+      "name": "Senegal",
+      "otherNames": []
+    },
+    {
+      "code": "SO",
+      "name": "Somalia",
+      "otherNames": []
+    },
+    {
+      "code": "SR",
+      "name": "Suriname",
+      "otherNames": []
+    },
+    {
+      "code": "SS",
+      "name": "South Sudan",
+      "otherNames": []
+    },
+    {
+      "code": "ST",
+      "name": "Sao Tome and Principe",
+      "otherNames": []
+    },
+    {
+      "code": "SV",
+      "name": "El Salvador",
+      "otherNames": []
+    },
+    {
+      "code": "SX",
+      "name": "Sint Maarten",
+      "otherNames": []
+    },
+    {
+      "code": "SY",
+      "name": "Syrian Arab Republic",
+      "otherNames": []
+    },
+    {
+      "code": "SZ",
+      "name": "Eswatini",
+      "otherNames": []
+    },
+    {
+      "code": "TC",
+      "name": "Turks and Caicos Islands",
+      "otherNames": []
+    },
+    {
+      "code": "TD",
+      "name": "Chad",
+      "otherNames": []
+    },
+    {
+      "code": "TF",
+      "name": "French Southern Territories",
+      "otherNames": []
+    },
+    {
+      "code": "TG",
+      "name": "Togo",
+      "otherNames": []
+    },
+    {
+      "code": "TH",
+      "name": "Thailand",
+      "otherNames": []
+    },
+    {
+      "code": "TJ",
+      "name": "Tajikistan",
+      "otherNames": []
+    },
+    {
+      "code": "TK",
+      "name": "Tokelau",
+      "otherNames": []
+    },
+    {
+      "code": "TL",
+      "name": "Timor-Leste",
+      "otherNames": []
+    },
+    {
+      "code": "TM",
+      "name": "Turkmenistan",
+      "otherNames": []
+    },
+    {
+      "code": "TN",
+      "name": "Tunisia",
+      "otherNames": []
+    },
+    {
+      "code": "TO",
+      "name": "Tonga",
+      "otherNames": []
+    },
+    {
+      "code": "TR",
+      "name": "Turkey",
+      "otherNames": ["turkiye"]
+    },
+    {
+      "code": "TT",
+      "name": "Trinidad and Tobago",
+      "otherNames": []
+    },
+    {
+      "code": "TV",
+      "name": "Tuvalu",
+      "otherNames": []
+    },
+    {
+      "code": "TZ",
+      "name": "Tanzania",
+      "otherNames": []
+    },
+    {
+      "code": "UA",
+      "name": "Ukraine",
+      "otherNames": []
+    },
+    {
+      "code": "UG",
+      "name": "Uganda",
+      "otherNames": []
+    },
+    {
+      "code": "UM",
+      "name": "United States Minor Outlying Islands",
+      "otherNames": []
+    },
+    {
+      "code": "US",
+      "name": "United States",
+      "otherNames": ["usa", "unitedstatesofamerica"]
+    },
+    {
+      "code": "UY",
+      "name": "Uruguay",
+      "otherNames": []
+    },
+    {
+      "code": "UZ",
+      "name": "Uzbekistan",
+      "otherNames": []
+    },
+    {
+      "code": "VA",
+      "name": "Vatican City",
+      "otherNames": []
+    },
+    {
+      "code": "VC",
+      "name": "Saint Vincent and the Grenadines",
+      "otherNames": []
+    },
+    {
+      "code": "VE",
+      "name": "Venezuela",
+      "otherNames": []
+    },
+    {
+      "code": "VG",
+      "name": "British Virgin Islands",
+      "otherNames": []
+    },
+    {
+      "code": "VI",
+      "name": "U.S. Virgin Islands",
+      "otherNames": []
+    },
+    {
+      "code": "VN",
+      "name": "Vietnam",
+      "otherNames": []
+    },
+    {
+      "code": "VU",
+      "name": "Vanuatu",
+      "otherNames": []
+    },
+    {
+      "code": "WF",
+      "name": "Wallis and Futuna",
+      "otherNames": []
+    },
+    {
+      "code": "WS",
+      "name": "Samoa",
+      "otherNames": []
+    },
+    {
+      "code": "XK",
+      "name": "Kosovo",
+      "otherNames": []
+    },
+    {
+      "code": "YE",
+      "name": "Yemen",
+      "otherNames": []
+    },
+    {
+      "code": "YT",
+      "name": "Mayotte",
+      "otherNames": []
+    },
+    {
+      "code": "ZA",
+      "name": "South Africa",
+      "otherNames": []
+    },
+    {
+      "code": "ZM",
+      "name": "Zambia",
+      "otherNames": []
+    },
+    {
+      "code": "ZW",
+      "name": "Zimbabwe",
+      "otherNames": []
+    },
+    {
+      "code": "CN",
+      "name": "Mainland China",
+      "otherNames": [
+        "china",
+        "cn",
+        "chn",
+        "prc",
+        "mainlandchina",
+        "chinamainland",
+        "peoplesrepublicofchina",
+        "中国",
+        "中國",
+        "中国大陆",
+        "中國大陸",
+        "中华人民共和国",
+        "中華人民共和國",
+        "大陆",
+        "大陸"
+      ]
+    },
+    {
+      "code": "HK",
+      "name": "Hong Kong",
+      "otherNames": [
+        "hongkong",
+        "hongkongsar",
+        "hongkongchina",
+        "hongkongsarchina",
+        "hksar",
+        "hk",
+        "hkg",
+        "香港",
+        "中国香港",
+        "中國香港",
+        "香港特別行政區",
+        "香港特别行政区"
+      ]
+    },
+    {
+      "code": "MO",
+      "name": "Macao",
+      "otherNames": [
+        "macao",
+        "macau",
+        "mo",
+        "mac",
+        "macaosar",
+        "macausar",
+        "macaosarchina",
+        "macaochina",
+        "macauchina",
+        "澳門",
+        "澳门",
+        "中国澳门",
+        "中國澳門",
+        "澳門特別行政區",
+        "澳门特别行政区"
+      ]
+    },
+    {
+      "code": "TW",
+      "name": "Taiwan",
+      "otherNames": [
+        "taiwan",
+        "tw",
+        "twn",
+        "taiwanroc",
+        "taiwanprovinceofchina",
+        "台灣",
+        "臺灣",
+        "台湾",
+        "中華民國"
+      ]
+    }
+  ],
+  "regions": [
+    {
+      "country": "US",
+      "code": "AL",
+      "name": "Alabama",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "AK",
+      "name": "Alaska",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "AZ",
+      "name": "Arizona",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "AR",
+      "name": "Arkansas",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "CA",
+      "name": "California",
+      "place": "california"
+    },
+    {
+      "country": "US",
+      "code": "CO",
+      "name": "Colorado",
+      "place": "colorado"
+    },
+    {
+      "country": "US",
+      "code": "CT",
+      "name": "Connecticut",
+      "place": "connecticut"
+    },
+    {
+      "country": "US",
+      "code": "DE",
+      "name": "Delaware",
+      "place": "delaware"
+    },
+    {
+      "country": "US",
+      "code": "FL",
+      "name": "Florida",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "GA",
+      "name": "Georgia",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "HI",
+      "name": "Hawaii",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "ID",
+      "name": "Idaho",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "IL",
+      "name": "Illinois",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "IN",
+      "name": "Indiana",
+      "place": "indiana"
+    },
+    {
+      "country": "US",
+      "code": "IA",
+      "name": "Iowa",
+      "place": "iowa"
+    },
+    {
+      "country": "US",
+      "code": "KS",
+      "name": "Kansas",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "KY",
+      "name": "Kentucky",
+      "place": "kentucky"
+    },
+    {
+      "country": "US",
+      "code": "LA",
+      "name": "Louisiana",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "ME",
+      "name": "Maine",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "MD",
+      "name": "Maryland",
+      "place": "maryland"
+    },
+    {
+      "country": "US",
+      "code": "MA",
+      "name": "Massachusetts",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "MI",
+      "name": "Michigan",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "MN",
+      "name": "Minnesota",
+      "place": "minnesota"
+    },
+    {
+      "country": "US",
+      "code": "MS",
+      "name": "Mississippi",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "MO",
+      "name": "Missouri",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "MT",
+      "name": "Montana",
+      "place": "montana"
+    },
+    {
+      "country": "US",
+      "code": "NE",
+      "name": "Nebraska",
+      "place": "nebraska"
+    },
+    {
+      "country": "US",
+      "code": "NV",
+      "name": "Nevada",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "NH",
+      "name": "New Hampshire",
+      "place": "new_hampshire"
+    },
+    {
+      "country": "US",
+      "code": "NJ",
+      "name": "New Jersey",
+      "place": "new_jersey"
+    },
+    {
+      "country": "US",
+      "code": "NM",
+      "name": "New Mexico",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "NY",
+      "name": "New York",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "NC",
+      "name": "North Carolina",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "ND",
+      "name": "North Dakota",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "OH",
+      "name": "Ohio",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "OK",
+      "name": "Oklahoma",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "OR",
+      "name": "Oregon",
+      "place": "oregon"
+    },
+    {
+      "country": "US",
+      "code": "PA",
+      "name": "Pennsylvania",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "RI",
+      "name": "Rhode Island",
+      "place": "rhode_island"
+    },
+    {
+      "country": "US",
+      "code": "SC",
+      "name": "South Carolina",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "SD",
+      "name": "South Dakota",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "TN",
+      "name": "Tennessee",
+      "place": "tennessee"
+    },
+    {
+      "country": "US",
+      "code": "TX",
+      "name": "Texas",
+      "place": "texas"
+    },
+    {
+      "country": "US",
+      "code": "UT",
+      "name": "Utah",
+      "place": "utah"
+    },
+    {
+      "country": "US",
+      "code": "VT",
+      "name": "Vermont",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "VA",
+      "name": "Virginia",
+      "place": "virginia"
+    },
+    {
+      "country": "US",
+      "code": "WA",
+      "name": "Washington",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "WV",
+      "name": "West Virginia",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "WI",
+      "name": "Wisconsin",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "WY",
+      "name": "Wyoming",
+      "place": "us_other"
+    },
+    {
+      "country": "US",
+      "code": "DC",
+      "name": "District of Columbia",
+      "place": "us_other"
+    },
+    {
+      "country": "CA",
+      "code": "QC",
+      "name": "Quebec",
+      "place": "quebec"
     }
   ]
 }

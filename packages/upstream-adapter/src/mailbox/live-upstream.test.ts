@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
@@ -28,6 +29,19 @@ const BRAVO: Broker = { name: 'Bravo Synthetic', email: 'privacy@bravo.example.n
 const RECEIVED = 'We have received your request.';
 const DELETED = 'Your personal data has been deleted.';
 const ID_DEMAND = 'Please send a copy of your government-issued photo ID.';
+/** A port that nothing listens on. */
+const CLOSED = '1';
+
+/** Prints where and how upstream would read mail, or why it refuses to. It connects to nothing. */
+const READ_ENDPOINT = `
+import json
+from fuck_data_brokers import errors, mailsettings
+try:
+    answer = mailsettings.endpoint({'email': 'zoe@example.org'}, 'IMAP', {})
+except errors.Oops as problem:
+    answer = str(problem)
+print(json.dumps(answer))
+`;
 
 /** Ends upstream when it is about to write an answer that reports replies, as if the app stopped the job. */
 const STOP_BEFORE_THE_ANSWER = `
@@ -223,6 +237,142 @@ describe
         });
       });
 
+      describe('the port and security mode for reading', () => {
+        /**
+         * A server that starts without encryption, as Proton Mail Bridge does, in front of the
+         * person's mailbox. It keeps every line it is sent before encryption starts.
+         */
+        async function startTlsServer(
+          test: TestContext,
+          person: Person,
+          answers: 'offers' | 'refuses' | 'does not offer',
+        ): Promise<{ port: string; unencrypted: string[] }> {
+          const unencrypted: string[] = [];
+          const server = createServer((client) => {
+            client.on('error', () => client.destroy());
+            client.write('* OK Fake IMAP server ready\r\n');
+            const read = (data: Buffer): void => {
+              const line = data.toString('latin1').trim();
+              unencrypted.push(line);
+              const [tag = '', command = ''] = line.split(' ');
+              if (command === 'STARTTLS' && answers === 'offers') {
+                client.off('data', read);
+                // The mailbox server expects encryption from the first byte, so it takes over here.
+                const mailbox = connect(person.imap.port, person.imap.host);
+                mailbox.on('error', () => client.destroy());
+                mailbox.on('close', () => client.destroy());
+                client.on('close', () => mailbox.destroy());
+                client.pipe(mailbox).pipe(client);
+                client.write(`${tag} OK Begin TLS now\r\n`);
+              } else if (command === 'CAPABILITY') {
+                const offer = answers === 'does not offer' ? '' : ' STARTTLS';
+                client.write(`* CAPABILITY IMAP4rev1${offer}\r\n${tag} OK done\r\n`);
+              } else {
+                client.write(`${tag} NO Not now\r\n`);
+              }
+            };
+            client.on('data', read);
+          });
+          await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+          test.onTestFinished(() => {
+            server.close();
+          });
+          return { port: String((server.address() as AddressInfo).port), unencrypted };
+        }
+
+        it('reads a reply over STARTTLS, and sends the login only once it is encrypted', async (test) => {
+          const person = await create(test, { brokers: [ALPHA] });
+          const letters = await person.recordLetters();
+          const subject = `[${letters[0]?.ref ?? ''}]`;
+          person.receive({ from: ALPHA.email, subject, body: DELETED });
+          const { port, unencrypted } = await startTlsServer(test, person, 'offers');
+          person.settings = {
+            FDB_IMAP_HOST: 'localhost',
+            FDB_IMAP_PORT: port,
+            FDB_IMAP_SECURITY: 'starttls',
+          };
+          expect(await person.checkInbox()).toMatchObject({ new_replies: 1 });
+          expect(await person.states(letters)).toEqual(['done']);
+          expect(unencrypted.map((line) => line.split(' ')[1])).toEqual(['CAPABILITY', 'STARTTLS']);
+        });
+
+        it.for([
+          ['does not offer', ['CAPABILITY']],
+          ['refuses', ['CAPABILITY', 'STARTTLS']],
+        ] as const)(
+          'gives up without sending the login when the server %s STARTTLS',
+          async ([answers, commands], test) => {
+            const person = await create(test);
+            const { port, unencrypted } = await startTlsServer(test, person, answers);
+            person.settings = {
+              FDB_IMAP_HOST: 'localhost',
+              FDB_IMAP_PORT: port,
+              FDB_IMAP_SECURITY: 'starttls',
+            };
+            expect(await person.refusal('fdb_check_inbox')).toContain('Your mailbox said no');
+            expect(unencrypted.map((line) => line.split(' ')[1])).toEqual(commands);
+          },
+        );
+
+        it('gives up on STARTTLS without sending the login when the certificate is not trusted', async (test) => {
+          const person = await create(test);
+          const { port, unencrypted } = await startTlsServer(test, person, 'offers');
+          person.settings = {
+            FDB_IMAP_HOST: 'localhost',
+            FDB_IMAP_PORT: port,
+            FDB_IMAP_SECURITY: 'starttls',
+            FDB_MAIL_CA_FILE: '',
+          };
+          // With implicit TLS upstream names the certificate. Here its own clean-up hides the reason.
+          expect(await person.refusal('fdb_check_inbox')).toContain('Bad file descriptor');
+          expect(unencrypted.map((line) => line.split(' ')[1])).toEqual(['CAPABILITY', 'STARTTLS']);
+        });
+
+        it('reads with implicit TLS on the port given, which wins over one in the host', async (test) => {
+          const person = await create(test);
+          person.settings = {
+            FDB_IMAP_HOST: `localhost:${CLOSED}`,
+            FDB_IMAP_PORT: String(person.imap.port),
+            FDB_IMAP_SECURITY: 'ssl',
+          };
+          expect(await person.checkInbox()).toMatchObject({ new_replies: 0 });
+        });
+
+        const SECURITY = 'FDB_IMAP_SECURITY must be ssl or starttls';
+        const PORT = 'FDB_IMAP_PORT must be a port number';
+        const IMPLICIT = { port: 993, implicit: true };
+        it.for<[Record<string, string>, object | string]>([
+          [{}, IMPLICIT],
+          [{ FDB_IMAP_PORT: '', FDB_IMAP_SECURITY: '' }, IMPLICIT],
+          [{ FDB_IMAP_SECURITY: 'ssl' }, IMPLICIT],
+          [{ FDB_IMAP_SECURITY: 'SSL' }, IMPLICIT],
+          [{ FDB_IMAP_SECURITY: 'starttls' }, { port: 143, implicit: false }],
+          [
+            { FDB_IMAP_SECURITY: 'starttls', FDB_IMAP_PORT: '993' },
+            { port: 993, implicit: false },
+          ],
+          // The port never chooses the mode: 143 is still encrypted from the start.
+          [{ FDB_IMAP_PORT: '143' }, { port: 143, implicit: true }],
+          [{ FDB_IMAP_PORT: '00143' }, { port: 143, implicit: true }],
+          [{ FDB_IMAP_SECURITY: 'none' }, SECURITY],
+          [{ FDB_IMAP_SECURITY: 'tls' }, SECURITY],
+          [{ FDB_IMAP_SECURITY: ' ssl' }, SECURITY],
+          [{ FDB_IMAP_SECURITY: 'ssl\n' }, SECURITY],
+          [{ FDB_IMAP_PORT: '0' }, PORT],
+          [{ FDB_IMAP_PORT: '65536' }, PORT],
+          [{ FDB_IMAP_PORT: ' 993' }, PORT],
+          [{ FDB_IMAP_PORT: '993\n' }, PORT],
+        ])('upstream itself reads %j as %j', ([settings, expected]) => {
+          // The app refuses most of these before upstream sees them, so upstream is asked directly.
+          const answer = execFileSync(upstream.python, ['-I', '-c', READ_ENDPOINT], {
+            env: { FDB_IMAP_HOST: 'imap.example.org', ...settings },
+            encoding: 'utf8',
+          });
+          if (typeof expected === 'string') expect(JSON.parse(answer)).toContain(expected);
+          else expect(JSON.parse(answer)).toMatchObject(expected);
+        });
+      });
+
       describe('reply_only', () => {
         const KNOWN = 'zoe.known@example.com';
         const profile = { email2: KNOWN, reply_only: 'yes' };
@@ -259,7 +409,6 @@ describe
       });
 
       describe('failures', () => {
-        const CLOSED = '1';
         it.for<[string, MailEnvironment, string, string]>([
           ['a wrong password', { FDB_SMTP_PASS: 'wrong' }, '535', '[AUTHENTICATIONFAILED]'],
           [

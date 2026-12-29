@@ -60,21 +60,42 @@ const START_LOCK = 7_112_026;
 
 export function connectPostgres(connectionString: string, logger: Logger): PostgresConnection {
   const pool = new pg.Pool({ connectionString });
-  // Without a listener, losing an idle connection would stop the whole process.
-  const reportLoss = (): void => {
-    logger.warn('Lost a Postgres connection');
-  };
-  pool.on('error', reportLoss);
+  // Losing a connection that has no listener would stop the whole process. The pool only listens while
+  // a connection is idle, so each one gets a listener for as long as it lives.
+  pool.on('connect', (client) => {
+    let reported = false;
+    client.on('error', () => {
+      // One loss can show twice: as the server's last message, and as the end of the connection.
+      if (!reported) logger.warn('Lost a Postgres connection');
+      reported = true;
+    });
+  });
+  // The pool repeats what the listener above has reported.
+  pool.on('error', () => undefined);
   const db = drizzle(pool, { schema });
+  // Drizzle's own version never gives the connection back when `begin` fails, so the pool runs out.
+  db._.session.transaction = async (work, config) => {
+    const client = await pool.connect();
+    let succeeded = false;
+    try {
+      const result = await drizzle(client, { schema }).transaction(work, config);
+      succeeded = true;
+      return result;
+    } finally {
+      // After a failure the connection may be lost without the driver knowing it yet, so it is closed.
+      // The pool does the same after a failed query.
+      client.release(!succeeded);
+    }
+  };
   return {
     db,
     exclusively: async (work) => {
       const client = await pool.connect();
-      // The pool only listens while a connection is idle; a failed query reports the loss itself.
-      client.on('error', reportLoss);
       try {
-        await client.query('SELECT pg_advisory_lock($1)', [START_LOCK]);
-        return await work({ db: drizzle(client, { schema }) });
+        const session = drizzle(client, { schema });
+        keepValuesOutOfErrors(session);
+        await session.execute(sql`SELECT pg_advisory_lock(${START_LOCK})`);
+        return await work({ db: session });
       } finally {
         // Closing the session, rather than returning it to the pool, is what frees the lock.
         client.release(true);
