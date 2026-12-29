@@ -1,11 +1,20 @@
 import type * as fs from 'node:fs';
-import { fsyncSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
+import {
+  fstatSync,
+  fsyncSync,
+  openSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+} from 'node:fs';
 import {
   cp,
   mkdir,
   readFile,
   readdir,
   rename,
+  rm,
   symlink,
   truncate,
   writeFile,
@@ -35,6 +44,7 @@ vi.mock('node:fs', async (importOriginal) => {
   return {
     ...actual,
     fsyncSync: vi.fn(actual.fsyncSync),
+    openSync: vi.fn(actual.openSync),
     readdirSync: vi.fn(actual.readdirSync),
     renameSync: vi.fn(actual.renameSync),
     unlinkSync: vi.fn(actual.unlinkSync),
@@ -766,4 +776,141 @@ describe('[backup-retention] The backups folder', () => {
       expect(flushed).toBeLessThan(named);
     });
   });
+});
+
+/** An error as the system gives it, with a path in its message. */
+function systemError(code: string, path: string): Error {
+  return Object.assign(new Error(`${code}: synthetic, '${path}'`), { code });
+}
+
+/** What the app does, in order, to save a copy and then upgrade. */
+async function stepsOf({ path, backups }: Setup, run: () => Promise<unknown>): Promise<string[]> {
+  const { fsyncSync: flush, renameSync: move } = await vi.importActual<typeof fs>('node:fs');
+  const steps: string[] = [];
+  const isOpenAs = (handle: number, folder: string): boolean =>
+    fstatSync(handle).ino === statSync(folder).ino;
+  vi.mocked(fsyncSync).mockImplementation((handle) => {
+    flush(handle);
+    if (isOpenAs(handle, backups)) steps.push('backups folder flushed');
+    else if (isOpenAs(handle, dirname(path))) steps.push('folder above flushed');
+    else steps.push('copy flushed');
+  });
+  vi.mocked(renameSync).mockImplementation((from, to) => {
+    move(from, to);
+    steps.push('copy named');
+  });
+  const transaction = vi.spyOn(Database.prototype, 'transaction').mockImplementationOnce(function (
+    this: Database.Database,
+    ...work
+  ) {
+    steps.push('upgrade started');
+    return this.transaction(...work);
+  });
+  try {
+    await run();
+  } finally {
+    transaction.mockRestore();
+    vi.mocked(fsyncSync).mockReset();
+    vi.mocked(renameSync).mockReset();
+  }
+  return steps;
+}
+
+const FOLDERS_FLUSHED = ['backups folder flushed', 'folder above flushed'];
+
+describe('[migrations] The name of the copy made before an upgrade', () => {
+  it.each([
+    ['a folder that was there', () => Promise.resolve()],
+    ['a folder that this start makes', ({ backups }: Setup) => rm(backups, { recursive: true })],
+  ])('is on the disk before the upgrade starts, in %s', async (_case, prepare) => {
+    await withDatabase(async (setup) => {
+      await prepare(setup);
+      const steps = await stepsOf(setup, () => upgradeAt(setup, day(1)));
+      expect(steps).toEqual(['copy flushed', 'copy named', ...FOLDERS_FLUSHED, 'upgrade started']);
+    });
+  });
+
+  // The start that made the copy may have been cut off before it came to this.
+  it('is on the disk before the upgrade starts, also when the copy is used again', async () => {
+    await withDatabase(async (setup) => {
+      const { backups, clock, migrationsFolder, restart, left } = setup;
+      await rm(backups, { recursive: true });
+      await addMigration(migrationsFolder, 'broken', ['DROP TABLE no_such_table']);
+      await expect(restart()).rejects.toThrow('no_such_table');
+      clock.advanceMs(60_000);
+      const steps = await stepsOf(setup, () => expect(restart()).rejects.toThrow('no_such_table'));
+      expect(steps).toEqual([...FOLDERS_FLUSHED, 'upgrade started']);
+      expect(await left()).toEqual([copyName(0)]);
+    });
+  });
+
+  it.each([
+    ['is refused, as on some network drives', 'EINVAL', fsyncSync],
+    ['is refused, as on Windows', 'EPERM', fsyncSync],
+    ['needs a right that the app does not have', 'EACCES', openSync],
+  ])('does not stop the start when flushing a folder %s', async (_case, code, refusing) => {
+    await withDatabase(async (setup) => {
+      const { path, backups, logger, start, migrationsFolder, left } = setup;
+      const actual = await vi.importActual<typeof fs>('node:fs');
+      let refused = 0;
+      const refuse = (folder: string): never => {
+        refused += 1;
+        throw systemError(code, folder);
+      };
+      if (refusing === openSync) {
+        vi.mocked(openSync).mockImplementation((file, ...rest) =>
+          file === backups || file === dirname(path)
+            ? refuse(file)
+            : actual.openSync(file, ...rest),
+        );
+      } else {
+        vi.mocked(fsyncSync).mockImplementation((handle) => {
+          if (fstatSync(handle).isDirectory()) refuse(backups);
+          actual.fsyncSync(handle);
+        });
+      }
+      await addMigration(migrationsFolder, 'later', ['CREATE TABLE later (id integer)']);
+      try {
+        const database = await start();
+        expect(database.db.select().from(database.schema.account).all()).toHaveLength(1);
+        expect(database.backupFile).toBe(join(backups, copyName(0)));
+        await database.close();
+      } finally {
+        vi.mocked(openSync).mockReset();
+        vi.mocked(fsyncSync).mockReset();
+      }
+      expect(refused).toBe(2);
+      expect(await left()).toEqual([copyName(0)]);
+      expect(logger.entries).toEqual([]);
+    });
+  });
+
+  it.each(['EIO', 'ENOSPC', 'EDQUOT'])(
+    'stops the start before the upgrade when the disk fails to save it (%s), and the next start uses the same copy',
+    async (code) => {
+      await withDatabase(async (setup) => {
+        const { path, backups, clock, migrationsFolder, start, left } = setup;
+        const { fsyncSync: flush } = await vi.importActual<typeof fs>('node:fs');
+        await addMigration(migrationsFolder, 'later', ['CREATE TABLE later (id integer)']);
+        const before = await readFile(path);
+        vi.mocked(fsyncSync).mockImplementation((handle) => {
+          if (fstatSync(handle).isDirectory()) throw systemError(code, backups);
+          flush(handle);
+        });
+        try {
+          await expect(start()).rejects.toThrow(code);
+        } finally {
+          vi.mocked(fsyncSync).mockReset();
+        }
+        expect((await readFile(path)).equals(before)).toBe(true);
+        expect(await left()).toEqual([copyName(0)]);
+
+        clock.advanceMs(60_000);
+        const database = await start();
+        await database.close();
+        expect(database.backupFile).toBe(join(backups, copyName(0)));
+        expect(await left()).toEqual([copyName(0)]);
+      });
+    },
+  );
 });
