@@ -256,6 +256,9 @@ export type AddReplyResult =
   /**
    * Nothing was recorded: the letter or form of this request still waits. Upstream would take the reply
    * as proof that it went, and would never send it. If the person sent it, they mark it as sent first.
+   *
+   * This is also the answer for a letter that went, and waits to go again to a new address, when the
+   * reply is to the first one. The person can then only add it once the letter went or is marked as sent.
    */
   | { readonly recorded: false; readonly because: 'still-waits'; readonly ref: RequestRef };
 
