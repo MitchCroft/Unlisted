@@ -1,8 +1,208 @@
-import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
+import Database from 'better-sqlite3';
+import { DrizzleError, is } from 'drizzle-orm';
+import { BetterSQLiteSession, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
+import type { TablesRelationalConfig } from 'drizzle-orm/relations';
+import {
+  SQLiteTable,
+  getTableConfig,
+  type PreparedQueryConfig,
+  type SQLiteColumn,
+} from 'drizzle-orm/sqlite-core';
 
-/** Not written yet: the tests beside this show what it has to do. */
+interface Details {
+  readonly code?: string | undefined;
+  readonly table?: string | undefined;
+  readonly column?: string | undefined;
+  readonly constraint?: string | undefined;
+  /** Text that is safe to show in place of the code. */
+  readonly reason?: string | undefined;
+}
+
+/**
+ * A failed query, without the values it carried or read. JavaScript quotes text that is not JSON, and
+ * SQLite quotes values in some messages. So this holds only what is listed here, and has no `cause`:
+ * anything a later version of either adds stays out. The Postgres one is `PostgresQueryError`.
+ */
+export class SqliteQueryError extends Error {
+  override readonly name = 'SqliteQueryError';
+  /** SQLite's own code, such as `SQLITE_CONSTRAINT_UNIQUE`. Undefined when a value was unreadable. */
+  readonly code: string | undefined;
+  readonly table: string | undefined;
+  /** Several names, separated by commas, when a constraint covers several columns. */
+  readonly column: string | undefined;
+  readonly constraint: string | undefined;
+
+  constructor(
+    /** The SQL, with `?` where the values go. */
+    readonly query: string | undefined,
+    details: Details,
+  ) {
+    const reason = [details.code, details.reason].filter((part) => part !== undefined).join(', ');
+    super(`SQLite query failed (${reason || 'no error code'}): ${query ?? 'unknown query'}`);
+    this.code = details.code;
+    this.table = details.table;
+    this.column = details.column;
+    this.constraint = details.constraint;
+  }
+}
+
+/** Thrown by a column, which does not know the query. It never leaves this file. */
+class UnreadableValue extends Error {
+  constructor(
+    readonly table: string,
+    readonly column: string,
+  ) {
+    super('unreadable value');
+  }
+}
+
+/** The error to throw in place of one that may hold values. */
+export function withoutValues(error: unknown, query?: string): SqliteQueryError {
+  if (error instanceof SqliteQueryError) return error;
+  if (error instanceof UnreadableValue) {
+    const { table, column } = error;
+    return new SqliteQueryError(query, { table, column, reason: `cannot read ${table}.${column}` });
+  }
+  if (!(error instanceof Database.SqliteError)) return new SqliteQueryError(query, {});
+  const { code, message } = error;
+  return new SqliteQueryError(query, { code, ...namesIn(code, message, query) });
+}
+
+/**
+ * SQLite gives names only in its message. They are taken from it where they are known to come from
+ * the schema or from the query itself, and never otherwise: a text search, for example, says "no such
+ * column" about a part of the text that was searched for.
+ */
+function namesIn(code: string, message: string, query: string | undefined): Details {
+  switch (code) {
+    case 'SQLITE_CONSTRAINT_PRIMARYKEY':
+    case 'SQLITE_CONSTRAINT_UNIQUE':
+    case 'SQLITE_CONSTRAINT_NOTNULL': {
+      const list = /^(?:UNIQUE|NOT NULL) constraint failed: (\w+\.\w+(?:, \w+\.\w+)*)$/.exec(
+        message,
+      );
+      const names = list?.[1]?.split(', ').map((name) => name.split('.'));
+      return { table: names?.[0]?.[0], column: names?.map(([, column]) => column).join(', ') };
+    }
+    case 'SQLITE_CONSTRAINT_CHECK':
+      return { constraint: /^CHECK constraint failed: (\w+)$/.exec(message)?.[1] };
+    case 'SQLITE_ERROR': {
+      const name =
+        /^no such (?:table|column): (\S+)$/.exec(message)?.[1] ??
+        /^(?:table|index|view|trigger) (\S+) already exists$/.exec(message)?.[1];
+      return name !== undefined && query?.includes(name) === true ? { reason: message } : {};
+    }
+    default:
+      return {};
+  }
+}
+
+interface TableColumns {
+  readonly name: string;
+  readonly columns: readonly SQLiteColumn[];
+}
+
+const guarded = new WeakSet();
+
+/**
+ * Makes every query of this database, in and out of transactions, fail with `SqliteQueryError`. The
+ * database's session and the columns of its schema are changed in place, because Drizzle's query
+ * builders each hold on to them. A column still reads and writes as before; only its error differs.
+ */
 export function keepValuesOutOfErrors<Schema extends Record<string, unknown>>(
   db: BetterSQLite3Database<Schema>,
 ): void {
-  void db;
+  // Drizzle leaves the session out of its types for SQLite. Without it nothing would be guarded, so
+  // a version of Drizzle that moves it must not go unnoticed.
+  const session: unknown = Reflect.get(db, 'session');
+  if (!isSession(session)) {
+    throw new Error('Cannot find the session of the SQLite database to keep values out of errors.');
+  }
+  guardSession(session);
+  for (const table of Object.values(db._.fullSchema)) {
+    if (!is(table, SQLiteTable)) continue;
+    const { name, columns }: TableColumns = getTableConfig(table);
+    for (const column of columns) guardColumn(name, column);
+  }
+}
+
+const isSession = (value: unknown): value is Session => value instanceof BetterSQLiteSession;
+
+function guardColumn(table: string, column: SQLiteColumn): void {
+  if (guarded.has(column)) return;
+  guarded.add(column);
+  const read = column.mapFromDriverValue.bind(column);
+  column.mapFromDriverValue = (value) => {
+    try {
+      return read(value);
+    } catch {
+      throw new UnreadableValue(table, column.name);
+    }
+  };
+}
+
+/** The same function, failing without values. */
+const guard =
+  <Args extends unknown[], Result>(run: (...args: Args) => Result, query?: string) =>
+  (...args: Args): Result => {
+    try {
+      return run(...args);
+    } catch (error) {
+      throw withoutValues(error, query);
+    }
+  };
+
+type Session = BetterSQLiteSession<Record<string, unknown>, TablesRelationalConfig>;
+type PreparedConfig = Omit<PreparedQueryConfig, 'statement' | 'run'>;
+
+function guardSession(session: Session): void {
+  if (guarded.has(session)) return;
+  guarded.add(session);
+
+  const original = {
+    prepareQuery: session.prepareQuery.bind(session),
+    run: session.run.bind(session),
+    transaction: session.transaction.bind(session),
+  };
+
+  // Everything runs through one of these four functions of a prepared query.
+  session.prepareQuery = <T extends PreparedConfig>(
+    ...args: Parameters<typeof session.prepareQuery<T>>
+  ) => {
+    const { sql } = args[0];
+    const prepared = guard(() => original.prepareQuery<T>(...args), sql)();
+    prepared.run = guard(prepared.run.bind(prepared), sql);
+    prepared.all = guard(prepared.all.bind(prepared), sql);
+    prepared.get = guard(prepared.get.bind(prepared), sql);
+    prepared.values = guard(prepared.values.bind(prepared), sql);
+    return prepared;
+  };
+
+  // Drizzle wraps the error of this one in its own.
+  session.run = (query) => {
+    try {
+      return original.run(query);
+    } catch (error) {
+      throw withoutValues(error instanceof DrizzleError ? error.cause : error);
+    }
+  };
+
+  // SQLite can also fail outside the app's work, for example at the commit. What the app itself
+  // throws is passed on as it is, and so are the driver's fixed texts about using it wrongly.
+  session.transaction = (work, config) => {
+    let thrownByWork: { readonly error: unknown } | undefined;
+    try {
+      return original.transaction((transaction) => {
+        try {
+          return work(transaction);
+        } catch (error) {
+          thrownByWork = { error };
+          throw error;
+        }
+      }, config);
+    } catch (error) {
+      if (thrownByWork?.error === error || error instanceof TypeError) throw error;
+      throw withoutValues(error);
+    }
+  };
 }

@@ -1,8 +1,8 @@
 import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
-import { eq, relations, sql, type SQL } from 'drizzle-orm';
 import Database from 'better-sqlite3';
+import { eq, relations, sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { describe, expect, it } from 'vitest';
@@ -124,7 +124,7 @@ describe('[logging] stored values stay out of SQLite errors', () => {
     const account = (id: string | null, name: string | null, role: string): SQL =>
       sql`insert into account values (${id}, ${name}, ${MARKER}, ${role}, 'active', 0, 0)`;
 
-    const cases: [() => unknown, Record<string, string | undefined>][] = [
+    const cases: [() => unknown, { code: string; [name: string]: string | undefined }][] = [
       [
         () => db.insert(schema.account).values(markedAccount),
         { code: 'SQLITE_CONSTRAINT_PRIMARYKEY', table: 'account', column: 'id' },
@@ -145,7 +145,7 @@ describe('[logging] stored values stay out of SQLite errors', () => {
         () =>
           db
             .insert(schema.identity)
-            .values({ ...identity, id: MARKER, accountId: MARKER })
+            .values({ ...identity, id: MARKER, issuer: 'other', accountId: MARKER })
             .run(),
         { code: 'SQLITE_CONSTRAINT_FOREIGNKEY', table: undefined, constraint: undefined },
       ],
