@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { FastifyInstance, HTTPMethods, RouteOptions } from 'fastify';
+import Fastify, { type FastifyInstance, type HTTPMethods, type RouteOptions } from 'fastify';
 import { asAccountId, asPersonId, type Actor } from '@unlisted/core';
 import {
   FakeAccessRepository,
@@ -11,6 +11,7 @@ import {
 import { buildApp } from '../../app.js';
 import { compose } from '../../compose.js';
 import { loadConfig } from '../../config.js';
+import { installAccessGate } from './access-gate.js';
 
 const PERSON = '3f0c1b52-7d7e-4a55-9a0e-1c2d3e4f5a6b';
 const owner: Actor = { accountId: asAccountId('owner'), role: 'user' };
@@ -31,22 +32,21 @@ function setup() {
     DATA_ROOT: '/tmp/unlisted-test',
     SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
   });
-  const app = buildApp(
-    compose(config, {
-      clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
-      logger: new RecordingLogger(),
-      ids: new SequentialIdGenerator(),
-      upstream: new FakeUpstreamGateway(),
-      accessRepository: new FakeAccessRepository().addPerson(asPersonId(PERSON), owner.accountId),
-      actorSource: {
-        actorFor: ({ headers }) =>
-          Promise.resolve(
-            [owner, stranger].find((actor) => actor.accountId === headers['x-test-account']),
-          ),
-      },
-    }),
-  );
-  return { app, handler: vi.fn((_request: { body: unknown; query: unknown }) => 'x') };
+  const container = compose(config, {
+    clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
+    logger: new RecordingLogger(),
+    ids: new SequentialIdGenerator(),
+    upstream: new FakeUpstreamGateway(),
+    accessRepository: new FakeAccessRepository().addPerson(asPersonId(PERSON), owner.accountId),
+    actorSource: {
+      actorFor: ({ headers }) =>
+        Promise.resolve(
+          [owner, stranger].find((actor) => actor.accountId === headers['x-test-account']),
+        ),
+    },
+  });
+  const app = buildApp(container);
+  return { app, container, handler: vi.fn((_request: { body: unknown; query: unknown }) => 'x') };
 }
 
 const as = (actor: Actor) => ({ 'x-test-account': actor.accountId });
@@ -430,6 +430,23 @@ describe('[isolation-rule-2] the address and methods are the ones that are serve
     );
     expect(await startError(app)).toContain('POST /people/:personId/ takes a personId');
   });
+
+  it.each(['ignoreTrailingSlash', 'ignoreDuplicateSlashes'])(
+    'and a route that nothing changed starts with %s, where the router takes both as one',
+    async (option) => {
+      const { container, handler } = setup();
+      const app = Fastify({ routerOptions: { [option]: true } });
+      installAccessGate(app, container);
+      app.register(
+        (plugin, _options, done) => {
+          plugin.post('/', signedIn, handler);
+          done();
+        },
+        { prefix: option === 'ignoreTrailingSlash' ? '/thing' : '/thing/' },
+      );
+      expect(await startError(app)).toBe('started');
+    },
+  );
 
   it('and that address is still found if the constraints of the route change later', async () => {
     const { app, handler } = setup();
