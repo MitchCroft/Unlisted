@@ -183,17 +183,26 @@ export function installAccessGate(
       refusal =
         (await check(request, declared?.access, dependencies)) ?? checkInput(request, declared);
     } catch (error) {
-      // Database errors can repeat stored values, so only the kind of error is recorded.
-      dependencies.logger.error('Access check failed, request refused', {
-        method: request.method,
-        route: request.routeOptions.url,
-        error: error instanceof Error ? error.name : typeof error,
-      });
       refusal = REFUSALS.checkFailed;
+      logFailedCheck(error, request, dependencies.logger);
     }
     if (refusal !== undefined) return refuse(reply, refusal);
     passed.add(request);
   });
+}
+
+/** Never throws: a request is refused in the same way whether or not the failure can be logged. */
+function logFailedCheck(error: unknown, request: FastifyRequest, logger: Logger): void {
+  try {
+    // Database errors can repeat stored values, so only the kind of error is recorded.
+    logger.error('Access check failed, request refused', {
+      method: request.method,
+      route: request.routeOptions.url,
+      error: error instanceof Error ? error.name : typeof error,
+    });
+  } catch {
+    // Reading an odd error can throw, and so can the logger. There is nowhere left to report it.
+  }
 }
 
 /**
