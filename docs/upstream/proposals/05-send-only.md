@@ -44,6 +44,7 @@ It would follow the rules that are there already:
 
 - A reference with nothing waiting stops the run before anything goes: "Nothing is waiting to go for req-…. Nothing was sent."
 - A bare reference with several emails waiting is refused, as `sent` and `skip` do through `records.follow_up`.
+- `--limit` does not apply. It is 20 when it is not given, so naming 25 first letters would otherwise send 20 of them.
 - The warning still holds first letters until it is answered. Naming one is not an answer.
 - A company an assistant added still waits for the person to check its address.
 
@@ -57,6 +58,8 @@ def test_only_the_named_letter_goes(self):
     made = tracker.prepare(self.state, 3)
     self.assertEqual([i['ref'] for i in tracker.send_queue(self.state, 20, only={made[1]['ref']})], [made[1]['ref']])
 ```
+
+I have not run this change, the test or the exact steps above yet. The text and the code were written with LLM support.
 
 **Who it helps**
 

@@ -25,8 +25,16 @@ The first four fix how it behaves today. The next six add an option. The last gu
 **What matters most to Unlisted, and why:**
 
 - **5, `send --only`:** a person could approve letters one by one. Today they must approve everything that waits.
-- **2 and 3:** both concern mail a person did not expect. The app has its own protection for each, but it cannot protect people who use upstream directly.
+- **2 and 3:** both concern mail a person did not expect. The design gives the app its own protection for each, which is not built yet. It cannot protect people who use upstream directly.
 - **6:** the design already prefers this over the app reading the mailbox itself.
+
+**The reviewer's suggestion** (review of #122), if you want to send fewer:
+
+- Send 1 first, then 3 privately, then 2 and 5.
+- Send 4 and 6 later.
+- Drop 9 and 10, and hold 11.
+- Keep 8 only as a follow-up to 3.
+- The reviewer made no suggestion about 7.
 
 Numbers 8 to 10 save Unlisted little, because it uses the MCP server and reads `state.json` itself. Leave them out if you want to ask for less.
 
@@ -34,7 +42,7 @@ Numbers 8 to 10 save Unlisted little, because it uses the MCP server and reads `
 
 - **Checked by reading** the pinned release: every claim about how the tool works today. The published package and the public commit it was built from differ only in the version stamp.
 - **Checked by running:** the behaviour in 1 to 4, and the wait in 8, is recorded by tests that run the real release (some still in review in #114) with no network and a fake mail server. Each draft names its source.
-- **Not run:** the suggested changes, the example tests, and the steps to reproduce in 5 to 7 and 9 to 11. Upstream's own test suite has not been run with any of these changes. **Do this before sending a pull request.** An issue can go out without it.
+- **Not run:** the suggested changes, the example tests, and the exact steps to reproduce in 1, 3, 5 to 7 and 9 to 11. Upstream's own test suite has not been run with any of these changes. **Do this before sending a pull request.** An issue can go out without it, because each draft says that the code has not been run.
 - **Duplicates:** I looked through the first pages of upstream's public issue and pull request lists and found none of these. The older pages were not searched, so search once more before sending.
 
 ## Running the steps safely
@@ -42,7 +50,7 @@ Numbers 8 to 10 save Unlisted little, because it uses the MCP server and reads `
 The broker list holds real companies. When you follow "How to reproduce":
 
 - use a new, empty folder as `FDB_HOME`, and a made-up person
-- point `FDB_SMTP_HOST` at a mail server on your own computer
+- point `FDB_SMTP_HOST` at a mail server on your own computer. Numbers 2 to 4 need one with TLS, and `FDB_MAIL_CA_FILE` set to its certificate, because upstream refuses to send without encryption
 - turn the network off
 
 ## How upstream works
@@ -50,18 +58,20 @@ The broker list holds real companies. When you follow "How to reproduce":
 Seen on its public pages and in its history:
 
 - **Contributing:** the README asks for new laws and registries, with sources and a test. It has no rules for other changes and no pull request template.
+- **Security and privacy problems:** `SECURITY.md` asks for a private report, not a public issue, for example "if the tool sends mail without permission". That covers number 3.
 - **Tests:** `python -m unittest`, with made-up people and brokers, no network, and nothing sent. `basedpyright` checks the types. Python 3.8 must still work, and there are no dependencies.
 - **Leak check:** a change with a real address, phone number, key or personal path cannot be merged. These drafts use upstream's own made-up person, Avery Exampleton.
 - **Style:** titles are plain sentences that say what the change does ("Keep sending when the mail server refuses one letter"). Messages to the user are full sentences that say what was and was not done.
 - **What gets merged:** small fixes with tests, often with the maintainer's own additions. The maintainer declined a web interface with accounts and hosting, and wants the project to stay a command-line tool. Do not present these as features for a web app.
-- **AI help:** a merged change said "Code written with LLM support." Say the same here, and put the text in your own words first.
+- **AI help:** a merged change said "Code written with LLM support." Each draft says the same. Put the text in your own words first.
 
 ## Before sending one
 
 1. Read the draft and decide. Send one, and wait for an answer before the next.
 2. Check that the newest release still behaves this way. Upstream changes daily.
-3. Open an issue first, with the text under "Draft". Offer the change; do not send it unasked.
-4. For a pull request, write the test first, watch it fail, then run upstream's whole suite and `basedpyright`.
+3. **Number 3 goes through the private report form** that `SECURITY.md` links to, never a public issue, discussion or pull request.
+4. For all the others, open an issue first, with the text under "Draft". Offer the change; do not send it unasked.
+5. For a pull request, write the test first, watch it fail, then run upstream's whole suite and `basedpyright`.
 
 When one is merged, Unlisted can use it only after the pinned version moves. It must keep working without it.
 

@@ -49,12 +49,15 @@ def do_setup_file(state: State, file: str) -> None:
     unknown = [key for key in given if key not in fields]
     if unknown:
         raise errors.Oops('Not a detail setup knows: ' + ', '.join(unknown) + '. Nothing was saved.')
+    if not isinstance(given.get('reply_only', False), bool):
+        raise errors.Oops('reply_only must be true or false, without quotes. Nothing was saved.')
     person.set_profile(state, **{**dict.fromkeys(fields, ''), **given})
     tracker.redraft(state)
 ```
 
 - In `cli.py` the option needs `dest='file'`, because `from` is a Python keyword.
 - `person.set_profile` makes the checks it makes today, and its messages already say what is wrong.
+- `reply_only` is refused unless it is `true` or `false`. `set_profile` takes anything else as off, so a "yes" would be lost without a word, and letters would give brokers the address the person wanted kept out.
 - A detail that is left out is saved as empty, so the file always describes the whole profile.
 - A file that is not a JSON object needs a plain message of its own.
 - `fdb_setup` stays as it is.
@@ -69,6 +72,8 @@ def test_setup_reads_the_details_from_a_file(self):
         self.assertEqual(cli.main(['setup', '--from', str(file)]), 0)
     self.assertEqual(storage.load()['profile']['alias_domain'], 'optout.example.com')
 ```
+
+I have not run this change, the test or the exact steps above yet. The text and the code were written with LLM support.
 
 **Who it helps**
 

@@ -17,7 +17,7 @@
 
 That can happen to anyone with two copies, such as one from pip and one downloaded from the repository, or who goes back a version after a bad update.
 
-I have not seen it do harm. But `storage.load` is careful never to take a damaged file for a fresh start, because that would write every letter again. A file that a newer version wrote differently deserves the same care, and the check only helps if it is there before it is needed.
+I do not know of a case where it did harm, and I have not looked for one. But `storage.load` is careful never to take a damaged file for a fresh start, because that would write every letter again. A file that a newer version wrote differently deserves the same care, and the check only helps if it is there before it is needed.
 
 **How to reproduce**
 
@@ -54,6 +54,8 @@ def test_records_from_a_newer_version_are_left_alone(self):
         storage.load()
     self.assertEqual(file.read_bytes(), before)
 ```
+
+I have not run this change, the test or the exact steps above yet. The text and the code were written with LLM support.
 
 **Who it helps**
 

@@ -14,14 +14,14 @@
 
 `brokers` and `auto` always download California's registry, except for people in mainland China, Hong Kong, Macao and Taiwan. Other commands do it too, on the first run after the shipped lists change. There is no way to say no.
 
-If the download fails, the shipped list is used, which is good. But a firewall that drops the connection silently, instead of refusing it, makes the run wait for the full 60 seconds of `registry.fetch`.
+If the download fails, the shipped list is used, which is good. But a firewall that drops the connection silently, instead of refusing it, makes the run wait for the full 60 seconds of `registry.fetch`, for each address the name resolves to.
 
 Some people would also rather not contact a registry from the computer they send from, or run the tool where only the mail server may be reached.
 
 **How to reproduce**
 
 1. On a computer whose firewall drops connections to `cppa.ca.gov`, use a made-up profile and run `brokers`.
-2. It waits up to a minute, then loads the shipped list.
+2. It waits a minute or more, then loads the shipped list.
 
 **The smallest change**
 
@@ -31,6 +31,8 @@ One place covers every command and the MCP server. At the top of `registry.fetch
 if os.environ.get('FDB_SHIPPED_LISTS'):
     raise errors.Oops('not downloaded, because FDB_SHIPPED_LISTS is set')
 ```
+
+`registry.py` needs `import os`.
 
 `gather` already treats that like a registry it cannot reach, so it keeps the shipped entries, and `brokers` says they came from "the list shipped with this tool". The README would add that newer entries then come only with an update of the tool.
 
@@ -43,6 +45,8 @@ def test_the_shipped_list_can_be_used_without_a_download(self):
     asked.assert_not_called()
     self.assertEqual(result['from'], 'the list shipped with this tool')
 ```
+
+I have not run this change, the test or the exact steps above yet. The text and the code were written with LLM support.
 
 **Who it helps**
 

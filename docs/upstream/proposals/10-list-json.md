@@ -47,6 +47,8 @@ def test_list_prints_json_for_a_script(self):
     self.assertEqual({row['ref'] for row in json.loads(shown.getvalue())['rows']}, {r['ref'] for r in made})
 ```
 
+I have not run this change, the test or the exact steps above yet. The text and the code were written with LLM support.
+
 **Who it helps**
 
 People who want their requests in a spreadsheet, a notification or a script of their own.

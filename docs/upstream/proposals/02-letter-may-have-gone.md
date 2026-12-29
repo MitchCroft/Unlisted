@@ -19,13 +19,15 @@ If an earlier letter in that run was recorded, the message says the opposite: "1
 
 If it happens on the first letter of a run, the message is only "That did not work: Connection unexpectedly closed", with no hint that a letter may be out.
 
-If it happens right after a refused letter, the message names the refused one and says "nothing after it was tried", although the next letter may have gone.
+If it happens right after a refused letter, the message quotes the refusal and says "nothing after it was tried", although the next letter may have gone.
 
 The 60-second timeout does the same with a slow server that has already taken the letter.
 
 With Graph or Gmail sign-in, `mailapi.py` already says "Check your connection and any sent mail before retrying." SMTP has nothing like it.
 
 **How to reproduce**
+
+The mail server needs TLS, because the tool refuses to send without it, and a certificate for its own name that `FDB_MAIL_CA_FILE` points to.
 
 1. Use a made-up profile with two letters waiting, and a mail server on your own computer.
 2. Let the server take both letters. After the second one's text, close the connection instead of answering 250.
@@ -50,9 +52,12 @@ def one_by_one(waiting):  # the letter the mail server has been given and not an
 Pass `one_by_one(items)` to `outbound.smtp_send`. Then, in the last `except`, when `trying` is set and the problem is `smtplib.SMTPServerDisconnected` (a refusal is an answer, so it is not in doubt):
 
 ```python
-unsure = (trying + ' may have gone out: the connection was lost before your mail server answered. If your mailbox shows that it went, '
-          'run "sent ' + trying + '" before you run "send" again. Otherwise it is sent again.')
+unsure = (trying + ' may have gone out: the connection was lost before your mail server answered. If you can see that it went, run "sent '
+          + trying + '" before you run "send" again. Not every provider keeps a copy in Sent, so not finding one proves nothing. '
+          'If you do nothing, "send" sends it again.')
 ```
+
+`trying` is set before the pause between letters and before the letter is handed over, so the message also appears when the connection drops before the letter went. That errs on the safe side, and "may" is still true.
 
 Show that instead of "nothing will be sent twice", also when no letter was recorded before it. The message for a server that hangs up after a refusal is written in `smtp_send`, and would need the same sentence about the next letter. The docstrings of `send_all` and `smtp_send` make the same promise and would need the same exception.
 
@@ -71,6 +76,8 @@ def test_a_connection_lost_before_the_answer_names_the_letter_that_may_have_gone
         self.assertNotIn('nothing will be sent twice', str(caught.exception))
 ```
 
+I have not run this change or the test yet. The text and the code were written with LLM support.
+
 **Who it helps**
 
-Anyone on a weak connection or a slow mail server. They can check one named letter instead of writing to a company twice.
+Anyone on a weak connection or a slow mail server. They learn that a company may get a second copy, and which letter it is. If they can see that it went, they can stop the copy.

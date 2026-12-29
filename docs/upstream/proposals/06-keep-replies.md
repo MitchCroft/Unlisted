@@ -39,6 +39,7 @@ if os.environ.get('FDB_KEEP_REPLIES'):
         file.write(str(text).encode('utf-8'))
 ```
 
+- `replies.py` needs `import os`.
 - `storage.outbox` takes only `.eml` and `.html` names, so it would need `.txt` as well.
 - `private_output` already writes a file only its owner can read.
 - The text is cut at `READ_LIMIT`, as it is for the rules.
@@ -59,6 +60,8 @@ def test_a_reply_is_kept_only_when_asked(self):
         replies.read_reply(self.state, request['ref'], 'We are unable to delete your data.')
     self.assertEqual([file.read_text(encoding='utf-8') for file in outbox.glob('*-reply-*')], ['We are unable to delete your data.'])
 ```
+
+I have not run this change, the test or the exact steps above yet. The text and the code were written with LLM support.
 
 **Who it helps**
 

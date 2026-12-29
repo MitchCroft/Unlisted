@@ -23,6 +23,8 @@ It also matters for the providers' limits. The tool itself says that "a new acco
 
 With a made-up profile and a mail server on your own computer:
 
+The mail server needs TLS, because the tool refuses to send without it, and a certificate for its own name that `FDB_MAIL_CA_FILE` points to.
+
 1. Write four letters and send two of them.
 2. Give each of the two a reply: `Please send a copy of your passport.` Two answers now wait beside two first letters.
 3. Run `send --limit 1`. Three emails go: both answers and one first letter.
@@ -40,6 +42,7 @@ What else changes:
 
 - `auto --send` sends at most 20 emails a run, or `--limit` if that is higher. More follow-ups than that wait for the next run.
 - `send --limit 0` sends nothing. Now it still sends follow-ups, although its message for 0 is "No email to send with this limit."
+- **A message would go missing.** `send`, `auto --send` and `fdb_send` look for first letters in the limited list before they ask about them or say that they were held. If follow-ups fill the limit, that would no longer happen. They would need to look at the whole queue for this.
 - `optout-all` is unchanged, because its limit is the number of letters in the batch.
 
 If follow-ups should always go, the other way is to say so: "How many first letters; follow-ups always go too", in the help of `send` and in `fdb_send`.
@@ -56,6 +59,8 @@ def test_the_limit_counts_follow_ups_too_and_they_go_first(self):
     self.assertEqual([i['label'] for i in tracker.send_queue(self.state, 1)], ['answer-wants_id'])
     self.assertEqual([i['label'] for i in tracker.send_queue(self.state, 3)], ['answer-wants_id', 'answer-wants_id', 'request'])
 ```
+
+I have not run this change or the test yet. The text and the code were written with LLM support.
 
 **Who it helps**
 
