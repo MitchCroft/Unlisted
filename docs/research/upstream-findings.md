@@ -37,6 +37,15 @@ CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`,
 - Reply text is not stored. `to_read` holds up to 50 one-line summaries.
 - **State size:** 719 requests plus 1,023 brokers gave a 2.0 MB `state.json` (1.7 MB of it requests) and 698 `.eml` files totalling 2.8 MB. `status` took 0.2 s and a save about 10 ms. Each person holds a full copy of the broker list.
 - Old states load in new code: states written by the 3, 9 and 16 Dec versions loaded in the 28 Dec code with requests, answers and dates preserved, no request key changes, and the broker list refreshed to 1,023. Fixtures are in [../../fixtures/upstream-states](../../fixtures/upstream-states/README.md).
+- **Request record** (from the pinned version's code and the recorded states; read by `packages/upstream-adapter/src/state`):
+  - Upstream itself cannot work without `broker` and `state`. `requests` is a map by reference and `mail` a list whose items need `ref` and `label`.
+  - `via` is only ever written as `form`. A request made by email has no `via` key.
+  - Times are whole epoch seconds, and `sent_at: 0` and `due_at: 0` mean "not yet". A form marked as submitted also sets `sent_at`.
+  - Optional keys: `draft`, `sent_ids`, `via`, `email_body`, `form_previous`, `bounced_to`, `their_ref`, `reminded`, `notice_due`, `send_refused`. More exist for form checks and regional services (`form_url`, `form_check`, `partial_body`, `regional_place`, `regional_target`, `regional_batch`, `batch_market`, `batch_place`, `batch_seller`), which the reader keeps without interpreting.
+  - When a broker that was emailed answers "use our form", `body` is replaced by the form text and the letter that went is kept in `email_body`. When the form is then marked as submitted, `email_body` is removed, so the sent letter's text is no longer in `state.json`.
+  - `email_body` is kept only for a "use our form" reply. When a letter bounces and the broker has a form, or a reminder goes through the form because the broker has no email address, `body` is replaced and `state.json` keeps no copy of the earlier text.
+- **The four newer states:** `form_blocked` (the form failed and there is no email thread to follow up) and `form_followup` (the form failed and an `answer-form_…` mail is queued) both keep the state to return to in `form_previous`. `id_wall` is a form-only broker whose form demands ID. `suppressed` is a reported opt-out with deletion unconfirmed, and it has two meanings (`tracker.opt_out_settles`): a request made through a form (`via: form`) or to the person's own phone company (a `tel-` broker) is settled by it, while any other request stays open for a deletion reply and is still chased when overdue. The fixture `v1228` holds one of each.
+- **Queue labels** in `mail`: `answer-<kind>`, `final-notice` and `reminder`. First letters are not in `mail`: they are the requests in state `draft` without `via`.
 
 ## 4. First-letter consent gate
 
@@ -94,7 +103,12 @@ With outside network blocked and logged:
 
 - `laws.PLACES` has 77 keys (20 on 3 Dec), with 69 distinct laws. 53 places have a 30-day deadline and 20 have 45 days. 9 places have no named regulator, including `other`. `DEADLINE_DAYS`, `REGULATOR` and `LAW_NAME` are exportable constants. Additions since 3 Dec include South Korea, New Zealand, the Philippines, Thailand, the Netherlands and 19 US states. `--language de` produces German letters.
 - The Australian key is `au_privacy`. There are **12 entries restricted to Australia**: 8 by email (Cotality, Equifax Australia Marketing Services, Lead Lists, List Factory, Reverse Australia, Conexum, Data Solutions Australia, Thryv Australia) and 4 by form (Experian Australia, smrtr, iD4me, Person Lookup). CompanyData.com was moved to `left_out` because it holds no matchable consumer records. About 724 of 903 brokers with an email address are eligible for an Australian profile.
-- The design needs no per-jurisdiction instructions of its own. The person picks from a list built from upstream's data. Reading a sample of the generated letters is on the spike checklist.
+- The design needs no per-jurisdiction instructions of its own. The person picks from a list built from upstream's data. Every place, with its law, deadline, regulator and whether a letter is written, is in [jurisdiction-coverage.md](jurisdiction-coverage.md), with notes on the seven letters read in full.
+- **Four places get no ordinary letters.** `fdb_write_letters` writes none for `china`, `hong_kong`, `macao` and `taiwan`, and at least one for each of the other 73. Those four go through upstream's regional batch (`fdb_optout_all`).
+- **Some letters depend on the date.** Paraguay's law (`ley_7593`) is used from 27 November 2027; until then `laws.applicable` turns it into `policy`, which has no regulator, and a request keeps the law it was written under. India's letter cites its Act from 13 May 2027 and the broker's own policy before that. Montenegro's letter stops citing its current Act on 19 March 2027.
+- **Chile's law changes and this version does not follow it.** Upstream's own comment in `laws.py` says Law 21.719 replaces Law 19.628 on 15 October 2027, but the letter has no switch for that date and keeps citing Law 19.628. The export therefore shows Chile as not date dependent. Check that a later upstream version has the new text before then.
+- `DEADLINE_DAYS` is a waiting time before a reminder. For New Zealand the 35 days are counted without the summer break (25 December to 15 January).
+- Upstream does not fill in the profile's country from the chosen place, so a letter names no country unless one is given.
 
 ## 11. Upstream's own security review
 
@@ -111,7 +125,7 @@ With outside network blocked and logged:
 - Wrong password, server down, mid-batch interruption.
 - The file lock on network or bind-mounted volumes (tested only on a local disk).
 - Whether state written by a newer upstream loads in the pinned version (only older states were tried), and whether upstream will add a state version field.
-- The text of the generated letter for each of the 77 jurisdictions.
+- The text of the generated letter for 66 of the 73 jurisdictions that get one. Seven were read: see [jurisdiction-coverage.md](jurisdiction-coverage.md).
 
 ## Design consequences (already reflected in the design doc)
 
