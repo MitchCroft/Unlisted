@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { FakeSmtpServer, RecordingLogger } from '@unlisted/testing';
 import { PythonInstalledVersionReader } from '../install/index.js';
 import type { MailEnvironment } from '../job-environment.js';
+import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { readUpstreamState } from '../state/index.js';
 import { SUPPORTED_UPSTREAM_VERSIONS } from '../supported-versions.js';
 import {
@@ -16,31 +17,13 @@ import {
   type ToolArguments,
 } from './client.js';
 
-// The directory of an unpacked upstream wheel: see fixtures/reply-corpus/README.md. These tests run
-// upstream's real send, so they need a machine with no way out. `unshare -rn` also turns off
-// loopback, which the fake mail server uses. On Linux, this removes the network, turns loopback
-// back on (flag 0x41 through ioctl 0x8914) and runs them:
-//
-//   UNLISTED_UPSTREAM_DIR=<directory> unshare -rn python3 -c "import fcntl, os, socket, struct, sys
-//   fcntl.ioctl(socket.socket(), 0x8914, struct.pack('16sh14x', b'lo', 0x41))
-//   os.execvp(sys.argv[1], sys.argv[1:])" npx vitest run packages/upstream-adapter/src/mcp
-const upstreamDirectory = process.env['UNLISTED_UPSTREAM_DIR'] ?? '';
-
-// The default reporter does not print the name of a skipped test, so say it here.
-if (upstreamDirectory === '') {
-  console.warn(
-    'SKIPPED: the MCP client was not tested on the real upstream package, because UNLISTED_UPSTREAM_DIR is not set. See packages/upstream-adapter/src/mcp/live-upstream.test.ts.',
-  );
-} else {
-  const reachable = Object.entries(networkInterfaces()).filter(([, addresses]) =>
-    addresses?.some((address) => !address.internal),
-  );
-  if (reachable.length > 0) {
-    throw new Error(
-      'Refusing to run upstream with a network connection: use the command in this file',
-    );
-  }
-}
+// The directory of an unpacked upstream wheel: see docs/upstream/versioning.md. These tests run
+// upstream's real send, to a fake mail server on loopback.
+const upstreamDirectory = liveUpstreamDirectory('the MCP client contract test', {
+  environment: process.env,
+  networkInterfaces: networkInterfaces(),
+  warn: console.warn,
+});
 
 const PASSWORD = 'synthetic-app-password';
 const PROFILE = {
@@ -52,7 +35,7 @@ const PROFILE = {
   country: 'Australia',
 };
 
-describe.skipIf(upstreamDirectory === '')(
+describe.skipIf(upstreamDirectory === undefined)(
   '[contract-tests] MCP client on the real upstream (skipped unless UNLISTED_UPSTREAM_DIR is set)',
   { timeout: 120_000 },
   () => {
@@ -70,7 +53,7 @@ describe.skipIf(upstreamDirectory === '')(
       const [version = ''] = readdirSync(join(installation, 'lib'));
       writeFileSync(
         join(installation, 'lib', version, 'site-packages', 'upstream.pth'),
-        `${upstreamDirectory}\n`,
+        `${upstreamDirectory ?? ''}\n`,
       );
       python = join(installation, 'bin', 'python');
     });
