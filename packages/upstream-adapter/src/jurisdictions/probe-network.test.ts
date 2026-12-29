@@ -20,9 +20,21 @@ function writeStandIn(directory: string, attempts: string): void {
   const files = {
     '__init__.py': "VERSION = '0'\n",
     'clock.py': 'def now():\n    return 0\n',
-    'storage.py': '',
+    'errors.py': 'class Oops(Exception):\n    pass\n',
+    'storage.py': "def load():\n    return {'brokers': {}}\n",
+    'regions.py': 'PLACES = {}\n',
+    'coverage.py': [
+      'from . import errors',
+      'STATES = {}',
+      "def markets():\n    return {'countries': {'TL': 'Testland'}}",
+      "def country_names():\n    return {'testland': 'TL', 'tl': 'TL', 'testia': 'TL'}",
+      'def plain(text):\n    return text.lower()',
+      "def resolve(place, country, region):\n    return 'TL'",
+      '',
+    ].join('\n'),
     'laws.py': [
       "PLACES = {'testland': ('Testland', 'policy')}",
+      'US_PLACES = ()',
       "LAW_NAME = {'policy': 'Deletion request'}",
       "DEADLINE_DAYS = {'policy': 30}",
       "REGULATOR = {'policy': ('', 'None known.')}",

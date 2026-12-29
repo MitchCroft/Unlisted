@@ -6,6 +6,7 @@ const list: PlaceList = {
   places: [
     { key: 'colorado', countries: ['US'] },
     { key: 'texas', countries: ['US'] },
+    { key: 'montana', countries: ['US'] },
     { key: 'us_other', countries: ['US'] },
     { key: 'quebec', countries: ['CA'] },
     { key: 'canada_other', countries: ['CA'] },
@@ -42,6 +43,7 @@ const list: PlaceList = {
     { country: 'US', code: 'TX', name: 'Texas', place: 'texas' },
     { country: 'US', code: 'FL', name: 'Florida', place: 'us_other' },
     { country: 'US', code: 'GA', name: 'Georgia', place: 'us_other' },
+    { country: 'US', code: 'MT', name: 'Montana', place: 'montana' },
     { country: 'US', code: 'OH', name: 'Ohio', place: 'us_other' },
     { country: 'CA', code: 'QC', name: 'Quebec', place: 'quebec' },
   ],
@@ -68,6 +70,7 @@ describe('[jurisdictions] a place that the rest of the address contradicts stops
     ['canada_other', 'Canada', 'Québec', 'region-elsewhere', 'quebec'],
     ['australia', 'Australia', 'Hong Kong', 'region-elsewhere', 'hong_kong'],
     ['australia', 'Australia', 'Kowloon, Hong Kong', 'region-elsewhere', 'hong_kong'],
+    ['eu', 'Bulgaria', 'Montana', 'region-elsewhere', 'montana'],
     ['australia', 'Australia', 'Texas', 'region-elsewhere', 'texas'],
   ])('%s with country "%s" and region "%s"', (place, country, region, reason, suggested) => {
     expect(check(place, country, region)).toEqual({ outcome: 'stop', reason, suggested });
@@ -125,6 +128,13 @@ describe('[jurisdictions] an unclear address asks the person to confirm', () => 
     ['a town named after a state', 'australia', 'Australia', 'Texas, Queensland', 'region-unclear'],
     ['a state that is no place on the list', 'uruguay', 'Uruguay', 'Florida', 'region-unclear'],
     ['a country that is no place on the list', 'australia', 'Australia', 'Kenya', 'region-unclear'],
+    [
+      'a province that shares a name with a state',
+      'eu',
+      'Bulgaria',
+      'Montana Province',
+      'region-unclear',
+    ],
     ['the code of another country', 'brazil', 'Brazil', 'PA', 'region-unclear'],
   ])('%s', (_what, place, country, region, reason) => {
     expect(check(place, country, region)).toEqual({ outcome: 'confirm', reason });
@@ -160,9 +170,9 @@ describe('[jurisdictions] the place is suggested from the country', () => {
     ['Australia', '', 'australia', ['australia']],
     ['Belgium', '', 'eu', ['eu']],
     ['Kenya', '', 'other', ['other']],
-    ['United States', 'Texas', 'texas', ['colorado', 'texas', 'us_other']],
-    ['United States', 'Cleveland, Ohio', 'us_other', ['colorado', 'texas', 'us_other']],
-    ['United States', '', null, ['colorado', 'texas', 'us_other']],
+    ['United States', 'Texas', 'texas', ['colorado', 'texas', 'montana', 'us_other']],
+    ['United States', 'Cleveland, Ohio', 'us_other', ['colorado', 'texas', 'montana', 'us_other']],
+    ['United States', '', null, ['colorado', 'texas', 'montana', 'us_other']],
     ['Canada', 'Quebec', 'quebec', ['quebec', 'canada_other']],
     ['Canada', 'Ontario', null, ['quebec', 'canada_other']],
     ['Nowhere', '', null, []],

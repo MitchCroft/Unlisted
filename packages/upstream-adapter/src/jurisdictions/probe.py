@@ -79,18 +79,20 @@ def block_network(blocked):
     socket.create_connection = guard(socket.create_connection, lambda address, *_, **__: address[0])
 
 
-def sample_letter(run_tool, storage, place):
-    """The first ordinary letter upstream writes for a new person in this place, or None if it writes none."""
+def new_person(run_tool, storage, place, count_brokers):
+    """The first ordinary letter upstream writes for a new person in this place, or None if it writes none, and the
+    number of local brokers on that person's list."""
     with tempfile.TemporaryDirectory(prefix='unlisted-probe-') as home:
         os.environ['FDB_HOME'] = home
         run_tool('fdb_setup', {**PERSON, 'place': place})
         run_tool('fdb_import_brokers', {})
+        local = count_brokers(place, storage.load()['brokers'])
         written = run_tool('fdb_write_letters', {'limit': 1, 'accept_warning': 'yes'})['letters']
         if not written:
-            return None
+            return None, local
         ref = written[0]['ref']
         request = storage.load()['requests'][ref]
-        return (request['subject'] + '\n\n' + request['body']).replace(ref, SAME_REFERENCE)
+        return (request['subject'] + '\n\n' + request['body']).replace(ref, SAME_REFERENCE), local
 
 
 def change_dates(laws, set_day, law, first_day, days):
@@ -107,6 +109,71 @@ def change_dates(laws, set_day, law, first_day, days):
     return changes
 
 
+def count_local(laws, regions, place, brokers):
+    """Brokers that upstream lists for this place and not for every place. Sellers of work contacts are counted apart,
+    because upstream writes to none of them until the person asks for it."""
+    counts = {'email': 0, 'form': 0, 'workContacts': 0}
+    for key, broker in brokers.items():
+        if ('only' in broker or broker.get('regional')) and laws.covers(place, broker, key):
+            way = 'workContacts' if regions.sells_work(broker) else 'email' if broker.get('email') else 'form'
+            counts[way] += 1
+    return counts
+
+
+def all_countries(coverage, laws, regions):
+    """Every country upstream knows, with the names it accepts for each. The four regional places are not in its list of
+    countries, so their names come from the places."""
+    names = {code: [] for code in coverage.markets()['countries']}
+    for name, code in coverage.country_names().items():
+        names[code].append(name)
+    countries = [
+        {'code': code, 'name': name, 'otherNames': [n for n in names[code] if n not in (code.lower(), coverage.plain(name))]}
+        for code, name in coverage.markets()['countries'].items()
+    ]
+    for place, code in regions.PLACES.items():
+        countries.append({'code': code.upper(), 'name': laws.PLACES[place][0], 'otherNames': list(regions.COUNTRIES[place])})
+    return countries
+
+
+def countries_of(coverage, regions, place):
+    """The countries upstream accepts together with this place, or 'any' for the choice that fits all others."""
+    if place in regions.PLACES:
+        return [regions.PLACES[place].upper()]
+    if place == 'other':
+        return 'any'
+    return [code for code in coverage.markets()['countries'] if accepts(coverage, place, code, '')]
+
+
+def all_regions(coverage, laws):
+    """The states and provinces that decide the place: where upstream works out one that is smaller than its country."""
+    found = []
+    for code in coverage.STATES:
+        places = [place for place in laws.US_PLACES if accepts(coverage, place, 'US', code)]
+        found.append({'country': 'US', 'code': code, 'name': coverage.label('US-' + code), 'place': only_one(places, code)})
+    for place in laws.PLACES:
+        if place not in laws.US_PLACES and accepts(coverage, place, '', ''):
+            market = coverage.resolve(place, '', '')
+            if '-' in market:
+                country, code = market.split('-')
+                found.append({'country': country, 'code': code, 'name': coverage.label(market), 'place': place})
+    return found
+
+
+def accepts(coverage, place, country, region):
+    """Whether upstream's own check of a person's address lets this combination through."""
+    try:
+        coverage.resolve(place, country, region)
+    except coverage.errors.Oops:
+        return False
+    return True
+
+
+def only_one(places, state):
+    if len(places) != 1:
+        raise SystemExit('upstream accepts ' + str(len(places)) + ' places for the state ' + state)
+    return places[0]
+
+
 def main():
     upstream, as_of = sys.argv[1], sys.argv[2]
     blocked = set()
@@ -114,7 +181,7 @@ def main():
     block_network(blocked)
     sys.path.insert(0, upstream)
     import fuck_data_brokers
-    from fuck_data_brokers import clock, laws, storage
+    from fuck_data_brokers import clock, coverage, laws, regions, storage
     from fuck_data_brokers.mcp_server import run_tool
 
     # Midday UTC, so that it is the same calendar day in every place whose law upstream dates by local time.
@@ -125,11 +192,14 @@ def main():
     def set_day(stamp):
         now[0] = stamp
 
+    def count_brokers(place, brokers):
+        return count_local(laws, regions, place, brokers)
+
     days = YEARS_CHECKED * 365
     places = []
     for key, (name, law) in laws.PLACES.items():
         regulator, route = laws.REGULATOR[law]
-        letter = sample_letter(run_tool, storage, key)
+        letter, local_brokers = new_person(run_tool, storage, key, count_brokers)
         changes = change_dates(laws, set_day, law, first_day, days) if letter else []
         places.append({
             'key': key,
@@ -144,6 +214,8 @@ def main():
             'letterSha256': hashlib.sha256(letter.encode('utf-8')).hexdigest() if letter else None,
             'dateDependent': bool(changes),
             'letterChangesOn': changes,
+            'countries': countries_of(coverage, regions, key),
+            'localBrokers': local_brokers,
         })
     result = {
         'export': {
@@ -151,6 +223,8 @@ def main():
             'asOf': as_of,
             'datesCheckedUntil': time.strftime('%Y-%m-%d', time.gmtime(first_day + days * DAY)),
             'places': places,
+            'countries': all_countries(coverage, laws, regions),
+            'regions': all_regions(coverage, laws),
         },
         'blockedHosts': sorted(blocked),
     }

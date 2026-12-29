@@ -65,7 +65,7 @@ describe('[jurisdictions] countries and local brokers in the matrix', () => {
 
   it('counts sellers of work contacts apart from the brokers written to by default', () => {
     const rows = renderMatrix(twoPlaces);
-    expect(rows).toContain('| 1 by email, 2 by form, 3 work contacts |');
+    expect(rows).toContain('| 1 by email, 2 by form, 3 work-contact |');
     expect(rows).toMatch(/\| 1 by email, 2 by form *\|/);
   });
 });
