@@ -3,17 +3,14 @@ import { DrizzleError, is } from 'drizzle-orm';
 import { BetterSQLiteSession, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import type { TablesRelationalConfig } from 'drizzle-orm/relations';
 import {
-  SQLiteInsertBase,
-  SQLiteInsertBuilder,
   SQLiteTable,
   SQLiteText,
   SQLiteTextJson,
-  SQLiteUpdateBuilder,
   getTableConfig,
   type PreparedQueryConfig,
   type SQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
-import { guardSql, guardWrites, type Refuse } from './sqlite-errors-shared.js';
+import { guardColumns, guardSql, type Refuse } from './unwritable-values.js';
 
 interface Details {
   readonly code?: string | undefined;
@@ -134,12 +131,7 @@ export function keepValuesOutOfErrors<Schema extends Record<string, unknown>>(
   guardSession(session);
   guardSql(session, refuse);
   const { fullSchema } = db._;
-  const builders = {
-    insert: SQLiteInsertBuilder,
-    insertQuery: SQLiteInsertBase,
-    update: SQLiteUpdateBuilder,
-  };
-  guardWrites(fullSchema, builders, refuse);
+  guardColumns(fullSchema, refuse);
   for (const table of Object.values(fullSchema)) {
     if (!is(table, SQLiteTable)) continue;
     const { name, columns }: TableColumns = getTableConfig(table);

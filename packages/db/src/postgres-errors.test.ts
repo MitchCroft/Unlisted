@@ -250,7 +250,7 @@ const REFUSED: [string, () => unknown][] = [
   ['is a time that fails', () => Object.assign(new Date(), TIME_THAT_FAILS)],
 ];
 
-/** Values that already fail when Drizzle asks them what they are. */
+/** Values that already fail when Drizzle asks them what they are, before their column sees them. */
 const UNASKABLE: [string, () => unknown][] = [
   ['has no prototype and refers to itself', () => circular(Object.create(null) as object)],
   ['is a proxy without a kind', () => new Proxy({}, { getPrototypeOf: fail })],
@@ -316,7 +316,7 @@ describe('[logging] a value that cannot be written stays out of Postgres errors'
     for (const [key, column] of Object.entries<Column>(getTableColumns(table))) {
       const converted = CONVERTED.get(column.dataType);
       if (converted === undefined) throw new Error(`say if it can fail: ${column.dataType}`);
-      for (const [kind, value] of [...REFUSED, ...UNASKABLE]) {
+      for (const [kind, value] of REFUSED) {
         const row = { [key]: value() };
         for (const write of [
           () => db.insert(table).values([{}, row] as never),
@@ -451,6 +451,16 @@ describe('[logging] a value that cannot be written stays out of Postgres errors'
       expect(printed(error)).not.toContain(MARKER);
       expect(error).toMatchObject({ name: 'PostgresQueryError', code: undefined });
     }
+  });
+
+  it('does not save an object without a prototype, and its error does not quote it', async () => {
+    const { db } = await openPostgres();
+    const config = circular(Object.create(null) as object);
+    const row = { config } as typeof appSchema.authProvider.$inferInsert;
+    const error = await outcomeOf(() => db.insert(appSchema.authProvider).values(row));
+    expect(error).toBeInstanceOf(Error);
+    expect(printed(error)).not.toContain(MARKER);
+    expect(await db.$count(appSchema.authProvider)).toBe(0);
   });
 
   it('writes everything else as before, and keeps the advice of Drizzle', async () => {

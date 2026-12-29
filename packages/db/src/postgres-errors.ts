@@ -1,15 +1,12 @@
 import { DrizzleQueryError } from 'drizzle-orm';
-import {
-  PgInsertBase,
-  PgInsertBuilder,
-  PgUpdateBuilder,
-  type PgDatabase,
-  type PgQueryResultHKT,
-  type PgSession,
-  type PreparedQueryConfig,
+import type {
+  PgDatabase,
+  PgQueryResultHKT,
+  PgSession,
+  PreparedQueryConfig,
 } from 'drizzle-orm/pg-core';
 import type { TablesRelationalConfig } from 'drizzle-orm/relations';
-import { guardSql, guardWrites, type Refuse } from './sqlite-errors-shared.js';
+import { guardColumns, guardSql, type Refuse } from './unwritable-values.js';
 
 /**
  * A failed query, without the values it carried. Drizzle puts every value in its error, and Postgres
@@ -148,8 +145,7 @@ export function keepValuesOutOfErrors<Schema extends Record<string, unknown>>(
   db: PgDatabase<PgQueryResultHKT, Schema>,
 ): void {
   guard(db._.session);
-  const builders = { insert: PgInsertBuilder, insertQuery: PgInsertBase, update: PgUpdateBuilder };
-  guardWrites(db._.fullSchema, builders, refuse);
+  guardColumns(db._.fullSchema, refuse);
 }
 
 function guard<Schema extends Record<string, unknown>, Tables extends TablesRelationalConfig>(

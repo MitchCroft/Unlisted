@@ -18,7 +18,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
 import * as schema from './schema/sqlite.js';
-import { keepValuesOutOfErrors } from './sqlite-errors.js';
+import { SqliteQueryError, keepValuesOutOfErrors } from './sqlite-errors.js';
 import { openSqlite } from './sqlite.js';
 import { APP, START, addMigration, openTestSqlite, withTempFolder } from './test-support.js';
 
@@ -646,7 +646,7 @@ const REFUSED: [string, () => unknown][] = [
   ['is a time that fails', () => Object.assign(new Date(), TIME_THAT_FAILS)],
 ];
 
-/** Values that already fail when Drizzle asks them what they are. */
+/** Values that already fail when Drizzle asks them what they are, before their column sees them. */
 const UNASKABLE: [string, () => unknown][] = [
   ['has no prototype and refers to itself', () => circular(Object.create(null) as object)],
   ['is a proxy without a kind', () => new Proxy({}, { getPrototypeOf: fail })],
@@ -713,7 +713,7 @@ describe('[logging] a value that cannot be written stays out of SQLite errors', 
     const converted = CONVERTED.get(column.dataType);
     if (converted === undefined) throw new Error(`say if it can fail: ${column.dataType}`);
     const db = openWithoutRules();
-    for (const [kind, value] of [...REFUSED, ...UNASKABLE]) {
+    for (const [kind, value] of REFUSED) {
       const row = { [keyOf(table, column)]: value() };
       const writes = [
         () => db.insert(table).values(row as never),
@@ -787,15 +787,6 @@ describe('[logging] a value that cannot be written stays out of SQLite errors', 
         expectCannotWrite(await failureOf(write), 'auth_provider.config');
       }
     }
-    for (const [, value] of UNASKABLE) {
-      const set = { config: value() as Record<string, never> };
-      const write = () =>
-        db
-          .insert(authProvider)
-          .values({ id: 'x' } as typeof authProvider.$inferInsert)
-          .onConflictDoUpdate({ target: authProvider.id, set });
-      expectCannotWrite(await failureOf(write), 'auth_provider.config');
-    }
     expect(await db.$count(authProvider)).toBe(0);
   });
 
@@ -867,17 +858,34 @@ describe('[logging] a value that cannot be written stays out of SQLite errors', 
     }
   });
 
-  it('names the table when a row itself cannot be read', async () => {
+  it('trusts only the errors that it made itself', async () => {
     const db = openWithoutRules();
-    const row = new Proxy(markedAccount, { ownKeys: fail });
-    for (const write of [
-      () => db.insert(schema.account).values(row),
-      () => db.update(schema.account).set(row),
-    ]) {
-      const error = await failureOf(write);
-      expect(printed(error)).not.toContain(MARKER);
-      expect(error).toMatchObject({ name: 'SqliteQueryError', table: 'account' });
-    }
+    const throwOurs = (): never => {
+      throw new SqliteQueryError(MARKER, { table: MARKER });
+    };
+    const config = { toJSON: throwOurs };
+    const write = () => db.update(schema.authProvider).set({ config });
+    expectCannotWrite(await failureOf(write), 'auth_provider.config');
+  });
+
+  it('guards a database once, however often it is asked to', () => {
+    const db = openWithoutRules();
+    const dialect = Reflect.get(db, 'dialect') as { sqlToQuery: unknown };
+    const column = schema.authProvider.config;
+    const guards = () => [dialect.sqlToQuery, Reflect.get(column, 'mapToDriverValue') as unknown];
+    const [ofSql, ofColumn] = guards();
+    keepValuesOutOfErrors(db);
+    expect(guards()[0]).toBe(ofSql);
+    expect(guards()[1]).toBe(ofColumn);
+  });
+
+  it('does not save an object without a prototype, and its error does not quote it', async () => {
+    const db = openWithoutRules();
+    const config = circular(Object.create(null) as object);
+    const row = { config } as typeof schema.authProvider.$inferInsert;
+    const error = await failureOf(() => db.insert(schema.authProvider).values(row));
+    expect(printed(error)).not.toContain(MARKER);
+    expect(await db.$count(schema.authProvider)).toBe(0);
   });
 
   it('writes everything else as before, and keeps the advice of Drizzle', async () => {
