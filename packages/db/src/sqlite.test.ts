@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { asAccountId, asPersonId } from '@unlisted/core';
 import { FakeClock } from '@unlisted/testing';
 import Database from 'better-sqlite3';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
 import { openSqlite, type SqliteAppDatabase } from './sqlite.js';
@@ -206,6 +206,44 @@ describe('[migrations] SQLite start-up', () => {
       ).close();
 
       await expect(setup.open()).rejects.toThrow('newer or different version of Unlisted');
+    });
+  });
+});
+
+/** SQLite's number for "full": every commit waits until the disk has it. */
+const FULL = 2;
+
+describe('[database] SQLite synchronous setting', () => {
+  it('is full at the first start and at every later one, also after restoring a copy', async () => {
+    await withDatabaseFile(async ({ path, open }) => {
+      const settingAtStart = async (): Promise<unknown> => {
+        const { db, close } = await open();
+        const setting = db.get(sql`PRAGMA synchronous`);
+        await close();
+        return setting;
+      };
+      expect(await settingAtStart()).toEqual({ synchronous: FULL });
+      expect(await settingAtStart()).toEqual({ synchronous: FULL });
+      expect(await settingAtStart()).toEqual({ synchronous: FULL });
+      // A copy made before a migration has no write-ahead log.
+      const client = new Database(path);
+      client.pragma('journal_mode = DELETE');
+      client.close();
+      expect(await settingAtStart()).toEqual({ synchronous: FULL });
+      expect(await settingAtStart()).toEqual({ synchronous: FULL });
+    });
+  });
+
+  it('is already full while a later start migrates', async () => {
+    await withDatabaseFile(async (setup) => {
+      await createWithData(setup);
+      await addMigration(setup.migrationsFolder, '0001_later', [
+        'CREATE TABLE seen AS SELECT synchronous FROM pragma_synchronous',
+      ]);
+      const { db, close } = await setup.open();
+      const seen = db.all(sql`SELECT synchronous FROM seen`);
+      await close();
+      expect(seen).toEqual([{ synchronous: FULL }]);
     });
   });
 });
