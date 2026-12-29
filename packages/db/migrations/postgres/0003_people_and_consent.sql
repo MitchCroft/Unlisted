@@ -21,7 +21,8 @@ ALTER TABLE "person" ADD COLUMN "profile_version" integer DEFAULT 0 NOT NULL;-->
 ALTER TABLE "person" ADD COLUMN "starting_set" text DEFAULT 'people-search' NOT NULL;--> statement-breakpoint
 ALTER TABLE "person" ADD COLUMN "folder_made_at" timestamp (3) with time zone;--> statement-breakpoint
 ALTER TABLE "consent" ADD CONSTRAINT "consent_person_id_person_id_fk" FOREIGN KEY ("person_id") REFERENCES "public"."person"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
--- Written by hand, because drizzle-kit knows no triggers. A consent never changes.
+-- Written by hand, because drizzle-kit knows no triggers. A consent never changes, and goes only
+-- when the person does: by then the person is not there any more.
 CREATE FUNCTION "consent_not_changed"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
 	RAISE EXCEPTION 'A consent cannot be changed';
@@ -30,3 +31,15 @@ $$;
 --> statement-breakpoint
 CREATE TRIGGER "consent_not_changed" BEFORE UPDATE ON "consent"
 FOR EACH ROW EXECUTE FUNCTION "consent_not_changed"();
+--> statement-breakpoint
+CREATE FUNCTION "consent_not_deleted"() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	IF EXISTS (SELECT 1 FROM "public"."person" WHERE "id" = OLD."person_id") THEN
+		RAISE EXCEPTION 'A consent cannot be deleted while the person is there';
+	END IF;
+	RETURN OLD;
+END;
+$$;
+--> statement-breakpoint
+CREATE TRIGGER "consent_not_deleted" BEFORE DELETE ON "consent"
+FOR EACH ROW EXECUTE FUNCTION "consent_not_deleted"();

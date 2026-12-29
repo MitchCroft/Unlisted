@@ -13,6 +13,40 @@ export interface NewPerson extends PersonSettings {
   readonly consent: NewConsent | undefined;
 }
 
+export interface ProfileChange {
+  readonly profile: PersonProfile;
+  /** The consent to these details. */
+  readonly consent?: NewConsent | undefined;
+  /**
+   * The owner, when they make the change themselves. Then it is refused when it would make the person
+   * the same as another of theirs. When somebody else makes it, leave this out, and nobody is compared:
+   * a refusal would tell them whom else the owner has.
+   */
+  readonly owner?: AccountId | undefined;
+}
+
+export type ProfileSaved =
+  | 'saved'
+  /** Nothing was changed, because the person is not as the caller took them to be, or not there. */
+  | 'not-current'
+  /** Nothing was changed: with these details the person would be the same as this other one. */
+  | { readonly sameAs: PersonId };
+
+/**
+ * Something stored about a person is damaged, so nobody can tell what it was. All else about them, and
+ * everybody else, can still be used. Holds no stored value.
+ */
+export class UnreadablePersonError extends Error {
+  constructor(
+    readonly personId: PersonId,
+    /** The first damaged column that was found, with its table: `person.other_emails`. */
+    readonly column: string,
+    options?: { readonly cause: unknown },
+  ) {
+    super('The record of a person cannot be read', options);
+  }
+}
+
 /**
  * The people in the database, with their consents. It does not check who may see or change a person:
  * `People` does that for requests, and the job runner for jobs. Use nothing else to get here.
@@ -28,21 +62,24 @@ export interface PersonRepository {
    * added at the same moment. It then returns the id of that one, and otherwise the new id.
    */
   add(person: NewPerson): Promise<PersonId>;
+  /** Fails with an `UnreadablePersonError` when what is stored is damaged. */
   find(personId: PersonId): Promise<Person | undefined>;
   /** Everybody whom the account owns or was given a right to, in the order of their ids. */
   listFor(accountId: AccountId): Promise<readonly PersonId[]>;
   /**
    * Replaces the profile that has the version `basedOn`, and saves the consent to the new one. Earlier
    * consents stay as they are and no longer count. A display name that was the name in the old profile
-   * becomes the new name. False, with nothing changed, when there is no such person or their profile
-   * has another version by now.
+   * becomes the new name. `not-current` when there is no such person or their profile has another
+   * version by now.
    */
-  changeProfile(
-    personId: PersonId,
-    basedOn: number,
-    profile: PersonProfile,
-    consent: NewConsent | undefined,
-  ): Promise<boolean>;
+  changeProfile(personId: PersonId, basedOn: number, change: ProfileChange): Promise<ProfileSaved>;
+  /**
+   * Enters a person anew whom `find` cannot read. The profile gets a version that no consent was ever
+   * given for, so none of them counts, and the settings are those of a new person. The owner, the
+   * rights of others, the consents and the record of the folder stay. `not-current` when there is no
+   * such person or they can be read by now.
+   */
+  replaceUnreadable(personId: PersonId, change: ProfileChange): Promise<ProfileSaved>;
   /** Changes what is given and leaves the rest. False when there is no such person. */
   changeSettings(personId: PersonId, settings: Partial<PersonSettings>): Promise<boolean>;
   /**
@@ -50,7 +87,10 @@ export interface PersonRepository {
    * is no such person or their profile has another version by now.
    */
   addConsent(personId: PersonId, basedOn: number, consent: NewConsent): Promise<boolean>;
-  /** Every consent that was ever given for the person, oldest first. */
+  /**
+   * Every consent that was ever given for the person, oldest first. Fails with an
+   * `UnreadablePersonError` when one of them is damaged.
+   */
   listConsents(personId: PersonId): Promise<readonly Consent[]>;
 
   /** Everybody whose folder has not been recorded, in the order of their ids. */

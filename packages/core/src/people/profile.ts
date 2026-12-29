@@ -131,8 +131,12 @@ function checkOtherEmails(
   return [...found.values()];
 }
 
-/** The same for two spellings that differ only in capitals, or in how an accent is stored. */
-const fold = (text: string): string => text.normalize('NFC').toLowerCase();
+/** The same for two spellings that look the same but for the capitals: some characters nobody sees. */
+const fold = (text: string): string =>
+  text
+    .replace(/\p{Cf}/gu, '')
+    .normalize('NFC')
+    .toLowerCase();
 
 /** Somebody with the same name and the same address for requests: adding them again is a mistake. */
 export function isSamePerson(

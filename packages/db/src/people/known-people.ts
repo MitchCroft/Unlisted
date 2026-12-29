@@ -14,7 +14,7 @@ export class SqliteKnownPeople implements KnownPeople {
   async folderStatus(personId: PersonId): Promise<FolderStatus> {
     const { person } = sqliteSchema;
     const rows = await this.db
-      .select({ madeAt: person.folderMadeAt })
+      .select({ madeAt: sql<unknown>`${person.folderMadeAt}` })
       .from(person)
       .where(eq(person.id, personId));
     return statusOf(rows[0]);
@@ -47,7 +47,7 @@ export class PostgresKnownPeople implements KnownPeople {
   async folderStatus(personId: PersonId): Promise<FolderStatus> {
     const { person } = postgresSchema;
     const rows = await this.db
-      .select({ madeAt: person.folderMadeAt })
+      .select({ madeAt: sql<unknown>`${person.folderMadeAt}` })
       .from(person)
       .where(eq(person.id, personId));
     return statusOf(rows[0]);
@@ -75,6 +75,7 @@ export class PostgresKnownPeople implements KnownPeople {
 const firstTime = (now: ReturnType<typeof sql.param>) =>
   sql<Date>`coalesce(folder_made_at, ${now})`;
 
+/** Any time says that there was a folder, also one that is damaged, so it comes as it is stored. */
 function statusOf(row: { readonly madeAt: unknown } | undefined): FolderStatus {
   if (row === undefined) return 'unknown-person';
   return row.madeAt === null ? 'never-made' : 'made';

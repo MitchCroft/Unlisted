@@ -1,12 +1,17 @@
 import type { AccessDecision, AccessService, Actor } from '../access/authorise.js';
 import { asPersonId, type PersonId } from '../ids.js';
 import type { PlaceList } from '../places/places.js';
-import type { PersonRight } from '../ports/access-repository.js';
 import type { Clock } from '../ports/clock.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import type { Logger } from '../ports/logger.js';
 import type { PersonFolders } from '../ports/person-folders.js';
-import type { NewConsent, NewPerson, PersonRepository } from '../ports/person-repository.js';
+import {
+  UnreadablePersonError,
+  type NewConsent,
+  type NewPerson,
+  type PersonRepository,
+  type ProfileSaved,
+} from '../ports/person-repository.js';
 import { describeError, makeFolderOnce } from './person-folder.js';
 import type {
   Consent,
@@ -45,14 +50,14 @@ export interface ProfileInput {
   readonly profile: unknown;
   /** The person was asked whether the place is right, and said yes. */
   readonly placeConfirmed?: boolean;
-  /** Given together with these details, so that nobody has to be asked twice. */
+  /** Given together with these details, so that nobody has to be asked twice. Only by the owner. */
   readonly consent?: AgreedTo;
 }
 
 export interface NewPersonInput extends ProfileInput, Partial<PersonSettings> {}
 
-/** `Person.profileVersion` of the details that were on the screen. */
 interface BasedOn {
+  /** `Person.profileVersion` of the details that were on the screen. 0 when there were none. */
   readonly basedOn: number;
 }
 
@@ -61,9 +66,18 @@ export interface Refused {
   readonly reason: Extract<AccessDecision, { readonly allowed: false }>['reason'];
 }
 
+/** The record of the person is damaged. `changeProfile` with all of their details repairs it. */
+export interface Unreadable {
+  readonly ok: false;
+  readonly reason: 'unreadable';
+}
+
 export type PersonResult =
   | { readonly ok: true; readonly person: Person }
   | Refused
+  | Unreadable
+  /** Nothing was saved. For now only the account that owns a person can consent for them. */
+  | { readonly ok: false; readonly reason: 'only-owner-consents' }
   | {
       readonly ok: false;
       readonly reason: 'invalid';
@@ -77,21 +91,36 @@ export type PersonResult =
     }
   /** Nothing was saved: the details are other ones by now. Show them, and ask again. */
   | { readonly ok: false; readonly reason: 'changed-since'; readonly person: Person }
-  /** Only from `add`: this account has added the same person before. */
-  | { readonly ok: false; readonly reason: 'already-added'; readonly personId: PersonId };
+  /** Nothing was saved: this account has the same person already. */
+  | { readonly ok: false; readonly reason: 'already-added'; readonly personId: PersonId }
+  /** Only from `add`: the log says why. Adding the same person again goes on from there. */
+  | { readonly ok: false; readonly reason: 'folder-failed' };
 
-export type ConsentsResult = { readonly ok: true; readonly consents: readonly Consent[] } | Refused;
+export type ConsentsResult =
+  { readonly ok: true; readonly consents: readonly Consent[] } | Refused | Unreadable;
+
+export interface PeopleList {
+  readonly people: readonly Person[];
+  /** Whom the actor may see as well, but whose record is damaged. */
+  readonly unreadable: readonly PersonId[];
+}
 
 const NO_SUCH_PERSON: Refused = { ok: false, reason: 'no_such_person' };
+const ONLY_OWNER_CONSENTS = { ok: false, reason: 'only-owner-consents' } as const;
+const FOLDER_FAILED = { ok: false, reason: 'folder-failed' } as const;
 
 /**
  * The people whose data is removed: who may see them, what may be saved, and their folders. Everything
  * that a request does with a person goes through here. Each method asks the one access check first
  * (docs/design.md, isolation rule 2), and says nothing else to those it refuses.
  *
- * Methods throw only the errors of the database and of `PersonFolders`.
+ * Methods throw only the errors of the database, which are for the caller to log. What they answer with
+ * a result is in the log already, if it was a failure.
  */
 export class People {
+  /** Which damaged records are in the log. One that can be read again is taken out. */
+  private readonly reported = new Map<string, string>();
+
   constructor(private readonly parts: PeopleParts) {}
 
   /**
@@ -100,7 +129,7 @@ export class People {
    * there. If the folder cannot be made, the person is taken back.
    */
   async add(actor: Actor, input: NewPersonInput): Promise<PersonResult> {
-    const { folders, ids, places } = this.parts;
+    const { folders, ids, logger, places } = this.parts;
     const details = checkProfile(input.profile, places);
     const settings = checkSettings(input);
     const consent = this.checkConsent(actor, input.consent);
@@ -123,48 +152,65 @@ export class People {
     });
     if (personId !== id) {
       // Their folder may still be missing, when the app stopped the first time.
-      await makeFolderOnce(folders, personId);
+      try {
+        await makeFolderOnce(folders, personId);
+      } catch (error) {
+        logger.error(
+          'The folder of somebody who was added before could not be made. Nothing is sent for them',
+          describeError(error),
+        );
+        return FOLDER_FAILED;
+      }
       return { ok: false, reason: 'already-added', personId };
     }
-    await this.makeFolderOrTakeBack(id);
-    return this.find(actor, id);
+    return (await this.makeFolderOrTakeBack(id)) ? this.find(actor, id) : FOLDER_FAILED;
   }
 
   /** Everybody the actor may see. An admin sees no more than others do. */
-  async list(actor: Actor): Promise<readonly Person[]> {
+  async list(actor: Actor): Promise<PeopleList> {
     const people: Person[] = [];
+    const unreadable: PersonId[] = [];
     for (const personId of await this.parts.repository.listFor(actor.accountId)) {
       const result = await this.find(actor, personId);
       if (result.ok) people.push(result.person);
+      // Anybody else was removed, or is not for this actor any more, since the list was made.
+      else if (result.reason === 'unreadable') unreadable.push(personId);
     }
-    return people;
+    return { people, unreadable };
   }
 
   async find(actor: Actor, personId: PersonId): Promise<PersonResult> {
-    const refused = await this.refuse(actor, personId, 'view');
-    return refused ?? found(await this.parts.repository.find(personId));
+    const decision = await this.parts.access.authorise(actor, personId, 'view');
+    return decision.allowed ? this.read(personId) : refused(decision);
   }
 
   /**
    * Replaces the details that letters state. Any change of them ends the consent, unless a new one comes
    * with it. Details that are the same as before change nothing.
+   *
+   * For a person whose record is damaged this enters them anew, with the settings of a new person. No
+   * earlier consent counts after that, even if the details are the same: nobody can tell what it was
+   * given for.
    */
   async changeProfile(
     actor: Actor,
     personId: PersonId,
     input: ProfileInput & BasedOn,
   ): Promise<PersonResult> {
-    const { repository, places } = this.parts;
-    const refused = await this.refuse(actor, personId, 'manage');
-    if (refused !== undefined) return refused;
+    const { access, repository, places } = this.parts;
+    const decision = await access.authorise(actor, personId, 'manage');
+    if (!decision.allowed) return refused(decision);
+    const isOwner = decision.via === 'owner';
+    if (input.consent !== undefined && !isOwner) return ONLY_OWNER_CONSENTS;
     const details = checkProfile(input.profile, places);
     const consent = this.checkConsent(actor, input.consent);
     if (!details.ok || !consent.ok) return invalid(details, consent);
 
-    const person = await repository.find(personId);
-    if (person === undefined) return NO_SUCH_PERSON;
-    if (person.profile !== undefined && isSameProfile(person.profile, details.profile)) {
-      if (consent.consent === undefined) return found(person);
+    const current = await this.read(personId);
+    if (!current.ok && current.reason !== 'unreadable') return current;
+    const profile = current.ok ? current.person.profile : undefined;
+    if (profile !== undefined && isSameProfile(profile, details.profile)) {
+      if (consent.consent === undefined) return current;
       return this.answer(
         personId,
         await repository.addConsent(personId, input.basedOn, consent.consent),
@@ -173,9 +219,16 @@ export class People {
     if (details.unclear !== undefined && input.placeConfirmed !== true) {
       return { ok: false, reason: 'confirm-place', unclear: details.unclear };
     }
+    const change = {
+      profile: details.profile,
+      consent: consent.consent,
+      owner: isOwner ? actor.accountId : undefined,
+    };
     return this.answer(
       personId,
-      await repository.changeProfile(personId, input.basedOn, details.profile, consent.consent),
+      current.ok
+        ? await repository.changeProfile(personId, input.basedOn, change)
+        : await repository.replaceUnreadable(personId, change),
     );
   }
 
@@ -185,29 +238,36 @@ export class People {
     personId: PersonId,
     settings: Partial<PersonSettings>,
   ): Promise<PersonResult> {
-    const refused = await this.refuse(actor, personId, 'manage');
-    if (refused !== undefined) return refused;
+    const { access, repository } = this.parts;
+    const decision = await access.authorise(actor, personId, 'manage');
+    if (!decision.allowed) return refused(decision);
     const checked = checkSettings(settings);
     if (!checked.ok) return invalid(checked);
-    await this.parts.repository.changeSettings(personId, checked.settings);
-    return found(await this.parts.repository.find(personId));
+    const current = await this.read(personId);
+    if (!current.ok) return current;
+    await repository.changeSettings(personId, checked.settings);
+    return this.read(personId);
   }
 
-  /** Consent to the details that the person was looking at, which `basedOn` names. */
+  /**
+   * Consent to the details that were on the screen, which `basedOn` names. Only from the owner, also as
+   * a parent or guardian, until it is decided who else may (docs/architecture/decisions, 0010).
+   */
   async giveConsent(
     actor: Actor,
     personId: PersonId,
     given: AgreedTo & BasedOn,
   ): Promise<PersonResult> {
-    const { repository } = this.parts;
-    const refused = await this.refuse(actor, personId, 'manage');
-    if (refused !== undefined) return refused;
+    const { access, repository } = this.parts;
+    const decision = await access.authorise(actor, personId, 'manage');
+    if (!decision.allowed) return refused(decision);
+    if (decision.via !== 'owner') return ONLY_OWNER_CONSENTS;
     const checked = this.checkConsent(actor, given);
     if (!checked.ok) return invalid(checked);
 
-    const person = await repository.find(personId);
-    if (person === undefined) return NO_SUCH_PERSON;
-    if (person.profile === undefined || checked.consent === undefined) {
+    const current = await this.read(personId);
+    if (!current.ok) return current;
+    if (current.person.profile === undefined || checked.consent === undefined) {
       const problems = new Problems();
       problems.add('profile', 'noDetails');
       return { ok: false, reason: 'invalid', problems: problems.list };
@@ -220,18 +280,45 @@ export class People {
 
   /** Every consent there ever was, oldest first, also those that no longer count. */
   async listConsents(actor: Actor, personId: PersonId): Promise<ConsentsResult> {
-    const refused = await this.refuse(actor, personId, 'view');
-    if (refused !== undefined) return refused;
-    return { ok: true, consents: await this.parts.repository.listConsents(personId) };
+    const { access, repository } = this.parts;
+    const decision = await access.authorise(actor, personId, 'view');
+    if (!decision.allowed) return refused(decision);
+    return this.unlessDamaged(`consents of ${personId}`, async () => ({
+      ok: true,
+      consents: await repository.listConsents(personId),
+    }));
   }
 
-  private async refuse(
-    actor: Actor,
-    personId: PersonId,
-    right: PersonRight,
-  ): Promise<Refused | undefined> {
-    const decision = await this.parts.access.authorise(actor, personId, right);
-    return decision.allowed ? undefined : { ok: false, reason: decision.reason };
+  private read(personId: PersonId): Promise<PersonResult> {
+    return this.unlessDamaged(personId, async () =>
+      found(await this.parts.repository.find(personId)),
+    );
+  }
+
+  /**
+   * What `read` answers, or that a record is damaged. The log gets one entry for that, and the next one
+   * only when something else is damaged or after it could be read again: a screen may ask often.
+   */
+  private async unlessDamaged<Answer>(
+    what: string,
+    read: () => Promise<Answer>,
+  ): Promise<Answer | Unreadable> {
+    try {
+      const answer = await read();
+      this.reported.delete(what);
+      return answer;
+    } catch (error) {
+      if (!(error instanceof UnreadablePersonError)) throw error;
+      const { personId, column, cause } = error;
+      if (this.reported.get(what) !== column) {
+        this.reported.set(what, column);
+        this.parts.logger.error(
+          'What is stored about a person cannot be read. Nobody else is affected',
+          { personId, column, ...describeError(cause ?? error) },
+        );
+      }
+      return { ok: false, reason: 'unreadable' };
+    }
   }
 
   /** Who gives a consent and when is never taken from the request. */
@@ -251,10 +338,14 @@ export class People {
     return { ok: true, consent: { givenBy: actor.accountId, givenAt, givenFor, wording } };
   }
 
-  /** The new state after a save, or that somebody else was first when nothing was saved. */
-  private async answer(personId: PersonId, isSaved: boolean): Promise<PersonResult> {
-    const person = await this.parts.repository.find(personId);
-    return isSaved || person === undefined ? found(person) : changedSince(person);
+  /** The new state after a save, or why nothing was saved. */
+  private async answer(personId: PersonId, saved: ProfileSaved | boolean): Promise<PersonResult> {
+    if (typeof saved === 'object') {
+      return { ok: false, reason: 'already-added', personId: saved.sameAs };
+    }
+    const now = await this.read(personId);
+    if (!now.ok || saved === true || saved === 'saved') return now;
+    return { ok: false, reason: 'changed-since', person: now.person };
   }
 
   private async save(actor: Actor, person: NewPerson): Promise<PersonId> {
@@ -263,31 +354,39 @@ export class People {
     } catch (error) {
       // The person may be there all the same, when only the answer was lost. This asks as the actor, so
       // that it never finds somebody else's person who has the same id.
+      // If this fails too, the first error is passed on, and says the same.
       const saved = await this.find(actor, person.id).catch(() => undefined);
       if (saved?.ok !== true) throw error;
+      this.parts.logger.warn(
+        'Saving a new person gave an error, but they were saved. Adding them goes on',
+        describeError(error),
+      );
       return person.id;
     }
   }
 
-  private async makeFolderOrTakeBack(personId: PersonId): Promise<void> {
+  /** Whether the person has a folder now. */
+  private async makeFolderOrTakeBack(personId: PersonId): Promise<boolean> {
     const { repository, folders, logger } = this.parts;
     try {
       await makeFolderOnce(folders, personId);
+      return true;
     } catch (error) {
+      const cause = describeError(error);
       try {
         if (!(await repository.removeWithoutFolder(personId))) {
-          logger.warn('Adding a person failed after their folder was made', describeError(error));
-          return;
+          logger.warn('Adding a person failed after their folder was made', cause);
+          return true;
         }
+        logger.error('A person was not added: their folder could not be made', cause);
       } catch (removal) {
         logger.error(
-          'A person without a folder could not be taken back. They are still there, and nothing is ' +
-            'sent for them. The app makes the folder at the next start',
-          describeError(removal),
+          'A person is there without a folder: it could not be made, and they could not be taken ' +
+            'back. Nothing is sent for them. The app makes the folder at the next start',
+          { ...cause, takingBack: describeError(removal) },
         );
       }
-      logger.error('A person was not added: their folder could not be made', describeError(error));
-      throw error;
+      return false;
     }
   }
 }
@@ -340,8 +439,7 @@ function invalid(
 const found = (person: Person | undefined): PersonResult =>
   person === undefined ? NO_SUCH_PERSON : { ok: true, person };
 
-const changedSince = (person: Person): PersonResult => ({
+const refused = ({ reason }: Extract<AccessDecision, { readonly allowed: false }>): Refused => ({
   ok: false,
-  reason: 'changed-since',
-  person,
+  reason,
 });

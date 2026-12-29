@@ -1,4 +1,4 @@
-import { asAccountId, asPersonId, isSamePerson } from '@unlisted/core';
+import { UnreadablePersonError, asAccountId, asPersonId, isSamePerson } from '@unlisted/core';
 import type {
   Consent,
   NewConsent,
@@ -14,6 +14,22 @@ import type * as schema from '../schema/sqlite.js';
 /** The same in both databases; a test keeps their schemas in step. */
 type PersonRow = typeof schema.person.$inferSelect;
 type ConsentRow = typeof schema.consent.$inferSelect;
+/** What `toPerson` needs. Damage in any other column does not matter to it, so none is read. */
+type ReadRow = Pick<
+  PersonRow,
+  | 'id'
+  | 'displayName'
+  | 'fullName'
+  | 'email'
+  | 'otherEmails'
+  | 'replyOnly'
+  | 'city'
+  | 'region'
+  | 'country'
+  | 'jurisdiction'
+  | 'profileVersion'
+  | 'startingSet'
+>;
 
 /** The consent that was given last. Another one counts only when that is for the same details. */
 export const lastConsent = sql<number>`(
@@ -46,7 +62,9 @@ function profileColumns(profile: PersonProfile): {
 /** The first version of the details. Version 0 has none. */
 const FIRST = 1;
 
-export function addedPerson(person: NewPerson): ReturnType<typeof profileColumns> & {
+type ProfileColumns = ReturnType<typeof profileColumns>;
+
+export function addedPerson(person: NewPerson): ProfileColumns & {
   id: PersonId;
   ownerAccountId: string;
   displayName: string;
@@ -71,12 +89,33 @@ export function addedPerson(person: NewPerson): ReturnType<typeof profileColumns
 export function changedProfile(
   basedOn: number,
   profile: PersonProfile,
-): ReturnType<typeof profileColumns> & { displayName: SQL; profileVersion: number } {
+): ProfileColumns & { displayName: SQL; profileVersion: number } {
   return {
     // The columns on the right have their old values here.
     displayName: sql`case when display_name = full_name then ${profile.name} else display_name end`,
     ...profileColumns(profile),
     profileVersion: basedOn + 1,
+  };
+}
+
+/**
+ * Writes every column that `toPerson` reads, because any of them may be the damaged one. `versions` are
+ * all versions of the profile that anything was ever stored for, as they are in the database: a new one
+ * that is higher than each of them makes no earlier consent count. Whatever else comes to keep a version
+ * has to be among them.
+ */
+export function replacedPerson(
+  versions: readonly unknown[],
+  profile: PersonProfile,
+): ProfileColumns &
+  Pick<PersonRow, 'displayName' | 'startingSet' | 'reviewMode' | 'profileVersion'> {
+  const known = versions.filter((version): version is number => Number.isSafeInteger(version));
+  return {
+    displayName: profile.name,
+    ...profileColumns(profile),
+    startingSet: 'people-search',
+    reviewMode: 'every_batch',
+    profileVersion: Math.max(0, ...known) + 1,
   };
 }
 
@@ -106,19 +145,29 @@ export function addedConsent(
   return { personId, number, profileVersion, givenBy, givenAt, givenFor, wording };
 }
 
-/** The person among these who is the same as the new one. */
-export function samePerson(
-  own: readonly Pick<PersonRow, 'id' | 'fullName' | 'email'>[],
+/**
+ * Another person of the account whom these details make the same as the one with `personId`. Nobody, if
+ * they are the same already. The names come as they are stored: one that is damaged cannot be compared,
+ * and must not get in the way of the others.
+ */
+export function sameAsAnother(
+  own: readonly { readonly id: string; readonly fullName: unknown; readonly email: unknown }[],
+  personId: PersonId,
   profile: PersonProfile,
 ): PersonId | undefined {
-  const same = own.find(
-    ({ fullName, email }) =>
-      fullName !== null && email !== null && isSamePerson({ name: fullName, email }, profile),
+  const same = own.filter(
+    ({ fullName: name, email }) =>
+      typeof name === 'string' &&
+      typeof email === 'string' &&
+      isSamePerson({ name, email }, profile),
   );
-  return same === undefined ? undefined : asPersonId(same.id);
+  const [first] = same;
+  return first === undefined || same.some(({ id }) => id === personId)
+    ? undefined
+    : asPersonId(first.id);
 }
 
-export function toPerson(row: PersonRow, consent: ConsentRow | null): Person {
+export function toPerson(row: ReadRow, consent: ConsentRow | null): Person {
   const profile = toProfile(row);
   return {
     id: asPersonId(row.id),
@@ -132,9 +181,13 @@ export function toPerson(row: PersonRow, consent: ConsentRow | null): Person {
   };
 }
 
-function toProfile(row: PersonRow): PersonProfile | undefined {
+function toProfile(row: ReadRow): PersonProfile | undefined {
   const { fullName, email, otherEmails, city, region, country, jurisdiction } = row;
   if (fullName === null || email === null || jurisdiction === null) return undefined;
+  // Both databases take any JSON here.
+  if (!isListOfTexts(otherEmails)) {
+    throw new UnreadablePersonError(asPersonId(row.id), 'person.other_emails');
+  }
   return {
     name: fullName,
     email,
@@ -146,6 +199,9 @@ function toProfile(row: PersonRow): PersonProfile | undefined {
     place: jurisdiction,
   };
 }
+
+const isListOfTexts = (value: unknown): boolean =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string');
 
 export const toConsent = ({
   givenBy,
