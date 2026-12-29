@@ -813,6 +813,10 @@ describe('[error-replies] a failure once the answer is on its way', () => {
   const post =
     `POST /thing/${MARKER} HTTP/1.1\r\nhost: localhost\r\n` +
     'content-type: application/json\r\ncontent-length: 2\r\n\r\n""';
+  /** The first part of an upload whose rest never comes. */
+  const halfAnUpload =
+    `POST /thing/${MARKER} HTTP/1.1\r\nhost: localhost\r\n` +
+    `content-type: application/octet-stream\r\ncontent-length: 100000\r\n\r\n${MARKER}`;
 
   /** Asks and leaves, before the answer or in the middle of it, and gives what is logged. */
   async function leave(
@@ -823,6 +827,10 @@ describe('[error-replies] a failure once the answer is on its way', () => {
   ) {
     const { app, logger } = setup();
     let gone: Promise<unknown> = Promise.resolve();
+    // Leaves the reading of an upload to the handler.
+    app.addContentTypeParser('application/octet-stream', (_request, _upload, done) => {
+      done(null, null);
+    });
     app.route({
       ...open,
       ...hook,
@@ -1093,6 +1101,16 @@ describe('[error-replies] a failure once the answer is on its way', () => {
       ({ signal }) => waitOn(AbortSignal.any([signal, new AbortController().signal])),
     ],
     [
+      'handler that passes the reason on to a controller of its own',
+      ({ signal }) => {
+        const own = new AbortController();
+        signal.addEventListener('abort', () => {
+          own.abort(signal.reason);
+        });
+        return waitOn(own.signal);
+      },
+    ],
+    [
       'handler that throws the reason of the signal itself',
       async ({ raw, signal }) => {
         await until(raw, 'close');
@@ -1218,6 +1236,167 @@ describe('[error-replies] a failure once the answer is on its way', () => {
     const { entries } = await leaveAtWork(work, { when: 'during' });
     expect(entries).toEqual([entry('A request failed', aborted)]);
   });
+
+  // The access check refuses a body on a route that declares none. This one hands over no fields.
+  const upload = { hook: { schema: { body: { type: 'null' } } }, text: halfAnUpload };
+  /** Takes in a part at a time, and never fails by itself. */
+  const store = () =>
+    new Writable({
+      write: (_part, _encoding, done) => {
+        done();
+      },
+    });
+
+  it.each<[string, Work, 'before' | 'during']>([
+    [
+      'reads it part by part',
+      async ({ raw }) => {
+        const parts: unknown[] = [];
+        for await (const part of raw) parts.push(part);
+        return parts.length;
+      },
+      'before',
+    ],
+    ['passes it on', ({ raw }) => pipeline(raw, store()), 'before'],
+    [
+      'has started its answer',
+      ({ raw }, reply) => {
+        reply.raw.writeHead(200).write('first');
+        return pipeline(raw, store());
+      },
+      'during',
+    ],
+    [
+      'answers with what it reads',
+      ({ raw }, reply) => {
+        reply.raw.writeHead(200);
+        return pipeline(raw, reply.raw);
+      },
+      'during',
+    ],
+  ])(
+    'is not made up when the person leaves halfway through an upload and the handler %s',
+    async (_name, work, when) => {
+      for (const how of ['destroy', 'resetAndDestroy'] as const) {
+        const left = await leaveAtWork(work, { ...upload, when, how });
+        expect(left).toEqual({ entries: [], asked: 1 });
+      }
+    },
+  );
+
+  const hungUp = { error: 'Error', code: 'ECONNRESET' };
+
+  it.each<[string, Work, 'before' | 'during', object]>([
+    [
+      'with another error after the person left',
+      async ({ raw }) => {
+        await until(raw, 'close');
+        throw queryError();
+      },
+      'before',
+      {},
+    ],
+    [
+      'with an error like that of leaving, about another connection',
+      async ({ raw }) => {
+        await until(raw, 'close');
+        throw connectionError();
+      },
+      'before',
+      hungUp,
+    ],
+    [
+      'because the place that it writes to broke',
+      ({ raw }, reply) => {
+        reply.raw.writeHead(200).write('first');
+        const broken = new Writable({
+          write: (_part, _encoding, done) => {
+            done(connectionError());
+          },
+        });
+        return pipeline(raw, broken);
+      },
+      'during',
+      hungUp,
+    ],
+    [
+      'because it cuts the connection itself',
+      ({ raw }) => {
+        const reading = pipeline(raw, store());
+        raw.socket.destroy();
+        return reading;
+      },
+      'during',
+      hungUp,
+    ],
+    [
+      'because it cuts the connection when the disk is full',
+      ({ raw }) => {
+        const reading = pipeline(raw, store());
+        const full = Object.assign(new Error(MARKER), { code: 'ENOSPC', syscall: 'write' });
+        raw.socket.destroy(full);
+        return reading;
+      },
+      'during',
+      hungUp,
+    ],
+    [
+      'because it cuts the connection with the error of a client that lost its server',
+      ({ raw }) => {
+        const reading = pipeline(raw, store());
+        raw.socket.destroy(Object.assign(new Error(MARKER), { code: 'ECONNRESET' }));
+        return reading;
+      },
+      'during',
+      hungUp,
+    ],
+    [
+      'because the place that it writes to closed too early, and the person leaves meanwhile',
+      async ({ raw }, reply) => {
+        const left = until(reply.raw, 'close');
+        reply.raw.writeHead(200).write('first');
+        const closing = new Writable({
+          write: () => {
+            closing.destroy();
+          },
+        });
+        try {
+          await pipeline(raw, closing);
+        } finally {
+          await left;
+        }
+      },
+      'during',
+      stopped,
+    ],
+    [
+      'because it breaks off the request over another connection',
+      ({ raw }) => {
+        const reading = pipeline(raw, store());
+        raw.destroy(connectionError());
+        return reading;
+      },
+      'during',
+      hungUp,
+    ],
+    [
+      'because it breaks off the answer over another connection',
+      ({ raw }, reply) => {
+        const reading = pipeline(raw, store());
+        reply.raw.destroy(connectionError());
+        return reading;
+      },
+      'during',
+      hungUp,
+    ],
+  ])(
+    'is logged once when a handler that reads an upload fails %s',
+    async (_name, work, when, fields) => {
+      const { entries, asked } = await leaveAtWork(work, { ...upload, when });
+      expect(asked).toBe(1);
+      expect(entries).toEqual([entry('A request failed', { method: 'POST', ...fields })]);
+    },
+  );
 
   it.each<[string, (signal: AbortSignal) => unknown, object]>([
     [
