@@ -6,6 +6,7 @@ import type {
   PreparedQueryConfig,
 } from 'drizzle-orm/pg-core';
 import type { TablesRelationalConfig } from 'drizzle-orm/relations';
+import { guardColumns, guardSql, type Refuse } from './unwritable-values.js';
 
 /**
  * A failed query, without the values it carried. Drizzle puts every value in its error, and Postgres
@@ -19,7 +20,7 @@ export class PostgresQueryError extends Error {
   override readonly name = 'PostgresQueryError';
 
   constructor(
-    /** The SQL, with `$1` and so on where the values go. */
+    /** The SQL, with `$1` and so on where the values go. Undefined when it is not known. */
     readonly query: string | undefined,
     /** Postgres's own code, such as `23505`, or the system's, such as `ECONNRESET`. */
     readonly code: string | undefined,
@@ -57,6 +58,16 @@ export function connectionTimeout(what: string, limitMs: number): Error {
   return error;
 }
 
+/** For a value that could not be turned into what is stored, so that nothing was sent. */
+const refuse: Refuse = (reason, table, column) =>
+  new PostgresQueryError(undefined, undefined, table, column, undefined, false, reason);
+
+/**
+ * What a code looks like: `23505` from Postgres, `ECONNRESET` from the system. A value that the driver
+ * turns into text can throw an error of its own, whose code can be anything.
+ */
+const CODE = /^(?:[A-Z][A-Z0-9_]*|[0-9A-Z]{5})$/;
+
 /** `canSave` is false for a query that cannot save anything by itself, such as one in a transaction. */
 function withoutValues(error: unknown, canSave: boolean, query?: string): PostgresQueryError {
   if (error instanceof PostgresQueryError) return error;
@@ -67,15 +78,18 @@ function withoutValues(error: unknown, canSave: boolean, query?: string): Postgr
     const value: unknown = Reflect.get(reason, property);
     return typeof value === 'string' ? value : undefined;
   };
-  const code = text('code');
+  const code = CODE.test(text('code') ?? '') ? text('code') : undefined;
+  const severity = text('severity');
+  // Only the server names these. On any other error they can be anything.
+  const name = (property: string) => (severity === undefined ? undefined : text(property));
   const timeout = reason instanceof Error && connectionTimeouts.has(reason) ? reason : undefined;
   return new PostgresQueryError(
     fromDrizzle ? error.query : query,
     code,
-    text('table'),
-    text('column'),
-    text('constraint'),
-    canSave && timeout === undefined && !refused(code, text('severity')),
+    name('table'),
+    name('column'),
+    name('constraint'),
+    canSave && timeout === undefined && !refused(code, severity),
     timeout?.message,
   );
 }
@@ -124,12 +138,14 @@ const inTransaction = new WeakSet();
 
 /**
  * Makes every query of this database, in and out of transactions, fail with `PostgresQueryError`.
- * The database's session is changed in place, because Drizzle's query builders each hold on to it.
+ * The database's session and the columns of its schema are changed in place, because Drizzle's query
+ * builders each hold on to them. A column still writes what it can write as before.
  */
 export function keepValuesOutOfErrors<Schema extends Record<string, unknown>>(
   db: PgDatabase<PgQueryResultHKT, Schema>,
 ): void {
   guard(db._.session);
+  guardColumns(db._.fullSchema, refuse);
 }
 
 function guard<Schema extends Record<string, unknown>, Tables extends TablesRelationalConfig>(
@@ -137,6 +153,7 @@ function guard<Schema extends Record<string, unknown>, Tables extends TablesRela
 ): void {
   if (guarded.has(session)) return;
   guarded.add(session);
+  guardSql(session, refuse);
 
   const original = {
     prepareQuery: session.prepareQuery.bind(session),
