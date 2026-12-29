@@ -4,6 +4,7 @@ import {
   fsyncSync,
   lstatSync,
   openSync,
+  readSync,
   readdirSync,
   renameSync,
   statSync,
@@ -47,6 +48,7 @@ vi.mock('node:fs', async (importOriginal) => {
     ...actual,
     fsyncSync: vi.fn(actual.fsyncSync),
     openSync: vi.fn(actual.openSync),
+    readSync: vi.fn(actual.readSync),
     readdirSync: vi.fn(actual.readdirSync),
     renameSync: vi.fn(actual.renameSync),
     statSync: vi.fn(actual.statSync),
@@ -412,22 +414,385 @@ describe('[backup-retention] While a migration keeps failing', () => {
   });
 });
 
-describe('[backup-retention] The copy that an upgrade used again', () => {
-  it('stays for that start, also when another of the same version is newer', async () => {
-    await withDatabase(async (setup) => {
-      const { path, clock, migrationsFolder, restart, left } = setup;
-      const good = `${migrationsFolder}-good`;
-      await cp(migrationsFolder, good, { recursive: true });
-      await addMigration(migrationsFolder, 'broken', ['DROP TABLE no_such_table']);
+/**
+ * An upgrade that fails until `repair` is called. What it leaves is the copy of each try, so the
+ * tests below change the data and the clock between tries.
+ */
+async function breakUpgrades({ migrationsFolder, restart, clock }: Setup): Promise<{
+  readonly failAt: (time: Date) => Promise<void>;
+  readonly repair: () => Promise<void>;
+}> {
+  const good = `${migrationsFolder}-good`;
+  await cp(migrationsFolder, good, { recursive: true });
+  await addMigration(migrationsFolder, 'broken', ['DROP TABLE no_such_table']);
+  return {
+    failAt: async (time) => {
+      setClock(clock, time);
       await expect(restart()).rejects.toThrow('no_such_table');
-      change(path, `UPDATE account SET status = 'ACTIVE'`);
-      setClock(clock, day(1));
-      await expect(restart()).rejects.toThrow('no_such_table');
-      change(path, `UPDATE account SET status = 'active'`);
+    },
+    repair: async () => {
       await rename(migrationsFolder, `${migrationsFolder}-broken`);
       await rename(good, migrationsFolder);
-      expect(await upgradeAt(setup, day(60))).toBe(copyName(0));
+    },
+  };
+}
+
+const setStatus = (path: string, status: string): void => {
+  change(path, `UPDATE account SET status = '${status}'`);
+};
+
+/** The data in a copy, as far as `setStatus` changes it. */
+function statusIn(file: string): unknown {
+  const copy = new Database(file, { readonly: true });
+  try {
+    return copy.prepare('SELECT status FROM account').pluck().get();
+  } finally {
+    copy.close();
+  }
+}
+
+describe('[backup-retention] An upgrade on the same data as in an earlier copy', () => {
+  interface Story {
+    readonly tries: (
+      setup: Setup,
+      failAt: (time: Date) => Promise<void>,
+      original: string,
+    ) => Promise<void>;
+    /** The data when the upgrade works. */
+    readonly status: string;
+  }
+  const stories: [string, Story][] = [
+    [
+      'a try in 1970 left it, after one with the right clock',
+      {
+        tries: async ({ path }, failAt) => {
+          await failAt(day(1));
+          setStatus(path, 'changed');
+          await failAt(IN_1970);
+        },
+        status: 'changed',
+      },
+    ],
+    [
+      'the data was changed and changed back',
+      {
+        tries: async ({ path }, failAt) => {
+          await failAt(day(0));
+          setStatus(path, 'changed');
+          await failAt(day(1));
+          setStatus(path, 'active');
+        },
+        status: 'active',
+      },
+    ],
+    [
+      'the original file was put back',
+      {
+        tries: async ({ path }, failAt, original) => {
+          await failAt(day(0));
+          setStatus(path, 'changed');
+          await failAt(day(1));
+          await cp(original, path);
+        },
+        status: 'active',
+      },
+    ],
+  ];
+
+  it.each(stories)(
+    'still has its data in a copy 60 days later, when %s',
+    async (_name, { tries, status }) => {
+      await withDatabase(async (setup) => {
+        const { path, backups, clock, restart, left } = setup;
+        const original = `${path}-original`;
+        await cp(path, original);
+        const { failAt, repair } = await breakUpgrades(setup);
+        await tries(setup, failAt, original);
+        await repair();
+        const used = await upgradeAt(setup, day(2));
+        const statuses = async (): Promise<unknown[]> =>
+          (await left()).map((name) => statusIn(join(backups, name)));
+        expect(await statuses()).toContain(status);
+        setClock(clock, day(62));
+        await restart();
+        expect(await statuses()).toContain(status);
+        expect(await left()).toEqual([used]);
+      });
+    },
+  );
+
+  it('makes at most one more copy in five tries that fail', async () => {
+    await withDatabase(async (setup) => {
+      const { path, left } = setup;
+      const { failAt } = await breakUpgrades(setup);
+      await failAt(day(0));
+      setStatus(path, 'changed');
+      await failAt(day(1));
+      setStatus(path, 'active');
+      for (const time of [2, 3, 4, 5, 6]) await failAt(day(time));
+      expect(await left()).toEqual(sorted(copyName(0), copyName(-1), copyName(-2)));
+    });
+  });
+
+  it('does not push out the copy of the upgrade before, because the same data counts once', async () => {
+    await withDatabase(async (setup) => {
+      const { path, left } = setup;
+      const upgradeBefore = await upgradeAt(setup, day(0));
+      const { failAt, repair } = await breakUpgrades(setup);
+      await failAt(day(1));
+      setStatus(path, 'changed');
+      await failAt(day(2));
+      setStatus(path, 'active');
+      await repair();
+      const used = await upgradeAt(setup, day(3));
+      const version = current + 1;
+      expect(used).toBe(copyName(-3, { version }));
+      expect(await left()).toEqual(sorted(upgradeBefore, copyName(-2, { version }), used));
+    });
+  });
+
+  // The other copy is then dated after the upgrade, which shows that the dates cannot be trusted.
+  it('uses the earlier copy again when the other one is dated later than now, and keeps both', async () => {
+    await withDatabase(async (setup) => {
+      const { path, clock, restart, left } = setup;
+      const { failAt, repair } = await breakUpgrades(setup);
+      await failAt(day(0));
+      setStatus(path, 'changed');
+      await failAt(day(19));
+      setStatus(path, 'active');
+      await repair();
+      expect(await upgradeAt(setup, day(10))).toBe(copyName(0));
+      setClock(clock, day(60));
+      await restart();
+      expect(await left()).toEqual(sorted(copyName(0), copyName(-19)));
+    });
+  });
+
+  // Neither would be the newest of its version, so a later start could remove the one that was used.
+  it('refuses to start when the other copy has exactly the time of now, and keeps both', async () => {
+    await withDatabase(async (setup) => {
+      const { path, restart, left } = setup;
+      const { failAt } = await breakUpgrades(setup);
+      await failAt(day(0));
+      setStatus(path, 'changed');
+      await failAt(day(1));
+      setStatus(path, 'active');
+      await expect(restart()).rejects.toThrow('already exists');
       expect(await left()).toEqual(sorted(copyName(0), copyName(-1)));
+    });
+  });
+
+  it.each([
+    ['cut short', { named: current, holds: current, bytesLost: 10 }],
+    ['renamed and holds another version', { named: current, holds: current + 1, bytesLost: 0 }],
+    ['of another version', { named: current + 1, holds: current + 1, bytesLost: 0 }],
+  ])(
+    'uses the earlier copy again when the one in between is %s, and keeps it',
+    async (_name, { named, holds, bytesLost }) => {
+      await withDatabase(async (setup) => {
+        const { backups, clock, restart, left } = setup;
+        const { failAt, repair } = await breakUpgrades(setup);
+        await failAt(day(0));
+        const between = join(backups, copyName(-1, { version: named }));
+        writeCopy(between, holds);
+        await truncate(between, statSync(between).size - bytesLost);
+        await repair();
+        expect(await upgradeAt(setup, day(2))).toBe(copyName(0));
+        setClock(clock, day(62));
+        await restart();
+        expect(await left()).toEqual(sorted(copyName(0), basename(between)));
+      });
+    },
+  );
+
+  it('keeps the copy it used for that start, when the one in between could not be read at first', async () => {
+    await withDatabase(async (setup) => {
+      const { path, left } = setup;
+      const { failAt, repair } = await breakUpgrades(setup);
+      await failAt(day(0));
+      setStatus(path, 'changed');
+      await failAt(day(1));
+      setStatus(path, 'active');
+      await repair();
+      const { openSync: open } = await vi.importActual<typeof fs>('node:fs');
+      // Once to compare it and once to look inside. After the upgrade it can be read.
+      let failures = 2;
+      vi.mocked(openSync).mockImplementation((file, ...rest) => {
+        if (failures > 0 && basename(String(file)) === copyName(-1)) {
+          failures -= 1;
+          throw systemError('EIO', String(file));
+        }
+        return open(file, ...rest);
+      });
+      try {
+        expect(await upgradeAt(setup, day(60))).toBe(copyName(0));
+      } finally {
+        vi.mocked(openSync).mockReset();
+      }
+      expect(failures).toBe(0);
+      expect(await left()).toEqual(sorted(copyName(0), copyName(-1)));
+    });
+  });
+
+  it('says which copy it could not read, without a path, and makes another', async () => {
+    await withDatabase(async (setup) => {
+      const { path, logger, left } = setup;
+      const { failAt } = await breakUpgrades(setup);
+      await failAt(day(0));
+      const { openSync: open } = await vi.importActual<typeof fs>('node:fs');
+      vi.mocked(openSync).mockImplementation((file, ...rest) => {
+        if (basename(String(file)) === copyName(0)) throw systemError('EIO', String(file));
+        return open(file, ...rest);
+      });
+      try {
+        await failAt(day(1));
+      } finally {
+        vi.mocked(openSync).mockReset();
+      }
+      expect(await left()).toEqual(sorted(copyName(0), copyName(-1)));
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.any(String) as string,
+          fields: { code: 'EIO', version: current, takenAt: day(0).toISOString() },
+        },
+      ]);
+      expect(logger.contains(dirname(path))).toBe(false);
+    });
+  });
+});
+
+describe('[backup-retention] Comparing more copies than are kept', () => {
+  /** Whole copies of one version from the last days, newest first, of the same size with other data. */
+  function putWholeCopies(backups: string, count: number): string[] {
+    const names = Array.from({ length: count }, (_, position) => copyName(position + 1));
+    for (const [position, name] of names.entries()) {
+      writeCopy(join(backups, name), current);
+      change(join(backups, name), `INSERT INTO filler VALUES ('${String(position)}')`);
+    }
+    const sizes = names.map((name) => statSync(join(backups, name)).size);
+    expect(new Set(sizes).size).toBe(1);
+    return names;
+  }
+
+  /** Runs something while opening one of the copies fails, after the first few times. */
+  async function whileUnreadable(
+    name: string,
+    opensThatWork: number,
+    run: () => Promise<unknown>,
+  ): Promise<void> {
+    const { openSync: open } = await vi.importActual<typeof fs>('node:fs');
+    let opened = 0;
+    vi.mocked(openSync).mockImplementation((file, ...rest) => {
+      if (basename(String(file)) === name) {
+        opened += 1;
+        if (opened > opensThatWork) throw systemError('EACCES', String(file));
+      }
+      return open(file, ...rest);
+    });
+    try {
+      await run();
+    } finally {
+      vi.mocked(openSync).mockReset();
+    }
+  }
+
+  const warningsOf = (logger: RecordingLogger): unknown[] =>
+    logger.entries.filter(({ level }) => level === 'warn').map(({ fields }) => fields);
+
+  // The app looks inside each copy before it compares them.
+  it.each([
+    ['the newest cannot be read', 0, 0],
+    ['one in the middle cannot be read', 2, 0],
+    ['the newest can be looked into but not compared', 0, 1],
+    ['one in the middle can be looked into but not compared', 2, 1],
+  ])(
+    'removes nothing because of a failure and names the copy once, when %s',
+    async (_name, position, opensThatWork) => {
+      await withDatabase(async ({ path, backups, logger, restart, left }) => {
+        const names = putWholeCopies(backups, 5);
+        await whileUnreadable(names[position] ?? '', opensThatWork, restart);
+        // What goes is past the 3 newest that can be read.
+        expect(await left()).toEqual(sorted(...names.slice(0, opensThatWork === 0 ? 4 : 3)));
+        expect(warningsOf(logger)).toEqual([
+          { code: 'EACCES', version: current, takenAt: day(-position - 1).toISOString() },
+        ]);
+        expect(logger.contains(dirname(path))).toBe(false);
+      });
+    },
+  );
+
+  it.each([
+    ['the newest', 0],
+    ['one in the middle', 2],
+  ])(
+    'removes nothing because of a failure and names the copy once, when %s opens but its content cannot be read',
+    async (_name, position) => {
+      await withDatabase(async ({ path, backups, logger, restart, left }) => {
+        const names = putWholeCopies(backups, 5);
+        const failing = join(backups, names[position] ?? '');
+        const { ino } = statSync(failing);
+        const { readSync: read } = await vi.importActual<typeof fs>('node:fs');
+        vi.mocked(readSync).mockImplementation((handle, buffer, ...rest) => {
+          // Looking inside gives a place to read from, and still works.
+          if (rest.length === 0 && fstatSync(handle).ino === ino) throw systemError('EIO', failing);
+          return read(handle, buffer, ...rest);
+        });
+        try {
+          await restart();
+        } finally {
+          vi.mocked(readSync).mockReset();
+        }
+        // What goes is past the 3 newest.
+        expect(await left()).toEqual(sorted(...names.slice(0, 3)));
+        expect(warningsOf(logger)).toEqual([
+          { code: 'EIO', version: current, takenAt: day(-position - 1).toISOString() },
+        ]);
+        expect(logger.contains(dirname(path))).toBe(false);
+      });
+    },
+  );
+
+  it('names a copy that cannot be read once in a start that upgrades', async () => {
+    await withDatabase(async (setup) => {
+      const { path, logger, left } = setup;
+      const { failAt, repair } = await breakUpgrades(setup);
+      for (const time of [1, 2, 3, 4]) {
+        setStatus(path, `state${String(time)}`);
+        await failAt(day(time));
+      }
+      await repair();
+      setStatus(path, 'state5');
+      // Compared with the database before the upgrade, and with the other copies after it.
+      await whileUnreadable(copyName(-3), 0, () => upgradeAt(setup, day(5)));
+      expect(warningsOf(logger)).toEqual([
+        { code: 'EACCES', version: current, takenAt: day(3).toISOString() },
+      ]);
+      expect(await left()).toEqual([-2, -3, -4, -5].map((days) => copyName(days)));
+    });
+  });
+
+  // Each start would otherwise read a large database several times.
+  it('does not compare them when none would go', async () => {
+    await withDatabase(async (setup) => {
+      const { path, backups, restart, left } = setup;
+      await upgradeAt(setup, day(1));
+      const { failAt, repair } = await breakUpgrades(setup);
+      for (const time of [2, 3, 4]) {
+        setStatus(path, `state${String(time)}`);
+        await failAt(day(time));
+      }
+      await repair();
+      const names = await left();
+      expect(names).toHaveLength(4);
+      vi.mocked(openSync).mockClear();
+      await restart();
+      const opened = vi.mocked(openSync).mock.calls.map(([file]) => String(file));
+      // Once each, to look inside.
+      expect(opened.filter((file) => dirname(file) === backups).sort()).toEqual(
+        names.map((name) => join(backups, name)),
+      );
+      expect(await left()).toEqual(names);
     });
   });
 });
@@ -568,6 +933,35 @@ describe('[backup-retention] When the clock was wrong', () => {
       const copy = new Database(join(backups, used), { readonly: true });
       expect(copy.prepare('SELECT status FROM account').pluck().all()).toEqual(['changed']);
       copy.close();
+    });
+  });
+
+  // The failed try is dated between the two times the clock gives, so reading it twice would lose the copy.
+  it('keeps the copy of an upgrade that began with the clock ahead and corrected it', async () => {
+    await withDatabase(async (setup) => {
+      const { path, backups, clock, migrationsFolder, logger, restart, left } = setup;
+      const { failAt, repair } = await breakUpgrades(setup);
+      await failAt(day(21));
+      await repair();
+      setStatus(path, 'changed');
+      await addMigration(migrationsFolder, 'fixed', ['CREATE TABLE fixed (id integer)']);
+      setClock(clock, day(20));
+      const times = [day(22)];
+      const corrected = { now: () => times.shift() ?? clock.now() };
+      const { appVersion } = APP;
+      const database = await openSqlite({
+        path,
+        clock: corrected,
+        appVersion,
+        migrationsFolder,
+        logger,
+      });
+      await database.close();
+      expect(database.backupFile).toBe(join(backups, copyName(-22)));
+      setClock(clock, day(60));
+      await restart();
+      expect(await left()).toEqual([copyName(-22)]);
+      expect(statusIn(join(backups, copyName(-22)))).toBe('changed');
     });
   });
 

@@ -2,6 +2,7 @@ import type { Secret } from '../credentials/secret.js';
 import type { PersonId, RequestRef } from '../ids.js';
 import type { StopSignal } from '../jobs/job-handler.js';
 import type { MailSettings } from '../mail/mail-settings.js';
+import type { AnswerProgress, ReminderProgress } from '../status/status-mapping.js';
 
 /**
  * The only boundary that knows about the upstream tool (fuck-data-brokers). The real implementation
@@ -31,19 +32,33 @@ export interface UpstreamGateway {
    * upstream set follow-ups aside.
    */
   setProfile(personId: PersonId, profile: PersonProfile, stop: StopSignal): Promise<void>;
-  /** Refreshes the broker list and writes the next letters, forms and reminders. Never sends. */
+  /**
+   * Refreshes the broker list and writes the next letters, forms and reminders. Never sends. When it
+   * fails, what it wrote until then waits like the rest, and the next time goes on from there.
+   */
   prepare(personId: PersonId, what: PrepareOptions, stop: StopSignal): Promise<PrepareResult>;
   /**
    * Throws a waiting letter away. For a first letter this also leaves the broker out from now on. For
-   * a follow-up the request stays as it is. `refused` if the letter does not wait, and for a letter that
-   * goes again (its request has a `sentAt`): upstream has no way to set that aside.
+   * an answer the request stays, and no new one comes before the broker writes again. A reminder is
+   * written again by the next `prepare`.
+   *
+   * `refused` if it does not wait, or not as it was `shown`. Also for what upstream has no way to set
+   * aside: a letter that goes again (its request has a `sentAt`), a form that the broker asked for or
+   * that a reminder became, and a first letter while something of another request waits for the same
+   * broker, which would go with it.
    */
-  setAside(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void>;
-  /** The person sent this letter by hand, or submitted the form of this request. */
-  markSent(personId: PersonId, letter: LetterId, stop: StopSignal): Promise<void>;
+  setAside(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void>;
+  /**
+   * The person sent this letter by hand, or submitted the form of this request. `refused` if it does
+   * not wait, or not as it was `shown`, so doing it twice changes nothing.
+   */
+  markSent(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void>;
   /** The forms that wait for the person, with the page of each. Writes no new ones. */
   listForms(personId: PersonId, stop: StopSignal): Promise<readonly WaitingForm[]>;
-  /** What went wrong with a broker's form. This can write a follow-up. */
+  /**
+   * What went wrong with a broker's form. This can write a follow-up, or a letter in its place.
+   * `refused` if upstream's new broker list changed what waits for the request in the same moment.
+   */
   reportForm(
     personId: PersonId,
     ref: RequestRef,
@@ -128,6 +143,23 @@ export interface WaitingLetter extends LetterId {
   readonly byHandOnly: boolean;
 }
 
+/** A form that waits for the person, with the text for it: `formText` of its request. */
+export interface ShownForm {
+  readonly ref: RequestRef;
+  readonly formText: string;
+}
+
+/**
+ * What a person decides about, as they were shown it: one of `waiting`, or a form. It can be another
+ * one by the time the decision is carried out, because the person's details changed, or because
+ * upstream had a new broker list, which it also takes in at the start of a decision. Then the decision
+ * is not about what waits now, and the person has to look again.
+ *
+ * A job record cannot keep a letter. A job that keeps a hash of it compares that with the record when
+ * it runs, and passes the letter that it read there.
+ */
+export type ShownLetter = WaitingLetter | ShownForm;
+
 /** Fails to compile when `WaitingLetter` has a field that is not here. */
 const LETTER_FIELDS: Readonly<Record<keyof WaitingLetter, true>> = {
   ref: true,
@@ -184,6 +216,8 @@ export interface UpstreamRequest {
   /** Upstream's key for the broker. It stays the same when the broker's name changes. */
   readonly brokerKey: string;
   readonly brokerName: string;
+  /** The broker is the person's own phone company, which is asked for an opt-out only. */
+  readonly ownPhoneCompany: boolean;
   /** A `draft` with a `sentAt` went before, and its letter waits to go again. */
   readonly state: string;
   readonly via: 'email' | 'form' | 'unknown';
@@ -192,7 +226,23 @@ export interface UpstreamRequest {
   /** When the letter went or the form was submitted. A letter that goes again keeps it. */
   readonly sentAt?: Date;
   readonly dueAt?: Date;
-  /** When a reminder was written. It may still be waiting. */
+  /**
+   * The days from `sentAt` to `dueAt`, which is how long upstream waits before a reminder. It is read
+   * from the request and not from the place data by `law`, because upstream stops the count on some
+   * days: a letter of 29 December to New Zealand waits 52 days, and the number for the place is 35.
+   * After a letter that went again, it still counts from the first time.
+   *
+   * Left out while the record has no due date, which is so until the letter goes. No reminder comes
+   * without one, so a reader then names no number, and does not take the one for the place instead.
+   */
+  readonly reminderAfterDays?: number;
+  readonly answer: AnswerProgress;
+  /**
+   * Means nothing once the request has a result, such as `done`, `refused` or `no_record`. It can
+   * still be `not_written` then, although no reminder comes.
+   */
+  readonly reminder: ReminderProgress;
+  /** When a reminder was written, or when it went. Only `reminder` says which. */
   readonly remindedAt?: Date;
   readonly noticeDueAt?: Date;
   /**
@@ -220,7 +270,7 @@ export interface SentLetter {
 export interface WaitingForm {
   readonly ref: RequestRef;
   readonly brokerName: string;
-  /** Its address, from the broker list or from the broker's own reply. */
+  /** Its address, from the broker list or from the broker's own reply. Empty if there is none. */
   readonly page: string;
   /** What to fill in, by upstream's name for the field. Empty if the person has to decide first. */
   readonly enter: Readonly<Record<string, string>>;
@@ -247,7 +297,10 @@ export interface PastedReply {
 
 export type AddReplyResult =
   | { readonly recorded: true; readonly reply: BrokerReply }
-  /** Nothing was recorded: the person has to say which request it answers. */
+  /**
+   * Nothing was recorded: the person has to say which request it answers. If they did, the text names
+   * only requests to other brokers, which are then in `mayAnswer`.
+   */
   | {
       readonly recorded: false;
       readonly because: 'which-request';
@@ -356,7 +409,10 @@ export type MailProblem =
   | 'interrupted';
 
 export type UpstreamProblem =
-  /** Upstream does not accept what it was given. Nothing changed. */
+  /**
+   * Upstream does not accept what it was given. Nothing changed, except that upstream may have updated
+   * its broker list first.
+   */
   | 'refused'
   /** Another run holds the person's folder. Nothing changed. */
   | 'busy'

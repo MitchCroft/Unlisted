@@ -16,18 +16,32 @@ export type StatusView =
   /** A state that a later upstream version added and nobody has placed yet. */
   | { readonly kind: 'unmapped'; readonly upstreamState: string };
 
-/**
- * What became of the newest answer to the broker. `not_sent` is every other case: there was none, or
- * upstream wrote one and had no address to send it to.
- */
-export type AnswerProgress = 'queued' | 'sent' | 'set_aside' | 'not_sent';
+/** What became of the newest answer to the broker, whatever state the request is in. */
+export type AnswerProgress =
+  /** It waits: the next send takes it, or the person sends it by hand. */
+  | 'queued'
+  | 'sent'
+  | 'set_aside'
+  /** There was none, or upstream wrote one that no send takes, such as one without an address. */
+  | 'not_sent'
+  /** One was written, and the record does not tell what became of it. */
+  | 'unknown';
 
 /**
- * Upstream reminds once. It records a reminder as made when it writes it, so `sent` also needs the
- * mail queue to hold no reminder for the request. `none` is a request that upstream will not
- * remind about, for example because the person skipped the broker. Answers can still go to it.
+ * What became of the reminder. Upstream reminds once, and records a reminder as made when it writes it.
+ * Answers can still go to a broker that gets no reminder.
  */
-export type ReminderProgress = 'not_written' | 'queued' | 'sent' | 'none';
+export type ReminderProgress =
+  | 'not_written'
+  /** It waits: the next send takes it, the person sends it by hand, or it is a form to submit. */
+  | 'queued'
+  | 'sent'
+  /** None went, and none will go, for example because the person skipped the broker. */
+  | 'none'
+  /** One went, and upstream does no more about it, because the broker was skipped or taken off since. */
+  | 'no_further'
+  /** One was written, and the record does not tell whether it went. */
+  | 'unknown';
 
 /** Everything about a request but its reminder. */
 export interface RequestFacts {
@@ -36,25 +50,31 @@ export interface RequestFacts {
   readonly hasFormSheet: boolean;
   /** True for a request to the person's own phone company, which asks for an opt-out only. */
   readonly ownPhoneCompany: boolean;
+  /**
+   * True when a letter waits that approving does not send, because upstream leaves the letters to this
+   * broker to the person: `byHandOnly` of a waiting letter of this request.
+   */
+  readonly byHandOnly: boolean;
   readonly answer: AnswerProgress;
   /**
    * How long upstream waits for this request: the days from when it was sent to its own due date, not
-   * the usual number for the place, which can be shorter. It is not a legal deadline.
+   * the usual number for the place, which can be shorter. It is not a legal deadline. Undefined where
+   * it has no due date, and then no reminder comes.
    */
-  readonly reminderAfterDays: number;
+  readonly reminderAfterDays: number | undefined;
   /** Upstream's name for the regulator, or null where it has none. */
   readonly regulator: string | null;
 }
 
 /** Each stage of the reminder asks for what decides the list, so that a caller cannot forget it. */
 export type ReminderFacts =
-  | { readonly reminder: Extract<ReminderProgress, 'not_written' | 'none'> }
+  | { readonly reminder: Exclude<ReminderProgress, 'queued' | 'sent'> }
   | {
       readonly reminder: Extract<ReminderProgress, 'queued'>;
       /**
        * True only if the reminder goes without the person. That is false without autopilot, and also
-       * while something holds autopilot back: an answer that waits for review, a paused person, or a
-       * letter that upstream leaves to be sent by hand.
+       * while something holds autopilot back: an answer that waits for review, or a paused person. It
+       * does not count where `byHandOnly` is true, as autopilot sends nothing then.
        */
       readonly autopilotSendsIt: boolean;
     }
@@ -71,20 +91,25 @@ export type StatusInput = RequestFacts & ReminderFacts;
 export const DAYS_AFTER_REMINDER = 14;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
-const REMINDER_WAITS = 'A reminder is written and waits to be sent.';
+const GOES_BY_HAND = 'does not go by itself: you have to send it yourself.';
+const ONLY_OPTED_OUT = 'So far they say only that you are opted out.';
 
 export function mapStatus(input: StatusInput): StatusView {
   switch (input.upstreamState) {
     case 'draft':
       return input.hasFormSheet
         ? mapped('needs_you', 'Form needed')
-        : mapped('needs_you', 'Draft ready');
+        : mapped(
+            'needs_you',
+            'Draft ready',
+            input.byHandOnly ? `This letter ${GOES_BY_HAND}` : undefined,
+          );
     case 'form':
       return mapped('needs_you', 'Form needed');
     case 'form_blocked':
       return mapped('needs_you', 'Form problem: try again, or find a different way');
     case 'form_followup':
-      return mapped('needs_you', 'Answer drafted');
+      return answerDrafted(input);
     case 'answered':
       return answered(input);
     case 'sent':
@@ -108,7 +133,7 @@ export function mapStatus(input: StatusInput): StatusView {
     case 'no_record':
       return mapped('they_say_resolved', 'They say they hold nothing');
     case 'refused':
-      return mapped('needs_escalation', 'Refused twice');
+      return mapped('needs_escalation', 'Refused twice', noticeByHand(input));
     case 'id_wall':
       return mapped('needs_escalation', 'Their only form demands ID');
     case 'bounced':
@@ -120,23 +145,43 @@ export function mapStatus(input: StatusInput): StatusView {
 
 /**
  * Only the person's own phone company was asked for no more than an opt-out. Upstream also settles a
- * request made through a form, although the form asked for deletion too.
+ * request made through a form, although the form asked for deletion too. An answer that still waits
+ * goes with the next send all the same, so the person has to see it first.
  */
 function optedOut(input: StatusInput): StatusView {
+  if (input.answer === 'queued') return answerDrafted(input, ONLY_OPTED_OUT);
   if (input.ownPhoneCompany) return mapped('they_say_resolved', 'They say you are opted out');
   const label = 'They say you are opted out. Deletion not confirmed';
   if (input.hasFormSheet) return mapped('they_say_resolved', label);
   return (
-    movedByReminder(input, 'So far they say only that you are opted out.') ??
+    movedByReminder(input, ONLY_OPTED_OUT) ??
     mapped('waiting_on_broker', label, whatComesNext(input))
   );
+}
+
+/**
+ * After a second refusal, what waits is the final notice. If an answer or a reminder waits, it could
+ * be that one, so this says nothing.
+ */
+function noticeByHand(input: StatusInput): string | undefined {
+  const another = input.answer === 'queued' || input.reminder === 'queued';
+  return input.byHandOnly && !another
+    ? `A final notice is written. This one ${GOES_BY_HAND}`
+    : undefined;
+}
+
+/** `known` is what the label does not say about the broker. */
+function answerDrafted(input: StatusInput, known?: string): StatusView {
+  const byHand =
+    input.answer === 'queued' && input.byHandOnly ? `This answer ${GOES_BY_HAND}` : undefined;
+  return mapped('needs_you', 'Answer drafted', joined(known, byHand));
 }
 
 /** Upstream says `answered` as soon as it writes the answer, and leaves it so if none goes. */
 function answered(input: StatusInput): StatusView {
   switch (input.answer) {
     case 'queued':
-      return mapped('needs_you', 'Answer drafted');
+      return answerDrafted(input);
     case 'sent':
       return (
         movedByReminder(input) ??
@@ -154,18 +199,35 @@ function answered(input: StatusInput): StatusView {
       return mapped(
         'needs_you',
         'Answer not sent',
-        joined('The broker asked for something, and no answer went from here.', complaint(input)),
+        joined(
+          'The broker asked for something, and no answer went from here.',
+          besideTheAnswer(input),
+        ),
+      );
+    case 'unknown':
+      return mapped(
+        'needs_you',
+        'Answer may not have gone',
+        joined(
+          'The broker asked for something, and we cannot tell whether an answer went.',
+          besideTheAnswer(input),
+        ),
       );
   }
 }
 
+/** What else the person should know of a request that is theirs because of its answer. */
+function besideTheAnswer(input: StatusInput): string | undefined {
+  return input.reminder === 'queued' ? reminderWaits(input) : complaint(input);
+}
+
 /**
- * The reminder takes a waiting request to another list when it needs the person's approval, and when
- * it brought no result. `known` keeps what the label it replaces said about the broker.
+ * The reminder takes a waiting request to another list when it needs the person, and when it
+ * brought no result. `known` keeps what the label it replaces said about the broker.
  */
 function movedByReminder(input: StatusInput, known?: string): StatusView | undefined {
-  if (input.reminder === 'queued' && !input.autopilotSendsIt) {
-    return mapped('needs_you', 'Reminder ready', joined(known, REMINDER_WAITS));
+  if (input.reminder === 'queued' && (input.byHandOnly || !input.autopilotSendsIt)) {
+    return mapped('needs_you', 'Reminder ready', joined(known, reminderWaits(input)));
   }
   const next = complaint(input);
   return next === undefined
@@ -187,23 +249,39 @@ function complaint(input: StatusInput): string | undefined {
   return `The reminder went more than ${String(DAYS_AFTER_REMINDER)} days ago. You can complain to ${input.regulator}.`;
 }
 
+function reminderWaits(input: Extract<StatusInput, { reminder: 'queued' }>): string {
+  if (input.byHandOnly) {
+    return `A reminder is written. This one ${GOES_BY_HAND}`;
+  }
+  const waits = 'A reminder is written and waits to be sent.';
+  return input.autopilotSendsIt ? waits : `${waits} You have to approve it first.`;
+}
+
 function whatComesNext(input: StatusInput): string {
   switch (input.reminder) {
     case 'not_written':
-      return `We wait ${String(input.reminderAfterDays)} days before a reminder.`;
+      return input.reminderAfterDays === undefined
+        ? 'We wait before a reminder.'
+        : `We wait ${String(input.reminderAfterDays)} days before a reminder.`;
     case 'queued':
-      return REMINDER_WAITS;
+      return reminderWaits(input);
     case 'sent':
       return input.regulator === null
         ? 'The reminder has gone. We have no regulator to name for this place.'
         : `The reminder has gone. We wait ${String(DAYS_AFTER_REMINDER)} days after it for a result, then tell you who to complain to: ${input.regulator}.`;
     case 'none':
       return 'No reminder will go to this broker.';
+    case 'no_further':
+      return 'No further reminder will go to this broker.';
+    case 'unknown':
+      return 'We cannot tell whether a reminder went.';
   }
 }
 
-function joined(...sentences: readonly (string | undefined)[]): string {
-  return sentences.filter((sentence) => sentence !== undefined).join(' ');
+/** Undefined when there is nothing to say. */
+function joined(...sentences: readonly (string | undefined)[]): string | undefined {
+  const said = sentences.filter((sentence) => sentence !== undefined);
+  return said.length === 0 ? undefined : said.join(' ');
 }
 
 function mapped(bucket: Bucket, label: string, note?: string): StatusView {

@@ -27,7 +27,7 @@ Read the difference before you commit it. A new digest means that the wording of
 
 ## Matrix
 
-"Days" is upstream's waiting time before a reminder, not always the exact legal deadline: New Zealand's 35 days skip the summer break from 25 December to 15 January.
+"Days" is upstream's waiting time before a reminder, not a legal deadline. New Zealand's 35 days skip the summer break from 25 December to 15 January.
 
 "Country" and "Local brokers" are explained in [Countries, regions and local brokers](#countries-regions-and-local-brokers).
 

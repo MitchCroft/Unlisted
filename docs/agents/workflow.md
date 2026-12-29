@@ -82,10 +82,11 @@ A pull request is ready when all of these hold:
 
 1. `npm run check` passes (typecheck, lint, format check, tests).
 2. New behaviour has tests, and the first commit on the branch is a failing test (for bugs and new behaviour).
-3. The issue's acceptance criteria are met and each one is covered by a test, or a stated manual check.
-4. No secrets, real personal data or real email addresses appear anywhere (use `example.org`).
-5. Docs are updated where behaviour or structure changed.
-6. The description links the issue (`Closes #N`) and lists anything left undone as a new issue.
+3. Every new way to fail leaves a log entry without anything secret or personal in it, and a test shows that ([Failures in the log](../design.md#failures-in-the-log)).
+4. The issue's acceptance criteria are met and each one is covered by a test, or a stated manual check.
+5. No secrets, real personal data or real email addresses appear anywhere (use `example.org`).
+6. Docs are updated where behaviour or structure changed.
+7. The description links the issue (`Closes #N`) and lists anything left undone as a new issue.
 
 ## Pull requests and review
 
