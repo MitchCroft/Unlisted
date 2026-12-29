@@ -659,6 +659,7 @@ The default install is one container image and one compose file, with no require
 ### Packaging
 
 - **One image** contains the web app, the worker and the pinned upstream. A compose file starts it with a single data volume. A second service for Postgres is optional. SQLite is the default database.
+- **Supported Postgres versions: 16 to 19.** CI tests every pull request on the oldest and the newest of these, not on the ones between. Versions outside the range are untested, and the app does not check which version it is given.
 - **Configuration** by environment variables, with every secret also accepted as a file path: `BASE_URL`, `DATA_ROOT`, `SECRET_KEY_FILE`, `DATABASE_URL`, `SETUP_TOKEN` (auto-generated and logged if absent), optional system mail sender, default ntfy server, log level, time zone.
 - **Runs as a non-root user.** The only writable path is the data volume.
 - **Database address:** `DATABASE_URL`, or `DATABASE_URL_FILE` because the address can hold a password. The server does not start if the database cannot be opened. It says why without repeating the address, a password or a path. On `SIGTERM` or `SIGINT` it gives the requests in progress 5 seconds, cuts any connection that is left, closes the database and ends, within 8 seconds in all. A second signal ends it at once.

@@ -12,20 +12,26 @@ jobs:
   check:
     runs-on: ubuntu-latest
     services:
-      postgres:
-        # The digest decides which image runs; the version is for readers. Dependabot does not update it.
+      postgres-16:
+        # The digests decide which images run; the versions are for readers. Dependabot does not update them.
         image: postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
-        env:
-          # No password: the server is empty, and only this machine can reach it.
+        # No password: the servers are empty, and only this machine can reach them.
+        env: &postgres-env
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 127.0.0.1:5432:5432
         # Asks over TCP, because the temporary server that sets up the database answers only on a socket.
-        options: >-
+        options: &postgres-options >-
           --health-cmd "pg_isready --host 127.0.0.1 --username postgres"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
+      postgres-19:
+        image: postgres:19.0@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
+        env: *postgres-env
+        ports:
+          - 127.0.0.1:5433:5432
+        options: *postgres-options
     steps:
       # The last step runs upstream's code, so this job keeps no token on disk and saves no npm cache:
       # other workflows, with more rights, would use that cache.
@@ -43,15 +49,25 @@ jobs:
       - run: npm run build -w @unlisted/web
       # These tests need a real server, so they cannot run in the last step, where the network is gone
       # and they are skipped. Without a server address they would be skipped here too, so a skipped
-      # test, or none at all, fails this step.
-      - name: Test on a real Postgres server
-        run: |
+      # test, or none at all, fails the step, and so does a server of another version. These are the
+      # oldest and newest versions that docs/design.md says are supported: change them together.
+      - name: Test on a real Postgres 16 server
+        run: &test-on-postgres |
+          version=$(psql "$UNLISTED_TEST_POSTGRES_URL" --no-psqlrc --tuples-only --no-align --command 'SHOW server_version')
+          echo "The server is Postgres $version"
+          [ "${version%%.*}" = "$POSTGRES_MAJOR" ]
+          results="$RUNNER_TEMP/postgres-$POSTGRES_MAJOR-tests.json"
           npx vitest run --project @unlisted/db postgres-server \
-            --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/postgres-tests.json"
-          jq --exit-status '.numTotalTests > 0 and .numPassedTests == .numTotalTests' \
-            "$RUNNER_TEMP/postgres-tests.json"
+            --reporter=verbose --reporter=json --outputFile.json="$results"
+          jq --exit-status '.numTotalTests > 0 and .numPassedTests == .numTotalTests' "$results"
         env:
+          POSTGRES_MAJOR: 16
           UNLISTED_TEST_POSTGRES_URL: postgres://postgres@127.0.0.1:5432/postgres
+      - name: Test on a real Postgres 19 server
+        run: *test-on-postgres
+        env:
+          POSTGRES_MAJOR: 19
+          UNLISTED_TEST_POSTGRES_URL: postgres://postgres@127.0.0.1:5433/postgres
       # Downloads the exact file named in upstream.lock.json. pip refuses any other hash, and
       # installing a wheel runs none of its code.
       - name: Install the pinned upstream release
