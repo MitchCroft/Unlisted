@@ -3,7 +3,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
-import type { FastifySchema, RouteHandlerMethod } from 'fastify';
+import type { FastifyRequest, FastifySchema, RouteHandlerMethod } from 'fastify';
 import { asAccountId } from '@unlisted/core';
 import {
   FakeAccessRepository,
@@ -16,6 +16,7 @@ import { buildApp } from '../app.js';
 import { compose } from '../compose.js';
 import { loadConfig } from '../config.js';
 import { nobodySignedIn, type ActorSource } from './access/access-gate.js';
+import { describeError } from './errors.js';
 
 /** Stands for anything private: a stored value, SQL, a secret or what the person sent. */
 const MARKER = 'made-up-private-value';
@@ -143,6 +144,65 @@ describe('[error-replies] an unexpected error', () => {
       done();
     });
     expect((await app.inject('/thing')).json()).toEqual(wentWrong);
+  });
+});
+
+describe('[error-replies] the description of an error for the log', () => {
+  const request = { method: 'GET', routeOptions: { url: '/thing/:id' } } as FastifyRequest;
+  const trap = (): never => {
+    throw new Error(MARKER);
+  };
+  const withGetter = (name: string) =>
+    Object.defineProperty(new MadeUpQueryError(MARKER), name, { get: trap });
+  class Unnamed extends Error {
+    static override get name(): string {
+      return trap();
+    }
+  }
+  class OddlyNamed extends Error {
+    static override readonly name = { text: MARKER } as unknown as string;
+  }
+  let asked = 0;
+  const unreadableLater = new Proxy(new Error(MARKER), {
+    getPrototypeOf: () => (asked++ === 0 ? Error.prototype : trap()),
+  });
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+
+  it.each<[string, unknown, string, string?]>([
+    ['an error', queryError(), 'MadeUpQueryError', '23505'],
+    ['a text', MARKER, 'string'],
+    ['nothing', undefined, 'undefined'],
+    ['null', null, 'object'],
+    ['a symbol', Symbol(MARKER), 'symbol'],
+    ['a function', trap, 'function'],
+    ['an object without a class', Object.create(null), 'object'],
+    [
+      'an object with a getter that throws',
+      {
+        get code() {
+          return trap();
+        },
+      },
+      'object',
+    ],
+    ['a name that cannot be read', withGetter('name'), 'MadeUpQueryError'],
+    ['a code that cannot be read', withGetter('code'), 'MadeUpQueryError'],
+    ['a cause that cannot be read', withGetter('cause'), 'MadeUpQueryError'],
+    ['a type that cannot be read', withGetter('constructor'), 'MadeUpQueryError'],
+    ['a class whose name cannot be read', new Unnamed(MARKER), 'Error'],
+    ['a class whose name is not a text', new OddlyNamed(MARKER), 'Error'],
+    [
+      'a proxy that fails for everything',
+      new Proxy({}, { get: trap, getPrototypeOf: trap }),
+      'object',
+    ],
+    ['a proxy that fails when asked again', unreadableLater, 'Error'],
+    ['a proxy that was revoked', revoked.proxy, 'object'],
+  ])('can be made of %s', (_name, thrown, error, code) => {
+    const description = describeError(thrown, request);
+    expect(description).toEqual({ method: 'GET', route: '/thing/:id', error, code });
+    expect(JSON.stringify(description)).not.toContain(MARKER);
   });
 });
 
