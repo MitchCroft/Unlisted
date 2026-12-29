@@ -15,26 +15,34 @@ import type { Logger } from '@unlisted/core';
  * A handler that has something useful to say sends that reply itself, as in
  * `reply.code(409).send({ ... })`. An error thrown with a `statusCode` keeps only the status.
  *
- * A request that fails through a fault of the server is logged, except for the failures in this list.
- * The app has none of them today. Whoever adds one must catch its errors and log them, with
- * `describeError`:
+ * A request that fails through a fault of the server is logged, and so is an `onListen` hook that
+ * fails, except for the failures in this list. The app has none of them today. Whoever adds one must
+ * catch its errors and log them, by what `describeError` gives and nothing else:
  *
  * - an `onError` or `onTimeout` hook that fails
  * - an `onRequest`, `preParsing`, `preValidation` or `preHandler` hook that fails when its answer has
  *   already ended
- * - an `onRequestAbort` hook that throws nothing, as in `throw undefined`, and a trailer that rejects
- *   with nothing, which also sends the word "undefined"
- * - a handler that fails after an `onResponse` hook of the same request has failed (#262)
+ * - an `onRequestAbort`, `onResponse` or `onListen` hook that throws nothing, as in
+ *   `throw undefined`
+ * - an `onListen` hook or a trailer that rejects with nothing. The trailer also sends the word
+ *   "undefined"
  *
- * We drop the last one ourselves. Fastify tells nobody about the others. The tests notice if that
- * changes, but not if a later Fastify starts to drop something else.
+ * Fastify tells nobody about these. The tests notice if that changes, but not if a later Fastify
+ * starts to drop something else.
+ *
+ * Work that waits on `request.signal` and stops because the person left has not failed, so that is
+ * not logged either.
  *
  * Also know this before you use one of these:
  *
  * - A trailer can stop the whole server: if it throws after a stream, or gives a value that no header
  *   can hold, nothing catches that. Let it reject with an error, or report one.
  * - Once Fastify has read the body of a request, a `handlerTimeout` no longer passes, `onRequestAbort`
- *   hooks no longer run, and `request.signal` is aborted although the person is still there.
+ *   hooks no longer run, and `request.signal` no longer says whether the person is there. It aborts
+ *   although they are, if the route has a time limit or if a hook or the handler asked for the
+ *   signal straight away. If it is first asked for later, it never aborts.
+ * - An `onRequestAbort` hook must not wait on `request.signal`. If that was in use, it aborts right
+ *   then, and the work of the hook with it. If not, it never aborts.
  */
 export interface ErrorReplies {
   /** For errors that Fastify meets before it knows the route. No hook runs for those. */
@@ -97,6 +105,8 @@ type LogFailure = (
 ) => void;
 
 interface FailureLog {
+  /** For a failure that belongs to no request. */
+  readonly ofServer: (message: string, error: unknown) => void;
   readonly always: LogFailure;
   /** Only the first failure of a request: one that breaks off an answer often causes others. */
   readonly once: LogFailure;
@@ -106,19 +116,25 @@ interface FailureLog {
 
 function failureLog(logger: Logger): FailureLog {
   const logged = new WeakSet<FastifyRequest>();
-  const apart: LogFailure = (message, error, request) => {
+  const write = (message: string, describe: () => ErrorKind): void => {
     try {
-      logger.error(message, describeError(error, request));
+      logger.error(message, describe());
     } catch {
       // There is nowhere left to report it, and the request and the server must carry on.
     }
   };
+  const apart: LogFailure = (message, error, request) => {
+    write(message, () => describeError(error, request));
+  };
   const always: LogFailure = (message, error, request, reply) => {
-    if (personLeft(error, reply)) return;
+    if (personLeft(error, reply) || stoppedForLeaving(error, reply)) return;
     logged.add(request);
     apart(message, error, request, reply);
   };
   return {
+    ofServer: (message, error) => {
+      write(message, () => kindOf(error));
+    },
     apart,
     always,
     once: (message, error, request, reply) => {
@@ -142,6 +158,38 @@ function personLeft(error: unknown, reply: FastifyReply): boolean {
     !reply.raw.writableFinished &&
     property(property(reply.request.raw.socket, 'errored'), 'code') !== CLOSED_EARLY
   );
+}
+
+/**
+ * Whether the error only passes on that `request.signal` aborted because the person closed the page
+ * or lost the connection. The signal has other reasons to abort, and those are failures even if the
+ * person leaves later: a time limit, which it names; a connection that we cut; and a request that was
+ * read to its end, which Fastify does for one with a body before the handler runs.
+ */
+function stoppedForLeaving(error: unknown, reply: FastifyReply): boolean {
+  if (!isAbort(error)) return false;
+  const { raw, signal } = reply.request;
+  const reason: unknown = signal.reason;
+  return (
+    isAbort(reason) &&
+    (error === reason || property(error, 'cause') === reason) &&
+    raw.readableAborted &&
+    closedFromOutside(reply)
+  );
+}
+
+const isAbort = (error: unknown) => property(error, 'name') === 'AbortError';
+
+/**
+ * Whether the other side closed the connection, or it broke. Not if we cut it: then its end was never
+ * read, and an error on it is the one that the answer or the request was destroyed with, if any. That
+ * can be about another connection, such as one to a database.
+ */
+function closedFromOutside({ raw, request }: FastifyReply): boolean {
+  const { readableEnded, errored } = request.raw.socket;
+  if (readableEnded) return true;
+  const isOurs = errored === raw.errored || errored === request.raw.errored;
+  return !isOurs && property(errored, 'syscall') !== undefined;
 }
 
 /** Fastify tells only this object about these errors. Its own logger, which is off, gets the rest. */
@@ -170,7 +218,7 @@ class FailuresAfterSending extends LogController {
   override requestCompleted(error: unknown, request: FastifyRequest, reply: FastifyReply): void {
     if (error === undefined || error === null) return;
     // Once everything was sent, only an `onResponse` hook can fail, which is a failure of its own.
-    const log = reply.raw.writableFinished ? this.log.always : this.log.once;
+    const log = reply.raw.writableFinished ? this.log.apart : this.log.once;
     log(AFTER_THE_ANSWER, error, request, reply);
   }
 
@@ -179,7 +227,12 @@ class FailuresAfterSending extends LogController {
   }
 
   override trailerError(error: unknown, request: FastifyRequest, reply: FastifyReply): void {
+    if (stoppedForLeaving(error, reply)) return;
     this.log.apart('A trailer of an answer failed', error, request, reply);
+  }
+
+  override onListenHookError(_logger: unknown, _server: unknown, error: unknown): void {
+    this.log.ofServer('A hook for the start of the server failed', error);
   }
 }
 
@@ -337,12 +390,15 @@ function namesIn(schemaPath: unknown): string[] {
   return names;
 }
 
-export interface ErrorDescription extends Readonly<Record<string, unknown>> {
-  readonly method: string;
-  readonly route: string | undefined;
+interface ErrorKind extends Readonly<Record<string, unknown>> {
   /** The class of an error, or the type of anything else that was thrown. */
   readonly error: string;
   readonly code: string | undefined;
+}
+
+export interface ErrorDescription extends ErrorKind {
+  readonly method: string;
+  readonly route: string | undefined;
 }
 
 /**
@@ -353,9 +409,12 @@ export function describeError(error: unknown, request: FastifyRequest): ErrorDes
   return {
     method: request.method,
     route: request.routeOptions.url,
-    error: isError(error) ? classOf(error) : typeof error,
-    code: codeOf(error),
+    ...kindOf(error),
   };
+}
+
+function kindOf(error: unknown): ErrorKind {
+  return { error: isError(error) ? classOf(error) : typeof error, code: codeOf(error) };
 }
 
 /** Real names and codes are shorter. Anything longer would only fill the log. */
