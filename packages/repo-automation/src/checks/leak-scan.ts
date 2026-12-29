@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 
 /**
  * Looks for personal data and keys in the repository's files. It cannot see names, street addresses
@@ -11,6 +12,7 @@ export type LeakRule =
   | 'phone-number'
   | 'private-key'
   | 'access-token'
+  | 'cannot-be-scanned'
   // The rest only apply to recorded texts, because ordinary code and documents need such things.
   | 'host-without-domain'
   | 'outside-link'
@@ -23,10 +25,16 @@ export interface Finding {
   readonly rule: LeakRule;
 }
 
-/** Lets one file name addresses at one domain. */
-export interface AllowedAddress {
+/** Lets one file hold one value that a rule would refuse. */
+export interface AllowedValue {
   readonly file: string;
-  readonly domain: string;
+  readonly rule: LeakRule;
+  /**
+   * What the rule finds. For a private key that is its first line and the next one, and for a file
+   * that cannot be scanned it is the SHA-256 of the file. Join it from parts, because the scan reads
+   * the list of these too.
+   */
+  readonly value: string;
   readonly reason: string;
 }
 
@@ -41,22 +49,32 @@ const NOT_AN_ADDRESS = /^git@github\.com$|@\dx\.(?:png|jpe?g|gif|webp|svg)$/i;
 const LINK =
   /\bhttps?:\/\/(?:[^\s/?#@"'<>]*@)?([^\s/?#:."'<>()\\]+(?:\.[^\s/?#:."'<>()\\]+)*)([^\s"'<>()\\]*)/gi;
 const NAMED_TOKEN = /[?&](?:token|key|code|auth|sig|signature|id)=[^&#]/i;
-const OPAQUE_PART = /(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{16,}/i;
+const hasOpaquePart = (path: string): boolean =>
+  path.split(/[^\w-]+/).some((part) => part.length >= 16 && /\d/.test(part) && /[a-z]/i.test(part));
 
-const PRIVATE_KEY = /-----BEGIN (?:[A-Z\d]+ )*PRIVATE KEY(?: BLOCK)?-----/;
+const PRIVATE_KEY = /-----BEGIN (?:[A-Z\d]+ )*PRIVATE KEY(?: BLOCK)?-----.*/;
+/** The services whose tokens are known, for docs/architecture/testing.md: keep the two in step. */
 const ACCESS_TOKEN = new RegExp(
   [
-    String.raw`\bgh[pousr]_[A-Za-z\d]{36}`,
-    String.raw`\bgithub_pat_[A-Za-z\d_]{50}`,
-    String.raw`\b(?:AKIA|ASIA)[A-Z\d]{16}\b`,
-    String.raw`\bxox[a-z]-[A-Za-z\d-]{16}`,
-    String.raw`\bhooks\.slack\.com/services/T\w+/B\w+/\w`,
-    String.raw`\bAIza[\w-]{35}`,
-    String.raw`\bGOCSPX-[\w-]{20}`,
-    String.raw`\bnpm_[A-Za-z\d]{36}`,
-    String.raw`\bsk-ant-[\w-]{20}`,
-    String.raw`\btk_[a-z\d]{29}\b`,
+    String.raw`\bgh[pousr]_[A-Za-z\d]{36,}`, // GitHub
+    String.raw`\bgithub_pat_[A-Za-z\d_]{50,}`,
+    String.raw`\b(?:AKIA|ASIA)[A-Z\d]{16}\b`, // AWS
+    String.raw`\bxox[a-z]-[A-Za-z\d-]{16,}`, // Slack
+    String.raw`\bhooks\.slack\.com/services/T\w+/B\w+/\w+`,
+    String.raw`\bAIza[\w-]{35,}`, // Google
+    String.raw`\bGOCSPX-[\w-]{20,}`,
+    String.raw`\bnpm_[A-Za-z\d]{36,}`, // npm
+    String.raw`\bsk-ant-[\w-]{20,}`, // Anthropic
+    String.raw`\btk_[a-z\d]{29}\b`, // ntfy
+    String.raw`\bSG\.[\w-]{22}\.[\w-]{43}`, // SendGrid
+    String.raw`\bkey-[\da-f]{32}\b`, // Mailgun
+    String.raw`\b[\da-f]{32}-[\da-f]{8}-[\da-f]{8}\b`,
+    String.raw`\b[\da-f]{32}-us\d{1,2}\b`, // Mailchimp
+    String.raw`\bx(?:keysib|smtpsib)-[\da-f]{64}-[A-Za-z\d]{16}`, // Brevo
+    String.raw`\bre_[A-Za-z\d]{8}_[A-Za-z\d]{24}\b`, // Resend
+    String.raw`\bmlsn\.[\da-f]{64}\b`, // MailerSend
   ].join('|'),
+  'g',
 );
 
 /** What may stand between two digits of one phone number, at most three in a row. */
@@ -73,7 +91,8 @@ const PHONE_SHAPES = [
   String.raw`${BEFORE}\(?0[1-9]${digits(8, 9)}${AFTER}`,
   // North American, only when split in the usual way.
   String.raw`${BEFORE}(?:\([2-9]\d\d\) ?|[2-9]\d\d[ .\u00a0-])\d{3}[ .\u00a0-]\d{4}${AFTER}`,
-  String.raw`(?<=\b(?:phone|mobile|telephone|tel)["']?\s*[:=]\s*["']?)\(?\d${digits(7, 14)}(?!\w)`,
+  // In a field that says so, any eight digits.
+  String.raw`(?<=(?:phone|mobile|(?:\b|_)tel)(?:_?(?:number|no))?["']?\s*[:=]\s*["']?)\(?\d${digits(7, 14)}(?!\w)`,
 ].map((shape) => new RegExp(shape, 'gi'));
 
 /** Any eight digits. Only for recorded texts: elsewhere most of these are something else. */
@@ -93,10 +112,9 @@ const DAY = String.raw`(?:0?[1-9]|[12]\d|3[01])`;
 const MONTH = String.raw`(?:0?[1-9]|1[0-2])`;
 const YEAR = String.raw`(?:19|20)\d\d`;
 const DATE = new RegExp(
-  String.raw`(?<!\d)(?:${YEAR}([-/.])${MONTH}\1${DAY}|(?:${DAY}([-/.])${MONTH}|${MONTH}([-/.])${DAY})(?:\2|\3)${YEAR})(?!\d)`,
+  String.raw`(?<![\d+]|\d[-/.])(?:${YEAR}([-/.])${MONTH}\1${DAY}|(?:${DAY}([-/.])${MONTH}|${MONTH}([-/.])${DAY})(?:\2|\3)${YEAR})(?!\d|[-/.]\d)`,
   'g',
 );
-const UUID = /\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b/gi;
 /** The times upstream records, in seconds. */
 const TIME_FIELD = /"\w+_(?:at|due)": 1\d{9}\b/g;
 
@@ -116,8 +134,37 @@ const isReservedNumber = (value: string): boolean => {
   return RESERVED_NUMBERS.some((range) => range.test(plain));
 };
 
-const hasPhoneNumber = (text: string, shapes: readonly RegExp[]): boolean =>
-  shapes.some((shape) => (text.match(shape) ?? []).some((value) => !isReservedNumber(value)));
+/**
+ * Whether digits that look like a phone number in code are something else: the ten digits in order,
+ * single digits, evenly spaced numbers, round sizes, or a piece of a list of bytes.
+ */
+function isOrdinary(value: string, before: string, after: string): boolean {
+  if (value === '0123456789') return true;
+  const groups = value.split(' ');
+  if (groups.length < 3 || !groups.every((group) => /^\d+$/.test(group))) return false;
+  if (groups.every((group) => group.length === 1)) return true;
+  const numbers = groups.map(Number);
+  const steps = numbers.slice(1).map((number, index) => number - (numbers[index] ?? 0));
+  if (steps.every((step) => step === steps[0])) return true;
+  if (steps.every((step) => step > 0)) {
+    if ([8, 10].some((unit) => numbers.every((number) => number % unit === 0))) return true;
+  }
+  return (
+    groups.every((group) => group.length === 2) &&
+    (/(?:\b[\da-f]{2} ){2}$/i.test(before) || /^(?: [\da-f]{2}\b){2}/i.test(after))
+  );
+}
+
+const phoneNumbers = (text: string, shapes: readonly RegExp[]): RegExpExecArray[] =>
+  shapes.flatMap((shape) =>
+    [...text.matchAll(shape)].filter(([value]) => !isReservedNumber(value)),
+  );
+
+/** Makes two ways to write the same value equal. */
+const sameForm = (rule: LeakRule, value: string): string => {
+  if (rule === 'phone-number') return value.replace(/[^\d+]/g, '');
+  return rule === 'email-address' ? value.toLowerCase() : value;
+};
 
 /** The addresses in a recorded state's own list of companies. Upstream takes them from public lists. */
 function companyAddresses(text: string): Set<string> {
@@ -145,55 +192,99 @@ function recordedLines(file: string, lines: readonly string[]): readonly boolean
 export function scanText(
   file: string,
   text: string,
-  allowed: readonly AllowedAddress[] = [],
-): { findings: Finding[]; used: Set<AllowedAddress> } {
-  const used = new Set<AllowedAddress>();
+  allowed: readonly AllowedValue[] = [],
+): { findings: Finding[]; used: Set<AllowedValue> } {
+  const used = new Set<AllowedValue>();
   const lines = text.split('\n');
   const recorded = recordedLines(file, lines);
   const companies = STATE.test(file) ? companyAddresses(text) : new Set<string>();
 
-  const isAllowed = (address: string, host: string): boolean => {
-    if (RESERVED_DOMAIN.test(host) || NOT_AN_ADDRESS.test(address)) return true;
-    if (companies.has(address.toLowerCase())) return true;
-    const entry = allowed.find((one) => one.file === file && one.domain === host.toLowerCase());
-    if (entry) used.add(entry);
-    return entry !== undefined;
-  };
-
-  const rulesFor = (line: string, isRecorded: boolean): Set<LeakRule> => {
+  const findings = lines.flatMap((rawLine, index) => {
+    const line = unescape(rawLine);
+    const isRecorded = recorded[index] ?? false;
     const rules = new Set<LeakRule>();
+    const report = (rule: LeakRule, value: string): void => {
+      if (!isAllowed(allowed, file, rule, value, used)) rules.add(rule);
+    };
+
     for (const [address, host = ''] of line.matchAll(ADDRESS)) {
       if (!HAS_DOMAIN.test(host)) {
-        if (isRecorded) rules.add('host-without-domain');
-      } else if (!isAllowed(address, host)) rules.add('email-address');
+        if (isRecorded) report('host-without-domain', address);
+      } else if (
+        !RESERVED_DOMAIN.test(host) &&
+        !NOT_AN_ADDRESS.test(address) &&
+        !companies.has(address.toLowerCase())
+      ) {
+        report('email-address', address);
+      }
     }
-    if (PRIVATE_KEY.test(line)) rules.add('private-key');
-    if (ACCESS_TOKEN.test(line)) rules.add('access-token');
+    const [privateKey] = PRIVATE_KEY.exec(line) ?? [];
+    if (privateKey !== undefined) {
+      report('private-key', `${privateKey}\n${lines[index + 1] ?? ''}`.replaceAll('\r', '').trim());
+    }
+    for (const [token] of line.matchAll(ACCESS_TOKEN)) report('access-token', token);
 
     const plain = line.replace(ADDRESS, '|');
-    if (!isRecorded) {
-      const rest = plain.replace(LINK, '|').replace(UUID, '|');
-      if (hasPhoneNumber(rest, PHONE_SHAPES)) rules.add('phone-number');
-      return rules;
+    if (isRecorded) {
+      for (const [link, host = '', path = ''] of line.matchAll(LINK)) {
+        if (!HAS_DOMAIN.test(host)) report('host-without-domain', link);
+        else if (!RESERVED_DOMAIN.test(host)) report('outside-link', link);
+        if (NAMED_TOKEN.test(path) || hasOpaquePart(path)) report('link-token', link);
+      }
+      const rest = plain.replace(TIME_FIELD, '|').replace(DATE, '|');
+      for (const [value] of phoneNumbers(rest, [EIGHT_DIGITS])) report('phone-number', value);
+    } else {
+      const rest = plain.replace(LINK, '|').replace(DATE, '|');
+      for (const { 0: value, index: start } of phoneNumbers(rest, PHONE_SHAPES)) {
+        const end = start + value.length;
+        // Enough of the line around it to see two bytes, so that long lines stay quick to read.
+        const [before, after] = [
+          rest.slice(Math.max(0, start - 8), start),
+          rest.slice(end, end + 8),
+        ];
+        if (!isOrdinary(value, before, after)) {
+          report('phone-number', value);
+        }
+      }
     }
-    for (const [, host = '', path = ''] of line.matchAll(LINK)) {
-      if (!HAS_DOMAIN.test(host)) rules.add('host-without-domain');
-      else if (!RESERVED_DOMAIN.test(host)) rules.add('outside-link');
-      if (NAMED_TOKEN.test(path) || OPAQUE_PART.test(path)) rules.add('link-token');
-    }
-    const rest = plain.replace(TIME_FIELD, '|').replace(DATE, '|');
-    if (hasPhoneNumber(rest, [EIGHT_DIGITS])) rules.add('phone-number');
-    return rules;
-  };
-
-  const findings = lines.flatMap((line, index) =>
-    [...rulesFor(unescape(line), recorded[index] ?? false)].map((rule) => ({
-      file,
-      line: index + 1,
-      rule,
-    })),
-  );
+    return [...rules].map((rule) => ({ file, line: index + 1, rule }));
+  });
   return { findings, used };
+}
+
+/** Whether the list allows a value. Notes the entry that does. */
+function isAllowed(
+  allowed: readonly AllowedValue[],
+  file: string,
+  rule: LeakRule,
+  value: string,
+  used: Set<AllowedValue>,
+): boolean {
+  const entry = allowed.find(
+    (one) =>
+      one.file === file && one.rule === rule && sameForm(rule, one.value) === sameForm(rule, value),
+  );
+  if (entry !== undefined) used.add(entry);
+  return entry !== undefined;
+}
+
+/** Kinds of file that hold no text. Any other file that cannot be read as text is a finding. */
+const NOT_TEXT = new Set(
+  ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'ico', 'woff', 'woff2', 'ttf', 'otf'].map(
+    (kind) => `.${kind}`,
+  ),
+);
+
+/** Reads UTF-8, and UTF-16 that starts with its usual mark. Returns undefined for anything else. */
+function decode(bytes: Buffer): string | undefined {
+  const mark = bytes.toString('hex', 0, 2);
+  const encoding = mark === 'fffe' ? 'utf-16le' : mark === 'feff' ? 'utf-16be' : 'utf-8';
+  try {
+    const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    return text.includes('\0') ? undefined : text;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Folders of installed or built files, and copies of other branches. */
@@ -218,18 +309,33 @@ function listFiles(root: string, skip: (path: string) => boolean, folder = ''): 
  */
 export function scanRepository(
   root: string,
-  options: { allowed: readonly AllowedAddress[]; onlyCommittedFiles: boolean },
-): { findings: Finding[]; unusedAllowed: AllowedAddress[] } {
+  options: { allowed: readonly AllowedValue[]; onlyCommittedFiles: boolean },
+): { findings: Finding[]; unusedAllowed: Omit<AllowedValue, 'value'>[] } {
   const skip = (path: string): boolean =>
     NOT_OURS.test(path) || (!options.onlyCommittedFiles && PRIVATE_TO_A_MACHINE.test(path));
   const findings: Finding[] = [];
-  const used = new Set<AllowedAddress>();
+  const used = new Set<AllowedValue>();
   for (const file of listFiles(root, skip).sort()) {
-    const text = readFileSync(join(root, file), 'utf8');
-    if (text.includes('\0')) continue; // Not text.
+    const bytes = readFileSync(join(root, file));
+    const text = decode(bytes);
+    if (text === undefined) {
+      const rule = 'cannot-be-scanned';
+      const hash = createHash('sha256').update(bytes).digest('hex');
+      if (
+        !NOT_TEXT.has(extname(file).toLowerCase()) &&
+        !isAllowed(options.allowed, file, rule, hash, used)
+      ) {
+        findings.push({ file, line: 1, rule });
+      }
+      continue;
+    }
     const result = scanText(file, text, options.allowed);
     findings.push(...result.findings);
     for (const entry of result.used) used.add(entry);
   }
-  return { findings, unusedAllowed: options.allowed.filter((entry) => !used.has(entry)) };
+  // Without the values, because a failure shows these entries.
+  const unusedAllowed = options.allowed
+    .filter((entry) => !used.has(entry))
+    .map(({ file, rule, reason }) => ({ file, rule, reason }));
+  return { findings, unusedAllowed };
 }

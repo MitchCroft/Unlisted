@@ -47,8 +47,8 @@ function describeOutside(host: unknown, port: unknown): string | undefined {
  * `fetch`, `http` and TLS all go through the one method it replaces. It also remembers each attempt,
  * because the code under test may swallow the error.
  *
- * It does not see child processes, UDP, or a name that is only looked up. In CI the whole test run
- * has no network, which covers those.
+ * It does not see child processes, worker threads (each has a `net` module of its own), UDP, or a
+ * name that is only looked up. In CI the whole test run has no network, which covers those.
  */
 export function installEgressGuard(): EgressGuard {
   const attempts: string[] = [];
@@ -65,7 +65,6 @@ export function installEgressGuard(): EgressGuard {
       attempts.push(target);
       const error = new Error(`${MESSAGE}: ${target}`);
       // The caller still sets up the socket after this returns, so it fails as a real one would: later.
-      Object.assign(this, { connecting: true });
       process.nextTick(() => {
         this.destroy(Object.assign(error, { code: 'ERR_TEST_EGRESS' }));
       });

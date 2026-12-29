@@ -1,20 +1,25 @@
-import type { AllowedAddress } from './leak-scan.js';
+import type { AllowedValue } from './leak-scan.js';
 
-const jurisdictions = 'packages/upstream-adapter/src/jurisdictions/jurisdictions.generated.json';
-const published = 'The address a privacy regulator publishes for complaints, exported by upstream.';
+const regulator = (name: string, domain: string): AllowedValue => ({
+  file: 'packages/upstream-adapter/src/jurisdictions/jurisdictions.generated.json',
+  rule: 'email-address',
+  value: [name, domain].join('@'),
+  reason: 'The address a privacy regulator publishes for complaints, exported by upstream.',
+});
 
 /**
- * The only addresses outside the reserved domains that the repository may hold. An entry names the
- * domain, not the address, because the scan reads this file too.
+ * The only values the repository may hold although the leak scan refuses them. Each one was looked at.
+ * They are joined from parts, because the scan reads this file too.
  */
-export const allowedValues: readonly AllowedAddress[] = [
-  { file: jurisdictions, domain: 'cai.gouv.qc.ca', reason: published },
-  { file: jurisdictions, domain: 'oaic.gov.au', reason: published },
-  { file: jurisdictions, domain: 'sic.gov.co', reason: published },
-  { file: jurisdictions, domain: 'justice.gov.il', reason: published },
+export const allowedValues: readonly AllowedValue[] = [
+  regulator('cai.communications', 'cai.gouv.qc.ca'),
+  regulator('oaicintake', 'oaic.gov.au'),
+  regulator('contactenos', 'sic.gov.co'),
+  regulator('ppa', 'justice.gov.il'),
   {
     file: 'packages/upstream-adapter/src/mailbox/live-upstream.test.ts',
-    domain: 'alpha.zendesk.com',
+    rule: 'email-address',
+    value: ['support', 'alpha.zendesk.com'].join('@'),
     reason: 'Made up. Upstream treats mail from this platform differently, so the domain matters.',
   },
 ];
