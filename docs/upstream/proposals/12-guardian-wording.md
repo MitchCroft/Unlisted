@@ -52,7 +52,7 @@ def signed(profile: Profile) -> str:
 - `person.set_profile` takes `guardian=''`, saves it only when given, and refuses a name with no letters in it or the same name as the person's.
 - `setup` asks for it as an optional question, and `fdb_setup` takes it as an optional field. Only the person can say that they are the parent or guardian, so an assistant must ask and never guess.
 - The German letter was reviewed word for word, so with a guardian the English one is used until a German speaker has written this part.
-- The special letters for mainland China, Hong Kong, Macao and Taiwan do not use it yet. `setup` would say so, as it does for a domain only you use.
+- The special letters for mainland China, Hong Kong, Macao and Taiwan do not use it yet. `setup` would say so.
 
 A test for it, in `tests/test_letters.py`:
 

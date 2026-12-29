@@ -360,6 +360,8 @@ The app turns state changes into typed **events**. Events become entries in the 
 
 Upstream supported 20 jurisdiction keys on 3 December, including an `other` fallback, and had 77 on 28 December (South Korea, New Zealand, the Philippines, Thailand and the Netherlands among the additions). The app must read the list from upstream at run time and treat jurisdiction as data, so every supported place gets the same quality of explanation and nothing is Australia-specific in code.
 
+**Not decided yet ([#189](https://github.com/MitchCroft/Unlisted/issues/189)):** whether the app writes the coverage notes, their levels and its own broker packs described in this section. Do not build them before that decision.
+
 ### Principles
 
 1. **Jurisdiction comes from upstream.** The adapter reads the keys upstream supports and the app shows display names. A jurisdiction added upstream becomes selectable without app code changes, with generic fallback copy until a note is written.
@@ -475,7 +477,7 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 | Needs you | `draft` (also `draft` with a form sheet) | Draft ready, or Form needed | Review and approve the letter, or complete the broker's form and mark it submitted |
 | Needs you | `form` | Form needed | Complete the form personally, then mark it submitted |
 | Needs you | `answered`, while the answer is still unsent | Answer drafted | Review the answer to the broker |
-| Waiting on broker | `sent`, `acknowledged`, and `answered` once sent | Sent and waiting | None. Shown as “we wait N days before a reminder”. N is upstream's number for the place, usually 30 or 45, and is never called a legal deadline: the letter gives the legal time where it has one. |
+| Waiting on broker | `sent`, `acknowledged`, and `answered` once sent | Sent and waiting | None. Until the reminder has gone, shown as “we wait N days before a reminder”. Upstream reminds once. After that the request says that the reminder has gone; if 14 more days pass without a result, upstream names the regulator, where the place has one. N is upstream's number for the place, usually 30 or 45, and is never called a legal deadline: the letter gives the legal time where it has one. |
 | They say resolved | `done` | They say deleted | None. Asked again later. |
 | They say resolved | `no_record` | They hold nothing | None. Asked again later. |
 | Needs escalation | `refused` | Refused twice | Approve the final notice, then follow the complaint guide |
