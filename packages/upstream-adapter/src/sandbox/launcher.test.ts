@@ -10,7 +10,12 @@ import {
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildJobEnvironment } from '../job-environment.js';
-import { sandboxedCommand, type SandboxCommand, type SandboxedJob } from './command.js';
+import {
+  SANDBOX_EXIT_CODES,
+  sandboxedCommand,
+  type SandboxCommand,
+  type SandboxedJob,
+} from './command.js';
 import { sandboxOnThisMachine } from './sandbox-for-tests.test-helper.js';
 import {
   Neighbour,
@@ -312,8 +317,7 @@ print('went on')`;
 
   describe('and what keeps it from starting', () => {
     const script = 'print("the job ran")\nopen("mark", "w").close()';
-    const NO_SUPPORT = 100;
-    const NOT_SAFE = 101;
+    const { noSupport: NO_SUPPORT, notSafe: NOT_SAFE } = SANDBOX_EXIT_CODES;
 
     async function expectNotStarted(how: Start, code: number, reason: string): Promise<void> {
       const ended = await start({ script, ...how });
