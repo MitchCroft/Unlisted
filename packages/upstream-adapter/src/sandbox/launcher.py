@@ -35,7 +35,8 @@ NOT_SAFE = 101  # The limits could not be set or do not hold, or the launcher wa
 
 # The oldest version of Landlock that counts as protection. Version 1 (Linux 5.13) limits files, and
 # version 4 (Linux 6.7) also limits network ports. Write 4 here to refuse kernels that cannot limit
-# ports. The check says which limits apply (see check.ts).
+# ports. An older version is then used only where the operator has accepted weaker protection. The
+# check says which limits hold (see check.ts).
 LOWEST_LANDLOCK = 1
 LANDLOCK_WITH_TCP_PORTS = 4
 LANDLOCK_WITH_SCOPES = 6
@@ -457,19 +458,21 @@ RULE_FOR_PATH, RULE_FOR_PORT = 1, 2
 ASK_FOR_VERSION = 1
 
 
-def landlock_version(kernel):
+def landlock_version(kernel, accept_weaker):
+    """The version of Landlock, or 0 without it. Too low a version has to be accepted."""
+    missing = 'is too old in this kernel'
     try:
         version = kernel.call('landlock_create_ruleset', 0, 0, ASK_FOR_VERSION)
     except OSError as error:
         if error.errno == errno.ENOSYS:
-            raise NoSupport('Landlock, which limits files, is not part of this kernel') from None
-        if error.errno == errno.EOPNOTSUPP:
-            raise NoSupport(
-                'Landlock, which limits files, is switched off on this system'
-            ) from None
-        raise NotSafe(f'could not ask for Landlock: {error.strerror}') from None
-    if version < LOWEST_LANDLOCK:
-        raise NoSupport('Landlock, which limits files, is too old in this kernel')
+            missing = 'is not part of this kernel'
+        elif error.errno == errno.EOPNOTSUPP:
+            missing = 'is switched off on this system'
+        else:
+            raise NotSafe(f'could not ask for Landlock: {error.strerror}') from None
+        version = 0
+    if version < LOWEST_LANDLOCK and not accept_weaker:
+        raise NoSupport(f'Landlock, which limits files, {missing}')
     return version
 
 
@@ -698,12 +701,7 @@ def limit(job):
     check_start()
     folder = enter_folder()
     readable = what_to_read(job, folder)
-    try:
-        version = landlock_version(kernel)
-    except NoSupport:
-        if not job['acceptWeaker']:
-            raise
-        version = 0
+    version = landlock_version(kernel, job['acceptWeaker'])
     give_up_rights(kernel)
     if version:
         with step('limit files and ports'):

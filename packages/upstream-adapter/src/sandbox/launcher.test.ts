@@ -6,6 +6,7 @@ import {
   openSync,
   readFileSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -357,6 +358,26 @@ print('went on')`;
       await expectNotStarted({ kernel, acceptWeaker: false }, NO_SUPPORT, why);
       expect(await start({ script, kernel, acceptWeaker: true })).toMatchObject({ code: 0 });
     });
+
+    it.skipIf(landlock < 3)(
+      'can be told that a Landlock without limits on ports is too old, and still uses it for files',
+      async () => {
+        const launcher = join(place.readable, 'launcher.py');
+        const source = readFileSync(new URL('./launcher.py', import.meta.url), 'utf8');
+        const stricter = source.replace(/^LOWEST_LANDLOCK = 1$/m, 'LOWEST_LANDLOCK = 4');
+        expect(stricter).not.toBe(source);
+        writeFileSync(launcher, stricter);
+        const change = ({ program, args }: SandboxCommand) => ({
+          program,
+          args: args.map((argument) => (argument.endsWith('/launcher.py') ? launcher : argument)),
+        });
+        const old = { kernel: { landlock: 3 }, change };
+        await expectNotStarted({ ...old, acceptWeaker: false }, NO_SUPPORT, 'is too old');
+        const list = `import os\ntry:\n    os.listdir('/')\nexcept PermissionError:\n    print('refused')`;
+        const accepted = await start({ ...old, script: list, acceptWeaker: true });
+        expect(accepted.output).toBe('refused\n');
+      },
+    );
 
     it.each([false, true])(
       'says that the kernel cannot filter system calls (weaker protection accepted: %s)',
