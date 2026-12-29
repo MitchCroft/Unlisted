@@ -626,6 +626,7 @@ Tests are written before the code they check, and every bug fix starts with a te
 | Adapter contract | Upstream's commands and `state.json` behave as the adapter expects, per supported version | Temporary `FDB_HOME`, recorded fixtures | Every pull request and every upstream bump |
 | Provider contract | Every auth, mail and notify plug-in passes the same shared suite for its interface, so a new plug-in is tested by construction | Shared suite plus fakes | Every pull request |
 | Integration | Web app, worker, database and adapter together complete one job end to end | Compose test stack with a test SMTP/IMAP server, a mock OIDC provider and a fake ntfy | Every pull request |
+| Real Postgres server | What the in-process Postgres cannot show, because it has one session: starts that overlap take turns | A Postgres container beside the CI job, tests in `packages/db` | Every pull request |
 | Isolation and security | User A cannot reach user B's data on any endpoint. No secrets in logs or folders. Private-address URLs refused. No unexpected outbound hosts. | Matrix generated from the app's route list | Every pull request |
 | End-to-end UI | Onboarding, review, approve, status and action cards work on a phone-sized screen | Playwright | Smoke on every pull request, full run nightly |
 | Replay | Reply classification and letter text match recorded expectations | Reply corpus, letter snapshots per jurisdiction | Every pull request |
