@@ -38,6 +38,15 @@ CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`,
 - Reply text is not stored. `to_read` holds up to 50 one-line summaries.
 - **State size:** 719 requests plus 1,023 brokers gave a 2.0 MB `state.json` (1.7 MB of it requests) and 698 `.eml` files totalling 2.8 MB. `status` took 0.2 s and a save about 10 ms. Each person holds a full copy of the broker list.
 - Old states load in new code: states written by the 3, 9 and 16 Dec versions loaded in the 28 Dec code with requests, answers and dates preserved, no request key changes, and the broker list refreshed to 1,023. Fixtures are in [../../fixtures/upstream-states](../../fixtures/upstream-states/README.md).
+- **Request record** (from the pinned version's code and the recorded states; read by `packages/upstream-adapter/src/state`):
+  - Upstream itself cannot work without `broker` and `state`. `requests` is a map by reference and `mail` a list whose items need `ref` and `label`.
+  - `via` is only ever written as `form`. A request made by email has no `via` key.
+  - Times are whole epoch seconds, and `sent_at: 0` and `due_at: 0` mean "not yet". A form marked as submitted also sets `sent_at`.
+  - Optional keys: `draft`, `sent_ids`, `via`, `email_body`, `form_previous`, `bounced_to`, `their_ref`, `reminded`, `notice_due`, `send_refused`. More exist for form checks and regional services (`form_url`, `form_check`, `partial_body`, `regional_place`, `regional_target`, `regional_batch`, `batch_market`, `batch_place`, `batch_seller`), which the reader keeps without interpreting.
+  - When a broker that was emailed answers "use our form", `body` is replaced by the form text and the letter that went is kept in `email_body`. When the form is then marked as submitted, `email_body` is removed, so the sent letter's text is no longer in `state.json`.
+  - `email_body` is kept only for a "use our form" reply. When a letter bounces and the broker has a form, or a reminder goes through the form because the broker has no email address, `body` is replaced and `state.json` keeps no copy of the earlier text.
+- **The four newer states:** `form_blocked` (the form failed and there is no email thread to follow up) and `form_followup` (the form failed and an `answer-form_…` mail is queued) both keep the state to return to in `form_previous`. `id_wall` is a form-only broker whose form demands ID. `suppressed` is a reported opt-out with deletion unconfirmed, and it has two meanings (`tracker.opt_out_settles`): a request made through a form (`via: form`) or to the person's own phone company (a `tel-` broker) is settled by it, while any other request stays open for a deletion reply and is still chased when overdue. The fixture `v1228` holds one of each.
+- **Queue labels** in `mail`: `answer-<kind>`, `final-notice` and `reminder`. First letters are not in `mail`: they are the requests in state `draft` without `via`.
 
 ## 4. First-letter consent gate
 
