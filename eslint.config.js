@@ -113,10 +113,24 @@ function coreIsPure(folders, depth) {
           message: 'packages/core must use static imports, so that lint can check them.',
         },
         {
-          // Without `new`, Date ignores its arguments and always returns the current time.
+          // Without `new`, Date ignores its arguments and always returns the current time. A spread
+          // may turn out to be empty.
           selector:
-            "NewExpression[callee.name='Date'][arguments.length=0], CallExpression[callee.name='Date']",
+            "NewExpression[callee.name='Date']:matches([arguments.length=0], [arguments.0.type='SpreadElement']), CallExpression[callee.name='Date']",
           message: noClockMessage,
+        },
+        {
+          // The likely ways to give Date another name, which the other clock rules would not know.
+          // They do not follow Date any further, such as into an object or a function's argument.
+          selector:
+            "VariableDeclarator[id.type='Identifier'][init.name='Date'], :matches(ClassDeclaration, ClassExpression)[superClass.name='Date'], CallExpression[callee.object.name='Reflect'][callee.property.name=/^(construct|apply)$/][arguments.0.name='Date']",
+          message: `${noClockMessage} Use Date by its own name, so that lint can check it.`,
+        },
+        {
+          selector:
+            'CallExpression[callee.property.name=/^(format|formatToParts)$/][arguments.length=0]',
+          message:
+            'Without an argument, a date format uses the current time. Pass it a time from the Clock port.',
         },
         {
           selector: "MetaProperty[meta.name='import']",
@@ -126,7 +140,11 @@ function coreIsPure(folders, depth) {
       ],
       'no-restricted-properties': [
         'error',
-        { object: 'Date', property: 'now', message: noClockMessage },
+        ...['now', 'call', 'apply', 'bind'].map((property) => ({
+          object: 'Date',
+          property,
+          message: noClockMessage,
+        })),
         { object: 'Temporal', property: 'Now', message: noClockMessage },
         { object: 'Math', property: 'random', message: noRandomMessage },
       ],
@@ -175,8 +193,8 @@ export default tseslint.config(
   },
   // Only the adapter may know about upstream's command line, environment and state shape. In the
   // apps this covers test files too. In the packages, tests may start this repository's own code as
-  // separate processes: only `*.test.ts` is exempt, because Vitest runs no other name there. These entries come before the core ones, which replace them with stricter
-  // settings for the same rules.
+  // separate processes: only `*.test.ts` is exempt, because Vitest runs no other name there. These
+  // entries come before the core ones, which replace them with stricter settings for the same rules.
   {
     files: ['apps/**/src/**/*.{ts,tsx,mts,cts}'],
     rules: noSubprocesses,
