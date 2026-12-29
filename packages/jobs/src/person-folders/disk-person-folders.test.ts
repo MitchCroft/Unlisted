@@ -20,7 +20,7 @@ import { asPersonId, type PersonFolderError, type PersonFolderProblem } from '@u
 import { FakeKnownPeople } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiskPersonFolders } from './disk-person-folders.js';
-import { alice, bob, NOT_AN_ID, refusal } from './person-folders-contract.js';
+import { alice, bob, carol, NOT_AN_ID, refusal } from './person-folders-contract.js';
 import { createDiskHarness, type DiskHarness } from './test-support.js';
 
 // The real functions, except that a test can change what one says or make it fail. Real permissions
@@ -40,6 +40,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const {
   access: realAccess,
   lstat: realLstat,
+  mkdir: realMkdir,
   open: realOpen,
 } = await vi.importActual<typeof fs>('node:fs/promises');
 
@@ -169,11 +170,22 @@ describe('[isolation-rule-1] making a person folder', () => {
     await expectNoRecord();
   });
 
+  it('makes nothing when the disk goes away just before', async () => {
+    vi.mocked(mkdir).mockImplementationOnce(async (path, options) => {
+      await rm(everybody, { recursive: true });
+      return realMkdir(path, options);
+    });
+    const error = await refused(folders.create(alice), 'disk');
+    expect(error.message).toContain('ENOENT');
+    expect(await readdir(dataRoot)).toEqual([]);
+    await expectNoRecord();
+  });
+
   it('records nothing when the folder is gone at once', async () => {
     vi.mocked(lstat).mockImplementation((asked) =>
       asked === hers ? Promise.reject(systemError('ENOENT', hers)) : realLstat(asked),
     );
-    await refused(folders.create(alice), 'disk');
+    await refused(folders.create(alice), 'unsafe');
     await expectNoRecord();
   });
 
@@ -255,7 +267,6 @@ describe('[isolation-rule-1] who gets a folder', () => {
   });
 
   it('refuses a person the database does not know before it looks at the disk', async () => {
-    const carol = asPersonId('5b2e7d90-1c4f-4a63-b8e7-90f1a2b3c4d5');
     await refused(noDisk().create(carol), 'unknown-person');
     await refused(noDisk().open(carol), 'unknown-person');
     await people.recordFolder(alice);
@@ -340,7 +351,6 @@ describe('[isolation-rule-1] opening a person folder', () => {
     await rm(everybody, { recursive: true });
     await symlink(moved, everybody);
     await refused(folders.open(alice), 'unsafe');
-    const carol = asPersonId('5b2e7d90-1c4f-4a63-b8e7-90f1a2b3c4d5');
     people.add(carol);
     await refused(folders.create(carol), 'unsafe');
     await refused(folders.setUp(), 'unsafe');
@@ -386,7 +396,7 @@ describe('[isolation-rule-1] opening a person folder', () => {
   it('asks for the folder to be restored when it is gone', async () => {
     await rm(hers, { recursive: true });
     const error = await refused(folders.open(alice), 'missing');
-    expect(error.message).toContain('Restore it from a backup');
+    expect(error.message).toContain('restore the folder from a backup');
     expect(error.message).toContain('Do not make an empty one');
   });
 
@@ -449,7 +459,8 @@ describe('[isolation-rule-1] opening a person folder', () => {
     const onWindows = openedAs({ userId: undefined });
     const error = await refused(onWindows.setUp(), 'unsafe');
     expect(error.message).toContain('Windows');
-    await refused(onWindows.create(alice), 'unsafe');
+    people.add(carol);
+    await refused(onWindows.create(carol), 'unsafe');
     await refused(onWindows.open(alice), 'unsafe');
   });
 });

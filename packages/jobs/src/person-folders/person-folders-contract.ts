@@ -22,6 +22,7 @@ export interface PersonFoldersHarness {
 
 export const alice = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-2f6a8f0e1c11');
 export const bob = asPersonId('7a1f9c42-3e8d-4c06-8b9a-d5e4c3b2a190');
+export const carol = asPersonId('5b2e7d90-1c4f-4a63-b8e7-90f1a2b3c4d5');
 
 /** The database is said to know every one of these, so only their form keeps them out. */
 export const NOT_AN_ID: readonly (readonly [string, string])[] = [
@@ -93,7 +94,6 @@ export function describePersonFoldersContract(
       });
 
       it('gives nobody a folder whom the database does not know', async () => {
-        const carol = asPersonId('5b2e7d90-1c4f-4a63-b8e7-90f1a2b3c4d5');
         await refusal(folders.create(carol), 'unknown-person');
         await refusal(folders.open(carol), 'unknown-person');
         people.add(carol);

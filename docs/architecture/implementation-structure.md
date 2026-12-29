@@ -50,7 +50,7 @@ core ──► nothing
 | `AccessRepository`     | Who owns a person, who has a grant                          | `SqliteAccessRepository`, `PostgresAccessRepository` (db)         | `FakeAccessRepository`      |
 | `CredentialRepository` | Mailboxes, and the sealed secrets of mailboxes and channels | `SqliteCredentialRepository`, `PostgresCredentialRepository` (db) | `FakeCredentialRepository`  |
 | `PersonFolders`        | Make and open a person's upstream folder                    | `DiskPersonFolders` (jobs)                                        | `FakePersonFolders`         |
-| `KnownPeople`          | What person folders ask the database                        | Planned (#167)                                                    | `FakeKnownPeople`           |
+| `KnownPeople`          | Whose folder was made: asked and recorded by person folders | Planned (#167)                                                    | `FakeKnownPeople`           |
 | `UpstreamGateway`      | Run upstream for a person                                   | `SubprocessUpstreamGateway` (stub until Phase 0 tasks land)       | `FakeUpstreamGateway`       |
 | `AuthProvider`         | Login method (local, OIDC)                                  | Planned                                                           | Planned fake IdP            |
 | `NotifyChannel`        | In-app inbox, ntfy, later webhook                           | Planned                                                           | Planned fake ntfy           |
