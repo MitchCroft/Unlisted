@@ -487,13 +487,13 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 
 | Bucket | Upstream state | Shown as | Next step for the user |
 | --- | --- | --- | --- |
-| Needs you | `draft` (also `draft` with a form sheet) | Draft ready, or Form needed | Review and approve the letter, or complete the broker's form and mark it submitted |
+| Needs you | `draft` (also `draft` with a form sheet) | Draft ready, or Form needed | Review and approve the letter, or send it where it goes by hand only. Or complete the broker's form and mark it submitted |
 | Needs you | `form` | Form needed | Complete the form personally, then mark it submitted |
 | Needs you | `form_blocked` | Form problem: try again, or find a different way | The form failed, or the person declined to give it more details, and there is no email thread to follow up on. Try the form again, or look for another route |
-| Needs you | `form_followup`, and `answered` or `suppressed` while an answer waits to be sent | Answer drafted | Review the answer to the broker |
+| Needs you | `form_followup`, and `answered` or `suppressed` while an answer waits to be sent | Answer drafted | Review and approve the answer to the broker, or send it where it goes by hand only |
 | Needs you | `answered`, when no send takes the answer, for example because the broker has no address | Answer not sent | Answer the broker personally |
 | Needs you | `answered`, when upstream's record does not tell what became of the answer | Answer may not have gone | Look at the broker's reply, and answer it personally if needed |
-| Needs you | A waiting request whose reminder is written and still in the mail queue, unless autopilot will send it | Reminder ready | Review and approve the reminder |
+| Needs you | A waiting request whose reminder is written and still in the mail queue, unless autopilot will send it | Reminder ready | Review and approve the reminder, or send it where it goes by hand only |
 | Waiting on broker | `sent`, `acknowledged` | Sent and waiting, or Form submitted and waiting | None. See the notes below |
 | Waiting on broker | `answered`, once the answer went | Answer sent and waiting | None. See the notes below |
 | Waiting on broker | `answered`, when the answer was set aside, by the person or by upstream after a later reply | Answer set aside | None, but it says that the answer was not sent. See the notes below |
@@ -503,7 +503,7 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 | They say resolved | `done` | They say deleted | None. Asked again later. |
 | They say resolved | `done`, from the person's own phone company | They say it is done | None. That letter asks the company to keep the account, so nobody claims a deletion |
 | They say resolved | `no_record` | They say they hold nothing | None. Asked again later. |
-| Needs escalation | `refused` | Refused twice | Approve the final notice, then follow the complaint guide |
+| Needs escalation | `refused` | Refused twice | Approve the final notice, or send it where it goes by hand only, then follow the complaint guide |
 | Needs escalation | `id_wall` | Their only form demands ID | Follow the complaint guide |
 | Needs escalation | A waiting request, more than 14 days after its reminder went, where the place has a regulator | No result after the reminder | Follow the complaint guide |
 | Closed | `bounced` | Their email address does not work | Use the form if one exists, otherwise nothing more can be done |
@@ -513,14 +513,26 @@ Each waiting request has a note that says what happens next. Upstream reminds **
 | Reminder | Note |
 | --- | --- |
 | Not written | “We wait N days before a reminder.” |
-| Written, and still in the mail queue | “A reminder is written and waits to be sent.” The request is under “Needs you”, unless autopilot will send the reminder |
+| Written, and still in the mail queue | “A reminder is written and waits to be sent. You have to approve it first.” The request is under “Needs you”. If autopilot will send the reminder, the second sentence is left out, and the request stays under “Waiting on broker” |
+| Written, for a broker whose letters go by hand only | “A reminder is written. This one does not go by itself: you have to send it yourself.” The request is under “Needs you” |
 | Gone, up to 14 days ago | “The reminder has gone. We wait 14 days after it for a result, then tell you who to complain to: …” Where the place has no regulator: “The reminder has gone. We have no regulator to name for this place.”, however long ago it went |
 | Gone, more than 14 days ago, where the place has a regulator | “The reminder went more than 14 days ago. You can complain to …” The request is under “Needs escalation” |
 | None went and none will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this broker.” |
 | Gone, and then the person skipped the broker, or upstream took it off its list. Upstream does no more then, and names no regulator | “No further reminder will go to this broker.” |
 | Upstream's record does not tell whether it went | “We cannot tell whether a reminder went.” |
 
-**The reminder can take a waiting request to another list:** see “Reminder ready” and “No result after the reminder” above. Whether autopilot will send the reminder is for the caller to say: it will not while an answer waits for review, while the person is paused, or for a letter that upstream leaves to be sent by hand. The 14 days are 14 times 24 hours from the moment the reminder went, as upstream counts them, so they are the same in every time zone. A reply that settles nothing, such as a receipt, does not start them again. Upstream saves nothing when they are over, so the list has to be worked out from the time now and not only after a job. A request with an answer to send, or with one that could not go, stays under “Needs you”.
+The notes about a waiting reminder also stand beside “Answer not sent” and “Answer may not have gone”.
+
+**Some letters go by hand only.** Upstream sends nothing to a broker that an assistant added and nobody has looked at yet, so approving a letter does not send it, and autopilot does not either. The person has to send it, and the note says so:
+
+| Shown as | Note where it goes by hand only |
+| --- | --- |
+| Draft ready | “This letter does not go by itself: you have to send it yourself.” |
+| Answer drafted | “This answer does not go by itself: you have to send it yourself.” |
+| Reminder ready | “A reminder is written. This one does not go by itself: you have to send it yourself.” |
+| Refused twice, while the final notice waits | “A final notice is written. This one does not go by itself: you have to send it yourself.” |
+
+**The reminder can take a waiting request to another list:** see “Reminder ready” and “No result after the reminder” above. Whether autopilot will send the reminder is for the caller to say: it will not while an answer waits for review or while the person is paused. The 14 days are 14 times 24 hours from the moment the reminder went, as upstream counts them, so they are the same in every time zone. A reply that settles nothing, such as a receipt, does not start them again. Upstream saves nothing when they are over, so the list has to be worked out from the time now and not only after a job. A request with an answer to send, or with one that could not go, stays under “Needs you”.
 
 N is how long upstream waits for this request, taken from the request's own due date. It is usually 30 or 45, but can be longer than the number for the place: in New Zealand upstream does not count 25 December to 15 January, so a letter of 29 December waits 52 days, not 35. A request without a due date gets no reminder. N is never called a legal deadline: the letter gives the legal time where it has one.
 
@@ -789,7 +801,7 @@ Acceptance:
 
 ### Phase 1: minimum viable product
 
-Scope: local accounts and first-run wizard; one generic OIDC provider with auto-provisioning; people and the onboarding wizard; Gmail preset and generic SMTP/IMAP; manual send page; `prepare`, review and `send_approved`; dashboard from the read model; on-demand reply reading (a Check now button) that stores reply text and shows basic action cards for ID requests, requests for details, forms, bounces, done and nothing held; a jurisdiction coverage panel in onboarding; the sent log; in-app inbox and ntfy; container image and compose file.
+Scope: local accounts and first-run wizard; one generic OIDC provider with auto-provisioning; people and the onboarding wizard; Gmail preset and generic SMTP/IMAP; manual send page; `prepare`, review and `send_approved`; dashboard from the read model; on-demand reply reading (a Check now button) that stores reply text and shows basic action cards for ID requests, requests for details, forms, bounces, done and nothing held; a jurisdiction coverage panel in onboarding; the sent log; in-app inbox and ntfy; a sandbox around every job; container image and compose file.
 
 Acceptance:
 
@@ -797,6 +809,7 @@ Acceptance:
 - A user signs in through a mock OIDC provider, is auto-created, completes onboarding against a test mail server and approves a batch that is delivered.
 - Cross-user tests pass on every endpoint: user A cannot read or change user B's people, jobs, credentials or events.
 - Concurrent jobs for different people never touch each other's folders; two jobs for one person never overlap.
+- A job can use only its own folder, its ports and what it needs to run. No job starts on a system that cannot limit it, unless the operator has accepted weaker protection.
 - Credentials are absent from logs, job records and folders (checked by an automated scan).
 - Contract tests pass for the pinned upstream version. A broker reply delivered to the test mailbox is read, stored, classified and shown with its action card, and raises an event.
 
@@ -813,7 +826,7 @@ Acceptance:
 
 ### Phase 3: extensions
 
-Scope, in any order: webhook and Apprise channels; role sync and group rules for OIDC; trusted-header login; delivery by the app with Gmail API or Microsoft Graph; autopilot level 2 with safeguards; jurisdiction notes and broker packs beyond those shipped; stronger job sandboxing; an optional locked encryption mode with user-held keys and unlock windows; translations; optional Prometheus metrics.
+Scope, in any order: webhook and Apprise channels; role sync and group rules for OIDC; trusted-header login; delivery by the app with Gmail API or Microsoft Graph; autopilot level 2 with safeguards; jurisdiction notes and broker packs beyond those shipped; an optional locked encryption mode with user-held keys and unlock windows; translations; optional Prometheus metrics.
 
 Acceptance is defined per extension, but none may weaken Phase 1 and 2 criteria or require changes to upstream's files.
 
@@ -829,6 +842,7 @@ Acceptance is defined per extension, but none may weaken Phase 1 and 2 criteria 
 | Mailbox provider flags bulk sending | Mailbox throttled or suspended | Small batches, per-person daily cap, upstream's pacing, advise a dedicated mailbox |
 | Replies land in a spam or other folder | Replies never read, requests look silent | Upstream reads a folder that the server marks as junk by itself. For a server that does not mark it, the mail preset names `INBOX` and the spam folder, and the app passes both on in `FDB_IMAP_FOLDERS`; chase reminders cover silence |
 | Credential or personal data breach | Mailbox misuse, privacy harm | Encryption at rest, internal-only default, no telemetry, least-privilege containers, scrubbed logs |
+| A release of the tool, or a reply, makes a job misbehave | A mistake or bad code reaches more than the job was started for | Each job runs in a sandbox: its own folder, its ports, no other programs ([decision 0009](architecture/decisions/0009-job-sandbox.md)). A job still has its own person's records and mailbox, so exact pinning and reading each release stay necessary |
 | Upstream abandoned or its direction changes | No security or broker-list fixes | Pin last good version, adapter boundary allows re-implementing narrow parts |
 | Legal coverage gaps outside the US | Users expect deletion that law does not require | Honest messaging per jurisdiction, local-broker support, report "they say", never "deleted" |
 | A letter tells a broker who the person is when it held nothing | Privacy cost of the request | Small starting set, per-broker exclusion, clear consent text |
