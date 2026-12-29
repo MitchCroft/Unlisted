@@ -1,13 +1,15 @@
 import type { AccessRepository, Clock, Logger } from '@unlisted/core';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
+import { getTableConfig, type PgDatabase, type PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import pg from 'pg';
 import { PostgresAccessRepository } from './access/postgres-access-repository.js';
 import {
+  changedColumns,
   migrationsFolderFor,
   planMigrations,
   versionRows,
+  type Column,
   type MigrationStep,
   type RecordedMigrations,
   type VersionRow,
@@ -144,24 +146,42 @@ async function recordedMigrations(db: PostgresDatabase): Promise<RecordedMigrati
         .from(sql`drizzle.__drizzle_migrations`)
         .orderBy(sql`created_at`)
     : [];
-  return { history: history.map((row) => row.hash), versions: await recordedVersions(db) };
+  return { history: history.map((row) => row.hash), ...(await recordedVersions(db)) };
 }
 
-async function recordedVersions(db: PostgresDatabase): Promise<RecordedMigrations['versions']> {
-  if (!(await hasTable(db, 'database_version'))) return 'absent';
-  const columns = await db
-    .select({ name: sql<string>`attname` })
+async function recordedVersions(
+  db: PostgresDatabase,
+): Promise<Pick<RecordedMigrations, 'versions' | 'changedColumns'>> {
+  const [holder] = await db
+    .select({ kind: sql<string>`relkind` })
+    .from(sql`pg_catalog.pg_class`)
+    .where(sql`oid = to_regclass('database_version')`);
+  if (holder === undefined) return { versions: 'absent', changedColumns: [] };
+  // An index, for example. Tables, also partitioned or foreign ones, and views can be read.
+  if (!['r', 'p', 'f', 'v'].includes(holder.kind)) {
+    return { versions: 'name-taken', changedColumns: [] };
+  }
+  const columns: Column[] = await db
+    .select({
+      name: sql<string>`attname`,
+      type: sql<string>`format_type(atttypid, atttypmod)`,
+    })
     .from(sql`pg_catalog.pg_attribute`)
-    .where(
-      sql`attrelid = to_regclass('database_version') and attname = 'version' and not attisdropped`,
-    );
-  if (columns.length === 0) return 'unreadable';
+    .where(sql`attrelid = to_regclass('database_version') and attnum > 0 and not attisdropped`);
   const { databaseVersion } = schema;
+  const expected = getTableConfig(databaseVersion).columns.map((column) => ({
+    name: column.name,
+    type: column.getSQLType(),
+  }));
+  const changed = changedColumns(expected, columns);
+  if (!columns.some(({ name }) => name === 'version')) {
+    return { versions: 'unreadable', changedColumns: changed };
+  }
   const rows = await db
     .select({ version: databaseVersion.version })
     .from(databaseVersion)
     .orderBy(databaseVersion.version);
-  return rows.map((row) => row.version);
+  return { versions: rows.map((row) => row.version), changedColumns: changed };
 }
 
 async function hasTable(db: PostgresDatabase, name: string): Promise<boolean> {

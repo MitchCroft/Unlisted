@@ -135,6 +135,30 @@ describe('[migrations] SQLite migration that fails', () => {
     },
   );
 
+  it('leaves the file as it was when the commit fails, and keeps the copy', async () => {
+    await withDatabaseFile(async ({ path, run, start, withLater, backups }) => {
+      await start(await withLater());
+      // Outside the write-ahead log, a program that is reading keeps another from committing.
+      run(`${DATA} PRAGMA journal_mode = DELETE`);
+      const bytes = await readFile(path);
+      const reader = new Database(path);
+      try {
+        reader.exec('BEGIN');
+        reader.prepare('SELECT * FROM account').all();
+        // The setting makes the commit fail at once instead of waiting for the reader.
+        const later = await withLater([...WORKS, 'PRAGMA busy_timeout = 0']);
+        await expect(start(later)).rejects.toThrow('database is locked');
+        expect((await readFile(path)).equals(bytes)).toBe(true);
+        expect(await backups()).toHaveLength(1);
+      } finally {
+        reader.close();
+      }
+      await start(await withLater(WORKS));
+      expect(contents(path)[1]).toMatchObject([{ display_name: 'changed' }]);
+      expect(await backups()).toHaveLength(1);
+    });
+  });
+
   it('may still repair references that were broken before it', async () => {
     await withDatabaseFile(async ({ run, start, withLater }) => {
       await start(await withLater());
