@@ -20,11 +20,11 @@ export interface DatabaseOptions {
 /** Opens the configured database, migrated and ready to use. For the composition root only. */
 export async function openDatabase(options: DatabaseOptions): Promise<AppDatabase> {
   const target = parseDatabaseUrl(options.url);
-  const { clock, appVersion } = options;
+  const { clock, appVersion, logger } = options;
   if (target.dialect === 'sqlite') {
-    return openSqlite({ path: target.path, clock, appVersion });
+    return openSqlite({ path: target.path, clock, appVersion, logger });
   }
-  const connection = connectPostgres(target.connectionString, options.logger);
+  const connection = connectPostgres(target.connectionString, logger);
   try {
     return await preparePostgres(connection, {
       clock,
