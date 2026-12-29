@@ -1,4 +1,4 @@
-import type { McpCommand } from './client.js';
+import type { McpCommand } from './json-rpc-process.js';
 
 /**
  * A stand-in for upstream's MCP server: a Node script that answers like it, one JSON line per
@@ -10,16 +10,24 @@ const write = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 const answer = (id, result) => write({ jsonrpc: '2.0', id, result });
 const say = (id, value, isError = false) =>
   answer(id, { content: [{ type: 'text', text: isError ? value : JSON.stringify(value) }], isError });
+// Busy, as a Python tool is: the end of its input does not stop it.
+const stayBusy = () => setInterval(() => {}, 1000);
 const tools = {
   look: (id, args, line) => say(id, { args, env: process.env, pid: process.pid, line }),
   refuse: (id, args) => say(id, 'Refused for ' + args.name, true),
   slow: (id) => setTimeout(() => say(id, 'late'), 300),
-  hang: () => {},
-  stubborn: () => process.on('SIGINT', () => {}),
-  tidy: (id, args) => process.on('SIGINT', () => {
-    require('node:fs').writeFileSync(args.file, 'tidied');
-    process.exit(130);
-  }),
+  hang: () => stayBusy(),
+  stubborn: () => {
+    stayBusy();
+    process.on('SIGINT', () => {});
+  },
+  tidy: (id, args) => {
+    stayBusy();
+    process.on('SIGINT', () => {
+      require('node:fs').writeFileSync(args.file, 'tidied');
+      process.exit(130);
+    });
+  },
   crash: () => {
     process.stderr.write('Traceback ' + process.env.FDB_SMTP_PASS);
     process.exitCode = 3;

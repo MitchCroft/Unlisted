@@ -7,11 +7,11 @@ import type { JobEnvironmentInput } from '../job-environment.js';
 import {
   UpstreamMcpClient,
   upstreamMcpCommand,
-  type McpCommand,
   type McpSession,
   type UpstreamMcpClientOptions,
 } from './client.js';
 import { UpstreamMcpError } from './errors.js';
+import type { McpCommand } from './json-rpc-process.js';
 import { scriptedServer } from './scripted-server.test-helper.js';
 
 const PASSWORD = 'synthetic-mailbox-password';

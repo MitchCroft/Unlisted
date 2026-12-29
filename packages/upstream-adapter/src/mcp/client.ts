@@ -1,38 +1,24 @@
 import type { Logger } from '@unlisted/core';
-import type { JobEnvironmentInput } from '../job-environment.js';
+import { buildJobEnvironment, type JobEnvironmentInput } from '../job-environment.js';
 import { UpstreamMcpError } from './errors.js';
-
-/** A program and its arguments. Never put a secret here: other users can list running commands. */
-export interface McpCommand {
-  readonly program: string;
-  readonly args: readonly string[];
-}
+import { JsonRpcProcess, type McpCommand } from './json-rpc-process.js';
+import { parseToolList, parseToolResult, type McpTool, type ToolResult } from './messages.js';
 
 /** How to start upstream's MCP server with the Python that has upstream installed. */
 export function upstreamMcpCommand(python: string): McpCommand {
-  return { program: python, args: [] };
-}
-
-export interface McpTool {
-  readonly name: string;
-  readonly required: readonly string[];
+  // -I keeps the current folder and Python's own environment variables from replacing the package.
+  return { program: python, args: ['-I', '-m', 'fuck_data_brokers', 'mcp'] };
 }
 
 /** Every upstream tool takes text, also for numbers ("20") and choices ("yes"). */
 export type ToolArguments = Readonly<Record<string, string>>;
 
-/**
- * `ok: false` means upstream refused or failed and said why. Both `value` and `reason` can hold
- * personal details, so never log them.
- */
-export type ToolResult =
-  { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly reason: string };
-
 export interface CallOptions {
+  /** Replaces the client's own limit. Upstream pauses two seconds between letters it sends. */
   readonly timeoutMs?: number;
 }
 
-/** One running MCP server. It answers one call at a time. */
+/** One running MCP server. It answers one call at a time, and is unusable after a failure. */
 export interface McpSession {
   listTools(options?: CallOptions): Promise<readonly McpTool[]>;
   callTool(name: string, args?: ToolArguments, options?: CallOptions): Promise<ToolResult>;
@@ -41,19 +27,71 @@ export interface McpSession {
 export interface UpstreamMcpClientOptions {
   readonly command: McpCommand;
   readonly logger: Logger;
+  /** How long starting up and each call may take. */
   readonly timeoutMs?: number;
+  /** How long the server gets to stop by itself before it is killed. */
   readonly stopGraceMs?: number;
 }
 
+/**
+ * Runs upstream's MCP server for one job (docs/design.md, Integration rules). It does not check the
+ * upstream version, hold the person's lock or ask for consent: its caller does.
+ */
 export class UpstreamMcpClient {
-  constructor(private readonly options: UpstreamMcpClientOptions) {}
+  private readonly timeoutMs: number;
+  private readonly stopGraceMs: number;
 
-  withSession<T>(
-    _job: JobEnvironmentInput,
-    _work: (session: McpSession) => Promise<T>,
+  constructor(private readonly options: UpstreamMcpClientOptions) {
+    this.timeoutMs = options.timeoutMs ?? 120_000;
+    this.stopGraceMs = options.stopGraceMs ?? 5_000;
+  }
+
+  /**
+   * Starts a server, does the work and stops the server. It settles only once the process has
+   * ended, so the caller can then let another job use the same folder.
+   */
+  async withSession<T>(
+    job: JobEnvironmentInput,
+    work: (session: McpSession) => Promise<T>,
   ): Promise<T> {
-    return Promise.reject(
-      new UpstreamMcpError('start', `${this.options.command.program} is not started yet`),
-    );
+    const { command, logger } = this.options;
+    const server = new JsonRpcProcess(command, buildJobEnvironment(job), this.stopGraceMs);
+    try {
+      await server.request(
+        'initialize',
+        {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'unlisted', version: '0' },
+        },
+        { what: 'starting up', timeoutMs: this.timeoutMs },
+      );
+      server.notify('notifications/initialized');
+      return await work({
+        listTools: async ({ timeoutMs = this.timeoutMs } = {}) =>
+          parseToolList(
+            await server.request('tools/list', {}, { what: 'listing its tools', timeoutMs }),
+          ),
+        callTool: async (name, args = {}, { timeoutMs = this.timeoutMs } = {}) => {
+          const result = parseToolResult(
+            name,
+            await server.request(
+              'tools/call',
+              { name, arguments: args },
+              { what: name, timeoutMs },
+            ),
+          );
+          logger.info('Upstream tool finished', { tool: name, ok: result.ok });
+          return result;
+        },
+      });
+    } catch (error) {
+      if (error instanceof UpstreamMcpError) {
+        logger.warn('Upstream job failed', { failure: error.failure, reason: error.message });
+      }
+      throw error;
+    } finally {
+      await server.close();
+    }
   }
 }

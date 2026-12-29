@@ -27,6 +27,10 @@ CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`,
 - The MCP server has 25 `fdb_*` tools, including `fdb_optout`, `fdb_optout_all` and `fdb_telecom`. Its `limit` argument is clamped to 1 to 500.
 - `fdb_send` and `fdb_check_inbox` need `FDB_SMTP_PASS` and refuse OAuth transports.
 - `fdb_setup` cannot set `alias_domain` or `own_domain` (deliberate on upstream's part). It cannot set up mail at all.
+- Every MCP argument is declared as text, also numbers (`"20"`) and choices (`"yes"`). A refused or failed tool call is a normal answer with `isError: true` and the reason as text; the server stays up. An unknown tool is answered the same way. The reason can hold file paths, addresses and the mail server's words, so the app does not log it.
+- **A new profile has no brokers over MCP.** `fdb_write_letters` straight after `fdb_setup` writes 0 letters and reports no problem. `fdb_import_brokers` (or `fdb_routine`) has to run first.
+- **A send that is interrupted before the mail server accepts the first letter leaves the letters queued, and forgets the consent given with it.** The next `fdb_send` holds them again unless it also gets `accept_warning`. So the app passes `accept_warning` on every send for which it has recorded consent, not only the first. Not tested: an interruption between acceptance and the save, which could send that one letter twice.
+- The points above are covered by `packages/upstream-adapter/src/mcp/live-upstream.test.ts`.
 - `setup` is prompt-driven on the command line. Setup is not scriptable apart from `fdb_setup`.
 
 ## 3. State and files

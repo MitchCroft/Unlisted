@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -150,9 +151,18 @@ describe.skipIf(upstreamDirectory === '')(
       expect(result).toEqual({ ok: false, reason: expect.stringMatching(/place|live/i) as string });
     });
 
+    it('fdb_write_letters writes nothing, without an error, before the broker list is imported', async () => {
+      const written = await run(async (session) => {
+        await call(session, 'fdb_setup', PROFILE);
+        return call(session, 'fdb_write_letters', { limit: '2' });
+      });
+      expect(written).toMatchObject({ written: 0, letters: [] });
+    });
+
     it('fdb_write_letters writes drafts and sends nothing', async () => {
       const written = await run(async (session) => {
         await call(session, 'fdb_setup', PROFILE);
+        await call(session, 'fdb_import_brokers');
         return call(session, 'fdb_write_letters', { limit: '2' });
       });
       expect(written).toMatchObject({ written: 2 });
@@ -163,6 +173,7 @@ describe.skipIf(upstreamDirectory === '')(
     it('fdb_send holds first letters without accept_warning, and sends them with it', async () => {
       await run(async (session) => {
         await call(session, 'fdb_setup', PROFILE);
+        await call(session, 'fdb_import_brokers');
         await call(session, 'fdb_write_letters', { limit: '2' });
         expect(await call(session, 'fdb_send')).toMatchObject({
           sent: [],
@@ -185,6 +196,33 @@ describe.skipIf(upstreamDirectory === '')(
       for (const secret of [PASSWORD, PROFILE.name, PROFILE.email]) {
         expect(logger.contains(secret)).toBe(false);
       }
+    });
+
+    it('a send cut off by the time limit leaves the letters queued, and a later job sends them', async () => {
+      await run(async (session) => {
+        await call(session, 'fdb_setup', PROFILE);
+        await call(session, 'fdb_import_brokers');
+        await call(session, 'fdb_write_letters', { limit: '1' });
+      });
+      const silent = createServer();
+      await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+      const { port } = silent.address() as AddressInfo;
+      const cutOff = run(
+        (session) => session.callTool('fdb_send', { accept_warning: 'yes' }, { timeoutMs: 2_000 }),
+        { ...mail, FDB_SMTP_PORT: String(port) },
+      );
+      await expect(cutOff).rejects.toMatchObject({ failure: 'timeout' });
+      silent.close();
+      expect(await states()).toEqual(['draft']);
+
+      // The interrupted call never saved the consent it was given, so it has to be given again.
+      await run(async (session) => {
+        expect(await call(session, 'fdb_send')).toHaveProperty('new_letters_held');
+        expect(await call(session, 'fdb_send', { accept_warning: 'yes' })).toMatchObject({
+          sent: [expect.any(String) as string],
+        });
+      });
+      expect(server.messages).toHaveLength(1);
     });
 
     it('fdb_send refuses without a password', async () => {
