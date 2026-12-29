@@ -306,7 +306,8 @@ describe('[status-mapping] a broker whose letters go by hand only', () => {
   });
 
   it('says nothing of sending while neither waits', () => {
-    for (const upstreamState of ['sent', 'acknowledged', 'answered', 'suppressed', 'done']) {
+    const states = ['sent', 'acknowledged', 'answered', 'suppressed', 'form_followup', 'done'];
+    for (const upstreamState of states) {
       for (const answer of ANSWERS.filter((it) => it !== 'queued')) {
         for (const reminder of REMINDERS.filter((it) => it !== 'queued')) {
           const facts: Facts = { ...base, upstreamState, answer, reminder };
@@ -486,10 +487,20 @@ describe('[honest-wording] mapStatus', () => {
           REMINDERS.flatMap((reminder) =>
             [REGULATOR, null].flatMap((regulator) =>
               [true, false].flatMap((autopilotSendsIt) =>
-                [later(DAY), later(15 * DAY)].map((now): Facts => ({
-                  ...{ upstreamState, hasFormSheet, ownPhoneCompany, answer, reminder, regulator },
-                  ...{ autopilotSendsIt, now, remindedAt: REMINDED_AT, reminderAfterDays: 30 },
-                })),
+                [later(DAY), later(15 * DAY)].flatMap((now) =>
+                  [true, false].map((byHandOnly): Facts => ({
+                    byHandOnly,
+                    ...{
+                      upstreamState,
+                      hasFormSheet,
+                      ownPhoneCompany,
+                      answer,
+                      reminder,
+                      regulator,
+                    },
+                    ...{ autopilotSendsIt, now, remindedAt: REMINDED_AT, reminderAfterDays: 30 },
+                  })),
+                ),
               ),
             ),
           ),

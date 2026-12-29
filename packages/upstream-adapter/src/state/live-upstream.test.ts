@@ -75,6 +75,7 @@ describe
           upstreamState: request.state,
           hasFormSheet: request.via === 'form',
           ownPhoneCompany: request.ownPhoneCompany,
+          byHandOnly: false,
           answer: request.answer,
           reminder: request.reminder,
           reminderAfterDays: request.reminderAfterDays,

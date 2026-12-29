@@ -7,6 +7,7 @@ export function App(): ReactElement {
     upstreamState: 'sent',
     hasFormSheet: false,
     ownPhoneCompany: false,
+    byHandOnly: false,
     answer: 'not_sent',
     reminder: 'not_written',
     reminderAfterDays: 30,
