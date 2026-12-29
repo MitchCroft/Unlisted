@@ -82,6 +82,109 @@ export function sharedPostgres(): () => Promise<PGlite> {
   };
 }
 
+/** Everything a failed or refused start on Postgres must leave alone. */
+export async function wholeDatabase(client: {
+  readonly query: (statement: string) => Promise<{ rows: unknown[] }>;
+}): Promise<unknown[]> {
+  const ownSchemas = `nspname <> 'information_schema' AND nspname NOT LIKE 'pg\\_%'`;
+  const queries = [
+    `SELECT nspname FROM pg_namespace WHERE ${ownSchemas} ORDER BY 1`,
+    `SELECT nspname, relname, relkind::text, attname, format_type(atttypid, atttypmod) AS type
+      FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
+      LEFT JOIN pg_attribute ON attrelid = pg_class.oid
+      WHERE ${ownSchemas} ORDER BY 1, 2, attnum`,
+    `SELECT nspname, relname, query_to_xml(format('SELECT * FROM %I.%I', nspname, relname), true, false, '')::text
+      FROM pg_class JOIN pg_namespace ON pg_namespace.oid = relnamespace
+      WHERE relkind = 'r' AND ${ownSchemas} ORDER BY 1, 2`,
+  ];
+  const results: unknown[] = [];
+  for (const query of queries) results.push((await client.query(query)).rows);
+  return results;
+}
+
+const HISTORY_IN_USE =
+  'The name drizzle.__drizzle_migrations is already used by something else in this database';
+const VERSION_IN_USE = 'The name database_version is already used by something else';
+const OTHER_COLUMNS = 'does not have the columns that Unlisted needs';
+const MISMATCH = 'version number does not match its migration history';
+const OTHER_VERSION = '(version text); INSERT INTO database_version VALUES';
+const inDrizzle = (statements: string): string => `
+  CREATE SCHEMA drizzle;
+  CREATE TABLE drizzle.other (hash text, created_at bigint);
+  ${statements}
+`;
+
+/** What another program may have made in Postgres, how it is made, and the message of a start. */
+export const POSTGRES_NAMES_IN_USE: readonly (readonly [string, string, string])[] = [
+  [
+    'an index has the name of the history',
+    inDrizzle('CREATE INDEX __drizzle_migrations ON drizzle.other (hash)'),
+    HISTORY_IN_USE,
+  ],
+  [
+    'a sequence has the name of the history',
+    inDrizzle('CREATE SEQUENCE drizzle.__drizzle_migrations'),
+    HISTORY_IN_USE,
+  ],
+  [
+    'a type has the name of the history',
+    inDrizzle(`CREATE TYPE drizzle.__drizzle_migrations AS ENUM ('one')`),
+    HISTORY_IN_USE,
+  ],
+  [
+    'a view that takes no new rows has the name of the history',
+    inDrizzle(
+      'CREATE VIEW drizzle.__drizzle_migrations AS SELECT DISTINCT hash, created_at FROM drizzle.other',
+    ),
+    HISTORY_IN_USE,
+  ],
+  [
+    'the history has no hash',
+    inDrizzle('CREATE TABLE drizzle.__drizzle_migrations (id integer, created_at bigint)'),
+    `${OTHER_COLUMNS} (hash)`,
+  ],
+  [
+    'the history has other columns',
+    inDrizzle('CREATE TABLE drizzle.__drizzle_migrations (label text)'),
+    `${OTHER_COLUMNS} (hash, created_at)`,
+  ],
+  [
+    'the history is of another program that uses Drizzle',
+    inDrizzle(`
+      CREATE TABLE drizzle.__drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint);
+      INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('marker-5f1c', 1), ('marker-6a2d', 2);
+    `),
+    'The migration history in this database does not begin with the first step of Unlisted',
+  ],
+  [
+    'a view that takes no new rows has the name of the version table',
+    `CREATE VIEW database_version AS
+      SELECT 1 AS version, NULL::text AS app_version, NULL::timestamptz(3) AS applied_at`,
+    VERSION_IN_USE,
+  ],
+  [
+    'a type has the name of the version table',
+    `CREATE TYPE database_version AS ENUM ('one')`,
+    VERSION_IN_USE,
+  ],
+  [
+    'the version is text that starts with digits',
+    `CREATE TABLE database_version ${OTHER_VERSION} ('61400000000 marker')`,
+    `${MISMATCH} (versions recorded: not a whole number;`,
+  ],
+  [
+    'the version is text that is only digits',
+    `CREATE TABLE database_version ${OTHER_VERSION} ('61400000000')`,
+    `${MISMATCH} (versions recorded: not a whole number;`,
+  ],
+  [
+    'the version is of a type that has no order',
+    `CREATE TABLE database_version (version json);
+      INSERT INTO database_version VALUES ('"marker"'), ('{"marker":1}')`,
+    `${MISMATCH} (versions recorded: not a whole number, not a whole number;`,
+  ],
+];
+
 export function seedAccounts(ids: readonly AccountId[]): {
   id: AccountId;
   displayName: string;

@@ -7,10 +7,12 @@ import { migrationsFolderFor } from './migrations.js';
 import { preparePostgres, type PostgresConnection } from './postgres.js';
 import {
   APP,
+  POSTGRES_NAMES_IN_USE,
   addMigration,
   connectPglite,
   seedAccounts,
   sharedPostgres,
+  wholeDatabase,
   withTempFolder,
 } from './test-support.js';
 
@@ -143,21 +145,6 @@ describe('[migrations] Postgres start-up', () => {
   });
 });
 
-/** Everything a failed or refused start must leave alone. */
-async function wholeDatabase(client: PGlite): Promise<unknown[]> {
-  const queries = [
-    `SELECT attrelid::regclass::text AS relation, attname, format_type(atttypid, atttypmod) AS type
-      FROM pg_attribute JOIN pg_class ON pg_class.oid = attrelid
-      WHERE relnamespace IN (SELECT oid FROM pg_namespace WHERE nspname IN ('public', 'drizzle'))
-      ORDER BY 1, attnum`,
-    `SELECT query_to_xml(format('SELECT * FROM %I.%I', schemaname, tablename), true, false, '')::text
-      FROM pg_tables WHERE schemaname IN ('public', 'drizzle') ORDER BY schemaname, tablename`,
-  ];
-  const results: unknown[] = [];
-  for (const query of queries) results.push((await client.query(query)).rows);
-  return results;
-}
-
 const stopInsert = (table: string): string[] => [
   `CREATE FUNCTION stop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'stopped here'; END $$`,
   `CREATE TRIGGER stop BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION stop()`,
@@ -237,6 +224,87 @@ describe('[database-version] Postgres database that is refused', () => {
     }).catch((reason: unknown) => reason);
     expect(String(error)).toContain('version number does not match its migration history');
     expect(String(error)).not.toMatch(/marker|NaN/);
+  });
+});
+
+describe('[database-version] Postgres database in which a name of the app is in use', () => {
+  const noBackup = (): Promise<void> => Promise.reject(new Error('the backup step ran'));
+
+  it.each(POSTGRES_NAMES_IN_USE)(
+    'is refused, unchanged and not backed up: %s',
+    async (_case, create, message) => {
+      const client = await emptyPostgres();
+      await client.exec(create);
+      const before = await wholeDatabase(client);
+      const error: unknown = await preparePostgres(connectPglite(client), {
+        ...APP,
+        backup: noBackup,
+      }).catch((reason: unknown) => reason);
+      expect(String(error)).toContain(message);
+      expect(String(error)).toMatch(/Use a database of its own|Restore a backup/);
+      expect(String(error)).not.toMatch(/marker|61400000000/);
+      expect(await wholeDatabase(client)).toEqual(before);
+    },
+  );
+
+  it.each([
+    ['hash', 'DROP hash'],
+    ['hash', 'ALTER hash TYPE json USING NULL, ALTER hash DROP NOT NULL'],
+    ['created_at', 'RENAME created_at TO made_at'],
+    ['created_at', 'ALTER created_at TYPE json USING NULL'],
+  ])('is refused when %s of the history changed: %s', async (column, change) => {
+    await withPendingMigration(async ({ client, connection, migrationsFolder }) => {
+      await client.exec(`ALTER TABLE drizzle.__drizzle_migrations ${change}`);
+      const before = await wholeDatabase(client);
+      await expect(
+        preparePostgres(connection, { ...APP, migrationsFolder, backup: noBackup }),
+      ).rejects.toThrow(`does not have the columns that Unlisted needs (${column})`);
+      expect(await wholeDatabase(client)).toEqual(before);
+    });
+  });
+
+  it('is refused clearly when the version column was dropped', async () => {
+    await withPendingMigration(async ({ client, connection, migrationsFolder }) => {
+      await client.exec('ALTER TABLE database_version DROP version');
+      await expect(
+        preparePostgres(connection, { ...APP, migrationsFolder, backup: noBackup }),
+      ).rejects.toThrow('The table database_version has no version column');
+    });
+  });
+
+  it('is not one whose own tables had another column that was dropped again', async () => {
+    await withPendingMigration(async ({ client, connection, migrationsFolder }) => {
+      for (const table of ['database_version', 'drizzle.__drizzle_migrations']) {
+        await client.exec(`ALTER TABLE ${table} ADD note text; ALTER TABLE ${table} DROP note`);
+      }
+      const backup = (): Promise<void> => Promise.resolve();
+      await preparePostgres(connection, { ...APP, migrationsFolder, backup });
+      expect(await displayNames(client)).toEqual([{ display_name: 'changed' }]);
+    });
+  });
+
+  it('is not one that stores the versions in another order', async () => {
+    await withPendingMigration(async ({ client, connection, migrationsFolder }) => {
+      await client.exec(`UPDATE database_version SET app_version = 'moved' WHERE version = 1`);
+      const { rows } = await client.query('SELECT version FROM database_version');
+      expect(rows.at(-1)).toEqual({ version: 1 });
+      const backup = (): Promise<void> => Promise.resolve();
+      await preparePostgres(connection, { ...APP, migrationsFolder, backup });
+      expect(await displayNames(client)).toEqual([{ display_name: 'changed' }]);
+    });
+  });
+
+  it('is not one with the same names in capitals, which are other names on Postgres', async () => {
+    const client = await emptyPostgres();
+    await client.exec(`
+      CREATE SCHEMA drizzle;
+      CREATE TABLE drizzle."__Drizzle_Migrations" (label text);
+      CREATE TABLE "Database_Version" (label text);
+    `);
+    const backup = (): Promise<void> => Promise.resolve();
+    await expect(preparePostgres(connectPglite(client), { ...APP, backup })).resolves.toMatchObject(
+      { dialect: 'postgres' },
+    );
   });
 });
 
