@@ -1,6 +1,7 @@
 import { FakeAccessRepository } from '@unlisted/testing';
 import { preparePostgres } from '../postgres.js';
 import {
+  APP,
   connectPglite,
   openTestSqlite,
   seedAccounts,
@@ -49,6 +50,7 @@ describeAccessRepositoryContract('SQLite', async (): Promise<AccessRepositoryHar
 describeAccessRepositoryContract('Postgres', async (): Promise<AccessRepositoryHarness> => {
   const { db, schema, accessRepository, close } = await preparePostgres(
     connectPglite(await emptyPostgres()),
+    APP,
   );
   await db.insert(schema.account).values(seedAccounts(CONTRACT_ACCOUNTS));
   return {

@@ -14,6 +14,31 @@ const notAllowedInCore = `^(?!${[
   ...packagesAllowedInCore.map((name) => `${name.replaceAll('.', '\\.')}$`),
 ].join('|')})|\\\\`;
 
+/** The language has a system clock and random numbers of its own, so no-undef does not refuse them. */
+const noClockMessage = 'packages/core must not read the system clock. Use the Clock port instead.';
+const noRandomMessage =
+  'packages/core must not make random values. Use the IdGenerator port, or add a port, instead.';
+
+/**
+ * The globals of Node and browsers that core is most likely to reach for. no-undef refuses every
+ * one there is, but says only that the name is not defined, so these also get the reason.
+ */
+const hostGlobals = [
+  'process',
+  'Buffer',
+  'global',
+  'require',
+  'window',
+  'document',
+  'console',
+  'fetch',
+  'crypto',
+  'performance',
+  'setTimeout',
+  'setInterval',
+  'setImmediate',
+];
+
 const subprocessMessage = 'Only packages/upstream-adapter may start subprocesses.';
 
 /** An esquery test for the names of the subprocess module, with and without the `node:` prefix. */
@@ -41,11 +66,13 @@ const noSubprocesses = {
       `ImportExpression Literal[value=${isSubprocessModule}]`,
       `ImportExpression TemplateElement[value.cooked=${isSubprocessModule}]`,
       `TSImportType[source.value=${isSubprocessModule}]`,
-      `CallExpression[callee.property.name='require'][arguments.0.value=${isSubprocessModule}]`,
+      `CallExpression[callee.property.name='require'] Literal[value=${isSubprocessModule}]`,
+      `CallExpression[callee.property.name='require'] TemplateElement[value.cooked=${isSubprocessModule}]`,
     ].map((selector) => ({ selector, message: subprocessMessage })),
     {
       // An import names the function twice, so only the name it has in its module is matched there.
-      selector: `:not(ImportSpecifier) > Identifier[name=${isModuleLoader}], ImportSpecifier[imported.name=${isModuleLoader}]`,
+      // The name can also be a string, as in `import { 'createRequire' as load }`.
+      selector: `:not(ImportSpecifier) > Identifier[name=${isModuleLoader}], ImportSpecifier[imported.name=${isModuleLoader}], Literal[value=${isModuleLoader}]`,
       message: 'Use an import instead, so that lint can check which module is loaded.',
     },
   ],
@@ -85,11 +112,39 @@ function coreIsPure(folders, depth) {
           selector: 'ImportExpression, TSImportType',
           message: 'packages/core must use static imports, so that lint can check them.',
         },
+        {
+          // Without `new`, Date ignores its arguments and always returns the current time.
+          selector:
+            "NewExpression[callee.name='Date'][arguments.length=0], CallExpression[callee.name='Date']",
+          message: noClockMessage,
+        },
+        {
+          selector: "MetaProperty[meta.name='import']",
+          message:
+            'packages/core must stay pure: import.meta describes where the code runs. Add a port instead.',
+        },
       ],
+      'no-restricted-properties': [
+        'error',
+        { object: 'Date', property: 'now', message: noClockMessage },
+        { object: 'Temporal', property: 'Now', message: noClockMessage },
+        { object: 'Math', property: 'random', message: noRandomMessage },
+      ],
+      // Lint cannot see into code that is held in a string.
+      'no-eval': 'error',
+      'no-new-func': 'error',
       // ESLint knows the globals of the JavaScript language, and this config declares no others for
       // core, so this refuses everything that Node or a browser adds, such as `process` and `fetch`.
       'no-undef': ['error', { typeof: true }],
-      'no-restricted-globals': ['error', { name: 'globalThis', message: coreIsPureMessage }],
+      'no-restricted-globals': [
+        'error',
+        { name: 'globalThis', message: coreIsPureMessage },
+        ...hostGlobals.map((name) => ({
+          name,
+          message:
+            'packages/core must stay pure: the language does not define this, Node or a browser does. Add a port instead.',
+        })),
+      ],
     },
   };
 }
@@ -120,7 +175,7 @@ export default tseslint.config(
   },
   // Only the adapter may know about upstream's command line, environment and state shape. In the
   // apps this covers test files too. In the packages, tests may start this repository's own code as
-  // separate processes. These entries come before the core ones, which replace them with stricter
+  // separate processes: only `*.test.ts` is exempt, because Vitest runs no other name there. These entries come before the core ones, which replace them with stricter
   // settings for the same rules.
   {
     files: ['apps/**/src/**/*.{ts,tsx,mts,cts}'],
@@ -128,7 +183,7 @@ export default tseslint.config(
   },
   {
     files: ['packages/**/src/**/*.{ts,tsx,mts,cts}'],
-    ignores: ['packages/upstream-adapter/**', '**/*.test.{ts,tsx,mts,cts}'],
+    ignores: ['packages/upstream-adapter/**', '**/*.test.ts'],
     rules: noSubprocesses,
   },
   // Architecture boundary: the core package is pure. It may not depend on frameworks, the

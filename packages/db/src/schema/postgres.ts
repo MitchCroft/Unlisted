@@ -253,3 +253,10 @@ export const auditEvent = pgTable(
     index('audit_event_occurred_idx').on(table.occurredAt),
   ],
 );
+
+/** See the SQLite schema. */
+export const databaseVersion = pgTable('database_version', {
+  version: integer('version').primaryKey(),
+  appVersion: text('app_version'),
+  appliedAt: time('applied_at'),
+});
