@@ -288,6 +288,11 @@ export class Person {
     return existsSync(this.stateFile) ? readFileSync(this.stateFile, 'utf8') : '';
   }
 
+  /** The files that upstream wrote for the person to send. */
+  get outbox(): string[] {
+    return readdirSync(join(this.home, 'outbox'));
+  }
+
   editState(change: (state: Record<string, unknown>) => void): void {
     const state = JSON.parse(this.savedState) as Record<string, unknown>;
     change(state);

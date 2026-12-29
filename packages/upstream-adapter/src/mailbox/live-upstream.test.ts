@@ -29,6 +29,17 @@ const RECEIVED = 'We have received your request.';
 const DELETED = 'Your personal data has been deleted.';
 const ID_DEMAND = 'Please send a copy of your government-issued photo ID.';
 
+/** Ends upstream when it is about to write an answer that reports replies, as if the app stopped the job. */
+const STOP_BEFORE_THE_ANSWER = `
+import json, os
+write = json.dumps
+def dumps(value, *args, **options):
+    if isinstance(value, dict) and value.get('new_replies'):
+        os._exit(1)
+    return write(value, *args, **options)
+json.dumps = dumps
+`;
+
 describe
   .skipIf(upstreamDirectory === undefined)
   .concurrent(
@@ -99,6 +110,18 @@ describe
         });
 
         it.for([
+          ['the website on the record of the broker', 'privacy@alpha-site.example.com'],
+          ['a privacy-request platform', 'support@alpha.zendesk.com'],
+        ] as const)('acts on a reply that quotes the reference from %s', async ([, from], test) => {
+          const website = 'https://www.alpha-site.example.com';
+          const person = await create(test, { brokers: [{ ...ALPHA, website }] });
+          const letters = await person.recordLetters();
+          person.receive({ from, subject: `Re: [${letters[0]?.ref ?? ''}]`, body: DELETED });
+          expect((await person.checkInbox()).replies).toMatchObject([{ kind: 'done' }]);
+          expect(await person.states(letters)).toEqual(['done']);
+        });
+
+        it.for([
           ['the broker, without a reference', ALPHA.email, false, [], 'unconfirmed'],
           ['someone else, with the reference', 'someone@example.com', true, [], 'stranger'],
           [
@@ -163,6 +186,7 @@ describe
         it.for([
           ['no choice: the inbox and the junk folder', undefined, ['acknowledged', 'done'], []],
           ['only the spam folder: not the inbox', '[Gmail]/Spam', ['sent', 'done'], []],
+          ['an empty list: none, without a warning', '', ['sent', 'sent'], []],
           ['both: both', 'INBOX, [Gmail]/Spam', ['acknowledged', 'done'], []],
           [
             'one that does not exist: it is named',
@@ -282,11 +306,12 @@ describe
         async function interruptedRead(
           test: TestContext,
           failure: 'drops' | 'stalls',
+          firstReply = DELETED,
         ): Promise<{ person: Person; letters: Letter[]; reconnect: () => void }> {
           const person = await create(test, { brokers: [ALPHA, BRAVO] });
           const letters = await person.recordLetters();
           for (const [index, body] of [
-            DELETED,
+            firstReply,
             `${RECEIVED}\n${`${'x'.repeat(70)}\n`.repeat(6_000)}`,
           ].entries()) {
             const letter = letters[index];
@@ -343,6 +368,38 @@ describe
             expect(await person.states(letters)).toEqual(['done', 'acknowledged']);
           },
         );
+
+        it('a read that is cut off can leave an answer in the outbox that is not queued', async (test) => {
+          const { person, letters, reconnect } = await interruptedRead(test, 'drops', ID_DEMAND);
+          const answer = `${letters[0]?.ref ?? ''}-answer-wants_id.eml`;
+          const before = person.savedState;
+          expect(person.outbox).not.toContain(answer);
+          await expect(person.checkInbox()).rejects.toThrow('Your mailbox said no');
+          expect(person.savedState).toBe(before);
+          expect(person.outbox).toContain(answer);
+
+          reconnect();
+          expect(await person.checkInbox()).toMatchObject({ new_replies: 2 });
+          expect(person.outbox.filter((file) => file.includes('answer'))).toEqual([answer]);
+        });
+
+        it('a job that stops after the save and before the answer has recorded a reply that is never reported', async (test) => {
+          const stopping = installUpstream(upstreamDirectory ?? '', STOP_BEFORE_THE_ANSWER);
+          test.onTestFinished(stopping.remove);
+          const person = await Person.create(stopping.python, test.onTestFinished, {
+            brokers: [ALPHA],
+          });
+          const letters = await person.recordLetters();
+          person.receive({
+            from: ALPHA.email,
+            subject: `[${letters[0]?.ref ?? ''}]`,
+            body: DELETED,
+          });
+          await expect(person.checkInbox()).rejects.toThrow();
+          expect(await person.states(letters)).toEqual(['done']);
+          // The answer to this one has no replies in it, so it is let through.
+          expect(await person.checkInbox()).toMatchObject({ new_replies: 0, replies: [] });
+        });
 
         it('the inbox command keeps what it read, and never shows it', async (test) => {
           const { person, letters, reconnect } = await interruptedRead(test, 'drops');

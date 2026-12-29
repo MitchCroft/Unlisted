@@ -291,11 +291,35 @@ describe('[core-is-pure] lint rule for the clock, random numbers and eval in pac
     ['new Date', 'no-restricted-syntax'],
     ['new Date().getTime()', 'no-restricted-syntax'],
     ['Temporal.Now.instant()', 'no-restricted-properties'],
+    // A spread can turn out to be empty.
+    ['new Date(...[])', 'no-restricted-syntax'],
+    ['Date.call(null)', 'no-restricted-properties'],
+    ['Date.apply(null)', 'no-restricted-properties'],
+    ['Date.bind(null)', 'no-restricted-properties'],
+    // Without an argument, these format the current time.
+    ["new Intl.DateTimeFormat('en').format()", 'no-restricted-syntax'],
+    ["new Intl.DateTimeFormat('en').formatToParts()", 'no-restricted-syntax'],
+    // The clock can also be read through another name for Date.
+    ['class extends Date {}', 'no-restricted-syntax'],
+    ['Reflect.construct(Date, [])', 'no-restricted-syntax'],
+    ['Reflect.apply(Date, null, [])', 'no-restricted-syntax'],
   ])(
     'refuses the system clock in %s, and names the port to use',
     async (expression, rule) => {
       const source = `export const sample: unknown = ${expression};\n`;
       expect(await lintInCore(source)).toEqual([rule]);
+      expect(await messagesInCore(source)).toEqual([expect.stringContaining('Clock port')]);
+    },
+    timeout,
+  );
+
+  it.each([
+    'const D = Date;\nexport const sample = new D();\n',
+    'export class T extends Date {}\n',
+  ])(
+    'refuses another name for Date: %s',
+    async (source) => {
+      expect(await lintInCore(source)).toEqual(['no-restricted-syntax']);
       expect(await messagesInCore(source)).toEqual([expect.stringContaining('Clock port')]);
     },
     timeout,
@@ -350,6 +374,12 @@ describe('[core-is-pure] lint rule for the clock, random numbers and eval in pac
     "export const sample = Date.parse('2026-12-29T00:00:00Z') + Date.UTC(2026, 11, 29);\n",
     'export const sample = (clock: { now(): Date }): Date => clock.now();\n',
     'export type Sample = Date;\n',
+    "export const sample = (at: Date): string => new Intl.DateTimeFormat('en').format(at);\n",
+    "export const sample = (at: Date): unknown => new Intl.DateTimeFormat('en').formatToParts(at);\n",
+    'export const sample = (rest: [number]): Date => new Date(2026, ...rest);\n',
+    'export const { UTC: sample } = Date;\n',
+    'export class Sample extends Map<string, Date> {}\n',
+    'export const sample: unknown = Reflect.construct(Map, []);\n',
     'export const sample = Math.floor(1.5);\n',
     'export class Sample { readonly made = new.target; }\n',
   ])(

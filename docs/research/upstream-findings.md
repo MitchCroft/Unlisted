@@ -72,20 +72,27 @@ CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`,
 
 The warning "Some of these companies may not have you yet. This letter gives them your name and email." is stored as `letters_warning_accepted`.
 
-- CLI `letters` prompts for it and **hangs without a terminal**.
-- `send` and `auto --send` hold first letters without consent but still send follow-ups.
-- MCP `fdb_send` with `accept_warning="yes"` sets the flag.
-- A person who has ever sent a letter (not by regional batch) counts as having answered.
+Each point here and in section 5, and the alias From and Bcc in section 6, has a named test in `packages/upstream-adapter/src/send-path/live-upstream.test.ts`, which runs the pinned release. What is marked "read" was only read in the code, and no test fails if it changes.
+
+- CLI `letters` prompts for it and **hangs without a terminal**, holding the folder's lock while it waits. If its input is closed instead, it writes nothing and exits with 130.
+- `send` and `auto --send` hold first letters without consent but still send follow-ups. **This combination hardly occurs**: a follow-up answers a letter that was sent, and that letter counts as consent (below). The test has to edit `state.json` to get there.
+- MCP `fdb_send` with `accept_warning="yes"` sets the flag, even if the mail server then refuses every letter and the run goes on. So does `fdb_write_letters`.
+- A person who has ever sent a letter (not by regional batch) counts as having answered. The flag itself stays unset, and `fdb_mark_sent` or reading a reply is enough.
+- **A form marked as submitted counts too**, although no letter ever went. With no consent, `fdb_send` held a first letter. After `fdb_mark_sent` on a form, the same call sent it.
+- So after the first letter or form, upstream no longer holds anything back, and only the app's own record says whether the person agreed.
 - Consequence for the app: it shows and records the consent itself, then passes it on. An autopilot that has not recorded consent appears to run and sends nothing, so the dashboard needs a distinct "held" status.
 
 ## 5. Send behaviour
 
-- `send` and `auto --send` send the **whole queue**, with follow-ups and queued answers first. There is no per-request send option. `first_refs` exists only for the regional batch (`optout-all`).
-- In `auto --send`, the send limit is `max(limit, 20)`. A queued `wants_id` answer was sent together with three first letters by `auto --send --limit 1` (4 sent).
+- `send` and `auto --send` send the **whole queue**, with follow-ups and queued answers first. There is no per-request send option. `first_refs` exists only for the regional batch (`optout-all`) (read).
+- **The limit counts first letters only.** `send --limit 1` with two answers and two first letters waiting sent both answers and one first letter. So a small limit does not make a small batch when many follow-ups wait. Without a limit, `send` and `fdb_send` stop at 20 first letters (read).
+- In `auto --send`, the send limit is `max(limit, 20)`. The test shows that a lower `--limit` does not hold back three first letters; the exact number 20 is read. A queued `wants_id` answer was sent together with three first letters by `auto --send --limit 1` (4 sent). The `--limit` of `auto` is for writing new letters.
 - Letters go 2 seconds apart, and each is saved on server acceptance. `sent_ids` keeps the last 10 Message-IDs.
 - A **550 recipient refusal** turns the request into `form` (if the broker has a form) or `bounced`, with `bounced_to`. The other letters still go.
-- A 4xx refusal or a limit refusal raises and **stops the run**.
+- A 4xx refusal or a limit refusal raises and **stops the run**. A permanent refusal counts as a limit refusal when its text speaks of one, such as "550 Daily sending limit exceeded". Letters that went before it stay recorded, and `send_refused` is not set.
 - Other refusals set `send_refused`, and that letter is sent last next time. Three in a row stop the run.
+- **A connection that is lost after the mail server took a letter also leads to a repeat** (see section 2). Upstream does not resend by itself: the run stops, the letter is still a `draft`, and the **next** send posts it again. If it was the first letter ever, that send needs consent again. Upstream ends its message with "nothing will be sent twice", which is wrong here. If the letter before it was refused, the message is wrong in another way: it says that nothing after the refused letter was tried (read).
+- **While another run holds the lock**, an MCP call is refused after the same 10 seconds as a command. The refusal is an ordinary one ("Another run of this tool is still working"), and nothing is sent or changed.
 - Consequence for the app: review before sending is approve-all-queued. The person approves the whole queue, and anything they do not want is set aside with `skip` first. Autopilot runs `auto` without `--send` and sends through the adapter only when the app's pause rule allows. If the app sent a letter itself and recorded it with `sent REF`, upstream's `sent_ids` bounce believability would be lost.
 
 ## 6. Sending address (`alias_domain`)
@@ -115,10 +122,13 @@ The warning "Some of these companies may not have you yet. This letter gives the
 
 Tested with the fake mail servers in `packages/upstream-adapter/src/mailbox/live-upstream.test.ts`. Points marked "read" were only read in the code.
 
-- **Which folders.** Without `FDB_IMAP_FOLDERS`, upstream reads `INBOX` and every folder that the server marks as junk, whatever its name. **`FDB_IMAP_FOLDERS` replaces that choice.** So naming only the spam folder leaves the inbox unread, without a warning. If the app sets it, `INBOX` has to be in it. Folders that do not exist are listed in `folders_not_found`, and the others are still read.
+- **Which folders.** Without `FDB_IMAP_FOLDERS`, upstream reads `INBOX` and every folder that the server marks as junk, whatever its name. **`FDB_IMAP_FOLDERS` replaces that choice.** So naming only the spam folder leaves the inbox unread, without a warning. If the app sets it, `INBOX` has to be in it. **An empty value reads no folder at all**, also without a warning: the answer is 0 new replies. So the app leaves the variable out when it has no folders to name, and never sets it to an empty value. Folders that do not exist are listed in `folders_not_found`, and the others are still read.
 - **What it leaves behind.** Nothing in the mailbox: mail stays unread. In `state.json` it keeps the Message-ID of each mail it downloaded, so each is reported once.
 - **What it answers with.** The reference, the broker, the class, a sentence of explanation, and any answer it wrote. **It gives neither the reply's text nor its Message-ID**, so the app cannot store a reply from this answer alone. For a reply it did not act on it also gives the subject (read).
-- **It acts on a reply only if** the mail comes from the broker's own domain and names the request, by its reference or by answering the letter's Message-ID.
+- **It acts on a reply only if** the mail names the request, by its reference or by answering the letter's Message-ID, and comes from one of these:
+  - the domain of the broker's email address
+  - another domain on the broker's record: that of its website or its privacy page
+  - one of nine privacy-request platforms (`inbound.PLATFORMS`): `trustsuperset.com`, `zendesk.com`, `atlassian.net`, `servicetitan.com`, `onetrust.com`, `fmnotify.com`, `datagrail.io`, `datasubject.com` and `transcend.io`. Zendesk was tested, and the rest are read.
 - **It only lists, and changes nothing for,** mail from the broker that names no request (`unconfirmed`), mail from anyone else that names one (`stranger`), and mail that the person's provider marked as failing DMARC (`unconfirmed`).
 - **A bounce is believed** if it carries the letter's Message-ID, or comes from the person's own mail provider or the broker's domain (the last is read). Any other is `unconfirmed`. It must also name the address the letter went to (read).
 - **A letter that the person marked as sent by hand has no Message-ID in the state.** Replies to it are matched by the reference only.
@@ -136,6 +146,7 @@ Tested with the fake mail servers in `packages/upstream-adapter/src/mailbox/live
 
 Read in the code, not tested.
 
+- The modules that the first research left unread were read for [#7](https://github.com/MitchCroft/Unlisted/issues/7): `replies`, `registry`, `laws`, `templates`, `regions`, `coverage`, `batch`, `formcheck`, `telecom`, `simplelogin`, `cloudmail`, `gmail` and `mailapi`. What matters to the app is in this document. The letter texts in `laws` were not read ([#125](https://github.com/MitchCroft/Unlisted/issues/125)), and the long word patterns in `replies` were only skimmed: the reply corpus covers what they do.
 - A phone company gets a letter only after the person says it is theirs (`telecom`).
 - `setup --simplelogin` gives the broker's address and the letter to a third party, SimpleLogin, at send time. MCP cannot turn it on.
 
@@ -166,7 +177,9 @@ With outside network blocked and logged:
 
 - **"It wants an app password" does not mean that the password is wrong.** Upstream adds it to every IMAP error, also when the connection was only lost. The app must not ask for a new password on those words alone.
 - The `inbox` command exits with 1 and prints a sentence.
-- **A read that is cut off keeps nothing over MCP**, whether the connection is lost or the app stops the job. The next read starts again and reports every reply, so none is lost.
+- **A read that is cut off before upstream has saved changes nothing in `state.json` over MCP**, whether the connection is lost or the app stops the job. The next read starts again and reports every reply.
+- **A job that stops after the save and before the answer loses the report.** Upstream saves first and answers afterwards. The request has then changed, and the next `fdb_check_inbox` answers 0 new replies. The gap is short, but the app cannot tell which side of it a stopped job was on. So after every read that did not answer, the app compares the requests in `state.json` with what it knew before.
+- **A cut-off read can leave a draft in `outbox/`.** After an ID demand, `<ref>-answer-wants_id.eml` was there although `state.json` had not changed. So a file in `outbox/` does not show that an answer is queued: only `mail` in `state.json` does. The next read writes the same file again.
 - **The `inbox` command is different.** It keeps what it had read, but prints only the error. The next run does not show those replies again, although their requests have changed. (Those it could not act on are shown later: read.) So the app uses MCP, and takes the state of requests from `state.json`.
 - Upstream waits up to two minutes for a silent mailbox and holds the folder's lock meanwhile (read), so other calls for that person are refused after 10 seconds. The app needs a time limit of its own.
 - Gmail and Microsoft Graph OAuth transports exist but need the person's own app registration. Access tokens go in `FDB_GMAIL_ACCESS_TOKEN` or `FDB_GRAPH_ACCESS_TOKEN`. Not exercised.
@@ -188,12 +201,12 @@ With outside network blocked and logged:
 
 `docs/security-analysis.md` (13 Dec) lists four weaknesses. Each was tried on the pinned release, in `packages/upstream-adapter/src/reply-rules/live-upstream.test.ts`:
 
-| Weakness                                                   | Now                                                                                                                                                                                                                                                                      |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A "moved" reply redirects a letter on a shared mail domain | **Fixed for the 16 mail domains on upstream's list**, such as `gmail.com`. Others, such as `yahoo.co.uk`, are not on it (read). On the broker's own domain a "moved" reply is still followed: the letter becomes a draft to the new address, and the next send sends it. |
-| A phrase taught with `teach` applies to all brokers        | **Still so, but weaker.** It does not close a request if the same reply also asks for something, refuses or bounces. The app calls `teach` only when the person clicks.                                                                                                  |
-| A negative limit sends more than asked                     | **Fixed.** It is refused.                                                                                                                                                                                                                                                |
-| Form links with `http`                                     | **Fixed.** The page is given as `https`, also when the broker's record says `http`.                                                                                                                                                                                      |
+| Weakness                                                   | Now                                                                                                                                                                                                |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A "moved" reply redirects a letter on a shared mail domain | **Fixed for the shared mail domains on upstream's list.** On the broker's own domain a "moved" reply is still followed: the letter becomes a draft to the new address, and the next send sends it. |
+| A phrase taught with `teach` applies to all brokers        | **Still so, but weaker.** It does not close a request if the same reply also asks for something, refuses or bounces. The app calls `teach` only when the person clicks.                            |
+| A negative limit sends more than asked                     | **Fixed.** It is refused.                                                                                                                                                                          |
+| Form links with `http`                                     | **Fixed.** The page is given as `https`, also when the broker's record says `http`.                                                                                                                |
 
 ## Not verified
 
