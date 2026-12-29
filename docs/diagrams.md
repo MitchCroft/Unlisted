@@ -38,12 +38,13 @@ stateDiagram-v2
   form: Form needed (form)
   answered: Answer drafted (answered)
   done: They say deleted (done)
-  no_record: They hold nothing (no_record)
+  no_record: They say they hold nothing (no_record)
   refused: Refused twice (refused)
-  form_blocked: On hold (form_blocked)
+  form_blocked: Form problem, try again or find a different way (form_blocked)
   form_followup: Answer drafted (form_followup)
-  opted_out: They say you are opted out. Deletion not confirmed (suppressed)
-  opt_out_done: They say you are opted out (suppressed)
+  opted_out: They say you are opted out. Deletion not confirmed (suppressed, asked by letter)
+  opted_out_form: They say you are opted out. Deletion not confirmed (suppressed, asked by form)
+  opt_out_done: They say you are opted out (suppressed, own phone company)
   id_wall: Their only form demands ID (id_wall)
   complaint: Complaint steps (from chase)
   [*] --> draft
@@ -56,16 +57,17 @@ stateDiagram-v2
   answered --> sent: answer goes, or is set aside
   answered --> refused: they refuse again
   refused --> complaint
-  sent --> opted_out: opt-out, but deletion was asked too
+  sent --> opted_out: they report an opt-out
+  sent --> opted_out_form: they report an opt-out
   opted_out --> done: they say it is done
-  sent --> opt_out_done: opt-out was all that was asked
-  form --> form_blocked: form fails, no email thread
+  sent --> opt_out_done: opt-out, which was all that was asked
+  form --> form_blocked: form fails or asks too much, no email thread
   form_blocked --> form: try again
-  form --> form_followup: form fails, email thread exists
+  form --> form_followup: form fails or asks too much, email thread exists
   form_followup --> sent: follow-up goes
   form --> id_wall: demands ID, no email address
   id_wall --> complaint
   sent --> complaint: 14 days after the one reminder
 ```
 
-Colour key used in the app: you act (draft, form, answered, form_blocked, form_followup), waiting on the broker (sent, opted_out), they say it is resolved (done, no_record, opt_out_done), needs escalation (refused, id_wall, complaint). A broker bounce with no form on file ends as `bounced`. Brokers that said done or nothing held are asked again after upstream's re-ask interval, so those two states are not permanent. An `answered` request whose answer has gone, or was set aside, waits on the broker like a sent one, although upstream still calls it `answered`.
+Colour key used in the app: you act (draft, form, answered, form_blocked, form_followup), waiting on the broker (sent, opted_out), they say it is resolved (done, no_record, opted_out_form, opt_out_done), needs escalation (refused, id_wall, complaint). A broker bounce with no form on file ends as `bounced`. Brokers that said done or nothing held are asked again after upstream's re-ask interval, so those two states are not permanent. An `answered` request whose answer has gone, or was set aside, waits on the broker like a sent one, although upstream still calls it `answered`.

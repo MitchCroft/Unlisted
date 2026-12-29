@@ -24,8 +24,8 @@ export type AnswerProgress = 'queued' | 'sent' | 'set_aside' | 'not_sent';
 
 /**
  * Upstream reminds once. It records a reminder as made when it writes it, so `sent` also needs the
- * mail queue to hold no reminder for the request. `none` is a broker that upstream no longer writes
- * to, for example one the person skipped.
+ * mail queue to hold no reminder for the request. `none` is a request that upstream will not
+ * remind about, for example because the person skipped the broker. Answers can still go to it.
  */
 export type ReminderProgress = 'not_written' | 'queued' | 'sent' | 'none';
 
@@ -37,7 +37,10 @@ export interface StatusInput {
   readonly ownPhoneCompany: boolean;
   readonly answer: AnswerProgress;
   readonly reminder: ReminderProgress;
-  /** Upstream's waiting time for the law the request cites. It is not a legal deadline. */
+  /**
+   * How long upstream waits for this request: the days from when it was sent to its own due date, not
+   * the usual number for the place, which can be shorter. It is not a legal deadline.
+   */
   readonly reminderAfterDays: number;
   /** Upstream's name for the regulator, or null where it has none. */
   readonly regulator: string | null;
@@ -55,7 +58,7 @@ export function mapStatus(input: StatusInput): StatusView {
     case 'form':
       return mapped('needs_you', 'Form needed');
     case 'form_blocked':
-      return mapped('needs_you', 'On hold');
+      return mapped('needs_you', 'Form problem: try again, or find a different way');
     case 'form_followup':
       return mapped('needs_you', 'Answer drafted');
     case 'answered':
@@ -68,27 +71,32 @@ export function mapStatus(input: StatusInput): StatusView {
         whatComesNext(input),
       );
     case 'suppressed':
-      // An opt-out is all that a form or the person's own phone company was asked for.
-      return input.hasFormSheet || input.ownPhoneCompany
-        ? mapped('they_say_resolved', 'They say you are opted out')
-        : mapped(
-            'waiting_on_broker',
-            'They say you are opted out. Deletion not confirmed',
-            whatComesNext(input),
-          );
+      return optedOut(input);
     case 'done':
       return mapped('they_say_resolved', 'They say deleted');
     case 'no_record':
-      return mapped('they_say_resolved', 'They hold nothing');
+      return mapped('they_say_resolved', 'They say they hold nothing');
     case 'refused':
       return mapped('needs_escalation', 'Refused twice');
     case 'id_wall':
       return mapped('needs_escalation', 'Their only form demands ID');
     case 'bounced':
-      return mapped('closed', 'Address dead');
+      return mapped('closed', 'Their email address does not work');
     default:
       return { kind: 'unmapped', upstreamState: input.upstreamState };
   }
+}
+
+/**
+ * Only the person's own phone company was asked for no more than an opt-out. Upstream also settles a
+ * request made through a form, although the form asked for deletion too.
+ */
+function optedOut(input: StatusInput): StatusView {
+  if (input.ownPhoneCompany) return mapped('they_say_resolved', 'They say you are opted out');
+  const label = 'They say you are opted out. Deletion not confirmed';
+  return input.hasFormSheet
+    ? mapped('they_say_resolved', label)
+    : mapped('waiting_on_broker', label, whatComesNext(input));
 }
 
 /** Upstream says `answered` as soon as it writes the answer, and leaves it so if none goes. */
@@ -122,9 +130,9 @@ function whatComesNext({ reminder, reminderAfterDays, regulator }: StatusInput):
     case 'sent':
       return regulator === null
         ? 'The reminder has gone. We have no regulator to name for this place.'
-        : `The reminder has gone. We wait ${String(DAYS_AFTER_REMINDER)} days after it for a result, then name the regulator: ${regulator}.`;
+        : `The reminder has gone. We wait ${String(DAYS_AFTER_REMINDER)} days after it for a result, then tell you who to complain to: ${regulator}.`;
     case 'none':
-      return 'No more mail goes to this broker.';
+      return 'No reminder will go to this broker.';
   }
 }
 

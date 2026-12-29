@@ -18,13 +18,13 @@ describe('[status-mapping] mapStatus', () => {
     ['draft', false, 'needs_you', 'Draft ready'],
     ['draft', true, 'needs_you', 'Form needed'],
     ['form', false, 'needs_you', 'Form needed'],
-    ['form_blocked', true, 'needs_you', 'On hold'],
+    ['form_blocked', true, 'needs_you', 'Form problem: try again, or find a different way'],
     ['form_followup', true, 'needs_you', 'Answer drafted'],
     ['done', false, 'they_say_resolved', 'They say deleted'],
-    ['no_record', false, 'they_say_resolved', 'They hold nothing'],
+    ['no_record', false, 'they_say_resolved', 'They say they hold nothing'],
     ['refused', false, 'needs_escalation', 'Refused twice'],
     ['id_wall', true, 'needs_escalation', 'Their only form demands ID'],
-    ['bounced', false, 'closed', 'Address dead'],
+    ['bounced', false, 'closed', 'Their email address does not work'],
   ] as const)(
     'maps %s (form sheet: %s) to %s / %s',
     (upstreamState, hasFormSheet, bucket, label) => {
@@ -70,18 +70,28 @@ describe('[status-mapping] mapStatus', () => {
     });
   });
 
-  it.each([
-    ['asked through a form', { hasFormSheet: true }],
-    ["asked of the person's own phone company", { ownPhoneCompany: true }],
-  ])('takes an opt-out as the result when it was %s', (_how, asked) => {
-    expect(mapStatus({ ...base, upstreamState: 'suppressed', ...asked })).toEqual({
+  it.each([true, false])(
+    "takes an opt-out from the person's own phone company as all that was asked (form sheet: %s)",
+    (hasFormSheet) => {
+      expect(
+        mapStatus({ ...base, upstreamState: 'suppressed', ownPhoneCompany: true, hasFormSheet }),
+      ).toEqual({
+        kind: 'mapped',
+        bucket: 'they_say_resolved',
+        label: 'They say you are opted out',
+      });
+    },
+  );
+
+  it('settles an opt-out through a form as upstream does, but says that deletion is open', () => {
+    expect(mapStatus({ ...base, upstreamState: 'suppressed', hasFormSheet: true })).toEqual({
       kind: 'mapped',
       bucket: 'they_say_resolved',
-      label: 'They say you are opted out',
+      label: 'They say you are opted out. Deletion not confirmed',
     });
   });
 
-  it('keeps waiting for a deletion when any other broker reports an opt-out', () => {
+  it('keeps waiting for a deletion when a broker that got a letter reports an opt-out', () => {
     expect(mapStatus({ ...base, upstreamState: 'suppressed' })).toEqual({
       kind: 'mapped',
       bucket: 'waiting_on_broker',
@@ -104,7 +114,7 @@ describe('[honest-wording] mapStatus', () => {
     return status.kind === 'mapped' ? status.note : undefined;
   };
 
-  it.each([30, 45])('says how long we wait before a reminder: %i days', (reminderAfterDays) => {
+  it.each([30, 45, 52])('says how long we wait before a reminder: %i days', (reminderAfterDays) => {
     expect(note({ reminderAfterDays })).toBe(
       `We wait ${String(reminderAfterDays)} days before a reminder.`,
     );
@@ -116,15 +126,15 @@ describe('[honest-wording] mapStatus', () => {
 
   it('says what follows the reminder, with a regulator only where there is one', () => {
     expect(note({ reminder: 'sent' })).toBe(
-      `The reminder has gone. We wait 14 days after it for a result, then name the regulator: ${REGULATOR}.`,
+      `The reminder has gone. We wait 14 days after it for a result, then tell you who to complain to: ${REGULATOR}.`,
     );
     expect(note({ reminder: 'sent', regulator: null })).toBe(
       'The reminder has gone. We have no regulator to name for this place.',
     );
   });
 
-  it('announces no reminder to a broker that gets no more mail', () => {
-    expect(note({ reminder: 'none' })).toBe('No more mail goes to this broker.');
+  it('says so when no reminder will come, and does not claim that all mail stops', () => {
+    expect(note({ reminder: 'none' })).toBe('No reminder will go to this broker.');
   });
 
   const everything = [
@@ -162,9 +172,17 @@ describe('[honest-wording] mapStatus', () => {
     for (const { text } of claims) expect(text).toMatch(/^They say /);
   });
 
+  it('never says that a broker holds nothing, only that they say so', () => {
+    const claims = shown.filter(({ text }) => /hold nothing/i.test(text));
+    expect(claims).not.toEqual([]);
+    for (const { text } of claims) expect(text).toMatch(/^They say /);
+  });
+
   it('never calls a form "emailed"', () => {
-    for (const { text } of shown.filter(({ input }) => input.hasFormSheet)) {
-      expect(text).not.toMatch(/e-?mail/i);
+    for (const { input, text } of shown.filter(({ input }) => input.hasFormSheet)) {
+      expect(text).not.toMatch(/e-?mailed/i);
+      // A bounce is about the broker's address, so only its label may speak of email at all.
+      if (input.upstreamState !== 'bounced') expect(text).not.toMatch(/e-?mail/i);
     }
   });
 

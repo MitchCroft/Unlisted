@@ -26,6 +26,8 @@ const ALPHA: Broker = {
 };
 const DAY = 86_400;
 const ID_DEMAND = 'Please send a copy of your government-issued photo ID.';
+const USE_FORM = 'Please use our online privacy request form.';
+const OPTED_OUT = 'You have been successfully opted out of the sale of your personal information.';
 
 interface Chased {
   readonly reminders: readonly { readonly ref: string }[];
@@ -72,6 +74,9 @@ describe
           for (const broker of Object.values(brokers)) broker.email = '';
         });
       }
+
+      const reply = (person: Person, { ref }: Letter, text: string): Promise<unknown> =>
+        person.call('fdb_read_reply', { ref, text });
 
       const chase = async (person: Person): Promise<Chased> =>
         (await person.call('fdb_chase')) as Chased;
@@ -136,10 +141,57 @@ describe
         expect((await chase(person)).reminders).toHaveLength(1);
       });
 
-      it('writes no reminder to a broker that the person skips', async (test) => {
-        const [person] = await overdue(test);
+      it('writes no reminder to a broker that the person skips, but still answers it', async (test) => {
+        const [person, letter] = await overdue(test);
         await person.call('fdb_skip_brokers', { text: ALPHA.name });
         expect((await chase(person)).reminders).toEqual([]);
+
+        await person.receiveIdDemand(letter);
+        await person.call('fdb_send');
+        expect(person.delivered).toEqual([ALPHA.email]);
+      });
+
+      it('keeps the form of a broker that the person skips, but no longer lists it', async (test) => {
+        const [person, letter] = await overdue(test);
+        await reply(person, letter, USE_FORM);
+        expect(await person.call('fdb_forms')).toMatchObject({ forms: [{ ref: letter.ref }] });
+        await person.call('fdb_skip_brokers', { text: ALPHA.name });
+        expect(await person.states([letter])).toEqual(['form']);
+        expect(await person.call('fdb_forms')).toMatchObject({ forms: [] });
+      });
+
+      it('makes the waiting time longer over the summer break in New Zealand', async (test) => {
+        // Upstream's own clock stands at 29 December 2026, noon UTC.
+        const late = installUpstream(
+          upstreamDirectory ?? '',
+          'import time\ntime.time = lambda: 1798545600.0\n',
+        );
+        test.onTestFinished(late.remove);
+        const person = await Person.create(late.python, test.onTestFinished, {
+          brokers: [ALPHA],
+          profile: { place: 'new_zealand' },
+        });
+        const [letter] = await person.recordLetters();
+        if (letter === undefined) throw new Error('Expected a letter');
+        const { sentAt, dueAt } = await person.request(letter);
+        const days = ((dueAt?.getTime() ?? 0) - (sentAt?.getTime() ?? 0)) / 1000 / DAY;
+        expect(days).toBe(52);
+      });
+
+      it('settles an opt-out through a form that also asked for deletion, with deletion unconfirmed', async (test) => {
+        const [person, letter] = await overdue(test, 'california');
+        await reply(person, letter, USE_FORM);
+        expect((await person.request(letter)).body).toContain('delete all personal information');
+        await person.call('fdb_mark_sent', { refs: letter.ref });
+        expect(await reply(person, letter, OPTED_OUT)).toMatchObject({
+          kind: 'suppressed',
+          meaning: expect.stringContaining('Deletion is unconfirmed.') as string,
+        });
+        change(person, letter, { due_at: daysAgo(1) });
+        expect((await chase(person)).reminders).toEqual([]);
+        expect(await person.call('fdb_status')).toMatchObject({
+          by_state: { 'opted out, deletion unconfirmed': 1 },
+        });
       });
 
       it('gives the reminder as a form when the broker has no address, with nothing in the queue', async (test) => {
@@ -179,11 +231,51 @@ describe
       it('records an answer that it cannot send, because the broker has no address, as answered', async (test) => {
         const [person, letter] = await overdue(test);
         removeAddress(person);
-        await person.call('fdb_read_reply', { ref: letter.ref, text: ID_DEMAND });
+        const read = await reply(person, letter, ID_DEMAND);
+        const ours = 'You have asked for an identity document.';
+        expect((read as { answer: { body: string } }).answer.body).toContain(ours);
         expect(await queued(person)).toEqual([]);
         const request = await person.request(letter);
         expect(request).toMatchObject({ state: 'answered', answers: ['wants_id'] });
         expect(request.log.at(-1)).toContain('Answer written (wants_id).');
+
+        // Nothing keeps the text, and saying that the person sent it changes nothing.
+        expect(person.savedState).not.toContain(ours);
+        await person.call('fdb_mark_sent', { refs: letter.ref });
+        expect(await person.request(letter)).toEqual(request);
+      });
+
+      it('sets a waiting answer aside by itself when the broker points to its form again', async (test) => {
+        const [person, letter] = await overdue(test);
+        await reply(person, letter, USE_FORM);
+        await person.call('fdb_mark_sent', { refs: letter.ref });
+        await reply(person, letter, ID_DEMAND);
+        expect(await queued(person)).toEqual(['answer-wants_id']);
+        await reply(person, letter, USE_FORM);
+        expect(await queued(person)).toEqual([]);
+        const request = await person.request(letter);
+        expect(request).toMatchObject({ state: 'answered', answers: [] });
+        expect(request.log.join()).toContain('Answer wants id set aside, not sent.');
+      });
+
+      it('keeps an answer in the queue when an opt-out is reported after a form follow-up', async (test) => {
+        const [person, letter] = await overdue(test);
+        await person.call('fdb_form_problem', { ref: letter.ref, reason: 'broken' });
+        await person.call('fdb_mark_sent', { refs: letter.ref });
+        await reply(person, letter, ID_DEMAND);
+        await reply(person, letter, OPTED_OUT);
+        expect(await person.states([letter])).toEqual(['suppressed']);
+        expect(await queued(person)).toEqual(['answer-wants_id']);
+        await person.call('fdb_send');
+        expect(person.delivered).toEqual([ALPHA.email]);
+      });
+
+      it('puts a form on hold also when the person declines to give more details', async (test) => {
+        const [person, letter] = await overdue(test);
+        await reply(person, letter, USE_FORM);
+        removeAddress(person);
+        await person.call('fdb_form_problem', { ref: letter.ref, reason: 'details' });
+        expect(await person.states([letter])).toEqual(['form_blocked']);
       });
     },
   );

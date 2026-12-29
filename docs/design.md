@@ -456,7 +456,7 @@ Form needed · form\
 They say deleted · done\
 Draft ready · draft\
 Sent and waiting · sent, acknowledged\
-They hold nothing · no\_record\
+They say they hold nothing · no\_record\
 Answer drafted · answered\
 Refused twice · refused\
 Complaint steps · from chase\
@@ -476,19 +476,20 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 | --- | --- | --- | --- |
 | Needs you | `draft` (also `draft` with a form sheet) | Draft ready, or Form needed | Review and approve the letter, or complete the broker's form and mark it submitted |
 | Needs you | `form` | Form needed | Complete the form personally, then mark it submitted |
-| Needs you | `form_blocked` | On hold | The form failed and there is no email thread to follow up on. Try the form again, or look for another route |
+| Needs you | `form_blocked` | Form problem: try again, or find a different way | The form failed, or the person declined to give it more details, and there is no email thread to follow up on. Try the form again, or look for another route |
 | Needs you | `form_followup`, and `answered` while the answer is still unsent | Answer drafted | Review the answer to the broker |
 | Needs you | `answered`, when upstream had no address to send the answer to | Answer not sent | Answer the broker personally |
 | Waiting on broker | `sent`, `acknowledged` | Sent and waiting, or Form submitted and waiting | None. See the notes below |
 | Waiting on broker | `answered`, once the answer went | Answer sent and waiting | None. See the notes below |
-| Waiting on broker | `answered`, when the person set the answer aside | Answer set aside | None, but it says that the answer was not sent. See the notes below |
-| Waiting on broker | `suppressed`, for any request that also asked for deletion | They say you are opted out. Deletion not confirmed | None. See the notes below |
-| They say resolved | `suppressed`, when asked through a form or of the person's own phone company | They say you are opted out | None. The opt-out was all that was asked |
+| Waiting on broker | `answered`, when the answer was set aside, by the person or by upstream after a later reply | Answer set aside | None, but it says that the answer was not sent. See the notes below |
+| Waiting on broker | `suppressed`, for a request made by letter | They say you are opted out. Deletion not confirmed | None. See the notes below |
+| They say resolved | `suppressed`, for a request made through a form | They say you are opted out. Deletion not confirmed | None. The form asked for deletion too, but upstream treats the request as settled and sends no reminder |
+| They say resolved | `suppressed`, from the person's own phone company | They say you are opted out | None. The opt-out was all that was asked |
 | They say resolved | `done` | They say deleted | None. Asked again later. |
-| They say resolved | `no_record` | They hold nothing | None. Asked again later. |
+| They say resolved | `no_record` | They say they hold nothing | None. Asked again later. |
 | Needs escalation | `refused` | Refused twice | Approve the final notice, then follow the complaint guide |
 | Needs escalation | `id_wall` | Their only form demands ID | Follow the complaint guide |
-| Closed | `bounced` | Address dead | Use the form if one exists, otherwise nothing more can be done |
+| Closed | `bounced` | Their email address does not work | Use the form if one exists, otherwise nothing more can be done |
 
 Each waiting request has a note that says what happens next. Upstream reminds **once**.
 
@@ -496,10 +497,10 @@ Each waiting request has a note that says what happens next. Upstream reminds **
 | --- | --- |
 | Not written | “We wait N days before a reminder.” |
 | Written, and still in the mail queue | “A reminder is written and waits to be sent.” |
-| Gone | “The reminder has gone. We wait 14 days after it for a result, then name the regulator: …” Where the place has no regulator: “The reminder has gone. We have no regulator to name for this place.” |
-| None will come, because upstream no longer writes to the broker (for example, the person skipped it) | “No more mail goes to this broker.” |
+| Gone | “The reminder has gone. We wait 14 days after it for a result, then tell you who to complain to: …” Where the place has no regulator: “The reminder has gone. We have no regulator to name for this place.” |
+| None will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this broker.” |
 
-N is upstream's number for the place, usually 30 or 45, and is never called a legal deadline: the letter gives the legal time where it has one.
+N is how long upstream waits for this request, taken from the request's own due date. It is usually 30 or 45, but can be longer than the number for the place: in New Zealand upstream does not count 25 December to 15 January, so a letter of 29 December waits 52 days, not 35. N is never called a legal deadline: the letter gives the legal time where it has one.
 
 Upstream marks a reminder as made when it writes it, and a request as `answered` when it writes the answer. So the adapter must read the mail queue as well as the request, and for an answer that is no longer queued also the request's log, which alone says whether it was sent or set aside. A state that a later upstream version adds is reported as unmapped until it has a place here. The words are in `packages/core/src/status/status-mapping.ts`.
 
