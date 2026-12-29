@@ -21,10 +21,12 @@ import * as schema from './schema/sqlite.js';
 import {
   backUp,
   backupFolder,
+  copyComparer,
   createOwnerOnly,
   flushNewDataFolder,
   removeOldBackups,
   removeUnfinishedBackups,
+  type CompareCopies,
   type RecordedUpgrade,
 } from './sqlite-backups.js';
 import { keepValuesOutOfErrors, withoutValues } from './sqlite-errors.js';
@@ -62,7 +64,9 @@ export function openSqlite(options: SqliteOptions): Promise<SqliteAppDatabase> {
   // The driver is synchronous. The promise keeps both databases behind one interface, and turns
   // anything thrown here into a rejection.
   return new Promise((resolve) => {
-    resolve(options.path === IN_MEMORY ? open(options) : openFile(options));
+    resolve(
+      options.path === IN_MEMORY ? open(options, copyComparer(options.logger)) : openFile(options),
+    );
   });
 }
 
@@ -76,11 +80,14 @@ function openFile(options: SqliteOptions): SqliteAppDatabase {
     restrictToOwner(backupFolder(path));
     removeUnfinishedBackups(path, options.logger);
     flushNewDataFolder(path);
-    const database = open({ ...options, path });
+    // One for the whole start, so that a copy that cannot be read is named in the log once.
+    const isSame = copyComparer(options.logger);
+    const database = open({ ...options, path }, isSame);
     // Only now: a start that failed throws before this, and leaves every copy where it is.
     removeOldBackups(path, {
       ...options,
       justUsed: database.backupFile,
+      isSame,
       readUpgrades: () => recordedUpgrades(database.db),
     });
     return database;
@@ -113,7 +120,7 @@ function lockStart(path: string, timeout: number): () => void {
   };
 }
 
-function open(options: SqliteOptions): SqliteAppDatabase {
+function open(options: SqliteOptions, isSame: CompareCopies): SqliteAppDatabase {
   const client = new Database(options.path);
   try {
     client.pragma('busy_timeout = 5000');
@@ -127,7 +134,7 @@ function open(options: SqliteOptions): SqliteAppDatabase {
     // then a power cut can undo the last ones. Set before migrating, to cover that as well: unlike
     // the journal mode, it belongs to this connection and is not written into the file.
     client.pragma('synchronous = FULL');
-    const backupFile = migrateSafely(client, options);
+    const backupFile = migrateSafely(client, options, isSame);
     // Only now, because it is written into the file, and a database that is refused may belong to
     // another program.
     client.pragma('journal_mode = WAL');
@@ -148,7 +155,11 @@ function open(options: SqliteOptions): SqliteAppDatabase {
   }
 }
 
-function migrateSafely(client: Database.Database, options: SqliteOptions): string | undefined {
+function migrateSafely(
+  client: Database.Database,
+  options: SqliteOptions,
+  isSame: CompareCopies,
+): string | undefined {
   const migrationsFolder = options.migrationsFolder ?? migrationsFolderFor('sqlite');
   const plan = planMigrations(migrationsFolder, recordedMigrations(client));
   let backupFile: string | undefined;
@@ -157,7 +168,7 @@ function migrateSafely(client: Database.Database, options: SqliteOptions): strin
     // in between, two readings would hide that this copy is older by name than one made before it.
     const startedAt = options.clock.now();
     if (options.path !== IN_MEMORY && hasTables(client)) {
-      backupFile = backUp(client, options.path, plan.version, startedAt, options.logger);
+      backupFile = backUp(client, options.path, plan.version, startedAt, isSame, options.logger);
     }
     // SQLite changes most things by rebuilding the table. With foreign keys on, dropping the old
     // table would delete every row that refers to it, and the setting cannot change in a transaction.
