@@ -18,7 +18,8 @@ export function undeclaredInput(request: FastifyRequest): 'query' | 'body' | und
   ) {
     return 'query';
   }
-  // HTTP announces every body with one of these headers, so the body need not be read.
+  // HTTP/1.1 announces every body with one of these headers, so the body need not be read. HTTP/2
+  // does not: if it is ever switched on, this check has to change.
   const length = headers['content-length'] ?? '0';
   const hasBody = length !== '0' || headers['transfer-encoding'] !== undefined;
   return schema?.body === undefined && hasBody ? 'body' : undefined;
@@ -86,7 +87,10 @@ function openPlace(schema: unknown, place: string): string | undefined {
       if (found !== undefined) return found;
     }
   }
-  return types.includes('array') ? openPlace(keywords.get('items'), `${place}[]`) : undefined;
+  if (!types.includes('array')) return undefined;
+  // Where a validator knows prefixItems, `items` says nothing about the first items.
+  const items = keywords.has('prefixItems') ? undefined : keywords.get('items');
+  return openPlace(items, `${place}[]`);
 }
 
 function openDefinition(schema: unknown, place: string): string | undefined {
