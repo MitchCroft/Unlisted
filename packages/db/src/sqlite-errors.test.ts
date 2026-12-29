@@ -2,9 +2,9 @@ import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import Database from 'better-sqlite3';
-import { eq, relations, sql, type SQL } from 'drizzle-orm';
+import { eq, is, max, min, relations, sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { SQLiteTable, alias, getTableConfig, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from './migrations.js';
 import * as schema from './schema/sqlite.js';
@@ -317,5 +317,266 @@ describe('[logging] stored values stay out of SQLite errors', () => {
     expect(
       await db.select().from(schema.account).where(eq(schema.account.displayName, MARKER)),
     ).toEqual([markedAccount]);
+  });
+});
+
+/** Every column of the schema, so that a new one is checked without a change here. */
+const COLUMNS = Object.values<unknown>(schema)
+  .filter((table) => is(table, SQLiteTable))
+  .flatMap((table) => {
+    const { name, columns }: { name: string; columns: SQLiteColumn[] } = getTableConfig(table);
+    return columns.map((column): [string, SQLiteTable, SQLiteColumn] => [
+      `${name}.${column.name}`,
+      table,
+      column,
+    ]);
+  });
+
+/** What the app can write, for each kind of column but text and JSON. */
+const NUMBERS = [0, 1, -1, 143, 1.5, 2 ** 31, -(2 ** 31) - 1, 2 ** 70, Infinity].concat(
+  Number.MAX_SAFE_INTEGER,
+  Number.MIN_SAFE_INTEGER,
+);
+const TIMES = [0, 1, -1, 999, 8.64e15, -8.64e15]
+  .concat(
+    Date.parse('2026-12-29T10:20:30Z'),
+    Date.parse('2026-12-29T10:20:30.123Z'),
+    Date.parse('1931-02-03T04:05:06.789Z'),
+  )
+  .map((time) => new Date(time));
+const WRITABLE = new Map<string, readonly unknown[]>([
+  ['number', NUMBERS],
+  ['date', TIMES],
+  ['boolean', [true, false]],
+]);
+
+/** An empty database with every column of the schema, none of which has a type or a rule. */
+function openWithoutRules() {
+  const client = new Database(':memory:');
+  const db = drizzle(client, {
+    schema: {
+      ...schema,
+      jobRelations: relations(schema.job, ({ one }) => ({
+        person: one(schema.person, {
+          fields: [schema.job.personId],
+          references: [schema.person.id],
+        }),
+      })),
+      personRelations: relations(schema.person, ({ many }) => ({ jobs: many(schema.job) })),
+    },
+  });
+  keepValuesOutOfErrors(db);
+  for (const table of new Set(COLUMNS.map(([, table]) => table))) {
+    const { name, columns } = getTableConfig(table);
+    client.exec(`CREATE TABLE ${name} (${columns.map((column) => column.name).join(', ')})`);
+  }
+  return db;
+}
+
+describe('[logging] a damaged value in a SQLite database is reported, not read as something else', () => {
+  it.each(COLUMNS.filter(([, , { dataType }]) => dataType !== 'string'))(
+    'reports text in %s, and leaves it as it is',
+    async (name, table, column) => {
+      const db = openWithoutRules();
+      const [tableName, columnName] = name.split('.');
+      db.run(sql`insert into ${table} (${sql.identifier(column.name)}) values (${DAMAGED})`);
+
+      const error = await failureOf(() => db.select({ value: column }).from(table));
+
+      expect(printed(error)).not.toContain(MARKER);
+      expect(error).toMatchObject({
+        name: 'SqliteQueryError',
+        table: tableName,
+        column: columnName,
+      });
+      expect(String(error)).toContain(`cannot read ${name}`);
+      expect(db.values(sql`select ${column} from ${table}`)).toEqual([[DAMAGED]]);
+    },
+  );
+
+  it.each(COLUMNS.filter(([, , { dataType }]) => dataType !== 'string' && dataType !== 'json'))(
+    'reads everything that can be written to %s, and an empty value as empty',
+    (_name, table, column) => {
+      const values = WRITABLE.get(column.dataType);
+      if (values === undefined) throw new Error(`list what can be written: ${column.dataType}`);
+      const db = openWithoutRules();
+      const name = sql.identifier(column.name);
+      for (const value of [...values, null]) {
+        db.delete(table).run();
+        const stored = value === null ? null : sql.param(value, column);
+        db.run(sql`insert into ${table} (${name}) values (${stored})`);
+        expect(db.select({ value: column }).from(table).all()).toEqual([{ value }]);
+      }
+    },
+  );
+
+  it('keeps what can be written through the types of the real tables', async () => {
+    const { db } = await openTestSqlite();
+    const { account, authProvider, job, person } = schema;
+    db.insert(account).values(markedAccount).run();
+    db.insert(person)
+      .values({
+        id: 'person-1',
+        ownerAccountId: markedAccount.id,
+        displayName: 'person-1',
+        reviewMode: 'every_batch',
+        status: 'active',
+      })
+      .run();
+    db.run(sql`insert into job (id, person_id, kind, state, created_at)
+      values ('job-1', 'person-1', 'kind', 'state', 0)`);
+    expect(db.select().from(job).get()).toMatchObject({
+      startedAt: null,
+      finishedAt: null,
+      exitCode: null,
+      attempt: 1,
+    });
+    for (const attempt of NUMBERS) {
+      const [row] = db.update(job).set({ attempt, exitCode: attempt }).returning().all();
+      expect(row).toMatchObject({ attempt, exitCode: attempt });
+    }
+    for (const time of TIMES) {
+      const [row] = db.update(job).set({ createdAt: time, startedAt: time }).returning().all();
+      expect(row).toMatchObject({ createdAt: time, startedAt: time });
+    }
+    db.insert(authProvider)
+      .values({
+        id: 'provider-1',
+        kind: 'local',
+        config: {},
+        enabled: true,
+        allowedEmailDomains: [],
+        groupRules: {},
+      })
+      .run();
+    // `autoProvision` has the default of the table.
+    expect(db.select().from(authProvider).get()).toMatchObject({
+      enabled: true,
+      autoProvision: false,
+    });
+  });
+
+  it('reports numbers and bytes that are no time, no yes and no no', async () => {
+    const { job, person } = schema;
+    const bytes = Buffer.from(MARKER);
+    const cases: [SQLiteTable, SQLiteColumn, unknown][] = [
+      ...[8.64e15 + 1, -8.64e15 - 1, Infinity, bytes, '1767000000000', '2026-12-29', ''].map(
+        (value): [SQLiteTable, SQLiteColumn, unknown] => [job, job.startedAt, value],
+      ),
+      ...[2, -1, 0.5, bytes, '1', '0', 'true', ''].map(
+        (value): [SQLiteTable, SQLiteColumn, unknown] => [person, person.autopilot, value],
+      ),
+      ...[bytes, '1', ''].map((value): [SQLiteTable, SQLiteColumn, unknown] => [
+        job,
+        job.exitCode,
+        value,
+      ]),
+    ];
+    for (const [table, column, value] of cases) {
+      const db = openWithoutRules();
+      db.run(sql`insert into ${table} (${sql.identifier(column.name)}) values (${value})`);
+      const error = await failureOf(() => db.select({ value: column }).from(table));
+      expect(error).toMatchObject({ name: 'SqliteQueryError', column: column.name });
+    }
+  });
+
+  it.each([
+    ['created_at', 'job'],
+    ['exit_code', 'job'],
+    ['attempt', 'job'],
+    ['autopilot', 'person'],
+  ])('reports text in %s of the real table %s, however it is read', async (column, table) => {
+    const { db } = await openTestSqlite();
+    const { job, person } = schema;
+    db.insert(schema.account).values(markedAccount).run();
+    db.run(sql`insert into person (id, owner_account_id, display_name, review_mode, status)
+      values ('person-1', ${markedAccount.id}, 'person-1', 'every_batch', 'active')`);
+    db.run(sql`insert into job (id, person_id, kind, state, created_at)
+      values ('job-1', 'person-1', 'kind', 'state', 0)`);
+    db.run(
+      sql`update ${sql.identifier(table)} set ${sql.identifier(column)} = ${DAMAGED} where true`,
+    );
+    const other = alias(job, 'other');
+    const inner = db.select().from(job).innerJoin(person, eq(person.id, job.personId)).as('inner');
+    const reads = [
+      () => db.select().from(job).innerJoin(person, eq(person.id, job.personId)),
+      () => db.select().from(person).leftJoin(other, eq(person.id, other.personId)),
+      () => db.select().from(inner),
+      () => (table === 'job' ? db.query.job.findFirst() : db.query.person.findMany()),
+      () =>
+        table === 'job'
+          ? db.update(job).set({ logRef: 'x' }).returning()
+          : db.update(person).set({ status: 'x' }).returning(),
+    ];
+    for (const read of reads) {
+      const error = await failureOf(read);
+      expect(printed(error)).not.toContain(MARKER);
+      expect(error).toMatchObject({ name: 'SqliteQueryError', table, column });
+    }
+    // The last of these saved the row before it could not read it back; a transaction undoes that.
+    const state = sql`select job.log_ref, person.status from job, person`;
+    const saved = db.values(state);
+    expect(saved).toEqual([table === 'job' ? ['x', 'active'] : [null, 'x']]);
+    const undone = await failureOf(() =>
+      db.transaction((transaction) =>
+        table === 'job'
+          ? transaction.update(job).set({ logRef: 'y' }).returning().all()
+          : transaction.update(person).set({ status: 'y' }).returning().all(),
+      ),
+    );
+    expect(undone).toMatchObject({ table, column });
+    expect(db.values(state)).toEqual(saved);
+  });
+
+  it('reads related records, whose values come as JSON, in the same way', async () => {
+    const db = openWithoutRules();
+    const { job, person } = schema;
+    const time = new Date('2026-12-29T10:20:30.123Z');
+    const big = Number.MAX_SAFE_INTEGER;
+    db.run(sql`insert into person (id, autopilot) values ('person-1', 1)`);
+    db.run(sql`insert into job (id, person_id, created_at, exit_code, attempt)
+      values ('job-1', 'person-1', ${time.getTime()}, -1, ${big})`);
+    const jobs = () => db.query.person.findFirst({ with: { jobs: true } });
+    const owner = () => db.query.job.findFirst({ with: { person: true } });
+    expect(await jobs()).toMatchObject({
+      autopilot: true,
+      jobs: [{ createdAt: time, startedAt: null, exitCode: -1, attempt: big }],
+    });
+    expect(await owner()).toMatchObject({ person: { autopilot: true } });
+
+    db.run(sql`update person set autopilot = ${DAMAGED}`);
+    const flag = await failureOf(owner);
+    expect(flag).toMatchObject({ table: 'person', column: 'autopilot' });
+    db.update(person).set({ autopilot: false }).run();
+    for (const column of [job.createdAt, job.exitCode]) {
+      db.run(sql`update job set ${sql.identifier(column.name)} = ${DAMAGED}`);
+      const error = await failureOf(jobs);
+      expect(printed(error)).not.toContain(MARKER);
+      expect(error).toMatchObject({ table: 'job', column: column.name });
+      db.run(sql`update job set ${sql.identifier(column.name)} = null`);
+    }
+  });
+
+  it('checks a lowest or highest value like its column, and leaves raw queries alone', async () => {
+    const db = openWithoutRules();
+    const { job } = schema;
+    const range = () =>
+      db.select({ first: min(job.createdAt), last: max(job.createdAt) }).from(job);
+    expect(await range()).toEqual([{ first: null, last: null }]);
+    db.run(sql`insert into job (created_at) values (0), (1000)`);
+    expect(await range()).toEqual([{ first: new Date(0), last: new Date(1000) }]);
+
+    // SQLite sorts text after every number.
+    db.run(sql`insert into job (created_at) values (${DAMAGED})`);
+    expect(await failureOf(range)).toMatchObject({ table: 'job', column: 'created_at' });
+    expect(await db.select({ first: min(job.createdAt) }).from(job)).toEqual([
+      { first: new Date(0) },
+    ]);
+    expect(await db.$count(job)).toBe(3);
+    const last = sql`select max(created_at) as last from job`;
+    expect(db.all(last)).toEqual([{ last: DAMAGED }]);
+    expect(await db.select({ last: sql`max(${job.createdAt})` }).from(job)).toEqual([
+      { last: DAMAGED },
+    ]);
   });
 });

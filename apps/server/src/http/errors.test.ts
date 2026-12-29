@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { connect } from 'node:net';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { setTimeout as wait } from 'node:timers/promises';
+import { setImmediate as nextTurn, setTimeout as wait } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import {
   LogController,
@@ -30,13 +30,12 @@ const MARKER = 'made-up-private-value';
 const open = { config: { access: 'public' } } as const;
 
 /** The real app. Unless told otherwise, nobody is signed in. */
-function setup(actorSource: ActorSource = nobodySignedIn) {
+function setup(actorSource: ActorSource = nobodySignedIn, logger = new RecordingLogger()) {
   const config = loadConfig({
     BASE_URL: 'http://localhost:3000',
     DATA_ROOT: '/tmp/unlisted-test',
     SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
   });
-  const logger = new RecordingLogger();
   const app = buildApp(
     compose(config, {
       clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
@@ -810,25 +809,39 @@ describe('[error-replies] a failure once the answer is on its way', () => {
       { timeout: 3_000 },
     );
 
+  const get = `GET /thing/${MARKER} HTTP/1.1\r\nhost: localhost\r\n\r\n`;
+  const post =
+    `POST /thing/${MARKER} HTTP/1.1\r\nhost: localhost\r\n` +
+    'content-type: application/json\r\ncontent-length: 2\r\n\r\n""';
+
   /** Asks and leaves, before the answer or in the middle of it, and gives what is logged. */
   async function leave(
     hook: object,
     handler: RouteHandlerMethod,
     when: 'before' | 'during' = 'before',
+    { how = 'destroy', text = get }: { how?: 'destroy' | 'resetAndDestroy'; text?: string } = {},
   ) {
     const { app, logger } = setup();
     let gone: Promise<unknown> = Promise.resolve();
-    app.get('/thing/:id', { ...open, ...hook }, function (request, reply) {
-      gone = until(request.raw, 'close');
-      if (when === 'before') socket.destroy();
-      return handler.call(this, request, reply);
+    app.route({
+      ...open,
+      ...hook,
+      method: text.startsWith('POST') ? 'POST' : 'GET',
+      url: '/thing/:id',
+      handler(request, reply) {
+        gone = until(request.raw, 'close');
+        if (when === 'before') socket[how]();
+        return handler.call(this, request, reply);
+      },
     });
     await app.listen({ host: '127.0.0.1', port: 0 });
     const { port } = app.server.address() as { port: number };
     const socket = connect(port, '127.0.0.1');
-    socket.once('data', () => socket.destroy());
+    socket.once('data', () => socket[how]());
+    // The server may cut the connection first.
+    socket.on('error', () => undefined);
     try {
-      socket.write(`GET /thing/${MARKER} HTTP/1.1\r\nhost: localhost\r\n\r\n`);
+      socket.write(text);
       await until(socket, 'close');
       await gone;
       return logger.entries;
@@ -1039,6 +1052,316 @@ describe('[error-replies] a failure once the answer is on its way', () => {
     expect(entries).toEqual([entry('A request failed')]);
   });
 
+  /** Work that stops when the signal says so, with the error that Node gives then. */
+  const waitOn = (signal: AbortSignal) => wait(60_000, 'never', { signal });
+  const aborted = { error: 'AbortError', code: 'ABORT_ERR' };
+
+  type Work = (request: FastifyRequest, reply: Reply) => Promise<unknown>;
+
+  /** Like `leave`, but gives what is logged by the time that Fastify knows how the work ended. */
+  async function leaveAtWork(
+    work: Work,
+    {
+      hook = {},
+      when,
+      ...options
+    }: { hook?: object; when?: 'before' | 'during' } & Parameters<typeof leave>[3] = {},
+  ) {
+    const all: Promise<unknown>[] = [];
+    const handler: RouteHandlerMethod = (request, reply) => {
+      const working = work(request, reply);
+      all.push(working);
+      return working;
+    };
+    const entries = await leave(hook, handler, when, options);
+    await Promise.allSettled(all);
+    // Whatever follows from that comes before the next turn.
+    await nextTurn();
+    expect(JSON.stringify(entries)).not.toContain(MARKER);
+    return { entries, asked: all.length };
+  }
+
+  it.each<[string, Work, object?]>([
+    ['handler', ({ signal }) => waitOn(signal)],
+    [
+      'handler of a route with a time limit',
+      ({ signal }) => waitOn(signal),
+      { handlerTimeout: 60_000 },
+    ],
+    [
+      'handler that also listens to another signal',
+      ({ signal }) => waitOn(AbortSignal.any([signal, new AbortController().signal])),
+    ],
+    [
+      'handler that throws the reason of the signal itself',
+      async ({ raw, signal }) => {
+        await until(raw, 'close');
+        signal.throwIfAborted();
+      },
+    ],
+  ])(
+    'is not made up when the person leaves and the work of a %s stops for that',
+    async (_name, work, hook = {}) => {
+      for (const how of ['destroy', 'resetAndDestroy'] as const) {
+        expect(await leaveAtWork(work, { hook, how })).toEqual({ entries: [], asked: 1 });
+      }
+    },
+  );
+
+  it.each<[string, Work]>([
+    [
+      'a stream',
+      async ({ signal }, reply) => {
+        const stream = Readable.from(
+          (async function* () {
+            yield 'first';
+            await waitOn(signal);
+          })(),
+          { signal },
+        );
+        void reply.send(stream);
+        await until(stream, 'close');
+      },
+    ],
+    [
+      'a trailer',
+      ({ signal }, reply) =>
+        new Promise((resolve) => {
+          const trailer = () => {
+            const working = waitOn(signal);
+            void working.catch(() => {
+              resolve(undefined);
+            });
+            return working;
+          };
+          void reply.trailer('x-sum', trailer).send('done');
+        }),
+    ],
+  ])(
+    'is not made up when the person leaves during an answer and %s stops for that',
+    async (_name, work) => {
+      for (const how of ['destroy', 'resetAndDestroy'] as const) {
+        const { entries } = await leaveAtWork(work, { when: 'during', how });
+        expect(entries).toEqual([]);
+      }
+    },
+  );
+
+  it('is not made up when the person leaves with a second request behind the first', async () => {
+    // Node has not started on the second answer, so it does not call that one destroyed.
+    for (const how of ['destroy', 'resetAndDestroy'] as const) {
+      const work: Work = ({ signal }) => waitOn(signal);
+      expect(await leaveAtWork(work, { text: get + get, how })).toEqual({ entries: [], asked: 2 });
+    }
+  });
+
+  it.each<[string, Work, object]>([
+    [
+      'with another error',
+      async ({ raw }) => {
+        await until(raw, 'close');
+        throw queryError();
+      },
+      {},
+    ],
+    [
+      'with another error that the signal caused',
+      async ({ raw, signal }) => {
+        await until(raw, 'close');
+        throw new MadeUpQueryError(MARKER, { cause: signal.reason });
+      },
+      { code: undefined },
+    ],
+    [
+      'because it stopped its work itself',
+      async ({ raw, signal }) => {
+        await until(raw, 'close');
+        expect(signal.aborted).toBe(true);
+        await waitOn(AbortSignal.abort());
+      },
+      aborted,
+    ],
+  ])(
+    'is logged once when a handler fails %s after the person left',
+    async (_name, work, fields) => {
+      const { entries } = await leaveAtWork(work);
+      expect(entries).toEqual([entry('A request failed', fields)]);
+    },
+  );
+
+  const connectionError = () =>
+    Object.assign(new Error(MARKER), { code: 'ECONNRESET', syscall: 'read' });
+
+  it.each<[string, Work]>([
+    [
+      'the answer',
+      ({ signal }, reply) => {
+        reply.raw.destroy();
+        return waitOn(signal);
+      },
+    ],
+    [
+      'the answer because another connection broke',
+      ({ signal }, reply) => {
+        reply.raw.destroy(connectionError());
+        return waitOn(signal);
+      },
+    ],
+    [
+      'the request because another connection broke',
+      ({ raw, signal }) => {
+        raw.destroy(connectionError());
+        return waitOn(signal);
+      },
+    ],
+  ])('is logged once when it is the handler that breaks off %s', async (_name, work) => {
+    const { entries } = await leaveAtWork(work, { when: 'during' });
+    expect(entries).toEqual([entry('A request failed', aborted)]);
+  });
+
+  it.each<[string, (signal: AbortSignal) => unknown, object]>([
+    [
+      'the reason of the signal',
+      (signal) => {
+        throw signal.reason;
+      },
+      timedOut,
+    ],
+    ['the error of the work', waitOn, aborted],
+  ])(
+    'is logged as %s when a time limit stops the work and the person leaves later',
+    async (_name, fail, fields) => {
+      const work: Work = async ({ raw, signal }, reply) => {
+        const closed = until(raw, 'close');
+        signal.addEventListener('abort', () => {
+          reply.hijack();
+          reply.raw.writeHead(200).write('first');
+        });
+        await closed;
+        return fail(signal);
+      };
+      const { entries } = await leaveAtWork(work, { hook: { handlerTimeout: 20 }, when: 'during' });
+      expect(entries).toEqual([entry(afterAnswer, fields)]);
+    },
+  );
+
+  // Once Fastify has read the body, it aborts a signal that is in use, although the person is still there.
+  it('is logged once when that stops the work of a request with a body', async () => {
+    const hook = { schema: { body: { type: 'string' } } };
+    const { app, logger } = setup();
+    app.post('/thing/:id', { ...open, ...hook }, ({ signal }) => waitOn(signal));
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      const response = await fetch(`${address}/thing/${MARKER}`, {
+        method: 'POST',
+        body: 'made-up',
+      });
+      expect([response.status, await response.json()]).toEqual([500, wentWrong]);
+    } finally {
+      app.server.closeAllConnections();
+      await app.close();
+    }
+    expect(logger.entries).toEqual([entry('A request failed', { method: 'POST', ...aborted })]);
+
+    const { entries } = await leaveAtWork(
+      async ({ raw, signal }) => {
+        const left = until(raw.socket, 'close');
+        try {
+          return await waitOn(signal);
+        } finally {
+          await left;
+        }
+      },
+      { hook, text: post },
+    );
+    expect(entries).toEqual([entry('A request failed', { method: 'POST', ...aborted })]);
+  });
+
+  it('is logged once when a handler goes on after its answer and the signal stops it', async () => {
+    const { body, entries } = await ask(async ({ signal }, reply) => {
+      void reply.send('done');
+      await waitOn(signal);
+    });
+    expect(body).toBe('done');
+    await logged(entries, [entry(afterAnswer, aborted)]);
+  });
+
+  // The signal aborts when the hook runs, so the clean-up that it is for never happens.
+  it('is logged once when an onRequestAbort hook waits on a signal that was in use', async () => {
+    const onRequestAbort = ({ signal }: FastifyRequest) => waitOn(signal);
+    const entries = await leave({ onRequestAbort }, ({ signal }) => {
+      expect(signal.aborted).toBe(false);
+      return neverAnswers();
+    });
+    await logged(entries, [entry(hookOfAbort, aborted)]);
+  });
+
+  it('is logged next to that of an onResponse hook, whichever comes first', async () => {
+    const ran = new EventEmitter();
+    const onResponse = () => {
+      ran.emit('hook');
+      return Promise.reject(new Error(MARKER));
+    };
+    const ofHook = entry(afterAnswer, { error: 'Error', code: undefined });
+    const later = await ask(
+      async (_request, reply) => {
+        const hookRan = until(ran, 'hook');
+        void reply.send('done');
+        await hookRan;
+        // By the next turn, Fastify has reported the hook.
+        await nextTurn();
+        throw queryError();
+      },
+      { hook: { onResponse } },
+    );
+    await logged(later.entries, [ofHook, entry(afterAnswer)]);
+    const { entries } = await ask(answersAndThrows, { hook: { onResponse } });
+    await logged(entries, [entry(afterAnswer), ofHook]);
+  });
+
+  /** Starts the server with this hook, and gives what is logged once the hook after it has run. */
+  async function listenWith(onListen: () => unknown, logger = new RecordingLogger()) {
+    const { app } = setup(nobodySignedIn, logger);
+    const nextRan = new Promise<void>((resolve) => {
+      app.addHook('onListen', () => onListen() as undefined);
+      app.addHook('onListen', (done) => {
+        resolve();
+        done();
+      });
+    });
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      await nextRan;
+      expect((await fetch(`${address}/healthz`)).status).toBe(200);
+    } finally {
+      app.server.closeAllConnections();
+      await app.close();
+    }
+    return logger.entries;
+  }
+
+  const throwsQueryError = () => {
+    throw queryError();
+  };
+
+  it.each<[string, () => unknown]>([
+    ['rejects', () => Promise.reject(queryError())],
+    ['throws', throwsQueryError],
+  ])('is logged once, by its kind only, when an onListen hook %s', async (_name, onListen) => {
+    const fields = { error: 'MadeUpQueryError', code: '23505' };
+    const message = 'A hook for the start of the server failed';
+    expect(await listenWith(onListen)).toEqual([{ level: 'error', message, fields }]);
+  });
+
+  it('does no harm when the log line for an onListen hook cannot be written', async () => {
+    const logger = new RecordingLogger();
+    const write = vi.spyOn(logger, 'error').mockImplementation(() => {
+      throw new Error(MARKER);
+    });
+    await listenWith(throwsQueryError, logger);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
   // Fastify tells nobody about these. If one of them starts to be logged, Fastify has changed:
   // take it off the list in the comment on `ErrorReplies`.
   it.each<[string, object, RouteHandlerMethod, number, object[]]>([
@@ -1068,6 +1391,18 @@ describe('[error-replies] a failure once the answer is on its way', () => {
     });
     expect(await leave({ onRequestAbort }, neverAnswers)).toEqual([]);
     expect(onRequestAbort).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not logged yet when an onResponse or onListen hook fails with nothing', async () => {
+    const nothing: unknown = undefined;
+    const throwsNothing = vi.fn(() => {
+      throw nothing;
+    });
+    const { body, entries } = await ask(() => 'done', { hook: { onResponse: throwsNothing } });
+    expect([body, entries]).toEqual(['done', []]);
+    expect(await listenWith(throwsNothing)).toEqual([]);
+    expect(throwsNothing).toHaveBeenCalledTimes(2);
+    expect(await listenWith(() => Promise.reject(nothing as Error))).toEqual([]);
   });
 
   it('is not logged yet when a trailer rejects with nothing', async () => {
