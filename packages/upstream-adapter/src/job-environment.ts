@@ -23,12 +23,15 @@ export type MailEnvironment = Readonly<
   >
 >;
 
+/** The only variables that a job gets from the app's own environment. */
+const INHERITED = ['PATH', 'LANG', 'LC_ALL', 'TZ'] as const;
+
 export interface JobEnvironmentInput {
   /** Absolute path of the person's own folder. Becomes FDB_HOME. */
   readonly home: string;
   readonly mail: MailEnvironment;
-  /** The few variables allowed through from the app's own environment. */
-  readonly inherited: Readonly<Partial<Record<'PATH' | 'LANG' | 'LC_ALL' | 'TZ', string>>>;
+  /** Can be the app's whole environment: everything but the few allowed variables is left out. */
+  readonly inherited: Readonly<Partial<Record<(typeof INHERITED)[number], string>>>;
 }
 
 /**
@@ -37,12 +40,14 @@ export interface JobEnvironmentInput {
  * inherited. Upstream requires FDB_HOME to be an absolute path.
  */
 export function buildJobEnvironment(input: JobEnvironmentInput): Record<string, string> {
-  if (!isAbsolute(input.home)) {
+  const home = checkValue('FDB_HOME', input.home, ANY_TEXT);
+  if (!isAbsolute(home)) {
     throw new Error('FDB_HOME must be an absolute path');
   }
-  const env: Record<string, string> = { FDB_HOME: input.home };
-  for (const [key, value] of Object.entries(input.inherited)) {
-    env[key] = value;
+  const env: Record<string, string> = { FDB_HOME: home };
+  for (const name of INHERITED) {
+    const value = input.inherited[name];
+    if (value !== undefined) env[name] = checkValue(name, value, ANY_TEXT);
   }
   for (const [name, value] of Object.entries<unknown>(input.mail)) {
     env[name] = checkMailSetting(name, value);
@@ -92,10 +97,7 @@ const MAIL_RULES: Readonly<Record<MailVariable, Rule>> = {
 /** Control characters, the two line separators, and half characters, which would arrive changed. */
 const HIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u;
 
-/**
- * Settings come from storage, so the types alone do not prove them. The errors name the setting and
- * leave out the value: it can be the password, also in another field by mistake.
- */
+/** Settings come from storage, so the types alone do not prove them. */
 function checkMailSetting(name: string, value: unknown): string {
   if (!isMailVariable(name)) {
     throw new Error(
@@ -104,7 +106,14 @@ function checkMailSetting(name: string, value: unknown): string {
         : 'There is a mail setting with a name that a job may not get',
     );
   }
-  const rule = MAIL_RULES[name];
+  return checkValue(name, value, MAIL_RULES[name]);
+}
+
+/**
+ * The errors name the variable and leave out the value: it can be the password, also in another
+ * field by mistake, or the path of a person's folder.
+ */
+function checkValue(name: string, value: unknown, rule: Rule): string {
   if (typeof value !== 'string' || !rule.accepts(value)) {
     throw new Error(`${name} must ${rule.must}`);
   }
