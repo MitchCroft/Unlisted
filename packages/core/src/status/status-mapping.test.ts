@@ -13,6 +13,7 @@ interface Facts {
   readonly upstreamState: string;
   readonly hasFormSheet: boolean;
   readonly ownPhoneCompany: boolean;
+  readonly byHandOnly: boolean;
   readonly answer: AnswerProgress;
   readonly reminder: ReminderProgress;
   readonly reminderAfterDays: number | undefined;
@@ -31,6 +32,7 @@ const base: Facts = {
   upstreamState: 'sent',
   hasFormSheet: false,
   ownPhoneCompany: false,
+  byHandOnly: false,
   answer: 'not_sent',
   reminder: 'not_written',
   reminderAfterDays: 30,
@@ -59,6 +61,9 @@ const REMINDERS = keys<ReminderProgress>({
 });
 const REMINDER_WAITS = 'A reminder is written and waits to be sent.';
 const REMINDER_NEEDS_YOU = `${REMINDER_WAITS} You have to approve it first.`;
+const REMINDER_BY_HAND =
+  'A reminder is written. This one does not go by itself: you have to send it yourself.';
+const ANSWER_BY_HAND = 'This answer does not go by itself: you have to send it yourself.';
 const COMPLAIN = `The reminder went more than 14 days ago. You can complain to ${REGULATOR}.`;
 
 describe('[status-mapping] mapStatus', () => {
@@ -252,6 +257,67 @@ describe('[status-mapping] a reminder that waits to be sent', () => {
       bucket: 'needs_you',
       label: 'Reminder ready',
     });
+  });
+});
+
+describe('[status-mapping] a broker whose letters go by hand only', () => {
+  const byHand: Facts = { ...base, byHandOnly: true };
+  // Autopilot sends nothing to such a broker, whatever the caller says about it.
+  const autopilot = [true, false];
+  const mailed = WAITING.filter(([, { hasFormSheet }]) => hasFormSheet !== true);
+
+  it.each(mailed)('says that the person sends the reminder: %s', (_name, input, before) => {
+    for (const autopilotSendsIt of autopilot) {
+      const queued: Facts = { ...byHand, ...input, reminder: 'queued', autopilotSendsIt };
+      expect(mapStatus(queued)).toEqual({
+        kind: 'mapped',
+        bucket: 'needs_you',
+        label: 'Reminder ready',
+        note: `${before}${REMINDER_BY_HAND}`,
+      });
+    }
+  });
+
+  it.each([
+    ['not_sent', 'Answer not sent', 'and no answer went from here.'],
+    ['unknown', 'Answer may not have gone', 'and we cannot tell whether an answer went.'],
+  ] as const)('says it of a reminder beside an answer that is "%s"', (answer, label, end) => {
+    for (const autopilotSendsIt of autopilot) {
+      const both = { ...byHand, upstreamState: 'answered', answer, autopilotSendsIt } as const;
+      expect(mapStatus({ ...both, reminder: 'queued' })).toEqual({
+        kind: 'mapped',
+        bucket: 'needs_you',
+        label,
+        note: `The broker asked for something, ${end} ${REMINDER_BY_HAND}`,
+      });
+    }
+  });
+
+  it.each([
+    ['answered', false, ANSWER_BY_HAND],
+    ['form_followup', true, ANSWER_BY_HAND],
+    ['suppressed', false, `So far they say only that you are opted out. ${ANSWER_BY_HAND}`],
+  ])('says that the person sends the answer: %s', (upstreamState, hasFormSheet, note) => {
+    const waiting: Facts = { ...byHand, upstreamState, hasFormSheet, answer: 'queued' };
+    const shown = { kind: 'mapped', bucket: 'needs_you', label: 'Answer drafted', note };
+    expect(mapStatus(waiting)).toEqual(shown);
+    // The answer is the one to look at first.
+    expect(mapStatus({ ...waiting, reminder: 'queued' })).toEqual(shown);
+  });
+
+  it('says nothing of sending while neither waits', () => {
+    for (const upstreamState of ['sent', 'acknowledged', 'answered', 'suppressed', 'done']) {
+      for (const answer of ANSWERS.filter((it) => it !== 'queued')) {
+        for (const reminder of REMINDERS.filter((it) => it !== 'queued')) {
+          const facts: Facts = { ...base, upstreamState, answer, reminder };
+          expect(mapStatus({ ...facts, byHandOnly: true })).toEqual(mapStatus(facts));
+        }
+      }
+    }
+  });
+
+  it('cannot be left out', () => {
+    expectTypeOf<Omit<Facts, 'byHandOnly'>>().not.toExtend<StatusInput>();
   });
 });
 
