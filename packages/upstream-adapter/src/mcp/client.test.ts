@@ -386,11 +386,10 @@ describe('[no-secrets-in-logs] what the MCP client logs and throws', () => {
   });
 
   it('does not repeat a value that Node refuses to pass on', async () => {
-    // Mail settings are checked before, so this comes from another variable.
+    // The environment is checked before, so this comes from the command.
+    const command = { ...scriptedServer(), args: [`${PASSWORD}\0`] };
     const error = await failureOf(
-      client().withSession({ ...job, inherited: { LANG: `${PASSWORD}\0` } }, (session) =>
-        session.listTools(),
-      ),
+      client({}, command).withSession(job, (session) => session.listTools()),
     );
     expect(error.failure).toBe('start');
     expect(`${error.message} ${String(error.cause)}`).not.toContain(PASSWORD);
