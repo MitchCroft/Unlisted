@@ -33,7 +33,7 @@ setup --from details.json
 ```json
 {
   "name": "Avery Exampleton",
-  "email": "avery@example.com",
+  "email": "avery@example.org",
   "country": "Australia",
   "place": "australia",
   "alias_domain": "optout.example.com"
@@ -64,7 +64,7 @@ A test for it, in `tests/test_profile.py`:
 ```python
 def test_setup_reads_the_details_from_a_file(self):
     file = Path(self.folder.name, 'details.json')
-    file.write_text(json.dumps({'name': 'Avery Exampleton', 'email': 'avery@example.com', 'place': 'australia', 'alias_domain': 'optout.example.com'}), encoding='utf-8')
+    file.write_text(json.dumps({'name': 'Avery Exampleton', 'email': 'avery@example.org', 'place': 'australia', 'alias_domain': 'optout.example.com'}), encoding='utf-8')
     with contextlib.redirect_stdout(io.StringIO()):
         self.assertEqual(cli.main(['setup', '--from', str(file)]), 0)
     self.assertEqual(storage.load()['profile']['alias_domain'], 'optout.example.com')
