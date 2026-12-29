@@ -13,7 +13,10 @@ const purityRules = [
   'no-restricted-imports',
   'no-restricted-syntax',
   'no-restricted-globals',
+  'no-restricted-properties',
   'no-undef',
+  'no-eval',
+  'no-new-func',
 ];
 
 const eslint = new ESLint({
@@ -28,6 +31,12 @@ async function lintInCore(
 ): Promise<readonly (string | null)[]> {
   const results = await eslint.lintText(source, { filePath });
   return results.flatMap((result) => result.messages.map((message) => message.ruleId));
+}
+
+/** The texts, rather than the rule names, that linting the source in packages/core/src reports. */
+async function messagesInCore(source: string): Promise<readonly string[]> {
+  const results = await eslint.lintText(source, { filePath: topLevelFile });
+  return results.flatMap((result) => result.messages.map((message) => message.message));
 }
 
 /**
@@ -104,8 +113,11 @@ describe('[core-is-pure] lint rule for imports in packages/core', () => {
     [topLevelFile, 'C:/unlisted/packages/testing/src/index.js'],
     [topLevelFile, 'C:\\unlisted\\packages\\testing\\src\\index.js'],
     [topLevelFile, 'file:///srv/unlisted/packages/testing/src/index.js'],
+    [topLevelFile, '.hidden'],
+    [topLevelFile, '..a/x'],
+    [topLevelFile, '.../x'],
   ])(
-    'refuses, in %s, the path %s into another package',
+    'refuses, in %s, the path %s, which does not stay within the package',
     async (filePath, name) => {
       // As JSON, so that a backslash in the path is still one in the source.
       const source = `import * as sample from ${JSON.stringify(name)};\nvoid sample;\n`;
@@ -129,19 +141,47 @@ describe('[core-is-pure] lint rule for imports in packages/core', () => {
   );
 
   it.each([
-    ['process.env', 'no-undef'],
-    ["process.getBuiltinModule('fs')", 'no-undef'],
-    ["Buffer.from('sample')", 'no-undef'],
-    ["fetch('https://example.org')", 'no-undef'],
-    ["require('fs')", 'no-undef'],
-    ['global', 'no-undef'],
-    ['typeof process', 'no-undef'],
-    ['globalThis.process', 'no-restricted-globals'],
-    ["globalThis['fetch']", 'no-restricted-globals'],
+    'process.env',
+    "process.getBuiltinModule('fs')",
+    "Buffer.from('sample')",
+    "fetch('https://example.org')",
+    "require('fs')",
+    'global',
+    'typeof process',
+    "console.log('sample')",
+    'performance.now()',
+    'crypto.randomUUID()',
+    "setTimeout('sample', 1)",
   ])(
-    'refuses the global in %s',
-    async (expression, rule) => {
-      expect(await lintInCore(`export const sample: unknown = ${expression};\n`)).toEqual([rule]);
+    'refuses the global in %s, and says why',
+    async (expression) => {
+      const source = `export const sample: unknown = ${expression};\n`;
+      expect(new Set(await lintInCore(source))).toEqual(
+        new Set(['no-undef', 'no-restricted-globals']),
+      );
+      expect(await messagesInCore(source)).toContainEqual(
+        expect.stringMatching(/packages\/core must stay pure.*Add a port instead\./),
+      );
+    },
+    timeout,
+  );
+
+  it.each(['WebSocket', '__dirname', 'aNameNobodyDefined'])(
+    'refuses %s, which has no message of its own',
+    async (expression) => {
+      expect(await lintInCore(`export const sample: unknown = ${expression};\n`)).toEqual([
+        'no-undef',
+      ]);
+    },
+    timeout,
+  );
+
+  it.each(['globalThis.process', "globalThis['fetch']"])(
+    'refuses the global object in %s',
+    async (expression) => {
+      expect(await lintInCore(`export const sample: unknown = ${expression};\n`)).toEqual([
+        'no-restricted-globals',
+      ]);
     },
     timeout,
   );
@@ -149,7 +189,11 @@ describe('[core-is-pure] lint rule for imports in packages/core', () => {
   it(
     'refuses a type that only Node declares',
     async () => {
-      expect(await lintInCore('export type Sample = Buffer;\n')).toEqual(['no-undef']);
+      expect(await lintInCore('export type Sample = Buffer;\n')).toEqual([
+        'no-restricted-globals',
+        'no-undef',
+      ]);
+      expect(await lintInCore('export type Sample = BufferEncoding;\n')).toEqual(['no-undef']);
     },
     timeout,
   );
@@ -172,16 +216,27 @@ describe('[core-is-pure] lint rule for imports in packages/core', () => {
     async (path) => {
       expect(await lintAsCorePath(path, "import 'fs';\n")).toEqual(['no-restricted-imports']);
       expect(await lintAsCorePath(path, "void import('pg');\n")).toEqual(['no-restricted-syntax']);
-      expect(await lintAsCorePath(path, 'void process.env;\n')).toEqual(['no-undef']);
+      expect(await lintAsCorePath(path, 'void process.env;\n')).toEqual([
+        'no-restricted-globals',
+        'no-undef',
+      ]);
+      expect(await lintAsCorePath(path, 'void WebSocket;\n')).toEqual(['no-undef']);
       expect(await lintAsCorePath(path, 'void globalThis;\n')).toEqual(['no-restricted-globals']);
+      expect(await lintAsCorePath(path, 'void Date.now();\n')).toEqual([
+        'no-restricted-properties',
+      ]);
+      expect(await lintAsCorePath(path, 'void new Date();\n')).toEqual(['no-restricted-syntax']);
+      expect(await lintAsCorePath(path, "eval('1');\n")).toEqual(['no-eval']);
+      expect(await lintAsCorePath(path, "void new Function('1');\n")).toEqual(['no-new-func']);
     },
     timeout,
   );
 
-  it.each(['none.test.ts', 'a/none.test.tsx', 'a/none.test.mts'])(
+  it.each(['none.test.ts', 'a/none.test.tsx', 'a/none.test.mts', 'a/b/none.test.cts'])(
     'leaves the test file %s free to import the test tools',
     async (path) => {
       expect(await lintAsCorePath(path, "import '@unlisted/testing';\n")).toEqual([]);
+      expect(await lintAsCorePath(path, 'void Date.now();\n')).toEqual([]);
     },
     timeout,
   );
@@ -217,6 +272,90 @@ describe('[core-is-pure] lint rule for imports in packages/core', () => {
         'no-restricted-imports',
       ]);
       expect(await lintAsCorePath(path, "void import('pg');\n")).toEqual(['no-restricted-syntax']);
+    },
+    timeout,
+  );
+});
+
+describe('[core-is-pure] lint rule for the clock, random numbers and eval in packages/core', () => {
+  const timeout = 60_000;
+
+  it.each([
+    ['Date.now()', 'no-restricted-properties'],
+    ["Date['now']()", 'no-restricted-properties'],
+    ['Date.now', 'no-restricted-properties'],
+    ['Date()', 'no-restricted-syntax'],
+    // Called without `new`, Date ignores its arguments and returns the current time.
+    ['Date(0)', 'no-restricted-syntax'],
+    ['new Date()', 'no-restricted-syntax'],
+    ['new Date', 'no-restricted-syntax'],
+    ['new Date().getTime()', 'no-restricted-syntax'],
+    ['Temporal.Now.instant()', 'no-restricted-properties'],
+  ])(
+    'refuses the system clock in %s, and names the port to use',
+    async (expression, rule) => {
+      const source = `export const sample: unknown = ${expression};\n`;
+      expect(await lintInCore(source)).toEqual([rule]);
+      expect(await messagesInCore(source)).toEqual([expect.stringContaining('Clock port')]);
+    },
+    timeout,
+  );
+
+  it.each(['Math.random()', "Math['random']()", 'Math.random'])(
+    'refuses the random number in %s, and says to use a port',
+    async (expression) => {
+      const source = `export const sample: unknown = ${expression};\n`;
+      expect(await lintInCore(source)).toEqual(['no-restricted-properties']);
+      expect(await messagesInCore(source)).toEqual([expect.stringContaining('port')]);
+    },
+    timeout,
+  );
+
+  it.each(['export const { now } = Date;\n', 'export const { random: sample } = Math;\n'])(
+    'refuses taking the function out first: %s',
+    async (source) => {
+      expect(await lintInCore(source)).toEqual(['no-restricted-properties']);
+    },
+    timeout,
+  );
+
+  it.each(['import.meta.dirname', 'import.meta.url', 'import.meta'])(
+    'refuses %s',
+    async (expression) => {
+      expect(await lintInCore(`export const sample: unknown = ${expression};\n`)).toEqual([
+        'no-restricted-syntax',
+      ]);
+    },
+    timeout,
+  );
+
+  it.each([
+    ["eval('process')", 'no-eval'],
+    ["(0, eval)('process')", 'no-eval'],
+    ["new Function('return process')", 'no-new-func'],
+    ["Function('return process')", 'no-new-func'],
+  ])(
+    'refuses running text as code in %s',
+    async (expression, rule) => {
+      expect(await lintInCore(`export const sample: unknown = ${expression};\n`)).toEqual([rule]);
+    },
+    timeout,
+  );
+
+  it.each([
+    'export const sample = new Date(0);\n',
+    "export const sample = new Date('2026-12-29T00:00:00Z');\n",
+    'export const sample = (value: number): Date => new Date(value);\n',
+    'export const sample = (value: unknown): boolean => value instanceof Date;\n',
+    "export const sample = Date.parse('2026-12-29T00:00:00Z') + Date.UTC(2026, 11, 29);\n",
+    'export const sample = (clock: { now(): Date }): Date => clock.now();\n',
+    'export type Sample = Date;\n',
+    'export const sample = Math.floor(1.5);\n',
+    'export class Sample { readonly made = new.target; }\n',
+  ])(
+    'still allows %s',
+    async (source) => {
+      expect(await lintInCore(source)).toEqual([]);
     },
     timeout,
   );
