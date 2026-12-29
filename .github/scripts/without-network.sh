@@ -48,8 +48,26 @@ if [ "${1:-}" != --inside ]; then
   # after a program in the foreground has ended.
   memory_outside=$(memory)
   unit=without-network-$$
-  trap 'sudo --non-interactive systemctl stop "$unit" 2> /dev/null || true' EXIT
-  trap 'exit 1' HUP INT TERM
+
+  # A signal can come before systemd knows the unit, and then there is nothing to stop yet. So this asks
+  # again until the unit was stopped, or until systemd-run, which waits for the unit, had already ended
+  # before the last try. It gives up when sudo wants a password again, because then no try can succeed.
+  stop() {
+    local starting
+    while
+      starting=$(jobs -r)
+      ! sudo --non-interactive systemctl stop "$unit" 2> /dev/null && [ -n "$starting" ]
+    do
+      if ! sudo --non-interactive true 2> /dev/null; then
+        echo "without-network.sh: could not stop the run $unit, because sudo refused. It ends after 30 minutes at the latest." >&2
+        break
+      fi
+      sleep 0.2
+    done
+  }
+  trap stop EXIT
+  # A second signal must not end the script while it is still trying.
+  trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
   env --null | sudo --non-interactive systemd-run --quiet --pipe --wait --collect --expand-environment=no \
     --unit="$unit" \
     --working-directory="$PWD" \
