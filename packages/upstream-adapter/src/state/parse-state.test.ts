@@ -174,6 +174,13 @@ describe('[state-contract] every recorded upstream state', () => {
     }
   });
 
+  it.each(fixtureNames())('drops no queued mail key and changes no value in %s', (name) => {
+    const { queuedMail } = parseUpstreamState(fixtureText(name));
+
+    // The view uses upstream's own names here, so each mail must come back exactly as written.
+    expect(queuedMail).toEqual(rawFixture(name).mail.map((mail) => ({ ...mail, extra: {} })));
+  });
+
   it('shows the same requests before and after the pinned version loads an older state', () => {
     const before = parseUpstreamState(fixtureText('v1216'));
 
@@ -251,6 +258,14 @@ describe('[read-state-defensively] parseUpstreamState', () => {
     expect(request).not.toHaveProperty('dueAt');
   });
 
+  it('keeps unknown and unexpected values of queued mail in extra', () => {
+    const mail = [{ ref: 'req-1', label: 'reminder', brand_new: 1, body: 7 }];
+
+    expect(parseUpstreamState(stateWith({}, { mail })).queuedMail).toEqual([
+      { ref: 'req-1', label: 'reminder', extra: { brand_new: 1, body: 7 } },
+    ]);
+  });
+
   it('reads the reminder and refusal marks the fixtures do not contain', () => {
     const request = only(stateWith({ reminded: MARKED, send_refused: true }));
 
@@ -277,6 +292,8 @@ describe('[read-state-defensively] parseUpstreamState', () => {
     ['a file cut short', '{"requests": {"req-1": {"body": "Dear Example Person'],
     ['a list', '[]'],
     ['requests that are not a map', '{"requests": []}'],
+    ['requests that are null', '{"requests": null}'],
+    ['a mail queue that is null', '{"mail": null}'],
     ['a request that is not a record', '{"requests": {"req-1": null}}'],
     ['a request with no state', '{"requests": {"req-1": {"broker": "b"}}}'],
     ['a mail queue that is not a list', '{"mail": {}}'],

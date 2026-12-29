@@ -46,6 +46,7 @@ function readQueue(mail: unknown): QueuedMail[] {
       label: fields.required('label'),
       ...present('subject', fields.take('subject', isString)),
       ...present('body', fields.take('body', isString)),
+      extra: {},
     };
   });
 }

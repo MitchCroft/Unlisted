@@ -46,4 +46,6 @@ export interface QueuedMail {
   readonly label: string;
   readonly subject?: string;
   readonly body?: string;
+  /** As for a request: every key not known, or of an unexpected type, untouched. */
+  readonly extra: Readonly<Record<string, unknown>>;
 }

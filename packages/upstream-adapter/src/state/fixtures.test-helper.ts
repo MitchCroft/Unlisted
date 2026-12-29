@@ -7,6 +7,7 @@ const root = fileURLToPath(new URL('../../../../fixtures/upstream-states/', impo
 /** The parts of a recorded state the tests compare with the adapter's view, as upstream wrote them. */
 export interface RawState {
   readonly requests: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  readonly mail: readonly Readonly<Record<string, unknown>>[];
 }
 
 export const fixtureNames = (): string[] =>

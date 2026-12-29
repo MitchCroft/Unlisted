@@ -55,6 +55,12 @@ describe('[read-state-defensively] readUpstreamState', () => {
     expect(readFileSync(file, 'utf8')).toBe('{"requests": {');
   });
 
+  it('refuses a file that is not valid UTF-8 instead of replacing the bad bytes', async () => {
+    writeFileSync(file, Buffer.from('{"profile": {"name": "Example Pers\xf8n"}}', 'latin1'));
+
+    await expect(readUpstreamState(home)).rejects.toThrow(DamagedStateError);
+  });
+
   it('reports any other read failure instead of showing an empty state', async () => {
     mkdirSync(file);
 
