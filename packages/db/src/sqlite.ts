@@ -1,15 +1,16 @@
 import { chmodSync, realpathSync, statSync } from 'node:fs';
 import type { AccessRepository, Clock, Logger } from '@unlisted/core';
 import Database from 'better-sqlite3';
-import { sql } from 'drizzle-orm';
+import { is, sql } from 'drizzle-orm';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { getTableConfig } from 'drizzle-orm/sqlite-core';
+import { SQLiteTable, getTableConfig } from 'drizzle-orm/sqlite-core';
 import { SqliteAccessRepository } from './access/sqlite-access-repository.js';
 import {
   changedColumns,
   hasHistory,
   migrationsFolderFor,
   planMigrations,
+  tableNamesTaken,
   versionRows,
   type Column,
   type Holder,
@@ -164,6 +165,10 @@ function migrateSafely(
   const plan = planMigrations(migrationsFolder, recordedMigrations(client));
   let backupFile: string | undefined;
   if (plan.pending.length > 0) {
+    // Without a history the app has no tables yet, so whatever has their names is in the way.
+    const taken =
+      plan.version > 0 ? [] : TABLES.filter((name) => holderOf(client, name) !== 'nothing');
+    if (taken.length > 0) throw tableNamesTaken(taken);
     // Read once, for the name of the copy and the record of the upgrade. If the clock is corrected
     // in between, two readings would hide that this copy is older by name than one made before it.
     const startedAt = options.clock.now();
@@ -251,6 +256,10 @@ function runMigrationStatement(client: Database.Database, statement: string): vo
 }
 
 const VERSION_TABLE = getTableConfig(schema.databaseVersion);
+const TABLES = Object.values(schema)
+  .filter((value) => is(value, SQLiteTable))
+  .map((table) => getTableConfig(table).name)
+  .sort();
 
 const HISTORY_TABLE = '__drizzle_migrations';
 /** The columns that the app uses, as Drizzle and every version of the app make them. */

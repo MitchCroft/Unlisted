@@ -8,6 +8,7 @@ import { openSqlite } from './sqlite.js';
 import {
   OWN_DATABASE_ADVICE,
   START,
+  TABLE_NAMES_IN_USE,
   addMigration,
   readJournal,
   withTempFolder,
@@ -315,6 +316,45 @@ describe('[database-version] SQLite database that is refused', () => {
       const shown = await expectRefused(setup, await setup.withLater(), message);
       expect(shown).toContain(OWN_DATABASE_ADVICE);
       expect(shown).not.toContain('marker');
+    });
+  });
+
+  it.each([
+    ...TABLE_NAMES_IN_USE,
+    ['a table in capitals', 'CREATE TABLE Account (label text)', 'account'] as const,
+  ])(
+    'is unchanged and not copied when %s has the name of another of its tables',
+    async (_case, create, names) => {
+      await withDatabaseFile(async (setup) => {
+        setup.run(create);
+        const shown = await expectRefused(
+          setup,
+          await setup.withLater(),
+          `already used in this database: ${names}.`,
+        );
+        expect(shown).not.toContain('marker');
+      });
+    },
+  );
+
+  it('is unchanged and not copied when all of its history is gone', async () => {
+    await withDatabaseFile(async (setup) => {
+      await setup.start(await setup.withLater());
+      setup.run(`${DATA} DROP TABLE __drizzle_migrations; DROP TABLE database_version`);
+      await expectRefused(
+        setup,
+        await setup.withLater(),
+        'If they are the tables of Unlisted, its migration history is gone. Restore a backup',
+      );
+    });
+  });
+
+  it('is not one with a trigger called account, because triggers have names of their own', async () => {
+    await withDatabaseFile(async ({ path, run, start, withLater }) => {
+      run(`CREATE TABLE other (label text);
+        CREATE TRIGGER account AFTER INSERT ON other BEGIN SELECT 1; END`);
+      await start(await withLater());
+      expect(contents(path)[4]).toHaveLength(current);
     });
   });
 
