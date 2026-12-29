@@ -1,6 +1,6 @@
-import type { Server, Socket } from 'node:net';
+import type { AddressInfo, Server, Socket } from 'node:net';
 
-export const LOOPBACK = '127.0.0.1';
+const LOOPBACK = '127.0.0.1';
 
 /** A TCP or TLS server on a free loopback port that can be stopped with clients still connected. */
 export class LoopbackListener {
@@ -22,10 +22,11 @@ export class LoopbackListener {
     return listener;
   }
 
-  get port(): number {
+  /** The address and port the system says the server is bound to, not the ones asked for. */
+  get address(): AddressInfo {
     const address = this.server.address();
     if (address === null || typeof address === 'string') throw new Error('The server is stopped');
-    return address.port;
+    return address;
   }
 
   async stop(): Promise<void> {

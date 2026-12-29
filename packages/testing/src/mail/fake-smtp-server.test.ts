@@ -36,6 +36,27 @@ describe('[mail-contract] FakeSmtpServer', () => {
     expect(second.port).not.toBe(first.port);
   });
 
+  it('listens on the loopback address only, because it accepts any login', async () => {
+    expect((await start()).host).toBe('127.0.0.1');
+  });
+
+  it('advertises STARTTLS before encryption and the login methods only after it', async () => {
+    const server = await start();
+    const client = await SmtpTestClient.connect(server);
+
+    expect(await client.commandLines('EHLO client.example.org')).toEqual([
+      '250-localhost',
+      '250-8BITMIME',
+      '250 STARTTLS',
+    ]);
+    await client.startTls(server.certificatePem);
+    expect(await client.commandLines('EHLO client.example.org')).toEqual([
+      '250-localhost',
+      '250-8BITMIME',
+      '250 AUTH PLAIN LOGIN',
+    ]);
+  });
+
   it('refuses login and mail until the connection is encrypted', async () => {
     const client = await SmtpTestClient.connect(await start());
     await client.command('EHLO client.example.org');
@@ -149,6 +170,16 @@ describe('[mail-contract] FakeSmtpServer', () => {
     }
   });
 
+  it('does not list a letter whose file could not be written', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'fake-smtp-'));
+    const server = await start({ saveDirectory: directory });
+    const client = await SmtpTestClient.connectAndLogIn(server);
+    await rm(directory, { recursive: true });
+
+    await expect(client.send(letter)).rejects.toThrow('closed');
+    expect(server.messages).toEqual([]);
+  });
+
   it('answers commands it does not know or that come out of order', async () => {
     const client = await SmtpTestClient.connectAndLogIn(await start());
 
@@ -156,6 +187,8 @@ describe('[mail-contract] FakeSmtpServer', () => {
     expect(await client.command('RCPT TO:<privacy@broker.example.org>')).toMatch(/^503 /);
     expect(await client.command('DATA')).toMatch(/^503 /);
     expect(await client.command('MAIL FROM:nobody')).toMatch(/^501 /);
+    expect(await client.command('MAIL FROM:<person@example.org>')).toMatch(/^250 /);
+    expect(await client.command('MAIL FROM:<person@example.org>')).toMatch(/^503 .*Nested MAIL/);
     expect(await client.command('QUIT')).toMatch(/^221 /);
   });
 

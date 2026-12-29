@@ -5,7 +5,7 @@ import { ImapFolder, parseFetchItems, parseSearch } from './imap-mailbox.js';
 import type { ImapToken } from './imap-syntax.js';
 import { ImapSyntaxError, parseNumberSet, parseTokens, quote, word } from './imap-syntax.js';
 import { LineConnection } from './line-connection.js';
-import { LOOPBACK, LoopbackListener } from './loopback-listener.js';
+import { LoopbackListener } from './loopback-listener.js';
 import { createSelfSignedCertificate } from './self-signed-certificate.js';
 import type { MailLogin } from './smtp-test-server.js';
 
@@ -28,7 +28,8 @@ export interface FakeImapServerOptions {
  * SEARCH, FETCH and their UID forms) and answers BAD to everything else.
  */
 export class FakeImapServer {
-  readonly host = LOOPBACK;
+  /** The address the server is really bound to. */
+  readonly host: string;
   readonly port: number;
 
   private constructor(
@@ -38,7 +39,8 @@ export class FakeImapServer {
     readonly certificatePem: string,
     readonly spamFolder: string,
   ) {
-    this.port = listener.port;
+    this.host = listener.address.address;
+    this.port = listener.address.port;
   }
 
   static async start(options: FakeImapServerOptions = {}): Promise<FakeImapServer> {

@@ -45,6 +45,11 @@ export class SmtpTestClient {
   }
 
   async command(line: string): Promise<string> {
+    return (await this.commandLines(line)).at(-1) ?? '';
+  }
+
+  /** Every line of the reply, for commands such as EHLO that answer with several. */
+  async commandLines(line: string): Promise<string[]> {
     this.connection.write(Buffer.from(`${line}\r\n`));
     return this.reply();
   }
@@ -71,11 +76,13 @@ export class SmtpTestClient {
     this.connection.end();
   }
 
-  private async reply(): Promise<string> {
+  private async reply(): Promise<string[]> {
+    const lines: string[] = [];
     for (;;) {
       const line = await this.connection.readLine();
       if (line === undefined) throw new Error('The SMTP server closed the connection');
-      if (!/^\d{3}-/.test(line)) return line;
+      lines.push(line);
+      if (!/^\d{3}-/.test(line)) return lines;
     }
   }
 }

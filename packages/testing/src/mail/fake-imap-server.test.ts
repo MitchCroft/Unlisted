@@ -30,6 +30,12 @@ describe('[mail-contract] FakeImapServer', () => {
     reply('Re: request [req-2]', '2026-12-20', 'Ihre Löschung ist erledigt.'),
   ];
 
+  it('listens on the loopback address only, because it accepts any login', async () => {
+    const { server } = await connect({});
+
+    expect(server.host).toBe('127.0.0.1');
+  });
+
   it('serves a scripted reply unchanged over TLS', async () => {
     const { client } = await connect({ inbox });
 

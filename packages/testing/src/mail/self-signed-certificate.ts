@@ -47,6 +47,8 @@ function extension(oid: string, critical: boolean, value: Buffer): Buffer {
 }
 
 /**
+ * For tests only: never use this for a server that anything but a test connects to.
+ *
  * A new certificate for `localhost` and 127.0.0.1 that is its own certificate authority, so a client
  * trusts the server by being given this one certificate. The dates are fixed (2020 to 2049) so that
  * it is valid whatever the clock says.

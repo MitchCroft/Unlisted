@@ -1,10 +1,11 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { TLSSocket } from 'node:tls';
 import { LineConnection } from './line-connection.js';
-import { LOOPBACK, LoopbackListener } from './loopback-listener.js';
+import { LoopbackListener } from './loopback-listener.js';
 import { headerValues } from './message-headers.js';
 import type { SelfSignedCertificate } from './self-signed-certificate.js';
 import { createSelfSignedCertificate } from './self-signed-certificate.js';
@@ -17,7 +18,8 @@ import type { SavedMessage, SmtpTestServer, SmtpTestServerOptions } from './smtp
  * STARTTLS and a login are required, a refused recipient gets 550 and a limited subject gets 452.
  */
 export class FakeSmtpServer implements SmtpTestServer {
-  readonly host = LOOPBACK;
+  /** The address the server is really bound to. */
+  readonly host: string;
   readonly port: number;
   readonly certificatePem: string;
 
@@ -26,7 +28,8 @@ export class FakeSmtpServer implements SmtpTestServer {
     private readonly saved: readonly SavedMessage[],
     certificatePem: string,
   ) {
-    this.port = listener.port;
+    this.host = listener.address.address;
+    this.port = listener.address.port;
     this.certificatePem = certificatePem;
   }
 
@@ -232,14 +235,16 @@ class SmtpSession {
       envelopeTo,
       raw,
     };
+    // Written first, so that a letter is listed only once its file exists. Writing synchronously
+    // keeps two connections from taking the same number.
+    this.writeToDisk(message);
     this.saved.push(message);
-    await this.writeToDisk(message);
     this.reply('250 2.0.0 OK');
   }
 
-  private async writeToDisk(message: SavedMessage): Promise<void> {
+  private writeToDisk(message: SavedMessage): void {
     if (this.options.saveDirectory === undefined) return;
-    await writeFile(
+    writeFileSync(
       join(this.options.saveDirectory, `${String(message.number).padStart(3, '0')}.eml`),
       `X-Envelope-To: ${message.envelopeTo.join(',')}\r\n` +
         `X-Envelope-From: ${message.envelopeFrom}\r\n${message.raw}`,
