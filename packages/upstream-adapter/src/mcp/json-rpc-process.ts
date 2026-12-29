@@ -8,6 +8,9 @@ export interface McpCommand {
   readonly args: readonly string[];
 }
 
+/** In characters. The largest real answer seen, 500 letters written at once, is 174 thousand. */
+const LARGEST_ANSWER = 16 * 1024 * 1024;
+
 interface RequestOptions {
   /** Names the request in errors. */
   readonly what: string;
@@ -25,6 +28,9 @@ interface PendingRequest {
 /**
  * A subprocess that answers JSON-RPC requests on its standard output, one line each. After the
  * first failure it is stopped, and every later request fails the same way.
+ *
+ * Only the process itself is stopped, not a process it may have started. Upstream's one such
+ * process, the password manager's helper, is not used when the password comes from the environment.
  */
 export class JsonRpcProcess {
   private readonly child: ChildProcessWithoutNullStreams;
@@ -33,15 +39,21 @@ export class JsonRpcProcess {
   private failure: UpstreamMcpError | undefined;
   private stopping = false;
   private lastId = 0;
-  private partialLine = '';
+  private partialLine: string[] = [];
+  private partialLength = 0;
 
   constructor(
     command: McpCommand,
     environment: Readonly<Record<string, string>>,
+    workingDirectory: string,
     private readonly stopGraceMs: number,
   ) {
     try {
-      this.child = spawn(command.program, command.args, { env: environment, stdio: 'pipe' });
+      this.child = spawn(command.program, command.args, {
+        cwd: workingDirectory,
+        env: environment,
+        stdio: 'pipe',
+      });
     } catch {
       // Node quotes the variable it refuses, which can be the password, so its error is dropped.
       throw new UpstreamMcpError('start', `Could not start ${command.program}: invalid settings`);
@@ -121,9 +133,31 @@ export class JsonRpcProcess {
   }
 
   private receive(chunk: string): void {
-    const lines = (this.partialLine + chunk).split('\n');
-    this.partialLine = lines.pop() ?? '';
-    for (const line of lines) this.receiveLine(line);
+    if (this.failure !== undefined) return;
+    // Only the new chunk is searched, so a long line costs no more than its length.
+    const [first = '', ...others] = chunk.split('\n');
+    this.keepPart(first);
+    for (const next of others) {
+      const line = this.partialLine.join('');
+      this.partialLine = [];
+      this.partialLength = 0;
+      this.receiveLine(line);
+      this.keepPart(next);
+    }
+  }
+
+  private keepPart(part: string): void {
+    this.partialLine.push(part);
+    this.partialLength += part.length;
+    if (this.partialLength > LARGEST_ANSWER) {
+      this.partialLine = [];
+      this.fail(
+        new UpstreamMcpError(
+          'protocol',
+          `Upstream's answer to ${this.pending?.what ?? 'nothing it was asked'} is too large`,
+        ),
+      );
+    }
   }
 
   private receiveLine(line: string): void {

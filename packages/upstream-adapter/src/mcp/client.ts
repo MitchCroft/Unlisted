@@ -1,3 +1,5 @@
+import { stat } from 'node:fs/promises';
+import { resolve, sep } from 'node:path';
 import type { Logger } from '@unlisted/core';
 import { buildJobEnvironment, type JobEnvironmentInput } from '../job-environment.js';
 import { UpstreamMcpError } from './errors.js';
@@ -7,7 +9,9 @@ import { parseToolList, parseToolResult, type McpTool, type ToolResult } from '.
 /** How to start upstream's MCP server with the Python that has upstream installed. */
 export function upstreamMcpCommand(python: string): McpCommand {
   // -I keeps the current folder and Python's own environment variables from replacing the package.
-  return { program: python, args: ['-I', '-m', 'fuck_data_brokers', 'mcp'] };
+  // Jobs run in a person's folder, so a relative path is settled here, not looked up there.
+  const program = python.includes(sep) ? resolve(python) : python;
+  return { program, args: ['-I', '-m', 'fuck_data_brokers', 'mcp'] };
 }
 
 /** Every upstream tool takes text, also for numbers ("20") and choices ("yes"). */
@@ -48,14 +52,24 @@ export class UpstreamMcpClient {
 
   /**
    * Starts a server, does the work and stops the server. It settles only once the process has
-   * ended, so the caller can then let another job use the same folder.
+   * ended, so the caller can then let another job use the same folder. The person's folder must
+   * exist: upstream would take a missing one, such as an unmounted volume, for a new person.
    */
   async withSession<T>(
     job: JobEnvironmentInput,
     work: (session: McpSession) => Promise<T>,
   ): Promise<T> {
     const { command, logger } = this.options;
-    const server = new JsonRpcProcess(command, buildJobEnvironment(job), this.stopGraceMs);
+    const environment = buildJobEnvironment(job);
+    const folder = await stat(job.home).catch(() => undefined);
+    if (folder?.isDirectory() !== true) {
+      // The path names the person, so it is left out.
+      throw new UpstreamMcpError(
+        'folder',
+        "Upstream was not started: the person's folder is missing or cannot be opened",
+      );
+    }
+    const server = new JsonRpcProcess(command, environment, job.home, this.stopGraceMs);
     try {
       await server.request(
         'initialize',

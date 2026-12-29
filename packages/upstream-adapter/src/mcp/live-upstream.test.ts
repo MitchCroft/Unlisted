@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
+import { connect, createServer, type AddressInfo, type Server } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -223,6 +223,80 @@ describe.skipIf(upstreamDirectory === '')(
         });
       });
       expect(server.messages).toHaveLength(1);
+    });
+
+    describe('a send cut off after the mail server took a letter, before upstream heard so', () => {
+      let relay: Server;
+
+      /** Passes everything on to the mail server, but holds back its answer to letter `number`. */
+      async function holdBackAnswerTo(number: number): Promise<MailEnvironment> {
+        relay = createServer((client) => {
+          const upstream = connect(server.port, server.host);
+          client.pipe(upstream);
+          upstream.on('data', (data) => {
+            if (server.messages.length < number) client.write(data);
+          });
+          client.on('error', () => upstream.destroy());
+          client.on('close', () => upstream.destroy());
+          upstream.on('error', () => client.destroy());
+        });
+        await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
+        return { ...mail, FDB_SMTP_PORT: String((relay.address() as AddressInfo).port) };
+      }
+
+      afterEach(() => {
+        relay.close();
+      });
+
+      const subjects = (): (string | undefined)[] =>
+        server.messages.map((message) => /^Subject: .*(?:\r\n[ \t].*)*/m.exec(message.raw)?.[0]);
+      const messageIds = (): (string | undefined)[] =>
+        server.messages.map((message) => /^Message-ID:\s*(<[^>]*>)/im.exec(message.raw)?.[1]);
+
+      async function cutOffAtLetter(number: number, timeoutMs: number): Promise<void> {
+        await run(async (session) => {
+          await call(session, 'fdb_setup', PROFILE);
+          await call(session, 'fdb_import_brokers');
+          await call(session, 'fdb_write_letters', { limit: '2' });
+        });
+        const settings = await holdBackAnswerTo(number);
+        await expect(
+          run(
+            (session) => session.callTool('fdb_send', { accept_warning: 'yes' }, { timeoutMs }),
+            settings,
+          ),
+        ).rejects.toMatchObject({ failure: 'timeout' });
+        expect(server.messages).toHaveLength(number);
+      }
+
+      it('letter 1: nothing is recorded, consent is asked again, and the letter goes twice', async () => {
+        await cutOffAtLetter(1, 2_000);
+        const { requests } = await readUpstreamState(home);
+        expect(requests.map((request) => request.state)).toEqual(['draft', 'draft']);
+        expect(requests.flatMap((request) => request.sentIds)).toEqual([]);
+
+        await run(async (session) => {
+          expect(await call(session, 'fdb_send')).toHaveProperty('new_letters_held');
+          expect(server.messages).toHaveLength(1);
+          await call(session, 'fdb_send', { accept_warning: 'yes' });
+        });
+        expect(server.messages).toHaveLength(3);
+        expect(subjects()[1]).toBe(subjects()[0]);
+        expect(messageIds()[1]).not.toBe(messageIds()[0]);
+        const recorded = (await readUpstreamState(home)).requests.flatMap((r) => r.sentIds);
+        expect(recorded).toEqual(messageIds().slice(1));
+      });
+
+      it('letter 2: letter 1 and the consent are recorded, and letter 2 goes twice', async () => {
+        await cutOffAtLetter(2, 6_000);
+        expect((await states()).sort()).toEqual(['draft', 'sent']);
+
+        await run((session) => call(session, 'fdb_send'));
+        expect(server.messages).toHaveLength(3);
+        expect(subjects()[2]).toBe(subjects()[1]);
+        expect(messageIds()[2]).not.toBe(messageIds()[1]);
+        expect(await states()).toEqual(['sent', 'sent']);
+      });
     });
 
     it('fdb_send refuses without a password', async () => {
