@@ -53,26 +53,22 @@ export class PostgresQueryError extends DatabaseError {
   }
 }
 
-/** Also connections that were lost while they were made. What needed one of these was never sent. */
-const connectionTimeouts = new WeakSet<Error>();
+/** What needed one of these connections was never sent. The words of the errors are the app's own. */
+const notConnected = new WeakSet<Error>();
 const unanswered = new WeakSet<Error>();
 
-/**
- * For work that was never sent, because it got no connection in time. It is a plain error without a
- * code, because the server shows the operator the message of such an error when the start fails.
- */
-export function connectionTimeout(what: string, limitMs: number): Error {
-  const error = new Error(`${what} within ${String(limitMs / 1000)} seconds`);
-  connectionTimeouts.add(error);
+/** For work that was never sent, because its connection could not be made. */
+export function neverConnected(words: string): Error {
+  const error = new Error(words);
+  notConnected.add(error);
   return error;
 }
 
-/** For work that was never sent, because its connection could not be made. The words are the app's own. */
-export function neverConnected(words: string): Error {
-  const error = new Error(words);
-  connectionTimeouts.add(error);
-  return error;
-}
+/** For work that was never sent, because it got no connection in time. */
+export const connectionTimeout = (what: string, limitMs: number): Error =>
+  neverConnected(`${what} within ${String(limitMs / 1000)} seconds`);
+
+export const isNeverConnected = (error: Error): boolean => notConnected.has(error);
 
 /** For a query that was sent and got no answer in time. A change can have been saved all the same. */
 export function noAnswer(limitMs: number): Error {
@@ -107,7 +103,7 @@ function withoutValues(error: unknown, canSave: boolean, query?: string): Postgr
   const severity = text('severity');
   // Only the server names these. On any other error they can be anything.
   const name = (property: string) => (severity === undefined ? undefined : text(property));
-  const wasNeverSent = reason instanceof Error && connectionTimeouts.has(reason);
+  const wasNeverSent = reason instanceof Error && isNeverConnected(reason);
   const isOwn = wasNeverSent || (reason instanceof Error && unanswered.has(reason));
   return new PostgresQueryError(
     fromDrizzle ? error.query : query,

@@ -35,6 +35,7 @@ import {
   START,
   addMigration,
   keepFirstMigrations,
+  ownWords,
   readJournal,
   seedAccounts,
   withTempFolder,
@@ -331,7 +332,7 @@ describe('[backup-retention] What is never removed', () => {
         path,
         `PRAGMA foreign_keys = OFF; INSERT INTO person_access VALUES ('p', 'a', 'view')`,
       );
-      await expect(restart()).rejects.toThrow('broken references');
+      await expect(restart()).rejects.toMatchObject(ownWords('START-20', 'broken references'));
       expect(await left()).toEqual(sorted(...existing));
       change(path, 'DELETE FROM person_access');
 

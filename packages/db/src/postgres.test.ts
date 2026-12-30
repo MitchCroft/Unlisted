@@ -12,6 +12,7 @@ import {
   TABLE_NAMES_IN_USE,
   addMigration,
   connectPglite,
+  ownWords,
   seedAccounts,
   sharedPostgres,
   wholeDatabase,
@@ -57,8 +58,8 @@ describe('[migrations] Postgres start-up', () => {
 
   it('refuses to migrate existing data when no backup step is supplied', async () => {
     await withPendingMigration(async ({ client, connection, migrationsFolder }) => {
-      await expect(preparePostgres(connection, { ...APP, migrationsFolder })).rejects.toThrow(
-        'must be backed up before it is migrated',
+      await expect(preparePostgres(connection, { ...APP, migrationsFolder })).rejects.toMatchObject(
+        ownWords('START-19', 'must be backed up before it is migrated'),
       );
       expect(await displayNames(client)).toEqual([{ display_name: alice }]);
     });
@@ -68,8 +69,8 @@ describe('[migrations] Postgres start-up', () => {
     const client = await emptyPostgres();
     const connection = connectPglite(client);
     await client.query('CREATE TABLE someone_elses (id integer)');
-    await expect(preparePostgres(connection, APP)).rejects.toThrow(
-      'must be backed up before it is migrated',
+    await expect(preparePostgres(connection, APP)).rejects.toMatchObject(
+      ownWords('START-19', 'must be backed up before it is migrated'),
     );
 
     let backups = 0;
@@ -140,8 +141,8 @@ describe('[migrations] Postgres start-up', () => {
         migrationsFolder,
         backup: () => Promise.resolve(),
       });
-      await expect(preparePostgres(connection, APP)).rejects.toThrow(
-        'newer or different version of Unlisted',
+      await expect(preparePostgres(connection, APP)).rejects.toMatchObject(
+        ownWords('START-16', 'newer or different version of Unlisted'),
       );
     });
   });
@@ -194,7 +195,9 @@ describe('[database-version] Postgres database that is refused', () => {
     const before = await wholeDatabase(client);
     await expect(
       preparePostgres(connectPglite(client), { ...APP, backup: noBackup }),
-    ).rejects.toThrow('The name database_version is already used by something else');
+    ).rejects.toMatchObject(
+      ownWords('START-10', 'The name database_version is already used by something else'),
+    );
     expect(await wholeDatabase(client)).toEqual(before);
   });
 
@@ -210,7 +213,9 @@ describe('[database-version] Postgres database that is refused', () => {
       const before = await wholeDatabase(client);
       await expect(
         preparePostgres(connection, { ...APP, migrationsFolder, backup: noBackup }),
-      ).rejects.toThrow(`The table database_version has been changed (columns: ${column})`);
+      ).rejects.toMatchObject(
+        ownWords('START-10', `The table database_version has been changed (columns: ${column})`),
+      );
       expect(await wholeDatabase(client)).toEqual(before);
     });
   });
@@ -224,7 +229,9 @@ describe('[database-version] Postgres database that is refused', () => {
       ...APP,
       backup: noBackup,
     }).catch((reason: unknown) => reason);
-    expect(String(error)).toContain('version number does not match its migration history');
+    expect(error).toMatchObject(
+      ownWords('START-10', 'version number does not match its migration history'),
+    );
     expect(String(error)).not.toMatch(/marker|NaN/);
   });
 });
@@ -242,7 +249,7 @@ describe('[database-version] Postgres database in which a name of the app is in 
         ...APP,
         backup: noBackup,
       }).catch((reason: unknown) => reason);
-      expect(String(error)).toContain(message);
+      expect(error).toMatchObject(ownWords('START-10', message));
       expect(String(error)).toContain(OWN_DATABASE_ADVICE);
       expect(String(error)).not.toMatch(/marker|61400000000/);
       expect(await wholeDatabase(client)).toEqual(before);
@@ -262,7 +269,7 @@ describe('[database-version] Postgres database in which a name of the app is in 
         ...APP,
         backup: noBackup,
       }).catch((reason: unknown) => reason);
-      expect(String(error)).toContain(`already used in this database: ${names}.`);
+      expect(error).toMatchObject(ownWords('START-10', `already used in this database: ${names}.`));
       expect(String(error)).not.toContain('marker');
       expect(await wholeDatabase(client)).toEqual(before);
     },
@@ -272,8 +279,11 @@ describe('[database-version] Postgres database in which a name of the app is in 
     await withPendingMigration(async ({ client, connection }) => {
       await client.exec('DROP SCHEMA drizzle CASCADE; DROP TABLE database_version');
       const before = await wholeDatabase(client);
-      await expect(preparePostgres(connection, { ...APP, backup: noBackup })).rejects.toThrow(
-        'If they are the tables of Unlisted, its migration history is gone. Restore a backup',
+      await expect(preparePostgres(connection, { ...APP, backup: noBackup })).rejects.toMatchObject(
+        ownWords(
+          'START-10',
+          'If they are the tables of Unlisted, its migration history is gone. Restore a backup',
+        ),
       );
       expect(await wholeDatabase(client)).toEqual(before);
     });
@@ -290,7 +300,9 @@ describe('[database-version] Postgres database in which a name of the app is in 
       const before = await wholeDatabase(client);
       await expect(
         preparePostgres(connection, { ...APP, migrationsFolder, backup: noBackup }),
-      ).rejects.toThrow(`which holds the migration history, cannot be used (${problem})`);
+      ).rejects.toMatchObject(
+        ownWords('START-10', `which holds the migration history, cannot be used (${problem})`),
+      );
       expect(await wholeDatabase(client)).toEqual(before);
     });
   });
@@ -300,7 +312,9 @@ describe('[database-version] Postgres database in which a name of the app is in 
       await client.exec('ALTER TABLE database_version DROP version');
       await expect(
         preparePostgres(connection, { ...APP, migrationsFolder, backup: noBackup }),
-      ).rejects.toThrow('The table database_version has no version column');
+      ).rejects.toMatchObject(
+        ownWords('START-10', 'The table database_version has no version column'),
+      );
     });
   });
 
