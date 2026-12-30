@@ -182,6 +182,38 @@ export function describePersonFoldersContract(
         await expect(folders.open(alice)).resolves.toContain(alice);
       });
 
+      it('opens a folder again without the database, and only one that it has opened', async () => {
+        await folders.create(alice);
+        await folders.create(bob);
+        const path = await folders.open(alice);
+        const away = new Error('The database does not answer');
+        const folderStatus = vi.spyOn(people, 'folderStatus').mockRejectedValue(away);
+        expect(await folders.open(alice, { again: true })).toBe(path);
+        expect(folderStatus).not.toHaveBeenCalled();
+        await expect(folders.open(bob, { again: true })).rejects.toBe(away);
+        await expect(folders.open(alice)).rejects.toBe(away);
+        expect(await folders.open(alice, { again: true })).toBe(path);
+      });
+
+      it('looks at the disk as before when it opens a folder again', async () => {
+        await folders.create(alice);
+        await folders.open(alice);
+        await harness.unmount();
+        await refusal(folders.open(alice, { again: true }), 'no-data');
+        await harness.mount();
+        await harness.lose(alice);
+        await refusal(folders.open(alice, { again: true }), 'missing');
+      });
+
+      it('asks again once the database has not known a person any more', async () => {
+        await folders.create(alice);
+        await folders.open(alice);
+        vi.spyOn(people, 'folderStatus').mockResolvedValue('unknown-person');
+        await expect(folders.open(alice, { again: true })).resolves.toContain(alice);
+        await refusal(folders.open(alice), 'unknown-person');
+        await refusal(folders.open(alice, { again: true }), 'unknown-person');
+      });
+
       it('refuses everything while the disk is not mounted, and makes nothing on it', async () => {
         await folders.create(alice);
         await harness.unmount();

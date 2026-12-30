@@ -13,7 +13,7 @@ import { seedPeople, testDatabases } from './test-support.js';
 async function harness(open: typeof openTestSqlite): Promise<RequestRepositoryHarness> {
   const database = await open();
   const { db, schema, close } = database;
-  const { letter, person, requestView } = schema;
+  const { letter, person, readModel, requestView } = schema;
   await seedPeople(database, CONTRACT_PEOPLE);
   return {
     repository: createRequestRepository(database),
@@ -22,9 +22,10 @@ async function harness(open: typeof openTestSqlite): Promise<RequestRepositoryHa
     },
     damage: async (personId, what, ref) => {
       const marker = sql`'marker'`;
-      if (what === 'request') {
+      if (what === 'request' || what === 'checksum') {
         const its = and(eq(requestView.personId, personId), eq(requestView.requestRef, ref));
-        await db.update(requestView).set({ reminder: marker }).where(its);
+        const damaged = what === 'request' ? { reminder: marker } : { checksum: marker };
+        await db.update(requestView).set(damaged).where(its);
       } else {
         const its = and(eq(letter.personId, personId), eq(letter.requestRef, ref));
         await db
@@ -32,6 +33,12 @@ async function harness(open: typeof openTestSqlite): Promise<RequestRepositoryHa
           .set({ kind: marker })
           .where(and(its, eq(letter.status, what)));
       }
+    },
+    damageMark: async (personId) => {
+      await db
+        .update(readModel)
+        .set({ fingerprint: 'marker' })
+        .where(eq(readModel.personId, personId));
     },
     close,
   };
@@ -47,6 +54,10 @@ function fakeHarness(): RequestRepositoryHarness {
     },
     damage: (personId, what, ref) => {
       repository.damage(personId, what, ref);
+      return Promise.resolve();
+    },
+    damageMark: (personId) => {
+      repository.damageMark(personId);
       return Promise.resolve();
     },
     close: () => Promise.resolve(),

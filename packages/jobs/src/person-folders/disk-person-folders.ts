@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import {
   PersonFolderError,
   type KnownPeople,
+  type OpenFolderOptions,
   type PersonFolders,
   type PersonId,
 } from '@unlisted/core';
@@ -44,6 +45,9 @@ const PERSON: Level = { name: "The person's folder", affects: 'this-person' };
  * holds when the path is used. The folders above `DATA_ROOT` are the operator's to protect.
  */
 export class DiskPersonFolders implements PersonFolders {
+  /** Whose folder was made, by the last answer of the database. */
+  private readonly made = new Set<PersonId>();
+
   constructor(private readonly options: DiskPersonFoldersOptions) {}
 
   async setUp(): Promise<void> {
@@ -66,8 +70,9 @@ export class DiskPersonFolders implements PersonFolders {
     await this.options.people.recordFolder(personId);
   }
 
-  async open(personId: PersonId): Promise<string> {
-    if ((await this.folderStatus(personId)) === 'never-made') {
+  async open(personId: PersonId, { again = false }: OpenFolderOptions = {}): Promise<string> {
+    const isKnown = again && this.made.has(personId);
+    if (!isKnown && (await this.folderStatus(personId)) === 'never-made') {
       throw new PersonFolderError(
         'never-made',
         'The folder of this person has not been made yet',
@@ -96,6 +101,8 @@ export class DiskPersonFolders implements PersonFolders {
   private async folderStatus(personId: PersonId): Promise<'never-made' | 'made'> {
     if (!PERSON_ID.test(personId)) throw unknownPerson('This is not the id of a person');
     const status = await this.options.people.folderStatus(personId);
+    if (status === 'made') this.made.add(personId);
+    else this.made.delete(personId);
     if (status === 'unknown-person') throw unknownPerson('The database does not know this person');
     return status;
   }

@@ -26,7 +26,17 @@ export interface PersonFolders {
    * until `create` has finished. Ask again for each job, because this is also the check that the
    * folder is still there and safe to use.
    */
-  open(personId: PersonId): Promise<string>;
+  open(personId: PersonId, options?: OpenFolderOptions): Promise<string>;
+}
+
+export interface OpenFolderOptions {
+  /**
+   * For another look during the same piece of work, which must not wait for the database: everything on
+   * the disk is checked as always, and the database is not asked whether the folder was made. It said so
+   * when the work began, and that does not change. For a person whose folder this process has not opened
+   * before, the database is asked all the same.
+   */
+  readonly again?: boolean;
 }
 
 export type FolderStatus =
