@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { connect, createServer, Server, type AddressInfo } from 'node:net';
+import { connect, createServer, Server, type AddressInfo, type Socket } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { asAccountId, asPersonId, type AccountId } from '@unlisted/core';
+import { asAccountId, asPersonId, problemCodeOf, type AccountId } from '@unlisted/core';
 import { openDatabase } from '@unlisted/db';
 import {
   FakeAccessRepository,
@@ -492,19 +492,98 @@ describe('[deployment] a database that cannot be opened stops the start', () => 
 });
 
 describe('[error-codes] a database that stops the start', () => {
-  it.each([
-    [
-      'cannot be opened, for a reason of the system',
-      Object.assign(new Error('x'), { code: 'EACCES' }),
-      'START-09',
-    ],
-    ['cannot be opened, in the words of the driver', new Error('invalid "x"'), 'START-09'],
-    ['is refused by the app itself', new Error('This database is version 9'), 'START-10'],
-  ])('has a code when it %s', async (_what, thrown, problemCode) => {
-    const error = await failedStart(
-      configFor('sqlite::memory:'),
+  const codeOf = async (databaseUrl: string, using = parts()) =>
+    problemCodeOf(await failedStart(configFor(databaseUrl), using));
+  const codeWhenOpeningGives = (thrown: Error) =>
+    codeOf(
+      'sqlite::memory:',
       parts(() => Promise.reject(thrown)),
     );
-    expect(error).toMatchObject({ problemCode });
+
+  it.each([
+    ['a reason of the system', Object.assign(new Error('x'), { code: 'EACCES' })],
+    ['words of the driver that quote something', new Error('invalid "x"')],
+    ['no connection in time', new Error('no connection to Postgres within 30 seconds')],
+    ['no answer in time', new Error('no answer within 60 seconds')],
+    ['a failure of TLS', new Error('There was an error establishing an SSL connection')],
+  ])('is one that cannot be opened, for %s', async (_what, thrown) => {
+    expect(await codeWhenOpeningGives(thrown)).toBe('START-09');
+  });
+
+  it('is one that cannot be used as it is, when the app itself refuses it', async () => {
+    expect(await codeWhenOpeningGives(new Error('This database is version 9'))).toBe('START-10');
+  });
+
+  it.each([
+    '',
+    'sqlite:',
+    'unlisted.db',
+    '/data/unlisted.db',
+    'mysql://db.example.org/x',
+    // A password that is not written for an address, and a port that cannot be one.
+    'postgres://app:made/up@db.example.org/x',
+    'postgres://app:made#up@db.example.org/x',
+    'postgres://app@db.example.org:99999/x',
+  ])('has an address in a wrong form: %j', async (databaseUrl) => {
+    expect(await codeOf(databaseUrl)).toBe('START-15');
+  });
+
+  describe('when Postgres is not what the address says', () => {
+    let server: Server;
+    let sockets: Socket[];
+    /** What to send for each thing that the driver sends. */
+    let answers: (Buffer | 'hang up')[];
+    let url: string;
+
+    beforeEach(async () => {
+      sockets = [];
+      server = createServer((socket) => {
+        sockets.push(socket);
+        const left = answers.values();
+        socket.on('error', () => undefined);
+        socket.on('data', () => {
+          const answer = left.next().value ?? 'hang up';
+          if (answer === 'hang up') socket.end();
+          else socket.write(answer);
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      url = `postgres://app@127.0.0.1:${String((server.address() as AddressInfo).port)}/x`;
+      // The driver would take a password from here.
+      vi.stubEnv('PGPASSWORD', undefined);
+    });
+
+    afterEach(async () => {
+      vi.unstubAllEnvs();
+      const closed = new Promise((resolve) => server.close(resolve));
+      // The driver leaves some of them open.
+      for (const socket of sockets) socket.destroy();
+      await closed;
+    });
+
+    /** Asks for a password (`R`), as step 10 or 11 of SCRAM. */
+    const askForPassword = (step: number, text: string): Buffer => {
+      const message = Buffer.alloc(9 + text.length);
+      message.write('R');
+      message.writeInt32BE(8 + text.length, 1);
+      message.writeInt32BE(step, 5);
+      message.write(text, 9);
+      return message;
+    };
+
+    it('is one that cannot be opened: something else answers', async () => {
+      answers = ['hang up'];
+      expect(await codeOf(url)).toBe('START-09');
+    });
+
+    it('is one that cannot be opened: the server has no TLS', async () => {
+      answers = [Buffer.from('N')];
+      expect(await codeOf(`${url}?sslmode=require`)).toBe('START-09');
+    });
+
+    it('is one that cannot be opened: the address has no password', async () => {
+      answers = [askForPassword(10, 'SCRAM-SHA-256\0\0'), askForPassword(11, 'r=x,s=eA==,i=4096')];
+      expect(await codeOf(url)).toBe('START-09');
+    });
   });
 });

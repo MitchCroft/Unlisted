@@ -86,12 +86,12 @@ const notStarted = (reason: string, problemCode: string): unknown => ({
 describe('[configuration] LOG_LEVEL decides what the server writes', { timeout: 30_000 }, () => {
   it('writes info lines when it is not set', async () => {
     const { lines } = await run({ DATABASE_URL: refusedAddress });
-    expect(lines).toEqual([opening, notStarted('DATABASE_URL must be', 'START-10')]);
+    expect(lines).toEqual([opening, notStarted('DATABASE_URL must be', 'START-15')]);
   });
 
   it('drops info lines at warn, but still says why the start failed', async () => {
     const { lines } = await run({ DATABASE_URL: refusedAddress, LOG_LEVEL: 'warn' });
-    expect(lines).toEqual([notStarted('DATABASE_URL must be', 'START-10')]);
+    expect(lines).toEqual([notStarted('DATABASE_URL must be', 'START-15')]);
   });
 
   it('stops the start with one message when the level is unknown', async () => {
