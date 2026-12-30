@@ -43,6 +43,29 @@ describe('[onboarding] details that are complete', () => {
     expect(Object.keys(profile).sort()).toEqual(['country', 'email', 'name', 'place']);
   });
 
+  it.each([
+    ['a letter that is only a gap', '\u3164'],
+    ['an empty braille pattern', '\u2800'],
+    ['several of them, with spaces', ' \u2800 \u200b\u3164\u2800\ufe0f '],
+  ])('hold nothing for a field in which there is nothing to read: %s', (_what, blank) => {
+    expect(accepted({ ...BEN, city: blank, region: blank })).toEqual(BEN);
+    // The place decides which law the letters use, and they state the country.
+    for (const place of ['uk', 'other']) {
+      expect(check({ ...BEN, place, country: blank })).toEqual(
+        check({ ...BEN, place, country: '' }),
+      );
+      expect(refused({ ...BEN, place, country: blank })).toEqual(['country']);
+    }
+    expect(refused({ ...BEN, name: blank })).toEqual(['name']);
+    expect(refused({ ...BEN, email: blank })).toEqual(['email']);
+  });
+
+  it('keep every character of a field in which there is something to read', () => {
+    for (const city of ['Ho\u200cbart', 'Hobart\ufe0f', '\u2813\u2800\u2815', '1']) {
+      expect(accepted({ ...ZOE, city }).city).toBe(city);
+    }
+  });
+
   it('lose the invisible marks that come along when an address is copied', () => {
     const marked = { name: '\u202aZoë\u202c Example', email: '\u2068requests@example.org\u2069' };
     expect(accepted({ ...ZOE, ...marked })).toEqual(ZOE);
