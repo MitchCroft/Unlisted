@@ -27,6 +27,7 @@ const KNOWN = [
   'START-13: This machine does not have the address in LISTEN_ADDRESS',
   'START-14: Unlisted cannot listen, for another reason',
   'START-15: DATABASE_URL is not an address that Unlisted can use',
+  'KEY-01: A saved password or token does not open with this SECRET_KEY',
 ];
 
 describe('[error-codes] the list of codes', () => {

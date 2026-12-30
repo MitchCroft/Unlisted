@@ -310,3 +310,33 @@ It shows an address as `192.168.1.20/24`. In `LISTEN_ADDRESS`, leave out the par
 - An empty value does not work. The app does not take the default then, so that it never begins with a new, empty database by mistake.
 
 **How to fix it.** Correct the address. Some characters in a password have to be written in another way: `%40` for `@`, `%2F` for `/`, `%23` for `#`, `%3F` for `?`, `%3A` for `:` and `%25` for `%`. If you have used the app before, do not take the setting out: without it, the app makes a new SQLite file in the folder `data`.
+
+## Saved passwords
+
+### KEY-01: A saved password or token does not open with this SECRET_KEY
+
+**What it means.** Unlisted keeps the passwords of mailboxes and the tokens of notification channels encrypted with your `SECRET_KEY`. One of them does not open. Either the key is another one than when it was saved, or what was saved is damaged. The app cannot tell which. It deletes nothing, but it cannot use that mailbox or channel, and asks the person to connect it again.
+
+`belongsTo` in the entry says whether it is a mailbox or a notification channel, and `id` which one. Each has one entry, when the app needs it for the first time. A new entry comes only if it has opened in between, or after a new start of the app.
+
+**How to check.** Count the entries. This shows them all:
+
+```sh
+docker compose logs | grep KEY-01
+```
+
+- If every mailbox that the app has used since its last start is there, it is the key. This happens after a restore, a move to another computer, or a new key file.
+- If there is only one, and others work, that one is damaged.
+
+If you have an older copy of the key, for example in a backup, compare the two. The two commands show the same text if it is the same key, and the text does not give the key away. If the key is in `SECRET_KEY` itself and not in a file, compare the two values by eye.
+
+```sh
+base64 -d unlisted_key.txt | sha256sum
+base64 -d /path/to/the/backup/unlisted_key.txt | sha256sum
+```
+
+**How to fix it.** Look for the old key before anybody enters a password again.
+
+- You have the old key: keep the present one under another name, and put the old one in its place. Then make the app read it, with `docker compose up -d --force-recreate`. Everything that was saved with the old key works again, and nothing is lost. Only a password that somebody has entered since the change was saved with the other key. That one has to be entered once more.
+- The old key is gone: nobody can open what was saved with it. Everybody connects their mailbox again, and enters the tokens of their notification channels again. The requests and their history stay.
+- Only one is damaged: leave the key as it is. The person enters that password or token again.
