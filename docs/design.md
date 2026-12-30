@@ -209,6 +209,13 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 
 The app keeps an append-only **audit event** record per person: who (account), what, and when. Events cover logins and failed logins, mailbox connected, changed or removed, profile edits, batch approved, letter skipped, autopilot switched, sharing granted or revoked, export, delete, and admin actions. Entries never contain letter text, reply text or secrets. The owner sees their people's trail. The admin sees only aggregate counts. Retention is configurable.
 
+- **An entry never changes.** The app can only add entries, read them, and remove old ones, and the database itself refuses every change, whatever part of the app asks. It also refuses to empty the whole table in one step.
+- **This protects against mistakes in the app, and not against whoever has the database file.** Whoever has the file, or the login to the database, can take that rule away, or delete and add entries. So the trail proves nothing against the operator, and the app never says that it does.
+- **An entry holds only fixed words, ids, counts and yes or no,** and never what somebody typed. It names the person and the account by their random ids, and stays as it is when they are deleted.
+- **Old entries go,** after 7 days at the earliest. The time counts back from the entries themselves and not from the clock alone, because a clock can be wrong by years. So an entry goes a little later than its time, and later still if the app is hardly used. What has to be known for longer, such as a consent, is not kept only here.
+
+See [decision 0015](architecture/decisions/0015-audit-entries-never-change.md).
+
 ## Authentication
 
 Login methods are plug-ins behind one interface. Local accounts are built in and always available. Any number of OIDC providers can be added by the admin. No specific identity provider is required.
