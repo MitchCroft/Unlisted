@@ -1,0 +1,302 @@
+import { asRequestRef } from '@unlisted/core';
+import type {
+  KeptLetter,
+  PersonId,
+  RequestChanges,
+  RequestList,
+  RequestRef,
+  RequestRepository,
+  RequestWithLetters,
+  StoredRequests,
+  WaitingLetter,
+} from '@unlisted/core';
+import { and, eq, getTableColumns, inArray, lt, sql, type SQL } from 'drizzle-orm';
+import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
+import * as schema from '../schema/sqlite.js';
+import { SqliteQueryError } from '../sqlite-errors.js';
+import {
+  NO_MODEL,
+  TOO_HIGH,
+  everyWaiting,
+  inPortions,
+  letterRows,
+  readKept,
+  readRequest,
+  readSummary,
+  readWaiting,
+  requestRow,
+  toList,
+  toRequestWithLetters,
+  toStored,
+  type ModelRow,
+  type Read,
+} from './request-row.js';
+
+const { letter, person, readModel, requestView } = schema;
+
+const { personId: _ofPerson, nextAction: _unused, ...DETAILS } = getTableColumns(requestView);
+const { log: _log, theirRef: _theirs, bouncedTo: _bounced, formText: _form, ...SUMMARY } = DETAILS;
+const { personId: _sentFor, number: _number, ...LETTER } = getTableColumns(letter);
+
+/** Whatever is stored there, also when it is no number. */
+const VERSION = sql<string>`quote(${readModel.version})`;
+const NEXT_VERSION = sql<number>`case
+  when typeof(${readModel.version}) = 'integer' then ${readModel.version} + 1 else 1
+end`;
+
+export class SqliteRequestRepository implements RequestRepository {
+  constructor(private readonly db: Database) {}
+
+  list(personId: PersonId): Promise<RequestList> {
+    return this.atOnce((tx) => {
+      const its = eq(requestView.personId, personId);
+      const from = (which: SQL | undefined) =>
+        tx.select(SUMMARY).from(requestView).where(which).orderBy(requestView.requestRef);
+      return toList(
+        modelOf(tx, personId),
+        eachRow(() => from(its).all(), readSummary, {
+          rows: () => requestIds(tx, its),
+          one: (rowid) => from(isRow(rowid)).all(),
+        }),
+      );
+    });
+  }
+
+  find(personId: PersonId, ref: RequestRef): Promise<RequestWithLetters | undefined> {
+    return this.atOnce((tx) => {
+      const [request] = requestsOf(tx, personId, ref);
+      return request === undefined
+        ? undefined
+        : toRequestWithLetters(
+            personId,
+            request,
+            lettersOf(tx, personId, 'waiting', readWaiting, ref),
+            lettersOf(tx, personId, 'sent', readKept, ref),
+          );
+    });
+  }
+
+  listWaiting(personId: PersonId): Promise<readonly WaitingLetter[]> {
+    return this.atOnce((tx) =>
+      everyWaiting(personId, lettersOf(tx, personId, 'waiting', readWaiting)),
+    );
+  }
+
+  load(personId: PersonId): Promise<StoredRequests> {
+    return this.atOnce((tx) =>
+      toStored(
+        modelOf(tx, personId),
+        requestsOf(tx, personId),
+        lettersOf(tx, personId, 'waiting', readWaiting),
+        lettersOf(tx, personId, 'sent', readKept),
+      ),
+    );
+  }
+
+  save(
+    personId: PersonId,
+    basedOn: string,
+    { readAt, fingerprint, changed, removed, waiting, sent }: RequestChanges,
+  ): Promise<boolean> {
+    return this.alone((tx) => {
+      const current = tx
+        .select({ version: VERSION })
+        .from(readModel)
+        .where(eq(readModel.personId, personId))
+        .get();
+      if ((current?.version ?? NO_MODEL.version) !== basedOn) return false;
+      if (current === undefined && !isThere(tx, personId)) return false;
+
+      const its = eq(requestView.personId, personId);
+      if (removed === 'all') tx.delete(requestView).where(its).run();
+      const gone = [...(removed === 'all' ? [] : removed), ...changed.map(({ ref }) => ref)];
+      for (const refs of inPortions(gone)) {
+        tx.delete(requestView)
+          .where(and(its, inArray(requestView.requestRef, refs)))
+          .run();
+      }
+      for (const requests of inPortions(changed)) {
+        const rows = requests.map((request) => requestRow(personId, request));
+        tx.insert(requestView).values(rows).run();
+      }
+      if (waiting !== undefined) {
+        tx.delete(letter)
+          .where(and(eq(letter.personId, personId), eq(letter.status, 'waiting')))
+          .run();
+        addLetters(tx, letterRows(personId, 'waiting', waiting));
+      }
+      keep(tx, personId, sent);
+      const read = { readAt, fingerprint: fingerprint ?? null };
+      tx.insert(readModel)
+        .values({ personId, version: 1, ...read })
+        .onConflictDoUpdate({
+          target: readModel.personId,
+          set: { version: NEXT_VERSION, ...read },
+        })
+        .run();
+      return true;
+    });
+  }
+
+  addSent(personId: PersonId, letters: readonly KeptLetter[]): Promise<boolean> {
+    return this.alone((tx) => {
+      if (!isThere(tx, personId)) return false;
+      keep(tx, personId, letters);
+      tx.insert(readModel)
+        .values({ personId, version: 1 })
+        .onConflictDoUpdate({ target: readModel.personId, set: { version: NEXT_VERSION } })
+        .run();
+      return true;
+    });
+  }
+
+  /** Everything that `work` reads is from the same moment, whatever other processes write. */
+  private atOnce<Result>(work: (tx: Transaction) => Result): Promise<Result> {
+    return answered(() => this.db.transaction(work));
+  }
+
+  /** While `work` goes on, no other process can write, so what it has read stays true. */
+  private alone<Result>(work: (tx: Transaction) => Result): Promise<Result> {
+    return answered(() => this.db.transaction(work, { behavior: 'immediate' }));
+  }
+}
+
+type Database = BetterSQLite3Database<typeof schema>;
+type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+
+/** The driver answers at once. What it throws in here becomes a rejection. */
+const answered = <Result>(work: () => Result): Promise<Result> =>
+  new Promise((resolve) => {
+    resolve(work());
+  });
+
+const isThere = (tx: Transaction, personId: PersonId): boolean =>
+  tx.select({ id: person.id }).from(person).where(eq(person.id, personId)).get() !== undefined;
+
+function modelOf(tx: Transaction, personId: PersonId): ModelRow {
+  const { readAt, fingerprint } = getTableColumns(readModel);
+  const its = eq(readModel.personId, personId);
+  const version = tx.select({ version: VERSION }).from(readModel).where(its).get();
+  if (version === undefined) return NO_MODEL;
+  try {
+    const rest = tx.select({ readAt, fingerprint }).from(readModel).where(its).get();
+    return { ...NO_MODEL, ...rest, ...version };
+  } catch (error) {
+    return { ...NO_MODEL, ...version, damage: { ref: undefined, place: placeOf(error) } };
+  }
+}
+
+function requestsOf(
+  tx: Transaction,
+  personId: PersonId,
+  ref?: RequestRef,
+): readonly ReturnType<typeof readRequest>[] {
+  const its = and(
+    eq(requestView.personId, personId),
+    ref === undefined ? undefined : eq(requestView.requestRef, ref),
+  );
+  const from = (which: SQL | undefined) =>
+    tx.select(DETAILS).from(requestView).where(which).orderBy(requestView.requestRef);
+  return eachRow(() => from(its).all(), readRequest, {
+    rows: () => requestIds(tx, its),
+    one: (rowid) => from(isRow(rowid)).all(),
+  });
+}
+
+function lettersOf<Item>(
+  tx: Transaction,
+  personId: PersonId,
+  status: 'waiting' | 'sent',
+  read: (row: LetterRow) => Read<Item>,
+  ref?: RequestRef,
+): readonly Read<Item>[] {
+  const its = and(
+    eq(letter.personId, personId),
+    eq(letter.status, status),
+    ref === undefined ? undefined : eq(letter.requestRef, ref),
+  );
+  const from = (which: SQL | undefined) =>
+    tx.select(LETTER).from(letter).where(which).orderBy(letter.number);
+  return eachRow(() => from(its).all(), read, {
+    rows: () =>
+      tx
+        .select({ ...ROW, ref: sql<unknown>`${letter.requestRef}` })
+        .from(letter)
+        .where(its)
+        .orderBy(letter.number)
+        .all(),
+    one: (rowid) => from(isRow(rowid)).all(),
+  });
+}
+type LetterRow = Parameters<typeof readKept>[0];
+
+/** SQLite's own number of a row. Nothing that is stored can damage it. */
+const ROW = { rowid: sql<number>`rowid` };
+const isRow = (rowid: number): SQL => sql`rowid = ${rowid}`;
+
+interface OneByOne<Row> {
+  readonly rows: () => readonly { readonly rowid: number; readonly ref: unknown }[];
+  readonly one: (rowid: number) => readonly Row[];
+}
+
+const requestIds = (tx: Transaction, its: SQL | undefined): ReturnType<OneByOne<never>['rows']> =>
+  tx
+    .select({ ...ROW, ref: sql<unknown>`${requestView.requestRef}` })
+    .from(requestView)
+    .where(its)
+    .orderBy(requestView.requestRef)
+    .all();
+
+/**
+ * Reads all rows, and each by itself when one of them is damaged: SQLite stores bytes where a text or a
+ * number belongs, and a query then fails as a whole.
+ */
+function eachRow<Row, Item>(
+  all: () => readonly Row[],
+  read: (row: Row) => Read<Item>,
+  { rows, one }: OneByOne<Row>,
+): readonly Read<Item>[] {
+  try {
+    return all().map(read);
+  } catch (error) {
+    placeOf(error);
+  }
+  return rows().flatMap(({ rowid, ref }): readonly Read<Item>[] => {
+    try {
+      return one(rowid).map(read);
+    } catch (error) {
+      const place = placeOf(error);
+      return [{ damage: { ref: typeof ref === 'string' ? asRequestRef(ref) : undefined, place } }];
+    }
+  });
+}
+
+/**
+ * The table and column of a damaged value. Throws the error again when the database did not answer: only
+ * damage has a column and no code.
+ */
+function placeOf(error: unknown): string {
+  if (error instanceof SqliteQueryError) {
+    const { code, table, column } = error;
+    if (code === undefined && table !== undefined && column !== undefined) {
+      return `${table}.${column}`;
+    }
+  }
+  throw error;
+}
+
+function keep(tx: Transaction, personId: PersonId, letters: readonly KeptLetter[]): void {
+  if (letters.length === 0) return;
+  const last = tx
+    .select({ number: sql<number | null>`max(${letter.number})` })
+    .from(letter)
+    .where(
+      and(eq(letter.personId, personId), eq(letter.status, 'sent'), lt(letter.number, TOO_HIGH)),
+    )
+    .get();
+  addLetters(tx, letterRows(personId, 'sent', letters, last?.number ?? 0));
+}
+
+function addLetters(tx: Transaction, rows: ReturnType<typeof letterRows>): void {
+  for (const portion of inPortions(rows)) tx.insert(letter).values(portion).run();
+}

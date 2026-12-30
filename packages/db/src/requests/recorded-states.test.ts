@@ -34,9 +34,6 @@ const databases = testDatabases();
 
 const seconds = (value: unknown): Date | undefined =>
   typeof value === 'number' && value > 0 ? new Date(value * 1000) : undefined;
-const byRef = <Item extends { readonly ref: string }>(items: readonly Item[]): Item[] =>
-  [...items].sort((a, b) => (a.ref < b.ref ? -1 : 1));
-
 describe.each(databases)('[read-model] recorded states in %s', (_name, open) => {
   async function withRecord(
     fixture: string,
@@ -75,21 +72,32 @@ describe.each(databases)('[read-model] recorded states in %s', (_name, open) => 
       expect(await model.rebuild(ann)).toMatchObject({ ok: true, before: undefined });
 
       const stored = await repository.load(ann);
-      expect(stored.requests).toMatchObject(
-        byRef(
-          Object.entries(requests).map(([ref, raw]) => ({
-            ref,
-            brokerKey: raw['broker'],
-            brokerName: brokers[String(raw['broker'])]?.['name'],
-            state: raw['state'],
-            law: raw['law'],
-            sentAt: seconds(raw['sent_at']),
-            dueAt: seconds(raw['due_at']),
-            via: raw['via'] ?? 'email',
-            log: raw['log'],
-            lastEvent: (raw['log'] as string[]).at(-1),
-          })),
-        ),
+      // The columns that upstream has under a name of its own, beside what it wrote there.
+      expect(
+        stored.requests.map((request) => ({
+          ref: request.ref,
+          broker: [request.brokerKey, request.brokerName],
+          state: [request.state, request.via, request.law],
+          times: [request.sentAt, request.dueAt, request.remindedAt, request.noticeDueAt],
+          log: [...request.log, request.lastEvent],
+          given: [request.theirRef, request.bouncedTo],
+        })),
+      ).toEqual(
+        Object.entries(requests)
+          .sort(([a], [b]) => (a < b ? -1 : 1))
+          .map(([ref, raw]) => {
+            const log = raw['log'] as string[];
+            return {
+              ref,
+              broker: [raw['broker'], brokers[String(raw['broker'])]?.['name']],
+              state: [raw['state'], raw['via'] ?? 'email', raw['law']],
+              times: ['sent_at', 'due_at', 'reminded', 'notice_due'].map((key) =>
+                seconds(raw[key]),
+              ),
+              log: [...log, log.at(-1)],
+              given: [raw['their_ref'], raw['bounced_to']],
+            };
+          }),
       );
       expect(stored.waiting.filter(({ followUp }) => followUp !== undefined)).toMatchObject(
         mail.map(({ ref, label, subject, body }) => ({

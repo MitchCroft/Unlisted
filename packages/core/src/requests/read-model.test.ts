@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { asPersonId } from '../ids.js';
 import { PersonFolderError } from '../ports/person-folders.js';
 import type { RequestRepository } from '../ports/request-repository.js';
-import { UpstreamError, type UpstreamRecord, type UpstreamRequest } from '../ports/upstream.js';
+import { UpstreamError, type UpstreamRecord } from '../ports/upstream.js';
 import { RequestReadModel } from './read-model.js';
 import { SENT_AT, draft, record, ref, sent, waits } from './test-support.js';
 
@@ -93,7 +93,7 @@ describe('[read-model] a rebuild from one read', () => {
   it('takes nothing along that the app does not know, such as a field of a later upstream', async () => {
     const { repository, model, put } = world();
     const numbers = { numbers: [{ number: MARKER }] };
-    put(record([{ ...sent('alpha'), ...numbers } as UpstreamRequest]));
+    put(record([{ ...sent('alpha'), ...numbers }]));
     expect(await model.rebuild(zoe)).toMatchObject({ ok: true });
     expect(JSON.stringify(await repository.load(zoe))).not.toContain(MARKER);
   });
@@ -112,7 +112,7 @@ describe('[read-model] a rebuild from one read', () => {
   it('changes nothing the second time but when it was read', async () => {
     const { repository, clock, model } = await withTwo();
     const before = await repository.load(zoe);
-    clock.advance(60_000);
+    clock.advanceMs(60_000);
     await model.rebuild(zoe);
     const readAt = new Date(START.getTime() + 60_000);
     const { version: _, ...after } = await repository.load(zoe);
@@ -252,7 +252,7 @@ describe('[read-model] a read that failed, or that is not the newest', () => {
     ['is damaged', unreadable, 'cannot-read'],
     ['is not there with its folder', gone, 'cannot-read'],
     ['fails in a way that nobody thought of', new TypeError(MARKER), 'cannot-read'],
-    ['is not there', record([], [], undefined), 'lost'],
+    ['is not there', { ...record([]), fingerprint: undefined }, 'lost'],
     ['lacks a request whose letter went', record([draft('bravo')], [waits('bravo')]), 'older'],
     ['has it as a draft', record([draft('alpha')], [waits('alpha')]), 'older'],
     ['has another time for it', record([sent('alpha', { sentAt: START })]), 'older'],
@@ -266,7 +266,7 @@ describe('[read-model] a read that failed, or that is not the newest', () => {
       const { repository, clock, logger, model, put } = await withTwo();
       const before = await repository.load(zoe);
       put(folder);
-      clock.advance(60_000);
+      clock.advanceMs(60_000);
       expect(await model.rebuild(zoe)).toEqual({ ok: false, problem });
       expect(await model.rebuild(zoe)).toEqual({ ok: false, problem });
       expect(await repository.load(zoe)).toEqual(before);

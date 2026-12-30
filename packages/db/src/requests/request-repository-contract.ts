@@ -108,291 +108,297 @@ export function describeRequestRepositoryContract(
   implementation: string,
   create: () => Promise<RequestRepositoryHarness>,
 ): void {
-  let harness: RequestRepositoryHarness;
-  let repository: RequestRepository;
-  beforeEach(async () => {
-    harness = await create();
-    ({ repository } = harness);
-  });
-  afterEach(() => harness.close());
-
-  /** Saves to what is stored now, as nobody else does in between. */
-  async function save(personId: PersonId, more: Partial<RequestChanges>): Promise<void> {
-    const { version } = await repository.load(personId);
-    expect(await repository.save(personId, version, changes(more))).toBe(true);
-  }
-
-  describe(`[read-model] stored requests: ${implementation}`, () => {
-    it('has nothing before anything was saved', async () => {
-      const nothing = { readAt: undefined, requests: [] };
-      expect(await repository.list(ann)).toEqual({ ...nothing, damaged: [] });
-      expect(await repository.find(ann, ref('alpha'))).toBeUndefined();
-      expect(await repository.listWaiting(ann)).toEqual([]);
-      expect(await repository.load(ann)).toEqual({
-        ...nothing,
-        version: '',
-        fingerprint: undefined,
-        waiting: [],
-        sent: [],
-        damaged: { requests: [], waiting: [], sent: [] },
-      });
-    });
-
-    it('gives back exactly what was saved, with everything and with as little as there can be', async () => {
-      const waiting = [
-        letter('bravo', { followUp: 'answer-wants_id', kind: 'answer', byHandOnly: true }),
-        letter('alpha'),
-        letter('bravo', { followUp: 'final-notice', kind: 'final-notice' }),
-      ];
-      const sent = [
-        went('bravo', {
-          followUp: 'reminder',
-          kind: 'reminder',
-          to: 'privacy@broker.example.org',
-          subject: '',
-          sentAt: at(5),
-        }),
-        went('alpha'),
-      ];
-      const changed = [whole('bravo'), request('alpha')];
-      await save(ann, { changed, waiting, sent });
-
-      const requests = [request('alpha'), whole('bravo')];
-      // `toStrictEqual`: what was left out is left out here too, and not there without a value.
-      expect(await repository.load(ann)).toStrictEqual({
-        version: expect.stringMatching(/./) as string,
-        readAt: at(10),
-        fingerprint: 'fingerprint-1',
-        requests,
-        waiting,
-        sent,
-        damaged: { requests: [], waiting: [], sent: [] },
-      });
-      expect(await repository.list(ann)).toStrictEqual({
-        readAt: at(10),
-        requests: requests.map(({ log, theirRef, bouncedTo, formText, ...summary }) => summary),
-        damaged: [],
-      });
-      expect(await repository.listWaiting(ann)).toStrictEqual(waiting);
-      expect(await repository.find(ann, ref('bravo'))).toStrictEqual({
-        request: whole('bravo'),
-        waiting: [waiting[0], waiting[2]],
-        sent: [sent[0]],
-        damaged: [],
-      });
-      expect(await repository.find(ann, ref('alpha'))).toStrictEqual({
-        request: request('alpha'),
-        waiting: [waiting[1]],
-        sent: [sent[1]],
-        damaged: [],
-      });
-      expect(await repository.find(ann, ref('charlie'))).toBeUndefined();
-    });
-
-    it('changes only what is named, and all of it', async () => {
-      const waiting = [letter('alpha'), letter('charlie')];
-      await save(ann, {
-        changed: [whole('alpha'), whole('bravo'), request('charlie')],
-        waiting,
-        sent: [went('alpha')],
-      });
-      await save(ann, { readAt: at(11), fingerprint: undefined });
-      expect(await repository.load(ann)).toMatchObject({
-        readAt: at(11),
-        fingerprint: undefined,
-        requests: [whole('alpha'), whole('bravo'), request('charlie')],
-        waiting,
-        sent: [went('alpha')],
-      });
-
-      const changed = [request('delta'), request('bravo')];
-      await save(ann, { changed, removed: [ref('charlie')], waiting: [], sent: [went('delta')] });
-      expect(await repository.load(ann)).toMatchObject({
-        // Nothing is left of what `bravo` had before.
-        requests: [whole('alpha'), request('bravo'), request('delta')],
-        waiting: [],
-        sent: [went('alpha'), went('delta')],
-      });
-      expect((await repository.find(ann, ref('bravo')))?.request).toStrictEqual(request('bravo'));
-
-      await save(ann, { changed: [request('echo')], removed: 'all' });
-      expect(await repository.load(ann)).toMatchObject({
-        requests: [request('echo')],
-        sent: [went('alpha'), went('delta')],
-      });
-    });
-
-    it('saves nothing to what has changed since it was loaded', async () => {
-      await save(ann, { changed: [request('alpha')] });
-      const loaded = await repository.load(ann);
-      await save(ann, { readAt: at(11) });
-      const newer = await repository.load(ann);
-      expect(newer.version).not.toBe(loaded.version);
-      const late = changes({ removed: 'all', waiting: [letter('alpha')], sent: [went('alpha')] });
-      expect(await repository.save(ann, loaded.version, late)).toBe(false);
-      expect(await repository.save(ann, '', late)).toBe(false);
-      expect(await repository.load(ann)).toStrictEqual(newer);
-      expect(await repository.addSent(ann, [])).toBe(true);
-      expect((await repository.load(ann)).version).not.toBe(newer.version);
-    });
-
-    it('keeps letters that just went behind those that are there', async () => {
-      expect(await repository.addSent(ann, [went('alpha', { text: '1' })])).toBe(true);
-      expect(await repository.load(ann)).toMatchObject({ readAt: undefined, requests: [] });
-      await save(ann, { sent: [went('alpha', { text: '2' }), went('bravo', { text: '3' })] });
-      await repository.addSent(ann, [went('alpha', { text: '4' }), went('alpha', { text: '5' })]);
-      expect((await repository.load(ann)).sent.map(({ text }) => text)).toEqual([
-        '1',
-        '2',
-        '3',
-        '4',
-        '5',
-      ]);
-      expect(await repository.load(ann)).toMatchObject({ readAt: at(10) });
-    });
-
-    it('saves nothing for somebody who is not there', async () => {
-      expect(await repository.save(nobody, '', changes({ changed: [request('alpha')] }))).toBe(
-        false,
-      );
-      expect(await repository.addSent(nobody, [went('alpha')])).toBe(false);
-      expect((await repository.load(nobody)).requests).toEqual([]);
-    });
-
-    it('takes more requests and letters at once than anybody has', async () => {
-      const names = Array.from(
-        { length: 2_500 },
-        (_, index) => `r${String(index).padStart(5, '0')}`,
-      );
-      const all = {
-        changed: names.map((name) => whole(name)),
-        waiting: names.map((name) => letter(name)),
-        sent: names.map((name) => went(name)),
-      };
-      await save(ann, all);
-      expect(await repository.load(ann)).toMatchObject({
-        requests: all.changed,
-        ...all,
-        changed: undefined,
-      });
-      await save(ann, { removed: names.slice(1).map(ref), waiting: [] });
-      expect((await repository.list(ann)).requests).toHaveLength(1);
-    }, 60_000);
-  });
-
-  describe(`[read-model] stored requests that are damaged: ${implementation}`, () => {
+  describe(`[contract-tests] RequestRepository: ${implementation}`, () => {
+    let harness: RequestRepositoryHarness;
+    let repository: RequestRepository;
     beforeEach(async () => {
-      await save(ann, {
-        changed: [request('alpha'), request('bravo')],
-        waiting: [letter('alpha'), letter('bravo')],
-        sent: [went('alpha'), went('alpha', { text: 'again' }), went('bravo')],
+      harness = await create();
+      ({ repository } = harness);
+    });
+    afterEach(() => harness.close());
+
+    /** Saves to what is stored now, as nobody else does in between. */
+    async function save(personId: PersonId, more: Partial<RequestChanges>): Promise<void> {
+      const { version } = await repository.load(personId);
+      expect(await repository.save(personId, version, changes(more))).toBe(true);
+    }
+
+    describe('[read-model] stored requests', () => {
+      it('has nothing before anything was saved', async () => {
+        const nothing = { readAt: undefined, requests: [] };
+        expect(await repository.list(ann)).toEqual({ ...nothing, damaged: [] });
+        expect(await repository.find(ann, ref('alpha'))).toBeUndefined();
+        expect(await repository.listWaiting(ann)).toEqual([]);
+        expect(await repository.load(ann)).toEqual({
+          ...nothing,
+          version: '',
+          fingerprint: undefined,
+          waiting: [],
+          sent: [],
+          damaged: { requests: [], waiting: [], sent: [] },
+        });
+      });
+
+      it('gives back exactly what was saved, with everything and with as little as there can be', async () => {
+        const waiting = [
+          letter('bravo', { followUp: 'answer-wants_id', kind: 'answer', byHandOnly: true }),
+          letter('alpha'),
+          letter('bravo', { followUp: 'final-notice', kind: 'final-notice' }),
+        ];
+        const sent = [
+          went('bravo', {
+            followUp: 'reminder',
+            kind: 'reminder',
+            to: 'privacy@broker.example.org',
+            subject: '',
+            sentAt: at(5),
+          }),
+          went('alpha'),
+        ];
+        const changed = [whole('bravo'), request('alpha')];
+        await save(ann, { changed, waiting, sent });
+
+        const requests = [request('alpha'), whole('bravo')];
+        // `toStrictEqual`: what was left out is left out here too, and not there without a value.
+        expect(await repository.load(ann)).toStrictEqual({
+          version: expect.stringMatching(/./) as string,
+          readAt: at(10),
+          fingerprint: 'fingerprint-1',
+          requests,
+          waiting,
+          sent,
+          damaged: { requests: [], waiting: [], sent: [] },
+        });
+        expect(await repository.list(ann)).toStrictEqual({
+          readAt: at(10),
+          requests: requests.map(
+            ({ log: _1, theirRef: _2, bouncedTo: _3, formText: _4, ...summary }) => summary,
+          ),
+          damaged: [],
+        });
+        expect(await repository.listWaiting(ann)).toStrictEqual(waiting);
+        expect(await repository.find(ann, ref('bravo'))).toStrictEqual({
+          request: whole('bravo'),
+          waiting: [waiting[0], waiting[2]],
+          sent: [sent[0]],
+          damaged: [],
+        });
+        expect(await repository.find(ann, ref('alpha'))).toStrictEqual({
+          request: request('alpha'),
+          waiting: [waiting[1]],
+          sent: [sent[1]],
+          damaged: [],
+        });
+        expect(await repository.find(ann, ref('charlie'))).toBeUndefined();
+      });
+
+      it('changes only what is named, and all of it', async () => {
+        const waiting = [letter('alpha'), letter('charlie')];
+        await save(ann, {
+          changed: [whole('alpha'), whole('bravo'), request('charlie')],
+          waiting,
+          sent: [went('alpha')],
+        });
+        await save(ann, { readAt: at(11), fingerprint: undefined });
+        expect(await repository.load(ann)).toMatchObject({
+          readAt: at(11),
+          fingerprint: undefined,
+          requests: [whole('alpha'), whole('bravo'), request('charlie')],
+          waiting,
+          sent: [went('alpha')],
+        });
+
+        const changed = [request('delta'), request('bravo')];
+        await save(ann, { changed, removed: [ref('charlie')], waiting: [], sent: [went('delta')] });
+        expect(await repository.load(ann)).toMatchObject({
+          // Nothing is left of what `bravo` had before.
+          requests: [whole('alpha'), request('bravo'), request('delta')],
+          waiting: [],
+          sent: [went('alpha'), went('delta')],
+        });
+        expect((await repository.find(ann, ref('bravo')))?.request).toStrictEqual(request('bravo'));
+
+        await save(ann, { changed: [request('echo')], removed: 'all' });
+        expect(await repository.load(ann)).toMatchObject({
+          requests: [request('echo')],
+          sent: [went('alpha'), went('delta')],
+        });
+      });
+
+      it('saves nothing to what has changed since it was loaded', async () => {
+        await save(ann, { changed: [request('alpha')] });
+        const loaded = await repository.load(ann);
+        await save(ann, { readAt: at(11) });
+        const newer = await repository.load(ann);
+        expect(newer.version).not.toBe(loaded.version);
+        const late = changes({ removed: 'all', waiting: [letter('alpha')], sent: [went('alpha')] });
+        expect(await repository.save(ann, loaded.version, late)).toBe(false);
+        expect(await repository.save(ann, '', late)).toBe(false);
+        expect(await repository.load(ann)).toStrictEqual(newer);
+        expect(await repository.addSent(ann, [])).toBe(true);
+        expect((await repository.load(ann)).version).not.toBe(newer.version);
+      });
+
+      it('keeps letters that just went behind those that are there', async () => {
+        expect(await repository.addSent(ann, [went('alpha', { text: '1' })])).toBe(true);
+        expect(await repository.load(ann)).toMatchObject({ readAt: undefined, requests: [] });
+        await save(ann, { sent: [went('alpha', { text: '2' }), went('bravo', { text: '3' })] });
+        await repository.addSent(ann, [went('alpha', { text: '4' }), went('alpha', { text: '5' })]);
+        expect((await repository.load(ann)).sent.map(({ text }) => text)).toEqual([
+          '1',
+          '2',
+          '3',
+          '4',
+          '5',
+        ]);
+        expect(await repository.load(ann)).toMatchObject({ readAt: at(10) });
+      });
+
+      it('saves nothing for somebody who is not there', async () => {
+        expect(await repository.save(nobody, '', changes({ changed: [request('alpha')] }))).toBe(
+          false,
+        );
+        expect(await repository.addSent(nobody, [went('alpha')])).toBe(false);
+        expect((await repository.load(nobody)).requests).toEqual([]);
+      });
+
+      it('takes more requests and letters at once than anybody has', async () => {
+        const names = Array.from(
+          { length: 2_500 },
+          (_, index) => `r${String(index).padStart(5, '0')}`,
+        );
+        const all = {
+          changed: names.map((name) => whole(name)),
+          waiting: names.map((name) => letter(name)),
+          sent: names.map((name) => went(name)),
+        };
+        await save(ann, all);
+        expect(await repository.load(ann)).toMatchObject({
+          requests: all.changed,
+          waiting: all.waiting,
+          sent: all.sent,
+        });
+        await save(ann, { removed: names.slice(1).map(ref), waiting: [] });
+        expect((await repository.list(ann)).requests).toHaveLength(1);
+      }, 60_000);
+    });
+
+    describe('[read-model] stored requests that are damaged', () => {
+      beforeEach(async () => {
+        await save(ann, {
+          changed: [request('alpha'), request('bravo')],
+          waiting: [letter('alpha'), letter('bravo')],
+          sent: [went('alpha'), went('alpha', { text: 'again' }), went('bravo')],
+        });
+      });
+      const broken = { ref: ref('alpha'), place: 'request_view.reminder' };
+      const brokenLetter = { ref: ref('alpha'), place: 'letter.kind' };
+
+      it('do not hide the others, and are there again once they were written anew', async () => {
+        await harness.damage(ann, 'request', ref('alpha'));
+        expect(await repository.list(ann)).toMatchObject({
+          readAt: at(10),
+          requests: [{ ref: ref('bravo') }],
+          damaged: [broken],
+        });
+        const error = await repository.find(ann, ref('alpha')).catch((thrown: unknown) => thrown);
+        expect(error).toBeInstanceOf(UnreadableRequestError);
+        expect(error).toMatchObject({ personId: ann, damage: broken });
+        expect(await repository.find(ann, ref('bravo'))).toMatchObject({
+          request: request('bravo'),
+        });
+        expect(await repository.listWaiting(ann)).toHaveLength(2);
+        expect(await repository.load(ann)).toMatchObject({
+          requests: [request('bravo')],
+          damaged: { requests: [broken], waiting: [], sent: [] },
+        });
+
+        await save(ann, { changed: [request('alpha'), request('bravo')], removed: 'all' });
+        expect(await repository.list(ann)).toMatchObject({ requests: [{}, {}], damaged: [] });
+      });
+
+      it('fail a list of waiting letters that would lack one', async () => {
+        await harness.damage(ann, 'waiting', ref('alpha'));
+        await expect(repository.listWaiting(ann)).rejects.toMatchObject({ damage: brokenLetter });
+        expect(await repository.find(ann, ref('alpha'))).toMatchObject({
+          waiting: [],
+          sent: [{}, {}],
+          damaged: [brokenLetter],
+        });
+        expect(await repository.load(ann)).toMatchObject({
+          waiting: [letter('bravo')],
+          damaged: { requests: [], waiting: [brokenLetter], sent: [] },
+        });
+        await save(ann, { waiting: [letter('alpha')] });
+        expect(await repository.listWaiting(ann)).toEqual([letter('alpha')]);
+      });
+
+      it('show that a letter went, in its place', async () => {
+        await harness.damage(ann, 'sent', ref('alpha'));
+        const { sent, damaged } = (await repository.find(ann, ref('alpha'))) ?? {};
+        expect(sent).toEqual(['unreadable', 'unreadable']);
+        expect(damaged).toEqual([brokenLetter, brokenLetter]);
+        await save(ann, { sent: [went('alpha', { text: 'new' })] });
+        expect((await repository.find(ann, ref('alpha')))?.sent).toEqual([
+          'unreadable',
+          'unreadable',
+          went('alpha', { text: 'new' }),
+        ]);
+        expect(await repository.load(ann)).toMatchObject({
+          sent: [went('bravo'), went('alpha', { text: 'new' })],
+          damaged: { requests: [], waiting: [], sent: [brokenLetter, brokenLetter] },
+        });
       });
     });
-    const broken = { ref: ref('alpha'), place: 'request_view.reminder' };
-    const brokenLetter = { ref: ref('alpha'), place: 'letter.kind' };
 
-    it('do not hide the others, and are there again once they were written anew', async () => {
-      await harness.damage(ann, 'request', ref('alpha'));
-      expect(await repository.list(ann)).toMatchObject({
-        readAt: at(10),
-        requests: [{ ref: ref('bravo') }],
-        damaged: [broken],
-      });
-      const error = await repository.find(ann, ref('alpha')).catch((thrown: unknown) => thrown);
-      expect(error).toBeInstanceOf(UnreadableRequestError);
-      expect(error).toMatchObject({ personId: ann, damage: broken });
-      expect(await repository.find(ann, ref('bravo'))).toMatchObject({ request: request('bravo') });
-      expect(await repository.listWaiting(ann)).toHaveLength(2);
-      expect(await repository.load(ann)).toMatchObject({
-        requests: [request('bravo')],
-        damaged: { requests: [broken], waiting: [], sent: [] },
-      });
+    describe('[isolation-rule-1] stored requests of several people', () => {
+      it('never touch each other, also with the same references', async () => {
+        const ofBen = {
+          changed: [request('alpha', { brokerName: 'Of Ben' }), request('bravo')],
+          waiting: [letter('alpha', { text: 'Of Ben' })],
+          sent: [went('alpha', { text: 'Of Ben' })],
+        };
+        await save(ben, ofBen);
+        const before = await repository.load(ben);
+        expect(await repository.list(ann)).toMatchObject({ readAt: undefined, requests: [] });
+        expect(await repository.find(ann, ref('alpha'))).toBeUndefined();
 
-      await save(ann, { changed: [request('alpha'), request('bravo')], removed: 'all' });
-      expect(await repository.list(ann)).toMatchObject({ requests: [{}, {}], damaged: [] });
-    });
+        await save(ann, {
+          changed: [whole('alpha'), whole('bravo')],
+          waiting: [letter('alpha'), letter('bravo')],
+          sent: [went('alpha')],
+        });
+        await repository.addSent(ann, [went('alpha')]);
+        expect(await repository.load(ben)).toStrictEqual(before);
+        expect(await repository.find(ben, ref('alpha'))).toMatchObject({
+          request: { brokerName: 'Of Ben' },
+          waiting: [{ text: 'Of Ben' }],
+          sent: [{ text: 'Of Ben' }],
+        });
 
-    it('fail a list of waiting letters that would lack one', async () => {
-      await harness.damage(ann, 'waiting', ref('alpha'));
-      await expect(repository.listWaiting(ann)).rejects.toMatchObject({ damage: brokenLetter });
-      expect(await repository.find(ann, ref('alpha'))).toMatchObject({
-        waiting: [],
-        sent: [{}, {}],
-        damaged: [brokenLetter],
-      });
-      expect(await repository.load(ann)).toMatchObject({
-        waiting: [letter('bravo')],
-        damaged: { requests: [], waiting: [brokenLetter], sent: [] },
-      });
-      await save(ann, { waiting: [letter('alpha')] });
-      expect(await repository.listWaiting(ann)).toEqual([letter('alpha')]);
-    });
-
-    it('show that a letter went, in its place', async () => {
-      await harness.damage(ann, 'sent', ref('alpha'));
-      const { sent, damaged } = (await repository.find(ann, ref('alpha'))) ?? {};
-      expect(sent).toEqual(['unreadable', 'unreadable']);
-      expect(damaged).toEqual([brokenLetter, brokenLetter]);
-      await save(ann, { sent: [went('alpha', { text: 'new' })] });
-      expect((await repository.find(ann, ref('alpha')))?.sent).toEqual([
-        'unreadable',
-        'unreadable',
-        went('alpha', { text: 'new' }),
-      ]);
-      expect(await repository.load(ann)).toMatchObject({
-        sent: [went('bravo'), went('alpha', { text: 'new' })],
-        damaged: { requests: [], waiting: [], sent: [brokenLetter, brokenLetter] },
-      });
-    });
-  });
-
-  describe(`[isolation-rule-1] stored requests of several people: ${implementation}`, () => {
-    it('never touch each other, also with the same references', async () => {
-      const ofBen = {
-        changed: [request('alpha', { brokerName: 'Of Ben' }), request('bravo')],
-        waiting: [letter('alpha', { text: 'Of Ben' })],
-        sent: [went('alpha', { text: 'Of Ben' })],
-      };
-      await save(ben, ofBen);
-      const before = await repository.load(ben);
-      expect(await repository.list(ann)).toMatchObject({ readAt: undefined, requests: [] });
-      expect(await repository.find(ann, ref('alpha'))).toBeUndefined();
-
-      await save(ann, {
-        changed: [whole('alpha'), whole('bravo')],
-        waiting: [letter('alpha'), letter('bravo')],
-        sent: [went('alpha')],
-      });
-      await repository.addSent(ann, [went('alpha')]);
-      expect(await repository.load(ben)).toStrictEqual(before);
-      expect(await repository.find(ben, ref('alpha'))).toMatchObject({
-        request: { brokerName: 'Of Ben' },
-        waiting: [{ text: 'Of Ben' }],
-        sent: [{ text: 'Of Ben' }],
+        await save(ann, { changed: [], removed: [ref('alpha')], waiting: [] });
+        await save(ann, { changed: [], removed: 'all', waiting: [] });
+        expect(await repository.load(ben)).toStrictEqual(before);
       });
 
-      await save(ann, { changed: [], removed: [ref('alpha')], waiting: [] });
-      await save(ann, { changed: [], removed: 'all', waiting: [] });
-      expect(await repository.load(ben)).toStrictEqual(before);
-    });
-
-    it('go with their person, letters included, and with nobody else', async () => {
-      const all = {
-        changed: [request('alpha')],
-        waiting: [letter('alpha')],
-        sent: [went('alpha')],
-      };
-      await save(ann, all);
-      await save(ben, all);
-      const before = await repository.load(ben);
-      await harness.removePerson(ann);
-      expect(await repository.load(ann)).toMatchObject({
-        version: '',
-        requests: [],
-        waiting: [],
-        sent: [],
+      it('go with their person, letters included, and with nobody else', async () => {
+        const all = {
+          changed: [request('alpha')],
+          waiting: [letter('alpha')],
+          sent: [went('alpha')],
+        };
+        await save(ann, all);
+        await save(ben, all);
+        const before = await repository.load(ben);
+        await harness.removePerson(ann);
+        expect(await repository.load(ann)).toMatchObject({
+          version: '',
+          requests: [],
+          waiting: [],
+          sent: [],
+        });
+        expect(await repository.load(ben)).toStrictEqual(before);
       });
-      expect(await repository.load(ben)).toStrictEqual(before);
     });
   });
 }

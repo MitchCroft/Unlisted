@@ -10,6 +10,7 @@ import {
 } from 'drizzle-orm/sqlite-core';
 import type {
   AccountRole,
+  AnswerProgress,
   AppEvent,
   ConsentFor,
   EventKind,
@@ -18,7 +19,10 @@ import type {
   JobKind,
   JobState,
   PersonRight,
+  ReminderProgress,
   StartingSet,
+  UpstreamRequest,
+  WaitingLetter,
 } from '@unlisted/core';
 import type { AuditDetails, AuthProviderKind, Settings } from './types.js';
 
@@ -290,6 +294,11 @@ export const notification = sqliteTable(
   ],
 );
 
+/**
+ * What the app shows of each request, copied from upstream's record. It holds facts and not a status:
+ * see `statusOf`. Only `SqliteRequestRepository` and the one for Postgres use it, `letter` and
+ * `read_model` (docs/architecture/decisions, 0011).
+ */
 export const requestView = sqliteTable(
   'request_view',
   {
@@ -302,10 +311,77 @@ export const requestView = sqliteTable(
     state: text('state').notNull(),
     sentAt: time('sent_at'),
     dueAt: time('due_at'),
+    /** Never filled in. What comes next depends on the day, so `statusOf` says it. */
     nextAction: text('next_action'),
+    brokerKey: text('broker_key').notNull().default(''),
+    ownPhoneCompany: flag('own_phone_company').notNull().default(false),
+    via: text('via').$type<UpstreamRequest['via']>().notNull().default('unknown'),
+    law: text('law'),
+    reminderAfterDays: integer('reminder_after_days'),
+    answer: text('answer').$type<AnswerProgress>().notNull().default('unknown'),
+    reminder: text('reminder').$type<ReminderProgress>().notNull().default('unknown'),
+    remindedAt: time('reminded_at'),
+    noticeDueAt: time('notice_due_at'),
+    sendRefused: flag('send_refused').notNull().default(false),
+    byHandOnly: flag('by_hand_only').notNull().default(false),
+    lastEvent: text('last_event'),
+    /**
+     * A list does not read these four. They are the last ones, because SQLite reads a row only as far
+     * as it has to.
+     */
+    theirRef: text('their_ref'),
+    bouncedTo: text('bounced_to'),
+    formText: text('form_text'),
+    log: json('log').$type<readonly string[]>().notNull().default([]),
   },
   (table) => [primaryKey({ name: 'request_view_pk', columns: [table.personId, table.requestRef] })],
 );
+
+/**
+ * The letters of each person, with all of their text. The ones that wait are replaced whenever the list
+ * is another one. The ones that went are only added, because upstream forgets some of them: these rows
+ * are then all there is. There is no foreign key to `request_view`, whose rows come and go.
+ */
+export const letter = sqliteTable(
+  'letter',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    status: text('status').$type<'waiting' | 'sent'>().notNull(),
+    /** From 1, for each person and status: the order in which they go, or in which they were kept. */
+    number: integer('number').notNull(),
+    requestRef: text('request_ref').notNull(),
+    followUp: text('follow_up'),
+    kind: text('kind').$type<WaitingLetter['kind']>().notNull(),
+    brokerName: text('broker_name').notNull(),
+    /** Null for a letter that went without the app: upstream does not record the address. */
+    recipient: text('recipient'),
+    subject: text('subject'),
+    /** Null like the address, and always while the letter waits. */
+    sentAt: time('sent_at'),
+    byHandOnly: flag('by_hand_only').notNull().default(false),
+    text: text('text').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'letter_pk', columns: [table.personId, table.status, table.number] }),
+    index('letter_request_idx').on(table.personId, table.requestRef),
+    check('letter_status_check', sql`${table.status} in ('waiting', 'sent')`),
+  ],
+);
+
+/** One row for each person for whom `request_view` or `letter` was ever written. */
+export const readModel = sqliteTable('read_model', {
+  personId: text('person_id')
+    .primaryKey()
+    .references(() => person.id, { onDelete: 'cascade' }),
+  /** Another one after each change of the person's rows, so that a late one can be told. */
+  version: integer('version').notNull(),
+  /** When upstream's record was read. Null while only letters were written. */
+  readAt: time('read_at'),
+  /** Tells that record from any other. Null when upstream had none for the person yet. */
+  fingerprint: text('fingerprint'),
+});
 
 export const reply = sqliteTable(
   'reply',

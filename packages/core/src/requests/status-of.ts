@@ -14,6 +14,21 @@ export interface StatusContext {
  * The status of a stored request at this moment. It is never stored: 14 days after a reminder it
  * changes although nothing happened (docs/architecture/decisions, 0011).
  */
-export function statusOf(request: RequestSummary, context: StatusContext): StatusView {
-  throw new Error('Not written yet');
+export function statusOf(
+  request: RequestSummary,
+  { now, regulatorOf, autopilotSendsIt }: StatusContext,
+): StatusView {
+  return mapStatus({
+    upstreamState: request.state,
+    hasFormSheet: request.via === 'form',
+    ownPhoneCompany: request.ownPhoneCompany,
+    byHandOnly: request.byHandOnly,
+    answer: request.answer,
+    reminder: request.reminder,
+    reminderAfterDays: request.reminderAfterDays,
+    remindedAt: request.remindedAt,
+    regulator: request.law === undefined ? null : regulatorOf(request.law),
+    autopilotSendsIt,
+    now,
+  });
 }
