@@ -68,7 +68,7 @@ The rule of decision 0011 only chooses these words. Whether a job starts depends
 
 **What this does not see.** Both are in the list of what to look at again (#384).
 
-- An older copy that is put in place while upstream is at work on a call. The app has to be stopped before a folder is replaced, and the guide to restoring has to say so (#26).
+- An older copy that is put in place while upstream is at work on a call, or in the few milliseconds between the look before a call and the call. Upstream opens the file itself. The app has to be stopped before a folder is replaced, and the guide to restoring has to say so (#26).
 - A backup of the database and the folder from the same moment. The two match, and nothing in them tells that something went later.
 
 **Consequences.**
