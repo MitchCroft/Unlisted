@@ -204,11 +204,12 @@ function optionalSecret(
 const unlessEmpty = (value: string | undefined) => (value === '' ? undefined : value);
 
 function readableByJobs(name: SecretName): ProblemError {
+  const what = SECRETS[name];
   return new ProblemError(
     'START-23',
-    `JOB_ISOLATION is weaker, so a job could read the file with ${SECRETS[name]}. Put it into the ` +
-      `variable ${name} itself, without ${name}_FILE, and take the file away. Whoever manages Docker ` +
-      'on this computer can then see it',
+    `JOB_ISOLATION is weaker, so a job could read the file with ${what}. Put it into the variable ` +
+      `${name} itself, without ${name}_FILE, and take the file away. Whoever manages Docker on this ` +
+      `computer can then see ${what}`,
   );
 }
 

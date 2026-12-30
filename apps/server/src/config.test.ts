@@ -458,17 +458,24 @@ describe('[isolation-rule-6] with weaker protection, a job could read a file wit
   const databaseFile = { DATABASE_URL_FILE: '/made-up-marker/database' };
 
   it.each([
-    ['the key', keyFile, 'SECRET_KEY'],
+    ['the key', keyFile, 'SECRET_KEY', 'the key'],
     // The variable is the one that counts then, but the file is still there to read.
-    ['the key, beside the variable', { ...keyFile, SECRET_KEY: key }, 'SECRET_KEY'],
-    ['the address of Postgres', { ...databaseFile, SECRET_KEY: key }, 'DATABASE_URL'],
-    ['both', { ...keyFile, ...databaseFile }, 'SECRET_KEY'],
-  ])('so the app does not start with %s in one, and says what to change', (_what, env, name) => {
+    ['the key, beside the variable', { ...keyFile, SECRET_KEY: key }, 'SECRET_KEY', 'the key'],
+    [
+      'the address of Postgres',
+      { ...databaseFile, SECRET_KEY: key },
+      'DATABASE_URL',
+      'the address of the database',
+    ],
+    ['both', { ...keyFile, ...databaseFile }, 'SECRET_KEY', 'the key'],
+  ])('so the app does not start with %s in one, and says what to change', (_, env, name, what) => {
     const refused = failure({ ...weaker, ...env }, inFiles);
     expect(refused).toMatchObject({ problemCode: 'START-23' });
-    expect(refused.message).toContain(`Put it into the variable ${name} itself`);
-    expect(refused.message).toContain(`without ${name}_FILE`);
-    expect(refused.message).toContain('Whoever manages Docker on this computer can then see it');
+    expect(refused.message).toBe(
+      `JOB_ISOLATION is weaker, so a job could read the file with ${what}. Put it into the ` +
+        `variable ${name} itself, without ${name}_FILE, and take the file away. Whoever manages ` +
+        `Docker on this computer can then see ${what}`,
+    );
     expect(JSON.stringify([refused, refused.message, refused.stack])).not.toContain('marker');
   });
 
