@@ -144,7 +144,9 @@ describe.each(databases)('[reply-text] replies stored in %s', (_name, open) => {
         ids: new SequentialIdGenerator(),
         logger: new RecordingLogger(),
       });
-      const odd = `\u0000 \ud800 \u0007 \u202e \r\n ' " \\ 😀 `;
+      const textWith = (zero: string, half: string): string =>
+        `${zero} ${half} \u0007 \u202e \r\n ' " \\ 😀 `;
+      const odd = textWith('\u0000', '\ud800');
       const long = odd.repeat(20_000);
       const its = {
         ref: reply('any').ref,
@@ -156,7 +158,7 @@ describe.each(databases)('[reply-text] replies stored in %s', (_name, open) => {
       const mails = [long, `${long}.`].map((mailId) => ({ mailId, reply: its }));
       expect(await keeper.save(ann, mails)).toEqual(['id-1', 'id-2']);
       expect(await keeper.save(ann, mails)).toEqual([]);
-      const clean = odd.replace('\u0000', '\ufffd').replace('\ud800', '\ufffd').repeat(20_000);
+      const clean = textWith('\ufffd', '\ufffd').repeat(20_000);
       expect(await repository.find(ann, id('id-2'))).toMatchObject({
         kind: clean.slice(0, odd.length),
         receivedAt: START,

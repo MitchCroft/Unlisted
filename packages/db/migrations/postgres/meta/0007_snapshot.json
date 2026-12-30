@@ -1595,21 +1595,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "reply_stored_idx": {
-          "name": "reply_stored_idx",
-          "columns": [
-            {
-              "expression": "stored_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {

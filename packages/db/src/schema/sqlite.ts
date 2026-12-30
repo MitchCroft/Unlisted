@@ -476,10 +476,7 @@ export const reply = sqliteTable(
     /** The last column: SQLite reads through a long text to get to what is after it. */
     text: text('text'),
   },
-  (table) => [
-    index('reply_request_idx').on(table.personId, table.requestRef),
-    index('reply_stored_idx').on(table.storedAt),
-  ],
+  (table) => [index('reply_request_idx').on(table.personId, table.requestRef)],
 );
 
 /**

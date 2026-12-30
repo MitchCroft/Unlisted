@@ -1479,11 +1479,6 @@
           "name": "reply_request_idx",
           "columns": ["person_id", "request_ref"],
           "isUnique": false
-        },
-        "reply_stored_idx": {
-          "name": "reply_stored_idx",
-          "columns": ["stored_at"],
-          "isUnique": false
         }
       },
       "foreignKeys": {

@@ -31,5 +31,4 @@ SELECT `id`, `person_id`, `request_ref`, `received_at`, `received_at`, `class`, 
 DROP TABLE `reply`;--> statement-breakpoint
 ALTER TABLE `__new_reply` RENAME TO `reply`;--> statement-breakpoint
 CREATE INDEX `reply_request_idx` ON `reply` (`person_id`,`request_ref`);--> statement-breakpoint
-CREATE INDEX `reply_stored_idx` ON `reply` (`stored_at`);--> statement-breakpoint
 ALTER TABLE `person` ADD `keeps_replies` integer DEFAULT true NOT NULL;

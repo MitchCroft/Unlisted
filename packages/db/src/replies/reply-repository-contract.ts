@@ -206,11 +206,15 @@ export function describeReplyRepositoryContract(
       });
 
       it.each([
-        ['is empty', ''],
-        ['is very long', '<' + 'a😀'.repeat(50_000)],
-        ['has characters that no text has', '<\u0000\u0007\ud800@example.org>'],
-      ])('are told apart by their id when it %s', async (_what, mailId) => {
-        const others = [`${mailId}.`, mailId.replace('\ud800', '\ud801'), mailId.toUpperCase()];
+        ['is empty', '', ' '],
+        ['is very long', '<' + 'a😀'.repeat(50_000), '<' + 'a😀'.repeat(49_999)],
+        [
+          'has characters that no text has',
+          '<\u0000\u0007\ud800@example.org>',
+          '<\u0000\u0007\ud801@example.org>',
+        ],
+      ])('are told apart by their id when it %s', async (_what, mailId, nearlyTheSame) => {
+        const others = [`${mailId}.`, nearlyTheSame, mailId.toUpperCase()];
         const different = others.filter((each) => each !== mailId);
         await repository.add(ann, [mail(reply('r1'), mailId)]);
         expect(await repository.notLookedAt(ann, [mailId, ...different])).toEqual(different);

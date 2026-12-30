@@ -41,6 +41,7 @@ Deleting cannot be undone, and the clock of a computer can be wrong by years. So
 - A reply does not point to `request_view`, whose rows come and go. Both go with the person.
 - "Deleted" means that the app cannot show it any more. The database overwrites the place on the disk only later, and older copies and backups still have the text (#384).
 - An older backup brings back what was deleted since: the text, and the switch as it was. The guide to restoring has to say so (#26).
+- Looking for what is too old reads every row, because damaged times have to be found too. The times have no index for that reason: with 30,000 replies of 5 KB on SQLite it took 15 milliseconds.
 - A text that could not be fetched stays missing. To fetch it later, the mark would have to lead to the reply. A column can be added for that.
 
 **Alternatives considered.**

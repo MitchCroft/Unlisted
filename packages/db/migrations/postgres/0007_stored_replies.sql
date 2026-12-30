@@ -20,5 +20,4 @@ ALTER TABLE "reply" ADD COLUMN "old_noted_at" timestamp (3) with time zone;--> s
 ALTER TABLE "reply" ADD COLUMN "no_content_because" text;--> statement-breakpoint
 ALTER TABLE "reply" ADD COLUMN "is_cut" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "reply" ADD COLUMN "has_attachments" boolean DEFAULT false NOT NULL;--> statement-breakpoint
-ALTER TABLE "seen_mail" ADD CONSTRAINT "seen_mail_person_id_person_id_fk" FOREIGN KEY ("person_id") REFERENCES "public"."person"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "reply_stored_idx" ON "reply" USING btree ("stored_at");
+ALTER TABLE "seen_mail" ADD CONSTRAINT "seen_mail_person_id_person_id_fk" FOREIGN KEY ("person_id") REFERENCES "public"."person"("id") ON DELETE cascade ON UPDATE no action;

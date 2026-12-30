@@ -383,10 +383,7 @@ export const reply = pgTable(
     subject: text('subject'),
     text: text('text'),
   },
-  (table) => [
-    index('reply_request_idx').on(table.personId, table.requestRef),
-    index('reply_stored_idx').on(table.storedAt),
-  ],
+  (table) => [index('reply_request_idx').on(table.personId, table.requestRef)],
 );
 
 export const seenMail = pgTable(
