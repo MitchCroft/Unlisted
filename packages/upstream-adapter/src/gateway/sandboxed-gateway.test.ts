@@ -6,6 +6,7 @@ import { HELD, RecordingLogger, RecordingRuns } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { UpstreamMcpClient, upstreamMcpCommand, type JobCommand } from '../mcp/index.js';
 import { writeStandIn } from '../mcp/stand-in-upstream.test-helper.js';
+import { anyCommand } from '../sandbox/any-command.test-helper.js';
 import { sandboxOnThisMachine } from '../sandbox/sandbox-for-tests.test-helper.js';
 import { onOtherKernel } from '../sandbox/sandbox-runs.test-helper.js';
 import { fixtureText } from '../state/fixtures.test-helper.js';
@@ -98,10 +99,8 @@ describe.skipIf(landlock === 0)(
     });
 
     it('keeps the code for a Python that is not there', async () => {
-      const missing: JobCommand = (environment) => ({
-        ...sandboxed(environment),
-        program: join(root, 'no-python'),
-      });
+      const missing: JobCommand = (environment) =>
+        anyCommand(join(root, 'no-python'), sandboxed(environment).args);
       const [, [, call]] = EVERY_JOB as [unknown, (typeof EVERY_JOB)[number]];
       expect(await failureOf(call(gatewayWith(missing), person))).toMatchObject({
         problem: 'not-finished',

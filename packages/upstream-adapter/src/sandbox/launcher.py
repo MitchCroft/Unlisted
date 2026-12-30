@@ -16,25 +16,37 @@ job has run. Until the limits hold, only Python's standard library can be loaded
 the error output and name no path, because the path of a job's folder says whose it is.
 """
 
-import contextlib
-import ctypes
-import errno
-import json
 import os
-import resource
-import runpy
-import signal
-import socket
-import ssl
-import stat
-import struct
 import sys
-import tempfile
-import threading
 
 # Exit codes, which command.ts repeats. Python and upstream use neither, but a job could.
 NO_SUPPORT = 100  # This system lacks something that the limits need. An operator can change that.
 NOT_SAFE = 101  # The limits could not be set or do not hold, or the launcher was started wrongly.
+
+
+def say(message):
+    """Every line of the launcher begins like this, and refusal.ts has all of them."""
+    os.write(2, f'sandbox: {message}\n'.encode())
+
+
+try:
+    import contextlib
+    import ctypes
+    import errno
+    import json
+    import resource
+    import runpy
+    import signal
+    import socket
+    import ssl
+    import stat
+    import struct
+    import tempfile
+    import threading
+except ImportError:
+    # Such as the package python3-minimal of Debian, which has no ctypes.
+    say('this Python lacks a module that the launcher needs')
+    os._exit(NOT_SAFE)
 
 # The oldest version of Landlock that counts as protection. Version 1 (Linux 5.13) limits files, and
 # version 4 (Linux 6.7) also limits network ports. Write 4 here to refuse kernels that cannot limit
@@ -400,23 +412,51 @@ def enter_folder():
     return path
 
 
+# The folders inside the folder of a person that upstream uses. It closes them itself, and stops if it
+# cannot. When a new release uses another one, add it here: see docs/upstream/versioning.md.
+USED_FOLDERS = ('outbox',)
+
+
 def close_folders_inside():
     """Closes the folders in the job's folder to others, as they can be open after a restore.
 
-    Nobody else can reach them there. But upstream closes such a folder itself, and stops if it cannot,
-    because a job may change no permissions.
+    Nobody else can reach them there. But upstream closes its own one itself, and stops if it cannot,
+    because a job may change no permissions. Others can stay as they are, such as those that a backup
+    program made as another user.
     """
+    left = False
     with step("close the folders in the job's folder"), os.scandir('.') as entries:
         for entry in entries:
             if not entry.is_dir(follow_symlinks=False):
                 continue
-            folder = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            found = os.fstat(folder)
-            if found.st_uid != os.geteuid():
-                raise NotSafe("a folder in the job's folder belongs to another user")
-            if stat.S_IMODE(found.st_mode) != 0o700:
-                os.fchmod(folder, 0o700)
-            os.close(folder)
+            try:
+                close_folder(entry.name)
+            except (OSError, NotSafe):
+                if entry.name in USED_FOLDERS:
+                    raise
+                left = True
+    if left:
+        say("a folder in the job's folder was left as it is, because the app may not change it")
+
+
+def close_folder(name):
+    try:
+        folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except PermissionError:
+        check_owner(os.lstat(name))
+        raise
+    try:
+        found = os.fstat(folder)
+        check_owner(found)
+        if stat.S_IMODE(found.st_mode) != 0o700:
+            os.fchmod(folder, 0o700)
+    finally:
+        os.close(folder)
+
+
+def check_owner(found):
+    if found.st_uid != os.geteuid():
+        raise NotSafe("a folder in the job's folder belongs to another user")
 
 
 def is_within(path, folder):
@@ -823,7 +863,7 @@ def end_when_refused(frame, event, what):
     error = what[1] if event == 'exception' else None
     if isinstance(error, OSError) and error.errno in (errno.EACCES, errno.EAFNOSUPPORT):
         where = f'{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}'
-        os.write(2, f'sandbox: refused in the strict form, at {where}\n'.encode())
+        say(f'refused in the strict form, at {where}')
         signal.raise_signal(signal.SIGSYS)
     return end_when_refused
 
@@ -855,7 +895,7 @@ def run(job, version):
 
 def stop(code, message):
     try:
-        os.write(2, f'sandbox: {message}\n'.encode())
+        say(message)
     finally:
         os._exit(code)
 

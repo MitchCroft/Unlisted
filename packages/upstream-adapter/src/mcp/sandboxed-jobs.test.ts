@@ -1,12 +1,22 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  chownSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
-import type { SandboxedUpstream } from '../sandbox/index.js';
+import { anyCommand } from '../sandbox/any-command.test-helper.js';
+import type { SandboxCommand, SandboxedUpstream } from '../sandbox/index.js';
 import { sandboxOnThisMachine } from '../sandbox/sandbox-for-tests.test-helper.js';
-import { onOtherKernel } from '../sandbox/sandbox-runs.test-helper.js';
+import { onOtherKernel, startAfter } from '../sandbox/sandbox-runs.test-helper.js';
 import {
   UpstreamMcpClient,
   upstreamMcpCommand,
@@ -32,6 +42,7 @@ let root: string;
 let logger: RecordingLogger;
 let app: Server;
 let upstream: SandboxedUpstream;
+const unchangeable: string[] = [];
 
 /** What the app has beside each other: folders of people, its key, its database and the package. */
 beforeEach(async () => {
@@ -55,28 +66,36 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  for (const path of unchangeable.splice(0)) chmodSync(path, 0o700);
   rmSync(root, { recursive: true });
   await new Promise((resolve) => app.close(resolve));
 });
 
 const homeOf = (name: string): string => join(root, 'people', name);
 
+/** The app has one client for all jobs. */
+function oneClient(command: JobCommand = upstreamMcpCommand(upstream)) {
+  const client = new UpstreamMcpClient({ command, logger, stopGraceMs: 1_000 });
+  return {
+    jobFor: <T>(name: string, work: (session: McpSession) => Promise<T>): Promise<T> =>
+      client.withSession(
+        {
+          home: homeOf(name),
+          mail: { FDB_SMTP_PASS: `synthetic-password-of-${name}` },
+          inherited: { LANG: 'C.UTF-8' },
+        },
+        work,
+        NEVER_STOPS,
+      ),
+  };
+}
+
 /** One job for this person, as the app starts it, or started in another way. */
-function jobFor<T>(
+const jobFor = <T>(
   name: string,
   work: (session: McpSession) => Promise<T>,
-  command: JobCommand = upstreamMcpCommand(upstream),
-): Promise<T> {
-  return new UpstreamMcpClient({ command, logger, stopGraceMs: 1_000 }).withSession(
-    {
-      home: homeOf(name),
-      mail: { FDB_SMTP_PASS: `synthetic-password-of-${name}` },
-      inherited: { LANG: 'C.UTF-8' },
-    },
-    work,
-    NEVER_STOPS,
-  );
-}
+  command?: JobCommand,
+): Promise<T> => oneClient(command).jobFor(name, work);
 
 async function failureOf(work: Promise<unknown>): Promise<UpstreamMcpError> {
   const error: unknown = await work.then(
@@ -200,7 +219,7 @@ describe.skipIf(landlock === 0)('[isolation-rule-5] the folder of the package', 
   it('could hold it if it were an ordinary folder for packages', async () => {
     const { program, args } = withoutSandbox(python, join(root, 'package'));
     const start = `import site; site.addsitedir(${JSON.stringify(join(root, 'package'))}); `;
-    const command = { program, args: [...args.slice(0, -1), start + (args.at(-1) ?? '')] };
+    const command = anyCommand(program, [...args.slice(0, -1), start + (args.at(-1) ?? '')]);
     expect(
       await jobFor(
         'zoe',
@@ -230,6 +249,76 @@ describe.skipIf(landlock === 0)('[failure-contract] a job without limits', SLOW,
     for (const secret of [root, 'zoe', 'synthetic-password']) {
       expect(logger.contains(secret), secret).toBe(false);
     }
+  });
+
+  /** Makes a folder that the app may not change, whoever runs the tests. */
+  function makeUnchangeable(path: string): void {
+    mkdirSync(path);
+    if (process.getuid?.() === 0) chownSync(path, 12345, 12345);
+    else chmodSync(path, 0);
+    unchangeable.push(path);
+  }
+
+  it('does not start when the folder in there that upstream uses cannot be closed', async () => {
+    makeUnchangeable(join(homeOf('zoe'), 'outbox'));
+    const error = await failureOf(jobFor('zoe', (session) => session.listTools()));
+    expect(error).toMatchObject({ failure: 'no-sandbox', problemCode: 'JOB-02' });
+    expect(logger.contains('outbox')).toBe(false);
+  });
+
+  // Backup programs and storage devices make such folders by themselves.
+  it('goes on when it is another folder, and the log says so once for each person until it is gone', async () => {
+    const path = join(homeOf('zoe'), 'backup-of-zoe');
+    makeUnchangeable(path);
+    makeUnchangeable(join(homeOf('bea'), 'backup-of-bea'));
+    const { jobFor } = oneClient();
+    const work = (session: McpSession) => attempt(session, "open('state.json').read()");
+    for (const name of ['zoe', 'zoe', 'bea', 'zoe', 'bea']) {
+      expect(await jobFor(name, work)).toEqual({ done: `made-up record of ${name}` });
+    }
+    const left = () => logger.entries.filter(({ level }) => level === 'warn');
+    const entry = {
+      level: 'warn',
+      message:
+        "The app may not change a folder inside a person's folder, so it was left as it is. Jobs go on, because they do not use it",
+      fields: {},
+    };
+    expect(left()).toEqual([entry, entry]);
+    expect(logger.contains('zoe')).toBe(false);
+    expect(logger.contains('backup')).toBe(false);
+
+    renameSync(path, join(root, 'elsewhere'));
+    await jobFor('zoe', work);
+    renameSync(join(root, 'elsewhere'), path);
+    expect(left()).toHaveLength(2);
+    await jobFor('zoe', work);
+    expect(left()).toHaveLength(3);
+  });
+
+  it.each([
+    [
+      'the launcher is missing',
+      ({ program, args }: SandboxCommand) => {
+        const missing = (argument: string) =>
+          argument.replace(/^.*launcher\.py$/, '/of-zoe/launcher.py');
+        return anyCommand(program, args.map(missing));
+      },
+      'Python could not open the launcher, which is a part of Unlisted',
+    ],
+    [
+      'Python lacks a part, as with python3-minimal of Debian',
+      startAfter("import sys\nsys.modules['ctypes'] = None"),
+      'this Python lacks a module that the launcher needs',
+    ],
+  ])('does not blame upstream when %s', async (_, change, reason) => {
+    const command: JobCommand = (environment) => change(upstreamMcpCommand(upstream)(environment));
+    const error = await failureOf(jobFor('zoe', (session) => session.listTools(), command));
+    expect(error).toMatchObject({
+      failure: 'no-sandbox',
+      message: `The job was not started, because it could not be limited: ${reason}`,
+      problemCode: 'JOB-02',
+    });
+    expect(logger.contains('zoe')).toBe(false);
   });
 
   it('has a code of its own when the system cannot set the limits', async () => {

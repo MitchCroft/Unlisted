@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { anyCommand } from '../sandbox/any-command.test-helper.js';
 import type { SandboxCommand } from '../sandbox/index.js';
 import type { McpSession } from './client.js';
 
@@ -48,7 +49,7 @@ export function writeStandIn(
 /** Starts the package on its own, as nothing of the app does, to see what the sandbox changes. */
 export function withoutSandbox(python: string, folder: string): SandboxCommand {
   const start = `import runpy, sys; sys.path.append(${JSON.stringify(folder)}); runpy.run_module('fuck_data_brokers', run_name='__main__', alter_sys=True)`;
-  return { program: python, args: ['-I', '-S', '-B', '-c', start] };
+  return anyCommand(python, ['-I', '-S', '-B', '-c', start]);
 }
 
 /** What became of one line of Python in the job: its value, or the code of the system's refusal. */

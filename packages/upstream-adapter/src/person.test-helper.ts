@@ -34,6 +34,7 @@ import {
   type ToolArguments,
   type ToolResult,
 } from './mcp/index.js';
+import { anyCommand } from './sandbox/any-command.test-helper.js';
 import { upstreamCommand, type SandboxedJob, type SandboxedUpstream } from './sandbox/index.js';
 import { runUpstreamScript } from './sandbox/run-script.js';
 import { pythonOnThisMachine } from './sandbox/sandbox-for-tests.test-helper.js';
@@ -436,7 +437,7 @@ export class Person {
     return new UpstreamMcpClient({
       command: (environment) => {
         const { program, args: all } = this.upstream.mcp(environment);
-        return { program: '/usr/bin/env', args: [...variables, program, ...all] };
+        return anyCommand('/usr/bin/env', [...variables, program, ...all]);
       },
       logger: new RecordingLogger(),
     }).withSession(this.job, (session) => session.callTool(name, args, options), NEVER_STOPS);

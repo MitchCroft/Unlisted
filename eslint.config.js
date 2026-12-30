@@ -45,7 +45,8 @@ const subprocessMessage =
 /**
  * The files of the upstream adapter that may start a process. What upstream runs in goes through
  * sandbox/launcher.py, and only these could go past it. Try not to add one: `runToEnd` and the MCP client
- * start what they are given. A test keeps a second copy of this list.
+ * take nothing else than a command of the launcher. A test keeps a second copy of this list, and one of the
+ * tests that may give them something else.
  */
 const mayStartProcesses = [
   'mcp/json-rpc-process.ts',

@@ -1,13 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { sandboxRefusal } from '../sandbox/index.js';
+import { leftAFolder, sandboxRefusal, type SandboxCommand } from '../sandbox/index.js';
 import { UpstreamMcpError } from './errors.js';
 import { isObject, notUnderstood } from './messages.js';
-
-/** A program and its arguments. Never put a secret here: other users can list running commands. */
-export interface McpCommand {
-  readonly program: string;
-  readonly args: readonly string[];
-}
 
 /** In characters. The launcher says in one short line why it did not start a job. */
 const MOST_ERRORS_KEPT = 4_096;
@@ -47,9 +41,11 @@ export class JsonRpcProcess {
   private partialLength = 0;
   /** What was written to the error output before the first answer. Undefined from that answer on. */
   private firstErrors: string | undefined = '';
+  /** Whether the launcher left a folder in the job's folder as it is. Complete once the process has ended. */
+  leftAFolder = false;
 
   constructor(
-    command: McpCommand,
+    command: SandboxCommand,
     environment: Readonly<Record<string, string>>,
     workingDirectory: string,
     private readonly stopGraceMs: number,
@@ -80,6 +76,8 @@ export class JsonRpcProcess {
     // All of it is read, so a full pipe never blocks upstream. It can hold personal details, so nothing
     // is kept after the first answer, and nothing but the launcher's own words goes on from here.
     this.child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      // The launcher writes this in one piece, before upstream can write anything.
+      this.leftAFolder ||= leftAFolder(chunk);
       if (this.firstErrors === undefined) return;
       this.firstErrors = (this.firstErrors + chunk).slice(0, MOST_ERRORS_KEPT);
     });
@@ -234,7 +232,7 @@ export class JsonRpcProcess {
   }
 }
 
-function notStarted({ program }: McpCommand, why: string): UpstreamMcpError {
+function notStarted({ program }: SandboxCommand, why: string): UpstreamMcpError {
   return new UpstreamMcpError('start', `Could not start ${program}: ${why}`, 'JOB-02');
 }
 

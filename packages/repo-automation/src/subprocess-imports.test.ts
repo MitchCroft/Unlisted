@@ -261,18 +261,46 @@ const MAY_START_PROCESSES = [
   'without-network.test.ts',
 ];
 
+/** The tests that start something without the launcher, or with a changed command for it. */
+const MAY_GO_PAST_THE_LAUNCHER = [
+  // Sets variables that the app refuses, and then starts the launcher.
+  'person.test-helper.ts',
+  // The launcher itself, with and without its limits, and on what looks like another system.
+  'sandbox/launcher.test.ts',
+  'sandbox/check.test.ts',
+  'sandbox/run-to-end.test.ts',
+  'sandbox/sandbox-runs.test-helper.ts',
+  'mcp/sandboxed-jobs.test.ts',
+  'gateway/sandboxed-gateway.test.ts',
+  // A made-up server in the place of upstream.
+  'mcp/client.test.ts',
+  'mcp/scripted-server.test-helper.ts',
+  'mcp/stand-in-upstream.test-helper.ts',
+];
+
 describe('[subprocess-only-in-adapter] the files of the upstream adapter that may start a process', () => {
   const folder = 'packages/upstream-adapter/src';
   const files = readdirSync(join(repoRoot, folder), { recursive: true, encoding: 'utf8' }).filter(
     (name) => /\.[mc]?tsx?$/.test(name),
   );
+  const sourceOf = (name: string): string => readFileSync(join(repoRoot, folder, name), 'utf8');
   const staticImport = "import * as s from 'node:child_process';\nvoid s;\n";
   const dynamicImport = "export const s = import('node:child_process');\n";
 
-  it('are only those on the list, and all of them do', () => {
-    const those = files.filter((name) =>
-      readFileSync(join(repoRoot, folder, name), 'utf8').includes("'node:child_process'"),
+  // `runToEnd` and the MCP client start only what the launcher's code made, as their types say. So a new
+  // file can get past the launcher only with one of these helpers, or by a claim that the types do not check.
+  it('are given another program only by the tests on the second list', () => {
+    const helpers = /(any-command|sandbox-runs|stand-in-upstream)\.test-helper\.js'/;
+    expect(files.filter((name) => helpers.test(sourceOf(name))).sort()).toEqual(
+      [...MAY_GO_PAST_THE_LAUNCHER].sort(),
     );
+    const claims = /\bas (unknown as )?(SandboxCommand|JobCommand)\b/;
+    const claiming = files.filter((name) => claims.test(sourceOf(name)));
+    expect(claiming).toEqual(['sandbox/any-command.test-helper.ts']);
+  });
+
+  it('are only those on the list, and all of them do', () => {
+    const those = files.filter((name) => /(['"`])(node:)?child_process\1/.test(sourceOf(name)));
     // This one only writes a program for Node that does.
     expect(those.filter((name) => name !== 'mcp/scripted-server.test-helper.ts').sort()).toEqual(
       [...MAY_START_PROCESSES].sort(),

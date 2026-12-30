@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { sandboxRefusal } from './refusal.js';
+import { leftAFolder, sandboxRefusal } from './refusal.js';
 
 const NO_SUPPORT = 100;
 const NOT_SAFE = 101;
@@ -21,6 +21,44 @@ describe('[failure-contract] why the launcher did not start a job', () => {
     expect(sandboxRefusal(NOT_SAFE, said("could not open the job's folder: EACCES"))).toEqual({
       outcome: 'failed',
       reason: "could not open the job's folder: EACCES",
+    });
+  });
+
+  // Python knows more names than Node. launcher.test.ts compares all of them.
+  it('gives also a code that is rare, such as the one for a damaged disk', () => {
+    const reason = "could not close the folders in the job's folder: EUCLEAN";
+    expect(sandboxRefusal(NOT_SAFE, said(reason))).toEqual({ outcome: 'failed', reason });
+  });
+
+  // Python itself says that. There is no code, because nothing of the launcher ran.
+  it.each([
+    "/usr/bin/python3: can't open file '/srv/Zoë/sandbox/launcher.py': [Errno 2] No such file or directory",
+    "python3.11: can't open file '/launcher.py': [Errno 13] Permission denied",
+  ])('says when the launcher itself is missing, without its path: %s', (line) => {
+    expect(sandboxRefusal(2, `${line}\n`)).toEqual({
+      outcome: 'failed',
+      reason: 'Python could not open the launcher, which is a part of Unlisted',
+    });
+  });
+
+  it.each([
+    [2, 'usage: fuck_data_brokers [-h]\n'],
+    [2, "/usr/bin/python3: can't open file '/made-up/other.py': [Errno 2] No such file\n"],
+    [1, "/usr/bin/python3: can't open file '/made-up/launcher.py': [Errno 2] No such file\n"],
+  ])('does not take another end for that: %i, %j', (code, text) => {
+    expect(sandboxRefusal(code, text)).toBeUndefined();
+  });
+
+  it('says whether a folder was left as it is, which is no reason for a job not to start', () => {
+    const left = said(
+      "a folder in the job's folder was left as it is, because the app may not change it",
+    );
+    expect(leftAFolder(left)).toBe(true);
+    expect(leftAFolder(said('Zoë'))).toBe(false);
+    const wrong = "could not open the job's folder: EACCES";
+    expect(sandboxRefusal(NOT_SAFE, left + said(wrong))).toEqual({
+      outcome: 'failed',
+      reason: wrong,
     });
   });
 
@@ -90,6 +128,13 @@ describe('[failure-contract] the sentences of the launcher', () => {
       outcome: 'failed',
       reason: sentence,
     });
+  });
+
+  it('are known when they do not come from the launcher itself or do not stop the job', () => {
+    const [lacks, left, ...more] = textsOf('say').filter((text) => !/[{}]/.test(text));
+    expect(more).toEqual([]);
+    expect(sandboxRefusal(NOT_SAFE, said(lacks ?? ''))).toMatchObject({ reason: lacks });
+    expect(leftAFolder(said(left ?? ''))).toBe(true);
   });
 
   it('are known also for an error that nobody has foreseen', () => {

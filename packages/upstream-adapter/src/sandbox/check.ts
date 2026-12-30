@@ -1,7 +1,8 @@
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sandboxedCommand, SANDBOX_EXIT_CODES } from './command.js';
+import { sandboxedCommand } from './command.js';
+import { NO_REASON, sandboxRefusal } from './refusal.js';
 import { runToEnd } from './run-to-end.js';
 
 export interface SandboxCheckOptions {
@@ -55,11 +56,9 @@ export async function checkSandbox(options: SandboxCheckOptions): Promise<Sandbo
       timeoutMs: TIMEOUT_MS,
     });
     if (code === 0) return parseAnswer(output);
-    const reason = /^sandbox: (.+)$/m.exec(problem)?.[1];
-    if (code === SANDBOX_EXIT_CODES.noSupport && reason !== undefined) {
-      return { outcome: 'no-support', reason };
-    }
-    return failed(reason ?? 'the check of the sandbox ended without saying why');
+    const refusal = sandboxRefusal(code, problem);
+    if (refusal !== undefined && refusal.reason !== NO_REASON) return refusal;
+    return failed('the check of the sandbox ended without saying why');
   } catch {
     // The error would name the path of the program and of the folder.
     return failed('Python could not be started');

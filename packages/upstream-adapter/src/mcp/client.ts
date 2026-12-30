@@ -1,16 +1,16 @@
 import { access, constants, stat } from 'node:fs/promises';
 import { problemCodeOf, UpstreamError, type Logger, type StopSignal } from '@unlisted/core';
 import { buildJobEnvironment, type JobEnvironmentInput } from '../job-environment.js';
-import { upstreamCommand, type SandboxedUpstream } from '../sandbox/index.js';
+import { upstreamCommand, type SandboxCommand, type SandboxedUpstream } from '../sandbox/index.js';
 import { UpstreamMcpError } from './errors.js';
-import { JsonRpcProcess, type McpCommand } from './json-rpc-process.js';
+import { JsonRpcProcess } from './json-rpc-process.js';
 import { parseToolList, parseToolResult, type McpTool, type ToolResult } from './messages.js';
 
 /**
  * Gives the command for one job, from the environment that the job gets. It depends on that environment
  * which files and ports the job may use.
  */
-export type JobCommand = (environment: Readonly<Record<string, string>>) => McpCommand;
+export type JobCommand = (environment: Readonly<Record<string, string>>) => SandboxCommand;
 
 /** Starts upstream's MCP server through the launcher, which limits what the job can do. */
 export function upstreamMcpCommand(upstream: SandboxedUpstream): JobCommand {
@@ -39,7 +39,7 @@ export interface McpSession {
 }
 
 export interface UpstreamMcpClientOptions {
-  /** `upstreamMcpCommand` gives it. Anything else would start upstream without limits. */
+  /** `upstreamMcpCommand` gives it. */
   readonly command: JobCommand;
   readonly logger: Logger;
   /** How long starting up and each call may take. */
@@ -55,6 +55,8 @@ export interface UpstreamMcpClientOptions {
 export class UpstreamMcpClient {
   private readonly timeoutMs: number;
   private readonly stopGraceMs: number;
+  /** The folders of people for whom the log says already that a folder in there was left as it is. */
+  private readonly saidLeft = new Set<string>();
 
   constructor(private readonly options: UpstreamMcpClientOptions) {
     this.timeoutMs = options.timeoutMs ?? 120_000;
@@ -146,6 +148,19 @@ export class UpstreamMcpClient {
     } finally {
       await server.close();
       stop.removeEventListener('abort', cancel);
+      this.sayIfLeft(job.home, server.leftAFolder);
+    }
+  }
+
+  /** Once for each person, until a job finds nothing like that any more. */
+  private sayIfLeft(home: string, left: boolean): void {
+    if (!left) {
+      this.saidLeft.delete(home);
+    } else if (!this.saidLeft.has(home)) {
+      this.saidLeft.add(home);
+      this.options.logger.warn(
+        "The app may not change a folder inside a person's folder, so it was left as it is. Jobs go on, because they do not use it",
+      );
     }
   }
 }

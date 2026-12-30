@@ -1,7 +1,9 @@
 import {
   chmodSync,
+  chownSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   realpathSync,
   rmSync,
   statSync,
@@ -161,6 +163,30 @@ describe.skipIf(upstreamDirectory === undefined)(
       expect(await run(write)).toMatchObject({ written: 1 });
       expect(await states()).toEqual(['draft', 'draft']);
       expect(statSync(join(home, 'outbox')).mode & 0o777).toBe(0o700);
+    });
+
+    // Such as one that a backup program made as another user. The launcher leaves those alone, because
+    // outbox is the only folder that upstream uses: USED_FOLDERS in launcher.py.
+    it('fdb_write_letters and fdb_send work beside a folder that the app may not change', async () => {
+      const other = join(home, 'made-by-a-backup');
+      mkdirSync(other);
+      if (process.getuid?.() === 0) chownSync(other, 12345, 12345);
+      else chmodSync(other, 0);
+      try {
+        await run(async (session) => {
+          await call(session, 'fdb_setup', PROFILE);
+          await call(session, 'fdb_import_brokers');
+          await call(session, 'fdb_write_letters', { limit: '1' });
+          await call(session, 'fdb_send', { accept_warning: 'yes' });
+        });
+      } finally {
+        chmodSync(other, 0o700);
+      }
+      expect(await states()).toEqual(['sent']);
+      const folders = readdirSync(home, { withFileTypes: true }).filter((entry) =>
+        entry.isDirectory(),
+      );
+      expect(folders.map(({ name }) => name).sort()).toEqual(['made-by-a-backup', 'outbox']);
     });
 
     it('fdb_send holds first letters without accept_warning, and sends them with it', async () => {

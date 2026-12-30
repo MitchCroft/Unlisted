@@ -10,6 +10,8 @@ export interface SandboxRefusal {
   readonly reason: string;
 }
 
+export const NO_REASON = 'the launcher gave no reason';
+
 /**
  * Reads how a process ended that was started through the launcher, or gives undefined if the launcher
  * did not end it. Ask only while the process has answered nothing.
@@ -19,20 +21,38 @@ export interface SandboxRefusal {
  * because a job could print what it knows about a person.
  */
 export function sandboxRefusal(code: number | null, problem: string): SandboxRefusal | undefined {
+  // Python's own words and exit code for a script that it cannot open.
+  if (code === 2 && /: can't open file '[^\n]*launcher\.py': \[Errno \d+\]/.test(problem)) {
+    return {
+      outcome: 'failed',
+      reason: 'Python could not open the launcher, which is a part of Unlisted',
+    };
+  }
   if (code !== SANDBOX_EXIT_CODES.noSupport && code !== SANDBOX_EXIT_CODES.notSafe) {
     return undefined;
   }
   const said = [...problem.matchAll(/^sandbox: (.+)$/gm)].map(([, sentence = '']) => sentence);
   return {
     outcome: code === SANDBOX_EXIT_CODES.noSupport ? 'no-support' : 'failed',
-    reason: said.find(isOfLauncher) ?? 'the launcher gave no reason',
+    reason: said.find(isOfLauncher) ?? NO_REASON,
   };
+}
+
+/**
+ * Whether the launcher left a folder inside the job's folder as it is. That stops nothing, because
+ * upstream uses no such folder. Like a refusal, a job could say so too.
+ */
+export function leftAFolder(problem: string): boolean {
+  return problem.includes(
+    "sandbox: a folder in the job's folder was left as it is, because the app may not change it\n",
+  );
 }
 
 function isOfLauncher(sentence: string): boolean {
   if (SENTENCES.has(sentence)) return true;
   const [step = '', code = '', ...more] = sentence.split(': ');
-  return STEPS.has(step) && more.length === 0 && Object.hasOwn(constants.errno, code);
+  const isCode = Object.hasOwn(constants.errno, code) || UNKNOWN_TO_NODE.has(code);
+  return STEPS.has(step) && more.length === 0 && isCode;
 }
 
 /** What launcher.py says, word for word. A test compares the two. */
@@ -44,6 +64,7 @@ const SENTENCES: ReadonlySet<string> = new Set([
   'Landlock, which limits files, is switched off on this system',
   'this kernel cannot filter system calls',
 
+  'this Python lacks a module that the launcher needs',
   'the description of the job is not valid',
   'Python must be started with -I and -S',
   'there is an environment variable that a job may not get',
@@ -108,4 +129,17 @@ const STEPS: ReadonlySet<string> = new Set(
     'limit system calls strictly',
     "use the job's own folder",
   ].map((step) => `could not ${step}`),
+);
+
+/** The names of errors on Linux that Python has and Node does not. A test compares them. */
+const UNKNOWN_TO_NODE: ReadonlySet<string> = new Set(
+  `
+  EADV EBADE EBADFD EBADR EBADRQC EBADSLT EBFONT ECHRNG ECOMM EDEADLOCK EDOTDOT EHOSTDOWN
+  EHWPOISON EISNAM EKEYEXPIRED EKEYREJECTED EKEYREVOKED EL2HLT EL2NSYNC EL3HLT EL3RST ELIBACC
+  ELIBBAD ELIBEXEC ELIBMAX ELIBSCN ELNRNG EMEDIUMTYPE ENAVAIL ENOANO ENOCSI ENOKEY ENOMEDIUM
+  ENONET ENOPKG ENOTBLK ENOTNAM ENOTRECOVERABLE ENOTUNIQ EOWNERDEAD EPFNOSUPPORT EREMCHG EREMOTE
+  EREMOTEIO ERESTART ERFKILL ESHUTDOWN ESOCKTNOSUPPORT ESRMNT ESTRPIPE ETOOMANYREFS EUCLEAN
+  EUNATCH EUSERS EXFULL`
+    .trim()
+    .split(/\s+/),
 );

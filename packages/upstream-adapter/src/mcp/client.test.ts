@@ -14,7 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UpstreamError, type StopSignal } from '@unlisted/core';
 import { NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
 import type { JobEnvironmentInput } from '../job-environment.js';
-import type { SandboxedUpstream } from '../sandbox/index.js';
+import { anyCommand } from '../sandbox/any-command.test-helper.js';
+import type { SandboxCommand, SandboxedUpstream } from '../sandbox/index.js';
 import {
   STOP_GRACE_MS,
   UpstreamMcpClient,
@@ -23,7 +24,6 @@ import {
   type UpstreamMcpClientOptions,
 } from './client.js';
 import { UpstreamMcpError } from './errors.js';
-import type { McpCommand } from './json-rpc-process.js';
 import { scriptedServer } from './scripted-server.test-helper.js';
 
 const PASSWORD = 'synthetic-mailbox-password';
@@ -55,7 +55,7 @@ afterEach(() => {
 /** The client under test. It is told to stop only by a test that gives a signal. */
 function client(
   options: Partial<UpstreamMcpClientOptions> = {},
-  command: McpCommand = scriptedServer(),
+  command: SandboxCommand = scriptedServer(),
 ) {
   const real = new UpstreamMcpClient({
     command: () => command,
@@ -119,7 +119,7 @@ describe('[mcp-client] calling upstream tools', () => {
 
   it('asks for the command of each job, because each may use something else', async () => {
     const environments: unknown[] = [];
-    const command = (environment: unknown): McpCommand => {
+    const command = (environment: unknown): SandboxCommand => {
       environments.push(environment);
       return scriptedServer();
     };
@@ -347,7 +347,7 @@ describe('[mcp-client] when the server misbehaves', () => {
 
   it('says that the program could not be started', async () => {
     const error = await failureOf(
-      client({}, { program: join(directory, 'no-python'), args: [] }).withSession(job, (session) =>
+      client({}, anyCommand(join(directory, 'no-python'), [])).withSession(job, (session) =>
         session.listTools(),
       ),
     );
@@ -476,10 +476,10 @@ describe('[mcp-client] being told to stop', () => {
 
   it('starts nothing when it was told before', async () => {
     const file = join(job.home, 'started');
-    const command = {
-      program: process.execPath,
-      args: ['-e', `require('node:fs').writeFileSync(${JSON.stringify(file)}, '')`],
-    };
+    const command = anyCommand(process.execPath, [
+      '-e',
+      `require('node:fs').writeFileSync(${JSON.stringify(file)}, '')`,
+    ]);
     await failureOf(client({}, command).withSession(job, (session) => session.listTools()));
     expect(existsSync(file)).toBe(true);
     rmSync(file);
@@ -634,7 +634,7 @@ describe('[no-secrets-in-logs] what the MCP client logs and throws', () => {
 
   it('does not repeat a value that Node refuses to pass on', async () => {
     // The environment is checked before, so this comes from the command.
-    const command = { ...scriptedServer(), args: [`${PASSWORD}\0`] };
+    const command = anyCommand(process.execPath, [`${PASSWORD}\0`]);
     const error = await failureOf(
       client({}, command).withSession(job, (session) => session.listTools()),
     );
