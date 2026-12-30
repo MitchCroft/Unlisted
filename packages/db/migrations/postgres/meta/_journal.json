@@ -50,6 +50,13 @@
       "when": 1798624120189,
       "tag": "0006_work_contacts",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798642693453,
+      "tag": "0007_stored_replies",
+      "breakpoints": true
     }
   ]
 }
