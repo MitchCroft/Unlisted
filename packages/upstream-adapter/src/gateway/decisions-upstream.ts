@@ -34,7 +34,7 @@ export async function decide<T>(
   return job.run(async (upstream) => {
     const before = about(await requireRecord(job));
     await askFirst(upstream, 'fdb_status');
-    const record = await readRecord(job.folder);
+    const record = job.leftRecord();
     if (!isDeepStrictEqual(about(record), before)) {
       throw refused(
         "upstream's new broker list changed this request, so it has to be looked at again",

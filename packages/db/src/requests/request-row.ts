@@ -1,15 +1,18 @@
 import { createHash } from 'node:crypto';
-import { UnreadableRequestError, asRequestRef } from '@unlisted/core';
+import { UnreadableRequestError, asJobId, asRequestRef } from '@unlisted/core';
 import type {
   AnswerProgress,
   Damage,
+  DamagedRequest,
   KeptLetter,
   KnownRequest,
   PersonId,
+  RecordMark,
   ReminderProgress,
   RequestList,
   RequestSummary,
   RequestWithLetters,
+  StoredMark,
   StoredRequests,
   UpstreamRequest,
   WaitingLetter,
@@ -31,18 +34,45 @@ export interface ModelRow {
   /** As a text that is another one for each value, whatever the value is. */
   readonly version: string;
   readonly readAt: Date | null;
-  readonly fingerprint: string | null;
+  readonly mark: StoredMark;
   readonly damage?: Damage;
 }
 /** No person ever has so many changes. A number above it is damaged, and Postgres takes no larger one. */
 export const HIGHEST_VERSION = 2_000_000_000;
-export const NO_MODEL: ModelRow = { version: '', readAt: null, fingerprint: null };
+export const NO_MODEL: ModelRow = { version: '', readAt: null, mark: { kind: 'none' } };
+
+/**
+ * What `read_model.fingerprint` holds for a mark: nothing, `left:<fingerprint>`, `job:<job id>` or
+ * `job:<job id>:<fingerprint>`.
+ */
+export function markText(mark: RecordMark): string | null {
+  if (mark.kind === 'none') return null;
+  if (mark.kind === 'left') return `left:${mark.fingerprint}`;
+  return ['job', mark.jobId, ...(mark.before === undefined ? [] : [mark.before])].join(':');
+}
+
+/** Whatever is stored there. SQLite takes bytes as well. */
+export function toMark(stored: unknown): StoredMark {
+  if (stored === null) return { kind: 'none' };
+  const [, left, jobId, before] =
+    (typeof stored === 'string' ? /^(?:left:(.+)|job:([^:]+)(?::(.+))?)$/s.exec(stored) : null) ??
+    [];
+  if (left !== undefined) return { kind: 'left', fingerprint: left };
+  if (jobId === undefined) return { kind: 'damaged' };
+  return { kind: 'job', jobId: asJobId(jobId), ...(before === undefined ? {} : { before }) };
+}
+
+export const isSameMark = (one: StoredMark, other: StoredMark): boolean =>
+  one.kind === 'damaged' || other.kind === 'damaged'
+    ? one.kind === other.kind
+    : markText(one) === markText(other);
 
 /** What came of reading one row. One that is damaged does not keep the others from being read. */
 export type Read<Item> =
   | { readonly item: Item }
   /** `went` is whether the row has a time at which something went. */
-  | { readonly damage: Damage; readonly went: boolean };
+  | { readonly damage: Damage; readonly went: boolean; readonly saved?: SavedValues };
+type SavedValues = NonNullable<DamagedRequest['saved']>;
 
 const itemsOf = <Item>(rows: readonly Read<Item>[]): Item[] =>
   rows.flatMap((row) => ('item' in row ? [row.item] : []));
@@ -75,12 +105,21 @@ function read<Row extends { readonly requestRef: string; readonly sentAt: Date |
 export const readSummary = (row: SummaryRow): Read<RequestSummary> => read(row, toSummary);
 export const readRequest = (row: DetailRow): Read<KnownRequest> => read(row, toRequest);
 /** For a rebuild, which decides by three of the values. They have to be the ones that were saved. */
-export const readSaved = (row: DetailRow): Read<KnownRequest> =>
-  read(row, (saved) => {
-    const request = toRequest(saved);
-    if (saved.checksum !== checksumOf(saved)) throw new DamagedValue('request_view.checksum');
-    return request;
-  });
+export function readSaved(row: DetailRow): Read<KnownRequest> {
+  const saved = savedIn(row);
+  const request = read(row, toRequest);
+  if ('damage' in request) return { ...request, ...(saved === undefined ? {} : { saved }) };
+  if (saved !== undefined) return request;
+  const damage = { ref: request.item.ref, place: 'request_view.checksum' };
+  return { damage, went: row.sentAt !== null };
+}
+/** Undefined when the time or the history is not what was saved, or the reference is not. */
+export function savedIn(row: ComparedRow): SavedValues | undefined {
+  const { sentAt, log } = row;
+  if (isNoTime(sentAt) || row.checksum !== checksumOf(row)) return undefined;
+  return { log, ...present({ sentAt }) };
+}
+type ComparedRow = Pick<DetailRow, 'requestRef' | 'sentAt' | 'log' | 'checksum'>;
 export const readWaiting = (row: StoredLetterRow): Read<WaitingLetter> => read(row, toWaiting);
 export const readKept = (row: StoredLetterRow): Read<KeptLetter> => read(row, toKept);
 
@@ -122,6 +161,14 @@ function oneOf<Value extends string>(
   return value;
 }
 
+/** Postgres has a time that never comes, and one before all others. */
+const isNoTime = (value: Date | null): boolean => value !== null && Number.isNaN(value.getTime());
+
+function time(value: Date | null, place: string): Date | null {
+  if (isNoTime(value)) throw new DamagedValue(place);
+  return value;
+}
+
 function toSummary(row: SummaryRow): RequestSummary {
   return {
     ref: asRequestRef(row.requestRef),
@@ -136,11 +183,11 @@ function toSummary(row: SummaryRow): RequestSummary {
     byHandOnly: row.byHandOnly,
     ...present({
       law: row.law,
-      sentAt: row.sentAt,
-      dueAt: row.dueAt,
+      sentAt: time(row.sentAt, 'request_view.sent_at'),
+      dueAt: time(row.dueAt, 'request_view.due_at'),
       reminderAfterDays: row.reminderAfterDays,
-      remindedAt: row.remindedAt,
-      noticeDueAt: row.noticeDueAt,
+      remindedAt: time(row.remindedAt, 'request_view.reminded_at'),
+      noticeDueAt: time(row.noticeDueAt, 'request_view.notice_due_at'),
       lastEvent: row.lastEvent,
     }),
   };
@@ -153,11 +200,13 @@ function toRequest(row: DetailRow): KnownRequest {
   return { ...toSummary(row), log, ...present({ theirRef, bouncedTo, formText }) };
 }
 
-const checksumOf = ({
-  requestRef,
-  sentAt,
-  log,
-}: Pick<DetailRow, 'requestRef' | 'sentAt' | 'log'>): string =>
+/**
+ * **Changing what comes out of this lets older copies through.** Every row that is there would have
+ * another checksum, and would count as damaged once. Of such a row only the reference is compared, so an
+ * older copy with the same references would take its place. Whoever changes the form has to accept the
+ * old one too, until each row was written again.
+ */
+const checksumOf = ({ requestRef, sentAt, log }: Omit<ComparedRow, 'checksum'>): string =>
   createHash('sha256')
     .update(JSON.stringify([requestRef, sentAt, log]))
     .digest('base64url');
@@ -175,7 +224,11 @@ function toWaiting(row: StoredLetterRow): WaitingLetter {
 
 const toKept = (row: StoredLetterRow): KeptLetter => ({
   ...toLetter(row),
-  ...present({ to: row.recipient, subject: row.subject, sentAt: row.sentAt }),
+  ...present({
+    to: row.recipient,
+    subject: row.subject,
+    sentAt: time(row.sentAt, 'letter.sent_at'),
+  }),
 });
 
 const toLetter = (
@@ -238,21 +291,32 @@ export const toStored = (
 ): StoredRequests => ({
   version: model.version,
   readAt: model.readAt ?? undefined,
-  fingerprint: model.fingerprint ?? undefined,
+  mark: model.mark,
   requests: itemsOf(requests),
   waiting: itemsOf(waiting),
   sent: itemsOf(sent),
   damaged: {
     record: damageOf(model),
-    requests: requests.flatMap((row) =>
-      'damage' in row ? [{ ...row.damage, went: row.went }] : [],
-    ),
+    requests: requests.flatMap((row) => {
+      if (!('damage' in row)) return [];
+      const { damage, ...rest } = row;
+      return [{ ...damage, ...rest }];
+    }),
     waiting: damageIn(waiting),
     sent: damageIn(sent),
   },
 });
 
 const damageOf = ({ damage }: ModelRow): Damage[] => (damage === undefined ? [] : [damage]);
+
+/** The row of `read_model` when both databases could read it. */
+export const toModel = (version: string, readAt: Date | null, mark: unknown): ModelRow => ({
+  version,
+  mark: toMark(mark),
+  ...(isNoTime(readAt)
+    ? { readAt: null, damage: { ref: undefined, place: 'read_model.read_at' } }
+    : { readAt }),
+});
 
 /** Every column, so that nothing stays of what was there before. */
 export const requestRow = (

@@ -1,11 +1,13 @@
 import type {
   KeptLetter,
   PersonId,
+  RecordMark,
   RequestChanges,
   RequestList,
   RequestRef,
   RequestRepository,
   RequestWithLetters,
+  StoredMark,
   StoredRequests,
   WaitingLetter,
 } from '@unlisted/core';
@@ -17,7 +19,9 @@ import {
   NO_MODEL,
   everyWaiting,
   inPortions,
+  isSameMark,
   letterRows,
+  markText,
   numbersAfter,
   readKept,
   readRequest,
@@ -26,6 +30,7 @@ import {
   readWaiting,
   requestRow,
   toList,
+  toModel,
   toRequestWithLetters,
   toStored,
   type ModelRow,
@@ -112,7 +117,7 @@ export class PostgresRequestRepository implements RequestRepository {
   async save(
     personId: PersonId,
     basedOn: string,
-    { readAt, fingerprint, changed, removed, waiting, sent }: RequestChanges,
+    { readAt, changed, removed, waiting, sent }: RequestChanges,
   ): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       if (!(await lock(tx, personId))) return false;
@@ -135,14 +140,26 @@ export class PostgresRequestRepository implements RequestRepository {
         await addLetters(tx, letterRows(personId, 'waiting', waiting));
       }
       await keep(tx, personId, sent);
-      const read = { readAt, fingerprint: fingerprint ?? null };
       await tx
         .insert(readModel)
-        .values({ personId, version: 1, ...read })
+        .values({ personId, version: 1, readAt })
         .onConflictDoUpdate({
           target: readModel.personId,
-          set: { version: NEXT_VERSION, ...read },
+          set: { version: NEXT_VERSION, readAt },
         });
+      return true;
+    }, COMMITTED);
+  }
+
+  async replaceMark(personId: PersonId, was: StoredMark, now: RecordMark): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      if (!(await lock(tx, personId))) return false;
+      if (!isSameMark((await modelOf(tx, personId)).mark, was)) return false;
+      const fingerprint = markText(now);
+      await tx
+        .insert(readModel)
+        .values({ personId, version: 1, fingerprint })
+        .onConflictDoUpdate({ target: readModel.personId, set: { fingerprint } });
       return true;
     }, COMMITTED);
   }
@@ -179,7 +196,7 @@ async function modelOf(db: Reader, personId: PersonId): Promise<ModelRow> {
     .select({ version: VERSION, readAt, fingerprint })
     .from(readModel)
     .where(eq(readModel.personId, personId));
-  return row ?? NO_MODEL;
+  return row === undefined ? NO_MODEL : toModel(row.version, row.readAt, row.fingerprint);
 }
 
 const requestsOf = (
