@@ -55,7 +55,7 @@ UNLISTED_UPSTREAM_DIR=<package folder> unshare -rn sh -c 'ip link set lo up && e
 1. A scheduled job checks PyPI once a day for the newest release and opens one pull request for it (not one per release).
 2. The job compares the new wheel with the pinned one. Only JSON files under `data/` changed: a **data-only** release. Anything else changed: a **code** release. The rules are below.
 3. CI runs the adapter contract tests against the new version, using the fixtures in `fixtures/upstream-states` and the reply corpus.
-4. A data-only release that passes merges on its own. A code release waits for a human to read the diff, with attention to network calls, credential handling and anything on the send path.
+4. A data-only release that passes merges on its own. A code release waits for a human to read the diff, with attention to network calls, credential handling and anything on the send path. If the release uses another folder in `FDB_HOME` than `outbox`, add its name to `USED_FOLDERS` in `packages/upstream-adapter/src/sandbox/launcher.py`: upstream closes its folders itself, which a job may not do.
 5. The deployment rebuilds the image. Before any job runs on the new version, the app snapshots every person's folder, so a bad release can be rolled back.
 6. The first run after an upgrade is a dry run (`prepare` without sending) with a health check on the read model.
 

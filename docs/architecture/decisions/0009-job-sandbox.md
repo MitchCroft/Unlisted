@@ -30,7 +30,11 @@ In tests there is also a strict form, where such an attempt ends the job. It sho
 
 Temporary files go into the job's own folder, because the usual places are refused.
 
-**Permissions.** A job cannot change any, also not in its own folder. Upstream wants to do that in one case: it closes its `outbox` folder if others can look into it, as after a backup was put back without permissions. So the launcher closes the folders in the job's folder before the limits hold. It changes nothing else: no file, no folder further down, and nothing behind a link. If a folder there belongs to another user, or cannot be closed, the job does not start. The one way in which this reaches further: a folder that an administrator has mounted there from elsewhere is closed too, and so also at its own place.
+**Permissions.** A job cannot change any, also not in its own folder. Upstream wants to do that in one case: it closes its `outbox` folder if others can look into it, as after a backup was put back without permissions. So before the limits hold, the launcher closes each folder directly in the job's folder that is not closed exactly as upstream wants it (mode 0700). It changes nothing else: no file, no folder further down, and nothing behind a link.
+
+If `outbox` belongs to another user or cannot be closed, the job does not start. Any other folder like that is left as it is, and the log says so once, because upstream uses no other one: backup programs and storage devices make such folders by themselves. This gives nobody more access, as the job's folder itself has to be closed to others.
+
+The one way in which this reaches further: a folder that an administrator has mounted there from elsewhere is closed too, and so also at its own place.
 
 **What each job is given** comes from its own environment, in `upstreamCommand`:
 

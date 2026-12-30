@@ -234,25 +234,30 @@ Unlisted writes letters, sends them and reads replies with another program, and 
 
 **What it means.** The system lacks something that the limits need. No job can start, so no letters are written or sent and no replies are read. Nothing is lost. `reason` in the same entry says what is missing:
 
-- `Landlock, which limits files, is not part of this kernel`, or `is too old in this kernel`: Landlock is the part of Linux that limits files. It came with Linux 5.13, and some systems leave it out.
-- `Landlock, which limits files, is switched off on this system`: it is there, but was not switched on when the computer started.
+- `Landlock, which limits files, is not part of this kernel`: Landlock is the part of Linux that limits files. It came with Linux 5.13, and some newer kernels are built without it, such as those of Raspberry Pi OS.
+- `Landlock, which limits files, is too old in this kernel`: it is there, but cannot do what the limits need.
+- `Landlock, which limits files, is switched off on this system`: the kernel has it, but it was not switched on when the computer started.
 - `jobs run only on 64-bit Linux, on an Intel, AMD or ARM processor`: this is another system.
 - `jobs need glibc, and this system has another C library`: this happens on Alpine Linux, or in an image that is made from it.
 - `this kernel cannot filter system calls`: the kernel was built without another part that the limits need.
 
-**How to check.** Run this on the computer that runs Unlisted, not in the container, because a container uses the kernel of that computer:
+**How to check.** `reason` is what the kernel itself answered, so it counts more than anything below. To see it for yourself, run this on the computer that runs Unlisted, not in the container, because a container uses the kernel of that computer:
 
 ```sh
 uname -srm
+grep LANDLOCK= /boot/config-"$(uname -r)"
 cat /sys/kernel/security/lsm
 ```
 
-The first line shows the version of Linux and the processor. The second one is a list, and `landlock` has to be in it.
+- The first line shows the version of Linux and the processor.
+- The second one tells whether the kernel was built with Landlock. `CONFIG_SECURITY_LANDLOCK=y` means yes, and nothing at all means no. If the file does not exist, try `zcat /proc/config.gz | grep LANDLOCK=`. Some systems have neither.
+- The third one lists what is switched on, and `landlock` has to be in it. If the file does not exist, that says nothing about Landlock: some systems do not show it. Then go by `reason`.
 
-**How to fix it.** It depends on what is missing:
+**How to fix it.** It depends on `reason`:
 
-- Linux is older than 5.13: update the system. From Linux 6.7 on, the limits also cover network ports.
-- `landlock` is not in the list, and Linux is new enough: add it to the setting `lsm=` that the kernel starts with. Take the list that `cat` has shown, put `landlock,` in front of it, and start the computer again. How to change that setting depends on your system.
+- Not part of this kernel, or too old: if Linux is older than 5.13, update the system. If it is newer, the kernel was built without Landlock, and no setting adds it. You need another kernel that has it, or another system. On a Raspberry Pi, for example, Ubuntu has it with all its updates. From Linux 6.7 on, the limits also cover network ports.
+- Not part of this kernel, although the second command shows `=y`: something between the app and the kernel can refuse it, such as an old version of Docker. Update that.
+- Switched off: add it to the setting `lsm=` that the kernel starts with. Take the list that the third command has shown, put `landlock,` in front of it, and start the computer again. How to change that setting depends on your system. This helps only here.
 - Another C library, or a system that is not Linux: run Unlisted on a system that has what is needed, or in a virtual machine with one.
 
 ### JOB-02: A job cannot be started with its limits
@@ -260,10 +265,12 @@ The first line shows the version of Linux and the processor. The second one is a
 **What it means.** The system has what the limits need, but this job could not be started with them. Most often a file is missing, or a folder has the wrong owner. `reason` in the same entry says what is wrong:
 
 - `Could not start`, with a path: Python is not there, or cannot be run. The name after the path is the system's own, such as `ENOENT` for a missing file.
+- `this Python lacks a module that the launcher needs`: only a part of Python is installed, as with the package `python3-minimal` of Debian and Ubuntu.
+- `Python could not open the launcher, which is a part of Unlisted`: a file of the app is missing, or the user that the app runs as may not read it.
 - `something that the job has to read is missing`: the folder with the other program, or the file with the certificates for mail servers, is not where the settings say.
 - `the job's folder must belong to its user and be closed to all others`: the folder of a person belongs to another user than the one that the app runs as, or others may open it. This can happen after a backup was restored or files were copied.
-- `a folder in the job's folder belongs to another user`: the same, for a folder inside the folder of a person.
-- `could not close the folders in the job's folder`: the app may not open or change a folder there. One reason is a disk that can only be read.
+- `a folder in the job's folder belongs to another user`: the same, for the folder `outbox` inside the folder of a person.
+- `could not close the folders in the job's folder`: the app may not open or change that `outbox`. One reason is a disk that can only be read. `EUCLEAN` means that the disk has to be repaired.
 - `the job's folder and what the job may read must lie apart`: one of the paths above lies inside the folder of a person, or the other way round.
 - `could not`, with another step and a name such as `EPERM`, or `the limits do not hold`: the system refused to set a limit, or said that it did and does not keep to it.
 - Anything else is probably a mistake in Unlisted.
@@ -278,14 +285,17 @@ Each line has to begin with `drwx------`, and the third thing in it has to be th
 
 For a missing file, look whether it is at the path that the setting has. In a container, that is a path inside the container.
 
+Other folders in there stop nothing. If one belongs to another user, the log has a warning without a code, "The app may not change a folder inside a person's folder", and the jobs go on. Some backup programs and storage devices make such folders by themselves, and you can leave them.
+
 **How to fix it.** It depends on `reason`:
 
-- A missing file: correct the path, or put the file there.
+- A missing file: correct the path, or put the file there. If it is a part of Unlisted, install the app again.
+- Only a part of Python: install all of it. On Debian and Ubuntu, that is the package `python3`.
 - The wrong owner or rights: give the folders back to the user that the app runs as, and close them to others. Replace `1000` with the number of that user:
 
   ```sh
   sudo chown -R 1000 /path/to/the/data/people
-  sudo chmod -R go= /path/to/the/data/people
+  sudo chmod -R u+rwX,go= /path/to/the/data/people
   ```
 
 - A limit that the system refuses or does not keep to: some hosts run containers on a kernel of their own that does not know these limits, or forbid them in their settings. Try Unlisted on an ordinary Linux. If that is what you have, [report it](https://github.com/MitchCroft/Unlisted/issues) with the entry from the log.
