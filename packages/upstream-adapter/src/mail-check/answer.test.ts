@@ -107,10 +107,17 @@ describe('[failure-contract] what the answer of a mail server means', () => {
   it.each([
     ['login', { kind: 'refused', reply: reply(535, '5.7.8') }, 'wrong-password', 535],
     ['login', { kind: 'refused', reply: reply(534, '5.7.9') }, 'wrong-password', 534],
+    ['login', { kind: 'refused', reply: reply(530, '5.7.0') }, 'wrong-password', 530],
+    ['login', { kind: 'refused', reply: reply(538, '5.7.11') }, 'wrong-password', 538],
+    // Some say so of an account that is closed, or not open for programs.
+    ['login', { kind: 'refused', reply: reply(550, '5.7.1') }, 'wrong-password', 550],
+    ['login', { kind: 'refused', reply: reply(554, '5.7.1') }, 'wrong-password', 554],
     ['login', { kind: 'refused', reply: reply(454, '4.7.0') }, 'sending-limit', 454],
     ['login', { kind: 'refused', reply: reply(550, '5.7.0', LIMIT) }, 'sending-limit', 550],
-    // It says nothing about the password.
-    ['login', { kind: 'refused', reply: reply(554, '5.7.1') }, 'server-unreachable', 554],
+    // It does not know this way to sign in, and says nothing about the password.
+    ['login', { kind: 'refused', reply: reply(500) }, 'server-unreachable', 500],
+    ['login', { kind: 'refused', reply: reply(504, '5.5.4') }, 'server-unreachable', 504],
+    ['login', { kind: 'refused', reply: reply(250) }, 'server-unreachable', 250],
     ['login', { kind: 'not-offered' }, 'server-unreachable', undefined],
     ['connect', { kind: 'refused', reply: reply(554) }, 'server-unreachable', 554],
     ['connect', { kind: 'refused', reply: reply(421, '4.3.2') }, 'refused-for-now', 421],
@@ -135,11 +142,71 @@ describe('[failure-contract] what the answer of a mail server means', () => {
     expect('code' in answer ? answer.code : undefined).toBe(code);
   });
 
-  it('does not count an address as refused that it did not come to', () => {
-    const lost = { ...(JSON.parse(told(YES, [dead])) as object), failure: { kind: 'lost' } };
-    expect(meaningOf(JSON.stringify(lost), ADDRESSES)).toMatchObject({
-      problem: 'server-unreachable',
-      refused: [],
+  describe('when the connection ends after an answer', () => {
+    const lostAfter = (addresses: readonly Reply[], kind = 'lost'): string =>
+      JSON.stringify({
+        ...(JSON.parse(told(YES, addresses)) as object),
+        failure: { kind },
+      });
+
+    it('is that answer, and only for the addresses that it came to', () => {
+      const [first, second] = ADDRESSES;
+      expect(meaningOf(lostAfter([dead]), ADDRESSES)).toMatchObject({
+        problem: 'addresses-refused',
+        code: 550,
+        refused: [first],
+      });
+      expect(meaningOf(lostAfter([FULL, byRules]), ADDRESSES)).toMatchObject({
+        problem: 'sender-refused',
+        code: 553,
+        refused: [second],
+      });
+      expect(meaningOf(lostAfter([reply(450, '4.1.2')]), ADDRESSES)).toMatchObject({
+        problem: 'refused-for-now',
+        code: 450,
+        refused: [],
+      });
+    });
+
+    it.each([
+      ['no answer', []],
+      ['a full mailbox, which is no refusal', [FULL]],
+    ])('is a lost connection after %s, and never a yes', (_, addresses) => {
+      expect(meaningOf(lostAfter(addresses), ADDRESSES)).toMatchObject({
+        outcome: 'stopped',
+        problem: 'server-unreachable',
+        refused: [],
+      });
+    });
+
+    it('is no refusal when the mail server only takes too long, or says too much', () => {
+      expect(meaningOf(lostAfter([dead], 'slow'), ADDRESSES)).toMatchObject({
+        problem: 'server-unreachable',
+        refused: [],
+      });
+      expect(meaningOf(lostAfter([dead], 'too-much'), ADDRESSES)).toMatchObject({
+        problem: 'sender-not-checked',
+        refused: [],
+      });
+    });
+  });
+
+  it.each([
+    ['each', [dead, reply(550)], 'the mail server refuses each address that it was asked about'],
+    [
+      'none',
+      [reply(252, '2.0.0'), reply(252, '2.0.0')],
+      'the mail server took none of the addresses that it was asked about, without a clear refusal',
+    ],
+    [
+      'some',
+      [dead, reply(252, '2.0.0')],
+      'the mail server took none of the addresses that it was asked about, and did not refuse each clearly',
+    ],
+  ])('says how many it refused clearly: %s', (_, addresses, reason) => {
+    expect(meaningOf(told(YES, addresses), askedAbout(addresses))).toMatchObject({
+      problem: 'addresses-refused',
+      reason,
     });
   });
 });

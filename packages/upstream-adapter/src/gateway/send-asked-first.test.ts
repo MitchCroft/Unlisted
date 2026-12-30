@@ -121,13 +121,21 @@ describe('[failure-contract] a mail server that is asked before the first letter
 
   it('names every letter to an address that it refused', async () => {
     const scripted = withFirstLetters(3);
+    // Letter case makes no other address, neither here nor for the mail server.
+    scripted.edit(({ brokers }) => {
+      for (const broker of Object.values(brokers)) {
+        if (broker['email'] === 'privacy@copy-1.example.org') {
+          broker['email'] = 'Privacy@Copy-2.example.org';
+        }
+      }
+    });
     const { waiting } = await recordOf(scripted);
     const [first] = waiting;
     if (first === undefined) throw new Error('Expected a letter');
-    // Letter case makes no other address, neither here nor for the mail server.
-    const refused = [first.to, 'Privacy@Copy-2.example.org'];
-    const those = waiting.filter(({ to }) => [first.to, 'privacy@copy-2.example.org'].includes(to));
-    expect(those.length).toBeGreaterThan(1);
+    const refused = [first.to, 'privacy@COPY-2.example.org'];
+    const names = [first.to, 'privacy@copy-2.example.org', 'Privacy@Copy-2.example.org'];
+    const those = waiting.filter(({ to }) => names.includes(to));
+    expect(new Set(those.map(({ to }) => to))).toEqual(new Set(names));
     for (const problem of ['addresses-refused', 'sender-refused'] as const) {
       scripted.mailCheck.answer = stopped(problem, { refused });
       expect(await send(scripted)).toEqual({

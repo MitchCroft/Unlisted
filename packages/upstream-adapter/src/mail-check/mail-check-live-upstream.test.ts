@@ -1,12 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
-import { asPersonId, type MailboxLogin, type UpstreamGateway } from '@unlisted/core';
+import {
+  asPersonId,
+  type MailboxLogin,
+  type SendOptions,
+  type UpstreamGateway,
+} from '@unlisted/core';
 import { HELD, RecordingLogger, RecordingRuns } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
+import { ANOTHER_NAME, reachableAtAnotherName } from './another-name.test-helper.js';
 
 // The check has to ask a mail server what the pinned release will ask it, and to read the answer as that
 // does. When a test here fails for a new release, see docs/upstream/versioning.md.
@@ -53,9 +59,13 @@ describe
         return { zoe, gateway };
       }
 
-      const sendAll = async (gateway: UpstreamGateway, mailbox: MailboxLogin): Promise<unknown> => {
+      const sendAll = async (
+        gateway: UpstreamGateway,
+        mailbox: MailboxLogin,
+        more: Partial<SendOptions> = {},
+      ): Promise<unknown> => {
         const { waiting: approved } = await gateway.readRecord(person);
-        const options = { approved, acceptFirstLetterWarning: true };
+        const options = { approved, acceptFirstLetterWarning: true, ...more };
         return gateway.sendQueued(person, mailbox, options, HELD);
       };
 
@@ -129,6 +139,31 @@ print(json.dumps({'differ': differ, 'seen': len(seen)}))
 `);
         expect(told).toEqual({ differ: [], seen: 3 });
       });
+
+      it.for(['starttls', 'ssl'] as const)(
+        'both refuse a server with a trusted certificate for another name, and give it no password, with %s',
+        async (security, test) => {
+          const { zoe, gateway } = await personWith(test);
+          await zoe.replaceSmtp({ security });
+          const { settings, password } = zoe.mailbox;
+          const port = await reachableAtAnotherName(zoe.smtp.port, test.onTestFinished);
+          const sending = { host: ANOTHER_NAME, port, security };
+          const mailbox = { settings: { ...settings, sending }, password };
+          for (const [sendAllTheSame, connections] of [
+            [false, 1],
+            [true, 2],
+          ] as const) {
+            expect(await sendAll(gateway, mailbox, { sendAllTheSame })).toMatchObject({
+              sent: [],
+              stopped: 'bad-certificate',
+              mayHaveGone: 'none',
+            });
+            const { talk } = zoe.smtp;
+            expect(talk.filter((line) => line === '(connected)')).toHaveLength(connections);
+            expect(talk.filter((line) => /^auth/i.test(line))).toEqual([]);
+          }
+        },
+      );
 
       it('both refuse the server that takes no passwords, without a connection', async (test) => {
         const { zoe, gateway } = await personWith(test);

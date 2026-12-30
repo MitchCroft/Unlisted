@@ -24,6 +24,7 @@ import { buildJobEnvironment } from '../job-environment.js';
 import { upstreamCommand } from '../sandbox/index.js';
 import { runToEnd } from '../sandbox/run-to-end.js';
 import { sandboxOnThisMachine } from '../sandbox/sandbox-for-tests.test-helper.js';
+import { ANOTHER_NAME, reachableAtAnotherName } from './another-name.test-helper.js';
 import { SubprocessMailCheck, type MailCheckParts } from './subprocess-mail-check.js';
 
 const machine = await sandboxOnThisMachine();
@@ -125,6 +126,12 @@ const ask = (
     NEVER_STOPS,
   );
 
+/** Lets other work of this process go on for a moment, also while the timers are made up. */
+const breathe = (): Promise<void> =>
+  new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+
 /** The command lines of all checks that run now. */
 const running = (): string[] =>
   readdirSync('/proc')
@@ -195,6 +202,28 @@ describe.skipIf(!machine?.landlock)(
       }
     });
 
+    it('says that the mail server refuses, also when it hangs up after that', async () => {
+      const server = await serverWith({ recipientAnswer: () => '550 5.1.1 marker: no such user' });
+      // Passes on everything up to the first refusal, and then ends the connection.
+      const port = await rawServer((client) => {
+        const behind = connect(server.port, server.host);
+        client.pipe(behind);
+        client.on('close', () => behind.destroy());
+        behind.on('error', () => undefined);
+        behind.on('data', (data) => {
+          const isLast = talkOf(server).some((line) => line.startsWith('RCPT'));
+          if (isLast) client.end(data);
+          else client.write(data);
+        });
+      });
+      const [first] = TO;
+      expect(await ask(port)).toMatchObject({
+        problem: 'addresses-refused',
+        code: 550,
+        refused: [first],
+      });
+    });
+
     it('asks no more once the mail server says that it is closing', async () => {
       const server = await serverWith({ recipientAnswer: () => '421 4.7.0 marker: slow down' });
       expect(await ask(server)).toMatchObject({ problem: 'refused-for-now', code: 421 });
@@ -247,10 +276,10 @@ describe.skipIf(!machine?.landlock)(
   '[mail-connection] a mail server that the check does not get through to',
   { timeout: 60_000 },
   () => {
-    it('refuses the password', async () => {
-      const server = await serverWith({ loginAnswer: '535 5.7.8 marker: not accepted' });
+    it.each([535, 530, 550] as const)('refuses the login with %i', async (code) => {
+      const server = await serverWith({ loginAnswer: `${code} 5.7.8 marker: not accepted` });
       const answer = await ask(server, [FROM]);
-      expect(answer).toMatchObject({ problem: 'wrong-password', code: 535 });
+      expect(answer).toMatchObject({ problem: 'wrong-password', code });
       expect(talkOf(server).filter((line) => line.startsWith('MAIL'))).toEqual([]);
       expect(talkOf(server).slice(-2)).toEqual(['QUIT', '(left)']);
     });
@@ -270,6 +299,25 @@ describe.skipIf(!machine?.landlock)(
           await mailCheck().ask(mailboxAt(server.port, security), question, NEVER_STOPS),
         ).toMatchObject({ problem: 'bad-certificate' });
         expect(talkOf(server).filter((line) => line.startsWith('AUTH'))).toEqual([]);
+      },
+    );
+
+    // Whoever is between the app and the mail server can have a good certificate for a name of their own.
+    it.each(['starttls', 'ssl'] as const)(
+      'has a trusted certificate for another name, and gets no password with %s',
+      async (security) => {
+        const server = await serverWith({ security });
+        const port = await reachableAtAnotherName(server.port, onTestFinished);
+        const question = { from: FROM, to: [FROM] };
+        const answer = await mailCheck().ask(
+          mailboxAt(port, security, ANOTHER_NAME),
+          question,
+          NEVER_STOPS,
+        );
+        expect(answer).toMatchObject({ outcome: 'stopped', problem: 'bad-certificate' });
+        expect(talkOf(server)).toContain('(connected)');
+        expect(talkOf(server).filter((line) => line.startsWith('AUTH'))).toEqual([]);
+        expect(server.talk.join('\n')).not.toContain(PASSWORD);
       },
     );
 
@@ -333,15 +381,26 @@ describe.skipIf(!machine?.landlock)(
       expect(await ask(port)).toMatchObject({ problem: 'server-unreachable' });
     });
 
-    it('is the one of Outlook, which takes no password, and is not even asked', async () => {
-      const answer = await mailCheck({ inherited: { PATH: '/nowhere' } }).ask(
-        mailboxAt(587, 'starttls', 'smtp-mail.outlook.com'),
-        { from: FROM, to: TO },
-        NEVER_STOPS,
-      );
-      expect(answer).toMatchObject({ outcome: 'stopped', problem: 'server-unreachable' });
-      expect(answer).not.toHaveProperty('code');
-    });
+    it.each(['smtp-mail.outlook.com', 'SMTP-Mail.Outlook.com', ' smtp-mail.outlook.com\u00a0'])(
+      'is the one of Outlook, which takes no password, and is not even asked: "%s"',
+      async (host) => {
+        const upstream = {
+          // If it asked after all, it could start nothing, so no test ever talks to that server.
+          python: '/nowhere/python3',
+          packageFolder: join(root, 'package'),
+          ownPorts: [],
+          acceptWeaker: false,
+        };
+        const question = { from: FROM, to: TO };
+        const answer = await mailCheck({ upstream }).ask(
+          mailboxAt(587, 'starttls', host),
+          question,
+          NEVER_STOPS,
+        );
+        expect(answer).toMatchObject({ outcome: 'stopped', problem: 'server-unreachable' });
+        expect(answer).not.toHaveProperty('code');
+      },
+    );
   },
 );
 
@@ -415,6 +474,35 @@ describe.skipIf(!machine?.landlock)(
       expect(running()).toEqual([]);
     });
 
+    it('has 120 seconds to talk, and is killed after 140', async () => {
+      // In place of Python: it notes what it is asked, and does not end by itself.
+      const python = join(root, 'python');
+      const heard = join(root, 'heard');
+      writeFileSync(python, `#!/bin/sh\ncat > '${heard}'\nexec sleep 600\n`, { mode: 0o700 });
+      const upstream = {
+        python,
+        packageFolder: join(root, 'package'),
+        ownPorts: [],
+        acceptWeaker: false,
+      };
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      let isOver = false;
+      const asked = ask(587, TO, { upstream }).finally(() => {
+        isOver = true;
+      });
+      // It is asked right after the clock for it has begun.
+      while (!readFileSync(heard, { encoding: 'utf8', flag: 'a+' }).endsWith('}')) await breathe();
+      expect(JSON.parse(readFileSync(heard, 'utf8'))).toMatchObject({ seconds: 120 });
+      vi.advanceTimersByTime(139_999);
+      await breathe();
+      expect(isOver).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(await asked).toMatchObject(TOO_SLOW);
+    });
+
     it('is killed when it is told to stop, and does not start when it was told before', async () => {
       const controller = new AbortController();
       let connections = 0;
@@ -453,6 +541,8 @@ describe.skipIf(!machine?.landlock)(
       );
       expect(readdirSync(temporary)).toHaveLength(1);
       const [line = ''] = running();
+      // Of the ports, it gets the one for sending and the one for looking up names. Websites are not for it.
+      expect(line).toContain(`"ports":[${String(silent)},53]`);
       for (const secret of [PASSWORD, FROM, 'example.org', 'broker']) {
         expect(line).not.toContain(secret);
       }

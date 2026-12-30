@@ -317,6 +317,45 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       },
     );
 
+    // The careful stop has a price. Decision 0014 and the screen (#184) name these numbers.
+    it.for([
+      { dead: 4, alive: 3, presses: 5, withSettingAside: 5 },
+      { dead: 5, alive: 3, presses: 7, withSettingAside: 2 },
+      { dead: 6, alive: 2, presses: 9, withSettingAside: 3 },
+    ] as const)(
+      'has to be told $presses times to send when $dead companies that do not exist come first, and $withSettingAside times when the letters that it names are set aside',
+      async ({ dead, alive, presses, withSettingAside }, test) => {
+        for (const isSettingAside of [false, true]) {
+          const harness = await create(test.onTestFinished);
+          const { gateway, person, addBroker } = harness;
+          for (const { ref } of await twoLetters(harness)) await harness.letterWent(ref);
+          for (let number = 1; number <= dead + alive; number += 1) {
+            await addBroker(`Number ${String(number)}${number <= dead ? ' Gone' : ''}`);
+          }
+          await harness.writeLetters();
+          await harness.mailServerRefuses('-gone.');
+
+          let [count, sendAllTheSame] = [0, false];
+          let result: SendResult;
+          do {
+            count += 1;
+            const { waiting } = await gateway.readRecord(person);
+            result = await send(harness, waiting, { sendAllTheSame });
+            const named = waiting.filter(({ ref }) =>
+              result.refusedWhenAsked?.some((letter) => letter.ref === ref),
+            );
+            sendAllTheSame = named.length > 0 && !isSettingAside;
+            if (!isSettingAside) continue;
+            for (const letter of named) await gateway.setAside(person, letter, NEVER_STOPS);
+          } while (result.stopped === 'addresses-refused');
+          expect(result).toMatchObject({ mayHaveGone: 'none', bounced: [] });
+          expect(result).not.toHaveProperty('stopped');
+          expect(result.sent).toHaveLength(alive);
+          expect(count).toBe(isSettingAside ? withSettingAside : presses);
+        }
+      },
+    );
+
     it('is not taken to refuse everyone after two addresses that do not exist, with a letter that went between them', async (test) => {
       const harness = await create(test.onTestFinished);
       const { gateway, person, addBroker, writeLetters } = harness;
