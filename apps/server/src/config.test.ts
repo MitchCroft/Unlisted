@@ -152,11 +152,14 @@ describe('[deployment] a wrong value for where the server listens stops the star
     '10.0.0.0/24',
     '127.0.0.1,::1',
     'http://127.0.0.1',
+    // A compose file that lists its settings passes on the quotes in - LISTEN_ADDRESS="127.0.0.1"
+    '"127.0.0.1"',
+    "'127.0.0.1'",
   ])('with the address %j', (address) => {
     expectRefused(
       { LISTEN_ADDRESS: address },
       'LISTEN_ADDRESS must be the IP address of an interface, such as 127.0.0.1, or 0.0.0.0 for ' +
-        'every interface. It takes no name, port or brackets',
+        'every interface. It takes no name, port, brackets or quotes',
     );
   });
 
@@ -177,8 +180,9 @@ describe('[deployment] a wrong value for where the server listens stops the star
     'Infinity',
     '127.0.0.1:3000',
     '３０００',
+    '"3000"',
   ])('with the port %j', (port) => {
-    expectRefused({ PORT: port }, 'PORT must be a whole number from 1 to 65535');
+    expectRefused({ PORT: port }, 'PORT must be a whole number from 1 to 65535, without quotes');
   });
 });
 
@@ -223,13 +227,14 @@ describe('[deployment] BASE_URL is a host name of its own', () => {
     '//unlisted.example.org',
     'ftp://unlisted.example.org',
     'javascript:made-up',
+    '"https://unlisted.example.org"',
     '   ',
   ])('refuses %j', (written) => {
     expectRefused(
       { BASE_URL: written },
       'BASE_URL must be https:// or http:// with a host name and, if needed, a port, and nothing ' +
-        'after that, such as https://unlisted.example.org. The app needs a host name of its own, ' +
-        'so it cannot be under a path',
+        'after that, such as https://unlisted.example.org, without quotes. The app needs a host ' +
+        'name of its own, so it cannot be under a path',
     );
   });
 });
@@ -257,9 +262,11 @@ describe('[abuse-limits] TRUSTED_PROXIES', () => {
     ['::ffff:172.20.0.2', ['172.20.0.2']],
     ['::ffff:172.20.0.0/112', ['172.20.0.0/16']],
     ['::ffff:ac14:2/128', ['172.20.0.2']],
-    // Half of all addresses, or all but a few, is more than anybody needs, but was asked for.
+    // Far more than anybody needs, but not everybody.
     ['0.0.0.0/1', ['0.0.0.0/1']],
-    ['0.0.0.0/1,128.0.0.0/2,192.0.0.0/3', ['0.0.0.0/1', '128.0.0.0/2', '192.0.0.0/3']],
+    ['0.0.0.0/1,128.0.0.0/2,192.0.0.0/4', ['0.0.0.0/1', '128.0.0.0/2', '192.0.0.0/4']],
+    ['128.0.0.0/1', ['128.0.0.0/1']],
+    ['3000::/4', ['3000::/4']],
   ])('takes %j', (written, used) => {
     expect(trusted(written)).toEqual(used);
   });
@@ -296,12 +303,14 @@ describe('[abuse-limits] TRUSTED_PROXIES', () => {
     ['fe80::1%eth0', 1],
     ['172.20.0.2:3000', 1],
     ['http://172.20.0.2', 1],
+    ['"172.20.0.2"', 1],
+    ['"172.20.0.2,10.0.0.0/24"', 1],
   ])('refuses %j, and says which entry is wrong', (written, entry) => {
     expectRefused(
       { TRUSTED_PROXIES: written },
       `Entry ${String(entry)} of TRUSTED_PROXIES is not an IP address or range, such as ` +
-        '172.20.0.2 or 10.0.0.0/24. Entries are separated by commas. It takes no names of hosts ' +
-        'or containers',
+        '172.20.0.2 or 10.0.0.0/24. Entries are separated by commas, without quotes. It takes no ' +
+        'names of hosts or containers',
     );
   });
 
@@ -317,8 +326,8 @@ describe('[abuse-limits] TRUSTED_PROXIES', () => {
     expectRefused(
       { TRUSTED_PROXIES: written },
       `Entry ${String(entry)} of TRUSTED_PROXIES is a range, but the address in it is not the ` +
-        'first one of that range. Write the first one, or leave out the slash and the number to ' +
-        'name a single address',
+        'first one of that range. To name only that address, leave out the slash and the number. ' +
+        'To name the whole range, write its first address',
     );
   });
 
@@ -329,6 +338,8 @@ describe('[abuse-limits] TRUSTED_PROXIES', () => {
     '0.0.0.0/1,128.0.0.0/1',
     '128.0.0.0/1,172.20.0.2,0.0.0.0/1',
     '0.0.0.0/2,64.0.0.0/2,128.0.0.0/1',
+    // Without 224.0.0.0/3, which is multicast and reserved: no visitor has such an address.
+    '0.0.0.0/1,128.0.0.0/2,192.0.0.0/3',
     '::ffff:0:0/96',
     '::ffff:0.0.0.0/97,128.0.0.0/1',
     '::/1,8000::/1',
@@ -338,11 +349,11 @@ describe('[abuse-limits] TRUSTED_PROXIES', () => {
     // Every public IPv6 address.
     '2000::/3',
     '2000::/4,3000::/4',
-  ])('refuses %j, which covers every address', (written) => {
+  ])('refuses %j, which covers everybody', (written) => {
     expectRefused(
       { TRUSTED_PROXIES: written },
-      'TRUSTED_PROXIES covers every IPv4 address or every public IPv6 address, so anybody could ' +
-        'pretend to be somebody else. Name only the reverse proxy',
+      'TRUSTED_PROXIES covers every address that a visitor can have over IPv4 or over IPv6, so ' +
+        'anybody could pretend to be somebody else. Name only the reverse proxy',
     );
   });
 });

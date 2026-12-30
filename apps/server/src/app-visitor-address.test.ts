@@ -9,11 +9,12 @@ import {
   RecordingLogger,
   SequentialIdGenerator,
 } from '@unlisted/testing';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 import { compose } from './compose.js';
 import { loadConfig } from './config.js';
+import { nobodySignedIn, type ActorSource } from './http/access/access-gate.js';
 
 /** Every address is private, or from a range that is reserved for documentation. */
 const PROXY = '172.20.0.2';
@@ -27,7 +28,7 @@ afterEach(async () => {
 });
 
 /** The real app, with one more route that says what the app knows about a request. */
-function setup(trustedProxies?: string) {
+function setup(trustedProxies?: string, actorSource: ActorSource = nobodySignedIn) {
   const logger = new RecordingLogger();
   const config = loadConfig({
     BASE_URL: 'https://unlisted.example.org',
@@ -42,6 +43,7 @@ function setup(trustedProxies?: string) {
       ids: new SequentialIdGenerator(),
       upstream: new FakeUpstreamGateway(),
       accessRepository: new FakeAccessRepository(),
+      actorSource,
     }),
   );
   closing.push(() => app.close());
@@ -104,6 +106,21 @@ describe('[abuse-limits] the address of a visitor', () => {
       // It may have been a trusted proxy, so nothing is said about the setting.
       expect(logger.entries).toEqual([]);
     }
+  });
+
+  it('is known before the app looks who is signed in', async () => {
+    const seen: unknown[] = [];
+    const { app } = setup(PROXY, {
+      actorFor: (request) => {
+        seen.push((request as FastifyRequest).visitorAddress);
+        return Promise.resolve(undefined);
+      },
+    });
+    app.get('/mine', { config: { access: 'signed-in' } }, () => 'mine');
+    const headers = { 'x-forwarded-for': VISITOR };
+    const response = await app.inject({ url: '/mine', remoteAddress: PROXY, headers });
+    expect(response.statusCode).toBe(401);
+    expect(seen).toEqual([VISITOR]);
   });
 
   const SENT_BY_THE_VISITOR = [
@@ -281,6 +298,13 @@ describe('[logging] a problem with a proxy', () => {
     message: expect.stringMatching(/X-Forwarded-For.*only once/s) as unknown,
     fields: {},
   };
+  const MISSING = {
+    level: 'warn',
+    message: expect.stringMatching(
+      /without .*X-Forwarded-For.*nothing to do.*only once/s,
+    ) as unknown,
+    fields: {},
+  };
   const FROM_THE_REQUEST = [PROXY, VISITOR, OTHER_VISITOR, FORGED, 'made-up', 'example.org'];
   const nothingFromTheRequest = (logger: RecordingLogger) => {
     for (const text of FROM_THE_REQUEST) expect(logger.contains(text)).toBe(false);
@@ -325,13 +349,40 @@ describe('[logging] a problem with a proxy', () => {
     },
   );
 
+  it.each([undefined, '', '  '])(
+    'is logged once when a trusted proxy names nobody, with the header %j',
+    async (forwardedFor) => {
+      const { app, logger } = setup(PROXY);
+      await addressOf(app, PROXY, forwardedFor);
+      await addressOf(app, PROXY, forwardedFor);
+      expect(logger.entries).toEqual([MISSING]);
+      nothingFromTheRequest(logger);
+      // Each problem has a cause of its own, so none hides another.
+      await addressOf(app, PROXY, 'made-up');
+      await addressOf(app, VISITOR, FORGED);
+      expect(logger.entries).toEqual([MISSING, UNREADABLE, NOT_TRUSTED]);
+    },
+  );
+
+  it('is not logged when a proxy or this machine asks whether the app is healthy', async () => {
+    const { app, logger } = setup(`${PROXY},127.0.0.1`);
+    for (const remoteAddress of [PROXY, '127.0.0.1']) {
+      for (const method of ['GET', 'HEAD'] as const) {
+        const response = await app.inject({ method, url: '/healthz?from=proxy', remoteAddress });
+        expect(response.statusCode).not.toBe(404);
+      }
+    }
+    expect(logger.entries).toEqual([]);
+    // Only the health check itself.
+    await app.inject({ url: '/healthz/not-there', remoteAddress: PROXY });
+    expect(logger.entries).toEqual([MISSING]);
+  });
+
   it('is not there when all is well', async () => {
     const { app, logger } = setup(PROXY);
     const headers = { 'x-forwarded-host': 'unlisted.example.org', 'x-forwarded-proto': 'https' };
     await who(app, PROXY, { ...headers, 'x-forwarded-for': VISITOR });
     await who(app, PROXY, { ...headers, 'x-forwarded-for': `rubbish, ${VISITOR}` });
-    // For example a health check of the proxy.
-    await who(app, PROXY);
     await who(app, VISITOR);
     expect(logger.entries).toEqual([]);
   });
@@ -377,6 +428,18 @@ describe('[abuse-limits] the address of a visitor, over real connections', () =>
     expect(await sendRaw(port, ask(trusted))).toEqual(found(VISITOR));
     const tooLong = `X-Forwarded-For: ${`${FORGED}, `.repeat(1_200)}`;
     expect(await sendRaw(port, ask(tooLong + VISITOR))).toMatch(/^HTTP\/1\.1 431 /);
+  });
+
+  it('is found after more header lines than Node takes by itself', async () => {
+    const { app } = setup('127.0.0.1');
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    // Some versions of Node leave out what comes after the first 1,000, which here is the line that
+    // the proxy added. Then the line that the visitor wrote would count.
+    const lines = Array<string>(2_500).fill('a:b');
+    const request = ask(`X-Forwarded-For: ${FORGED}`, ...lines, `X-Forwarded-For: ${VISITOR}`);
+    expect(await sendRaw(listeningPort(app.server), request)).toContain(
+      `"visitorAddress":"${VISITOR}"`,
+    );
   });
 
   // Elsewhere, 127.0.0.1 is the only address that loopback has without setting up others.
