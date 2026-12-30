@@ -1,12 +1,15 @@
 import dns from 'node:dns';
+import { readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import { ProblemError } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
+import pg from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase, parseDatabaseUrl, type AppDatabase } from './open-database.js';
+import { checkAddress } from './postgres-not-reached.js';
 import { connectPostgres } from './postgres.js';
 import { APP, ownWords, withTempFolder } from './test-support.js';
 
@@ -164,6 +167,10 @@ describe('[configuration] DATABASE_URL', () => {
       vi.restoreAllMocks();
     });
 
+    const ADVICE =
+      '. In the user and the password, write % as %25 first, and then a space as %20, @ as %40, / as ' +
+      '%2F, ? as %3F, # as %23 and : as %3A. Leave the : and the @ between the parts as they are';
+
     /** The refusal, once it is certain that neither a name server nor a server was asked. */
     function refusalOf(url: string): unknown {
       const lookup = vi.spyOn(dns, 'lookup').mockReturnValue(undefined);
@@ -201,13 +208,37 @@ describe('[configuration] DATABASE_URL', () => {
       // These the driver cannot read either. The reason says more than that.
       'postgres://made-up:made/piece@db.example.org/x',
       'postgres://made-up:made?piece@db.example.org/x',
+      // The driver leaves out a line break.
+      'postgres://made-up:made@piece/of\nit@db.example.org/x',
+      'postgres://made-up:made@pie\nce/of-it@db.example.org/x',
     ])('with a part of the login where the name of the server ends: %s', (url) => {
       expect(refusalOf(url)).toEqual(
         new ProblemError(
           'START-15',
-          'DATABASE_URL has an @ after the first /, ? or #, so a part of the password could be ' +
-            'taken for the name of the server. In the user and the password, write %40 for @, %2F ' +
-            'for /, %3F for ? and %23 for #',
+          'DATABASE_URL has an @ after the first /, ? or # behind postgres://, so a part of the ' +
+            `password could be taken for the name of the server${ADVICE}`,
+        ),
+      );
+    });
+
+    // For the first one, the driver would ask for a server called `made-up:made/piece@db.example.org`.
+    it.each([
+      'postgres://made-up%3Amade%2Fpiece%40db.example.org:5432/x',
+      'postgres://made-up%3Amade%40piece%40db.example.org/x',
+      'postgres://made-up%3Amade%40db.example.org%3A5432%2Fx',
+      'postgres://made-up%3Amade%40db.example.org',
+      'postgresql://made-up@made%40piece/x',
+      'postgres://made-up@127.0.0.1/x?host=made:piece@db.example.org',
+      'postgres:///x?host=made%40piece&port=5432',
+      // The name ends before the @, or the driver leaves it as it was written.
+      'postgres://made-up%3Amade#piece%40db.example.org/x',
+      'postgres://made-up%3Amade/a piece%40db.example.org/x',
+    ])('with what no name of a server has where the driver takes it from: %s', (url) => {
+      expect(refusalOf(url)).toEqual(
+        new ProblemError(
+          'START-15',
+          'DATABASE_URL has an @, a : or a % in the name of the server, so a part of the password ' +
+            `may be in that name${ADVICE}`,
         ),
       );
     });
@@ -236,6 +267,80 @@ describe('[configuration] DATABASE_URL', () => {
   ])('leaves an address with %s to the driver', async (_what, rest) => {
     const thrown: unknown = await open(`postgres://${rest}`).catch((reason: unknown) => reason);
     expect(thrown).toHaveProperty('code', 'ECONNREFUSED');
+  });
+
+  describe('with a login that is written as the troubleshooting page says', () => {
+    const page = readFileSync(
+      new URL('../../../docs/wiki/troubleshooting.md', import.meta.url),
+      'utf8',
+    );
+    const entry = /^### START-15:.*?(?=^### START-16:)/ms.exec(page)?.[0] ?? '';
+    /** The table: what to replace, in this order. */
+    const steps = [...entry.matchAll(/^\| (?:`(.)`|a space) +\| `(%\w\w)` +\|$/gm)].map(
+      ([, character = ' ', written = '']) => [character, written] as const,
+    );
+    /** What a login after the `?` needs besides. */
+    const more = [...entry.matchAll(/`(%\w\w)` for `(.)`/g)].map(
+      ([, written = '', character = '']) => [character, written] as const,
+    );
+    const write = (text: string, all: typeof steps): string =>
+      all.reduce((written, [character, instead]) => written.replaceAll(character, instead), text);
+
+    /** Made-up logins of every character on a keyboard, and a few others. The same ones each time. */
+    function* logins(count: number): Generator<{ user: string; password: string }> {
+      const usual = Array.from({ length: 95 }, (_, index) => String.fromCharCode(32 + index));
+      const characters = [...usual, ...Array.from('%%%%@@@///???###   :::&&&+++é€ß😀')];
+      let last = 383;
+      const upTo = (limit: number): number => {
+        last = (last * 48_271) % 2_147_483_647;
+        return last % limit;
+      };
+      const word = (): string =>
+        Array.from({ length: 1 + upTo(16) }, () => characters[upTo(characters.length)]).join('');
+      for (let made = 0; made < count; made += 1) yield { user: word(), password: word() };
+    }
+
+    function read(address: string): object {
+      checkAddress(address);
+      const { user, password, host, port, database } = new pg.Client({ connectionString: address });
+      return { user, password, host, port, database };
+    }
+
+    it('is read by the driver as it is meant, before the name of the server', () => {
+      expect(steps.map(([character]) => character).join('')).toBe('% @/?#:$');
+      const rest = { host: 'db.example.org', port: 5433, database: 'x' };
+      for (const { user, password } of logins(3_000)) {
+        const login = `${write(user, steps)}:${write(password, steps)}`;
+        expect(read(`postgres://${login}@db.example.org:5433/x`)).toEqual({
+          user,
+          password,
+          ...rest,
+        });
+      }
+    });
+
+    it('is read by the driver as it is meant, after the name of a database with an @', () => {
+      expect(more.map(([character]) => character).join('')).toBe('&+');
+      const all = [...steps, ...more];
+      const rest = { host: 'postgres', port: 5432, database: 'my@database' };
+      for (const { user, password } of logins(3_000)) {
+        const login = `user=${write(user, all)}&password=${write(password, all)}`;
+        const address = `postgres:///my@database?host=postgres&port=5432&${login}`;
+        expect(read(address)).toEqual({ user, password, ...rest });
+      }
+    });
+  });
+
+  it.each([
+    ['postgres://app@[::1]:5432/x', '::1'],
+    ['postgres://app@db.example.org/x?host=fe80::1%25lo', 'fe80::1%lo'],
+    ['postgres://app@my_postgres-1/x', 'my_postgres-1'],
+    ['postgres://app@bücher.example/x', 'bücher.example'],
+  ])('takes the server of %s as it is', (address, host) => {
+    expect(() => {
+      checkAddress(address);
+    }).not.toThrow();
+    expect(new pg.Client({ connectionString: address }).host).toBe(host);
   });
 
   it('does not look at the port of a socket, which is only a part of the name of a file', async () => {
