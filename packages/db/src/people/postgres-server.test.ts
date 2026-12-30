@@ -79,7 +79,7 @@ describe.skipIf(serverUrl === undefined)(
           }
           expect(added.size).toBe(ROUNDS);
           const all = await repositories[0]?.listFor(owner.accountId);
-          expect(new Set(all)).toEqual(added);
+          expect(new Set(all?.ids)).toEqual(added);
         }, isolation);
       },
     );

@@ -8,7 +8,7 @@ import {
   type ConsentFor,
   type PersonId,
 } from '@unlisted/core';
-import { FakeClock } from '@unlisted/testing';
+import { FakeClock, FakePersonFolders, RecordingLogger } from '@unlisted/testing';
 import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from '../migrations.js';
@@ -26,6 +26,7 @@ import {
 } from '../test-support.js';
 import { createKnownPeople, createPersonRepository } from './index.js';
 import { ann, ben, consentBy, newPerson } from './person-repository-contract.js';
+import { peopleWith, type RunningApp } from './test-support.js';
 
 /** What the shared contract suite cannot check, because it depends on how people are stored. */
 
@@ -135,6 +136,79 @@ describe.each([
       expect(await repository.find(ann)).toMatchObject({ profileVersion: 3, consent: undefined });
     });
   });
+
+  it('never counts for other details when nothing but the version of the details went back', async () => {
+    await withAnn(async (database) => {
+      const repository = createPersonRepository(database);
+      const { profile } = newPerson(ann);
+      const moved = { profile: { ...profile, city: 'Perth' }, consent: consentBy(owner) };
+      expect(await repository.changeProfile(ann, 1, moved)).toBe('saved');
+      await database.db.update(database.schema.person).set({ profileVersion: 1 });
+      expect(await repository.find(ann)).toMatchObject({ profileVersion: 1, consent: undefined });
+
+      const other = { profile: { ...profile, city: 'Darwin' } };
+      expect(await repository.changeProfile(ann, 1, other)).toBe('saved');
+      expect(await repository.find(ann)).toMatchObject({ profileVersion: 3, consent: undefined });
+      const again = consentBy(owner, { wording: 'Once more' });
+      expect(await repository.addConsent(ann, 3, again)).toBe(true);
+      expect((await repository.find(ann))?.consent).toEqual({ ...again, profileVersion: 3 });
+    });
+  });
+
+  // Both databases can store these. One that the app can never have reached is damage.
+  it.each([
+    [-2_147_483_648, 'can be read'],
+    [0, 'can be read'],
+    [1_999_999_998, 'can be read'],
+    [1_999_999_999, 'can be read'],
+    [2_000_000_000, 'is damaged'],
+    [2_147_483_646, 'is damaged'],
+    [2_147_483_647, 'is damaged'],
+  ])('with the number %d leaves room for the next ones: the person %s', async (number, state) => {
+    await withAnn(async (database) => {
+      const { db, schema } = database;
+      const given = { ...consentBy(owner), personId: ann, number, profileVersion: 1 };
+      await db.insert(schema.consent).values(given);
+      const repository = createPersonRepository(database);
+      const profile = { ...newPerson(ann).profile, city: 'Perth' };
+      if (state === 'is damaged') {
+        await expect(repository.find(ann)).rejects.toMatchObject({ column: 'consent.number' });
+        expect(await repository.replaceUnreadable(ann, { profile })).toBe('saved');
+      } else {
+        expect((await repository.find(ann))?.consent).toMatchObject({ profileVersion: 1 });
+        expect(await repository.changeProfile(ann, 1, { profile })).toBe('saved');
+      }
+      expect(await repository.find(ann)).toMatchObject({ profileVersion: 2, consent: undefined });
+      for (const wording of ['First', 'Second', 'Third']) {
+        const consent = consentBy(owner, { wording });
+        expect(await repository.addConsent(ann, 2, consent)).toBe(true);
+        expect((await repository.find(ann))?.consent).toEqual({ ...consent, profileVersion: 2 });
+      }
+    });
+  });
+
+  it.each([1_999_999_999, 2_147_483_646, 2_147_483_647])(
+    'for the version %d of the details leaves room for the next changes',
+    async (profileVersion) => {
+      await withAnn(async (database) => {
+        const { db, schema } = database;
+        const given = { ...consentBy(owner), personId: ann, number: 2, profileVersion };
+        await db.insert(schema.consent).values(given);
+        const repository = createPersonRepository(database);
+        const { profile } = newPerson(ann);
+        const seen = new Set([1, profileVersion]);
+        for (const city of ['Perth', 'Darwin', 'Hobart']) {
+          const { profileVersion: basedOn = 0 } = (await repository.find(ann)) ?? {};
+          const change = { profile: { ...profile, city }, consent: consentBy(owner) };
+          expect(await repository.changeProfile(ann, basedOn, change)).toBe('saved');
+          const now = await repository.find(ann);
+          expect(now).toMatchObject({ profile: { city }, consent: { givenBy: owner } });
+          expect(seen).not.toContain(now?.profileVersion);
+          seen.add(now?.profileVersion ?? 0);
+        }
+      });
+    },
+  );
 
   it('that cannot be saved leaves no person, and no change of one', async () => {
     await withAnn(async (database) => {
@@ -277,12 +351,42 @@ describe('[people] a damaged value in SQLite, which stores any text in any colum
     });
   });
 
+  it.each([
+    ['a part of one', sql`1.5`],
+    ['less than nothing', sql`-3`],
+    ['no end', sql`9e999`],
+    ['a number that cannot go up by one', sql`9007199254740992`],
+  ])(
+    '[consent] in the number of the details is named, and repaired: %s',
+    async (_what, version) => {
+      await withDamaged(sql`update person set profile_version = ${version}`, async (database) => {
+        const repository = createPersonRepository(database);
+        const error: unknown = await repository.find(ann).catch((reason: unknown) => reason);
+        expect(error).toBeInstanceOf(UnreadablePersonError);
+        expect(error).toMatchObject({ personId: ann, column: 'person.profile_version' });
+        const change = { profile: newPerson(ann).profile, consent: consentBy(owner) };
+        expect(await repository.replaceUnreadable(ann, change)).toBe('saved');
+        expect(await repository.find(ann)).toMatchObject({
+          profileVersion: 2,
+          consent: { profileVersion: 2 },
+        });
+      });
+    },
+  );
+
   /** None of them is a number that another one can follow. */
   const NUMBERS: readonly [string, SQL][] = [
     ['a text', sql`'marker'`],
     ['bytes', sql`x'6d61726b6572'`],
     ['a number that is too large', sql`9223372036854775807`],
     ['no end', sql`9e999`],
+    ['a number just below what can be counted', sql`9007199254740990`],
+    ['a part of one', sql`2.5`],
+  ];
+  /** They are below any other, so a consent with another number is the last one all the same. */
+  const TOO_LOW: readonly [string, SQL][] = [
+    ['no end below', sql`-9e999`],
+    ['far below nothing', sql`-1.5e300`],
   ];
   const consentNumbered = (number: SQL): SQL =>
     sql`insert into consent (person_id, number, profile_version, given_by, given_at, given_for, wording) values (${ann}, ${number}, 1, 'account-owner', 1, 'self', 'x')`;
@@ -308,7 +412,7 @@ describe('[people] a damaged value in SQLite, which stores any text in any colum
     },
   );
 
-  it.each(NUMBERS)(
+  it.each([...NUMBERS, ...TOO_LOW])(
     '[consent] in the number of the only consent there was does not matter once there are other details: %s',
     async (_what, number) => {
       const database = await openTestSqlite();
@@ -374,6 +478,161 @@ describe('[people] a damaged value in SQLite, which stores any text in any colum
       const error: unknown = await repository.find(ann).catch((reason: unknown) => reason);
       expect(error).toBeInstanceOf(Error);
       expect(error).not.toBeInstanceOf(UnreadablePersonError);
+    });
+  });
+});
+
+describe('[isolation-rule-2] damage in who may see a person', () => {
+  const helper = asAccountId('account-helper');
+  const viewer = asAccountId('account-viewer');
+  const cleo = asPersonId('b52e7d90-1c4f-4a63-b8e7-90f1a2b3c4d5');
+
+  /**
+   * Ann and Ben are the owner's, and shared with the helper. Cleo is the helper's own. The database
+   * refuses this damage, so its checks are off, as when something else writes to the file.
+   */
+  async function withShared(
+    damage: SQL,
+    run: (database: TestDatabase, app: Pick<RunningApp, 'people' | 'logger'>) => Promise<void>,
+  ): Promise<void> {
+    const database = await openTestSqlite();
+    try {
+      const { db, schema } = database;
+      await db.insert(schema.account).values(seedAccounts([owner, helper, viewer]));
+      const repository = createPersonRepository(database);
+      await repository.add(newPerson(ann, { consent: consentBy(owner) }));
+      await repository.add(newPerson(ben));
+      await repository.add(newPerson(cleo, { owner: helper }));
+      await createKnownPeople(database, APP.clock).recordFolder(ann);
+      await db.insert(schema.personAccess).values([
+        { personId: ann, accountId: helper, rights: 'manage' },
+        { personId: ann, accountId: viewer, rights: 'view' },
+        { personId: ben, accountId: helper, rights: 'view' },
+      ]);
+      db.run(sql`pragma foreign_keys = off`);
+      db.run(sql`pragma ignore_check_constraints = on`);
+      db.run(damage);
+      const folders = new FakePersonFolders(createKnownPeople(database, APP.clock));
+      const logger = new RecordingLogger();
+      await run(database, {
+        people: peopleWith({ database, repository, folders, logger }),
+        logger,
+      });
+    } finally {
+      await database.close();
+    }
+  }
+
+  const BYTES_IN_ID = sql`update person set id = cast(id as blob) where id = ${ann}`;
+  const BYTES_IN_OWNER = sql`update person set owner_account_id = cast(owner_account_id as blob) where id = ${ann}`;
+  const rightOf = (accountId: string, right: SQL): SQL =>
+    sql`insert or replace into person_access (person_id, account_id, rights) values (${ann}, ${accountId}, ${right})`;
+  const BYTES = sql`cast('manage' as blob)`;
+
+  it.each([
+    ['the id', BYTES_IN_ID, 'person.id', [owner, helper, viewer]],
+    ['the owner', BYTES_IN_OWNER, 'person.owner_account_id', [owner, helper, viewer]],
+    ['the right', rightOf(helper, BYTES), 'person_access.rights', [helper]],
+    [
+      'a right that the app does not know',
+      rightOf(helper, sql`'owner'`),
+      'person_access.rights',
+      [helper],
+    ],
+    ["a right of the owner's own", rightOf(owner, BYTES), 'person_access.rights', [owner]],
+  ])(
+    'hides nobody else, and is in the log without a value: %s',
+    async (_what, damage, column, hidden: readonly string[]) => {
+      await withShared(damage, async (database, { people, logger }) => {
+        const repository = createPersonRepository(database);
+        for (const [accountId, others] of [
+          [owner, [ben]],
+          [helper, [ben, cleo]],
+          [viewer, []],
+        ] as const) {
+          const isHidden = hidden.includes(accountId);
+          const ids = isHidden ? others : [ann, ...others];
+          const leftOut = isHidden ? [column] : [];
+          expect(await repository.listFor(accountId)).toEqual({ ids, leftOut });
+
+          const actor = { accountId, role: 'user' } as const;
+          logger.entries.length = 0;
+          const list = await people.list(actor);
+          expect(list.people.map(({ id }) => id)).toEqual(ids);
+          expect(list.unreadable).toEqual([]);
+          await people.list(actor);
+          expect(logger.entries.map(({ level, fields }) => ({ level, fields }))).toEqual(
+            isHidden ? [{ level: 'error', fields: { people: 1, column } }] : [],
+          );
+        }
+      });
+    },
+  );
+
+  it.each([
+    ['the id', BYTES_IN_ID, [owner, helper, viewer]],
+    ['the owner', BYTES_IN_OWNER, [owner, helper, viewer]],
+    ['the right', rightOf(helper, BYTES), [helper]],
+  ])('opens the person for nobody whom it concerns: %s', async (_what, damage, hidden) => {
+    await withShared(damage, async (_database, { people }) => {
+      for (const accountId of hidden) {
+        const actor = { accountId, role: 'user' } as const;
+        const opened = await people.find(actor, ann).catch(() => 'refused' as const);
+        expect(opened === 'refused' || !opened.ok).toBe(true);
+      }
+    });
+  });
+
+  it("does not take a person from the owner for a right of the owner's own that the app does not know", async () => {
+    await withShared(rightOf(owner, sql`'marker'`), async (_database, { people, logger }) => {
+      const list = await people.list({ accountId: owner, role: 'user' });
+      expect(list.people.map(({ id }) => id)).toEqual([ann, ben]);
+      expect(logger.entries).toEqual([]);
+    });
+  });
+
+  it('is a right that the app does not know on Postgres as well', async () => {
+    const database = await openTestPostgres();
+    try {
+      const { db, schema } = database;
+      await db.insert(schema.account).values(seedAccounts([owner, helper]));
+      const repository = createPersonRepository(database);
+      await repository.add(newPerson(ann));
+      await repository.add(newPerson(ben, { owner: helper }));
+      await (db as unknown as PostgresDatabase).execute(
+        sql`alter table person_access drop constraint person_access_rights_check`,
+      );
+      const rights = 'marker' as 'view';
+      await db.insert(schema.personAccess).values({ personId: ann, accountId: helper, rights });
+      const leftOut = ['person_access.rights'];
+      expect(await repository.listFor(helper)).toEqual({ ids: [ben], leftOut });
+      expect(await repository.listFor(owner)).toEqual({ ids: [ann], leftOut: [] });
+    } finally {
+      await database.close();
+    }
+  });
+
+  it('in an id does not stop the account from adding and correcting others', async () => {
+    await withShared(BYTES_IN_ID, async (database) => {
+      const repository = createPersonRepository(database);
+      const dora = asPersonId('b52e7d90-1c4f-4a63-b8e7-90f1a2b3c4d6');
+      const moved = { profile: { ...newPerson(ben).profile, city: 'Perth' }, owner };
+      expect(await repository.changeProfile(ben, 1, moved)).toBe('saved');
+      // Nobody can open the damaged one again, so the same person can be added once more.
+      expect(await repository.add(newPerson(dora, { profile: newPerson(ann).profile }))).toBe(dora);
+      const same = { profile: newPerson(ann).profile, owner };
+      expect(await repository.changeProfile(ben, 2, same)).toEqual({ sameAs: dora });
+    });
+  });
+
+  it('[isolation-rule-1] in an id does not stop a start, or the folders of others', async () => {
+    await withShared(BYTES_IN_ID, async (database) => {
+      const repository = createPersonRepository(database);
+      expect(await createKnownPeople(database, APP.clock).hasAnyFolder()).toBe(true);
+      expect(await repository.listWithoutFolder()).toEqual([ben, cleo]);
+      const other = sql`update person set id = cast(id as blob) where id = ${ben}`;
+      database.db.run(other);
+      expect(await repository.listWithoutFolder()).toEqual([cleo]);
     });
   });
 });

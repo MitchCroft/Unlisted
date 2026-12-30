@@ -95,7 +95,7 @@ describe('[isolation-rule-1] adding a person', () => {
       reason: 'invalid',
       problems: [{ field: 'name' }],
     });
-    expect(await repository.listFor(owner.accountId)).toEqual([]);
+    expect(await repository.listFor(owner.accountId)).toEqual({ ids: [], leftOut: [] });
     expect(await repository.hasAnyFolder()).toBe(false);
   });
 
@@ -104,7 +104,7 @@ describe('[isolation-rule-1] adding a person', () => {
     folders.mounted = false;
     const adding = await people.add(owner, { profile: ZOE, consent: SELF });
     expect(adding).toEqual({ ok: false, reason: 'folder-failed' });
-    expect(await repository.listFor(owner.accountId)).toEqual([]);
+    expect(await repository.listFor(owner.accountId)).toEqual({ ids: [], leftOut: [] });
     expect(await repository.listWithoutFolder()).toEqual([]);
     expect(logger.entries).toEqual([
       {
@@ -217,7 +217,7 @@ describe('[isolation-rule-1] adding a person', () => {
     const result = await people.add(owner, again);
     expect(result).toEqual({ ok: false, reason: 'already-added', personId: zoe.id });
     expect(await repository.find(zoe.id)).toEqual(zoe);
-    expect(await repository.listFor(owner.accountId)).toEqual([zoe.id]);
+    expect(await repository.listFor(owner.accountId)).toEqual({ ids: [zoe.id], leftOut: [] });
     expect(folders.readLetters(zoe.id)).toBe('letters');
   });
 
@@ -239,7 +239,7 @@ describe('[isolation-rule-1] adding a person', () => {
     const [half] = await repository.listWithoutFolder();
 
     expect(await people.add(owner, { profile: ZOE })).toEqual(failed);
-    expect(await repository.listFor(owner.accountId)).toEqual([half]);
+    expect(await repository.listFor(owner.accountId)).toEqual({ ids: [half], leftOut: [] });
     expect(logger.entries).toHaveLength(2);
     expect(logger.entries[1]).toMatchObject({ level: 'error', fields: { problem: 'no-data' } });
 
@@ -421,7 +421,7 @@ describe('[consent] who agreed, to what and for whom', () => {
     ];
     for (const answer of answers) expect(answer).toMatchObject(refused);
     expect(JSON.stringify(answers)).not.toContain('marker');
-    expect(await repository.listFor(owner.accountId)).toEqual([zoe.id]);
+    expect(await repository.listFor(owner.accountId)).toEqual({ ids: [zoe.id], leftOut: [] });
     expect(await repository.find(zoe.id)).toEqual(zoe);
   });
 
@@ -538,7 +538,7 @@ describe('[people] what is asked before anything is saved', () => {
     const ask = { ok: false, reason: 'confirm-place', unclear: 'country' };
     expect(await people.add(owner, { profile })).toEqual(ask);
     expect(await people.changeProfile(owner, zoe.id, { basedOn: 1, profile })).toEqual(ask);
-    expect(await repository.listFor(owner.accountId)).toEqual([zoe.id]);
+    expect(await repository.listFor(owner.accountId)).toEqual({ ids: [zoe.id], leftOut: [] });
     expect(await repository.find(zoe.id)).toEqual(zoe);
     const added = await people.add(owner, { profile, placeConfirmed: true });
     expect(personOf(added).profile).toEqual(profile);
@@ -548,6 +548,7 @@ describe('[people] what is asked before anything is saved', () => {
     const { people, repository, zoe } = await worldWithZoe();
     for (const [field, value] of [
       ['displayName', ' '],
+      ['displayName', ' \u3164\u200b'],
       ['displayName', 'marker\n'],
       ['displayName', 'marker'.repeat(100)],
       ['startingSet', 'marker'],
@@ -563,7 +564,7 @@ describe('[people] what is asked before anything is saved', () => {
       expect(JSON.stringify(answers)).not.toContain('marker');
     }
     expect(await repository.find(zoe.id)).toEqual(zoe);
-    expect(await repository.listFor(owner.accountId)).toEqual([zoe.id]);
+    expect(await repository.listFor(owner.accountId)).toEqual({ ids: [zoe.id], leftOut: [] });
   });
 
   it('says that a person is gone when they are removed in between', async () => {
@@ -701,6 +702,39 @@ describe('[people] a person whose record cannot be read', () => {
       { fields: { column: 'consent.given_at', error: 'RangeError', code: 'DAMAGED' } },
     ]);
     expect(logger.contains('marker')).toBe(false);
+  });
+
+  it('is in the log as well when they are left out, because nobody can tell who may see them', async () => {
+    const { people, repository, logger, zoe } = await worldWithZoe();
+    const listed = repository.listFor.bind(repository);
+    let leftOut: readonly string[] = [];
+    repository.listFor = async (accountId) => ({ ...(await listed(accountId)), leftOut });
+    const entry = (count: number, column: string): unknown => ({
+      level: 'error',
+      message: expect.stringContaining('cannot be read') as string,
+      fields: { people: count, column },
+    });
+    const expected: unknown[] = [];
+    for (const [columns, added] of [
+      [[], []],
+      [['person.id'], [entry(1, 'person.id')]],
+      [['person.id'], []],
+      [
+        ['person_access.rights', 'person.id', 'person.id'],
+        [entry(3, 'person.id, person_access.rights')],
+      ],
+      [['person.id', 'person.id', 'person_access.rights'], []],
+      [[], []],
+      // Once it was fine again, the next damage is another failure.
+      [['person.id'], [entry(1, 'person.id')]],
+    ] as const) {
+      leftOut = columns;
+      for (let times = 0; times < 2; times += 1) {
+        expect(await people.list(owner)).toEqual({ people: [zoe], unreadable: [] });
+      }
+      expected.push(...added);
+      expect(logger.entries).toEqual(expected);
+    }
   });
 
   it('is something else than a database that does not answer, which fails the whole list', async () => {
