@@ -14,6 +14,8 @@ import type { ErrorFields } from '../errors/describe-error.js';
 export const PROBLEM_CODES = {
   // Anything without a code of its own. The log entry says where it happened.
   'APP-01': 'Something went wrong that has no code of its own',
+  // The end of the server.
+  'APP-02': 'Unlisted did not stop cleanly',
 
   // The copies of a SQLite database that the app makes before an upgrade.
   'BACKUP-01': 'Old copies of the database are not removed',
@@ -24,9 +26,18 @@ export const PROBLEM_CODES = {
 
   // The database while the app runs.
   'DATABASE-01': 'Postgres does not let Unlisted set the isolation level',
+  'DATABASE-02': 'A connection to the database fails, or the database does not answer',
+  'DATABASE-03': 'Postgres may lose changes that it has confirmed',
 
   // Whatever the app does with its files while it runs. A start that fails for this has a START code.
   'DISK-01': 'The disk with the data is full or read-only, or refuses the app',
+
+  // The jobs that write, send and read mail, and the limits that each of them runs in.
+  'JOB-01': 'This system cannot limit what a job can do',
+  'JOB-02': 'A job cannot be started with its limits',
+
+  // The mailbox that a person has connected.
+  'MAILBOX-01': 'The port of a mail server is one that Unlisted or its database uses',
 
   // The start of the server: its settings, the database, and where it listens.
   'START-01': 'A setting that Unlisted needs is missing',
@@ -49,6 +60,7 @@ export const PROBLEM_CODES = {
   'START-18': 'The Postgres user of Unlisted lacks a right, or does not see the tables',
   'START-19': 'The Postgres database needs a backup before it can be upgraded',
   'START-20': 'Data in the database belongs to something that is gone',
+  'START-21': 'A pooler shares the connections to Postgres in a way that Unlisted cannot work with',
 
   // The saved passwords and tokens, and the key that protects them.
   'KEY-01': 'A saved password or token does not open with this SECRET_KEY',

@@ -92,6 +92,8 @@ const NOT_LIKE_POSTGRES =
   'use that port, such as a web server, or Postgres may not be ready yet';
 const NO_TLS = 'DATABASE_URL asks for TLS, but the Postgres server does not offer it';
 const NO_PASSWORD = 'Postgres asks for a password, but DATABASE_URL has none, or an empty one';
+const NO_FREE_PLACE =
+  'Postgres, or a pooler in front of it such as PgBouncer, has no free place for another connection';
 
 /**
  * What the driver says, without a code, when the app never gets to Postgres, and what that means. Its
@@ -113,6 +115,23 @@ const MEANINGS: ReadonlyMap<string, string> = new Map([
 export function explainNotReached(error: unknown): unknown {
   if (!(error instanceof Error)) return error;
   if (isNeverConnected(error)) return new ProblemError('START-09', error.message);
+  if (hasNoFreePlace(error)) {
+    const origin = describeError(error);
+    return new ProblemError('START-09', `${NO_FREE_PLACE} (${origin.code ?? ''})`, origin);
+  }
   const meaning = MEANINGS.get(error.message);
   return meaning === undefined ? error : new ProblemError('START-09', meaning);
+}
+
+/**
+ * What PgBouncer 1.22, 1.24 and 1.25 say when they take no more connections. Their code, 08P01, is the one for
+ * nearly everything that they refuse. As above, the words are compared and never repeated.
+ */
+const POOLER_IS_FULL = /\(max_(?:client_conn|(?:db|user)_client_connections)\)$/;
+
+/** Whether Postgres, or a pooler in front of it, only has no place for another connection just now. */
+export function hasNoFreePlace(error: unknown): boolean {
+  const { code } = describeError(error);
+  if (code === '53300') return true;
+  return code === '08P01' && error instanceof Error && POOLER_IS_FULL.test(error.message);
 }

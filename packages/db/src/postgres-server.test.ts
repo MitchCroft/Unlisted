@@ -5,11 +5,12 @@ import { ProblemError, asAccountId, asJobId, type ProblemCode } from '@unlisted/
 import { RecordingLogger } from '@unlisted/testing';
 import { sql } from 'drizzle-orm';
 import pg from 'pg';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createJobRepository } from './jobs/index.js';
 import { ann, claimAs, seedPeople, waitingJob } from './jobs/test-support.js';
 import { migrationsFolderFor } from './migrations.js';
 import { openDatabase } from './open-database.js';
+import { withPoolers, withServerSessions, type PoolerOptions } from './pooler-test-support.js';
 import { PostgresQueryError } from './postgres-errors.js';
 import {
   connectPostgres,
@@ -203,7 +204,7 @@ interface SharedDatabase {
   /** The user that owns the server. */
   readonly admin: pg.Client;
   /** Connects as an ordinary user, whose name is also `user`. */
-  readonly connectAsUser: (searchPath?: string) => PostgresConnection;
+  readonly connectAsUser: (searchPath?: string, limitMs?: number) => PostgresConnection;
   readonly user: string;
 }
 
@@ -217,14 +218,14 @@ async function withOrdinaryUser(run: (shared: SharedDatabase) => Promise<void>):
     try {
       await admin.query(`CREATE ROLE ${user} LOGIN PASSWORD 'synthetic'`);
       await admin.query(`GRANT CREATE ON DATABASE ${new URL(url).pathname.slice(1)} TO ${user}`);
-      const connectAsUser = (searchPath?: string): PostgresConnection => {
+      const connectAsUser = (searchPath?: string, limitMs?: number): PostgresConnection => {
         const own = new URL(url);
         own.username = user;
         own.password = 'synthetic';
         if (searchPath !== undefined) {
           own.searchParams.set('options', `-c search_path=${searchPath}`);
         }
-        const connection = connectPostgres(own.href, new RecordingLogger());
+        const connection = connectPostgres(own.href, new RecordingLogger(), limitMs);
         open.push(connection);
         return connection;
       };
@@ -741,18 +742,56 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
     });
   });
 
-  it('says plainly that a step needs a table that was moved out of public', async () => {
+  it.each([
+    {
+      what: 'a table that was moved out of public',
+      change: 'ALTER TABLE person SET SCHEMA own',
+      back: 'ALTER TABLE own.person SET SCHEMA public',
+      searchPath: 'public,own',
+      code: '42P01',
+      advice: 'moved out of the schema public: then move it back',
+    },
+    {
+      what: 'the schema public, which was renamed',
+      change: 'ALTER SCHEMA public RENAME TO renamed',
+      back: 'ALTER SCHEMA renamed RENAME TO public',
+      searchPath: 'renamed',
+      code: '3F000',
+      advice: 'the schema public was renamed: then give it its name back',
+    },
+  ])('says plainly that a step needs $what', async (one) => {
     await withTempFolder(async (later) => {
       await cp(migrationsFolderFor('postgres'), later, { recursive: true });
       await addMigration(later, '9999_later', [
         'ALTER TABLE "job" ADD CONSTRAINT "job_later_fk" FOREIGN KEY ("person_id") REFERENCES "public"."person"("id")',
       ]);
       await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
-        await admin.query('ALTER TABLE person SET SCHEMA own');
+        await admin.query(one.change);
         const upgrade = { migrationsFolder: later, backup };
-        const shown = await refusal('START-10', admin, connectAsUser('public,own'), upgrade);
-        expect(shown).toContain('a step that does not fit this database (42P01): ALTER TABLE job');
-        expect(shown).toContain('moved out of the schema public: then move it back');
+        const error = await refused('START-10', admin, connectAsUser(one.searchPath), upgrade);
+        expect(String(error)).toContain(
+          `a step that does not fit this database (${one.code}): ALTER TABLE job`,
+        );
+        expect(String(error)).toContain('The upgrade was undone');
+        expect(String(error)).toContain(one.advice);
+        expect(error).toHaveProperty('origin', { error: 'PostgresQueryError', code: one.code });
+        await admin.query(one.back);
+        await preparePostgres(connectAsUser('public'), { ...APP, ...upgrade });
+      });
+    });
+  });
+
+  it('gives no such advice for a step that needs nothing in public', async () => {
+    await withTempFolder(async (later) => {
+      await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+      await addMigration(later, '9999_later', ['ALTER TABLE own."missing" ADD COLUMN "one" text']);
+      await withAppDatabase(undefined, async ({ connectAsUser }) => {
+        const upgrade = preparePostgres(connectAsUser('public'), {
+          ...APP,
+          migrationsFolder: later,
+          backup,
+        });
+        await expect(upgrade).rejects.toMatchObject({ name: 'PostgresQueryError', code: '42P01' });
       });
     });
   });
@@ -1558,7 +1597,7 @@ describe.skipIf(serverUrl === undefined)('[postgres-durability] real Postgres se
         {
           level: 'warn',
           message: expect.stringContaining('could not be read') as string,
-          fields: { error: 'no answer in time', limitMs: 200 },
+          fields: { problemCode: 'DATABASE-03', error: 'no answer in time', limitMs: 200 },
         },
       ]);
     });
@@ -1723,3 +1762,128 @@ describe.skipIf(serverUrl === undefined)('[database-version] a server with anoth
     });
   });
 });
+
+describe.skipIf(serverUrl === undefined)(
+  '[migrations] a server with only a few places for the app',
+  () => {
+    /** The parts of a start that make connections. The last one closes what is left of them. */
+    async function start(connection: PostgresConnection): Promise<void> {
+      await connection.checkSessions();
+      await connection.exclusively(() => Promise.resolve());
+    }
+
+    it.each([1, 2, 3])('is enough for a start with %i', async (places) => {
+      await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+        await admin.query(`ALTER ROLE ${user} CONNECTION LIMIT ${String(places)}`);
+        await start(connectAsUser());
+      });
+    });
+
+    it('is enough for several starts at once, which take them from each other', async () => {
+      await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+        await admin.query(`ALTER ROLE ${user} CONNECTION LIMIT 2`);
+        const starts = Array.from({ length: 6 }, () => start(connectAsUser()));
+        await expect(Promise.all(starts)).resolves.toBeDefined();
+      });
+    });
+
+    it('stops a start when no place comes free', async () => {
+      await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+        await admin.query(`ALTER ROLE ${user} CONNECTION LIMIT 0`);
+        await expect(start(connectAsUser(undefined, 600))).rejects.toMatchObject({
+          problemCode: 'START-09',
+          message: expect.stringContaining(
+            'has no free place for another connection (53300)',
+          ) as string,
+          origin: { error: 'DatabaseError', code: '53300' },
+        });
+      });
+    });
+  },
+);
+
+describe.skipIf(serverUrl === undefined)(
+  '[migrations] poolers with sessions on a real server',
+  () => {
+    /** Also gives a way to count what is left in the database: the tables of the app, and locks. */
+    async function withSharedServer(
+      options: PoolerOptions,
+      poolers: number,
+      sessionsOfEach: number,
+      run: (url: string, left: () => Promise<unknown>) => Promise<void>,
+    ): Promise<void> {
+      await withServerDatabase(async (_connect, direct) => {
+        const watcher = new pg.Client({ connectionString: direct });
+        await watcher.connect();
+        const left = async (): Promise<unknown> =>
+          (
+            await watcher.query(`SELECT
+            (SELECT count(*)::int FROM pg_locks WHERE locktype = 'advisory' AND database =
+              (SELECT oid FROM pg_database WHERE datname = current_database())) AS locks,
+            (SELECT count(*)::int FROM pg_tables WHERE tablename = 'account') AS tables`)
+          ).rows[0];
+        try {
+          await withServerSessions(direct, poolers * sessionsOfEach, (sessions) =>
+            withPoolers(
+              Array.from({ length: poolers }, (_, index) =>
+                sessions.slice(index * sessionsOfEach, (index + 1) * sessionsOfEach),
+              ),
+              options,
+              (url) => run(url, left),
+            ),
+          );
+        } finally {
+          await watcher.end();
+        }
+      });
+    }
+
+    describe.each(['last used', 'in turn'] as const)('that give out the one %s', (next) => {
+      it.each([
+        [1, 4],
+        [2, 2],
+        [3, 2],
+      ])(
+        'are fine when each connection keeps its session (%i with %i sessions)',
+        async (poolers, count) => {
+          const options = { mode: 'session', next } as const;
+          await withSharedServer(options, poolers, count, async (url, left) => {
+            const logger = new RecordingLogger();
+            for (const _start of ['first', 'second', 'third']) {
+              await (await openDatabase({ url, ...APP, logger })).close();
+            }
+            expect(logger.entries).toEqual([]);
+            await vi.waitFor(async () => {
+              expect(await left()).toEqual({ locks: 0, tables: 1 });
+            });
+          });
+        },
+      );
+
+      it.each([
+        [1, 2],
+        [1, 3],
+        [2, 1],
+        [2, 2],
+        [3, 1],
+        [3, 2],
+      ])(
+        'stop each start when a connection has it only for a transaction (%i with %i sessions)',
+        async (poolers, count) => {
+          const options = { mode: 'transaction', next } as const;
+          await withSharedServer(options, poolers, count, async (url, left) => {
+            const start = (): Promise<unknown> =>
+              openDatabase({ url, ...APP, logger: new RecordingLogger() });
+            const refusal = ownWords('START-21', 'Set pool_mode = session');
+            await expect(start()).rejects.toMatchObject(refusal);
+            // Several at once take sessions from each other.
+            for (const outcome of await Promise.allSettled([start(), start(), start()])) {
+              expect(outcome).toMatchObject({ status: 'rejected', reason: refusal });
+            }
+            expect(await left()).toEqual({ locks: 0, tables: 0 });
+          });
+        },
+      );
+    });
+  },
+);

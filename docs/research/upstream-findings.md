@@ -47,6 +47,7 @@ CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`,
 ## 3. State and files
 
 - `FDB_HOME/state.json` is the main file. Beside it: `state.bak` (previous save), `state.lock` (flock, 10 second wait, then exit 1), `mail.json` and `outbox/`.
+- **It closes `outbox/` itself** (mode 0700) when others can look into it, as after a restore without permissions, and stops when it cannot. A job may not do that in the sandbox, so the launcher does it before (tested: `mcp/live-upstream.test.ts`). It looks at no other mode except that of `FDB_HOME`, which has to be closed for writing by others.
 - Keys include: `profile`, `brokers`, `requests`, `mail`, `lists`, `letters_warning_accepted`, `skip`, `to_read`, `business`, `simplelogin`, `registered`, `avoid_apps`.
 - **There is no schema version.** Nothing is migrated on upgrade; new keys are added (`lists` was the only new key between 3 Dec and 28 Dec).
 - **Keys that this version does not know are kept when it saves**, at the top level and in a request. So a state that a later version wrote does not lose them, but whether a later version changes the meaning of a known key can only be seen when it exists.
@@ -163,6 +164,8 @@ What `business on` and `fdb_business` do. Covered by `packages/upstream-adapter/
 
   Going from people-search sites to all brokers adds 667 to 749. That number depends on the switch: in the UK it is 707, and 715 with the switch on. Of the 2,926 pairs of places, 225 have the same three numbers.
 
+- **The three numbers of each place are in `jurisdictions.generated.json`, under `companies`.** Upstream's own check for first letters (`tracker.eligible_first`) counts them, for a person who gives only the place. `jurisdictions/live-upstream.test.ts` compares them for nine places with the letters and forms that upstream really writes. On 30 December 2026 all 77 were equal (measured).
+- **With a full address they are a few off.** Upstream holds some brokers back until it knows the country or the state. Counted for 304 addresses, a choice reaches at most 6 companies more than the number of the place, or 1 fewer. A change of the choice adds at most 5 more than the difference, or 2 fewer. Only "Anywhere else", "Another US state" and the EU choice are affected (measured).
 - **The number that `fdb_business` gives is not that number.** Its `companies` counts the sellers of all places together, 29 to 32 of them, and most do not apply to the person. So the app cannot show it as "how many more".
 - **With people-search sites only, it adds nobody.** `fdb_write_letters` with `type` `people-search` leaves these companies out, whatever was chosen. The type `work-contacts` writes to them, and to more than 100 others as well (measured).
 - **Off again, their unsent first letters are thrown away** (measured). Letters that went stay, and their requests go on (read).
@@ -281,6 +284,8 @@ With outside network blocked and logged:
 - `checkform` reads broker form pages: `https` only, on the broker's own domain or one of a few privacy form services, and never an address on a private network. **It refuses to work through an HTTPS proxy** (read), so it cannot be used if outgoing traffic is limited with one.
 - `status`, `list`, `letters`, `reply` and `send` (apart from mail) make no outside connection.
 - A strict egress allow-list is practical: the user's mail hosts and `cppa.ca.gov`.
+
+**In the sandbox.** The live tests run the pinned release from its unpacked folder, with the system's own Python and without `site`, and end it when it tries something that a job may not do ([decision 0009](../architecture/decisions/0009-job-sandbox.md)). It tries nothing of that kind: it starts no program, needs no file outside its package, the folder of the person and those of the system that are listed there, and opens no other sockets than those to the registry and the mail servers. The same goes for the commands that the tests run. `checkform` and `update` were not tried.
 
 ## 9. Mail transports and credentials
 

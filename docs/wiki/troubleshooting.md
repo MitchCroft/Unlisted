@@ -10,6 +10,7 @@ The code is in the log, under `problemCode`. With Docker Compose, `docker compos
 
 ```json
 {
+  "time": "2026-12-30T08:15:42.120Z",
   "level": "error",
   "message": "Unlisted server did not start",
   "reason": "PORT must be a whole number from 1 to 65535, without quotes",
@@ -17,7 +18,7 @@ The code is in the log, under `problemCode`. With Docker Compose, `docker compos
 }
 ```
 
-In the log it is on one line. `reason` says what is wrong this time, and names the setting. It never repeats the value, so you can show the entry to somebody who helps you.
+In the log it is on one line. `time` is when it was written. The `Z` at its end means UTC, which can be some hours away from your clock. `reason` says what is wrong this time, and names the setting. It never repeats the value, so you can show the entry to somebody who helps you.
 
 When the system or another program such as Postgres has refused something, the entry can also have `error`, the kind of error, and `code`, the name that the other program has for it. The words of the other program are not in the log, because they can repeat a password, an address or a path.
 
@@ -56,9 +57,24 @@ Never delete the database to make a message go away.
 
 A page that anybody can open, such as the one to sign in, shows `APP-01` for every problem with the server, so that strangers do not learn what is wrong.
 
-**How to check.** If you saw the code on a page, look in the log for the entry from the same moment. `docker compose logs --timestamps` puts the time in front of each entry. A `Z` at its end means UTC, which can be some hours away from your clock. If your log shows no times, begin with the newest entries. If `problemCode` is another one there, look that one up. Otherwise `message` in that entry says what failed, and `error` what kind of error it was. Look at the entries just before it too. If it began after you changed something, look at that first.
+If `message` is `Unlisted server crashed, because nothing caught an error`, the whole app has ended, and not only what it was doing at that moment. What somebody was saving then can be missing. Docker starts the app again if the compose file says `restart: unless-stopped`. Otherwise, start it yourself.
+
+**How to check.** If you saw the code on a page, look in the log for the entry from the same moment. `time` in each entry says when it was written, in UTC, which can be some hours away from your clock. If `problemCode` is another one there, look that one up. Otherwise `message` in that entry says what failed, and `error` what kind of error it was. `places`, if it is there, names the files and lines of Unlisted's own code where it happened. Look at the entries just before it too. If it began after you changed something, look at that first.
 
 **How to fix it.** If nothing explains it, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new. Give the entry from the log and what happened before it. Leave out names, addresses and passwords.
+
+### APP-02: Unlisted did not stop cleanly
+
+**What it means.** When Unlisted is told to stop, it finishes the requests that it is working on, and then closes the database. It takes at most 8 seconds for that, because Docker ends a container by force after 10. This time something took longer, or failed. The database is not damaged: it undoes a change that was not finished. But what somebody was saving at that moment can be missing.
+
+**How to check.** `message` says what it was:
+
+- `Cut the connections that were still open when the server had to stop`: a request was not finished after 5 seconds. The database can be slow, or somebody's connection. If `Unlisted server stopped` comes after it, the rest went as it should.
+- `The server did not close in time, although its connections were cut`: this should not happen, and nobody has seen it yet.
+- `Unlisted server did not stop cleanly` or `Could not close the database when the server stopped`: `reason` says which part did not close. `error` and `code`, if they are there, say what kind of error it was.
+- `Could not close the database after a failed start`: the entry after it says why the server did not start. Look up its code, because that is the real problem.
+
+**How to fix it.** Start the app again. If it starts, there is nothing more to do, and whoever was saving something looks whether it is there. With SQLite, leave the files beside `unlisted.db` where they are: the last changes can still be in them. If it happens each time that you stop the app, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new.
 
 ## The copies of the database
 
@@ -189,6 +205,77 @@ ALTER DATABASE unlisted SET default_transaction_isolation = 'read committed';
 
 If the answer is still another one, it is set for the user, which counts more. Then do the same with `ALTER ROLE` and the name of the user. Start the app again afterwards. The entry in the log keeps coming, once for each start, for as long as something refuses.
 
+### DATABASE-02: A connection to the database fails, or the database does not answer
+
+**What it means.** So far, one entry in the log has this code. When Unlisted starts, it opens four connections to Postgres for a moment, and this time it got fewer. `opened` says how many. The app goes on. But it uses up to 10 connections when several people work with it at the same time, and if there is no place for one then, what it was needed for fails. `reason` says why there was none:
+
+| In `reason`                        | What it usually means                                                                                      |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `has no free place`                | All places are in use at the moment. With `08P01`, a pooler such as PgBouncer said so. Otherwise Postgres. |
+| `no connection to Postgres within` | A pooler took the connection, but all of its own to Postgres are in use, or Postgres gives it no more.     |
+
+A start that gets no connection at all has START-09.
+
+**How to check.** Postgres keeps a few places for administrators, so ask as one. The first command shows how many connections there can be, and who has them now. The second one shows whether a user or a database has a limit of its own:
+
+```sh
+psql "postgres://postgres@127.0.0.1:5432/postgres" -c "show max_connections" -c "select datname, usename, count(*) from pg_stat_activity where usename is not null group by 1, 2 order by 3 desc"
+psql "postgres://postgres@127.0.0.1:5432/postgres" -c "select rolname, rolconnlimit from pg_roles where rolconnlimit <> -1" -c "select datname, datconnlimit from pg_database where datconnlimit <> -1"
+```
+
+For PgBouncer, ask its own console, with a user from its setting `admin_users`. `max_client_conn` is how many connections it takes, and `default_pool_size` how many it makes to Postgres for one user and one database. In the last table, `cl_waiting` counts the ones that wait:
+
+```sh
+psql "postgres://admin@127.0.0.1:6432/pgbouncer" -c "show config" -c "show pools"
+```
+
+**How to fix it.** Make room for 10 connections of Unlisted beside those of everybody else, and start the app again:
+
+- If the user or the database has a limit of its own, an administrator of Postgres can take it away:
+
+  ```sql
+  ALTER ROLE unlisted CONNECTION LIMIT -1;
+  ALTER DATABASE unlisted CONNECTION LIMIT -1;
+  ```
+
+- If all places of Postgres are in use, end programs that keep more than they need. Or allow more, and restart Postgres:
+
+  ```sql
+  ALTER SYSTEM SET max_connections = 200;
+  ```
+
+- For PgBouncer, raise the number in `pgbouncer.ini`, and let it read the file again, as START-21 shows. From version 1.24 on, a user or a database can also have a limit there: `max_user_client_connections` and `max_db_client_connections`. None of this helps while the log of PgBouncer says `server login failed` with `too many` or `connection slots`: then Postgres gives it no more connections, and the points above make room.
+
+### DATABASE-03: Postgres may lose changes that it has confirmed
+
+**What it means.** When Postgres says that a change is saved, it should still be there after a crash or a power cut. That is only certain while three of its settings are on: `synchronous_commit`, `fsync` and `full_page_writes`. `message` says which one is off, and for whom. If the start of a job is lost in a crash, the job can run a second time, and data brokers can be written to twice. Without `fsync` or `full_page_writes`, a crash can also damage the whole database.
+
+If `message` says that the settings could not be read, Unlisted does not know whether one is off. In both cases the app goes on, and says it again at the next start.
+
+**How to check.** Ask with the same address as the app, also with what stands after a `?` in it, but without the password:
+
+```sh
+psql "postgres://unlisted@127.0.0.1:5432/unlisted" -c "select name, setting, source from pg_settings where name in ('synchronous_commit', 'fsync', 'full_page_writes')"
+```
+
+If `setting` is `off` nowhere, see whether `message` names `PGOPTIONS`. This command cannot show what that variable does, so look for it in the environment of the app, for example in the compose file. If `message` does not name it, there is nothing to fix.
+
+**How to fix it.** Turn on what is off, in the place that `source` names, and start the app again. `fsync` and `full_page_writes` can only be set for the whole server.
+
+| `source`             | What turns it on                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `client`             | Take the setting out of the options in `DATABASE_URL`, or out of the variable `PGOPTIONS` of the app.                    |
+| `user`               | `ALTER ROLE unlisted SET synchronous_commit = on;`                                                                       |
+| `database user`      | `ALTER ROLE unlisted IN DATABASE unlisted SET synchronous_commit = on;`                                                  |
+| `database`           | `ALTER DATABASE unlisted SET synchronous_commit = on;`                                                                   |
+| `global`             | As an administrator of Postgres: `ALTER ROLE ALL SET synchronous_commit = on;`                                           |
+| `configuration file` | As an administrator of Postgres: `ALTER SYSTEM SET fsync = on;`, with the name of yours, then `SELECT pg_reload_conf();` |
+| `command line`       | Take it out of the command that starts Postgres, for example in the compose file, and restart Postgres.                  |
+
+If `fsync` was off, also run `sync` on the computer of Postgres afterwards, or restart that computer. Then what was saved until now gets to the disk too.
+
+Some providers turn `fsync` or `full_page_writes` off because their storage does not need them. Then leave them as they are. The entry keeps coming. The file system ZFS needs `fsync`, but not `full_page_writes`.
+
 ## The disk with your data
 
 ### DISK-01: The disk with the data is full or read-only, or refuses the app
@@ -225,6 +312,90 @@ findmnt -T /path/to/the/folder
 - `EROFS`: in a compose file, take `:ro` off the end of the line under `volumes:`. If it is not there, the disk may have a fault.
 - `ENOSPC`, `SQLITE_FULL`, or no code: make room on the disk, or let the user have more of it. In the folder with the data, delete nothing but old copies of the database. The end of BACKUP-01 says which ones to keep, and how to delete the others.
 - `EIO`, or a code that begins with `SQLITE_IOERR`: look first whether the disk is full. If it is not, copy the whole folder to another disk, while it can still be read. The app must not run while you do that: a copy that is made while it saves something can be of no use. Then look at the cable or the network, and replace the disk if it happens again.
+
+## Jobs
+
+Unlisted writes letters, sends them and reads replies with another program, and starts it anew for each piece of work. That is a job. Each job gets limits: it can use the folder of one person and the ports of their mail servers, and nothing else on this computer. So a mistake or bad code in that program does not reach the other people, the app or its database. A job that cannot be limited does not start.
+
+### JOB-01: This system cannot limit what a job can do
+
+**What it means.** The system lacks something that the limits need. No job can start, so no letters are written or sent and no replies are read. Nothing is lost. `reason` in the same entry says what is missing:
+
+- `Landlock, which limits files, is not part of this kernel`: Landlock is the part of Linux that limits files. It came with Linux 5.13, and some newer kernels are built without it, such as those of Raspberry Pi OS.
+- `Landlock, which limits files, is too old in this kernel`: it is there, but cannot do what the limits need.
+- `Landlock, which limits files, is switched off on this system`: the kernel has it, but it was not switched on when the computer started.
+- `jobs run only on 64-bit Linux, on an Intel, AMD or ARM processor`: this is another system.
+- `jobs need glibc, and this system has another C library`: this happens on Alpine Linux, or in an image that is made from it.
+- `this kernel cannot filter system calls`: the kernel was built without another part that the limits need.
+
+**How to check.** `reason` is what the kernel itself answered, so it counts more than anything below. To see it for yourself, run this on the computer that runs Unlisted, not in the container, because a container uses the kernel of that computer:
+
+```sh
+uname -srm
+grep LANDLOCK= /boot/config-"$(uname -r)"
+cat /sys/kernel/security/lsm
+```
+
+- The first line shows the version of Linux and the processor.
+- The second one tells whether the kernel was built with Landlock. `CONFIG_SECURITY_LANDLOCK=y` means yes, and nothing at all means no. If the file does not exist, try `zcat /proc/config.gz | grep LANDLOCK=`. Some systems have neither.
+- The third one lists what is switched on, and `landlock` has to be in it. If the file does not exist, that says nothing about Landlock: some systems do not show it. Then go by `reason`.
+
+**How to fix it.** It depends on `reason`:
+
+- Not part of this kernel, or too old: if Linux is older than 5.13, update the system. If it is newer, the kernel was built without Landlock, and no setting adds it. You need another kernel that has it, or another system. On a Raspberry Pi, for example, Ubuntu has it with all its updates. From Linux 6.7 on, the limits also cover network ports.
+- Not part of this kernel, although the second command shows `=y`: something between the app and the kernel can refuse it, such as an old version of Docker. Update that.
+- Switched off: add it to the setting `lsm=` that the kernel starts with. Take the list that the third command has shown, put `landlock,` in front of it, and start the computer again. How to change that setting depends on your system. This helps only here.
+- Another C library, or a system that is not Linux: run Unlisted on a system that has what is needed, or in a virtual machine with one.
+
+### JOB-02: A job cannot be started with its limits
+
+**What it means.** The system has what the limits need, but this job could not be started with them. Most often a file is missing, or a folder has the wrong owner. `reason` in the same entry says what is wrong:
+
+- `Could not start`, with a path: Python is not there, or cannot be run. The name after the path is the system's own, such as `ENOENT` for a missing file.
+- `this Python lacks a module that the launcher needs`: only a part of Python is installed, as with the package `python3-minimal` of Debian and Ubuntu.
+- `Python could not open the launcher, which is a part of Unlisted`: a file of the app is missing, or the user that the app runs as may not read it.
+- `something that the job has to read is missing`: the folder with the other program, or the file with the certificates for mail servers, is not where the settings say.
+- `the job's folder must belong to its user and be closed to all others`: the folder of a person belongs to another user than the one that the app runs as, or others may open it. This can happen after a backup was restored or files were copied.
+- `a folder in the job's folder belongs to another user`: the same, for the folder `outbox` inside the folder of a person.
+- `could not close the folders in the job's folder`: the app may not open or change that `outbox`. One reason is a disk that can only be read. `EUCLEAN` means that the disk has to be repaired.
+- `the job's folder and what the job may read must lie apart`: one of the paths above lies inside the folder of a person, or the other way round.
+- `could not`, with another step and a name such as `EPERM`, or `the limits do not hold`: the system refused to set a limit, or said that it did and does not keep to it.
+- Anything else is probably a mistake in Unlisted.
+
+**How to check.** For a folder with the wrong owner, look at the folders of the people. They are in `people`, in the folder that `DATA_ROOT` names:
+
+```sh
+sudo ls -ln /path/to/the/data/people
+```
+
+Each line has to begin with `drwx------`, and the third thing in it has to be the number of the user that the app runs as. The names of these folders are not the names of people, but do not show them to anybody all the same.
+
+For a missing file, look whether it is at the path that the setting has. In a container, that is a path inside the container.
+
+Other folders in there stop nothing. If one belongs to another user, the log has a warning without a code, "The app may not change a folder inside a person's folder", and the jobs go on. Some backup programs and storage devices make such folders by themselves, and you can leave them.
+
+**How to fix it.** It depends on `reason`:
+
+- A missing file: correct the path, or put the file there. If it is a part of Unlisted, install the app again.
+- Only a part of Python: install all of it. On Debian and Ubuntu, that is the package `python3`.
+- The wrong owner or rights: give the folders back to the user that the app runs as, and close them to others. Replace `1000` with the number of that user:
+
+  ```sh
+  sudo chown -R 1000 /path/to/the/data/people
+  sudo chmod -R u+rwX,go= /path/to/the/data/people
+  ```
+
+- A limit that the system refuses or does not keep to: some hosts run containers on a kernel of their own that does not know these limits, or forbid them in their settings. Try Unlisted on an ordinary Linux. If that is what you have, [report it](https://github.com/MitchCroft/Unlisted/issues) with the entry from the log.
+
+## Mailboxes
+
+### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses
+
+**What it means.** Somebody has saved a mailbox whose server for sending or for reading has the same port as Unlisted itself, or as its database. A job may connect only to the ports of its mailbox, and it can do that on any computer, also on this one. With such a port it could reach the app or the database, so it does not start. `reason` says whether it is the port for sending or for reading mail.
+
+**How to check.** Compare the port in the settings of that mailbox with `PORT`, and with the port in `DATABASE_URL`. Without a number there, Unlisted uses 3000 and Postgres 5432.
+
+**How to fix it.** Most often the port is a typing mistake. The page of your mail provider says which one is right. Usual ones are 465 or 587 for sending, and 993 for reading. If the mail server really listens on that port, give Unlisted or the database another one.
 
 ## Starting the server
 
@@ -379,6 +550,8 @@ networks:
 | `not as Postgres does`             | Postgres: another program answers on that port, or Postgres is just starting.     |
 | `ENOTFOUND`                        | Postgres: there is no computer with that name.                                    |
 | `57P03`                            | Postgres: it is still starting.                                                   |
+| `has no free place`, `53300`       | Postgres, or a pooler such as PgBouncer: all places are in use. See DATABASE-02.  |
+| `08P01` without these words        | A pooler refuses the user, password, database or an option. Its log says which.   |
 | `28P01`                            | Postgres: the user name or the password is wrong.                                 |
 | `Postgres asks for a password`     | Postgres: the address has no password, or an empty one.                           |
 | `28000`                            | Postgres: the user may not sign in from the app's address.                        |
@@ -410,6 +583,8 @@ The second command asks for the password.
 - The password can be missing because the address takes it from a variable that has no value. `docker compose config` shows that.
 - A special character in the password, such as `/` or `%`, can lead to `ENOTFOUND` or `28P01`. START-15 says how to write it.
 - `57P03`: wait a moment, and start the app again.
+- `has no free place`: the app has already asked again for about 10 seconds. If the first answer alone took longer, as from PgBouncer in front of a full Postgres, it asked only once. DATABASE-02 says how to make room.
+- `08P01`, and the log of the pooler says `unsupported startup parameter`: take that option out of `DATABASE_URL`, or out of the variable `PGOPTIONS` of the app.
 - `28000`: the file `pg_hba.conf` of Postgres says who may sign in from where.
 - `not as Postgres does`: look at the port in the address. If it is the one of Postgres, wait a moment, and start the app again.
 - `42501`: START-18 says how to give the user what it needs.
@@ -523,7 +698,7 @@ You can also do it by hand, in this order. `%` comes first, because the others b
 
 The last one is for a compose file, where Docker takes a `$` for the beginning of a name. Leave the `:` and the `@` between the parts of the address as they are.
 
-For Postgres with TLS, put `?sslmode=verify-full` after the name of the database. If you made its certificate yourself, add `&sslrootcert=` and the path of the file with the certificate that signed it.
+For Postgres with TLS, put `?sslmode=verify-full` after the name of the database. If you made its certificate yourself, add `&sslrootcert=` and the path of the file with the certificate that signed it. The certificate must be for the host name in the address. Otherwise the start ends with START-09 and the code `ERR_TLS_CERT_ALTNAME_INVALID`.
 
 If the name of your database has an `@`, `%40` does not work there: the app would look for a database with `%40` in its name, and stop with START-09 and `3D000`. Leave the `@` as it is, and write the server and the login after the `?`, as in `postgres:///my@database?host=postgres&port=5432&user=unlisted&password=…`. There, the user and the password also need `%26` for `&` and `%2B` for `+`. The command above does that too.
 
@@ -603,6 +778,37 @@ If `reason` names an `ownership` that is missing, or says that the user may not 
 - `The database has broken references`: there was no upgrade to do.
 
 **How to fix it.** In the first case, run the version of Unlisted that you used before, and [report the problem](https://github.com/MitchCroft/Unlisted/issues), without names or addresses. In the other two, [go back to a backup](#before-you-go-back-to-a-backup) from before the entries were lost. The copy that the app made for this upgrade has the same fault.
+
+### START-21: A pooler shares the connections to Postgres in a way that Unlisted cannot work with
+
+**What it means.** For Postgres only. A pooler, such as PgBouncer, is a program between apps and Postgres that shares a few connections between many. Unlisted needs one for itself as long as it is connected (`pool_mode = session`). Your pooler gives it to somebody else after each transaction (`pool_mode = transaction` or `statement`). Two starts of the app could then not keep out of each other's way, and one of them would wait for ever. The app has stopped before it changed anything in the database.
+
+**How to check.** For PgBouncer, ask its own console, with a user from its setting `admin_users`. Look at `pool_mode`, at the end of the line with the database and the user of Unlisted:
+
+```sh
+psql "postgres://admin@127.0.0.1:6432/pgbouncer" -c "show pools"
+```
+
+If several poolers share one address, look at each of them. When there are four or more, or only some are in the wrong mode, Unlisted often does not notice. Then there is no code, and a later start can wait for ever: the log stops at `Opening the database`.
+
+**How to fix it.** Do one of these:
+
+- **Set the mode for the database of Unlisted.** Other databases can keep theirs. If several poolers share one address, do this for every one of them. In `pgbouncer.ini`, under `[databases]`, add `pool_mode=session` to its line:
+
+  ```ini
+  [databases]
+  unlisted = host=127.0.0.1 port=5432 dbname=unlisted pool_mode=session
+  ```
+
+  Then let PgBouncer read the file again, and start Unlisted:
+
+  ```sh
+  psql "postgres://admin@127.0.0.1:6432/pgbouncer" -c "reload"
+  ```
+
+  Unlisted has up to 10 connections open at the same time, so `default_pool_size` should be well above that. By itself, it is 20.
+
+- **Connect without the pooler.** Write the host and the port of Postgres itself in `DATABASE_URL`. If you rent the database, your provider may have two addresses: take the one for direct connections, or for the mode session.
 
 ## Saved passwords
 

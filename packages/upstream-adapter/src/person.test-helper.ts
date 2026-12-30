@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
   existsSync,
@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { connect } from 'node:tls';
 import { Secret, type MailboxLogin } from '@unlisted/core';
 import {
@@ -30,41 +30,85 @@ import {
   UpstreamMcpClient,
   upstreamMcpCommand,
   type CallOptions,
+  type JobCommand,
   type ToolArguments,
   type ToolResult,
 } from './mcp/index.js';
+import { anyCommand } from './sandbox/any-command.test-helper.js';
+import { upstreamCommand, type SandboxedJob, type SandboxedUpstream } from './sandbox/index.js';
+import { runUpstreamScript } from './sandbox/run-script.js';
+import { pythonOnThisMachine } from './sandbox/sandbox-for-tests.test-helper.js';
 import { readUpstreamState, type RequestView } from './state/index.js';
 
 const PASSWORD = 'synthetic-app-password';
 const LOGIN = { username: 'zoe@example.org', password: PASSWORD };
 export const EMAIL = LOGIN.username;
 
+/** Upstream as the app starts it: through the launcher, and in the strict form, where a refusal ends it. */
 export interface Installation {
-  readonly python: string;
+  /** Starts its MCP server. */
+  readonly mcp: JobCommand;
+  /** Starts one of its own commands. */
+  readonly run: (...args: readonly string[]) => JobCommand;
+  /**
+   * Runs Python that can import the package, in a sandbox of its own, and gives the JSON that it prints.
+   * It gets these variables unchecked, also those that the app refuses.
+   */
+  readonly ask: (code: string, environment?: Readonly<Record<string, string>>) => Promise<unknown>;
   readonly remove: () => void;
 }
 
 /**
- * A virtual environment that finds the unpacked wheel, so upstream is started as the app does it.
- * `startUp` is Python that runs before upstream, to stand in for a system that behaves differently.
+ * Upstream from the folder of its unpacked wheel. `startUp` is Python that runs before upstream, in the
+ * same process and with the same limits, to stand in for a system that behaves differently.
  */
 export function installUpstream(directory: string, startUp?: string): Installation {
-  const installation = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-upstream-')));
-  execFileSync('python3', ['-I', '-m', 'venv', '--without-pip', installation]);
-  const [version = ''] = readdirSync(join(installation, 'lib'));
-  const packages = join(installation, 'lib', version, 'site-packages');
-  writeFileSync(join(packages, 'upstream.pth'), `${directory}\n`);
-  if (startUp !== undefined) {
-    writeFileSync(join(packages, 'start_up.py'), startUp);
-    writeFileSync(join(packages, 'start_up.pth'), 'import start_up\n');
-  }
+  const python = pythonOnThisMachine();
+  if (python === undefined) throw new Error('These tests need python3');
+  const scripts = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-upstream-')));
+  const upstream: SandboxedUpstream = {
+    python,
+    packageFolder: resolve(directory),
+    ownPorts: [],
+    acceptWeaker: false,
+    strict: true,
+  };
+  const started = join(scripts, 'start_up.py');
+  if (startUp !== undefined) writeFileSync(started, startUp + THEN_UPSTREAM);
+  const run = (...args: readonly string[]): JobCommand => {
+    const what: SandboxedJob['run'] =
+      startUp === undefined
+        ? { kind: 'module', name: 'fuck_data_brokers', arguments: args }
+        : { kind: 'script', name: started, arguments: args };
+    return (environment) => upstreamCommand(upstream, what, environment);
+  };
+  let asked = 0;
   return {
-    python: join(installation, 'bin', 'python'),
+    mcp: startUp === undefined ? upstreamMcpCommand(upstream) : run('mcp'),
+    run,
+    ask: (code, environment = {}) => {
+      asked += 1;
+      const script = join(scripts, `ask_${String(asked)}.py`);
+      writeFileSync(script, code);
+      const { packageFolder: upstreamDirectory } = upstream;
+      return runUpstreamScript({
+        python,
+        script,
+        upstreamDirectory,
+        environment,
+        timeoutMs: 30_000,
+      });
+    },
     remove: () => {
-      rmSync(installation, { recursive: true });
+      rmSync(scripts, { recursive: true });
     },
   };
 }
+
+const THEN_UPSTREAM = `
+import runpy
+runpy.run_module('fuck_data_brokers', run_name='__main__', alter_sys=True)
+`;
 
 /**
  * For `installUpstream`: the disk is full from the moment that this method of a mail connection is done,
@@ -162,7 +206,7 @@ export class Person {
   refusedByTheApp: Readonly<Record<string, string>> = {};
 
   private constructor(
-    private readonly python: string,
+    private readonly upstream: Installation,
     private smtpServer: FakeSmtpServer,
     readonly imap: FakeImapServer,
   ) {
@@ -173,12 +217,12 @@ export class Person {
 
   /** A person with a profile and these brokers. `cleanUp` is given what removes it all again. */
   static async create(
-    python: string,
+    upstream: Installation,
     cleanUp: (remove: () => Promise<void>) => void,
     { brokers = [], profile = {} }: PersonOptions = {},
   ): Promise<Person> {
     const person = new Person(
-      python,
+      upstream,
       await FakeSmtpServer.start({ login: LOGIN }),
       await FakeImapServer.start({ login: LOGIN }),
     );
@@ -336,10 +380,9 @@ export class Person {
   /** Starts a command whose input stays open but is not a terminal. */
   start(...args: readonly string[]): RunningCommand {
     const started = performance.now();
-    const child = spawn(this.python, ['-I', '-m', 'fuck_data_brokers', ...args], {
-      cwd: this.home,
-      env: buildJobEnvironment(this.job),
-    });
+    const environment = buildJobEnvironment(this.job);
+    const { program, args: all } = this.upstream.run(...args)(environment);
+    const child = spawn(program, all, { cwd: this.home, env: environment });
     let output = '';
     for (const stream of [child.stdout, child.stderr]) {
       stream.setEncoding('utf8').on('data', (text: string) => {
@@ -390,10 +433,12 @@ export class Person {
   }
 
   private session(name: string, args: ToolArguments, options?: CallOptions): Promise<ToolResult> {
-    const { program, args: programArgs } = upstreamMcpCommand(this.python);
     const variables = Object.entries(this.refusedByTheApp).map(([key, value]) => `${key}=${value}`);
     return new UpstreamMcpClient({
-      command: { program: '/usr/bin/env', args: [...variables, program, ...programArgs] },
+      command: (environment) => {
+        const { program, args: all } = this.upstream.mcp(environment);
+        return anyCommand('/usr/bin/env', [...variables, program, ...all]);
+      },
       logger: new RecordingLogger(),
     }).withSession(this.job, (session) => session.callTool(name, args, options), NEVER_STOPS);
   }
@@ -407,7 +452,8 @@ export class Person {
         FDB_SMTP_SECURITY: 'starttls',
         FDB_SMTP_USER: EMAIL,
         FDB_SMTP_PASS: PASSWORD,
-        FDB_IMAP_HOST: `localhost:${String(this.imap.port)}`,
+        FDB_IMAP_HOST: 'localhost',
+        FDB_IMAP_PORT: String(this.imap.port),
         FDB_MAIL_CA_FILE: this.certificates,
         ...this.settings,
       },

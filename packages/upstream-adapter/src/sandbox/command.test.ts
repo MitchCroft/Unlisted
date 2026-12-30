@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { sandboxedCommand, type SandboxedJob } from './command.js';
+import type { UpstreamMcpClientOptions } from '../mcp/index.js';
+import { sandboxedCommand, type SandboxCommand, type SandboxedJob } from './command.js';
+import type { runToEnd } from './run-to-end.js';
 
 const JOB: SandboxedJob = {
   python: '/usr/bin/python3',
@@ -24,6 +26,18 @@ describe('[isolation-rule-5] the command that starts a job in the sandbox', () =
       startedBy: process.pid,
     });
     expect(args).toHaveLength(5);
+  });
+
+  // Its fields are all that a job can have in common with another program. `npm run typecheck` fails here
+  // when an object with these fields is enough for one of the two that start processes.
+  it('is the only one that can be started', () => {
+    type OtherProgram = Pick<SandboxCommand, 'program' | 'args'>;
+    type Takes<T> = OtherProgram extends T ? true : false;
+    const isTaken: readonly [
+      Takes<Parameters<typeof runToEnd>[0]>,
+      Takes<ReturnType<UpstreamMcpClientOptions['command']>>,
+    ] = [false, false];
+    expect(isTaken).toEqual([false, false]);
   });
 
   it('passes on what the operator accepted, and the strict form for tests', () => {
