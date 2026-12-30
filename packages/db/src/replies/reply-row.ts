@@ -156,8 +156,19 @@ export const contentColumns = (
 export const HIGHEST_NUMBER = 2_000_000_000;
 
 /**
+ * What tells a mail from another one with the same id. Its date is not in it: the same mail can have two
+ * when it is in two folders.
+ */
+function whatItSays({ mailId, reply }: SeenMail): string {
+  const { ref, kind, content } = reply ?? {};
+  const { sender, subject, text, isCut, hasAttachments } = content ?? {};
+  const all = [mailId, ref, kind, sender, subject, text, isCut, hasAttachments];
+  return createHash('sha256').update(JSON.stringify(all)).digest('base64url');
+}
+
+/**
  * The rows for the replies in the mails that are new. `newMarks` are the marks of those, `last` is the
- * highest number so far, and `keepsContent` is asked only when there is content.
+ * highest number so far, and `keepsContent` is asked only when there is a reply.
  */
 export function replyRows(
   personId: PersonId,
@@ -167,8 +178,15 @@ export function replyRows(
   keepsContent: () => boolean,
 ): ReplyRow[] {
   const isNew = new Set(newMarks);
+  const said = new Set<string>();
   return mails
-    .filter(({ mailId }) => mailId === undefined || isNew.delete(markOf(mailId)))
+    .filter((mail) => {
+      if (mail.mailId === undefined) return true;
+      const what = whatItSays(mail);
+      if (said.has(what) || !isNew.has(markOf(mail.mailId))) return false;
+      said.add(what);
+      return true;
+    })
     .flatMap(({ reply }) => (reply === undefined ? [] : [reply]))
     .map(({ id, ref, receivedAt, storedAt, kind, content }, index) => ({
       id,
@@ -179,9 +197,7 @@ export function replyRows(
       storedAt,
       class: kind,
       readAt: null,
-      ...contentColumns(
-        content === undefined ? 'not-fetched' : keepsContent() ? content : 'switched-off',
-      ),
+      ...contentColumns(keepsContent() ? (content ?? 'not-fetched') : 'switched-off'),
     }));
 }
 

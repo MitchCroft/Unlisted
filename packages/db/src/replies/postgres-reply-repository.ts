@@ -1,4 +1,4 @@
-import { retentionStep } from '@unlisted/core';
+import { FIRST_LETTERS, retentionStep } from '@unlisted/core';
 import type {
   PersonId,
   Reply,
@@ -10,7 +10,7 @@ import type {
   SeenMail,
   StoppedKeeping,
 } from '@unlisted/core';
-import { and, eq, inArray, isNotNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, lt, or, sql, type Column, type SQL } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { inPortions } from '../requests/request-row.js';
 import * as schema from '../schema/postgres.js';
@@ -102,7 +102,7 @@ export class PostgresReplyRepository implements ReplyRepository {
         .where(
           and(
             eq(reply.personId, personId),
-            ref === undefined ? undefined : eq(reply.requestRef, ref),
+            ref === undefined ? undefined : is(reply.requestRef, ref),
           ),
         )
         .orderBy(reply.receivedAt, reply.number, reply.id),
@@ -160,6 +160,7 @@ export class PostgresReplyRepository implements ReplyRepository {
             CONTENT,
             or(
               lt(storedAt, look.oldSoonBefore),
+              lt(storedAt, FIRST_LETTERS),
               isNotNull(oldNotedAt),
               sql`not isfinite(${storedAt})`,
             ),
@@ -190,9 +191,13 @@ export class PostgresReplyRepository implements ReplyRepository {
 type Transaction = Parameters<Parameters<PostgresDatabase['transaction']>[0]>[0];
 type Changes = Partial<typeof reply.$inferInsert>;
 
+/** Postgres refuses a question with the character 0 in it. Nothing that is stored has it. */
+const is = (column: Column, value: string): SQL =>
+  value.includes('\0') ? sql`false` : eq(column, value);
+
 /** Both have to fit: an id alone may be somebody else's. */
 const itsReply = (personId: PersonId, id: ReplyId): SQL | undefined =>
-  and(eq(reply.id, id), eq(reply.personId, personId));
+  and(is(reply.id, id), eq(reply.personId, personId));
 
 /** Saves for one person take turns, and the person stays until the end. Undefined when there is none. */
 async function lock(

@@ -1,4 +1,4 @@
-import { retentionStep } from '@unlisted/core';
+import { FIRST_LETTERS, retentionStep } from '@unlisted/core';
 import type {
   PersonId,
   Reply,
@@ -191,6 +191,7 @@ export class SqliteReplyRepository implements ReplyRepository {
             CONTENT,
             or(
               lt(storedAt, look.oldSoonBefore),
+              lt(storedAt, FIRST_LETTERS),
               isNotNull(oldNotedAt),
               sql`typeof(${storedAt}) <> 'integer'`,
             ),

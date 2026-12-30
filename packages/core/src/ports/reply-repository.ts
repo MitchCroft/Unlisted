@@ -21,7 +21,7 @@ export interface NewReply {
   /** The time for which the content is kept begins here. */
   readonly storedAt: Date;
   readonly kind: string;
-  /** Undefined when the mail could not be read. */
+  /** Undefined when the mail could not be read, or when nobody wants its content. */
   readonly content: ReplyContent | undefined;
 }
 
@@ -76,10 +76,14 @@ export interface ReplyRepository {
   /**
    * Remembers these mails and stores their replies. A mail that was looked at before is left alone, so
    * several processes can bring the same one at the same moment. The content is left out when the person
-   * wants none to be kept.
+   * wants none to be kept, and the reply says so, also when there was none.
+   *
+   * Two of these mails with the same id are one mail if they say the same, as when it is in two folders.
+   * Otherwise the sender gave two mails the same id, and both replies are stored.
    *
    * Answers with the ids of the replies that were stored now, or undefined when there is no such person.
-   * Fails with an `UnreadableReplyError` when nobody can tell whether the person wants content to be kept.
+   * Fails with an `UnreadableReplyError` when there is a reply to store, and nobody can tell whether the
+   * person wants content to be kept.
    */
   add(personId: PersonId, mails: readonly SeenMail[]): Promise<readonly ReplyId[] | undefined>;
   /** All replies of a person, or those to one request, without their content. */

@@ -22,7 +22,7 @@ export interface ReplyContent {
 
 /** Why there is no content. The mail may still be in the mailbox. */
 export type NoContentBecause =
-  /** The mail could not be read again after upstream had read it. */
+  /** The mail could not be read again after upstream had read it, although its content was wanted. */
   | 'not-fetched'
   /** The person wants no text of replies to be kept. */
   | 'switched-off'

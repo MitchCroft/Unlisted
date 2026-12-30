@@ -67,18 +67,24 @@ export class FakeReplyRepository implements ReplyRepository {
   ): Promise<readonly ReplyId[] | undefined> {
     await Promise.resolve();
     if (!this.isThere(personId)) return undefined;
-    const lookedAt = new Set(this.lookedAt.get(personId));
+    const before = this.lookedAt.get(personId);
+    const lookedAt = new Set(before);
+    const said = new Set<string>();
     const added = new Map<ReplyId, Stored>();
     for (const { mailId, reply } of structuredClone(mails)) {
-      if (mailId !== undefined && lookedAt.has(mailId)) continue;
-      if (mailId !== undefined) lookedAt.add(mailId);
+      if (mailId !== undefined) {
+        const what = JSON.stringify([mailId, reply?.ref, reply?.kind, reply?.content]);
+        if (before?.has(mailId) === true || said.has(what)) continue;
+        said.add(what);
+        lookedAt.add(mailId);
+      }
       if (reply === undefined) continue;
       const { storedAt, content, ...rest } = reply;
       if (this.stored.has(rest.id) || added.has(rest.id)) throw new Error('This id is taken');
-      const kept = this.keepNothing.has(personId) && content !== undefined ? OFF : content;
+      const kept = this.keepNothing.has(personId) ? OFF : (content ?? 'not-fetched');
       added.set(rest.id, {
         personId,
-        reply: { ...rest, readAt: undefined, content: kept ?? 'not-fetched' },
+        reply: { ...rest, readAt: undefined, content: kept },
         storedAt,
         notedAt: undefined,
         isDamaged: false,
@@ -153,6 +159,9 @@ export class FakeReplyRepository implements ReplyRepository {
           break;
         case 'forget-note':
           this.stored.set(id, { ...stored, notedAt: undefined });
+          break;
+        case 'start-again':
+          this.stored.set(id, { ...stored, storedAt: look.now, notedAt: undefined });
           break;
       }
     }

@@ -5,7 +5,7 @@ import type { IdGenerator } from '../ports/id-generator.js';
 import type { Logger } from '../ports/logger.js';
 import type { NewReply, ReplyRepository } from '../ports/reply-repository.js';
 import { asReplyId, type ReplyContent, type ReplyId } from './reply.js';
-import { DEFAULT_KEPT_FOR_DAYS, isKeptFor, lookAt } from './retention.js';
+import { DEFAULT_KEPT_FOR_DAYS, FIRST_LETTERS, isKeptFor, lookAt } from './retention.js';
 
 export interface ReplyKeeperParts {
   readonly repository: ReplyRepository;
@@ -32,7 +32,7 @@ export interface ReadReply {
   readonly receivedAt: Date | undefined;
   /** When the first letter of the request went, if that is known. No answer is older. */
   readonly letterSentAt: Date | undefined;
-  /** Undefined when the mail could not be fetched. */
+  /** Undefined when the mail could not be fetched, or when nobody wants its content. */
   readonly content: ReplyContent | undefined;
 }
 
@@ -40,8 +40,6 @@ export interface ReadReply {
 const MOST_TEXT = 100_000;
 /** No honest mail has a longer sender or subject. */
 const MOST_LINE = 1_000;
-/** Upstream is younger than this, so nobody answered one of its letters before. */
-const FIRST_LETTERS = new Date('2026-01-01T00:00:00Z');
 /** The clocks of two mail servers can differ, and so can their time zones. */
 const CLOCKS_DIFFER_MS = 24 * 60 * 60 * 1000;
 
@@ -76,6 +74,9 @@ export class ReplyKeeper {
    * Stores the replies among these mails, and remembers all of the mails. Then it deletes what is too old.
    * Answers with the replies that are new, each of them only once, however often its mail is brought. The
    * answer is undefined when the person is not there any more.
+   *
+   * Bring all mails with the same id at once: they can be different ones, and after this look the app
+   * takes every mail with that id for one that it knows.
    */
   async save(
     personId: PersonId,

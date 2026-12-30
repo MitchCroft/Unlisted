@@ -1,6 +1,9 @@
 /** 12 months, as docs/design.md says. */
 export const DEFAULT_KEPT_FOR_DAYS = 365;
 
+/** Upstream is younger than this, so nobody answered one of its letters before. */
+export const FIRST_LETTERS = new Date('2026-01-01T00:00:00Z');
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Content is noted this long before its time is over, so that a look once a week still notes it. */
 const NOTED_BEFORE_DAYS = 8;
@@ -45,7 +48,10 @@ export interface ContentAge {
  * Deleting cannot be undone, and the clock of a computer can be wrong by years, for example after its
  * battery was empty. So one look alone deletes nothing: an earlier one has to have noted that the time is
  * nearly over. A clock that is wrong for a few hours notes too much, and the next look with the right time
- * takes that back.
+ * takes that back. Only in the last days, when the note is right, can one wrong look delete too early.
+ *
+ * What was stored while the clock was behind looks older than it is. That is noticed only if the clock was
+ * at a time before there were letters, as after a start without a battery.
  */
 export function retentionStep(
   { storedAt, notedAt }: ContentAge,
@@ -60,6 +66,8 @@ export function retentionStep(
   | 'start-again'
   | 'leave' {
   if (storedAt === undefined) return 'start-again';
+  // Not while the clock is still there: the time would begin again at each look, and never end.
+  if (storedAt < FIRST_LETTERS && now >= FIRST_LETTERS) return 'start-again';
   if (storedAt >= oldSoonBefore) return notedAt === undefined ? 'leave' : 'forget-note';
   if (notedAt === undefined || notedAt > now) return 'note';
   return storedAt < oldBefore && notedAt <= notedUntil ? 'delete' : 'leave';
