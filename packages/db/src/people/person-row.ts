@@ -77,13 +77,23 @@ export const lastConsent = sql<number>`(
   )
 )`;
 
+/** Counting never gets here. After a damaged number above it, the next one can be lower again. */
+const ONLY_BY_DAMAGE = TOO_HIGH / 2;
+
 /**
- * Whether that consent was taken back. The version of the person is another one since then, so in a
- * healthy database it never is.
+ * Whether that consent was taken back, or a later one: whoever takes one back ends all that came before
+ * it. The version of the person is another one since then, so in a healthy database it never is. A
+ * record counts as later only when its consent is there and has a number that counting can reach.
+ * Otherwise a damaged one could stop every new consent.
  */
 export const isTakenBack = sql<unknown>`exists (
   select 1 from consent_taken_back as ended
-  where ended.person_id = person.id and ended.number = ${lastConsent}
+  where ended.person_id = person.id and (
+    ended.number = ${lastConsent}
+    or (ended.number > ${lastConsent} and ended.number < ${ONLY_BY_DAMAGE} and exists (
+      select 1 from consent as its where its.person_id = person.id and its.number = ended.number
+    ))
+  )
 )`;
 
 /** As they are stored, whatever that is. `right` is empty when the account was given none. */
@@ -266,7 +276,7 @@ export function toPerson({ person: row, consent, isTakenBack }: FoundRow): Perso
   if (consent !== null && !isCount(consent.number)) {
     throw new UnreadablePersonError(asPersonId(row.id), 'consent.number');
   }
-  // Either the version went back, or one of the other two numbers is wrong. Nobody can tell which.
+  // Either the version went back, or a number of a consent is wrong. Nobody can tell which.
   if (consent !== null && isTakenBack !== false && isTakenBack !== 0) {
     throw new UnreadablePersonError(asPersonId(row.id), 'person.profile_version');
   }

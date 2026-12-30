@@ -58,10 +58,7 @@ export interface ProfileInput {
 export interface NewPersonInput extends ProfileInput, Partial<PersonSettings> {}
 
 interface BasedOn {
-  /**
-   * `Person.profileVersion` of the details that were on the screen. 0 when there were none, or when
-   * the screen said that they cannot be read.
-   */
+  /** `Person.profileVersion` of the details that were on the screen. 0 when there were none. */
   readonly basedOn: number;
 }
 
@@ -202,8 +199,8 @@ export class People {
    *
    * For a person whose record is damaged this enters them anew, with the settings of a new person. No
    * earlier consent counts after that, even if the details are the same: nobody can tell what it was
-   * given for. A new consent can come with it only from a screen that said so. One that showed details
-   * is from before the damage, and somebody may have taken their consent back since.
+   * given for. A new consent cannot come with it, and nothing is saved then: no version says when the
+   * screen was opened, and somebody may have taken their consent back since. Ask for it afterwards.
    */
   async changeProfile(
     actor: Actor,
@@ -220,8 +217,9 @@ export class People {
     if (!details.ok || !consent.ok) return invalid(details, consent);
 
     const current = await this.read(personId);
-    if (!current.ok && current.reason !== 'unreadable') return current;
-    if (!current.ok && consent.consent !== undefined && input.basedOn !== 0) return current;
+    if (!current.ok && (current.reason !== 'unreadable' || consent.consent !== undefined)) {
+      return current;
+    }
     const profile = current.ok ? current.person.profile : undefined;
     if (profile !== undefined && isSameProfile(profile, details.profile)) {
       if (consent.consent === undefined) return current;
