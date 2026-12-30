@@ -215,6 +215,18 @@ describe('[isolation-rule-5] the environment of the MCP server', () => {
     ]);
   });
 
+  it('[error-codes] logs the code of a problem that has one', async () => {
+    const problem = new UpstreamError('not-finished', 'No answer', 'BROKERS-01');
+    await expect(client().withSession(job, () => Promise.reject(problem))).rejects.toBe(problem);
+    expect(logger.entries).toEqual([
+      {
+        level: 'warn',
+        message: 'Upstream job failed',
+        fields: { failure: 'not-finished', reason: 'No answer', problemCode: 'BROKERS-01' },
+      },
+    ]);
+  });
+
   it('refuses a relative folder', async () => {
     await expect(
       client().withSession({ ...job, home: 'people/p1' }, (session) => session.listTools()),
