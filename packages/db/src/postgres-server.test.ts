@@ -742,18 +742,56 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
     });
   });
 
-  it('says plainly that a step needs a table that was moved out of public', async () => {
+  it.each([
+    {
+      what: 'a table that was moved out of public',
+      change: 'ALTER TABLE person SET SCHEMA own',
+      back: 'ALTER TABLE own.person SET SCHEMA public',
+      searchPath: 'public,own',
+      code: '42P01',
+      advice: 'moved out of the schema public: then move it back',
+    },
+    {
+      what: 'the schema public, which was renamed',
+      change: 'ALTER SCHEMA public RENAME TO renamed',
+      back: 'ALTER SCHEMA renamed RENAME TO public',
+      searchPath: 'renamed',
+      code: '3F000',
+      advice: 'the schema public was renamed: then give it its name back',
+    },
+  ])('says plainly that a step needs $what', async (one) => {
     await withTempFolder(async (later) => {
       await cp(migrationsFolderFor('postgres'), later, { recursive: true });
       await addMigration(later, '9999_later', [
         'ALTER TABLE "job" ADD CONSTRAINT "job_later_fk" FOREIGN KEY ("person_id") REFERENCES "public"."person"("id")',
       ]);
       await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
-        await admin.query('ALTER TABLE person SET SCHEMA own');
+        await admin.query(one.change);
         const upgrade = { migrationsFolder: later, backup };
-        const shown = await refusal('START-10', admin, connectAsUser('public,own'), upgrade);
-        expect(shown).toContain('a step that does not fit this database (42P01): ALTER TABLE job');
-        expect(shown).toContain('moved out of the schema public: then move it back');
+        const error = await refused('START-10', admin, connectAsUser(one.searchPath), upgrade);
+        expect(String(error)).toContain(
+          `a step that does not fit this database (${one.code}): ALTER TABLE job`,
+        );
+        expect(String(error)).toContain('The upgrade was undone');
+        expect(String(error)).toContain(one.advice);
+        expect(error).toHaveProperty('origin', { error: 'PostgresQueryError', code: one.code });
+        await admin.query(one.back);
+        await preparePostgres(connectAsUser('public'), { ...APP, ...upgrade });
+      });
+    });
+  });
+
+  it('gives no such advice for a step that needs nothing in public', async () => {
+    await withTempFolder(async (later) => {
+      await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+      await addMigration(later, '9999_later', ['ALTER TABLE own."missing" ADD COLUMN "one" text']);
+      await withAppDatabase(undefined, async ({ connectAsUser }) => {
+        const upgrade = preparePostgres(connectAsUser('public'), {
+          ...APP,
+          migrationsFolder: later,
+          backup,
+        });
+        await expect(upgrade).rejects.toMatchObject({ name: 'PostgresQueryError', code: '42P01' });
       });
     });
   });
