@@ -20,8 +20,9 @@ import {
  * A handler that has something useful to say sends that reply itself, as in
  * `reply.code(409).send({ ... })`. An error thrown with a `statusCode` keeps only the status.
  *
- * An answer that says that the server failed has a code to look up, and so has its entry in the log: see
- * `problemCodeFor`.
+ * A reply from here that says that the server failed has a code to look up, and so has its entry in the
+ * log: see `problemCodeFor`. A request that comes while the server stops does not get here: Fastify
+ * answers it with 503, and there is no code and no entry.
  *
  * A request that fails through a fault of the server is logged, and so is an `onListen` hook that
  * fails, except for the failures in the two lists below. The app has none of them today. Whoever adds

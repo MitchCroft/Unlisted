@@ -64,12 +64,23 @@ export class ProblemError extends Error {
   }
 }
 
-/** The code to log or show for anything that was thrown, as the field `problemCode`. It never throws. */
+/**
+ * The code to log or show for anything that was thrown, as the field `problemCode`. It never throws, and
+ * what it gives is always in the list, also if an odd object holds something else there.
+ */
 export function problemCodeOf(error: unknown): ProblemCode {
   try {
-    return error instanceof ProblemError ? error.problemCode : 'APP-01';
+    if (error instanceof ProblemError) {
+      // Asked only once: an odd object could give something else the second time.
+      const code: unknown = error.problemCode;
+      if (isProblemCode(code)) return code;
+    }
   } catch {
     // Something that cannot even be asked, which a proxy can bring about.
-    return 'APP-01';
   }
+  return 'APP-01';
+}
+
+function isProblemCode(value: unknown): value is ProblemCode {
+  return typeof value === 'string' && Object.hasOwn(PROBLEM_CODES, value);
 }
