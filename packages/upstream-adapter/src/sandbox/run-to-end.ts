@@ -27,8 +27,9 @@ export interface RunOptions {
 }
 
 /**
- * Runs a command that asks for nothing, and settles once it has ended, also when this killed it. For
- * anything but upstream's own jobs, which could be in the middle of a save.
+ * Runs a command that asks for nothing, and settles once it has ended, also when this killed it. Without a
+ * kill, that is when the programs that it has started have closed its outputs too. For anything but
+ * upstream's own jobs, which could be in the middle of a save.
  */
 export function runToEnd(command: SandboxCommand, options: RunOptions): Promise<Ended> {
   const { folder, environment, input, timeoutMs, stop, mostOutput = Infinity } = options;
@@ -43,6 +44,10 @@ export function runToEnd(command: SandboxCommand, options: RunOptions): Promise<
     const killFor = (why: Ended['killedFor']) => (): void => {
       killedFor ??= why;
       child.kill('SIGKILL');
+      // A program that it has started has the same outputs, and is not killed with it. Nobody reads from that
+      // one any more or waits for it, and it is ended by the system when it writes again.
+      child.stdout.destroy();
+      child.stderr.destroy();
     };
     const collect = (where: keyof typeof printed) => (text: string) => {
       printed[where] += text;
