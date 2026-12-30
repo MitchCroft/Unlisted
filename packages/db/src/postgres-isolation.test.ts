@@ -225,7 +225,7 @@ describe('[database-version] a server or a pooler that is asked for the isolatio
     [
       'the question for the level with FATAL',
       () => {
-        answerToSet = (socket) => void socket.write(refusal('FATAL', '53300'));
+        answerToSet = (socket) => void socket.write(refusal('FATAL', '08P01'));
       },
     ],
     [

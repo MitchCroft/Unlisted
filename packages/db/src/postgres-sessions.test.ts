@@ -186,8 +186,11 @@ describe('[migrations] the processes of the server that the connections talk to'
   });
 
   it('are refused also when there are only two connections, or one that changes', async () => {
-    await expect(check([[1], [1]])).rejects.toEqual(REFUSAL);
-    await expect(check([[1, 2]])).rejects.toEqual(REFUSAL);
+    const logger = new RecordingLogger();
+    await expect(check([[1], [1]], logger)).rejects.toEqual(REFUSAL);
+    await expect(check([[1, 2]], logger)).rejects.toEqual(REFUSAL);
+    // Nothing was missed, so there is nothing to say about the others.
+    expect(logger.entries).toEqual([]);
   });
 
   it('cannot be compared when a connection is lost, and the values stay out of the error', async () => {

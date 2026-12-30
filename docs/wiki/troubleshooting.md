@@ -579,7 +579,7 @@ If `reason` names an `ownership` that is missing, or says that the user may not 
 
 ### START-21: A pooler shares the connections to Postgres in a way that Unlisted cannot work with
 
-**What it means.** For Postgres only. A pooler, such as PgBouncer, is a program between apps and Postgres that shares a few connections between many. Unlisted needs one for itself as long as it is connected (`pool_mode = session`). Your pooler gives it to somebody else after each transaction (`pool_mode = transaction` or `statement`). Two starts of the app could then not keep out of each other's way, and one of them would wait for ever. The app has stopped before it changed anything.
+**What it means.** For Postgres only. A pooler, such as PgBouncer, is a program between apps and Postgres that shares a few connections between many. Unlisted needs one for itself as long as it is connected (`pool_mode = session`). Your pooler gives it to somebody else after each transaction (`pool_mode = transaction` or `statement`). Two starts of the app could then not keep out of each other's way, and one of them would wait for ever. The app has stopped before it changed anything in the database.
 
 **How to check.** For PgBouncer, ask its own console, with a user from its setting `admin_users`. Look at `pool_mode`, at the end of the line with the database and the user of Unlisted:
 
