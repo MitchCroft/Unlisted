@@ -10,7 +10,13 @@ import {
 } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { asPersonId, type PersonId, type RequestRef, type WaitingLetter } from '@unlisted/core';
+import {
+  asPersonId,
+  Secret,
+  type PersonId,
+  type RequestRef,
+  type WaitingLetter,
+} from '@unlisted/core';
 import {
   FakeKnownPeople,
   FakePersonFolders,
@@ -22,7 +28,12 @@ import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient, upstreamMcpCommand } from '../mcp/index.js';
 import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
-import { BROKER_WRITES, describeGatewayContract, type GatewayHarness } from './gateway-contract.js';
+import {
+  BROKER_MAILS,
+  BROKER_WRITES,
+  describeGatewayContract,
+  type GatewayHarness,
+} from './gateway-contract.js';
 
 // The gateway on the real pinned release: the same suite that the fake passes, and what a fake
 // cannot show (docs/research/upstream-findings.md, sections 3 and 5).
@@ -101,6 +112,7 @@ describe
         },
         python = upstream.python,
         whenStarted: () => void = () => undefined,
+        mailCertificates = '/etc/ssl/certs/ca-certificates.crt',
       ): SubprocessUpstreamGateway {
         const client = new UpstreamMcpClient({
           command: upstreamMcpCommand(python),
@@ -125,6 +137,8 @@ describe
               ),
           },
           inherited: { PATH: '/usr/bin:/bin' },
+          logger: new RecordingLogger(),
+          mailCertificates,
         });
       }
 
@@ -148,12 +162,24 @@ describe
         await folders.create(newPerson);
         const reply = (ref: RequestRef, text: string): Promise<unknown> =>
           zoe.call('fdb_read_reply', { ref, text });
+        const domainOf = (ref: RequestRef): string => {
+          const { requests, brokers } = zoe.rawState();
+          const { email } = brokers[String(requests[ref]?.['broker'])] ?? {};
+          return String(email).split('@')[1] ?? '';
+        };
+        let login = zoe.mailbox;
         let onStart: (() => void) | undefined;
         return {
-          gateway: gatewayFor(paths, folders, undefined, () => {
-            onStart?.();
-            onStart = undefined;
-          }),
+          gateway: gatewayFor(
+            paths,
+            folders,
+            undefined,
+            () => {
+              onStart?.();
+              onStart = undefined;
+            },
+            zoe.certificates,
+          ),
           whileNextJobRuns: (doThis) => {
             onStart = doThis;
           },
@@ -172,16 +198,13 @@ describe
             await zoe.call('fdb_mark_sent', { refs: ref });
           },
           brokerAsksFor: async (what, ref) => {
-            const { requests, brokers } = zoe.rawState();
-            const domain = String(brokers[String(requests[ref]?.['broker'])]?.['email']).split(
-              '@',
-            )[1];
+            const domain = domainOf(ref);
             await reply(
               ref,
               {
                 'an ID': BROKER_WRITES['asks for an ID'],
                 'their form': BROKER_WRITES['asks for its form'],
-                'another address': `Please send your request to dpo@${domain ?? ''} instead.`,
+                'another address': `Please send your request to dpo@${domain} instead.`,
               }[what],
             );
           },
@@ -204,6 +227,27 @@ describe
             const before = zoe.delivered.length;
             await zoe.call('fdb_send', { accept_warning: 'yes' });
             return zoe.delivered.slice(before).map(String);
+          },
+          mailbox: () => login,
+          mailFails: async (how) => {
+            if (how === 'wrong-password') login = { ...login, password: new Secret('an old one') };
+            else await Promise.all([zoe.smtp.stop(), zoe.imap.stop()]);
+          },
+          mailServerRefuses: async (containing) => {
+            await zoe.replaceSmtp({
+              recipientAnswer: (address) =>
+                address.includes(containing) ? '553 5.7.1 Sender address rejected' : undefined,
+            });
+            login = zoe.mailbox;
+          },
+          delivered: () => zoe.delivered.map(String),
+          brokerWrites: (what, ref) => {
+            const domain = domainOf(ref);
+            zoe.receive({
+              from: `privacy@${domain}`,
+              subject: `Re: ${ref}`,
+              body: BROKER_MAILS[what],
+            });
           },
         };
       });
