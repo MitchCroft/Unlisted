@@ -13,6 +13,7 @@ const sentences = Object.values(PROBLEM_CODES);
  */
 const KNOWN = [
   'APP-01: Something went wrong that has no code of its own',
+  'APP-02: Unlisted did not stop cleanly',
   'BACKUP-01: Old copies of the database are not removed',
   'BACKUP-02: A copy of the database is damaged or cannot be read',
   'BROKERS-01: The newest list of data brokers cannot be fetched',
@@ -41,6 +42,7 @@ const KNOWN = [
   'START-18: The Postgres user of Unlisted lacks a right, or does not see the tables',
   'START-19: The Postgres database needs a backup before it can be upgraded',
   'START-20: Data in the database belongs to something that is gone',
+  'START-21: A pooler shares the connections to Postgres in a way that Unlisted cannot work with',
   'KEY-01: A saved password or token does not open with this SECRET_KEY',
 ];
 

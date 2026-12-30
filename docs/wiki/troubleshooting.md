@@ -10,6 +10,7 @@ The code is in the log, under `problemCode`. With Docker Compose, `docker compos
 
 ```json
 {
+  "time": "2026-12-30T08:15:42.120Z",
   "level": "error",
   "message": "Unlisted server did not start",
   "reason": "PORT must be a whole number from 1 to 65535, without quotes",
@@ -17,7 +18,7 @@ The code is in the log, under `problemCode`. With Docker Compose, `docker compos
 }
 ```
 
-In the log it is on one line. `reason` says what is wrong this time, and names the setting. It never repeats the value, so you can show the entry to somebody who helps you.
+In the log it is on one line. `time` is when it was written. The `Z` at its end means UTC, which can be some hours away from your clock. `reason` says what is wrong this time, and names the setting. It never repeats the value, so you can show the entry to somebody who helps you.
 
 When the system or another program such as Postgres has refused something, the entry can also have `error`, the kind of error, and `code`, the name that the other program has for it. The words of the other program are not in the log, because they can repeat a password, an address or a path.
 
@@ -56,9 +57,24 @@ Never delete the database to make a message go away.
 
 A page that anybody can open, such as the one to sign in, shows `APP-01` for every problem with the server, so that strangers do not learn what is wrong.
 
-**How to check.** If you saw the code on a page, look in the log for the entry from the same moment. `docker compose logs --timestamps` puts the time in front of each entry. A `Z` at its end means UTC, which can be some hours away from your clock. If your log shows no times, begin with the newest entries. If `problemCode` is another one there, look that one up. Otherwise `message` in that entry says what failed, and `error` what kind of error it was. Look at the entries just before it too. If it began after you changed something, look at that first.
+If `message` is `Unlisted server crashed, because nothing caught an error`, the whole app has ended, and not only what it was doing at that moment. What somebody was saving then can be missing. Docker starts the app again if the compose file says `restart: unless-stopped`. Otherwise, start it yourself.
+
+**How to check.** If you saw the code on a page, look in the log for the entry from the same moment. `time` in each entry says when it was written, in UTC, which can be some hours away from your clock. If `problemCode` is another one there, look that one up. Otherwise `message` in that entry says what failed, and `error` what kind of error it was. `places`, if it is there, names the files and lines of Unlisted's own code where it happened. Look at the entries just before it too. If it began after you changed something, look at that first.
 
 **How to fix it.** If nothing explains it, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new. Give the entry from the log and what happened before it. Leave out names, addresses and passwords.
+
+### APP-02: Unlisted did not stop cleanly
+
+**What it means.** When Unlisted is told to stop, it finishes the requests that it is working on, and then closes the database. It takes at most 8 seconds for that, because Docker ends a container by force after 10. This time something took longer, or failed. The database is not damaged: it undoes a change that was not finished. But what somebody was saving at that moment can be missing.
+
+**How to check.** `message` says what it was:
+
+- `Cut the connections that were still open when the server had to stop`: a request was not finished after 5 seconds. The database can be slow, or somebody's connection. If `Unlisted server stopped` comes after it, the rest went as it should.
+- `The server did not close in time, although its connections were cut`: this should not happen, and nobody has seen it yet.
+- `Unlisted server did not stop cleanly` or `Could not close the database when the server stopped`: `reason` says which part did not close. `error` and `code`, if they are there, say what kind of error it was.
+- `Could not close the database after a failed start`: the entry after it says why the server did not start. Look up its code, because that is the real problem.
+
+**How to fix it.** Start the app again. If it starts, there is nothing more to do, and whoever was saving something looks whether it is there. With SQLite, leave the files beside `unlisted.db` where they are: the last changes can still be in them. If it happens each time that you stop the app, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new.
 
 ## The copies of the database
 
@@ -607,7 +623,7 @@ You can also do it by hand, in this order. `%` comes first, because the others b
 
 The last one is for a compose file, where Docker takes a `$` for the beginning of a name. Leave the `:` and the `@` between the parts of the address as they are.
 
-For Postgres with TLS, put `?sslmode=verify-full` after the name of the database. If you made its certificate yourself, add `&sslrootcert=` and the path of the file with the certificate that signed it.
+For Postgres with TLS, put `?sslmode=verify-full` after the name of the database. If you made its certificate yourself, add `&sslrootcert=` and the path of the file with the certificate that signed it. The certificate must be for the host name in the address. Otherwise the start ends with START-09 and the code `ERR_TLS_CERT_ALTNAME_INVALID`.
 
 If the name of your database has an `@`, `%40` does not work there: the app would look for a database with `%40` in its name, and stop with START-09 and `3D000`. Leave the `@` as it is, and write the server and the login after the `?`, as in `postgres:///my@database?host=postgres&port=5432&user=unlisted&password=…`. There, the user and the password also need `%26` for `&` and `%2B` for `+`. The command above does that too.
 
@@ -687,6 +703,37 @@ If `reason` names an `ownership` that is missing, or says that the user may not 
 - `The database has broken references`: there was no upgrade to do.
 
 **How to fix it.** In the first case, run the version of Unlisted that you used before, and [report the problem](https://github.com/MitchCroft/Unlisted/issues), without names or addresses. In the other two, [go back to a backup](#before-you-go-back-to-a-backup) from before the entries were lost. The copy that the app made for this upgrade has the same fault.
+
+### START-21: A pooler shares the connections to Postgres in a way that Unlisted cannot work with
+
+**What it means.** For Postgres only. A pooler, such as PgBouncer, is a program between apps and Postgres that shares a few connections between many. Unlisted needs one for itself as long as it is connected (`pool_mode = session`). Your pooler gives it to somebody else after each transaction (`pool_mode = transaction` or `statement`). Two starts of the app could then not keep out of each other's way, and one of them would wait for ever. The app has stopped before it changed anything in the database.
+
+**How to check.** For PgBouncer, ask its own console, with a user from its setting `admin_users`. Look at `pool_mode`, at the end of the line with the database and the user of Unlisted:
+
+```sh
+psql "postgres://admin@127.0.0.1:6432/pgbouncer" -c "show pools"
+```
+
+If several poolers share one address, look at each of them. When there are four or more, or only some are in the wrong mode, Unlisted often does not notice. Then there is no code, and a later start can wait for ever: the log stops at `Opening the database`.
+
+**How to fix it.** Do one of these:
+
+- **Set the mode for the database of Unlisted.** Other databases can keep theirs. If several poolers share one address, do this for every one of them. In `pgbouncer.ini`, under `[databases]`, add `pool_mode=session` to its line:
+
+  ```ini
+  [databases]
+  unlisted = host=127.0.0.1 port=5432 dbname=unlisted pool_mode=session
+  ```
+
+  Then let PgBouncer read the file again, and start Unlisted:
+
+  ```sh
+  psql "postgres://admin@127.0.0.1:6432/pgbouncer" -c "reload"
+  ```
+
+  Unlisted has up to 10 connections open at the same time, so `default_pool_size` should be well above that. By itself, it is 20.
+
+- **Connect without the pooler.** Write the host and the port of Postgres itself in `DATABASE_URL`. If you rent the database, your provider may have two addresses: take the one for direct connections, or for the mode session.
 
 ## Saved passwords
 
