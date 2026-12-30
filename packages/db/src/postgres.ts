@@ -1,4 +1,10 @@
-import type { AccessRepository, Clock, Logger } from '@unlisted/core';
+import {
+  ProblemError,
+  describeError,
+  type AccessRepository,
+  type Clock,
+  type Logger,
+} from '@unlisted/core';
 import { sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { getTableConfig, type PgDatabase, type PgQueryResultHKT } from 'drizzle-orm/pg-core';
@@ -23,6 +29,7 @@ import {
 } from './migrations.js';
 import { warnIfChangesCanBeLost } from './postgres-durability.js';
 import { PostgresQueryError, connectionTimeout, keepValuesOutOfErrors } from './postgres-errors.js';
+import { checkAddress, explainNotReached } from './postgres-not-reached.js';
 import { QueryLimit } from './postgres-query-limit.js';
 import * as schema from './schema/postgres.js';
 
@@ -133,13 +140,14 @@ class LimitedPool extends pg.Pool {
   }
 }
 
-/** Tests pass shorter limits. */
+/** Throws a `ProblemError` for an address that cannot be used. Tests pass shorter limits. */
 export function connectPostgres(
   connectionString: string,
   logger: Logger,
   connectionLimitMs = CONNECTION_LIMIT_MS,
   queryLimitMs = QUERY_LIMIT_MS,
 ): PostgresConnection {
+  checkAddress(connectionString);
   const pool = new LimitedPool(connectionString, connectionLimitMs);
   const queryLimit = new QueryLimit(queryLimitMs, logger);
   // Losing a connection that has no listener would stop the whole process. The pool only listens while
@@ -173,7 +181,7 @@ export function connectPostgres(
   return {
     db,
     exclusively: async (work) => {
-      const client = await pool.connect();
+      const client = await connectAtStart(pool);
       queryLimit.lift(client);
       try {
         const session = drizzle(client, { schema });
@@ -187,6 +195,14 @@ export function connectPostgres(
     },
     close: () => pool.end(),
   };
+}
+
+async function connectAtStart(pool: pg.Pool): Promise<pg.PoolClient> {
+  try {
+    return await pool.connect();
+  } catch (error) {
+    throw explainNotReached(error);
+  }
 }
 
 /** Migrates the database if it has to change. On failure the connection is left for the caller. */
@@ -203,7 +219,8 @@ export async function preparePostgres(
     await checkBeforeMigrating(db, plan);
     if (await hasAnyTable(db)) {
       if (options.backup === undefined) {
-        throw new Error(
+        throw new ProblemError(
+          'START-19',
           'The Postgres database must be backed up before it is migrated, and no backup step is configured.',
         );
       }
@@ -281,7 +298,8 @@ async function checkBeforeMigrating(db: PostgresDatabase, plan: MigrationPlan): 
   const makesTablesInPublic = place?.schema === 'public';
   if (plan.version === 0) {
     if (!makesTablesInPublic) {
-      throw new Error(
+      throw new ProblemError(
+        'START-18',
         'This database has no migration history, so Unlisted has to make its tables. Its tables ' +
           'have to be in the schema public, but the connection would not make them there: another ' +
           'schema comes first in its search path, such as one with the name of its Postgres user, ' +
@@ -298,7 +316,8 @@ async function checkBeforeMigrating(db: PostgresDatabase, plan: MigrationPlan): 
     if ((await holderOf(db, table, FOUND_BY_QUERIES)) === 'nothing') outOfSight.push(table);
   }
   if (outOfSight.length > 0) {
-    throw new Error(
+    throw new ProblemError(
+      'START-18',
       `This database has a migration history (migrations recorded: ${String(plan.version)}), but the ` +
         `connection does not find the tables that this upgrade changes: ${outOfSight.join(', ')}. ` +
         'They are in a schema that is not in its search path, or that its Postgres user may not ' +
@@ -383,14 +402,15 @@ const tablesAfter = (words: string, steps: readonly MigrationStep[]): string[] =
     .flatMap((step) => step.statements)
     .flatMap((one) => new RegExp(`^\\s*${words} "(\\w+)"`).exec(one)?.[1] ?? []);
 
-function missingRights(what: string, cause?: PostgresQueryError): Error {
-  return new Error(
+function missingRights(what: string, refusal?: PostgresQueryError): ProblemError {
+  return new ProblemError(
+    'START-18',
     `The Postgres user that Unlisted connects as may not do what this upgrade needs. ${what}. ` +
       'Give the user the missing rights, for example as the owner of the tables of Unlisted and of ' +
       'the schemas they are in, with CREATE on the database, or use a database of its own for ' +
       'Unlisted. If its search path finds a table of another program before one of Unlisted, ' +
       'correct the search path instead.',
-    { cause },
+    refusal && describeError(refusal),
   );
 }
 
@@ -398,20 +418,21 @@ function missingRights(what: string, cause?: PostgresQueryError): Error {
  * The checks before the upgrade cannot see everything of another program that can be in the way, such
  * as a table that the connection finds before the one of the app.
  */
-const doesNotFit = (error: PostgresQueryError): Error =>
-  new Error(
+const doesNotFit = (error: PostgresQueryError): ProblemError =>
+  new ProblemError(
+    'START-10',
     `The upgrade stopped at a step that does not fit this database (${error.code ?? 'no code'}): ` +
       `${firstLine(error.query)}. The upgrade was undone, so the database is as it was. Another ` +
       'program may have a table that the search path finds before one of Unlisted: then correct ' +
       'the search path. Or it may have something with a name that Unlisted needs: then use a ' +
       'database of its own for Unlisted. Or a table of Unlisted was moved out of the schema ' +
       'public: then move it back.',
-    { cause: error },
+    describeError(error),
   );
 
 /**
- * A step of the upgrade is text of the app's own, and can be long. Without quotes, because the server
- * takes a message with quotes for one of a library and does not show it.
+ * A step of the upgrade is text of the app's own, and can be long. Without quotes, because the log
+ * would show each with a backslash.
  */
 const firstLine = (statement = 'an unknown step'): string =>
   statement.trim().replace(/\n.*/s, '').replace(/;$/, '').replaceAll('"', '');
@@ -436,12 +457,13 @@ async function recordedMigrations(db: PostgresDatabase): Promise<RecordedMigrati
     return { history, ...(await recordedVersions(db, history.length)) };
   } catch (error) {
     if (!isPermissionDenied(error)) throw error;
-    throw new Error(
+    throw new ProblemError(
+      'START-18',
       'The Postgres user that Unlisted connects as may not read the tables in which Unlisted ' +
         `records its upgrades (${HISTORY_TABLE} and database_version). Another user or program may ` +
         'have made them. Give the user the rights to these tables and to the schema drizzle, or ' +
         'use a database of its own for Unlisted.',
-      { cause: error },
+      describeError(error),
     );
   }
 }
