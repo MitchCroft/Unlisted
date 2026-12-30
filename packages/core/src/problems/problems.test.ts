@@ -18,6 +18,8 @@ const KNOWN = [
   'BACKUP-02: A copy of the database is damaged or cannot be read',
   'BROKERS-01: The newest list of data brokers cannot be fetched',
   'DATABASE-01: Postgres does not let Unlisted set the isolation level',
+  'DATABASE-02: A connection to the database fails, or the database does not answer',
+  'DATABASE-03: Postgres may lose changes that it has confirmed',
   'DISK-01: The disk with the data is full or read-only, or refuses the app',
   'JOB-01: This system cannot limit what a job can do',
   'JOB-02: A job cannot be started with its limits',

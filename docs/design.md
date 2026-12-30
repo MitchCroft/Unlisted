@@ -615,7 +615,7 @@ Asked for by the owner on 29 December 2026 ([#330](https://github.com/MitchCroft
 5. **Each code has an entry in [the troubleshooting page](wiki/troubleshooting.md):** what it means, how to check and how to fix it, for somebody who runs the app at home, with commands that were tried. A test fails when a code has no entry, or an entry no code.
 6. **When a new code is needed:** when a message, on a screen or in the log, tells of a problem that a person or an operator can fix, and no entry says how. The code and its entry are part of the same pull request. A field in a form needs none, if the message beside it is about what somebody typed and says what to type. An answer from outside needs one, also beside a field, such as a mail server that refuses the password.
 
-Messages from before this rule get their codes one area at a time. What stops the start of the server has them. The warnings about the reverse proxy and Postgres follow in [#352](https://github.com/MitchCroft/Unlisted/issues/352).
+Messages from before this rule get their codes one area at a time. What stops the start of the server has them. The warnings about the reverse proxy follow in [#352](https://github.com/MitchCroft/Unlisted/issues/352).
 
 ### Encryption at rest
 
