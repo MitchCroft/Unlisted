@@ -1,6 +1,7 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import { ProblemError } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
-import type pg from 'pg';
+import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { openDatabase } from './open-database.js';
 import { pgliteSession, withPoolers } from './pooler-test-support.js';
@@ -58,6 +59,34 @@ describe('[migrations] a pooler with one session of the server', () => {
     const waited = tooFew(1, { reason: 'no connection to Postgres within 1 seconds' });
     expect(logger.entries).toEqual([waited, waited, waited]);
   }, 20_000);
+
+  describe('that takes only one connection, and refuses others at once', () => {
+    const options = { mode: 'session', next: 'last used', places: 1 } as const;
+    const refused = tooFew(1, { error: 'DatabaseError', code: '08P01' });
+
+    it('lets several starts at once go on, one after another', async () => {
+      const logger = new RecordingLogger();
+      await withPoolers([[pgliteSession(await emptyPostgres())]], options, async (url) => {
+        const start = async (): Promise<void> => {
+          await (await openDatabase({ url, ...APP, logger })).close();
+        };
+        await Promise.all([start(), start()]);
+      });
+      expect(logger.entries).toEqual([refused, refused]);
+    }, 20_000);
+
+    it('lets a start go on when its place comes free after a second', async () => {
+      const logger = new RecordingLogger();
+      await withPoolers([[pgliteSession(await emptyPostgres())]], options, async (url) => {
+        const holder = new pg.Client(url);
+        await holder.connect();
+        const start = openDatabase({ url, ...APP, logger });
+        await Promise.all([start, wait(1_000).then(() => holder.end())]);
+        await (await start).close();
+      });
+      expect(logger.entries).toEqual([refused]);
+    }, 20_000);
+  });
 });
 
 describe('[migrations] the processes of the server that the connections talk to', () => {

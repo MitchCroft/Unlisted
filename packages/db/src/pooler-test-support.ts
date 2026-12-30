@@ -17,6 +17,8 @@ export interface PoolerOptions {
   readonly mode: 'session' | 'transaction';
   /** Which session is given out next: the one that was used last, or the one that was not used longest. */
   readonly next: 'last used' | 'in turn';
+  /** How many connections it takes at the same time, as `max_client_conn` says it. Otherwise any number. */
+  readonly places?: number;
 }
 
 /** The sessions of one pooler that nobody has at the moment. */
@@ -52,19 +54,28 @@ class FreeSessions {
  */
 export async function withPoolers(
   sessions: readonly (readonly ServerSession[])[],
-  { mode, next }: PoolerOptions,
+  { mode, next, places = Infinity }: PoolerOptions,
   run: (url: string) => Promise<void>,
 ): Promise<void> {
   const poolers = sessions.map((own) => new FreeSessions(own, next));
   const sockets = new Set<Socket>();
   /** What each connection has to do until it is over. */
   const ends: Promise<void>[] = [];
+  let open = 0;
   const server = createServer((socket) => {
     const pooler = poolers.shift();
     if (pooler === undefined) throw new Error('No pooler was given');
     poolers.push(pooler);
     sockets.add(socket);
     socket.on('error', () => undefined);
+    if (open >= places) {
+      socket.once('data', () => socket.end(FULL));
+      return;
+    }
+    open += 1;
+    socket.once('close', () => {
+      open -= 1;
+    });
     socket.once('data', () => {
       let session: ServerSession | undefined;
       let rest: Buffer = Buffer.alloc(0);
@@ -157,6 +168,8 @@ function message(type: string, content: string): Buffer {
 }
 
 const LOGGED_IN = Buffer.concat([message('R', '\0\0\0\0'), message('Z', 'I')]);
+/** In the words of PgBouncer, which has no code of its own for this. */
+const FULL = message('E', 'SFATAL\0C08P01\0Mno more connections allowed (max_client_conn)\0\0');
 const DISCARD_ALL = message('Q', 'DISCARD ALL\0');
 
 /** Every reply ends with this and one letter, which says whether a transaction is open. */
