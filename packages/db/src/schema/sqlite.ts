@@ -130,6 +130,7 @@ export const person = sqliteTable(
     jurisdiction: text('jurisdiction'),
     profileVersion: integer('profile_version').notNull().default(0),
     startingSet: text('starting_set').$type<StartingSet>().notNull().default('people-search'),
+    workContacts: flag('work_contacts').notNull().default(false),
     reviewMode: text('review_mode').notNull(),
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),

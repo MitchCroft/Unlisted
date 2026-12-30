@@ -43,6 +43,13 @@
       "when": 1798601700010,
       "tag": "0005_consent_taken_back",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798624119366,
+      "tag": "0006_work_contacts",
+      "breakpoints": true
     }
   ]
 }

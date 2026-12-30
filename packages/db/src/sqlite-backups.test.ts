@@ -23,7 +23,7 @@ import {
 } from 'node:fs/promises';
 import { constants } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { asAccountId } from '@unlisted/core';
+import { PROBLEM_CODES, asAccountId } from '@unlisted/core';
 import { FakeClock, RecordingLogger } from '@unlisted/testing';
 import Database from 'better-sqlite3';
 import { describe, expect, it, vi } from 'vitest';
@@ -120,6 +120,10 @@ async function withDatabase(run: (setup: Setup) => Promise<void>): Promise<void>
       },
       left: async () => (await readdir(backups)).sort(),
     });
+    // For every test in this file, so that a new warning cannot come without a code.
+    for (const { message, fields } of logger.entries.filter(({ level }) => level !== 'info')) {
+      expect(Object.keys(PROBLEM_CODES), message).toContain(fields['problemCode']);
+    }
   });
 }
 
@@ -162,13 +166,14 @@ async function whileUnreadable(
   name: string,
   opensThatWork: number,
   run: () => Promise<unknown>,
+  code = 'EACCES',
 ): Promise<void> {
   const { openSync: open } = await vi.importActual<typeof fs>('node:fs');
   let opened = 0;
   vi.mocked(openSync).mockImplementation((file, ...rest) => {
     if (basename(String(file)) === name) {
       opened += 1;
-      if (opened > opensThatWork) throw systemError('EACCES', String(file));
+      if (opened > opensThatWork) throw systemError(code, String(file));
     }
     return open(file, ...rest);
   });
@@ -183,9 +188,11 @@ async function whileUnreadable(
 function copiesNamedIn(logger: RecordingLogger): unknown[] {
   return logger.entries
     .filter(({ level }) => level === 'warn')
-    .flatMap(({ fields }) =>
-      Array.isArray(fields['copies']) ? (fields['copies'] as unknown[]) : [fields],
-    );
+    .flatMap(({ fields }) => {
+      if (Array.isArray(fields['copies'])) return fields['copies'] as unknown[];
+      const { version, takenAt, code } = fields;
+      return [{ version, takenAt, code }];
+    });
 }
 
 describe('[backup-retention] After a successful start', () => {
@@ -318,7 +325,13 @@ describe('[backup-retention] What is never removed', () => {
       await symlink(elsewhere, backups);
       await restart();
       expect(await left()).toEqual(before);
-      expect(logger.entries.map(({ level }) => level)).toEqual(['warn']);
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.stringContaining('is not a real folder') as string,
+          fields: { problemCode: 'BACKUP-01' },
+        },
+      ]);
       expect(logger.contains(dirname(path))).toBe(false);
     });
   });
@@ -359,7 +372,7 @@ describe('[backup-retention] When a copy cannot be removed', () => {
       expect(logger.entries).toContainEqual({
         level: 'warn',
         message: expect.any(String) as string,
-        fields: { code: 'EACCES' },
+        fields: { problemCode: 'DISK-01', error: 'Error', code: 'EACCES' },
       });
       expect(logger.contains(dirname(path))).toBe(false);
     });
@@ -694,6 +707,7 @@ describe('[backup-retention] An upgrade on the same data as in an earlier copy',
           level: 'warn',
           message: expect.any(String) as string,
           fields: {
+            problemCode: 'DISK-01',
             count: 1,
             copies: [{ version: current, takenAt: day(0).toISOString(), code: 'EIO' }],
           },
@@ -871,7 +885,7 @@ describe('[backup-retention] When the clock was wrong', () => {
         {
           level: 'warn',
           message: expect.stringMatching(/delete .* by hand, in the "backups" folder/) as string,
-          fields: { kept: 3, until: day(365).toISOString() },
+          fields: { problemCode: 'BACKUP-01', kept: 3, until: day(365).toISOString() },
         },
       ]);
       expect(logger.contains(dirname(path))).toBe(false);
@@ -904,7 +918,7 @@ describe('[backup-retention] When the clock was wrong', () => {
         {
           level: 'warn',
           message: expect.stringMatching(/delete .* by hand, in the "backups" folder/) as string,
-          fields: { kept: 1 },
+          fields: { problemCode: 'BACKUP-01', kept: 1 },
         },
       ]);
       expect(logger.contains('synthetic')).toBe(false);
@@ -1156,6 +1170,7 @@ describe('[backup-retention] A copy that is damaged or cannot be read', () => {
           'are damaged or could not be read at this start',
         ) as string,
         fields: {
+          problemCode: 'BACKUP-02',
           count: 4,
           copies: [
             entry(-2, 'NO_TABLES'),
@@ -1183,7 +1198,7 @@ describe('[backup-retention] A copy that is damaged or cannot be read', () => {
         {
           level: 'warn',
           message: expect.any(String) as string,
-          fields: { count: 1, copies: [entry(1, 'EACCES')] },
+          fields: { problemCode: 'DISK-01', count: 1, copies: [entry(1, 'EACCES')] },
         },
       ]);
       expect(logger.contains(dirname(path))).toBe(false);
@@ -1205,7 +1220,7 @@ describe('[backup-retention] A copy that is damaged or cannot be read', () => {
         {
           level: 'warn',
           message: expect.stringContaining('may still be good') as string,
-          fields: { count: 1, copies: [entry(1, 'SQLITE_BUSY')] },
+          fields: { problemCode: 'BACKUP-02', count: 1, copies: [entry(1, 'SQLITE_BUSY')] },
         },
       ]);
       expect(logger.contains('cannot be used')).toBe(false);
@@ -1292,6 +1307,161 @@ describe('[backup-retention] Looking inside a copy', () => {
   });
 });
 
+describe('[problem-codes] What the log says about the copies has the code of the cause', () => {
+  /** The number that Linux and others have for a full quota, for which Node has no name. */
+  const quotaUsedUp = (): Error =>
+    Object.assign(new Error('synthetic'), {
+      code: `Unknown system error -${String(constants.errno.EDQUOT)}`,
+      errno: -constants.errno.EDQUOT,
+    });
+  const refusals: [string, Error, object][] = [
+    ['may not (EACCES)', systemError('EACCES', ''), { code: 'EACCES' }],
+    ['may not (EPERM)', systemError('EPERM', ''), { code: 'EPERM' }],
+    ['is read-only', systemError('EROFS', ''), { code: 'EROFS' }],
+    ['is full', systemError('ENOSPC', ''), { code: 'ENOSPC' }],
+    ['has a fault', systemError('EIO', ''), { code: 'EIO' }],
+    ['has no room left for this user', quotaUsedUp(), {}],
+  ];
+
+  it.each([
+    ...refusals.map(([what, error, code]) => [what, error, 'DISK-01', code] as const),
+    ['is used by another program', systemError('EBUSY', ''), 'BACKUP-01', { code: 'EBUSY' }],
+  ] as const)(
+    'when it cannot remove one, because it %s',
+    async (_what, error, problemCode, code) => {
+      await withDatabase(async ({ logger, restart, putWhole }) => {
+        putWhole(copyName(1), copyName(40));
+        vi.mocked(unlinkSync).mockImplementationOnce(() => {
+          throw error;
+        });
+        await restart();
+        expect(logger.entries).toEqual([
+          {
+            level: 'warn',
+            message: 'Could not remove an old or unfinished copy of the database',
+            fields: { problemCode, error: 'Error', ...code },
+          },
+        ]);
+      });
+    },
+  );
+
+  // Nothing says that the copies are at fault, so that must not be the advice.
+  it.each([
+    ['too many files are open', systemError('EMFILE', ''), { error: 'Error', code: 'EMFILE' }],
+    ['of a mistake in the app', new TypeError('synthetic'), { error: 'TypeError' }],
+  ])('when it cannot look for old ones, because %s', async (_what, error, fields) => {
+    await withDatabase(async ({ logger, restart, putWhole }) => {
+      putWhole(copyName(1));
+      const { readdirSync: read } = await vi.importActual<typeof fs>('node:fs');
+      // The first time is for unfinished ones.
+      vi.mocked(readdirSync)
+        .mockImplementationOnce(read)
+        .mockImplementationOnce(() => {
+          throw error;
+        });
+      await restart();
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.any(String) as string,
+          fields: { problemCode: 'APP-01', ...fields },
+        },
+      ]);
+      expect(logger.contains('synthetic')).toBe(false);
+    });
+  });
+
+  it('when it cannot read some, and others are damaged', async () => {
+    await withDatabase(async ({ logger, restart, put, putWhole }) => {
+      putWhole(copyName(1), copyName(3));
+      await put(copyName(2), copyName(-1));
+      await whileUnreadable(copyName(3), 0, restart);
+      const message = expect.stringContaining('may still be good') as string;
+      const named = (daysAgo: number, code: string): object => ({
+        version: current,
+        takenAt: day(-daysAgo).toISOString(),
+        code,
+      });
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message,
+          fields: { problemCode: 'DISK-01', count: 1, copies: [named(3, 'EACCES')] },
+        },
+        {
+          level: 'warn',
+          message,
+          fields: {
+            problemCode: 'BACKUP-02',
+            count: 2,
+            copies: [named(-1, 'SQLITE_NOTADB'), named(2, 'SQLITE_NOTADB')],
+          },
+        },
+      ]);
+    });
+  });
+
+  it.each([
+    ['SQLITE_IOERR_READ', 'DISK-01'],
+    ['SQLITE_CORRUPT', 'BACKUP-02'],
+  ])('when SQLite cannot read one, and says %s', async (code, problemCode) => {
+    await withDatabase(async ({ backups, logger, restart, putWhole }) => {
+      putWhole(copyName(1));
+      const failing = join(backups, copyName(1));
+      const real = Object.getOwnPropertyDescriptor(Database.prototype, 'pragma')?.value as (
+        ...args: unknown[]
+      ) => unknown;
+      const pragma = vi.spyOn(Database.prototype, 'pragma');
+      pragma.mockImplementation(function (this: Database.Database, ...args) {
+        if (this.name === failing) throw new Database.SqliteError('synthetic', code);
+        return real.apply(this, args);
+      });
+      try {
+        await restart();
+      } finally {
+        pragma.mockRestore();
+      }
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.any(String) as string,
+          fields: {
+            problemCode,
+            count: 1,
+            copies: [{ version: current, takenAt: day(-1).toISOString(), code }],
+          },
+        },
+      ]);
+    });
+  });
+
+  it.each([
+    ['EIO', 'DISK-01'],
+    ['EMFILE', 'BACKUP-02'],
+  ])('when it cannot compare one with another (%s)', async (code, problemCode) => {
+    await withDatabase(async (setup) => {
+      const { logger } = setup;
+      const { failAt } = await breakUpgrades(setup);
+      await failAt(day(0));
+      await whileUnreadable(copyName(0), 1, () => failAt(day(1)), code);
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: 'Could not read a copy of the database to compare it with another',
+          fields: {
+            problemCode,
+            error: 'Error',
+            code,
+            version: current,
+            takenAt: day(0).toISOString(),
+          },
+        },
+      ]);
+    });
+  });
+});
+
 describe('[backup-retention] The backups folder', () => {
   it('does not stop the start when it cannot be read', async () => {
     await withDatabase(async ({ path, logger, start, put, left }) => {
@@ -1309,7 +1479,7 @@ describe('[backup-retention] The backups folder', () => {
       expect(logger.entries).toContainEqual({
         level: 'warn',
         message: expect.any(String) as string,
-        fields: { code: 'EACCES' },
+        fields: { problemCode: 'DISK-01', error: 'Error', code: 'EACCES' },
       });
       expect(logger.contains(dirname(path))).toBe(false);
     });
