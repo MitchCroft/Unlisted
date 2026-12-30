@@ -245,10 +245,10 @@ const NUMBERS = HISTORIES.flatMap((steps) =>
 
 /** What a number can become: another one that is likely or far away, and what is no number. */
 const IN_BOTH: readonly SQL[] = [
-  ...[-1, 0, 1, 2, 3, 4, 5, 1_999_999_998, 1_999_999_999, 2_000_000_000, 2_147_483_647].map(
-    (value) => sql.raw(String(value)),
-  ),
-];
+  ...[-1, 0, 1, 2, 3, 4, 5, 1_999_999_998, 1_999_999_999, 2_000_000_000, 2_147_483_647],
+  // Not whole, and above the next ones. SQLite keeps them, and Postgres makes them whole.
+  ...[12.25, 5000.5],
+].map((value) => sql.raw(String(value)));
 const ONLY_IN_SQLITE = ['9007199254740991', '9223372036854775807', '1.5', '9e999', '-9e999']
   .concat(["'marker'", "x'31'"])
   .map((value) => sql.raw(value));
