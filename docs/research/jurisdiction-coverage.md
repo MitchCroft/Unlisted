@@ -128,7 +128,8 @@ All of this is upstream's own data, exported with the table ([#161](https://gith
 - **Not counted:** phone companies (`tel-*`), because upstream writes to one only after the person says that it is theirs, and brokers that upstream holds back from a place because it could not confirm that they cover it.
 - **A more exact address can add a few.** Upstream holds back some brokers in the EU until it knows the country. The EU choice has 73 by email, and 75 for a person in Germany.
 - **"Work-contact"** are sellers of work contact details. Upstream writes to none of them until the person asks for it, so they are counted apart. In 14 Caribbean and Central American places, Singapore and Kosovo, the only local broker is one of these.
-- **For the four regional places** the numbers are the companies in upstream's regional batch. The app starts no job there ([#48](https://github.com/MitchCroft/Unlisted/issues/48)).
+- **How many companies a choice of brokers writes to** is in the data too, as `companies`, and not in the table: people-search sites, all brokers, and all with the sellers of work contact details. How it is counted is in [what was learned about upstream](upstream-findings.md#sellers-of-work-contact-details). `countMoreCompanies` in `packages/core/src/places` gives how many more a change adds.
+- **For the four regional places** the numbers of local brokers are the companies in upstream's regional batch. The app starts no job there ([#48](https://github.com/MitchCroft/Unlisted/issues/48)).
 
 ### How an address is checked against the place
 
