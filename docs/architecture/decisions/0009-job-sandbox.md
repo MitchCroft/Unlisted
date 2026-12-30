@@ -96,6 +96,7 @@ The launcher's exit codes and its message explain why a job did not start. They 
 - It does not limit how much memory, processor time or disk space a job uses.
 - A job can find out whether a file exists whose path it knows, and its size and times. It cannot read or change what is in it.
 - A name server with a link-local IPv6 address that names its interface (`fe80::1%eth0`) does not work in a job, because looking up the interface needs a local socket.
+- A job finds a computer through the file `hosts` and through name servers. A name that only another program on this computer knows, such as `mail.local` with Avahi or a name from a directory service, is not found, because asking that program needs a local socket. Nobody has tried this with a real network.
 - If the file with the name servers is replaced while a job runs, that job can look up no more names. The next one can.
 - The system's log does not show what a job was refused. The launcher asks the kernel for that, because an entry would name the path of a person's folder. The app does not notice it either: upstream gets an ordinary error and may cope with it.
 
