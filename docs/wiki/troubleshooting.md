@@ -54,7 +54,9 @@ Never delete the database to make a message go away.
 
 **What it means.** Nobody has foreseen this problem, or it has no code yet. It can also be a mistake in Unlisted.
 
-**How to check.** `message` in the same entry says what failed, and `error` what kind of error it was. Look at the entries just before it too. If it began after you changed something, look at that first.
+A page that anybody can open, such as the one to sign in, shows `APP-01` for every problem with the server, so that strangers do not learn what is wrong.
+
+**How to check.** If you saw the code on a page, look in the log for the entry from the same moment. `docker compose logs --timestamps` puts the time in front of each entry. A `Z` at its end means UTC, which can be some hours away from your clock. If your log shows no times, begin with the newest entries. If `problemCode` is another one there, look that one up. Otherwise `message` in that entry says what failed, and `error` what kind of error it was. Look at the entries just before it too. If it began after you changed something, look at that first.
 
 **How to fix it.** If nothing explains it, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new. Give the entry from the log and what happened before it. Leave out names, addresses and passwords.
 
@@ -155,6 +157,26 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 20 https://cppa.ca.gov/
 
 - Let the computer that runs Unlisted reach `cppa.ca.gov` with HTTPS, on port 443. Look in the firewall of that computer and in your router.
 - If you do not want Unlisted to ask there, set the firewall to refuse the connection (`REJECT`) and not to drop it (`DROP`). Unlisted then goes on at once with the list that came with it.
+
+## The database
+
+### DATABASE-01: Postgres does not let Unlisted set the isolation level
+
+**What it means.** The isolation level says how Postgres treats changes that come at the same moment. Unlisted asks for `read committed` on each connection, and something refused that. Postgres itself allows it to everybody, so it is most likely a pooler or a proxy between the two. The app goes on with the level that Postgres gives it. Nearly always that is `read committed` too, and then nothing is wrong. With another level, a change can fail with `40001` in the log. Nothing of it is saved, and it works when you try again.
+
+**How to check.** Ask for the level, with the same address as the app but without the password:
+
+```sh
+psql "postgres://user@127.0.0.1:5432/unlisted" -c "show default_transaction_isolation"
+```
+
+**How to fix it.** If the answer is not `read committed`, set it for the database. The owner of the database can do that:
+
+```sql
+ALTER DATABASE unlisted SET default_transaction_isolation = 'read committed';
+```
+
+If the answer is still another one, it is set for the user, which counts more. Then do the same with `ALTER ROLE` and the name of the user. Start the app again afterwards. The entry in the log keeps coming, once for each start, for as long as something refuses.
 
 ## The disk with your data
 
@@ -341,7 +363,8 @@ networks:
 | `SQLITE_CORRUPT`                   | SQLite: the file is damaged.                                                      |
 | `SQLITE_FULL`                      | SQLite: the disk is full.                                                         |
 | `ECONNREFUSED`                     | Postgres: nothing answers there. It is not running, or the host or port is wrong. |
-| `no connection to Postgres within` | Postgres: the host is wrong, or a firewall is in between.                         |
+| `no connection to Postgres within` | Postgres: wrong host, a firewall in between, or no free place at a pooler.        |
+| `was lost while it was being made` | Postgres, or a pooler in front of it, ended the connection. Its log says why.     |
 | `not as Postgres does`             | Postgres: another program answers on that port, or Postgres is just starting.     |
 | `ENOTFOUND`                        | Postgres: there is no computer with that name.                                    |
 | `57P03`                            | Postgres: it is still starting.                                                   |

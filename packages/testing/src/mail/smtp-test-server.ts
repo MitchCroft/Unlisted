@@ -15,12 +15,21 @@ export interface MailLogin {
 export interface SmtpTestServerOptions {
   /** Recipients containing this text are refused with a permanent 550. */
   readonly refuseRecipientsContaining?: string;
+  /**
+   * The one-line refusal that a recipient gets, for example "553 5.7.1 Sender address rejected". Without
+   * one, it is accepted. `number` counts the recipients that this was asked about, from 1.
+   */
+  readonly recipientAnswer?: (address: string, number: number) => `${4 | 5}${string}` | undefined;
   /** Letters whose Subject contains this text are refused with a temporary 452, or with `limitAnswer`. */
   readonly limitSubjectsContaining?: string;
   /** The one-line refusal those letters get, for example "554 5.7.1 Message looks like spam". */
   readonly limitAnswer?: `${4 | 5}${string}`;
   /** When set, any other login is refused. By default every login is accepted. */
   readonly login?: MailLogin;
+  /** When set, every login gets this one-line refusal, for example "454 4.7.0 Try again later". */
+  readonly loginAnswer?: `${4 | 5}${string}`;
+  /** The one-line answer to `QUIT`, for example "421 4.3.2 Closing". By default it is a 221. */
+  readonly quitAnswer?: `${2 | 4 | 5}${string}`;
   /** When set, each accepted letter is also written here as 001.eml, 002.eml and so on. */
   readonly saveDirectory?: string;
 }

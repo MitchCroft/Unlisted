@@ -6,7 +6,12 @@ import {
   type FastifyRequest,
   type FastifyServerOptions,
 } from 'fastify';
-import { describeError as describe, type Logger } from '@unlisted/core';
+import {
+  describeError as describe,
+  problemCodeOf,
+  type Logger,
+  type ProblemCode,
+} from '@unlisted/core';
 
 /**
  * Every error reply that the server sends by itself, in words of its own. The text of an error can
@@ -14,6 +19,10 @@ import { describeError as describe, type Logger } from '@unlisted/core';
  *
  * A handler that has something useful to say sends that reply itself, as in
  * `reply.code(409).send({ ... })`. An error thrown with a `statusCode` keeps only the status.
+ *
+ * A reply from here that says that the server failed has a code to look up, and so has its entry in the
+ * log: see `problemCodeFor`. A request that comes while the server stops does not get here: Fastify
+ * answers it with 503, and there is no code and no entry.
  *
  * A request that fails through a fault of the server is logged, and so is an `onListen` hook that
  * fails, except for the failures in the two lists below. The app has none of them today. Whoever adds
@@ -85,12 +94,11 @@ export function errorReplies(logger: Logger): ErrorReplies {
       // A stream that failed has its headers here already.
       reply.raw.removeHeader(name);
     }
-    reply
-      .code(statusCode)
-      .type(JSON_TYPE)
-      // The route may have a response schema or a serializer that does not fit this reply.
-      .serializer((body) => JSON.stringify(body))
-      .send(replyBody(statusCode, statusCode === 400 ? explainInput(error) : undefined));
+    asPlainJson(reply.code(statusCode)).send(
+      statusCode >= 500
+        ? failureBody(statusCode, error, request)
+        : replyBody(statusCode, statusCode === 400 ? explainInput(error) : undefined),
+    );
   };
   return {
     beforeRouting: answer,
@@ -144,7 +152,7 @@ function failureLog(logger: Logger): FailureLog {
   };
   return {
     ofServer: (message, error) => {
-      write(message, () => describe(error));
+      write(message, () => ({ ...describe(error), problemCode: problemCodeOf(error) }));
     },
     apart,
     always,
@@ -318,6 +326,11 @@ function logTimeLimits(app: FastifyInstance, log: FailureLog): void {
 
 const JSON_TYPE = 'application/json; charset=utf-8';
 
+/** The route may have a response schema or a serializer that does not fit a reply of ours. */
+export function asPlainJson(reply: FastifyReply): FastifyReply {
+  return reply.type(JSON_TYPE).serializer((body) => JSON.stringify(body));
+}
+
 const ABOUT_THE_ABANDONED_BODY = [
   'content-disposition',
   'content-encoding',
@@ -348,7 +361,8 @@ function useLastResort(request: FastifyRequest, reply: FastifyReply, log: Failur
     } else {
       // One of them may be what could not be sent.
       for (const name of raw.getHeaderNames()) raw.removeHeader(name);
-      raw.writeHead(500, { 'content-type': JSON_TYPE }).end(JSON.stringify(replyBody(500)));
+      const body = JSON.stringify(failureBody(500, payload, request));
+      raw.writeHead(500, { 'content-type': JSON_TYPE }).end(body);
     }
     log.always('An error reply could not be sent as usual', payload, request, reply);
     return reply;
@@ -374,6 +388,19 @@ function replyBody(statusCode: number, explanation?: string) {
     error: STATUS_CODES[statusCode] ?? 'Error',
     message: explanation ?? MESSAGES.get(statusCode) ?? usual,
   };
+}
+
+function failureBody(statusCode: number, error: unknown, request: FastifyRequest) {
+  return { ...replyBody(statusCode), problemCode: problemCodeFor(error, request) };
+}
+
+/**
+ * The code in the answer to a request that failed. What is wrong with the server is nothing for a
+ * stranger to know, so only somebody who is signed in gets the real code. The log always has it. An
+ * address that is open to anybody does not ask who is there, so nobody gets it there.
+ */
+export function problemCodeFor(error: unknown, request: FastifyRequest): ProblemCode {
+  return request.actor ? problemCodeOf(error) : 'APP-01';
 }
 
 /**
@@ -434,6 +461,7 @@ export interface ErrorDescription extends Readonly<Record<string, unknown>> {
   readonly route: string | undefined;
   readonly error: string;
   readonly code?: string;
+  readonly problemCode: ProblemCode;
 }
 
 /**
@@ -445,6 +473,7 @@ export function describeError(error: unknown, request: FastifyRequest): ErrorDes
     method: request.method,
     route: request.routeOptions.url,
     ...describe(error),
+    problemCode: problemCodeOf(error),
   };
 }
 

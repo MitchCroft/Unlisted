@@ -53,22 +53,36 @@ export class PostgresQueryError extends DatabaseError {
   }
 }
 
-const connectionTimeouts = new WeakSet<Error>();
-const unanswered = new WeakSet<Error>();
+/** Why a connection could not be made. What needed it was never sent. */
+const notConnected = new WeakSet<object>();
+/** The words of these are the app's own, so they can be shown. */
+const inOwnWords = new WeakSet<object>();
 
-/** For work that was never sent, because it got no connection in time. */
-export function connectionTimeout(what: string, limitMs: number): Error {
-  const error = new Error(`${what} within ${String(limitMs / 1000)} seconds`);
-  connectionTimeouts.add(error);
+/** Marks what a connection that could not be made failed with, and gives it back. */
+export function markNotConnected<T>(error: T): T {
+  if (error instanceof Error) notConnected.add(error);
   return error;
 }
 
-export const isConnectionTimeout = (error: Error): boolean => connectionTimeouts.has(error);
+/** For a connection that could not be made. */
+export function neverConnected(words: string): Error {
+  const error = new Error(words);
+  inOwnWords.add(error);
+  return markNotConnected(error);
+}
+
+/** For work that was never sent, because it got no connection in time. */
+export const connectionTimeout = (what: string, limitMs: number): Error =>
+  neverConnected(`${what} within ${String(limitMs / 1000)} seconds`);
+
+/** Whether it is one of the two above, so that its message can be shown. */
+export const isNeverConnected = (error: Error): boolean =>
+  notConnected.has(error) && inOwnWords.has(error);
 
 /** For a query that was sent and got no answer in time. A change can have been saved all the same. */
 export function noAnswer(limitMs: number): Error {
   const error = new Error(`no answer within ${String(limitMs / 1000)} seconds`);
-  unanswered.add(error);
+  inOwnWords.add(error);
   return error;
 }
 
@@ -98,8 +112,8 @@ function withoutValues(error: unknown, canSave: boolean, query?: string): Postgr
   const severity = text('severity');
   // Only the server names these. On any other error they can be anything.
   const name = (property: string) => (severity === undefined ? undefined : text(property));
-  const wasNeverSent = reason instanceof Error && isConnectionTimeout(reason);
-  const isOwn = wasNeverSent || (reason instanceof Error && unanswered.has(reason));
+  const wasNeverSent = reason instanceof Error && notConnected.has(reason);
+  const isOwn = reason instanceof Error && inOwnWords.has(reason);
   return new PostgresQueryError(
     fromDrizzle ? error.query : query,
     code,
@@ -114,15 +128,16 @@ function withoutValues(error: unknown, canSave: boolean, query?: string): Postgr
 /** These only come while connecting, so the query was never sent. 57P03 is a server still starting. */
 const NEVER_CONNECTED = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', '57P03'];
 
+/** Whether the query was never sent, or was turned down, so that nothing of it was saved. */
+const refused = (code: string | undefined, severity: string | undefined): boolean =>
+  (code !== undefined && NEVER_CONNECTED.includes(code)) || wasTurnedDown(code, severity);
+
 /**
- * Whether the query was never sent, or the server itself turned it down and carried on, so nothing of
- * it was saved. Only the server gives a severity. The two kinds of code in the last line are for a
- * connection that failed or was ended.
+ * Whether the server itself turned the query down and carried on. Only the server gives a severity.
+ * The two kinds of code in the last line are for a connection that failed or was ended.
  */
-function refused(code: string | undefined, severity: string | undefined): boolean {
-  if (code === undefined) return false;
-  if (NEVER_CONNECTED.includes(code)) return true;
-  if (severity === undefined) return false;
+export function wasTurnedDown(code: string | undefined, severity: string | undefined): boolean {
+  if (code === undefined || severity === undefined) return false;
   return !['FATAL', 'PANIC'].includes(severity) && !/^(08|57P)/.test(code);
 }
 

@@ -1,7 +1,7 @@
 import type { PersonId, UpstreamGateway } from '@unlisted/core';
-import { FakeUpstreamGateway, NEVER_STOPS } from '@unlisted/testing';
+import { FakeUpstreamGateway, NEVER_STOPS, HELD, heldUntil } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
-import { EVERY_JOB } from '../gateway/every-method.test-helper.js';
+import { EVERY_JOB, isMailMethod } from '../gateway/every-method.test-helper.js';
 import type { InstalledVersionReader } from './installed-version.js';
 import { UPSTREAM_LOCK } from './upstream-lock.js';
 import {
@@ -39,7 +39,7 @@ describe('[upstream-pinning] VersionCheckedGateway', () => {
       expect(await run(gateway, person)).toBe(await run(direct.gateway, person));
       expect(checked.calls).toEqual(direct.calls);
       expect(checked.calls.map((call) => call.slice(0, 2))).toEqual([[method, person]]);
-      expect(checked.calls[0]?.at(-1)).toBe(NEVER_STOPS);
+      expect(checked.calls[0]?.at(-1)).toBe(isMailMethod(method) ? HELD : NEVER_STOPS);
     },
   );
 
@@ -101,10 +101,10 @@ describe('[upstream-pinning] VersionCheckedGateway', () => {
       const gateway = new VersionCheckedGateway(upstream, {
         read: () => Promise.reject(new Error('It looked for the version')),
       });
-      const stop = AbortSignal.abort();
+      const hold = heldUntil(AbortSignal.abort());
       // The inner one starts nothing either, and says so.
-      expect(await run(gateway, person, stop)).toBe(`the answer of ${method}`);
-      expect(calls.map((call) => call.at(-1))).toEqual([stop]);
+      expect(await run(gateway, person, hold)).toBe(`the answer of ${method}`);
+      expect(calls.map((call) => call.at(-1))).toEqual([isMailMethod(method) ? hold : hold.stop]);
     },
   );
 

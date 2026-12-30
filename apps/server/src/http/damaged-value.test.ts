@@ -85,6 +85,7 @@ describe('[logging] a damaged value that a request reads', () => {
           error: 'SqliteQueryError',
           code: 'UNREADABLE_VALUE',
           column: 'account.created_at',
+          problemCode: 'APP-01',
         },
       },
     ]);

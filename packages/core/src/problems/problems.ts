@@ -22,6 +22,9 @@ export const PROBLEM_CODES = {
   // The list of brokers that letters are written from.
   'BROKERS-01': 'The newest list of data brokers cannot be fetched',
 
+  // The database while the app runs.
+  'DATABASE-01': 'Postgres does not let Unlisted set the isolation level',
+
   // Whatever the app does with its files while it runs. A start that fails for this has a START code.
   'DISK-01': 'The disk with the data is full or read-only, or refuses the app',
 
@@ -71,7 +74,23 @@ export class ProblemError extends Error {
   }
 }
 
-/** The code to log or show for anything that was thrown, as the field `problemCode`. */
+/**
+ * The code to log or show for anything that was thrown, as the field `problemCode`. It never throws, and
+ * what it gives is always in the list, also if an odd object holds something else there.
+ */
 export function problemCodeOf(error: unknown): ProblemCode {
-  return error instanceof ProblemError ? error.problemCode : 'APP-01';
+  try {
+    if (error instanceof ProblemError) {
+      // Asked only once: an odd object could give something else the second time.
+      const code: unknown = error.problemCode;
+      if (isProblemCode(code)) return code;
+    }
+  } catch {
+    // Something that cannot even be asked, which a proxy can bring about.
+  }
+  return 'APP-01';
+}
+
+function isProblemCode(value: unknown): value is ProblemCode {
+  return typeof value === 'string' && Object.hasOwn(PROBLEM_CODES, value);
 }
