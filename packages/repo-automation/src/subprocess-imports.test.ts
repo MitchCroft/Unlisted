@@ -254,7 +254,6 @@ const MAY_START_PROCESSES = [
   // Start programs with and without the launcher, to compare what they can do.
   'sandbox/sandbox-for-tests.test-helper.ts',
   'sandbox/sandbox-runs.test-helper.ts',
-  'sandbox/launcher.test.ts',
   // Start something else than upstream.
   'install/installed-version.test.ts',
   'jurisdictions/probe-network.test.ts',

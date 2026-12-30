@@ -281,13 +281,18 @@ class NotSafe(Exception):
     """The limits could not be set or do not hold, or the launcher was started wrongly."""
 
 
+def name_of(error):
+    """What the system calls an error, such as EACCES. The app passes on nothing else: see refusal.ts."""
+    return errno.errorcode.get(error.errno, 'an unknown error')
+
+
 @contextlib.contextmanager
 def step(what):
     """Turns an error of the system into one that says which step failed, and names no path."""
     try:
         yield
     except OSError as error:
-        raise NotSafe(f'could not {what}: {os.strerror(error.errno or 0)}') from None
+        raise NotSafe(f'could not {what}: {name_of(error)}') from None
 
 
 class Kernel:
@@ -503,7 +508,7 @@ def landlock_version(kernel, accept_weaker):
         elif error.errno == errno.EOPNOTSUPP:
             missing = 'is switched off on this system'
         else:
-            raise NotSafe(f'could not ask for Landlock: {error.strerror}') from None
+            raise NotSafe(f'could not ask for Landlock: {name_of(error)}') from None
         version = 0
     if version < LOWEST_LANDLOCK and not accept_weaker:
         raise NoSupport(f'Landlock, which limits files, {missing}')
@@ -817,10 +822,15 @@ def run(job, version):
     if job['strict']:
         threading.settrace(end_when_refused)
         sys.settrace(end_when_refused)
-    if kind == 'module':
-        runpy.run_module(name, run_name='__main__', alter_sys=True)
-    else:
-        runpy.run_path(name, run_name='__main__')
+    try:
+        if kind == 'module':
+            runpy.run_module(name, run_name='__main__', alter_sys=True)
+        else:
+            runpy.run_path(name, run_name='__main__')
+    except Exception:
+        # The job is over. To print this error, Python also looks into files that it may not read.
+        sys.settrace(None)
+        raise
 
 
 def stop(code, message):

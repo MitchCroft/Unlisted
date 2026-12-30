@@ -92,7 +92,11 @@ describe('[failure-contract] the sentences of the launcher', () => {
   });
 
   it('are known also for an error that nobody has foreseen', () => {
-    const [text] = [...source.matchAll(/stop\(NOT_SAFE, '([^']*)'\)/g)].map(([, one = '']) => one);
-    expect(sandboxRefusal(NOT_SAFE, said(text ?? ''))).toEqual({ outcome: 'failed', reason: text });
+    expect(source).toContain("f'{type(problem).__name__} while the limits were set'");
+    const reason = 'KeyError while the limits were set';
+    expect(sandboxRefusal(NOT_SAFE, said(reason))).toEqual({ outcome: 'failed', reason });
+    expect(sandboxRefusal(NOT_SAFE, said('Zoe while the limits were set'))).toMatchObject({
+      reason: 'the launcher gave no reason',
+    });
   });
 });

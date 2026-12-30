@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sandboxedCommand, SANDBOX_EXIT_CODES } from './command.js';
+import { runToEnd } from './run-to-end.js';
 
 export interface SandboxCheckOptions {
   /** Absolute path of the system's own Python. */
@@ -41,7 +41,19 @@ export async function checkSandbox(options: SandboxCheckOptions): Promise<Sandbo
     return failed('a temporary folder could not be made');
   }
   try {
-    const { code, output, problem } = await runCheck(options, folder);
+    const command = sandboxedCommand({
+      ...options,
+      run: { kind: 'check' },
+      readable: [],
+      // A job that may use a port, so that the check also tries another one.
+      ports: [443],
+    });
+    const environment = { FDB_HOME: folder };
+    const { code, output, problem } = await runToEnd(command, {
+      folder,
+      environment,
+      timeoutMs: TIMEOUT_MS,
+    });
     if (code === 0) return parseAnswer(output);
     const reason = /^sandbox: (.+)$/m.exec(problem)?.[1];
     if (code === SANDBOX_EXIT_CODES.noSupport && reason !== undefined) {
@@ -54,40 +66,6 @@ export async function checkSandbox(options: SandboxCheckOptions): Promise<Sandbo
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
-}
-
-interface Ended {
-  readonly code: number | null;
-  readonly output: string;
-  readonly problem: string;
-}
-
-function runCheck({ python, acceptWeaker }: SandboxCheckOptions, folder: string): Promise<Ended> {
-  const { program, args } = sandboxedCommand({
-    python,
-    run: { kind: 'check' },
-    readable: [],
-    // A job that may use a port, so that the check also tries another one.
-    ports: [443],
-    acceptWeaker,
-  });
-  return new Promise((resolve, reject) => {
-    const child = spawn(program, args, {
-      cwd: folder,
-      env: { FDB_HOME: folder },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: TIMEOUT_MS,
-      killSignal: 'SIGKILL',
-    });
-    let output = '';
-    let problem = '';
-    child.stdout.setEncoding('utf8').on('data', (text: string) => (output += text));
-    child.stderr.setEncoding('utf8').on('data', (text: string) => (problem += text));
-    child.on('error', reject);
-    child.on('close', (code) => {
-      resolve({ code, output, problem });
-    });
-  });
 }
 
 function parseAnswer(output: string): SandboxCheck {

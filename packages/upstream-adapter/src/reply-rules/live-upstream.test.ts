@@ -38,7 +38,7 @@ describe
       });
 
       const personWith = (test: TestContext, ...brokers: Broker[]): Promise<Person> =>
-        Person.create(upstream.python, test.onTestFinished, { brokers });
+        Person.create(upstream, test.onTestFinished, { brokers });
 
       /** The broker answers the first letter. Gives the kind of reply that upstream saw. */
       async function answer(person: Person, letter: Letter, text: string): Promise<string> {

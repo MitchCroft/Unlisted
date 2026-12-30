@@ -1,21 +1,21 @@
 import { access, constants, stat } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
 import { problemCodeOf, UpstreamError, type Logger, type StopSignal } from '@unlisted/core';
 import { buildJobEnvironment, type JobEnvironmentInput } from '../job-environment.js';
+import { upstreamCommand, type SandboxedUpstream } from '../sandbox/index.js';
 import { UpstreamMcpError } from './errors.js';
 import { JsonRpcProcess, type McpCommand } from './json-rpc-process.js';
 import { parseToolList, parseToolResult, type McpTool, type ToolResult } from './messages.js';
 
 /**
- * How to start upstream's MCP server with the Python that has upstream installed. The path must be
- * absolute: jobs start in a person's folder, so any other could run a program found there.
+ * Gives the command for one job, from the environment that the job gets. It depends on that environment
+ * which files and ports the job may use.
  */
-export function upstreamMcpCommand(python: string): McpCommand {
-  if (!isAbsolute(python)) {
-    throw new Error(`The path to upstream's Python must be an absolute path, not "${python}"`);
-  }
-  // -I keeps the current folder and Python's own environment variables from replacing the package.
-  return { program: python, args: ['-I', '-m', 'fuck_data_brokers', 'mcp'] };
+export type JobCommand = (environment: Readonly<Record<string, string>>) => McpCommand;
+
+/** Starts upstream's MCP server through the launcher, which limits what the job can do. */
+export function upstreamMcpCommand(upstream: SandboxedUpstream): JobCommand {
+  const server = { kind: 'module', name: 'fuck_data_brokers', arguments: ['mcp'] } as const;
+  return (environment) => upstreamCommand(upstream, server, environment);
 }
 
 /**
@@ -39,7 +39,8 @@ export interface McpSession {
 }
 
 export interface UpstreamMcpClientOptions {
-  readonly command: McpCommand;
+  /** `upstreamMcpCommand` gives it. Anything else would start upstream without limits. */
+  readonly command: JobCommand;
   readonly logger: Logger;
   /** How long starting up and each call may take. */
   readonly timeoutMs?: number;
@@ -95,8 +96,9 @@ export class UpstreamMcpClient {
     work: (session: McpSession) => Promise<T>,
     stop: StopSignal,
   ): Promise<T> {
-    const { command, logger } = this.options;
+    const { logger } = this.options;
     const environment = buildJobEnvironment(job);
+    const command = this.options.command(environment);
     if (!(await canEnter(job.home))) {
       // The path names the person, so it is left out.
       throw new UpstreamMcpError(

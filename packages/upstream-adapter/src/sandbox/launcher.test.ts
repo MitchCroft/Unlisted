@@ -419,6 +419,13 @@ except OSError:
     expect(await start({ script, strict: true })).toMatchObject({ code: 0, output: 'went on\n' });
   });
 
+  // Python then looks for the lines of the program that failed, also in files that a job may not read.
+  it('says in the strict form too what went wrong when the job itself fails', async () => {
+    const ended = await start({ script: "raise ValueError('made-up reason')", strict: true });
+    expect(ended).toMatchObject({ code: 1, signal: null });
+    expect(ended.problem).toMatch(/ValueError: made-up reason\n$/);
+  });
+
   describe('and what keeps it from starting', () => {
     const script = 'print("the job ran")\nopen("mark", "w").close()';
     const { noSupport: NO_SUPPORT, notSafe: NOT_SAFE } = SANDBOX_EXIT_CODES;
@@ -577,8 +584,8 @@ ctypes.CDLL = AnotherLibrary`);
     it('refuses a folder that is missing, not private, a link, or not given in full', async () => {
       const at = (path: string) => ({ environment: { FDB_HOME: path } });
       const { own, outside } = place;
-      await expectNotStarted(at(join(own, 'missing')), NOT_SAFE, 'No such file');
-      await expectNotStarted(at(join(outside, 'file')), NOT_SAFE, 'Not a directory');
+      await expectNotStarted(at(join(own, 'missing')), NOT_SAFE, 'ENOENT');
+      await expectNotStarted(at(join(outside, 'file')), NOT_SAFE, 'ENOTDIR');
       await expectNotStarted(at(outside), NOT_SAFE, 'closed to all others');
       await expectNotStarted(at(''), NOT_SAFE, 'full path');
       await expectNotStarted(at('.'), NOT_SAFE, 'full path');

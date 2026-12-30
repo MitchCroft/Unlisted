@@ -10,12 +10,7 @@ import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { installUpstream, type Installation } from '../person.test-helper.js';
 import { readUpstreamState } from '../state/index.js';
 import { SUPPORTED_UPSTREAM_VERSIONS } from '../supported-versions.js';
-import {
-  UpstreamMcpClient,
-  upstreamMcpCommand,
-  type McpSession,
-  type ToolArguments,
-} from './client.js';
+import { UpstreamMcpClient, type McpSession, type ToolArguments } from './client.js';
 
 // The directory of an unpacked upstream wheel: see docs/upstream/versioning.md. These tests run
 // upstream's real send, to a fake mail server on loopback.
@@ -81,7 +76,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       work: (session: McpSession) => Promise<T>,
       settings: MailEnvironment = mail,
     ): Promise<T> =>
-      new UpstreamMcpClient({ command: upstreamMcpCommand(upstream.python), logger }).withSession(
+      new UpstreamMcpClient({ command: upstream.mcp, logger }).withSession(
         { home, mail: settings, inherited: { PATH: '/usr/bin:/bin' } },
         work,
         NEVER_STOPS,

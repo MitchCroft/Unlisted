@@ -1,11 +1,12 @@
 """Ask an installed upstream package what it knows about every place it supports, and print it as JSON.
 
-Usage: python3 -I -B probe.py UPSTREAM_DIRECTORY AS_OF [PLACE ...]
+Usage: probe.py UPSTREAM_DIRECTORY AS_OF [PLACE ...]
 
 UPSTREAM_DIRECTORY holds the unpacked `fuck_data_brokers` package. AS_OF (YYYY-MM-DD) is the date upstream is told it
-is. Nothing leaves this machine: every connection that is not to the machine itself is refused and reported, and proxies
-are ignored, because one on this machine would pass a request on. Upstream is imported
-and used as it is; the person is made up and lives in a temporary folder that is deleted afterwards.
+is. run-probe.ts starts this in the sandbox, where no connection can be made at all. The script itself refuses every
+connection that is not to this machine too, and reports it: that is how the export knows whom upstream wanted to reach.
+Proxies are ignored, because one on this machine would pass a request on. Upstream is imported and used as it is; the
+person is made up and lives in a temporary folder that is deleted afterwards.
 
 With places, it prints something else: how many letters and forms upstream really makes for local brokers in each, which
 takes much longer and checks the numbers in the export.
@@ -202,7 +203,7 @@ def main():
     blocked = set()
     forget_surroundings()
     block_network(blocked)
-    sys.path.insert(0, upstream)
+    sys.path.append(upstream)
     import fuck_data_brokers
     from fuck_data_brokers import clock, coverage, laws, regions, storage, telecom
     from fuck_data_brokers.mcp_server import run_tool

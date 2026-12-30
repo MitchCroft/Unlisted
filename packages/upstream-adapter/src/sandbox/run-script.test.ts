@@ -63,11 +63,12 @@ describe.skipIf(machine === undefined)(
     });
 
     // In the strict form, so that a script which copes with a refusal is noticed.
-    it.each([
+    const refused: [string, string][] = [
       ['starts a program', "os.execv('/bin/true', ['true'])"],
       ['reaches for the network', 'import socket\nsocket.socket()'],
-      ...(landlock > 0 ? ([['reads another file', "open('/etc/passwd')"]] as const) : []),
-    ])('ends without an answer when it %s', async (_, line) => {
+    ];
+    if (landlock > 0) refused.push(['reads another file', "open('/etc/passwd')"]);
+    it.each(refused)('ends without an answer when it %s', async (_, line) => {
       const coping = `try:\n    ${line.replaceAll('\n', '\n    ')}\nexcept OSError:\n    pass\nprint('1')`;
       await expect(run(coping)).rejects.toThrow('script.py ended with SIGSYS');
     });

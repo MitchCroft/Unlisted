@@ -46,6 +46,10 @@ describe('[isolation-rule-5] what a job of upstream may use', () => {
     });
   });
 
+  it('has no file with certificates when the path is empty, as upstream takes it', () => {
+    expect(jobFor({ FDB_MAIL_CA_FILE: '' })).toMatchObject({ readable: ['/opt/upstream'] });
+  });
+
   it('names a port once', () => {
     expect(jobFor({ ...MAILBOX, FDB_SMTP_PORT: '993' })).toMatchObject({ ports: [993, 443, 53] });
     expect(jobFor({ ...MAILBOX, FDB_SMTP_PORT: '443' })).toMatchObject({ ports: [443, 993, 53] });
