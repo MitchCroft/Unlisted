@@ -359,8 +359,8 @@ export interface SendResult {
   /**
    * The mail server refused the address: it does not exist, or the mail server refuses by its own rules.
    * Upstream always takes it for the first. This also names what else waited for the same request. None of
-   * it waits any more. If there is a page of the company on record, the request goes on as a form, although
-   * that page often is none.
+   * it waits any more, but some of it can have gone when `mayHaveGone` says so. If there is a page of the
+   * company on record, the request goes on as a form, although that page often is none.
    */
   readonly bounced: readonly LetterId[];
   /**
@@ -391,7 +391,8 @@ export interface SendResult {
    *
    * - `none`: `sent` has all of them.
    * - `one`: it failed or was cut off, and the mail server may have taken one more letter.
-   * - `any`: it began, and the person's record cannot be read since. Any approved letter may have gone.
+   * - `any`: it began, and the person's record cannot be read since, or it does not tell what became of
+   *   several letters. Any approved letter may have gone.
    */
   readonly mayHaveGone: 'none' | 'one' | 'any';
   /**

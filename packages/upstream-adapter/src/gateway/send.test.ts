@@ -977,13 +977,10 @@ describe('[failure-contract] a send that fails or is cut off', () => {
     const bounced = { ref, followUp: 'answer-wants_id' };
     const reminder = { ref, followUp: 'reminder' };
     const other = { ref: 'req-3c050abf', followUp: 'reminder' };
-    // Upstream leaves no line about the reminder, so it may be the one that went.
-    expect(await cutOffAt(3)).toMatchObject({
-      sent: [],
-      bounced: [bounced, reminder],
-      mayHaveGone: 'one',
-      stoppedAt: other,
-    });
+    // Upstream leaves no line about the reminder, so that may have gone, and the next one too.
+    const both = await cutOffAt(3);
+    expect(both).toMatchObject({ sent: [], bounced: [bounced, reminder], mayHaveGone: 'any' });
+    expect(both).not.toHaveProperty('stoppedAt');
     // By now it has been through it.
     const result = await cutOffAt(4);
     expect(result).toMatchObject({
@@ -993,6 +990,60 @@ describe('[failure-contract] a send that fails or is cut off', () => {
       stoppedAt: { ref: 'req-c6348835' },
     });
     expect(result.stoppedAt).not.toHaveProperty('followUp');
+  });
+
+  it('says that more than one may have gone when upstream may have tried several without a line', async () => {
+    const one = 'req-55598c7a';
+    const last = asRequestRef('req-c6348835');
+    // Upstream counts the first letter, and not the reminder. The record has a line for neither.
+    const scripted = withFirstLetters(1, {
+      fdb_send: sending(
+        ({ followUp }) => (followUp?.startsWith('answer') === true ? 'no such address' : 'taken'),
+        "That did not work: (451, b'4.3.0 marker')",
+      ),
+    });
+    scripted.edit(({ brokers, requests, mail }) => {
+      delete brokers[String(requests[last]?.['broker'])]?.['website'];
+      const [each] = mail;
+      mail.splice(0, mail.length);
+      for (const [ref, label] of [
+        [one, 'answer-wants_id'],
+        [last, 'answer-other'],
+        [one, 'reminder'],
+      ]) {
+        mail.push({ ...each, ref, label });
+      }
+    });
+    const result = await send(scripted);
+    expect(result).toMatchObject({ sent: [], stopped: 'interrupted', mayHaveGone: 'any' });
+    expect(result.bounced).toHaveLength(4);
+    expect(result).not.toHaveProperty('stoppedAt');
+    expect(scripted.logger.contains('could not save')).toBe(false);
+  });
+
+  it('knows that upstream did not come to a letter after the one that it was at', async () => {
+    const [ref, other] = ['req-55598c7a', 'req-3c050abf'];
+    const cutOffAtSecond = async (words?: string): Promise<SendResult> => {
+      const scripted = withFirstLetters(1, {
+        ...(words === undefined ? {} : { fdb_status: answers({ by_state: { [words]: 1 } }) }),
+        fdb_send: nth((at) => (at === 1 ? 'no such address' : cutOff())),
+      });
+      scripted.edit((state) => {
+        const [mail] = state.mail;
+        state.mail = [
+          { ...mail, ref, label: 'answer-wants_id' },
+          { ...mail, ref: other, label: 'reminder' },
+          { ...mail, ref, label: 'reminder' },
+        ];
+      });
+      return send(scripted);
+    };
+    const stoppedAt = { ref: other, followUp: 'reminder' };
+    expect(await cutOffAtSecond()).toMatchObject({ mayHaveGone: 'one', stoppedAt });
+    // It can have passed over that one.
+    const result = await cutOffAtSecond('outside current regional coverage, no further requests');
+    expect(result).toMatchObject({ mayHaveGone: 'any' });
+    expect(result).not.toHaveProperty('stoppedAt');
   });
 
   it('names no letter when the one that may have gone no longer waits', async () => {

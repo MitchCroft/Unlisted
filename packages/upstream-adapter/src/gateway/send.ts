@@ -53,7 +53,8 @@ const TIME_LIMIT = { toConnect: 120 * SECOND, forEachLetter: 30 * SECOND } as co
  * more: upstream takes follow-ups along with every call, those last.
  *
  * What went is told from the record alone. Upstream saves it after each letter, so at most one letter
- * went without a trace: the one it was at when it was cut off, or could not save.
+ * went without a trace: the one it was at when it was cut off, or could not save. Only what waits for the
+ * same request as a letter that bounced can go without one too.
  */
 export async function sendQueued(
   job: PersonJob,
@@ -158,7 +159,10 @@ class Sending {
    * connection with an error, and when it refused three letters in a row that it had refused before.
    * Anything else ends the send.
    */
-  private async recordDespite({ record, first }: Batch, reason: string): Promise<UpstreamRecord> {
+  private async recordDespite(
+    { record, letters, first }: Batch,
+    reason: string,
+  ): Promise<UpstreamRecord> {
     const said = sendingFailure(reason);
     const after = await this.readAgain();
     if (after === undefined) throw new MailStop(said);
@@ -166,7 +170,14 @@ class Sending {
       isSentByUpstream(letter),
     );
     const told = all.filter(({ fate }) => fate === 'sent' || fate === 'bounced').length;
-    if (said.recorded !== told) throw new MailStop(whatItMeans(said, told));
+    // Upstream counts a first letter that went after another one of its request bounced, without a line.
+    const batch = new Set(letters.map(nameOf));
+    const offQueue = all.filter(({ letter, fate, waits }) => {
+      return fate === undefined && !waits && isFirstLetter(letter) && batch.has(nameOf(letter));
+    });
+    if (said.recorded !== told) {
+      throw new MailStop(whatItMeans(said, told + offQueue.length));
+    }
 
     // Upstream can say something else then: the mail server's answer to the end of the connection.
     const isInARow = said.letter !== 'unclear' && endedInRefusals(all);
@@ -212,10 +223,12 @@ class Sending {
       return;
     }
     const waiting = untold.filter(({ waits }) => waits).map(({ letter }) => letter);
-    const isUnclear = failure.letter === 'unclear';
-    // Upstream took one off its queue when another one bounced. Whether that one went cannot be known.
-    const isAnyUnclear = isUnclear || waiting.length < untold.length;
-    const at = isUnclear === isAnyUnclear ? this.whereItStopped(failure, waiting) : undefined;
+    // Upstream took the others off its queue when another one of their request bounced. It can have sent any
+    // of them without a line, up to the first one that still waits: it did not get past that one.
+    const next = this.isAnyKeptBack ? -1 : untold.findIndex(({ waits }) => waits);
+    const offQueue = (next < 0 ? untold : untold.slice(0, next)).filter(({ waits }) => !waits);
+    const at = offQueue.length === 0 ? this.whereItStopped(failure, waiting) : undefined;
+    const inDoubt = offQueue.length + (failure.letter === 'unclear' && waiting.length > 0 ? 1 : 0);
     // What it said to that letter before is no longer all there is to say.
     if (at !== undefined) this.fates.delete(nameOf(at));
     const hasAll = untold.length === 0;
@@ -228,7 +241,7 @@ class Sending {
         : hasAll && this.nextBatch(after) === undefined
           ? {}
           : { stopped }),
-      mayHaveGone: isAnyUnclear && !hasAll ? 'one' : 'none',
+      mayHaveGone: inDoubt === 0 ? 'none' : inDoubt === 1 ? 'one' : 'any',
       ...(at === undefined ? {} : { stoppedAt: idOf(at) }),
     };
   }
@@ -392,8 +405,8 @@ const ENDED_AFTER_ALL: MailFailure = {
 };
 
 /** When upstream counted another number of letters than it wrote down. */
-function whatItMeans(failure: SendingFailure, told: number): SendingFailure {
-  if (failure.recorded < told || failure.stopped === 'disk-full') {
+function whatItMeans(failure: SendingFailure, mostTold: number): SendingFailure {
+  if (failure.recorded <= mostTold || failure.stopped === 'disk-full') {
     return { ...failure, letter: 'unclear' };
   }
   return {
