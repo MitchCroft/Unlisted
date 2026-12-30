@@ -573,7 +573,7 @@ describe('[mcp-client] a server that ends badly after its last answer', () => {
       {
         level: 'warn',
         message:
-          'Upstream goes on although it was killed. Its job, and all others in that folder, wait until it has ended',
+          'Upstream goes on although the app tried to kill it. Its job, and all others in that folder, wait until it has ended',
         fields: { refused: 'EPERM' },
       },
     ]);
