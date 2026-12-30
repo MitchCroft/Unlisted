@@ -14,6 +14,7 @@ const sentences = Object.values(PROBLEM_CODES);
 const KNOWN = [
   'APP-01: Something went wrong that has no code of its own',
   'BROKERS-01: The newest list of data brokers cannot be fetched',
+  'DATABASE-01: Postgres does not let Unlisted set the isolation level',
   'START-01: A setting that Unlisted needs is missing',
   'START-02: A file that a setting names cannot be read',
   'START-03: SECRET_KEY is not a valid key',
