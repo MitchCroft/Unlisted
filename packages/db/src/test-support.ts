@@ -189,7 +189,7 @@ export const POSTGRES_NAMES_IN_USE: readonly (readonly [string, string, string])
   ],
 ];
 
-/** What another program may have made with the name of one of the app's other tables. */
+/** What another program may have made with the name of one of the app's other tables or indexes. */
 export const TABLE_NAMES_IN_USE: readonly (readonly [string, string, string])[] = [
   [
     'a table',
@@ -202,6 +202,11 @@ export const TABLE_NAMES_IN_USE: readonly (readonly [string, string, string])[] 
     'each of two tables',
     'CREATE TABLE event (label text); CREATE TABLE account (label text)',
     'account, event',
+  ],
+  [
+    'an index of another table',
+    'CREATE TABLE other (label text); CREATE INDEX account_email_idx ON other (label)',
+    'account_email_idx',
   ],
 ];
 
