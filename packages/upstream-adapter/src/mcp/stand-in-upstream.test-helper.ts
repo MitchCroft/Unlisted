@@ -5,10 +5,13 @@ import type { McpSession } from './client.js';
 
 /**
  * A made-up package with upstream's name, to see what upstream could do in the place where it runs. Its
- * MCP server has one tool, which carries out any line of Python.
+ * MCP server carries out a line of Python for each call: the one that the test gave for the tool, or the
+ * one in the call.
  */
-const SERVER = `
+const server = (tools: Readonly<Record<string, string>>): string => `
 import errno, json, os, pathlib, signal, socket, sys
+
+tools = json.loads(${JSON.stringify(JSON.stringify(tools))})
 
 def carry_out(line):
     try:
@@ -22,16 +25,24 @@ for text in sys.stdin:
         continue
     result = {}
     if message['method'] == 'tools/call':
-        answer = json.dumps(carry_out(message['params']['arguments']['line']))
+        call = message['params']
+        line = tools.get(call['name']) or call['arguments']['line']
+        answer = json.dumps(carry_out(line))
         result = {'content': [{'type': 'text', 'text': answer}], 'isError': False}
     print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}), flush=True)
 `;
 
-/** Writes the package into a folder. `first` is Python that runs as soon as it is loaded. */
-export function writeStandIn(folder: string, first = ''): void {
+/**
+ * Writes the package into a folder. `first` is Python that runs as soon as it is loaded, and `tools` has
+ * a line for each tool of upstream that the app is going to call.
+ */
+export function writeStandIn(
+  folder: string,
+  { first = '', tools = {} }: { first?: string; tools?: Readonly<Record<string, string>> } = {},
+): void {
   mkdirSync(join(folder, 'fuck_data_brokers'), { recursive: true });
   writeFileSync(join(folder, 'fuck_data_brokers', '__init__.py'), first);
-  writeFileSync(join(folder, 'fuck_data_brokers', '__main__.py'), SERVER);
+  writeFileSync(join(folder, 'fuck_data_brokers', '__main__.py'), server(tools));
 }
 
 /** Starts the package on its own, as nothing of the app does, to see what the sandbox changes. */

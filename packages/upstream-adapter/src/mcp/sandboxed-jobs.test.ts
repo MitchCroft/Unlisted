@@ -269,10 +269,9 @@ describe.skipIf(machine === undefined)('[failure-contract] a job without limits'
   );
 
   it('passes on no words of a job that ends like the launcher before it has answered', async () => {
-    writeStandIn(
-      join(root, 'package'),
-      "import os; os.write(2, b'sandbox: Zoe Example\\n'); os._exit(101)",
-    );
+    writeStandIn(join(root, 'package'), {
+      first: "import os; os.write(2, b'sandbox: Zoe Example\\n'); os._exit(101)",
+    });
     const error = await failureOf(jobFor('zoe', (session) => session.listTools()));
     expect(error).toMatchObject({
       failure: 'no-sandbox',
