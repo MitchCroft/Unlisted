@@ -115,7 +115,9 @@ function makeOrFindCopy(
   createOwnerOnly(partial);
   try {
     client.prepare('VACUUM INTO ?').run(partial);
-    const earlier = copiesOf(path).filter((copy) => copy.version === version);
+    const earlier = lookAtCopies(path, isSame.named, logger).filter(
+      (copy) => copy.version === version,
+    );
     const fresh = { file: partial, version, takenAt: startedAt.getTime() };
     // The newest one that is the same, so any between it and now has other data.
     const same = earlier.find((copy) => isSame(fresh, copy));
@@ -138,10 +140,10 @@ function makeOrFindCopy(
  * A copy dated after `startedAt` does not matter, because its date contradicts the time recorded for
  * the upgrade, and then every copy of the version stays. One that will not count later does not either.
  */
-function hasWholeCopyBetween(copies: readonly Copy[], from: Copy, startedAt: Date): boolean {
+function hasWholeCopyBetween(copies: readonly SeenCopy[], from: Copy, startedAt: Date): boolean {
   return copies.some(
-    ({ file, version, takenAt }) =>
-      takenAt > from.takenAt && takenAt <= startedAt.getTime() && versionInside(file) === version,
+    ({ version, takenAt, holds }) =>
+      takenAt > from.takenAt && takenAt <= startedAt.getTime() && holds === version,
   );
 }
 
@@ -217,9 +219,8 @@ export function removeOldBackups(
       latestUpgradeFrom: latestUpgradeFrom(upgradeTimes),
       justUsed,
     };
-    const datable = copiesOf(path)
+    const datable = lookAtCopies(path, isSame.named, logger)
       .filter(({ takenAt }) => takenAt <= now)
-      .map((copy) => ({ ...copy, holds: versionInside(copy.file) }))
       .filter(({ version, holds }) => holds === undefined || holds === version);
     const unneeded = (counted: readonly (typeof datable)[number][]): typeof datable => {
       // Twice, so that a damaged copy never takes the place of a whole one, and is not removed sooner
@@ -347,29 +348,70 @@ function mayBeLastOfItsVersion(
   return copy.takenAt === newest || (upgradedAt !== undefined && newest > upgradedAt);
 }
 
+interface Inside {
+  /** The version of the database in the copy. Undefined when the copy does not count as a whole one. */
+  readonly holds: number | undefined;
+  /** Why the app does not count on it, as a code: that of the error, or one of the app's own. */
+  readonly problem?: unknown;
+}
+
+type SeenCopy = Copy & Inside;
+
 /**
- * The version of the database in a copy, or undefined when the copy is cut short or cannot be read.
- * Reads only its first pages, so damage further on is not noticed.
+ * The finished copies of this database with what is in them, newest first. One warning names all that
+ * are damaged or cannot be read, except those that this start has named before. The app cannot always
+ * tell the two apart, so the warning must not call a copy useless: somebody might delete a good one.
  */
-function versionInside(file: string): number | undefined {
+function lookAtCopies(path: string, named: Set<string>, logger: Logger | undefined): SeenCopy[] {
+  const copies = copiesOf(path).map((copy) => ({ ...copy, ...lookInside(copy.file) }));
+  const doubtful = copies.filter(({ file, problem }) => problem !== undefined && !named.has(file));
+  if (doubtful.length > 0) {
+    for (const { file } of doubtful) named.add(file);
+    logger?.warn(
+      'Some copies of the database from before an upgrade are damaged or could not be read at this ' +
+        'start, so the app does not count on them. One that could not be read, for example because ' +
+        'another program had locked it, may still be good: check it before you delete it. They are ' +
+        'in the "backups" folder beside the database.',
+      {
+        count: doubtful.length,
+        copies: doubtful.map((copy) => ({ ...forLog(copy), code: copy.problem })),
+      },
+    );
+  }
+  return copies;
+}
+
+/** What the log says about a copy. Not its path, which can hold a person's name. */
+const forLog = ({ version, takenAt }: Copy): { version: number; takenAt: string } => ({
+  version,
+  takenAt: new Date(takenAt).toISOString(),
+});
+
+/** Reads only the first pages of a copy, so damage further on is not noticed. */
+function lookInside(file: string): Inside {
   let client: Database.Database | undefined;
   try {
-    // SQLite would leave files beside a copy that somebody has switched to a write-ahead log.
-    if (usesWriteAheadLog(file)) return undefined;
+    // SQLite would leave files beside a copy that somebody has switched to a write-ahead log. It is
+    // not looked into, but that alone does not mean that anything is wrong with it.
+    if (usesWriteAheadLog(file)) return { holds: undefined };
     client = new Database(file, { readonly: true, fileMustExist: true, timeout: 0 });
     const pages = client.pragma('page_count', { simple: true });
     const pageSize = client.pragma('page_size', { simple: true });
-    if (Number(pages) * Number(pageSize) !== statSync(file).size) return undefined;
+    if (Number(pages) * Number(pageSize) !== statSync(file).size) {
+      return { holds: undefined, problem: 'WRONG_SIZE' };
+    }
     const tables = client
       .prepare<[], string>(`SELECT name FROM sqlite_master WHERE type = 'table'`)
       .pluck()
       .all();
     // The app copies only databases with tables. SQLite takes an empty file for one with none.
-    if (tables.length === 0) return undefined;
-    if (!tables.includes('__drizzle_migrations')) return 0;
-    return client.prepare<[], number>('SELECT count(*) FROM __drizzle_migrations').pluck().get();
-  } catch {
-    return undefined;
+    if (tables.length === 0) return { holds: undefined, problem: 'NO_TABLES' };
+    if (!tables.includes('__drizzle_migrations')) return { holds: 0 };
+    return {
+      holds: client.prepare<[], number>('SELECT count(*) FROM __drizzle_migrations').pluck().get(),
+    };
+  } catch (error) {
+    return { holds: undefined, problem: codeOf(error) ?? 'unknown' };
   } finally {
     client?.close();
   }
@@ -434,8 +476,12 @@ function logFailure(error: unknown, logger: Logger | undefined): void {
   logger?.warn('Could not remove an old or unfinished copy of the database', { code });
 }
 
-/** Whether two copies are the same byte for byte. */
-export type CompareCopies = (one: Copy, other: Copy) => boolean;
+export interface CompareCopies {
+  /** Whether two copies are the same byte for byte. */
+  (one: Copy, other: Copy): boolean;
+  /** The copies that a warning of this start has named, so that no other one names them again. */
+  readonly named: Set<string>;
+}
 
 /**
  * For one start. False when either copy cannot be read, so that a copy is made or kept rather than
@@ -443,7 +489,8 @@ export type CompareCopies = (one: Copy, other: Copy) => boolean;
  */
 export function copyComparer(logger: Logger | undefined): CompareCopies {
   const unreadable = new Set<string>();
-  return (one, other) => {
+  const named = new Set<string>();
+  const isSame = (one: Copy, other: Copy): boolean => {
     if (unreadable.has(one.file) || unreadable.has(other.file)) return false;
     const handles: number[] = [];
     let reading = one;
@@ -469,16 +516,19 @@ export function copyComparer(logger: Logger | undefined): CompareCopies {
       }
     } catch (error) {
       unreadable.add(reading.file);
-      logger?.warn('Could not read a copy of the database to compare it with another', {
-        code: codeOf(error) ?? 'unknown',
-        version: reading.version,
-        takenAt: new Date(reading.takenAt).toISOString(),
-      });
+      if (!named.has(reading.file)) {
+        named.add(reading.file);
+        logger?.warn('Could not read a copy of the database to compare it with another', {
+          code: codeOf(error) ?? 'unknown',
+          ...forLog(reading),
+        });
+      }
       return false;
     } finally {
       for (const handle of handles) closeSync(handle);
     }
   };
+  return Object.assign(isSame, { named });
 }
 
 /** The database holds personal data, so nobody but the app's own user may read it or its copies. */
