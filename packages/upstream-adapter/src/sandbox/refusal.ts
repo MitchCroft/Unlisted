@@ -22,7 +22,9 @@ export const NO_REASON = 'the launcher gave no reason';
  */
 export function sandboxRefusal(code: number | null, problem: string): SandboxRefusal | undefined {
   // Python's own words and exit code for a script that it cannot open.
-  if (code === 2 && /: can't open file '[^\n]*launcher\.py': \[Errno \d+\]/.test(problem)) {
+  const isMissing = (line: string) =>
+    line.includes(": can't open file '") && line.includes("/launcher.py': [Errno ");
+  if (code === 2 && problem.split('\n').some(isMissing)) {
     return {
       outcome: 'failed',
       reason: 'Python could not open the launcher, which is a part of Unlisted',
