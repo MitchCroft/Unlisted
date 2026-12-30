@@ -6,6 +6,7 @@ import type {
   RecordedConsent,
   TakenBack,
 } from '../people/person.js';
+import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
 import type { PersonProfile } from './upstream.js';
 
 /** A consent before it is saved. The repository says which details it is for. */
@@ -42,7 +43,10 @@ export type ProfileSaved =
  * Something stored about a person is damaged, so nobody can tell what it was. All else about them, and
  * everybody else, can still be used. Holds no stored value.
  */
-export class UnreadablePersonError extends Error {
+export class UnreadablePersonError extends DatabaseError {
+  readonly code = UNREADABLE_VALUE;
+  readonly place: string;
+
   constructor(
     readonly personId: PersonId,
     /** The first damaged column that was found, with its table: `person.other_emails`. */
@@ -50,6 +54,7 @@ export class UnreadablePersonError extends Error {
     options?: { readonly cause: unknown },
   ) {
     super('The record of a person cannot be read', options);
+    this.place = column;
   }
 }
 

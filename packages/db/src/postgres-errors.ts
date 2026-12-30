@@ -1,3 +1,4 @@
+import { DatabaseError, UNWRITABLE_VALUE } from '@unlisted/core';
 import { DrizzleQueryError } from 'drizzle-orm';
 import type {
   PgDatabase,
@@ -6,7 +7,7 @@ import type {
   PreparedQueryConfig,
 } from 'drizzle-orm/pg-core';
 import type { TablesRelationalConfig } from 'drizzle-orm/relations';
-import { guardColumns, guardSql, type Refuse } from './unwritable-values.js';
+import { guardColumns, guardSql, placeIn, type Refuse } from './unwritable-values.js';
 
 /**
  * A failed query, without the values it carried. Drizzle puts every value in its error, and Postgres
@@ -16,13 +17,17 @@ import { guardColumns, guardSql, type Refuse } from './unwritable-values.js';
  * When the connection is lost before the answer comes, a commit may still have been saved, and so may
  * a query outside a transaction. The error says so, and nothing is ever repeated here.
  */
-export class PostgresQueryError extends Error {
+export class PostgresQueryError extends DatabaseError {
   override readonly name = 'PostgresQueryError';
+  readonly place: string | undefined;
 
   constructor(
     /** The SQL, with `$1` and so on where the values go. Undefined when it is not known. */
     readonly query: string | undefined,
-    /** Postgres's own code, such as `23505`, or the system's, such as `ECONNRESET`. */
+    /**
+     * Postgres's own code, such as `23505`, or the system's, such as `ECONNRESET`. `UNWRITABLE_VALUE` for
+     * a value that a column cannot turn into what is stored.
+     */
     readonly code: string | undefined,
     readonly table: string | undefined,
     readonly column: string | undefined,
@@ -34,15 +39,17 @@ export class PostgresQueryError extends Error {
      * worked, but whose returned row could not be read. It is saved if the app hides this error.
      */
     readonly outcomeUnknown: boolean,
-    /** Says why in the message when there is no code. It must hold no value and no address. */
-    explanation = 'no error code',
+    /** Says more in the message. It must hold no value and no address. */
+    explanation?: string,
   ) {
-    const reason = code ?? explanation;
+    const reason =
+      [code, explanation].filter((part) => part !== undefined).join(', ') || 'no error code';
     super(
       (outcomeUnknown
         ? `No clear answer from Postgres (${reason}), so any changes may or may not have been saved`
         : `Postgres query failed (${reason})`) + `: ${query ?? 'unknown query'}`,
     );
+    this.place = placeIn({ code, table, column });
   }
 }
 
@@ -67,8 +74,10 @@ export function noAnswer(limitMs: number): Error {
 }
 
 /** For a value that could not be turned into what is stored, so that nothing was sent. */
-const refuse: Refuse = (reason, table, column) =>
-  new PostgresQueryError(undefined, undefined, table, column, undefined, false, reason);
+const refuse: Refuse = (reason, table, column) => {
+  const code = column && UNWRITABLE_VALUE;
+  return new PostgresQueryError(undefined, code, table, column, undefined, false, reason);
+};
 
 /**
  * What a code looks like: `23505` from Postgres, `ECONNRESET` from the system. A value that the driver

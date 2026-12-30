@@ -847,7 +847,12 @@ describe('[people] a person whose record cannot be read', () => {
     const entry = {
       level: 'error',
       message: expect.stringContaining('cannot be read') as string,
-      fields: { personId: zoe.id, column: 'person.other_emails', error: 'UnreadablePersonError' },
+      fields: {
+        personId: zoe.id,
+        column: 'person.other_emails',
+        error: 'UnreadablePersonError',
+        code: 'UNREADABLE_VALUE',
+      },
     };
     expect(logger.entries).toEqual([entry]);
     expect(logger.contains('Zoë')).toBe(false);

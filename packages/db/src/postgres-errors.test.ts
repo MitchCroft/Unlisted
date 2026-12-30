@@ -95,7 +95,9 @@ describe('[logging] stored values stay out of Postgres errors', () => {
       ),
     );
     expect(printed(error)).not.toContain(MARKER);
-    expect(error).toMatchObject({ code: '23502', table: 'account', column: 'display_name' });
+    // The names are from the server's answer, so they are not for the log.
+    const names = { table: 'account', column: 'display_name', place: undefined };
+    expect(error).toMatchObject({ code: '23502', ...names });
   });
 
   it('keeps out a value that Postgres quotes in its message', async () => {
@@ -305,7 +307,9 @@ const TABLES = Object.values<unknown>(appSchema)
 function expectCannotWrite(error: unknown, name: string): void {
   const [table, column] = name.split('.');
   expect(printed(error)).not.toContain(MARKER);
-  expect(error).toMatchObject({ name: 'PostgresQueryError', table, column, outcomeUnknown: false });
+  const code = 'UNWRITABLE_VALUE';
+  expect(error).toMatchObject({ name: 'PostgresQueryError', code, table, column, place: name });
+  expect(error).toMatchObject({ outcomeUnknown: false });
   expect(String(error)).toContain(`cannot write ${name}`);
   expect(error).not.toHaveProperty('cause');
 }

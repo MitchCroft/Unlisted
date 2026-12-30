@@ -1,4 +1,4 @@
-import type { Clock, Logger } from '@unlisted/core';
+import { ProblemError, type Clock, type Logger } from '@unlisted/core';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from './postgres.js';
 import { openSqlite, type SqliteAppDatabase } from './sqlite.js';
 
@@ -50,7 +50,10 @@ export function parseDatabaseUrl(url: string): DatabaseTarget {
   // as a host name by some tools and as a folder by others, so it is refused.
   const path = /^sqlite:(?:\/\/(?=\/))?((?!\/\/).+)$/.exec(url)?.[1];
   if (path === undefined) {
-    throw new Error('DATABASE_URL must be sqlite:<path> or postgres://<host>/<database>');
+    throw new ProblemError(
+      'START-15',
+      'DATABASE_URL must be sqlite:<path> or postgres://<host>/<database>',
+    );
   }
   return { dialect: 'sqlite', path };
 }
