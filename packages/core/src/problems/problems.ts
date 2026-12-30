@@ -14,6 +14,8 @@ import type { ErrorFields } from '../errors/describe-error.js';
 export const PROBLEM_CODES = {
   // Anything without a code of its own. The log entry says where it happened.
   'APP-01': 'Something went wrong that has no code of its own',
+  // The end of the server.
+  'APP-02': 'Unlisted did not stop cleanly',
 
   // The copies of a SQLite database that the app makes before an upgrade.
   'BACKUP-01': 'Old copies of the database are not removed',
@@ -49,6 +51,7 @@ export const PROBLEM_CODES = {
   'START-18': 'The Postgres user of Unlisted lacks a right, or does not see the tables',
   'START-19': 'The Postgres database needs a backup before it can be upgraded',
   'START-20': 'Data in the database belongs to something that is gone',
+  'START-21': 'A pooler shares the connections to Postgres in a way that Unlisted cannot work with',
 
   // The saved passwords and tokens, and the key that protects them.
   'KEY-01': 'A saved password or token does not open with this SECRET_KEY',

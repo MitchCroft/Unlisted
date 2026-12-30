@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import {
   ProblemError,
   describeError,
@@ -30,8 +31,9 @@ import {
 import { warnIfChangesCanBeLost } from './postgres-durability.js';
 import { PostgresQueryError, connectionTimeout, keepValuesOutOfErrors } from './postgres-errors.js';
 import { clientWithOwnLevel } from './postgres-isolation.js';
-import { checkAddress, explainNotReached } from './postgres-not-reached.js';
+import { checkAddress, explainNotReached, hasNoFreePlace } from './postgres-not-reached.js';
 import { QueryLimit } from './postgres-query-limit.js';
+import { checkSessions } from './postgres-sessions.js';
 import * as schema from './schema/postgres.js';
 
 export type PostgresDatabase = PgDatabase<PgQueryResultHKT, typeof schema>;
@@ -47,6 +49,11 @@ export interface PostgresAppDatabase {
 /** A connected client. The driver is chosen by the caller, so tests can use an in-process Postgres. */
 export interface PostgresConnection {
   readonly db: PostgresDatabase;
+  /**
+   * Throws a `ProblemError` if a pooler shares the sessions of the server between connections. The lock of
+   * `exclusively` would then stay after its connection.
+   */
+  readonly checkSessions: () => Promise<void>;
   /**
    * Runs one piece of work at a time, across every process that uses the database, on a session that
    * holds the lock. The lock goes with the session, so a crash cannot leave it behind.
@@ -86,6 +93,17 @@ const START_LOCK = 7_112_026;
 const CONNECTION_LIMIT_MS = 30_000;
 
 /**
+ * A start takes more connections for a moment, only to compare them. No other start may fail for that.
+ *
+ * - Behind a pooler with too few places, a start keeps its first connection while it waits for the others.
+ *   It waits only this part of the limit, so that another start still gets that place in time.
+ * - A server or a pooler without a free place refuses at once. A start asks again, for twice as long as
+ *   another one can keep its place in that way.
+ */
+const PART_FOR_COMPARING = 1 / 6;
+const TRIES_FOR_A_PLACE = 40;
+
+/**
  * How long to wait for the answer to one query. Migrations, everything before them and the wait for
  * another start have no limit, because they can take long.
  */
@@ -105,14 +123,14 @@ class LimitedPool extends pg.Pool {
   constructor(
     connectionString: string,
     private readonly limitMs: number,
-    logger: Logger,
+    Client: ReturnType<typeof clientWithOwnLevel>,
   ) {
     super({
       connectionString,
       connectionTimeoutMillis: limitMs,
       keepAlive: true,
       keepAliveInitialDelayMillis: KEEP_ALIVE_AFTER_MS,
-      Client: clientWithOwnLevel(logger),
+      Client,
     });
   }
 
@@ -151,21 +169,26 @@ export function connectPostgres(
   queryLimitMs = QUERY_LIMIT_MS,
 ): PostgresConnection {
   checkAddress(connectionString);
-  const pool = new LimitedPool(connectionString, connectionLimitMs, logger);
+  const Client = clientWithOwnLevel(logger);
   const queryLimit = new QueryLimit(queryLimitMs, logger);
-  // Losing a connection that has no listener would stop the whole process. The pool only listens while
-  // a connection is idle, so each one gets a listener for as long as it lives.
-  pool.on('connect', (client) => {
-    queryLimit.apply(client);
-    let reported = false;
-    client.on('error', () => {
-      // One loss can show twice: as the server's last message, and as the end of the connection.
-      if (!reported) logger.warn('Lost a Postgres connection');
-      reported = true;
+  const makePool = (limitMs: number): pg.Pool => {
+    const pool = new LimitedPool(connectionString, limitMs, Client);
+    // Losing a connection that has no listener would stop the whole process. The pool only listens while
+    // a connection is idle, so each one gets a listener for as long as it lives.
+    pool.on('connect', (client) => {
+      queryLimit.apply(client);
+      let reported = false;
+      client.on('error', () => {
+        // One loss can show twice: as the server's last message, and as the end of the connection.
+        if (!reported) logger.warn('Lost a Postgres connection');
+        reported = true;
+      });
     });
-  });
-  // The pool repeats what the listener above has reported.
-  pool.on('error', () => undefined);
+    // The pool repeats what the listener above has reported.
+    pool.on('error', () => undefined);
+    return pool;
+  };
+  const pool = makePool(connectionLimitMs);
   const db = drizzle(pool, { schema });
   // Drizzle's own version never gives the connection back when `begin` fails, so the pool runs out.
   db._.session.transaction = async (work, config) => {
@@ -181,10 +204,28 @@ export function connectPostgres(
       client.release(!succeeded);
     }
   };
+  const waitForPlace = async (): Promise<pg.PoolClient> => {
+    for (let tries = 1; ; tries += 1) {
+      try {
+        return await connectOrExplain(pool);
+      } catch (error) {
+        if (tries === TRIES_FOR_A_PLACE || !hasNoFreePlace(error)) throw error;
+        await wait((2 * connectionLimitMs * PART_FOR_COMPARING) / TRIES_FOR_A_PLACE);
+      }
+    }
+  };
   return {
     db,
+    checkSessions: async () => {
+      const others = makePool(connectionLimitMs * PART_FOR_COMPARING);
+      try {
+        await checkSessions(waitForPlace, () => connectOrExplain(others), logger);
+      } finally {
+        await others.end();
+      }
+    },
     exclusively: async (work) => {
-      const client = await connectAtStart(pool);
+      const client = await connectOrExplain(pool);
       queryLimit.lift(client);
       try {
         const session = drizzle(client, { schema });
@@ -200,7 +241,7 @@ export function connectPostgres(
   };
 }
 
-async function connectAtStart(pool: pg.Pool): Promise<pg.PoolClient> {
+async function connectOrExplain(pool: pg.Pool): Promise<pg.PoolClient> {
   try {
     return await pool.connect();
   } catch (error) {
@@ -243,6 +284,7 @@ export async function preparePostgres(
       );
     }
   };
+  await connection.checkSessions();
   await connection.exclusively(async (session) => {
     await upgrade(session);
     // Here, because this needs no other connection, and this one is closed afterwards in any case.
