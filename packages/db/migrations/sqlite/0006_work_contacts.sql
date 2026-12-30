@@ -1,0 +1,1 @@
+ALTER TABLE `person` ADD `work_contacts` integer DEFAULT false NOT NULL;

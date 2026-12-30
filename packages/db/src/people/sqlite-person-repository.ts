@@ -51,6 +51,7 @@ const READ = {
   jurisdiction: person.jurisdiction,
   profileVersion: person.profileVersion,
   startingSet: person.startingSet,
+  workContacts: person.workContacts,
 };
 /** As they are stored, whatever that is. See `sameAsAnother`. */
 const NAMES = {
@@ -148,11 +149,20 @@ export class SqlitePersonRepository implements PersonRepository {
     });
   }
 
-  async changeSettings(personId: PersonId, settings: Partial<PersonSettings>): Promise<boolean> {
+  async changeSettings(
+    personId: PersonId,
+    settings: Partial<PersonSettings>,
+    basedOn?: number,
+  ): Promise<boolean> {
     const { changes } = await this.db
       .update(person)
       .set(changedSettings(settings))
-      .where(eq(person.id, personId));
+      .where(
+        and(
+          eq(person.id, personId),
+          basedOn === undefined ? undefined : eq(person.profileVersion, basedOn),
+        ),
+      );
     return changes > 0;
   }
 

@@ -333,6 +333,7 @@ describe('[people] a damaged value in SQLite, which stores any text in any colum
   it.each([
     ['person.other_emails', inPerson('other_emails')],
     ['person.reply_only', inPerson('reply_only')],
+    ['person.work_contacts', inPerson('work_contacts')],
     ['person.profile_version', inPerson('profile_version')],
     ['consent.given_at', consentWith(sql`1, 'account-owner', 'marker'`)],
   ])(
@@ -748,6 +749,7 @@ describe.each([
           id: old,
           displayName: 'Old Example',
           startingSet: 'people-search',
+          workContacts: false,
           reviewMode: 'every_batch',
           profile: undefined,
           profileVersion: 0,
@@ -764,11 +766,17 @@ describe.each([
         // Nobody can agree before there is something to agree to.
         expect(await repository.addConsent(old, 0, consentBy(owner))).toBe(false);
         const { profile } = newPerson(ann);
+        // The place of the row is in no details, so nobody was told a number of companies for it.
+        expect(profile.place).toBe(row?.jurisdiction);
+        const wider = { startingSet: 'all', workContacts: true } as const;
+        expect(await repository.changeSettings(old, wider, 0)).toBe(true);
         expect(await repository.changeProfile(old, 0, { profile, consent: consentBy(owner) })).toBe(
           'saved',
         );
         expect(await repository.find(old)).toMatchObject({
           displayName: 'Old Example',
+          startingSet: 'people-search',
+          workContacts: false,
           profile,
           profileVersion: 1,
           consent: { profileVersion: 1 },
