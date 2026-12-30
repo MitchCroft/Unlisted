@@ -61,7 +61,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 20 https://cppa.ca.gov/
 ```
 
 - A number such as `200` or `403` means that the registry can be reached from there. If the problem goes on all the same, containers may not be allowed to go out.
-- `curl: (28)`, which speaks of a time-out, means that nothing answers. Something on the way drops the question, or the registry is out of order.
+- `000` means that there was no answer, and the line with `curl:` says why. `curl: (28)`, which speaks of a time-out, means that nothing answers: something on the way drops the question, or the registry is out of order.
+- If the registry can be reached and containers may go out too, something else held the job up, such as a disk that does not answer. Look at the disk with your data. If it is fine, [report it](https://github.com/MitchCroft/Unlisted/issues) with the entry from the log, and leave out names, addresses and passwords.
 
 **How to fix it.** If it happened only once, there is nothing to do: the next job asks again. If it happens every time:
 
