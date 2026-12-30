@@ -20,6 +20,7 @@ import { beginWithMail, confirm, isToldToStop, MailLog } from './mail-job.js';
 import { readRecord } from './read-record.js';
 import { doubtfulBounces, isRefusingAddresses, type Tried } from './send-bounces.js';
 import {
+  afterTheLast,
   endedInRefusals,
   idOf,
   isThrough,
@@ -91,6 +92,8 @@ class Sending {
   private readonly tried: Tried[] = [];
   /** The names of the letters that upstream took off its queue. */
   private readonly gone = new Set<string>();
+  /** The names of the letters that a call did not come to, because it ended after three refusals in a row. */
+  private readonly passedOver = new Set<string>();
   private hasCalled = false;
   /** Set from the call until it is known what became of its letters. */
   private underway: Batch | undefined;
@@ -114,7 +117,7 @@ class Sending {
       const record = await this.readRecord();
       this.checkApproved(record);
       const batch = this.nextBatch(record);
-      if (batch === undefined) return;
+      if (batch === undefined) break;
       if (batch.first > 0 && !this.options.acceptFirstLetterWarning) {
         this.heldForConsent = record.waiting.filter(isFirstLetter).filter(isSentByUpstream).length;
         return;
@@ -122,8 +125,9 @@ class Sending {
       await this.checkRoom();
       await this.job.checkMailSettings();
       await confirm(this.hold);
-      if (!(await this.send(upstream, batch))) return;
+      if (!(await this.send(upstream, batch))) break;
     }
+    if (this.isAnyPassedOver()) throw new MailStop(REFUSED_IN_A_ROW);
   }
 
   /** Gives whether any letter was tried that was not before. */
@@ -191,6 +195,9 @@ class Sending {
       ({ letter, fate }) => fate !== undefined && !this.fates.has(nameOf(letter)),
     );
     if (!hasNew || !isThrough(all, first, isNoMatter)) throw new MailStop(failure);
+    for (const name of afterTheLast(all).map(({ letter }) => nameOf(letter))) {
+      if (isInARow && batch.has(name)) this.passedOver.add(name);
+    }
     this.wentOn.add(new MailStop(isInARow ? failure : { ...failure, ...ENDED_AFTER_ALL }));
     return after;
   }
@@ -238,7 +245,7 @@ class Sending {
       // It can have come to the end all the same.
       ...(isRefusing
         ? { stopped: ADDRESSES_REFUSED.stopped }
-        : hasAll && this.nextBatch(after) === undefined
+        : hasAll && this.nextBatch(after) === undefined && !this.isAnyPassedOver()
           ? {}
           : { stopped }),
       mayHaveGone: inDoubt === 0 ? 'none' : inDoubt === 1 ? 'one' : 'any',
@@ -268,6 +275,11 @@ class Sending {
       heldForConsent: this.heldForConsent,
       ...this.end,
     };
+  }
+
+  /** A later call can have come to it. */
+  private isAnyPassedOver(): boolean {
+    return [...this.passedOver].some((name) => !this.fates.has(name));
   }
 
   /** Between two calls too: what did not go yet has to be what the person agreed to. */
@@ -367,6 +379,8 @@ class Sending {
       if (fate !== undefined && !(fate === 'refused' && this.fates.has(name))) {
         this.tried.push({ ref: letter.ref, to: letter.to, fate });
       }
+      // Refused for its text, and then taken off the queue because another one of its request bounced.
+      if (fate === 'refused' && !waits && bounced.has(letter.ref)) fate = 'bounced';
       if (isWithBounced) fate ??= 'bounced';
       else if (fate === undefined && !waits) isClear = false;
       if (fate === undefined) continue;

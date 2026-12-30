@@ -473,6 +473,92 @@ describe('[failure-contract] three letters in a row that the mail server refuses
     },
   );
 
+  /** Four answers wait, and this many first letters. */
+  const withFourAnswers = async (count: number, fdb_send: Answers): Promise<ScriptedUpstream> => {
+    const scripted = withFirstLetters(count, { fdb_send });
+    const [first] = (await recordOf(scripted)).waiting;
+    scripted.edit(({ mail }) => mail.push({ ...mail[0], ref: first?.ref, label: 'answer-other' }));
+    return scripted;
+  };
+
+  it('are the reason that the send gives when others did not have their turn, also after the last call', async () => {
+    const all = await withFourAnswers(
+      1,
+      sending(() => 'not now'),
+    );
+    expect(await send(all)).toMatchObject({ refused: [{}, {}, {}], stopped: 'interrupted' });
+    // The two that are new to the mail server go first, and then one of the three. Two are left.
+    const result = await send(all);
+    expect(result).toMatchObject({
+      sent: [],
+      refused: [{}, {}, {}],
+      stopped: 'interrupted',
+      mayHaveGone: 'none',
+    });
+    expect(result).not.toHaveProperty('stoppedAt');
+    expect((await recordOf(all)).waiting).toHaveLength(5);
+    expect(problems(all)).toContainEqual({
+      level: 'warn',
+      message: 'Sending mail stopped',
+      fields: { failure: 'interrupted', reason: IN_A_ROW },
+    });
+  });
+
+  it('are the reason too when as many first letters went as may go, and an answer did not have its turn', async () => {
+    const scripted = await withFourAnswers(3, answersRefused);
+    const { waiting } = await recordOf(scripted);
+    refusedBefore(
+      scripted,
+      waiting.filter(({ followUp }) => followUp !== undefined).map(({ ref }) => ref),
+    );
+    expect(await send(scripted, { limit: 1 })).toMatchObject({
+      sent: [{}],
+      refused: [{}, {}, {}],
+      stopped: 'interrupted',
+      mayHaveGone: 'none',
+    });
+    expect(limitsOf(scripted)).toEqual(['1']);
+  });
+
+  it('are no reason when each letter had its turn in the end, or when only the limit holds letters back', async () => {
+    const scripted = withFirstLetters(3, { fdb_send: answersRefused });
+    const { waiting } = await recordOf(scripted);
+    refusedBefore(
+      scripted,
+      waiting.slice(0, 3).map(({ ref }) => ref),
+    );
+    const result = await send(scripted, { limit: 1 });
+    expect(result).toMatchObject({ sent: [{}], refused: [{}, {}, {}] });
+    expect(result).not.toHaveProperty('stopped');
+  });
+
+  it('are three, and not two and one that the mail server does not take for now', async () => {
+    const words =
+      'Your email provider stopped sending: it limits how many emails you may send, and said "4.1.2 marker". That email did not go out.';
+    let answers = 0;
+    const scripted = withFirstLetters(25, {
+      fdb_send: sending(({ followUp }) => {
+        if (followUp === undefined) return 'taken';
+        answers += 1;
+        return answers === 3 ? { ok: false, reason: words } : 'not now';
+      }),
+    });
+    const { waiting } = await recordOf(scripted);
+    const those = waiting.slice(0, 3);
+    refusedBefore(
+      scripted,
+      those.map(({ ref }) => ref),
+    );
+    expect(await send(scripted)).toMatchObject({
+      sent: [{}],
+      refused: those.slice(0, 2).map(idOf),
+      stopped: 'refused-for-now',
+      stoppedAt: those.map(idOf)[2],
+      mayHaveGone: 'none',
+    });
+    expect(limitsOf(scripted)).toEqual(['1']);
+  });
+
   it('do not make one count as sent that upstream did not come to', async () => {
     const scripted = withFirstLetters(1, {
       fdb_send: sending(({ ref, followUp }) =>
@@ -574,6 +660,38 @@ describe('[failure-contract] three letters in a row that the mail server refuses
     expect(result.refused).toHaveLength(3);
   });
 
+  it('are no reason because of a letter that upstream went past and keeps back', async () => {
+    const isKeptBack = ({ ref, followUp }: LetterId): boolean =>
+      ref === 'req-c6348835' && followUp === undefined;
+    let calls = 0;
+    const scripted = withFirstLetters(3, {
+      fdb_status: () => ({
+        ok: true,
+        value: { by_state: { 'outside current regional coverage, no further requests': 1 } },
+      }),
+      fdb_send: (args, self) => {
+        calls += 1;
+        return sending((letter) =>
+          isKeptBack(letter)
+            ? 'kept back by upstream'
+            : letter.followUp !== undefined && calls === 1
+              ? 'not now'
+              : 'taken',
+        )({ ...args, limit: '3' }, self);
+      },
+    });
+    const { waiting } = await recordOf(scripted);
+    refusedBefore(
+      scripted,
+      waiting.slice(0, 3).map(({ ref }) => ref),
+    );
+    const result = await send(scripted);
+    expect(calls).toBeGreaterThan(1);
+    expect(result).toMatchObject({ refused: [], mayHaveGone: 'none' });
+    expect(result.sent).toHaveLength(5);
+    expect(result).not.toHaveProperty('stopped');
+  });
+
   it('leave the first letters in batches of 10, so that a mail server that turns gets no more than one', async () => {
     const isAnswer = ({ followUp }: WaitingLetter): boolean => followUp === 'answer-wants_id';
     let first = 0;
@@ -592,6 +710,45 @@ describe('[failure-contract] three letters in a row that the mail server refuses
     expect(result.bounced).toHaveLength(7);
     expect(result.doubtfulBounces).toEqual(result.bounced);
     expect(limitsOf(scripted)).toEqual(['1', '10', '10', '10']);
+  });
+});
+
+describe('[failure-contract] a letter that was refused for its text, and then another one for its address', () => {
+  const ref = asRequestRef('req-55598c7a');
+  const answer = { ref, followUp: 'answer-wants_id' };
+  const reminder = { ref, followUp: 'reminder' };
+
+  // Upstream takes all that waits for the request off its queue then, in the same call or in a later one.
+  it.each([
+    ['the answer before the reminder', [answer, reminder], 1],
+    ['the reminder before the answer', [reminder, answer], 1],
+    ['the reminder only in a later call', [answer, reminder], 2],
+  ])('is named as bounced, because it no longer waits: %s', async (_, order, inCall) => {
+    let calls = 0;
+    const server = sending(({ followUp }) =>
+      followUp === undefined
+        ? 'taken'
+        : followUp === 'reminder' && calls === inCall
+          ? 'no such address'
+          : 'not now',
+    );
+    const scripted = withFirstLetters(3, {
+      fdb_send: (args, self) => {
+        calls += 1;
+        return server(args, self);
+      },
+    });
+    scripted.edit((state) => {
+      const [mail] = state.mail;
+      state.mail = order.map(({ followUp: label }) => ({ ...mail, ref, label }));
+    });
+    const result = await send(scripted);
+    expect(result.bounced).toHaveLength(2);
+    expect(result.bounced).toEqual(expect.arrayContaining([answer, reminder]));
+    expect(result).toMatchObject({ refused: [], mayHaveGone: 'none' });
+    expect(result.sent).toHaveLength(3);
+    const { waiting } = await recordOf(scripted);
+    expect(waiting).toEqual([]);
   });
 });
 

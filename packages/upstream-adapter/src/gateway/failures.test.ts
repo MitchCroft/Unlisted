@@ -93,11 +93,13 @@ describe('[failure-contract] why sending stopped', () => {
 describe('[failure-contract] a letter that the mail server does not take for now', () => {
   it.each([
     ['sending-limit', '4.5.3 marker: Too many messages, try again later'],
-    ['sending-limit', '5.4.5 Daily sending limit exceeded: marker'],
+    // Each with one of the words, so that a test fails when one is gone.
+    ['sending-limit', '5.4.5 Daily sending limit reached: marker'],
+    ['sending-limit', '5.4.5 marker: Daily number of messages exceeded'],
     ['sending-limit', '5.7.1 marker: Quota reached'],
     ['sending-limit', '4.7.28 marker: unusual rate of mail'],
     ['sending-limit', '4.7.0 marker "throttled" now'],
-    ['sending-limit', 'Tageslimit begrenzt: marker'],
+    ['sending-limit', 'Der Versand ist begrenzt: marker'],
     // Upstream says that it is a limit here too. The mail server named none.
     ['refused-for-now', '4.1.8 marker@example.org: Sender address rejected: Domain not found'],
     ['refused-for-now', '4.1.2 marker: Recipient address rejected: Domain not found'],

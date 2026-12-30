@@ -59,6 +59,10 @@ export function endedInRefusals(all: readonly Outcome[]): boolean {
   return last.length === MOST_REFUSED_IN_A_ROW && last.every(({ fate }) => fate === 'refused');
 }
 
+/** The letters after the last one that upstream wrote something about. It went past all others. */
+export const afterTheLast = (all: readonly Outcome[]): readonly Outcome[] =>
+  all.slice(all.findLastIndex(({ fate }) => fate !== undefined) + 1);
+
 /**
  * Whether upstream has been through all letters of a call that ended with an error.
  *
@@ -73,9 +77,9 @@ export function isThrough(
 ): boolean {
   const isFirst = ({ letter }: Outcome): boolean => letter.followUp === undefined;
   const firstTold = all.filter((each) => isFirst(each) && each.fate !== undefined).length;
-  return all
-    .slice(all.findLastIndex(({ fate }) => fate !== undefined) + 1)
-    .every((each) => (isFirst(each) && firstTold >= first) || isNoMatter(each.letter));
+  return afterTheLast(all).every(
+    (each) => (isFirst(each) && firstTold >= first) || isNoMatter(each.letter),
+  );
 }
 
 /** The lines that the history of a request got, without their dates. */
