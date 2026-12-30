@@ -301,23 +301,26 @@ describe('[deployment] a server that cannot listen says what to check', () => {
       'EADDRINUSE',
       'The server cannot listen on the port in PORT (EADDRINUSE), because another program uses ' +
         'it. Stop that program, or choose another port',
+      'START-11',
     ],
     [
       'EACCES',
       'The server is not allowed to listen on the port in PORT (EACCES). Ports below 1024 often ' +
         'need special rights: choose a higher one, such as 3000',
+      'START-12',
     ],
-    ['EADDRNOTAVAIL', ADDRESS.replace('CODE', 'EADDRNOTAVAIL')],
+    ['EADDRNOTAVAIL', ADDRESS.replace('CODE', 'EADDRNOTAVAIL'), 'START-13'],
     // IPv6 is turned off.
-    ['EAFNOSUPPORT', ADDRESS.replace('CODE', 'EAFNOSUPPORT')],
+    ['EAFNOSUPPORT', ADDRESS.replace('CODE', 'EAFNOSUPPORT'), 'START-13'],
     // An address that starts with fe80, without the name of its interface.
-    ['EINVAL', 'The server cannot listen (EINVAL). Check LISTEN_ADDRESS and PORT'],
-    ['EMFILE', 'The server cannot listen (EMFILE). Check LISTEN_ADDRESS and PORT'],
-    ['made-up code', 'The server cannot listen. Check LISTEN_ADDRESS and PORT'],
-  ])('for %s, without the address', async (code, message) => {
+    ['EINVAL', 'The server cannot listen (EINVAL). Check LISTEN_ADDRESS and PORT', 'START-14'],
+    ['EMFILE', 'The server cannot listen (EMFILE). Check LISTEN_ADDRESS and PORT', 'START-14'],
+    ['made-up code', 'The server cannot listen. Check LISTEN_ADDRESS and PORT', 'START-14'],
+  ])('for %s, without the address', async (code, message, problemCode) => {
     refuseToListen(code);
     const error = await failedStart(configFor('sqlite::memory:', 3000, '192.0.2.10'));
     expect(error.message).toBe(message);
+    expect(error).toMatchObject({ code: /^\w+$/.test(code) ? code : undefined, problemCode });
     expect(everythingSaid(error)).not.toMatch(/made-up|192\.0\.2/);
     expect(logger.entries.map((entry) => entry.message)).not.toContain('Unlisted server started');
   });
@@ -348,6 +351,7 @@ describe('[deployment] a server that cannot listen says what to check', () => {
       return this;
     });
     expect(await failedStart(configFor('sqlite::memory:'))).toBe(other);
+    expect(other).not.toHaveProperty('problemCode');
   });
 });
 
@@ -484,5 +488,23 @@ describe('[deployment] a database that cannot be opened stops the start', () => 
     );
     expect(error.message).toContain('The database cannot be opened (28P01)');
     expect(everythingSaid(error)).not.toContain('made-up');
+  });
+});
+
+describe('[error-codes] a database that stops the start', () => {
+  it.each([
+    [
+      'cannot be opened, for a reason of the system',
+      Object.assign(new Error('x'), { code: 'EACCES' }),
+      'START-09',
+    ],
+    ['cannot be opened, in the words of the driver', new Error('invalid "x"'), 'START-09'],
+    ['is refused by the app itself', new Error('This database is version 9'), 'START-10'],
+  ])('has a code when it %s', async (_what, thrown, problemCode) => {
+    const error = await failedStart(
+      configFor('sqlite::memory:'),
+      parts(() => Promise.reject(thrown)),
+    );
+    expect(error).toMatchObject({ problemCode });
   });
 });

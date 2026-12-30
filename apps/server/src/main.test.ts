@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { createServer, type AddressInfo } from 'node:net';
+import { createServer, Server, type AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /** All data is synthetic. */
@@ -76,27 +76,46 @@ const opening: unknown = {
   level: 'info',
   message: expect.stringContaining('Opening the database') as unknown,
 };
-const notStarted = (reason: string): unknown => ({
+const notStarted = (reason: string, problemCode: string): unknown => ({
   level: 'error',
   message: 'Unlisted server did not start',
   reason: expect.stringContaining(reason) as unknown,
+  problemCode,
 });
 
 describe('[configuration] LOG_LEVEL decides what the server writes', { timeout: 30_000 }, () => {
   it('writes info lines when it is not set', async () => {
     const { lines } = await run({ DATABASE_URL: refusedAddress });
-    expect(lines).toEqual([opening, notStarted('DATABASE_URL must be')]);
+    expect(lines).toEqual([opening, notStarted('DATABASE_URL must be', 'START-10')]);
   });
 
   it('drops info lines at warn, but still says why the start failed', async () => {
     const { lines } = await run({ DATABASE_URL: refusedAddress, LOG_LEVEL: 'warn' });
-    expect(lines).toEqual([notStarted('DATABASE_URL must be')]);
+    expect(lines).toEqual([notStarted('DATABASE_URL must be', 'START-10')]);
   });
 
   it('stops the start with one message when the level is unknown', async () => {
     const { exitCode, lines } = await run({ LOG_LEVEL: 'made-up-level' });
     expect(exitCode).toBe(1);
-    expect(lines).toEqual([notStarted('LOG_LEVEL must be debug, info, warn or error')]);
+    expect(lines).toEqual([notStarted('LOG_LEVEL must be debug, info, warn or error', 'START-04')]);
+  });
+});
+
+describe('[error-codes] a start that failed', { timeout: 30_000 }, () => {
+  it('names the code of the problem beside the reason', async () => {
+    const { exitCode, lines } = await run({ PORT: '0' });
+    expect(exitCode).toBe(1);
+    expect(lines).toEqual([notStarted('PORT must be a whole number', 'START-07')]);
+  });
+
+  it('names the general code for a problem that nobody thought of', async () => {
+    vi.spyOn(Server.prototype, 'listen').mockImplementation(function (this: Server) {
+      process.nextTick(() => this.emit('error', new Error('another problem')));
+      return this;
+    });
+    const { exitCode, lines } = await run({});
+    expect(exitCode).toBe(1);
+    expect(lines).toEqual([opening, notStarted('', 'APP-01')]);
   });
 });
 
