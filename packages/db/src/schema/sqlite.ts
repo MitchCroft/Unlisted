@@ -381,7 +381,10 @@ export const readModel = sqliteTable('read_model', {
   version: integer('version').notNull(),
   /** When upstream's record was read. Null while only letters were written. */
   readAt: time('read_at'),
-  /** Tells that record from any other. Null when upstream had none for the person yet. */
+  /**
+   * What the person's last job left: a fingerprint, or the job itself while it runs (`markText`). Null when
+   * no job has left a record yet.
+   */
   fingerprint: text('fingerprint'),
 });
 

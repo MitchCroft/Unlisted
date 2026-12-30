@@ -1,4 +1,10 @@
-import { asRequestRef, type RequestRepository, type StoredRequests } from '@unlisted/core';
+import {
+  asJobId,
+  asRequestRef,
+  type RecordMark,
+  type RequestRepository,
+  type StoredRequests,
+} from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
@@ -52,10 +58,14 @@ async function withProcesses(
 const ROUNDS = 40;
 const NAMES = Array.from({ length: 30 }, (_, index) => `r${String(index).padStart(2, '0')}`);
 
+/** A time of its own for each mark. */
+const timeOf = (mark: string): Date =>
+  new Date(Buffer.from(mark).reduce((sum, byte) => sum * 128 + byte, 0) % 8.64e15);
+
 /** One rebuild that writes `mark` into every row, and has another number of rows for each length. */
 const marked = (mark: string, names = NAMES) =>
   changes({
-    fingerprint: mark,
+    readAt: timeOf(mark),
     changed: names.map((name) => request(name, { brokerName: mark })),
     removed: 'all',
     waiting: names.map((name) => letter(name, { text: mark })),
@@ -63,13 +73,14 @@ const marked = (mark: string, names = NAMES) =>
   });
 
 /** What was written into the rows. More than one of them means that two rebuilds were mixed. */
-const marksIn = ({ fingerprint, requests, waiting }: StoredRequests): string[] => [
-  ...new Set([
-    String(fingerprint),
+const marksIn = ({ readAt, requests, waiting }: StoredRequests): string[] => {
+  const marks = new Set([
     ...requests.map(({ brokerName }) => brokerName),
     ...waiting.map(({ text }) => text),
-  ]),
-];
+  ]);
+  for (const mark of marks) expect(readAt).toEqual(timeOf(mark));
+  return [...marks];
+};
 
 // These take a few seconds. The limit is for a machine that is busy with others.
 describe.skipIf(serverUrl === undefined)(
@@ -134,6 +145,33 @@ describe.skipIf(serverUrl === undefined)(
         }
         await saving;
         expect(seen.size).toBeGreaterThan(1);
+      });
+    });
+
+    it('[isolation-rule-7] gives the mark of a record to one of several who take it at once', async () => {
+      await withProcesses(async (...databases) => {
+        const [one, two] = databases.map(createRequestRepository) as [
+          RequestRepository,
+          RequestRepository,
+        ];
+        let mark: RecordMark = { kind: 'none' };
+        let version = '';
+        for (let round = 0; round < ROUNDS; round += 1) {
+          const a: RecordMark = { kind: 'job', jobId: asJobId(`a-${String(round)}`) };
+          const b: RecordMark = { kind: 'job', jobId: asJobId(`b-${String(round)}`) };
+          const [byOne, byTwo, isSaved]: readonly boolean[] = await Promise.all([
+            one.replaceMark(ann, mark, a),
+            two.replaceMark(ann, mark, b),
+            // Not in the first round: then the mark makes the row that the save would have to make.
+            round > 0 && two.save(ann, version, marked(String(round))),
+          ]);
+          expect([byOne, byTwo].sort()).toEqual([false, true]);
+          expect(isSaved).toBe(round > 0);
+          const stored = await storedOf(one, ann);
+          expect(stored.mark).toEqual(byOne ? a : b);
+          ({ version } = stored);
+          mark = byOne ? a : b;
+        }
       });
     });
 

@@ -52,6 +52,7 @@ core ──► nothing
 | `CredentialRepository` | Mailboxes, and the sealed secrets of mailboxes and channels | `SqliteCredentialRepository`, `PostgresCredentialRepository` (db) | `FakeCredentialRepository`  |
 | `JobRepository`        | The job queue, with one running job per person              | `SqliteJobRepository`, `PostgresJobRepository` (db)               | `FakeJobRepository`         |
 | `RequestRepository`    | Requests and letters that the app shows of each person      | `SqliteRequestRepository`, `PostgresRequestRepository` (db)       | `FakeRequestRepository`     |
+| `OpenJobs`             | Whether a job of a person waits or runs                     | `createOpenJobs` (db)                                             | `FakeOpenJobs`              |
 | `Timers`               | Waits that do not depend on the time of day                 | `NodeTimers` (jobs)                                               | `FakeTimers`                |
 | `PersonFolders`        | Make and open a person's upstream folder                    | `DiskPersonFolders` (jobs)                                        | `FakePersonFolders`         |
 | `KnownPeople`          | Whose folder was made: asked and recorded by person folders | `SqliteKnownPeople`, `PostgresKnownPeople` (db)                   | `FakeKnownPeople`           |
@@ -72,6 +73,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories.
 - `core/src/people`: `checkProfile` (the details that letters state), `People`, which every request about a person goes through and which asks `AccessService` first, and `NewPersonFolders`, which makes the folders that were missing when the app stopped. Nothing uses them yet: #171 adds the routes and #170 the start.
 - `core/src/requests`: `RequestReadModel`, which copies upstream's record into the database, and `statusOf`, which gives the status of a stored request at this moment ([decision 0011](decisions/0011-stored-requests.md)). Nothing uses them yet: #175 rebuilds after each job, and #179 adds the routes.
+- `core/src/record-check`: `RecordCheck`, which goes around the handlers of the jobs and lets none start on another copy of a person's folder ([decision 0012](decisions/0012-no-job-on-another-copy.md)). Nothing uses it yet: #170 puts it around the handlers, and #354 adds "use what is there" for admins.
 - `core/src/jobs`: what a job is, what its handler must do (`JobHandler`), and `checkJobArguments`, which keeps text out of job records.
 - `jobs`: `DiskPersonFolders` (isolation rule 1), `JobQueue` for requests that start a job, and `JobRunner`, which runs the jobs (isolation rule 4). Nothing uses them yet: the server starts the runner once there is a real handler (#170).
 - `testing`: fakes for each existing port, and local SMTP and IMAP servers (`FakeSmtpServer`, `FakeImapServer`) for testing mail without a real mailbox, and the guard that keeps tests from reaching other machines (`src/egress`).

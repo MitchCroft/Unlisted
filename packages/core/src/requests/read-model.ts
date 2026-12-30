@@ -3,7 +3,7 @@ import { describeError } from '../people/person-folder.js';
 import type { Clock } from '../ports/clock.js';
 import type { Logger } from '../ports/logger.js';
 import type { Damage, RequestRepository, StoredRequests } from '../ports/request-repository.js';
-import { UpstreamError, type UpstreamGateway, type UpstreamRecord } from '../ports/upstream.js';
+import type { UpstreamGateway, UpstreamRecord } from '../ports/upstream.js';
 import { changesFrom, whyNotNewest } from './changes.js';
 import { fromRecord } from './from-record.js';
 
@@ -102,8 +102,7 @@ export class RequestReadModel {
       const read = fromRecord(record);
       const problem = acceptOlder ? undefined : whyNotNewest(before, record, read);
       if (problem !== undefined) return this.failed(personId, problem);
-      const { fingerprint } = record;
-      const changes = { readAt, fingerprint, ...changesFrom(before, read) };
+      const changes = { readAt, ...changesFrom(before, read) };
       if (await repository.save(personId, before.version, changes)) {
         this.problems.delete(personId);
         this.logDamage(personId, before.damaged);
@@ -119,10 +118,7 @@ export class RequestReadModel {
   }
 
   private failed(personId: PersonId, problem: RebuildProblem, error?: unknown): RebuildResult {
-    const fields = {
-      ...(error === undefined ? {} : describeError(error)),
-      ...(error instanceof UpstreamError ? { failure: error.problem, reason: error.message } : {}),
-    };
+    const fields = error === undefined ? {} : describeError(error);
     const entry = JSON.stringify([problem, fields]);
     if (this.problems.get(personId) !== entry) {
       this.problems.set(personId, entry);

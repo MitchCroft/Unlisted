@@ -2,6 +2,7 @@ export * from './fake-clock.js';
 export * from './fake-access-repository.js';
 export * from './fake-credential-repository.js';
 export * from './fake-job-repository.js';
+export * from './fake-open-jobs.js';
 export * from './fake-person-folders.js';
 export * from './fake-person-repository.js';
 export * from './fake-request-repository.js';

@@ -1,5 +1,6 @@
 import type { PersonId } from '../ids.js';
 import { PersonFolderError, type PersonFolders } from '../ports/person-folders.js';
+import { UpstreamError } from '../ports/upstream.js';
 
 /**
  * Makes the folder of a person who may be new. One who had a folder before is left alone, also when it
@@ -16,8 +17,9 @@ export async function makeFolderOnce(folders: PersonFolders, personId: PersonId)
 }
 
 /**
- * What the log may know about something that was thrown: its class, its code and what is wrong with the
- * folder. Never its message, which can hold a path or a stored value. Never throws itself.
+ * What the log may know about something that was thrown: its class, its code, and what is wrong with the
+ * folder or with upstream. Never its message, which can hold a path or a stored value. Only that of an
+ * `UpstreamError` holds none by its contract. Never throws itself.
  */
 export function describeError(error: unknown): Readonly<Record<string, string>> {
   try {
@@ -32,6 +34,7 @@ export function describeError(error: unknown): Readonly<Record<string, string>> 
       ...(error instanceof PersonFolderError
         ? { problem: error.problem, affects: error.affects }
         : {}),
+      ...(error instanceof UpstreamError ? { failure: error.problem, reason: error.message } : {}),
     };
   } catch {
     return { error: 'unknown' };
