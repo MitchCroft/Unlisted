@@ -781,6 +781,21 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
     });
   });
 
+  it('gives no such advice for a step that needs nothing in public', async () => {
+    await withTempFolder(async (later) => {
+      await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+      await addMigration(later, '9999_later', ['ALTER TABLE own."missing" ADD COLUMN "one" text']);
+      await withAppDatabase(undefined, async ({ connectAsUser }) => {
+        const upgrade = preparePostgres(connectAsUser('public'), {
+          ...APP,
+          migrationsFolder: later,
+          backup,
+        });
+        await expect(upgrade).rejects.toMatchObject({ name: 'PostgresQueryError', code: '42P01' });
+      });
+    });
+  });
+
   it('says plainly that the name of a constraint is in use', async () => {
     await withTempFolder(async (later) => {
       await cp(migrationsFolderFor('postgres'), later, { recursive: true });
