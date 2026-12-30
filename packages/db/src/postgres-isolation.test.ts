@@ -3,6 +3,7 @@ import { inspect } from 'node:util';
 import { RecordingLogger } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PostgresQueryError, keepValuesOutOfErrors } from './postgres-errors.js';
+import { clientWithOwnLevel } from './postgres-isolation.js';
 import { connectPostgres, preparePostgres, type PostgresConnection } from './postgres.js';
 import { APP } from './test-support.js';
 
@@ -113,6 +114,13 @@ describe('[database-version] a server or a pooler that is asked for the isolatio
     expect(sent.flat().filter((query) => query === SET)).toHaveLength(2);
     expect(sent[0]?.slice(1, 3)).toEqual(['first', 'second']);
     expect(logger.entries).toEqual([]);
+  });
+
+  it('has the level too when somebody connects without the pool', async () => {
+    const client = new (clientWithOwnLevel(logger))(url);
+    expect(await client.connect()).toBe(client);
+    expect(sent).toEqual([[SET]]);
+    await client.end();
   });
 
   it('goes on with the level of the server when it refuses, and says so once', async () => {

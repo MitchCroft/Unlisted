@@ -53,6 +53,7 @@ export class PostgresQueryError extends DatabaseError {
   }
 }
 
+/** Also connections that were lost while they were made. What needed one of these was never sent. */
 const connectionTimeouts = new WeakSet<Error>();
 const unanswered = new WeakSet<Error>();
 
@@ -62,6 +63,13 @@ const unanswered = new WeakSet<Error>();
  */
 export function connectionTimeout(what: string, limitMs: number): Error {
   const error = new Error(`${what} within ${String(limitMs / 1000)} seconds`);
+  connectionTimeouts.add(error);
+  return error;
+}
+
+/** For work that was never sent, because its connection could not be made. The words are the app's own. */
+export function neverConnected(words: string): Error {
+  const error = new Error(words);
   connectionTimeouts.add(error);
   return error;
 }
