@@ -594,13 +594,13 @@ This is the rule for every part of the app (asked for by the owner on 29 Decembe
 Asked for by the owner on 29 December 2026 ([#330](https://github.com/MitchCroft/Unlisted/issues/330)). A problem that a person or an operator can do something about has a short code, such as `START-07`. Somebody can search for it, and it stays the same when the words of a message change.
 
 1. **There is one list,** in `packages/core/src/problems/problems.ts`, with one fixed sentence for each code. A code is a part of the app that a person knows, and a number of two digits. It stands for a problem with a way of its own to fix it, so several messages can share one.
-2. **A code never gets another meaning.** One that is no longer used stays in the list, and its entry says so.
+2. **A code never gets another meaning.** One that is no longer used stays in the list, and its entry says so. The test has a copy of the list, so that a change of an old code shows in the review.
 3. **An error carries its code** as a `ProblemError`, or as a class that extends it. `problemCodeOf` gives the code of anything that was thrown. If it has none, that is `APP-01`, and the message of the log entry says where it happened.
 4. **The code stands next to the message.** In a log entry and in an answer of the server it is the field `problemCode`. On a screen it is in brackets after the message: "The mailbox did not accept the password (MAIL-03)". The field `code` of a log entry is something else: the code of the system or a library, such as `EADDRINUSE`.
 5. **Each code has an entry in [the troubleshooting page](wiki/troubleshooting.md):** what it means, how to check and how to fix it, for somebody who runs the app at home, with commands that were tried. A test fails when a code has no entry, or an entry no code.
-6. **When a new code is needed:** when a message, on a screen or in the log, tells of a problem that a person or an operator can fix, and no entry says how. The code and its entry are part of the same pull request. A field in a form needs none, if the message beside it already says what to type.
+6. **When a new code is needed:** when a message, on a screen or in the log, tells of a problem that a person or an operator can fix, and no entry says how. The code and its entry are part of the same pull request. A field in a form needs none, if the message beside it is about what somebody typed and says what to type. An answer from outside needs one, also beside a field, such as a mail server that refuses the password.
 
-Messages from before this rule get their codes one area at a time. The start of the server has them.
+Messages from before this rule get their codes one area at a time. What stops the start of the server has them. The warnings about the reverse proxy and Postgres follow in [#352](https://github.com/MitchCroft/Unlisted/issues/352).
 
 ### Encryption at rest
 
