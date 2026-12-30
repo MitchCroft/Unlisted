@@ -1,11 +1,13 @@
 import { cp } from 'node:fs/promises';
 import { connect as connectSocket, createServer, type AddressInfo, type Socket } from 'node:net';
 import { inspect } from 'node:util';
-import { asAccountId } from '@unlisted/core';
+import { asAccountId, asJobId } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
+import { createJobRepository } from './jobs/index.js';
+import { ann, claimAs, seedPeople, waitingJob } from './jobs/test-support.js';
 import { migrationsFolderFor } from './migrations.js';
 import { openDatabase } from './open-database.js';
 import { PostgresQueryError } from './postgres-errors.js';
@@ -20,6 +22,7 @@ import { account } from './schema/postgres.js';
 import {
   APP,
   POSTGRES_NAMES_IN_USE,
+  START,
   addMigration,
   keepFirstMigrations,
   readJournal,
@@ -1493,6 +1496,146 @@ describe.skipIf(serverUrl === undefined)('[postgres-durability] real Postgres se
         expect.stringContaining(`for ${place}.`),
       ]);
       expect(logger.contains(user)).toBe(false);
+    });
+  });
+});
+
+describe.skipIf(serverUrl === undefined)('[database-version] a server with another level', () => {
+  const level = sql<string>`current_setting('transaction_isolation')`;
+  const process = sql<number>`pg_backend_pid()`;
+  const nothing = sql`(select 1) as one`;
+
+  /** What everybody who connects to the new database gets, unless they ask for something else. */
+  async function withLevel(
+    own: string,
+    run: (connect: () => PostgresConnection, url: string) => Promise<void>,
+  ): Promise<void> {
+    await withServerDatabase(async (connect, url) => {
+      await connect().db.execute(
+        `ALTER DATABASE ${new URL(url).pathname.slice(1)} SET default_transaction_isolation = '${own}'`,
+      );
+      const other = new pg.Client({ connectionString: url });
+      await other.connect();
+      const { rows } = await other.query<object>('SHOW transaction_isolation');
+      await other.end();
+      expect(rows).toEqual([{ transaction_isolation: own }]);
+      await run(connect, url);
+    });
+  }
+
+  describe.each(['repeatable read', 'serializable'])('%s', (own) => {
+    it('makes a change that had to wait for another one of the same row', async () => {
+      await withLevel(own, async (connect) => {
+        const one = await preparePostgres(connect(), APP);
+        const two = await preparePostgres(connect(), APP);
+        await seedPeople(one);
+        const jobs = createJobRepository(two);
+        const start = { id: asJobId('job-ann'), mark: 'mark' };
+        await jobs.add(waitingJob(start.id, ann));
+        await jobs.claimNext(claimAs(start.mark));
+        let stopped: Promise<boolean> | undefined;
+        await one.db.transaction(async (transaction) => {
+          await createJobRepository({ ...one, db: transaction }).beat(start);
+          stopped = jobs.finish(start, { state: 'done', exitCode: 0, finishedAt: START });
+          const first = stopped.then(() => 'answered');
+          expect(
+            await Promise.race([
+              first,
+              new Promise((resolve) => setTimeout(resolve, 200, 'waits')),
+            ]),
+          ).toBe('waits');
+        });
+        expect(await stopped).toBe(true);
+      });
+    });
+
+    it('makes many changes of one row that come at the same moment', async () => {
+      await withLevel(own, async (connect) => {
+        const one = await preparePostgres(connect(), APP);
+        const two = await preparePostgres(connect(), APP);
+        await seedPeople(one);
+        const [first, second] = [createJobRepository(one), createJobRepository(two)];
+        for (let round = 0; round < 20; round += 1) {
+          const start = { id: asJobId(`job-${String(round)}`), mark: 'mark' };
+          await first.add(waitingJob(start.id, ann));
+          await first.claimNext(claimAs(start.mark));
+          const beats = [first, second, first, second].map((jobs) => jobs.beat(start));
+          expect(await Promise.all(beats)).toEqual([true, true, true, true]);
+          expect(await first.listRunning()).toEqual([{ ...start, beat: 4 }]);
+          const end = { state: 'done', exitCode: 0, finishedAt: START } as const;
+          const [, , stopped] = await Promise.all([
+            first.beat(start),
+            second.beat(start),
+            first.finish(start, end),
+          ]);
+          expect(stopped).toBe(true);
+        }
+      });
+    });
+
+    it('is not used on any connection of the app, also not on one that is made later', async () => {
+      await withLevel(own, async (connect) => {
+        const { db, exclusively } = connect();
+        // As many as the pool holds.
+        const all = await Promise.all(
+          Array.from({ length: 10 }, async () => {
+            await db.execute('select pg_sleep(0.3)');
+            return db.transaction(async (transaction) => {
+              await transaction.execute('select pg_sleep(0.3)');
+              return transaction.select({ level, process }).from(nothing);
+            });
+          }),
+        );
+        expect(new Set(all.flat().map((each) => each.process)).size).toBe(10);
+        expect(new Set(all.flat().map((each) => each.level))).toEqual(new Set(['read committed']));
+
+        await db.execute(sql`select pg_terminate_backend(pid) from pg_stat_activity
+          where datname = current_database() and pid <> pg_backend_pid()`);
+        await expect(db.execute('select pg_terminate_backend(pg_backend_pid())')).rejects.toThrow();
+        const [later] = await db.select({ level, process }).from(nothing);
+        expect(later?.level).toBe('read committed');
+        expect(all.flat().map((each) => each.process)).not.toContain(later?.process);
+
+        const atStart = await exclusively(({ db: session }) =>
+          session.select({ level }).from(nothing),
+        );
+        expect(atStart).toEqual([{ level: 'read committed' }]);
+      });
+    });
+
+    it('is not used either when the address of the database asks for it', async () => {
+      await withServerDatabase(async (_connect, url) => {
+        const address = new URL(url);
+        const words = own.replace(' ', '\\ ');
+        address.searchParams.set(
+          'options',
+          `-c default_transaction_isolation=${words} -c lock_timeout=12s`,
+        );
+        const { db, close } = connectPostgres(address.href, new RecordingLogger());
+        try {
+          const other = sql<string>`current_setting('lock_timeout')`;
+          expect(await db.select({ level, other }).from(nothing)).toEqual([
+            { level: 'read committed', other: '12s' },
+          ]);
+        } finally {
+          await close();
+        }
+      });
+    });
+  });
+
+  it('leaves a transaction the level that it asks for, and only that one', async () => {
+    await withLevel('repeatable read', async (connect) => {
+      const { db } = connect();
+      const seen = (within: Pick<typeof db, 'select'>): Promise<unknown> =>
+        within.select({ level, process }).from(nothing);
+      const [first] = await db.select({ level, process }).from(nothing);
+      for (const isolationLevel of ['serializable', 'repeatable read', 'read committed'] as const) {
+        expect(await db.transaction(seen, { isolationLevel })).toEqual([
+          { level: isolationLevel, process: first?.process },
+        ]);
+        expect(await seen(db)).toEqual([{ level: 'read committed', process: first?.process }]);
+      }
     });
   });
 });
