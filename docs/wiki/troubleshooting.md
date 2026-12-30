@@ -118,8 +118,9 @@ The first line shows the version of Linux and the processor. The second one is a
 - `Could not start`, with a path: Python is not there, or cannot be run. The name after the path is the system's own, such as `ENOENT` for a missing file.
 - `something that the job has to read is missing`: the folder with the other program, or the file with the certificates for mail servers, is not where the settings say.
 - `the job's folder must belong to its user and be closed to all others`: the folder of a person belongs to another user than the one that the app runs as, or others may open it. This can happen after a backup was restored or files were copied.
+- `could not close the folders in the job's folder`: a folder inside the folder of a person belongs to another user.
 - `the job's folder and what the job may read must lie apart`: one of the paths above lies inside the folder of a person, or the other way round.
-- `could not`, with a step and a name such as `EPERM`, or `the limits do not hold`: the system refused to set a limit, or said that it did and does not keep to it.
+- `could not`, with another step and a name such as `EPERM`, or `the limits do not hold`: the system refused to set a limit, or said that it did and does not keep to it.
 - Anything else is probably a mistake in Unlisted.
 
 **How to check.** For a folder with the wrong owner, look at the folders of the people. They are in `people`, in the folder that `DATA_ROOT` names:

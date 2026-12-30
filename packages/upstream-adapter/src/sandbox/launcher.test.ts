@@ -303,20 +303,25 @@ os.rmdir('folder')`;
 
   // Upstream closes them itself, and stops when it cannot. A job may change no permissions.
   it('closes the folders in the folder of the job to others, as after a backup was put back', async () => {
-    const [inside, below, elsewhere] = [
-      join(place.own, 'inside'),
-      join(place.own, 'inside/below'),
-      join(place.outside, 'elsewhere'),
+    const folders: [path: string, before: number, after: number][] = [
+      [join(place.own, 'inside'), 0o755, 0o700],
+      // Upstream does not leave a set-group-id bit either.
+      [join(place.own, 'of-a-group'), 0o2700, 0o700],
+      [join(place.own, 'inside/below'), 0o755, 0o755],
+      [join(place.outside, 'elsewhere'), 0o755, 0o755],
     ];
-    for (const folder of [inside, below, elsewhere]) {
-      mkdirSync(folder);
-      chmodSync(folder, 0o2755);
+    for (const [path, before] of folders) {
+      mkdirSync(path);
+      chmodSync(path, before);
     }
-    symlinkSync(elsewhere, join(place.own, 'link'));
-    const modes = () => [inside, below, elsewhere].map((path) => statSync(path).mode & 0o7777);
-    const script = "import os\nos.chmod('inside', 0o700)";
-    expect((await start({ script })).problem).toContain('PermissionError');
-    expect(modes()).toEqual([0o700, 0o2755, 0o2755]);
+    symlinkSync(join(place.outside, 'elsewhere'), join(place.own, 'link'));
+    // The job cannot do it itself, and is not left with any of them open.
+    const script = "import os\nprint(os.dup(0), os.dup(0))\nos.chmod('inside', 0o700)";
+    const { output, problem } = await start({ script });
+    expect(output).toBe('3 4\n');
+    expect(problem).toContain('PermissionError');
+    const modes = folders.map(([path]) => statSync(path).mode & 0o7777);
+    expect(modes).toEqual(folders.map(([, , after]) => after));
   });
 
   it('is closed to other processes of the same user, and leaves no memory dump', async () => {

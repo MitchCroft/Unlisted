@@ -411,8 +411,7 @@ def close_folders_inside():
             if not entry.is_dir(follow_symlinks=False):
                 continue
             folder = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            found = os.fstat(folder)
-            if found.st_uid == os.geteuid() and stat.S_IMODE(found.st_mode) != 0o700:
+            if stat.S_IMODE(os.fstat(folder).st_mode) != 0o700:
                 os.fchmod(folder, 0o700)
             os.close(folder)
 

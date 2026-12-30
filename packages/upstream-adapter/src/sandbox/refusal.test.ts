@@ -36,6 +36,7 @@ describe('[failure-contract] why the launcher did not start a job', () => {
     ['more than a sentence of the launcher', said('this kernel cannot filter system calls, Zoë')],
     ['a step that the launcher does not have', said('could not find Zoë: EACCES')],
     ['a code that the system does not have', said("could not open the job's folder: ZOE")],
+    ['more after the code', said("could not open the job's folder: EACCES: Zoë")],
     ['a name that every object has', said("could not open the job's folder: constructor")],
     ['a sentence without its beginning', 'this kernel cannot filter system calls\n'],
   ])('passes on no words but those of the launcher: %s', (_, text) => {

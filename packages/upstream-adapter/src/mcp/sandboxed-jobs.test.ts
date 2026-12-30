@@ -268,9 +268,15 @@ describe.skipIf(landlock === 0)('[failure-contract] a job without limits', SLOW,
     },
   );
 
-  it('passes on no words of a job that ends like the launcher before it has answered', async () => {
+  it.each([
+    ['its own words', "b'sandbox: Zoe Example\\n'"],
+    [
+      'much before the words of the launcher',
+      "b'Zoe ' * 2000 + b'\\nsandbox: this kernel cannot filter system calls\\n'",
+    ],
+  ])('passes on nothing of a job that prints %s and ends like the launcher', async (_, words) => {
     writeStandIn(join(root, 'package'), {
-      first: "import os; os.write(2, b'sandbox: Zoe Example\\n'); os._exit(101)",
+      first: `import os; os.write(2, ${words}); os._exit(101)`,
     });
     const error = await failureOf(jobFor('zoe', (session) => session.listTools()));
     expect(error).toMatchObject({
