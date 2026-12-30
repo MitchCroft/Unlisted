@@ -1,0 +1,423 @@
+import {
+  UnreadableReplyError,
+  asAccountId,
+  asPersonId,
+  asReplyId,
+  asRequestRef,
+  lookAt,
+} from '@unlisted/core';
+import type {
+  AccountId,
+  NewReply,
+  PersonId,
+  Reply,
+  ReplyContent,
+  ReplyId,
+  ReplyRepository,
+  RetentionLook,
+  SeenMail,
+} from '@unlisted/core';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+/** What the suite needs from one implementation. */
+export interface ReplyRepositoryHarness {
+  readonly repository: ReplyRepository;
+  removePerson(personId: PersonId): Promise<void>;
+  /** Puts a word that means nothing where it says why there is no content. */
+  damage(id: ReplyId): Promise<void>;
+  close(): Promise<void>;
+}
+
+const owner = asAccountId('account-owner');
+export const ann = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-2f6a8f0e1c11');
+export const ben = asPersonId('7a1f9c42-3e8d-4c06-8b9a-d5e4c3b2a190');
+const nobody = asPersonId('b52e7d90-1c4f-4a63-b8e7-90f1a2b3c4d5');
+
+/** What the suite uses. A harness with real foreign keys creates these first. */
+export const CONTRACT_PEOPLE: readonly (readonly [PersonId, AccountId])[] = [
+  [ann, owner],
+  [ben, owner],
+];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const START = new Date('2026-12-29T01:00:02.345Z');
+export const daysLater = (days: number): Date => new Date(START.getTime() + days * DAY_MS);
+/** A look at that time, for content that is kept for so many days. */
+const lookOn = (day: number, keptForDays = 100): RetentionLook =>
+  lookAt(daysLater(day), keptForDays);
+
+export const content = (more: Partial<ReplyContent> = {}): ReplyContent => ({
+  sender: 'Privacy team <privacy@broker.example.org>',
+  subject: 'Re: Privacy request',
+  text: 'Dear Ann,\n\nwe need a copy of your ID. Größe 😀\n',
+  isCut: false,
+  hasAttachments: false,
+  ...more,
+});
+
+/** A reply to the request `ref`. */
+export const reply = (id: string, ref = 'alpha', more: Partial<NewReply> = {}): NewReply => ({
+  id: asReplyId(id),
+  ref: asRequestRef(ref),
+  receivedAt: START,
+  storedAt: START,
+  kind: 'wants_id',
+  content: content(),
+  ...more,
+});
+
+/** A mail with this reply, and an id of its own. */
+export const mail = (its: NewReply | undefined, mailId = `<${its?.id ?? 'other'}@example.org>`) =>
+  ({ mailId, reply: its }) satisfies SeenMail;
+
+/** What `find` gives for it. */
+const stored = (its: NewReply): Reply => ({
+  id: its.id,
+  ref: its.ref,
+  receivedAt: its.receivedAt,
+  kind: its.kind,
+  readAt: undefined,
+  content: its.content ?? 'not-fetched',
+});
+
+const id = asReplyId;
+const ref = asRequestRef;
+
+/** The behaviour every `ReplyRepository` must have, whether a fake or a real database. */
+export function describeReplyRepositoryContract(
+  implementation: string,
+  create: () => Promise<ReplyRepositoryHarness>,
+): void {
+  describe(`[contract-tests] ReplyRepository: ${implementation}`, () => {
+    let harness: ReplyRepositoryHarness;
+    let repository: ReplyRepository;
+    beforeEach(async () => {
+      harness = await create();
+      ({ repository } = harness);
+    });
+    afterEach(() => harness.close());
+
+    const idsOf = async (personId: PersonId, its?: string): Promise<readonly string[]> => {
+      const list = await repository.list(personId, its === undefined ? undefined : ref(its));
+      return list.replies.map((each) => each.id);
+    };
+    const contentOf = async (its: string, personId = ann): Promise<unknown> =>
+      (await repository.find(personId, id(its)))?.content;
+
+    describe('[reply-text] stored replies', () => {
+      it('are given back as they were saved', async () => {
+        const plain = reply('r1');
+        const odd = reply('r2', 'req-549c0580', {
+          kind: 'something new',
+          content: content({
+            sender: '',
+            subject: '',
+            text: '',
+            isCut: true,
+            hasAttachments: true,
+          }),
+        });
+        const without = reply('r3', 'alpha', { content: undefined });
+        const mails = [plain, odd, without].map((each) => mail(each));
+        expect(await repository.add(ann, mails)).toEqual(['r1', 'r2', 'r3']);
+        for (const each of [plain, odd, without]) {
+          expect(await repository.find(ann, each.id)).toStrictEqual(stored(each));
+        }
+      });
+
+      it('are listed by when they came, and else in the order in which they were stored', async () => {
+        await repository.add(ann, [
+          mail(reply('c', 'alpha', { receivedAt: daysLater(2) })),
+          mail(reply('b2', 'bravo')),
+        ]);
+        await repository.add(ann, [
+          mail(reply('b1', 'alpha')),
+          mail(reply('b0', 'alpha')),
+          mail(reply('a', 'alpha', { receivedAt: daysLater(-1) })),
+        ]);
+        expect(await idsOf(ann)).toEqual(['a', 'b2', 'b1', 'b0', 'c']);
+        expect(await idsOf(ann, 'alpha')).toEqual(['a', 'b1', 'b0', 'c']);
+        expect(await idsOf(ann, 'charlie')).toEqual([]);
+      });
+
+      it('are listed without their content', async () => {
+        await repository.add(ann, [
+          mail(reply('r1')),
+          mail(reply('r2', 'alpha', { content: undefined })),
+        ]);
+        const { id: _, ...summary } = { ...stored(reply('r1')), content: 'kept' };
+        expect(await repository.list(ann)).toStrictEqual({
+          replies: [
+            { id: 'r1', ...summary },
+            { id: 'r2', ...summary, content: 'not-fetched' },
+          ],
+          damaged: [],
+        });
+      });
+
+      it('are stored once for each mail, also when one save has it twice', async () => {
+        const again = mail(reply('again'), '<r1@example.org>');
+        expect(await repository.add(ann, [mail(reply('r1')), again])).toEqual(['r1']);
+        expect(await repository.add(ann, [again, mail(reply('r2'))])).toEqual(['r2']);
+        expect(await repository.add(ann, [again])).toEqual([]);
+        expect(await idsOf(ann)).toEqual(['r1', 'r2']);
+      });
+
+      it('are stored each time when they are in no mailbox', async () => {
+        const pasted = (its: string): SeenMail => ({ mailId: undefined, reply: reply(its) });
+        expect(await repository.add(ann, [pasted('r1'), pasted('r2')])).toEqual(['r1', 'r2']);
+        expect(await repository.add(ann, [pasted('r3')])).toEqual(['r3']);
+        expect(await idsOf(ann)).toEqual(['r1', 'r2', 'r3']);
+      });
+
+      it('are all left out when one of them has an id that is taken', async () => {
+        await repository.add(ben, [mail(reply('r1'))]);
+        const more = [mail(reply('r2'), '<2@example.org>'), mail(reply('r1'), '<1@example.org>')];
+        await expect(repository.add(ann, more)).rejects.toThrow();
+        expect(await idsOf(ann)).toEqual([]);
+        expect(await repository.notLookedAt(ann, ['<2@example.org>'])).toHaveLength(1);
+        expect(await repository.find(ben, id('r1'))).toStrictEqual(stored(reply('r1')));
+      });
+
+      it('are many at once', async () => {
+        const mails = Array.from({ length: 1_203 }, (_, index) =>
+          mail(reply(`r${String(index).padStart(4, '0')}`)),
+        );
+        const ids = mails.map((each) => each.reply.id);
+        expect(await repository.add(ann, mails)).toEqual(ids);
+        expect(await idsOf(ann)).toEqual(ids);
+        expect(await repository.add(ann, mails)).toEqual([]);
+      });
+    });
+
+    describe('[reply-text] mails that were looked at', () => {
+      it('are known from then on, also those that are no reply', async () => {
+        const mails = ['<1@example.org>', '<2@example.org>', '<3@example.org>', '<4@example.org>'];
+        expect(await repository.notLookedAt(ann, mails)).toEqual(mails);
+        await repository.add(ann, [
+          mail(undefined, '<2@example.org>'),
+          mail(reply('r4'), '<4@example.org>'),
+        ]);
+        expect(await repository.notLookedAt(ann, mails)).toEqual([mails[0], mails[2]]);
+        expect(await idsOf(ann)).toEqual(['r4']);
+        expect(await repository.notLookedAt(ann, [])).toEqual([]);
+      });
+
+      it.each([
+        ['is empty', ''],
+        ['is very long', '<' + 'a😀'.repeat(50_000)],
+        ['has characters that no text has', '<\u0000\u0007\ud800@example.org>'],
+      ])('are told apart by their id when it %s', async (_what, mailId) => {
+        const others = [`${mailId}.`, mailId.replace('\ud800', '\ud801'), mailId.toUpperCase()];
+        const different = others.filter((each) => each !== mailId);
+        await repository.add(ann, [mail(reply('r1'), mailId)]);
+        expect(await repository.notLookedAt(ann, [mailId, ...different])).toEqual(different);
+        expect(await repository.add(ann, [mail(reply('r2'), mailId)])).toEqual([]);
+      });
+    });
+
+    describe('[isolation-rule-1] the replies of one person', () => {
+      it('are never read or changed for another one, also not with the right id', async () => {
+        const its = reply('r1');
+        await repository.add(ann, [mail(its)]);
+        for (const other of [ben, nobody]) {
+          expect(await repository.find(other, its.id)).toBeUndefined();
+          expect(await repository.markRead(other, its.id, START)).toBe(false);
+          expect(await repository.list(other)).toEqual({ replies: [], damaged: [] });
+          expect(await repository.list(other, its.ref)).toEqual({ replies: [], damaged: [] });
+          const mails = ['<r1@example.org>'];
+          expect(await repository.notLookedAt(other, mails)).toEqual(mails);
+        }
+        expect(await repository.stopKeeping(ben, 5)).toEqual({ stopped: true });
+        expect(await repository.keepsContent(ann)).toBe(true);
+        expect(await repository.find(ann, its.id)).toStrictEqual(stored(its));
+      });
+
+      it('are apart when two people have the same mailbox', async () => {
+        const mailId = '<shared@example.org>';
+        expect(await repository.add(ann, [mail(reply('r1'), mailId)])).toEqual(['r1']);
+        expect(await repository.add(ben, [mail(reply('r2'), mailId)])).toEqual(['r2']);
+        expect([await idsOf(ann), await idsOf(ben)]).toEqual([['r1'], ['r2']]);
+      });
+
+      it.each(['a wrong id', '', "r1' or '1'='1", 'R1', 'r1 ', '%'])(
+        'are not found with %j',
+        async (wrong) => {
+          await repository.add(ann, [mail(reply('r1'))]);
+          expect(await repository.find(ann, id(wrong))).toBeUndefined();
+          expect(await repository.markRead(ann, id(wrong), START)).toBe(false);
+          expect(await repository.find(ann, id('r1'))).toStrictEqual(stored(reply('r1')));
+        },
+      );
+
+      it('go with the person', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        await repository.add(ben, [mail(reply('r2'))]);
+        await harness.removePerson(ann);
+        expect(await repository.find(ann, id('r1'))).toBeUndefined();
+        expect(await repository.list(ann)).toEqual({ replies: [], damaged: [] });
+        expect(await repository.notLookedAt(ann, ['<r1@example.org>'])).toHaveLength(1);
+        expect(await repository.find(ben, id('r2'))).toStrictEqual(stored(reply('r2')));
+      });
+
+      it('need a person who is there', async () => {
+        expect(await repository.add(nobody, [mail(reply('r1'))])).toBeUndefined();
+        expect(await repository.keepsContent(nobody)).toBeUndefined();
+        expect(await repository.startKeeping(nobody)).toBe(false);
+        expect(await repository.stopKeeping(nobody, 5)).toBeUndefined();
+        expect(await repository.find(nobody, id('r1'))).toBeUndefined();
+      });
+    });
+
+    describe('[reply-text] a reply that somebody has read', () => {
+      it('has the time at which they first said so', async () => {
+        await repository.add(ann, [mail(reply('r1')), mail(reply('r2'))]);
+        expect(await repository.markRead(ann, id('r1'), daysLater(1))).toBe(true);
+        expect(await repository.markRead(ann, id('r1'), daysLater(2))).toBe(true);
+        expect((await repository.find(ann, id('r1')))?.readAt).toEqual(daysLater(1));
+        expect((await repository.list(ann)).replies.map(({ readAt }) => readAt)).toEqual([
+          daysLater(1),
+          undefined,
+        ]);
+      });
+    });
+
+    describe('[reply-text] the switch', () => {
+      it('is on at first', async () => {
+        expect(await repository.keepsContent(ann)).toBe(true);
+      });
+
+      it('deletes the content that is there when it goes off, and nothing else', async () => {
+        const [one, two] = [reply('r1'), reply('r2', 'bravo', { content: undefined })];
+        await repository.add(ann, [mail(one), mail(two)]);
+        await repository.add(ben, [mail(reply('r3'))]);
+        await repository.markRead(ann, one.id, START);
+        expect(await repository.stopKeeping(ann, 1)).toEqual({ stopped: true });
+        expect(await repository.keepsContent(ann)).toBe(false);
+        expect(await repository.find(ann, one.id)).toStrictEqual({
+          ...stored(one),
+          readAt: START,
+          content: 'switched-off',
+        });
+        expect(await repository.find(ann, two.id)).toStrictEqual(stored(two));
+        const { replies } = await repository.list(ann);
+        expect(replies.map((each) => each.content)).toEqual(['switched-off', 'not-fetched']);
+        expect(await repository.keepsContent(ben)).toBe(true);
+        expect(await contentOf('r3', ben)).toEqual(content());
+      });
+
+      it('does nothing when more would go than somebody agreed to', async () => {
+        await repository.add(ann, [
+          mail(reply('r1')),
+          mail(reply('r2')),
+          mail(reply('r3', 'alpha', { content: undefined })),
+        ]);
+        expect(await repository.stopKeeping(ann, 1)).toEqual({ stopped: false, replies: 2 });
+        expect(await repository.keepsContent(ann)).toBe(true);
+        expect(await contentOf('r1')).toEqual(content());
+      });
+
+      it('keeps no content while it is off, and still stores that a reply came', async () => {
+        await repository.stopKeeping(ann, 0);
+        expect(await repository.add(ann, [mail(reply('r1'))])).toEqual(['r1']);
+        expect(await repository.find(ann, id('r1'))).toStrictEqual({
+          ...stored(reply('r1')),
+          content: 'switched-off',
+        });
+        expect(await repository.add(ann, [mail(reply('r1'))])).toEqual([]);
+      });
+
+      it('keeps the content of new replies when it is on again, and brings none back', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        await repository.stopKeeping(ann, 1);
+        expect(await repository.startKeeping(ann)).toBe(true);
+        expect(await repository.keepsContent(ann)).toBe(true);
+        await repository.add(ann, [mail(reply('r2')), mail(reply('r1'))]);
+        expect([await contentOf('r1'), await contentOf('r2')]).toEqual(['switched-off', content()]);
+      });
+    });
+
+    describe('[retention] content that is too old', () => {
+      it('goes after its time, of everybody, and the rest of the reply stays', async () => {
+        const [old, young] = [reply('r1'), reply('r3', 'alpha', { storedAt: daysLater(50) })];
+        await repository.add(ann, [mail(old), mail(young)]);
+        await repository.add(ben, [mail(reply('r2'))]);
+        expect(await repository.removeOld(lookOn(95))).toBe(0);
+        expect(await contentOf('r1')).toEqual(content());
+        expect(await repository.removeOld(lookOn(101))).toBe(2);
+        expect(await repository.find(ann, old.id)).toStrictEqual({
+          ...stored(old),
+          content: 'too-old',
+        });
+        expect(await contentOf('r2', ben)).toBe('too-old');
+        expect(await repository.find(ann, young.id)).toStrictEqual(stored(young));
+        expect(await repository.removeOld(lookOn(102))).toBe(0);
+        expect(await repository.add(ann, [mail(reply('again'), '<r1@example.org>')])).toEqual([]);
+      });
+
+      it('is not deleted by one look alone, however old it is', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        expect(await repository.removeOld(lookOn(4_000))).toBe(0);
+        expect(await repository.removeOld(lookOn(4_002))).toBe(0);
+        expect(await contentOf('r1')).toEqual(content());
+        expect(await repository.removeOld(lookOn(4_003))).toBe(1);
+      });
+
+      it('is safe again when the clock was wrong and is right now', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        await repository.removeOld(lookOn(4_000));
+        await repository.removeOld(lookOn(1));
+        expect(await repository.removeOld(lookOn(4_010))).toBe(0);
+        expect(await contentOf('r1')).toEqual(content());
+      });
+
+      it('does not count what was looked at in the future', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        await repository.removeOld(lookOn(4_000));
+        expect(await repository.removeOld(lookOn(101))).toBe(0);
+        expect(await repository.removeOld(lookOn(104))).toBe(1);
+      });
+
+      it('says why the content is not there, also when the switch goes off later', async () => {
+        await repository.add(ann, [
+          mail(reply('r1')),
+          mail(reply('r2', 'alpha', { content: undefined })),
+        ]);
+        await repository.removeOld(lookOn(95));
+        await repository.removeOld(lookOn(101));
+        expect(await repository.stopKeeping(ann, 0)).toEqual({ stopped: true });
+        expect([await contentOf('r1'), await contentOf('r2')]).toEqual(['too-old', 'not-fetched']);
+      });
+    });
+
+    describe('[reply-text] a damaged reply', () => {
+      it('is named, and keeps no other from being read', async () => {
+        await repository.add(ann, [
+          mail(reply('r1')),
+          mail(reply('r2', 'bravo')),
+          mail(reply('r3')),
+        ]);
+        await harness.damage(id('r2'));
+        const { replies, damaged } = await repository.list(ann);
+        expect(replies.map((each) => each.id)).toEqual(['r1', 'r3']);
+        expect(damaged).toEqual([{ id: 'r2', ref: 'bravo', place: 'reply.no_content_because' }]);
+        expect((await repository.list(ann, ref('alpha'))).damaged).toEqual([]);
+        const error: unknown = await repository
+          .find(ann, id('r2'))
+          .catch((thrown: unknown) => thrown);
+        expect(error).toBeInstanceOf(UnreadableReplyError);
+        expect(error).toMatchObject({ personId: ann, place: 'reply.no_content_because' });
+        expect(await repository.find(ben, id('r2'))).toBeUndefined();
+        expect(await repository.find(ann, id('r3'))).toStrictEqual(stored(reply('r3')));
+      });
+
+      it('loses its content like any other', async () => {
+        await repository.add(ann, [mail(reply('r1')), mail(reply('r2'))]);
+        await harness.damage(id('r1'));
+        expect(await repository.stopKeeping(ann, 1)).toEqual({ stopped: false, replies: 2 });
+        await repository.removeOld(lookOn(95));
+        expect(await repository.removeOld(lookOn(101))).toBe(2);
+      });
+    });
+  });
+}
