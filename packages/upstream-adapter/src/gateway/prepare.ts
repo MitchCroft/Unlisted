@@ -1,10 +1,13 @@
 import { UpstreamError, type PrepareOptions, type PrepareResult } from '@unlisted/core';
 import type { McpSession, ToolArguments } from '../mcp/index.js';
-import { isRecord, isString, own } from '../state/json.js';
-import { ask, askFirst, requireRecord } from './decisions-upstream.js';
+import { decode, isRecord, isString, own, parseJsonRecord } from '../state/json.js';
+import { readStateFile } from '../state/state-file.js';
+import { ask, askFirst, NoNewListError, requireRecord } from './decisions-upstream.js';
 import { refused, unexpected } from './decisions-refusal.js';
-import type { PersonJob } from './job.js';
+import type { OpenedFolder, PersonJob } from './job.js';
 
+/** Upstream asks for a newer list each time, so somebody who has one does not wait long for it. */
+const WITH_A_LIST = { minutes: 5, goesOn: true } as const;
 /** The most that upstream writes in one call. */
 const AT_ONCE = 500;
 /** With `AT_ONCE` in each, that is letters for 10,000 brokers. There are about a thousand. */
@@ -13,18 +16,43 @@ const MOST_CALLS = 20;
 /**
  * Letters that are written stay when a later part fails: they wait like any other, and the next time
  * goes on from there. Upstream never writes a second first letter to a broker.
+ *
+ * When the public registry does not answer, this goes on with the list that is there, as upstream does
+ * when the registry refuses. Nothing is written by then.
  */
-export async function prepare(
+export async function prepare(job: PersonJob, options: PrepareOptions): Promise<PrepareResult> {
+  try {
+    return await prepareOnce(job, options, async (upstream) => {
+      const howLong = (await hasBrokerList(job.folder)) ? WITH_A_LIST : undefined;
+      // A new person has no list of brokers until this is called, so nobody would get a letter.
+      await askFirst(upstream, 'fdb_import_brokers', {}, howLong);
+    });
+  } catch (error) {
+    if (!(error instanceof NoNewListError && error.goesOn)) throw error;
+    // This asks the registry only if the list is from before an update, and takes that one in then.
+    return prepareOnce(job, options, (upstream) => askFirst(upstream, 'fdb_status'));
+  }
+}
+
+/** Upstream gives a broker that the person added a key that begins with `me-`. */
+async function hasBrokerList({ home }: OpenedFolder): Promise<boolean> {
+  const bytes = await readStateFile(home);
+  const brokers = bytes && own(parseJsonRecord(decode(bytes)), 'brokers');
+  return isRecord(brokers) && Object.keys(brokers).some((key) => !key.startsWith('me-'));
+}
+
+/** Runs upstream once. `begin` sees to the list of brokers. */
+async function prepareOnce(
   job: PersonJob,
   { brokers, letters = Infinity, forms = Infinity }: PrepareOptions,
+  begin: (upstream: McpSession) => Promise<unknown>,
 ): Promise<PrepareResult> {
   if (![letters, forms].every(isCount)) throw refused('this is not a number of letters or forms');
   const type = brokers === 'all' ? '' : brokers;
   return job.run(async (upstream) => {
     const { requests } = await requireRecord(job);
     const known = new Set<string>(requests.map(({ ref }) => ref));
-    // A new person has no list of brokers until this is called, so nobody would get a letter.
-    await askFirst(upstream, 'fdb_import_brokers');
+    await begin(upstream);
 
     /** Calls the tool until it wrote as many as asked, or finds no more brokers to write to. */
     const write = async (tool: string, key: string, most: number): Promise<number> => {

@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -140,6 +141,24 @@ export const consent = pgTable(
   ],
 );
 
+export const consentTakenBack = pgTable(
+  'consent_taken_back',
+  {
+    personId: text('person_id').notNull(),
+    number: integer('number').notNull(),
+    takenBackBy: text('taken_back_by').notNull(),
+    takenBackAt: time('taken_back_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'consent_taken_back_pk', columns: [table.personId, table.number] }),
+    foreignKey({
+      name: 'consent_taken_back_consent_fk',
+      columns: [table.personId, table.number],
+      foreignColumns: [consent.personId, consent.number],
+    }).onDelete('cascade'),
+  ],
+);
+
 export const personAccess = pgTable(
   'person_access',
   {
@@ -155,6 +174,26 @@ export const personAccess = pgTable(
     primaryKey({ name: 'person_access_pk', columns: [table.personId, table.accountId] }),
     index('person_access_account_idx').on(table.accountId),
     check('person_access_rights_check', sql`${table.rights} in ('view', 'manage')`),
+  ],
+);
+
+export const personPermission = pgTable(
+  'person_permission',
+  {
+    personId: text('person_id').notNull(),
+    accountId: text('account_id').notNull(),
+    permission: text('permission').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'person_permission_pk',
+      columns: [table.personId, table.accountId, table.permission],
+    }),
+    foreignKey({
+      name: 'person_permission_share_fk',
+      columns: [table.personId, table.accountId],
+      foreignColumns: [personAccess.personId, personAccess.accountId],
+    }).onDelete('cascade'),
   ],
 );
 

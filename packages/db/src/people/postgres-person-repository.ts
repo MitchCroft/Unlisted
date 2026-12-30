@@ -1,6 +1,5 @@
 import type {
   AccountId,
-  Consent,
   ListedPeople,
   NewConsent,
   NewPerson,
@@ -11,6 +10,8 @@ import type {
   PersonSettings,
   ProfileChange,
   ProfileSaved,
+  RecordedConsent,
+  TakenBack,
 } from '@unlisted/core';
 import { UnreadablePersonError, asPersonId } from '@unlisted/core';
 import { and, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
@@ -19,18 +20,21 @@ import * as schema from '../schema/postgres.js';
 import {
   addedConsent,
   addedPerson,
+  addedTakenBack,
   changedProfile,
   changedSettings,
+  isTakenBack,
   lastConsent,
   nextAfter,
+  numberThatCounts,
   replacedPerson,
   sameAsAnother,
-  toConsent,
   toListed,
   toPerson,
+  toRecorded,
 } from './person-row.js';
 
-const { account, consent, person, personAccess } = schema;
+const { account, consent, consentTakenBack, person, personAccess } = schema;
 
 /** Only what `toPerson` needs, so that nothing else can make a person unreadable. */
 const READ = {
@@ -148,12 +152,14 @@ export class PostgresPersonRepository implements PersonRepository {
   }
 
   async changeSettings(personId: PersonId, settings: Partial<PersonSettings>): Promise<boolean> {
-    const updated = await this.db
-      .update(person)
-      .set(changedSettings(settings))
-      .where(eq(person.id, personId))
-      .returning({ id: person.id });
-    return updated.length > 0;
+    return this.db.transaction(async (tx) => {
+      const updated = await tx
+        .update(person)
+        .set(changedSettings(settings))
+        .where(eq(person.id, personId))
+        .returning({ id: person.id });
+      return updated.length > 0;
+    }, COMMITTED);
   }
 
   async addConsent(personId: PersonId, basedOn: number, given: NewConsent): Promise<boolean> {
@@ -165,13 +171,40 @@ export class PostgresPersonRepository implements PersonRepository {
     }, COMMITTED);
   }
 
-  async listConsents(personId: PersonId): Promise<readonly Consent[]> {
+  async takeBackConsent(personId: PersonId, takenBack: TakenBack): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      // The lock comes first, so that this ends the consent that counts once nobody else changes it.
+      await tx
+        .select({ id: person.id })
+        .from(person)
+        .where(eq(person.id, personId))
+        .for('no key update');
+      const found = await findRow(tx, personId);
+      const number = found === undefined ? undefined : numberThatCounts(found);
+      if (found === undefined || number === undefined) return false;
+      await tx.insert(consentTakenBack).values(addedTakenBack(personId, number, takenBack));
+      const versions = await ofConsents(tx, personId, consent.profileVersion);
+      const profileVersion = nextAfter([found.person.profileVersion, ...versions]);
+      await tx.update(person).set({ profileVersion }).where(eq(person.id, personId));
+      return true;
+    }, COMMITTED);
+  }
+
+  async listConsents(personId: PersonId): Promise<readonly RecordedConsent[]> {
     const rows = await this.db
-      .select()
+      .select({ consent, takenBack: consentTakenBack })
       .from(consent)
-      .where(eq(consent.personId, personId))
+      // Also what says that one was taken back that is not there, because then one is wrong.
+      .fullJoin(
+        consentTakenBack,
+        and(
+          eq(consentTakenBack.personId, consent.personId),
+          eq(consentTakenBack.number, consent.number),
+        ),
+      )
+      .where(or(eq(consent.personId, personId), eq(consentTakenBack.personId, personId)))
       .orderBy(consent.number);
-    return rows.map(toConsent);
+    return toRecorded(personId, rows);
   }
 
   async listWithoutFolder(): Promise<readonly PersonId[]> {
@@ -200,8 +233,18 @@ async function findPerson(
   db: Pick<PostgresDatabase, 'select'>,
   personId: PersonId,
 ): Promise<Person | undefined> {
-  const [row] = await db
-    .select({ person: READ, consent })
+  const found = await findRow(db, personId);
+  return found === undefined ? undefined : toPerson(found);
+}
+
+type FoundRow = Parameters<typeof toPerson>[0];
+
+async function findRow(
+  db: Pick<PostgresDatabase, 'select'>,
+  personId: PersonId,
+): Promise<FoundRow | undefined> {
+  const [found] = await db
+    .select({ person: READ, consent, isTakenBack })
     .from(person)
     .leftJoin(
       consent,
@@ -212,7 +255,7 @@ async function findPerson(
       ),
     )
     .where(eq(person.id, personId));
-  return row === undefined ? undefined : toPerson(row.person, row.consent);
+  return found;
 }
 
 /** Also of somebody who is not there: nothing is damaged. */
@@ -251,7 +294,15 @@ async function addIfGiven(
   given: NewConsent | undefined,
 ): Promise<void> {
   if (given === undefined) return;
-  const number = nextAfter(await ofConsents(tx, personId, consent.number));
+  // Also none that a record of one that was taken back names, so that this one never does.
+  const ended = await tx
+    .select({ number: consentTakenBack.number })
+    .from(consentTakenBack)
+    .where(eq(consentTakenBack.personId, personId));
+  const number = nextAfter([
+    ...(await ofConsents(tx, personId, consent.number)),
+    ...ended.map((row) => row.number),
+  ]);
   await tx.insert(consent).values(addedConsent(personId, number, profileVersion, given));
 }
 

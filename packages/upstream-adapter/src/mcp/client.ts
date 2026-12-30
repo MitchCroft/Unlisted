@@ -1,6 +1,6 @@
 import { access, constants, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import { UpstreamError, type Logger, type StopSignal } from '@unlisted/core';
+import { problemCodeOf, UpstreamError, type Logger, type StopSignal } from '@unlisted/core';
 import { buildJobEnvironment, type JobEnvironmentInput } from '../job-environment.js';
 import { UpstreamMcpError } from './errors.js';
 import { JsonRpcProcess, type McpCommand } from './json-rpc-process.js';
@@ -78,9 +78,12 @@ export class UpstreamMcpClient {
     } catch (error) {
       // Neither message has anything from upstream or from a library in it.
       if (error instanceof UpstreamMcpError || error instanceof UpstreamError) {
+        const problemCode = problemCodeOf(error);
         this.options.logger.warn('Upstream job failed', {
           failure: error instanceof UpstreamError ? error.problem : error.failure,
           reason: error.message,
+          // The general code would say no more than the message.
+          ...(problemCode === 'APP-01' ? {} : { problemCode }),
         });
       }
       throw error;

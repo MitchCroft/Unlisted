@@ -2,7 +2,7 @@
 
 When Unlisted meets a problem that you can do something about, it gives a short code, such as `START-07`. Search this page for the code. Each entry says what it means, how to check and how to fix it.
 
-There is no released version yet, so this page grows with the app. So far it covers what stops the start of the server. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
+There is no released version yet, so this page grows with the app. So far it covers what stops the start of the server, and one problem with the list of brokers. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
 
 ## Find the code
 
@@ -44,6 +44,7 @@ Some of the fixes below end with a backup. Before you restore one:
 - Stop the app, and make a copy of what is there now. For SQLite, copy the whole folder: the last changes can be in the files beside `unlisted.db`. For Postgres, use `pg_dump`.
 - Take the database and the folders of the people from the same backup.
 - The app then does not know what it has done since the backup, so it can write to a broker a second time.
+- A consent that somebody took back since the backup counts again too, so look at each person before letters go out.
 
 Never delete the database to make a message go away.
 
@@ -56,6 +57,30 @@ Never delete the database to make a message go away.
 **How to check.** `message` in the same entry says what failed, and `error` what kind of error it was. Look at the entries just before it too. If it began after you changed something, look at that first.
 
 **How to fix it.** If nothing explains it, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new. Give the entry from the log and what happened before it. Leave out names, addresses and passwords.
+
+## The list of brokers
+
+### BROKERS-01: The newest list of data brokers cannot be fetched
+
+**What it means.** Before Unlisted writes letters, it asks a public registry in California, `cppa.ca.gov`, for its newest list of data brokers. The registry gave no answer in time. Nothing is lost, and nothing was sent. `reason` in the same entry says how it went on:
+
+- `The job goes on with the list that is there`: letters and reminders are written all the same, although `message` says that a job failed. Only the part that waited was stopped. A company that was added to the registry only lately can be missing.
+- Without these words, that job has failed. This can happen to a new person, and to the first job after an update. You can start it again.
+
+**How to check.** Run this on the computer that runs Unlisted:
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' --max-time 20 https://cppa.ca.gov/
+```
+
+- A number such as `200` or `403` means that the registry can be reached from there. If the problem goes on all the same, containers may not be allowed to go out.
+- `000` means that there was no answer, and the line with `curl:` says why. `curl: (28)`, which speaks of a time-out, means that nothing answers: something on the way drops the question, or the registry is out of order.
+- If the registry can be reached and containers may go out too, something else held the job up, such as a disk that does not answer. Look at the disk with your data. If it is fine, [report it](https://github.com/MitchCroft/Unlisted/issues) with the entry from the log, and leave out names, addresses and passwords.
+
+**How to fix it.** If it happened only once, there is nothing to do: the next job asks again. If it happens every time:
+
+- Let the computer that runs Unlisted reach `cppa.ca.gov` with HTTPS, on port 443. Look in the firewall of that computer and in your router.
+- If you do not want Unlisted to ask there, set the firewall to refuse the connection (`REJECT`) and not to drop it (`DROP`). Unlisted then goes on at once with the list that came with it.
 
 ## Starting the server
 
@@ -266,7 +291,7 @@ The tables of Unlisted have names such as `account`, `person` and `database_vers
   CREATE DATABASE unlisted OWNER unlisted;
   ```
 
-- If only Unlisted uses it, [go back to your latest backup](#before-you-go-back-to-a-backup).
+- If only Unlisted uses it, [go back to your latest backup](#before-you-go-back-to-a-backup). A consent that somebody took back since that copy counts again too, so look at each person before letters go out.
 
 ### START-11: Another program uses the port in PORT
 

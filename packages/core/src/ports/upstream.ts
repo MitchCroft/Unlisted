@@ -2,6 +2,7 @@ import type { Secret } from '../credentials/secret.js';
 import type { PersonId, RequestRef } from '../ids.js';
 import type { StopSignal } from '../jobs/job-handler.js';
 import type { MailSettings } from '../mail/mail-settings.js';
+import { ProblemError, type ProblemCode } from '../problems/problems.js';
 import type { AnswerProgress, ReminderProgress } from '../status/status-mapping.js';
 
 /**
@@ -437,12 +438,14 @@ export type UpstreamProblem =
  * the person's record, no path and none of upstream's own words, which can repeat personal details.
  * There is no `cause`, for the same reason.
  */
-export class UpstreamError extends Error {
+export class UpstreamError extends ProblemError {
   constructor(
     readonly problem: UpstreamProblem,
     message: string,
+    /** For a problem that the operator can do something about. */
+    problemCode: ProblemCode = 'APP-01',
   ) {
-    super(message);
+    super(problemCode, message);
     this.name = 'UpstreamError';
   }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FakeAccessRepository } from '@unlisted/testing';
 import { asAccountId, asPersonId, type AccountId, type PersonId } from '../ids.js';
-import type { AccessRepository, PersonRight } from '../ports/access-repository.js';
+import type { AccessRepository, PersonGrant, PersonRight } from '../ports/access-repository.js';
 import { AccessService, type Actor } from './authorise.js';
 
 const alice: Actor = { accountId: asAccountId('alice'), role: 'user' };
@@ -129,6 +129,86 @@ describe('[isolation-rule-2] AccessService.authorise with a right that the app d
   });
 });
 
+describe('[isolation-rule-2] AccessService.authorise for taking back a consent', () => {
+  const taking = 'take-back-consent';
+  const insufficient = { allowed: false, reason: 'insufficient_right' };
+
+  it('allows the owner, also one who was given a right as well', async () => {
+    const { access, repo } = service();
+    expect(await access.authorise(alice, person, taking)).toEqual({ allowed: true, via: 'owner' });
+    repo.grant(person, alice.accountId, 'view');
+    expect(await access.authorise(alice, person, taking)).toEqual({ allowed: true, via: 'owner' });
+  });
+
+  it.each(['view', 'manage'] as const)(
+    'allows a helper with %s only when it was given to them besides',
+    async (right) => {
+      const { access, repo } = service();
+      repo.grant(person, bob.accountId, right);
+      expect(await access.authorise(bob, person, taking)).toEqual(insufficient);
+      repo.grant(person, bob.accountId, right, [taking]);
+      expect(await access.authorise(bob, person, taking)).toEqual({ allowed: true, via: 'grant' });
+      repo.grant(person, bob.accountId, right);
+      expect(await access.authorise(bob, person, taking)).toEqual(insufficient);
+    },
+  );
+
+  it('adds nothing to what the right of the helper allows', async () => {
+    const { access, repo } = service();
+    repo.grant(person, bob.accountId, 'view', [taking]);
+    expect(await access.authorise(bob, person, 'view')).toEqual({ allowed: true, via: 'grant' });
+    expect(await access.authorise(bob, person, 'manage')).toEqual(insufficient);
+  });
+
+  it('refuses a stranger and an admin, also when another helper or person has it', async () => {
+    const { access, repo } = service();
+    const other = asPersonId('person-2');
+    repo.addPerson(other, alice.accountId);
+    repo.grant(person, asAccountId('carol'), 'manage', [taking]);
+    repo.grant(other, bob.accountId, 'manage', [taking]);
+    for (const who of [bob, admin]) {
+      const refused = { allowed: false, reason: 'no_access' };
+      expect(await access.authorise(who, person, taking)).toEqual(refused);
+    }
+    repo.grant(person, bob.accountId, 'manage');
+    expect(await access.authorise(bob, person, taking)).toEqual(insufficient);
+  });
+
+  it.each(UNKNOWN_RIGHTS)(
+    'allows nothing at all together with a right that the app does not know: %s',
+    async (_what, right) => {
+      const { access, repo } = service();
+      repo.grant(person, bob.accountId, right as PersonRight, [taking]);
+      const refused = { allowed: false, reason: 'no_access' };
+      for (const required of [taking, 'view', 'manage'] as const) {
+        expect(await access.authorise(bob, person, required)).toEqual(refused);
+      }
+    },
+  );
+
+  it.each([
+    ['another word', 'stop'],
+    ['other capitals', 'Take-Back-Consent'],
+    ['a space behind it', 'take-back-consent '],
+    ['no text', ''],
+    ['the name of something that every object has', 'constructor'],
+    ['a list', [taking]],
+    ['yes', true],
+  ])('is not given by a permission that the app does not know: %s', async (_what, stored) => {
+    const { access, repo } = service();
+    repo.grant(person, bob.accountId, 'manage', [stored as string]);
+    expect(await access.authorise(bob, person, taking)).toEqual(insufficient);
+  });
+
+  it('is the only thing that a permission can give, whatever is stored as one', async () => {
+    const { access, repo } = service();
+    repo.grant(person, bob.accountId, 'view', ['manage', 'send', 'view']);
+    expect(await access.authorise(bob, person, 'manage')).toEqual(insufficient);
+    // Not even when a caller asks for just that name.
+    expect(await access.authorise(bob, person, 'send' as PersonRight)).toEqual(insufficient);
+  });
+});
+
 /** Records which lookups the access check makes, in order. */
 class RecordingAccessRepository implements AccessRepository {
   readonly lookups: string[] = [];
@@ -140,18 +220,22 @@ class RecordingAccessRepository implements AccessRepository {
     return this.inner.findOwner(personId);
   }
 
-  findGrant(personId: PersonId, accountId: AccountId): Promise<PersonRight | undefined> {
+  findGrant(personId: PersonId, accountId: AccountId): Promise<PersonGrant | undefined> {
     this.lookups.push('findGrant');
     return this.inner.findGrant(personId, accountId);
   }
 }
 
 describe('[isolation-rule-2] AccessService.authorise lookups', () => {
-  async function lookupsFor(actor: Actor, personId: PersonId): Promise<readonly string[]> {
+  async function lookupsFor(
+    actor: Actor,
+    personId: PersonId,
+    required: Parameters<AccessService['authorise']>[2] = 'manage',
+  ): Promise<readonly string[]> {
     const { repo } = service();
     repo.grant(person, asAccountId('carol'), 'view');
     const recording = new RecordingAccessRepository(repo);
-    await new AccessService(recording).authorise(actor, personId, 'manage');
+    await new AccessService(recording).authorise(actor, personId, required);
     return recording.lookups;
   }
 
@@ -168,7 +252,9 @@ describe('[isolation-rule-2] AccessService.authorise lookups', () => {
     ['an admin', admin, person],
     ['anyone asking for a missing person', bob, asPersonId('missing')],
   ])('makes both lookups once for %s', async (_who, actor, personId) => {
-    expect(await lookupsFor(actor, personId)).toEqual(['findOwner', 'findGrant']);
+    for (const required of ['manage', 'take-back-consent'] as const) {
+      expect(await lookupsFor(actor, personId, required)).toEqual(['findOwner', 'findGrant']);
+    }
   });
 });
 
@@ -187,7 +273,7 @@ class FailingAccessRepository implements AccessRepository {
     return this.inner.findOwner(personId);
   }
 
-  async findGrant(personId: PersonId, accountId: AccountId): Promise<PersonRight | undefined> {
+  async findGrant(personId: PersonId, accountId: AccountId): Promise<PersonGrant | undefined> {
     if (this.failing === 'findGrant') throw this.error;
     return this.inner.findGrant(personId, accountId);
   }
