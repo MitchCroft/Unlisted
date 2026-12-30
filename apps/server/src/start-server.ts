@@ -3,6 +3,7 @@ import type { DatabaseOptions } from '@unlisted/db';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
 import { compose, type Adapters, type Container } from './compose.js';
+import { parseAddress } from './config-addresses.js';
 import type { AppConfig } from './config.js';
 
 /** The parts of an open database that the server uses. */
@@ -58,8 +59,15 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
   try {
     const container = compose(config, { ...adapters, accessRepository: database.accessRepository });
     const app = buildApp(container);
-    const address = await app.listen({ port: config.port, host: '0.0.0.0' });
-    logger.info('Unlisted server started', { port: config.port });
+    const address = await app
+      .listen({ port: config.port, host: config.listenAddress })
+      .catch((error: unknown) => {
+        throw whyNotListening(error);
+      });
+    logger.info('Unlisted server started', {
+      port: config.port,
+      listensOn: describeInterface(config.listenAddress),
+    });
     return {
       container,
       address,
@@ -76,6 +84,48 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       logger.warn('Could not close the database after a failed start');
     });
     throw error;
+  }
+}
+
+/** In words, because the log holds no addresses. */
+function describeInterface(listenAddress: string): string {
+  const text = parseAddress(listenAddress)?.text ?? '';
+  if (text === '0.0.0.0' || text === '::') return 'every interface';
+  if (text === '::1' || text.startsWith('127.')) return 'this machine only';
+  return 'the interface in LISTEN_ADDRESS';
+}
+
+/** The system's own error repeats the address, so it is neither quoted nor kept as the `cause`. */
+function whyNotListening(error: unknown): unknown {
+  if (!(error instanceof Error && 'syscall' in error && error.syscall === 'listen')) return error;
+  const code = findCode(error);
+  return Object.assign(new Error(explainListenCode(code)), { code });
+}
+
+function explainListenCode(code: string | undefined): string {
+  switch (code) {
+    case 'EADDRINUSE':
+      return (
+        'The server cannot listen on the port in PORT (EADDRINUSE), because another program uses ' +
+        'it. Stop that program, or choose another port'
+      );
+    case 'EACCES':
+      return (
+        'The server is not allowed to listen on the port in PORT (EACCES). Ports below 1024 often ' +
+        'need special rights: choose a higher one, such as 3000'
+      );
+    case 'EADDRNOTAVAIL':
+    case 'EAFNOSUPPORT': // An IPv6 address where IPv6 is turned off.
+      return (
+        `The server cannot listen on the address in LISTEN_ADDRESS (${code}), because this machine ` +
+        'does not have it. Inside a container, use an address of the container, or 0.0.0.0 for ' +
+        'all of them'
+      );
+    default:
+      return (
+        `The server cannot listen${code === undefined ? '' : ` (${code})`}. ` +
+        'Check LISTEN_ADDRESS and PORT'
+      );
   }
 }
 
