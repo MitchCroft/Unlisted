@@ -14,8 +14,9 @@ import {
   type AccessService,
   type Actor,
   type Logger,
+  type ProblemCode,
 } from '@unlisted/core';
-import { describeError } from '../errors.js';
+import { asPlainJson, describeError, problemCodeFor } from '../errors.js';
 import {
   changedInput,
   dropIgnoredQuery,
@@ -188,7 +189,8 @@ export function installAccessGate(
       refusal =
         (await check(request, declared?.access, dependencies)) ?? checkInput(request, declared);
     } catch (error) {
-      refusal = REFUSALS.checkFailed;
+      refusal = { ...REFUSALS.checkFailed, problemCode: problemCodeFor(error, request) };
+      asPlainJson(reply);
       logFailedCheck(error, request, dependencies.logger);
     }
     if (refusal !== undefined) return refuse(reply, refusal);
@@ -317,6 +319,8 @@ interface Refusal {
   readonly statusCode: number;
   readonly error: string;
   readonly message: string;
+  /** Only when the check itself failed. */
+  readonly problemCode?: ProblemCode;
 }
 
 const REFUSALS = {
