@@ -1,26 +1,35 @@
 import { stubUpstreamGateway } from '@unlisted/upstream-adapter';
-import { ProblemError, describeError, problemCodeOf } from '@unlisted/core';
 import { openDatabase } from '@unlisted/db';
 import packageJson from '../package.json' with { type: 'json' };
 import { RandomUuidGenerator, SystemClock } from './compose.js';
 import { loadConfig } from './config.js';
 import { ConsoleLogger } from './infrastructure/console-logger.js';
+import { placesInCode } from './infrastructure/places-in-code.js';
+import { StandardOutput } from './infrastructure/standard-output.js';
 import { startServer, type RunningServer } from './start-server.js';
+import { whatWentWrong } from './what-went-wrong.js';
 
+const clock = new SystemClock();
+const output = new StandardOutput();
 /** Replaced once the settings are read. Until then, problems with the settings are logged at `info`. */
-let logger = new ConsoleLogger('info');
+let logger = new ConsoleLogger('info', clock, output.write);
 
 let server: RunningServer | undefined;
 let stopping = false;
+
+// An error that nothing caught, and a promise that failed without anybody looking. Without these, Node
+// prints the error with everything that it holds.
+process.on('uncaughtException', crash);
+process.on('unhandledRejection', crash);
 
 async function main(): Promise<void> {
   // Set explicitly, because the first process in a container ignores signals that have no handler.
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
   const config = loadConfig(process.env);
-  logger = new ConsoleLogger(config.logLevel);
+  logger = new ConsoleLogger(config.logLevel, clock, output.write);
   server = await startServer(config, {
-    clock: new SystemClock(),
+    clock,
     logger,
     ids: new RandomUuidGenerator(),
     upstream: stubUpstreamGateway(),
@@ -41,24 +50,47 @@ function stop(_signal: string, signalNumber: number): void {
   stopping = true;
   server.stop().then(
     () => {
-      logger.info('Unlisted server stopped');
-      process.exit(0);
+      end(0, () => {
+        logger.info('Unlisted server stopped');
+      });
     },
-    () => {
-      logger.error('Unlisted server did not stop cleanly');
-      process.exit(1);
+    (error: unknown) => {
+      end(1, () => {
+        logger.error('Unlisted server did not stop cleanly', whatWentWrong(error));
+      });
     },
   );
 }
 
+/**
+ * For an error that nothing caught. Nobody knows what was left half done, so the process ends as it would
+ * without this, and closes nothing: both databases undo a change that was not finished.
+ */
+function crash(error: unknown): void {
+  end(1, () => {
+    const places = placesInCode(error);
+    logger.error('Unlisted server crashed, because nothing caught an error', {
+      ...whatWentWrong(error),
+      ...(places.length === 0 ? {} : { places }),
+    });
+  });
+}
+
+/** Writes the last entry and ends the process, also when the entry fails. */
+function end(exitCode: number, writeLastEntry: () => void): void {
+  try {
+    output.finish();
+    writeLastEntry();
+  } catch {
+    // There is nowhere left to say so, and the exit code still does.
+  }
+  // Not `process.exitCode`, which would only wait for the end. After a crash the server still listens, and
+  // after a stop that took too long something is still open. Nothing may go on after the last entry.
+  process.exit(exitCode);
+}
+
 main().catch((error: unknown) => {
-  // Any other message could be of a library, and hold an address, a path or a stored value.
-  const why =
-    error instanceof ProblemError
-      ? { ...error.origin, reason: error.message }
-      : describeError(error);
-  logger.error('Unlisted server did not start', { ...why, problemCode: problemCodeOf(error) });
-  // Not exitCode: after some refused logins the Postgres driver leaves its connection open, and the
-  // process would stay until the server gives up on it.
-  process.exit(1);
+  end(1, () => {
+    logger.error('Unlisted server did not start', whatWentWrong(error));
+  });
 });
