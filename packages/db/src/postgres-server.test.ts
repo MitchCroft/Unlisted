@@ -39,6 +39,7 @@ const alice = asAccountId('account-alice');
 async function withServerDatabase(
   run: (connect: () => PostgresConnection, url: string) => Promise<void>,
   connectionLimitMs?: number,
+  queryLimitMs?: number,
 ): Promise<void> {
   const admin = new pg.Client({ connectionString: serverUrl });
   await admin.connect();
@@ -49,7 +50,8 @@ async function withServerDatabase(
     const url = new URL(serverUrl ?? '');
     url.pathname = name;
     await run(() => {
-      const connection = connectPostgres(url.href, new RecordingLogger(), connectionLimitMs);
+      const logger = new RecordingLogger();
+      const connection = connectPostgres(url.href, logger, connectionLimitMs, queryLimitMs);
       open.push(connection);
       return connection;
     }, url.href);
@@ -1358,6 +1360,65 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
         await Promise.all([start(), start()]);
         expect(await db.$count(schema.databaseVersion)).toBe(before + 1);
       }, 500);
+    });
+  });
+});
+
+/** Lost answers and the log are tested without a real server: see `postgres-query-limit.test.ts`. */
+describe.skipIf(serverUrl === undefined)('[query-limit] real Postgres server', () => {
+  it('ends a change that waits for a lock, so that it is not saved later and holds no connection', async () => {
+    await withServerDatabase(
+      async (connect, url) => {
+        const { db, schema } = await preparePostgres(connect(), APP);
+        await db.insert(schema.account).values(seedAccounts([alice]));
+        const other = new pg.Client({ connectionString: url });
+        await other.connect();
+        try {
+          await other.query('BEGIN');
+          await other.query('SELECT 1 FROM account FOR UPDATE');
+          const rename = db.update(schema.account).set({ displayName: 'Changed' });
+          await expect(rename).rejects.toMatchObject({ outcomeUnknown: true });
+          const inTransaction = db.transaction((own) => own.delete(schema.account));
+          await expect(inTransaction).rejects.toMatchObject({ outcomeUnknown: false });
+          // While the lock is still held, so without help they would both go on waiting.
+          await expect
+            .poll(async () => {
+              const { rows } = await other.query<{ query: string }>(
+                `SELECT query FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+              );
+              return rows;
+            })
+            .toEqual([]);
+          await other.query('COMMIT');
+        } finally {
+          await other.end();
+        }
+        expect(await db.select().from(schema.account)).toEqual(seedAccounts([alice]));
+      },
+      undefined,
+      300,
+    );
+  });
+
+  it('does not cut off a migration, the backup before it, or a start that waits for both', async () => {
+    await withTempFolder(async (migrationsFolder) => {
+      await withServerDatabase(
+        async (connect) => {
+          const { db, schema } = await preparePostgres(connect(), APP);
+          const before = await db.$count(schema.databaseVersion);
+          await cp(migrationsFolderFor('postgres'), migrationsFolder, { recursive: true });
+          await addMigration(migrationsFolder, '9999_long', ['SELECT pg_sleep(1)']);
+          const backup = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 1000));
+          const start = (): Promise<PostgresAppDatabase> =>
+            preparePostgres(connect(), { ...APP, migrationsFolder, backup });
+          const [one] = await Promise.all([start(), start()]);
+          expect(await db.$count(schema.databaseVersion)).toBe(before + 1);
+          await expect(one.db.execute('SELECT pg_sleep(1)')).rejects.toThrow('no answer within');
+        },
+        undefined,
+        300,
+      );
     });
   });
 });
