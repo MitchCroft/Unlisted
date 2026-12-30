@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { asAccountId, asJobId, asPersonId, type PersonId } from '../ids.js';
 import type { JobHandler, JobHold, JobResult } from '../jobs/job-handler.js';
 import type { Job } from '../jobs/job.js';
-import { PersonFolderError } from '../ports/person-folders.js';
+import { PersonFolderError, type KnownPeople } from '../ports/person-folders.js';
 import type { RecordMark, RequestRepository, StoredMark } from '../ports/request-repository.js';
 import { UpstreamError, type UpstreamRecord } from '../ports/upstream.js';
 import { RequestReadModel } from '../requests/read-model.js';
@@ -33,6 +33,7 @@ const OTHER = { ...ALL_SENT, fingerprint: 'other' };
 const NO_MARK: RecordMark = { kind: 'none' };
 const damaged = new UpstreamError('unreadable-record', 'The record is damaged');
 const missing = new PersonFolderError('missing', `gone: ${MARKER}`, 'this-person');
+const noAnswer = Object.assign(new Error(MARKER), { code: 'ECONNREFUSED' });
 
 /** Two people with folders. What one process of the app remembers is in `app`, and `restart` ends it. */
 function world() {
@@ -41,13 +42,17 @@ function world() {
   const jobs = new FakeOpenJobs();
   const folders = new Map<PersonId, UpstreamRecord | Error>();
   /** Takes the place of what the database does when it is called. */
-  const database: Partial<Pick<RequestRepository, 'load' | 'replaceMark'>> = {};
+  const database: Partial<
+    Pick<RequestRepository, 'load' | 'replaceMark'> & Pick<KnownPeople, 'folderStatus'>
+  > = {};
   let reads = 0;
   const gateway = {
-    readRecord: (personId: PersonId): Promise<UpstreamRecord> => {
+    readRecord: async (personId: PersonId): Promise<UpstreamRecord> => {
       reads += 1;
+      await database.folderStatus?.(personId);
       const found = folders.get(personId) ?? EMPTY;
-      return found instanceof Error ? Promise.reject(found) : Promise.resolve(found);
+      if (found instanceof Error) throw found;
+      return found;
     },
   };
   const start = () => {
@@ -413,34 +418,129 @@ describe('[failure-contract] the check of the record when something fails', () =
     ]);
     expect(it.logger.contains(MARKER)).toBe(false);
     // Nobody knows what the job did, so also the copy from before it is not the right one.
-    it.put(HALF);
+    for (const other of [HALF, EMPTY]) {
+      it.put(other);
+      expect(await it.starts()).toBe(false);
+    }
+  });
+
+  it.each([
+    ['is asked for the folder', ['folderStatus']],
+    ['has to save it', ['replaceMark']],
+    ['is asked for anything', ['folderStatus', 'replaceMark']],
+  ] as const)(
+    'tries until the database takes what a job left when it is away and %s, and says so once',
+    async (_name, calls) => {
+      const it = world();
+      await it.leave(DRAFTS);
+      const away = new Set<string>(calls);
+      let tries = 0;
+      const refuse = () => {
+        tries += 1;
+        return Promise.reject(noAnswer);
+      };
+      let hasEnded = false;
+      const running = it
+        .run(() => {
+          it.put(HALF);
+          it.database.folderStatus = () =>
+            away.has('folderStatus') ? refuse() : Promise.resolve('made');
+          it.database.replaceMark = (...given) =>
+            away.has('replaceMark') ? refuse() : it.repository.replaceMark(...given);
+          return Promise.resolve({ outcome: 'done', exitCode: 0 });
+        })
+        .finally(() => {
+          hasEnded = true;
+        });
+      // One after the other comes back, so that each has failed once.
+      for (const call of calls) {
+        tries = 0;
+        await it.timers.advance(60_000);
+        expect(tries).toBeGreaterThan(10);
+        expect(tries).toBeLessThan(100);
+        expect(hasEnded).toBe(false);
+        expect(await it.markOf()).toMatchObject({ kind: 'job' });
+        away.delete(call);
+      }
+      await it.timers.advance(10_000);
+      expect(await running).toEqual({ outcome: 'done', exitCode: 0 });
+      expect(it.timers.count).toBe(0);
+      expect(it.logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.stringMatching(/^The database /) as string,
+          fields: { personId: ann, error: 'Error', code: 'ECONNREFUSED' },
+        },
+      ]);
+      expect(it.logger.contains(MARKER)).toBe(false);
+      expect(await it.starts()).toBe(true);
+    },
+  );
+
+  it.each([
+    ['damaged', damaged, 'cannot be read after a job'],
+    ['gone', EMPTY, 'is gone from'],
+  ])(
+    'stops the person when the record turns out to be %s after the database is back',
+    async (_name, folder, words) => {
+      const it = world();
+      await it.leave(HALF);
+      const running = it.run(() => {
+        it.put(folder);
+        it.database.folderStatus = () => Promise.reject(noAnswer);
+      });
+      await it.timers.advance(10_000);
+      delete it.database.folderStatus;
+      await it.timers.advance(10_000);
+      expect(await running).toEqual({ outcome: 'done' });
+      expect(it.timers.count).toBe(0);
+      expect(it.logger.entries).toMatchObject([
+        { level: 'warn' },
+        { level: 'error', message: expect.stringContaining(words) as string },
+      ]);
+      it.put(HALF);
+      expect(await it.starts()).toBe(false);
+    },
+  );
+
+  it('keeps what it read after a job, also when another copy is put there before it is saved', async () => {
+    const it = world();
+    await it.leave(DRAFTS);
+    const running = it.run(() => {
+      it.put(HALF);
+      it.database.replaceMark = () => Promise.reject(noAnswer);
+    });
+    await it.timers.advance(10_000);
+    it.put(DRAFTS);
+    delete it.database.replaceMark;
+    await it.timers.advance(10_000);
+    await running;
+    expect(await it.markOf()).toEqual({ kind: 'left', fingerprint: 'half' });
     expect(await it.starts()).toBe(false);
   });
 
-  it('tries until the database takes what a job left, and says so once', async () => {
+  it('ends a job only when it is saved how it left the folder', async () => {
     const it = world();
-    await it.leave(DRAFTS);
-    let tries = 0;
-    const running = it.run(() => {
-      it.put(HALF);
-      it.database.replaceMark = () => {
-        tries += 1;
-        return Promise.reject(Object.assign(new Error(MARKER), { code: 'SQLITE_BUSY' }));
-      };
-      return Promise.resolve({ outcome: 'done', exitCode: 0 });
-    });
-    await it.timers.advance(60_000);
-    expect(tries).toBeGreaterThan(10);
-    expect(tries).toBeLessThan(100);
-    delete it.database.replaceMark;
-    await it.timers.advance(10_000);
-    expect(await running).toEqual({ outcome: 'done', exitCode: 0 });
-    expect(it.timers.count).toBe(0);
-    expect(it.logger.entries).toMatchObject([
-      { level: 'warn', fields: { personId: ann, error: 'Error', code: 'SQLITE_BUSY' } },
-    ]);
-    expect(it.logger.contains(MARKER)).toBe(false);
-    expect(await it.starts()).toBe(true);
+    let save: () => void = () => undefined;
+    let hasEnded = false;
+    const running = it
+      .run(() => {
+        it.put(HALF);
+        it.database.replaceMark = async (...given) => {
+          await new Promise<void>((resolve) => {
+            save = resolve;
+          });
+          return it.repository.replaceMark(...given);
+        };
+      })
+      .finally(() => {
+        hasEnded = true;
+      });
+    await it.timers.advance(1_000);
+    expect(hasEnded).toBe(false);
+    save();
+    expect(await running).toEqual({ outcome: 'done' });
+    expect(await it.markOf()).toEqual({ kind: 'left', fingerprint: 'half' });
   });
 
   it('starts no job, and stops nobody, when the answer to its start is lost', async () => {
@@ -571,6 +671,39 @@ describe('[isolation-rule-7] "use what is there"', () => {
     it.jobs.people.delete(ann);
     it.jobs.people.add(ben);
     expect(await it.check.useWhatIsThere(admin, ann, 'half')).toEqual({ ok: true });
+  });
+
+  it('is refused when a job starts in the same moment, because the newest copy is back', async () => {
+    const it = await withOlderCopy();
+    it.database.load = (...given) => {
+      delete it.database.load;
+      it.jobs.people.add(ann);
+      return it.repository.load(...given);
+    };
+    expect(await it.check.useWhatIsThere(admin, ann, 'half')).toEqual({
+      ok: false,
+      reason: 'jobs-left',
+    });
+    expect(await it.repository.load(ann)).toEqual(it.before);
+  });
+
+  it('does not keep the next older copy out of the log', async () => {
+    const it = await withOlderCopy();
+    await it.check.useWhatIsThere(admin, ann, 'half');
+    it.put(DRAFTS);
+    expect(await it.starts()).toBe(false);
+    const stops = it.logger.entries.filter(({ level }) => level === 'error');
+    expect(stops.map(({ message }) => message.includes('is older than'))).toEqual([true, true]);
+  });
+
+  it('throws what the database throws, and does not blame the folder for it', async () => {
+    const it = await withOlderCopy();
+    const { length } = it.logger.entries;
+    it.database.folderStatus = () => Promise.reject(noAnswer);
+    await expect(it.check.look(admin, ann)).rejects.toBe(noAnswer);
+    await expect(it.check.useWhatIsThere(admin, ann, 'half')).rejects.toBe(noAnswer);
+    expect(it.logger.entries).toHaveLength(length);
+    expect(await it.repository.load(ann)).toEqual(it.before);
   });
 
   it('is not needed when the folder is the right one', async () => {

@@ -10,6 +10,7 @@ import {
   type JobHandler,
   type JobId,
   type PersonId,
+  type Timers,
   type UpstreamRecord,
 } from '@unlisted/core';
 import {
@@ -38,8 +39,11 @@ const admin = { accountId: asAccountId('account-admin'), role: 'admin' } as cons
  * as upstream does when a letter goes. One that is asked to fails after that.
  */
 async function world() {
-  const disk = await createDiskHarness(new FakeKnownPeople().add(ann, ben));
+  const known = new FakeKnownPeople().add(ann, ben);
+  const disk = await createDiskHarness(known);
   const [rights, clock, timers] = [new FakeAccessRepository(), new FakeClock(), new NodeTimers()];
+  /** Waits 5 ms where the check waits 2 s. */
+  const quick: Timers = { now: () => timers.now(), after: (_ms, then) => timers.after(5, then) };
   const logger = new RecordingLogger();
   const [repository, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
   const access = new AccessService(rights);
@@ -69,14 +73,16 @@ async function world() {
     repository: requests,
     readModel,
     jobs: new FakeOpenJobs(),
-    timers,
+    timers: quick,
     logger,
   });
+  let atEnd: () => void = () => undefined;
   const writer: JobHandler = {
     run: async ({ id, kind, personId }) => {
       const folder = await disk.folders.open(personId);
       const text = (await readFileOf(personId)) ?? '';
       await writeFile(join(folder, 'state.json'), `${text}written by ${id}\n`);
+      atEnd();
       return { outcome: kind === 'chase' ? 'failed' : 'done' };
     },
   };
@@ -101,9 +107,14 @@ async function world() {
   return {
     disk,
     people,
+    known,
     logger,
     check,
     readFileOf,
+    /** Is called when a job has done its work, and before the check looks at the folder again. */
+    atEnd: (does: () => void) => {
+      atEnd = does;
+    },
     /** Runs a job for each of these people, and says how each ended. */
     run: async (kind: 'prepare' | 'chase', ...who: PersonId[]) => {
       const jobs = await Promise.all(
@@ -183,6 +194,24 @@ describe('[isolation-rule-7] a person whose folder is an older copy, on a real d
     }
     expect((await it.readFileOf(ann))?.split('\n')).toHaveLength(7);
     expect(it.logger.entries.filter(({ level }) => level === 'error')).toEqual([]);
+  });
+
+  it('is not stopped when the database is away for a moment as a job ends', async () => {
+    const it = await world();
+    const folderStatus = it.known.folderStatus.bind(it.known);
+    let left = 0;
+    it.known.folderStatus = (person) => {
+      if (left === 0) return folderStatus(person);
+      left -= 1;
+      return Promise.reject(Object.assign(new Error('No answer'), { code: 'ECONNREFUSED' }));
+    };
+    it.atEnd(() => {
+      left = 3;
+    });
+    expect(await it.run('prepare', ann)).toEqual(['done']);
+    expect(left).toBe(0);
+    expect(await it.run('prepare', ann)).toEqual(['done']);
+    expect(it.logger.entries.map(({ level }) => level)).toEqual(['warn', 'warn']);
   });
 
   it('gets no job when the disk is gone, also when empty folders are on the mount point', async () => {

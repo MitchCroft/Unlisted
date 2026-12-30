@@ -13,7 +13,7 @@ import type {
   StoredRequests,
 } from '../ports/request-repository.js';
 import type { Timers } from '../ports/timers.js';
-import type { UpstreamGateway, UpstreamRecord } from '../ports/upstream.js';
+import { UpstreamError, type UpstreamGateway, type UpstreamRecord } from '../ports/upstream.js';
 import { whyNotNewest } from '../requests/changes.js';
 import { fromRecord } from '../requests/from-record.js';
 import type { RebuildProblem, RequestReadModel } from '../requests/read-model.js';
@@ -229,39 +229,27 @@ export class RecordCheck {
   /**
    * Notes how the job left the record, also when it failed. Never fails itself: what came of the job
    * stays what it is. When it cannot be noted, the mark of the job stays and the person's jobs stop.
+   *
+   * Tries until the database answers, as the runner does with the end of the job right after this. Until
+   * then no other job of the person starts. If the app ends before, that is a job that was cut off.
    */
   private async noteEnd(personId: PersonId, own: JobMark): Promise<void> {
-    const { gateway, logger, repository, timers } = this.parts;
-    let fingerprint: string | undefined;
-    try {
-      ({ fingerprint } = await gateway.readRecord(personId));
-    } catch (error) {
-      // The person was deleted during the job. Nothing is left to look after.
-      if (error instanceof PersonFolderError && error.problem === 'unknown-person') return;
-      this.report(
-        personId,
-        'The record in the folder of a person cannot be read after a job. No job starts for them until ' +
-          'it can be read and an admin has said "use what is there"',
-        error,
-      );
-      return;
-    }
-    if (fingerprint === undefined && own.before !== undefined) {
-      this.report(personId, MESSAGES.lost);
-      return;
-    }
-    // Until the database answers, as the runner does with the end of the job right after this. Until then
-    // no other job of the person starts. If the app ends before, that is a job that was cut off.
+    const { logger, repository, timers } = this.parts;
+    let left: RecordMark | undefined;
     for (let isLogged = false; ; isLogged = true) {
       try {
+        // Once it is read it stays. A copy that somebody puts there meanwhile is not what the job left.
+        left ??= await this.readEnd(personId, own);
         // False when the person is gone, or when the database has lost the mark of the job. Then the
         // next job finds another record than the one that is remembered.
-        await repository.replaceMark(personId, own, markOf(fingerprint));
+        if (left !== undefined) await repository.replaceMark(personId, own, left);
         return;
       } catch (error) {
         if (!isLogged) {
           logger.warn(
-            'The database did not save how a job left the folder of a person. Trying again',
+            'The database did not let the app note how a job left the folder of a person. Trying again ' +
+              'until it does. No other job starts for them before that. If the app stops first, an ' +
+              'admin has to say "use what is there"',
             { personId, ...describeError(error) },
           );
         }
@@ -272,6 +260,34 @@ export class RecordCheck {
     }
   }
 
+  /**
+   * How the job left the record. Undefined when the person's jobs stop, and the log says why, or when
+   * there is no such person any more. Throws when the database fails, which knows about the folder.
+   */
+  private async readEnd(personId: PersonId, own: JobMark): Promise<RecordMark | undefined> {
+    let fingerprint: string | undefined;
+    try {
+      ({ fingerprint } = await this.parts.gateway.readRecord(personId));
+    } catch (error) {
+      if (!isAboutFolder(error)) throw error;
+      const isDeleted = error instanceof PersonFolderError && error.problem === 'unknown-person';
+      // The person was deleted during the job. Nothing is left to look after.
+      if (isDeleted) return undefined;
+      this.report(
+        personId,
+        'The record in the folder of a person cannot be read after a job. No job starts for them until ' +
+          'it can be read and an admin has said "use what is there"',
+        error,
+      );
+      return undefined;
+    }
+    if (fingerprint === undefined && own.before !== undefined) {
+      this.report(personId, MESSAGES.lost);
+      return undefined;
+    }
+    return markOf(fingerprint);
+  }
+
   private async findFor(actor: Actor, personId: PersonId): Promise<Found | Refused> {
     if (actor.role !== 'admin') return { ok: false, reason: 'only-admins' };
     const stored = await this.parts.repository.load(personId);
@@ -279,6 +295,7 @@ export class RecordCheck {
     try {
       return compare(stored, await this.parts.gateway.readRecord(personId));
     } catch (error) {
+      if (!isAboutFolder(error)) throw error;
       this.report(
         personId,
         'The record in the folder of a person cannot be read. No job starts for them until it can be',
@@ -306,6 +323,10 @@ export class RecordCheck {
 
 const JOBS_LEFT = { ok: false, reason: 'jobs-left' } as const;
 const CHANGED_SINCE = { ok: false, reason: 'changed-since' } as const;
+
+/** False for what the database throws when the gateway asks it for the folder of the person. */
+const isAboutFolder = (error: unknown): boolean =>
+  error instanceof PersonFolderError || error instanceof UpstreamError;
 
 const markOf = (fingerprint: string | undefined): RecordMark =>
   fingerprint === undefined ? { kind: 'none' } : { kind: 'left', fingerprint };

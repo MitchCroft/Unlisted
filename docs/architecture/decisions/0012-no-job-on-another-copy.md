@@ -16,7 +16,9 @@
 | `left:<fingerprint>`        | The last job left this record. The fingerprint is a SHA-256 sum of the whole file. | A record with the same fingerprint |
 | `job:<job>[:<fingerprint>]` | This job is running, or was cut off. The fingerprint is from before it.            | Nothing                            |
 
-A job may start only by changing the value to its own, and only from the value that was compared. So of two processes one gets it. When the job ends, also when it failed, the value becomes what the job left. If the database does not answer then, the app tries every 2 seconds until it does, as it does with the end of the job itself.
+A job may start only by changing the value to its own, and only from the value that was compared. So of two processes one gets it. When the job ends, also when it failed, the value becomes what the job left.
+
+**If the database does not answer at the end of a job,** the app tries every 2 seconds until it does, as it does with the end of the job itself. That goes for both steps: before the app reads the record it asks the database about the folder. So a short outage of Postgres stops nobody. A problem of the folder or of the record itself is not tried again. The person stops then, because nobody knows what the job left.
 
 **Why the job is noted at its start.** Between the end of upstream and the saving of the new value, the app can be cut off. With only the value from before the job, that would show as a difference in most cases, but not in two: when the job had changed nothing yet, and when somebody then puts back a backup from right before the job. In the second case letters that went would go again. With the job noted, a job that was cut off always stops the person.
 
@@ -48,7 +50,8 @@ The rule of decision 0011 only chooses these words. Whether a job starts depends
 **Consequences.**
 
 - Everything that starts upstream for a person has to be a guarded job. What changes the folder in another way stops the person. The same goes for an operator who runs upstream by hand in that folder.
-- After a crash or a power cut, everybody whose job was running is stopped until an admin has decided. At most as many people as jobs run at the same time.
+- After a crash or a power cut, everybody whose job was running is stopped until an admin has decided. At most as many people as jobs run at the same time, which is two.
+- The same happens when the app stops while the database is away, and the database is not back within the 6.5 seconds that the app waits for its jobs. That is so when Postgres is stopped together with the app. So Postgres has to stop after the app, and the compose file has to see to it (#23). SQLite is not affected.
 - Rebuilding the stored requests belongs inside the guarded handler (#175). It does not change what is remembered, so no order of calls can undo the check.
 
 **Alternatives considered.**
