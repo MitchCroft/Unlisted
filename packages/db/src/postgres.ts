@@ -31,7 +31,7 @@ import {
 import { warnIfChangesCanBeLost } from './postgres-durability.js';
 import { PostgresQueryError, connectionTimeout, keepValuesOutOfErrors } from './postgres-errors.js';
 import { clientWithOwnLevel } from './postgres-isolation.js';
-import { checkAddress, explainNotReached } from './postgres-not-reached.js';
+import { checkAddress, explainNotReached, hasNoFreePlace } from './postgres-not-reached.js';
 import { QueryLimit } from './postgres-query-limit.js';
 import { checkSessions } from './postgres-sessions.js';
 import * as schema from './schema/postgres.js';
@@ -97,11 +97,11 @@ const CONNECTION_LIMIT_MS = 30_000;
  *
  * - Behind a pooler with too few places, a start keeps its first connection while it waits for the others.
  *   It waits only this part of the limit, so that another start still gets that place in time.
- * - A server without a free place refuses at once. A start asks again for the same part of the limit.
+ * - A server or a pooler without a free place refuses at once. A start asks again, for twice as long as
+ *   another one can keep its place in that way.
  */
 const PART_FOR_COMPARING = 1 / 6;
-const TRIES_FOR_A_PLACE = 20;
-const NO_FREE_PLACE = '53300';
+const TRIES_FOR_A_PLACE = 40;
 
 /**
  * How long to wait for the answer to one query. Migrations, everything before them and the wait for
@@ -209,8 +209,8 @@ export function connectPostgres(
       try {
         return await connectOrExplain(pool);
       } catch (error) {
-        if (tries === TRIES_FOR_A_PLACE || describeError(error).code !== NO_FREE_PLACE) throw error;
-        await wait((connectionLimitMs * PART_FOR_COMPARING) / TRIES_FOR_A_PLACE);
+        if (tries === TRIES_FOR_A_PLACE || !hasNoFreePlace(error)) throw error;
+        await wait((2 * connectionLimitMs * PART_FOR_COMPARING) / TRIES_FOR_A_PLACE);
       }
     }
   };
