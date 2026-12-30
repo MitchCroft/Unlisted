@@ -4,7 +4,9 @@ import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import {
   asPersonId,
+  asRequestRef,
   Secret,
+  type LetterId,
   type MailboxLogin,
   type SendResult,
   type UpstreamGateway,
@@ -47,7 +49,31 @@ sleep = time.sleep
 time.sleep = lambda seconds: sleep(min(seconds, 0.01))
 `;
 
-const NOTHING_WENT = { sent: [], bounced: [], refused: [], heldForConsent: 0 } as const;
+const NOTHING_WENT = {
+  sent: [],
+  bounced: [],
+  doubtfulBounces: [],
+  refused: [],
+  heldForConsent: 0,
+} as const;
+/** Upstream is killed right after it saved what it read. */
+const KILLED_AFTER_READING = `
+import imaplib, os, signal
+login, replace = imaplib.IMAP4.login, os.replace
+
+def then_last(*args, **more):
+    answer = login(*args, **more)
+    os.replace = last
+    return answer
+
+def last(source, target, **more):
+    replace(source, target, **more)
+    if str(target).endswith('state.json'):
+        os.kill(os.getpid(), signal.SIGKILL)
+
+imaplib.IMAP4.login = then_last
+`;
+
 const NOTHING_READ = { replies: [], unconfirmed: [], takenAsSent: [], foldersNotFound: [] };
 
 describe
@@ -60,6 +86,7 @@ describe
       let fullAfterLetter: Installation;
       let fullAfterMail: Installation;
       let fullOnce: Installation;
+      let killedAfterReading: Installation;
 
       beforeAll(() => {
         const directory = upstreamDirectory ?? '';
@@ -70,9 +97,18 @@ describe
         );
         fullAfterMail = installUpstream(directory, FAST + diskFullAfter('imaplib.IMAP4', 'login'));
         fullOnce = installUpstream(directory, FAST + diskFullAfter('imaplib.IMAP4', 'login', 1));
+        killedAfterReading = installUpstream(directory, KILLED_AFTER_READING);
       });
       afterAll(() => {
-        for (const { remove } of [upstream, fullAfterLetter, fullAfterMail, fullOnce]) remove();
+        for (const { remove } of [
+          upstream,
+          fullAfterLetter,
+          fullAfterMail,
+          fullOnce,
+          killedAfterReading,
+        ]) {
+          remove();
+        }
       });
 
       interface Zoe {
@@ -224,6 +260,136 @@ describe
         expect((await gateway.readRecord(person)).waiting).toEqual([]);
       });
 
+      it.for([
+        '553 5.7.1 marker: Sender address rejected: not owned by user',
+        '554 5.7.1 marker: Relay access denied',
+        '550 5.7.1 marker: refused by policy',
+      ] as const)(
+        '[failure-contract] a mail server that refuses every address with "%s" gets one letter',
+        async (answer, test) => {
+          const brokers = Array.from({ length: 12 }, (_, at) =>
+            broker(`Broker-${String(at + 10)}`),
+          );
+          const { zoe, letters, send, gateway, logger, problems } = await personWith(test, brokers);
+          await zoe.replaceSmtp({ recipientAnswer: () => answer });
+          const lost = [{ ref: letters[0]?.ref }];
+          const result = await send();
+          expect(result).toEqual({
+            ...NOTHING_WENT,
+            bounced: lost,
+            doubtfulBounces: lost,
+            stopped: 'addresses-refused',
+            mayHaveGone: 'none',
+          });
+          expect((await gateway.readRecord(person)).waiting).toHaveLength(11);
+          expect(problems()).toMatchObject([
+            { message: 'Sending mail stopped', fields: { failure: 'addresses-refused' } },
+            { fields: { sent: 0, bounced: 1, doubtful: 1, refused: 0 } },
+          ]);
+          expect(JSON.stringify(result)).not.toContain('marker');
+          expect(logger.contains('marker')).toBe(false);
+        },
+      );
+
+      it('[failure-contract] a mail server that begins to refuse every address in the middle of a batch gets no other one', async (test) => {
+        const brokers = Array.from({ length: 13 }, (_, at) => broker(`Broker-${String(at + 10)}`));
+        const { zoe, letters, send, gateway } = await personWith(test, brokers);
+        await zoe.replaceSmtp({
+          recipientAnswer: (_address, number) =>
+            number > 4 ? '550 5.7.1 marker: refused by policy' : undefined,
+        });
+        const ids = letters.map(({ ref }) => ({ ref }));
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          sent: ids.slice(0, 4),
+          bounced: ids.slice(4, 11),
+          doubtfulBounces: ids.slice(4, 11),
+          stopped: 'addresses-refused',
+          mayHaveGone: 'none',
+        });
+        expect((await gateway.readRecord(person)).waiting).toMatchObject(ids.slice(11));
+      });
+
+      /** The answer to one letter and a reminder of it wait, with the first letter to another broker. */
+      async function answerAndReminder({ zoe, letters, gateway }: Zoe): Promise<LetterId[]> {
+        const [ref, other] = letters.map((letter) => asRequestRef(letter.ref));
+        if (ref === undefined || other === undefined) throw new Error('Expected 2 letters');
+        await zoe.call('fdb_mark_sent', { refs: ref });
+        const text = 'Please send a copy of your government-issued photo ID.';
+        await gateway.addReply(person, { ref, text }, NEVER_STOPS);
+        // More than 30 days pass.
+        zoe.editState(({ requests }) => {
+          for (const request of Object.values(requests)) {
+            for (const time of ['sent_at', 'due_at']) {
+              if (request[time]) request[time] = Number(request[time]) - 40 * 24 * 60 * 60;
+            }
+          }
+        });
+        await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+        const ids = [
+          { ref, followUp: 'answer-wants_id' },
+          { ref, followUp: 'reminder' },
+          { ref: other },
+        ];
+        expect((await gateway.readRecord(person)).waiting).toMatchObject(ids);
+        return ids;
+      }
+
+      it('[failure-contract] counts a letter as sent that the mail server took after it had refused another one to the same address', async (test) => {
+        const zoes = await personWith(test, [ALPHA, BRAVO]);
+        const [answer, reminder, letter] = await answerAndReminder(zoes);
+        await zoes.zoe.replaceSmtp({
+          recipientAnswer: (_address, number) => (number === 1 ? '550 5.1.1 marker' : undefined),
+        });
+        expect(await zoes.send()).toEqual({
+          ...NOTHING_WENT,
+          sent: [reminder, letter],
+          bounced: [answer],
+          mayHaveGone: 'none',
+        });
+        expect(zoes.zoe.delivered).toEqual([ALPHA.email, BRAVO.email]);
+      });
+
+      it.for([
+        ['a page', { ...ALPHA, website: 'https://alpha.example.org' }],
+        ['no page', ALPHA],
+      ] as const)(
+        '[failure-contract] does the same with a first letter, to a broker with %s',
+        async ([, alpha], test) => {
+          const { zoe, letters, send } = await personWith(test, [alpha]);
+          const ref = letters[0]?.ref ?? '';
+          await zoe.receiveIdDemand({ ref, to: alpha.email });
+          letterWaitsAgain(zoe, ref);
+          await zoe.replaceSmtp({
+            recipientAnswer: (_address, number) => (number === 1 ? '550 5.1.1 marker' : undefined),
+          });
+          expect(await send()).toEqual({
+            ...NOTHING_WENT,
+            sent: [{ ref }],
+            bounced: [{ ref, followUp: 'answer-wants_id' }],
+            mayHaveGone: 'none',
+          });
+          expect(zoe.delivered).toEqual([alpha.email]);
+        },
+      );
+
+      it('[failure-contract] names the letter that still waits when it is cut off after another one had bounced', async (test) => {
+        const zoes = await personWith(test, [ALPHA, BRAVO]);
+        const [answer, reminder, letter] = await answerAndReminder(zoes);
+        await zoes.zoe.replaceSmtp({
+          recipientAnswer: (_address, number) => (number === 1 ? '550 5.1.1 marker' : undefined),
+        });
+        expect(await zoes.send(await hangingUpAt(test, zoes.zoe, 2))).toMatchObject({
+          sent: [],
+          // Upstream has no line about the reminder, although it went.
+          bounced: [answer, reminder],
+          stopped: 'server-unreachable',
+          mayHaveGone: 'one',
+          stoppedAt: letter,
+        });
+        expect(zoes.zoe.delivered).toEqual([ALPHA.email, BRAVO.email]);
+      });
+
       it('[failure-contract] stops after three refusals in a row, and names those as refused', async (test) => {
         const brokers = [ALPHA, BRAVO, CHARLIE, broker('Delta')];
         const { zoe, letters, send } = await personWith(test, brokers);
@@ -275,6 +441,27 @@ describe
         expect(problems()).toMatchObject([{ fields: { failure: 'disk-full', code: 28 } }]);
         expect(logger.contains('marker')).toBe(false);
       });
+
+      it.for(['421 4.3.2 marker', '502 5.5.2 marker'] as const)(
+        '[failure-contract] says that one letter may have gone when it could not be recorded, also when the mail server then ends the connection with "%s"',
+        async (quitAnswer, test) => {
+          const { zoe, letters, send, problems, logger } = await personWith(
+            test,
+            [ALPHA, BRAVO],
+            fullAfterLetter,
+          );
+          await zoe.replaceSmtp({ quitAnswer });
+          expect(await send()).toEqual({
+            ...NOTHING_WENT,
+            stopped: 'disk-full',
+            mayHaveGone: 'one',
+            stoppedAt: { ref: letters[0]?.ref },
+          });
+          expect(zoe.delivered).toEqual([ALPHA.email]);
+          expect(problems()).toMatchObject([{ fields: { failure: 'disk-full' } }]);
+          expect(logger.contains('marker')).toBe(false);
+        },
+      );
 
       it('[failure-contract] says that one letter may have gone when upstream was cut off in the middle of it', async (test) => {
         const { zoe, letters, gateway } = await personWith(test, [ALPHA, BRAVO]);
@@ -435,6 +622,23 @@ describe
         });
         expect((await gateway.readRecord(person)).waiting).toEqual([]);
         // It is read by now, so no later look tells of it.
+        expect(await zoe.checkInbox()).toMatchObject({ new_replies: 0 });
+      });
+
+      it('[mail-contract] says for how much mail it was cut off after upstream had counted it as read', async (test) => {
+        const { zoe, gateway, letters } = await personWith(test, [ALPHA], killedAfterReading);
+        const ref = letters[0]?.ref ?? '';
+        await zoe.call('fdb_mark_sent', { refs: ref });
+        zoe.receive({ from: ALPHA.email, subject: `Re: ${ref}`, body: 'We received it.' });
+        zoe.receive({ from: ALPHA.email, subject: 'Hello', body: 'Marker.' });
+        zoe.receive({ from: 'other@example.net', subject: `Re: ${ref}`, body: 'We received it.' });
+        expect(await gateway.readReplies(person, zoe.mailbox, HELD)).toEqual({
+          ...NOTHING_READ,
+          replies: [{ ref, kind: 'received' }],
+          unconfirmed: [{}, {}],
+          stopped: 'mailbox-not-read',
+        });
+        // No later look tells of them.
         expect(await zoe.checkInbox()).toMatchObject({ new_replies: 0 });
       });
 

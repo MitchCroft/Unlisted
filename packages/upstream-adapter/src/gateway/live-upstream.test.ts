@@ -233,6 +233,13 @@ describe
             if (how === 'wrong-password') login = { ...login, password: new Secret('an old one') };
             else await Promise.all([zoe.smtp.stop(), zoe.imap.stop()]);
           },
+          mailServerRefuses: async (containing) => {
+            await zoe.replaceSmtp({
+              recipientAnswer: (address) =>
+                address.includes(containing) ? '553 5.7.1 Sender address rejected' : undefined,
+            });
+            login = zoe.mailbox;
+          },
           delivered: () => zoe.delivered.map(String),
           brokerWrites: (what, ref) => {
             const domain = domainOf(ref);

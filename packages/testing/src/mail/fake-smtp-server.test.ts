@@ -175,6 +175,34 @@ describe('[mail-contract] FakeSmtpServer', () => {
     ]);
   });
 
+  it('refuses a recipient with the answer that a test chose, by its address and its number', async () => {
+    const answer = '553 5.7.1 Sender address rejected';
+    const asked: [string, number][] = [];
+    const server = await start({
+      recipientAnswer: (address, number) => {
+        asked.push([address, number]);
+        return number === 2 ? answer : undefined;
+      },
+    });
+    const client = await SmtpTestClient.connectAndLogIn(server);
+
+    expect(await client.send(letter)).toMatch(/^250 /);
+    expect(await client.send(letter)).toBe(answer);
+    // Also on another connection.
+    const other = await SmtpTestClient.connectAndLogIn(server);
+    expect(await other.send(letter)).toMatch(/^250 /);
+    expect(asked).toEqual([1, 2, 3].map((number) => [letter.to[0], number]));
+    expect(server.messages).toHaveLength(2);
+  });
+
+  it('ends a connection with the answer that a test chose', async () => {
+    const client = await SmtpTestClient.connectAndLogIn(
+      await start({ quitAnswer: '421 4.3.2 Closing' }),
+    );
+    expect(await client.command('QUIT')).toBe('421 4.3.2 Closing');
+    await expect(client.command('NOOP')).rejects.toThrow('closed');
+  });
+
   it('writes numbered .eml files when given a directory', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'fake-smtp-'));
     try {

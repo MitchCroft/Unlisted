@@ -209,6 +209,41 @@ describe('[mail-contract] a read that is cut off after upstream saved', () => {
     expect(problems(upstream)).toHaveLength(1);
   });
 
+  it('says for how much other mail upstream counts as read, and never named', async () => {
+    const readNow = (state: EditedState, ...ids: readonly string[]): void => {
+      const all = state as EditedState & { read?: string[] };
+      all.read = [...(all.read ?? []), ...ids];
+    };
+    const upstream = inbox(
+      (args, { edit }) => {
+        edit((state) => {
+          readNow(state, '<1@example.org>', '<2@example.org>', '<3@example.org>', 'sha256:4');
+          takeAsSent(state);
+          addLines(state, SENT, 'Reply: wants_id.');
+        });
+        return cutOff();
+      },
+      // Not in this job.
+      {
+        fdb_status: ScriptedUpstream.newList((state) => {
+          readNow(state, '<0@example.org>');
+        }),
+      },
+    );
+    const result = await read(upstream);
+    expect(result).toMatchObject({ replies: [{}, {}], stopped: 'mailbox-not-read' });
+    expect(result.unconfirmed).toEqual([{}, {}]);
+
+    // With an answer, upstream named each of them that is about a request.
+    const answered = inbox((_args, { edit }) => {
+      edit((state) => {
+        readNow(state, '<1@example.org>', '<2@example.org>');
+      });
+      return { ok: true, value: { replies: [{ ref: SENT, kind: 'unconfirmed' }] } };
+    });
+    expect((await read(answered)).unconfirmed).toEqual([{ ref: SENT }]);
+  });
+
   it('gives a result also when the record cannot be read since', async () => {
     const upstream = inbox((_args, { home }) => {
       writeFileSync(join(home, 'state.json'), '{"marker":');

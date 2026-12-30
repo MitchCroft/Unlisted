@@ -95,6 +95,18 @@ describe('[failure-contract] why sending stopped', () => {
   });
 });
 
+describe('[failure-contract] how many letters upstream counted before sending stopped', () => {
+  it.each([
+    [3, '3 recorded before stopping. Your email provider stopped sending: marker'],
+    [12, '12 sent and recorded, then it stopped: That did not work: (502, b"marker")'],
+    [1, '1 recorded before stopping. marker'],
+    [0, 'Your email provider stopped sending: 3 recorded before stopping. marker'],
+    [0, 'It failed: marker'],
+  ])('is %i for "%s"', (recorded, reason) => {
+    expect(sendingFailure(reason).recorded).toBe(recorded);
+  });
+});
+
 const saidNo = (words: string): string =>
   `Your mailbox said no (${words}). It wants an app password, and mail-app access (IMAP) switched on in your email settings.`;
 

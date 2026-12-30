@@ -8,7 +8,13 @@ import {
   type GatewayHarness,
 } from './gateway-contract.js';
 
-const NOTHING_WENT = { sent: [], bounced: [], refused: [], heldForConsent: 0 } as const;
+const NOTHING_WENT = {
+  sent: [],
+  bounced: [],
+  doubtfulBounces: [],
+  refused: [],
+  heldForConsent: 0,
+} as const;
 
 const send = (
   { gateway, person, mailbox }: GatewayHarness,
@@ -195,5 +201,65 @@ export function describeSendContract(create: CreateGatewayHarness): void {
         expect(harness.delivered()).toEqual([]);
       },
     );
+
+    it('stops after one letter when the mail server refuses every address, and says that this one may exist', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person } = harness;
+      const [first, second] = await twoLetters(harness);
+      await harness.mailServerRefuses('@');
+      const [form, dead] = [{ ref: first.ref }, { ref: second.ref }];
+      expect(await send(harness, [first, second])).toEqual({
+        ...NOTHING_WENT,
+        bounced: [form],
+        doubtfulBounces: [form],
+        stopped: 'addresses-refused',
+        mayHaveGone: 'none',
+      });
+      expect((await gateway.readRecord(person)).waiting).toEqual([second]);
+      // This company has a page, and the other one has none.
+      expect(await requestIn(harness, first.ref)).toMatchObject({
+        state: 'form',
+        via: 'form',
+        bouncedTo: first.to,
+      });
+      expect(await gateway.listForms(person, NEVER_STOPS)).toMatchObject([form]);
+
+      expect(await send(harness, [second])).toMatchObject({
+        bounced: [dead],
+        doubtfulBounces: [dead],
+        stopped: 'addresses-refused',
+      });
+      expect(await requestIn(harness, second.ref)).toMatchObject({
+        state: 'bounced',
+        bouncedTo: second.to,
+      });
+      expect(harness.delivered()).toEqual([]);
+    });
+
+    it('goes on after one address that does not exist, with all that waited for that request', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person } = harness;
+      const [answer, letter] = await answerAndLetter(harness);
+      harness.waitingTimeIsOver();
+      await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+      const { waiting } = await gateway.readRecord(person);
+      expect(waiting).toMatchObject([
+        answer,
+        { ref: answer.ref, followUp: 'reminder' },
+        { ref: letter.ref },
+      ]);
+      await harness.mailServerRefuses(answer.to);
+      expect(await send(harness, waiting)).toEqual({
+        ...NOTHING_WENT,
+        sent: [{ ref: letter.ref }],
+        bounced: [
+          { ref: answer.ref, followUp: 'answer-wants_id' },
+          { ref: answer.ref, followUp: 'reminder' },
+        ],
+        mayHaveGone: 'none',
+      });
+      expect((await gateway.readRecord(person)).waiting).toEqual([]);
+      expect(harness.delivered()).toEqual([letter.to]);
+    });
   });
 }

@@ -39,8 +39,9 @@ export class FakeSmtpServer implements SmtpTestServer {
       await mkdir(options.saveDirectory, { recursive: true });
     const certificate = createSelfSignedCertificate();
     const saved: SavedMessage[] = [];
+    const asked = { recipients: 0 };
     const server = createServer((socket) => {
-      new SmtpSession(socket, certificate, options, saved).run().catch(() => {
+      new SmtpSession(socket, certificate, options, saved, asked).run().catch(() => {
         // For example the save directory was removed: hang up, so the client sees a failure.
         socket.destroy();
       });
@@ -73,6 +74,8 @@ class SmtpSession {
     private readonly certificate: SelfSignedCertificate,
     private readonly options: SmtpTestServerOptions,
     private readonly saved: SavedMessage[],
+    /** Counts for all connections. */
+    private readonly asked: { recipients: number },
   ) {
     this.connection = new LineConnection(socket);
   }
@@ -84,7 +87,7 @@ class SmtpSession {
       if (line === undefined) return;
       const [verb = '', ...rest] = line.split(' ');
       if (verb.toUpperCase() === 'QUIT') {
-        this.reply('221 2.0.0 Bye');
+        this.reply(this.options.quitAnswer ?? '221 2.0.0 Bye');
         this.connection.end();
         return;
       }
@@ -201,8 +204,9 @@ class SmtpSession {
     } else if (refused !== undefined && address.includes(refused)) {
       this.reply('550 5.1.1 No such user here');
     } else {
-      this.recipients.push(address);
-      this.reply('250 2.1.5 OK');
+      const answer = this.options.recipientAnswer?.(address, (this.asked.recipients += 1));
+      if (answer === undefined) this.recipients.push(address);
+      this.reply(answer ?? '250 2.1.5 OK');
     }
   }
 

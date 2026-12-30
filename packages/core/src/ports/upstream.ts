@@ -357,10 +357,19 @@ export interface SendResult {
   /** In the order they went. */
   readonly sent: readonly LetterId[];
   /**
-   * The mail server said that the address does not exist. This also names what else waited for the same
-   * request: upstream then takes it off its queue.
+   * The mail server refused the address, and upstream took that to mean that it does not exist. This also
+   * names what else waited for the same request. None of it waits any more, and the request goes on as a
+   * form if the company has one.
    */
   readonly bounced: readonly LetterId[];
+  /**
+   * Those of `bounced` whose address may well exist. Upstream takes almost every refusal for a missing
+   * address, and keeps no word of the mail server. So the app goes by what came before and after: these
+   * were refused two or more in a row, or the mail server took no letter at all. More often that is about
+   * the person's own address, or the mail server refuses everyone. Upstream has no way to bring such a
+   * letter back.
+   */
+  readonly doubtfulBounces: readonly LetterId[];
   /**
    * The mail server did not take these. They still wait, with one exception: when a first letter goes,
    * upstream also counts the follow-ups of its request as sent that the mail server refused before.
@@ -368,21 +377,24 @@ export interface SendResult {
   readonly refused: readonly LetterId[];
   /** First letters that wait for the person to accept the warning. If there are any, nothing went. */
   readonly heldForConsent: number;
-  /** Why it stopped early. Left out when everything was tried. */
+  /**
+   * Why it stopped early. Left out when everything was tried, except with `addresses-refused`: that is
+   * also there when no letter is left.
+   */
   readonly stopped?: MailProblem;
   /**
    * Letters that may have gone, although they are not in `sent`. Tell the person before they send
    * again, because a broker can then get a letter twice.
    *
    * - `none`: `sent` has all of them.
-   * - `one`: it failed or was cut off, and the mail server may have taken one letter that still waits.
+   * - `one`: it failed or was cut off, and the mail server may have taken one more letter.
    * - `any`: it began, and the person's record cannot be read since. Any approved letter may have gone.
    */
   readonly mayHaveGone: 'none' | 'one' | 'any';
   /**
-   * The letter that it was at when it stopped, if that is known. With `mayHaveGone: 'one'` it is the one
-   * that may have gone. It is left out when the trouble was not with one letter, for example a wrong
-   * password. Letters go in the same order each time, so the next send comes to this one again. If it
+   * The letter that it was at when it stopped, if that is known. It still waits. With
+   * `mayHaveGone: 'one'` it is the one that may have gone. It is left out when the trouble was not with
+   * one letter, for example a wrong password. Letters go in the same order each time, so the next send comes to this one again. If it
    * stops there each time, the others go once the person leaves this one out or sends it by hand.
    */
   readonly stoppedAt?: LetterId;
@@ -390,7 +402,11 @@ export interface SendResult {
 
 export interface ReadRepliesResult {
   readonly replies: readonly BrokerReply[];
-  /** Mail that changed nothing. The person has to look at it in their mailbox. */
+  /**
+   * Mail that changed nothing. The person has to look at it in their mailbox. One without a request and a
+   * subject was read and never named, because upstream was cut off after that. It can be about something
+   * else.
+   */
   readonly unconfirmed: readonly UnconfirmedMail[];
   /**
    * Requests whose letter upstream now counts as sent, only because another reply came in while it
@@ -404,7 +420,8 @@ export interface ReadRepliesResult {
    * then, `replies` is empty, and the next time reads the same mail again.
    *
    * When it stopped after the save, that mail is not read again. `replies` then has what the record
-   * tells about it, without an `unsendableAnswer`, and `unconfirmed` cannot be told at all.
+   * tells about it, without an `unsendableAnswer`, and `unconfirmed` has only how much mail there was
+   * beside it.
    */
   readonly stopped?: MailProblem;
 }
@@ -431,6 +448,13 @@ export type MailProblem =
    * from the person's own.
    */
   | 'address-not-supported'
+  /**
+   * The mail server refused the address of each letter that it got last, and took none after them. That
+   * can be a missing address. More often the mail server does not accept the person's own address, or
+   * refuses everyone. Those letters are in `doubtfulBounces`. The others still wait: every further try can
+   * cost one more, so the person has to look into it first.
+   */
+  | 'addresses-refused'
   /** Another run holds the person's folder. Nothing more was tried. */
   | 'busy'
   /**

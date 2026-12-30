@@ -52,6 +52,8 @@ export interface GatewayHarness {
   readonly mailbox: () => MailboxLogin;
   /** From now on both mail servers are down, or the login that the app has is an old one. */
   readonly mailFails: (how: 'server-unreachable' | 'wrong-password') => Promise<void>;
+  /** From now on the mail server refuses each address that contains this, for a reason of its own. */
+  readonly mailServerRefuses: (containing: string) => Promise<void>;
   /** Who got a letter until now, in that order. */
   readonly delivered: () => readonly string[];
   /** The broker of this request writes to the person's mailbox. */

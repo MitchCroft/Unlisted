@@ -139,6 +139,10 @@ async function createHarness(): Promise<FakeHarness> {
       gateway.mailProblem = how;
       return Promise.resolve();
     },
+    mailServerRefuses: (containing) => {
+      gateway.refusesAddress = (to) => to.includes(containing);
+      return Promise.resolve();
+    },
     delivered: () => gateway.delivered.map(({ letter }) => letter.to),
     brokerWrites: (kind, ref) => {
       gateway.receive(person, { ref, kind });
@@ -194,6 +198,7 @@ describe('[contract-tests] the fake gateway', () => {
     expect(result).toEqual({
       sent: [{ ref: first.ref }],
       bounced: [],
+      doubtfulBounces: [],
       refused: [],
       heldForConsent: 0,
       mayHaveGone: 'none',
@@ -232,6 +237,7 @@ describe('[contract-tests] the fake gateway', () => {
       ).toEqual({
         sent: [],
         bounced: [],
+        doubtfulBounces: [],
         refused: [],
         heldForConsent: 0,
         stopped: 'interrupted',

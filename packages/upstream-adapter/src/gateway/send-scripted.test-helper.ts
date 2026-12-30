@@ -9,17 +9,26 @@ export type Taken = 'taken' | 'no such address' | 'not now' | 'kept back by upst
 /**
  * `fdb_send` as the pinned release does it, without mail: follow-ups, then as many first letters as it
  * may, each saved before the next. `server` can end the run with a failure of the tool, or by throwing.
+ * Unless the failure says how many letters upstream recorded in this call, that is put before it.
  */
 export const sending =
   (server: (letter: WaitingLetter) => Taken | ToolResult = () => 'taken'): Answers =>
   async ({ limit }, scripted) => {
     const waiting = (await recordOf(scripted)).waiting.filter(({ byHandOnly }) => !byHandOnly);
     const first = waiting.filter(({ followUp }) => followUp === undefined).slice(0, Number(limit));
+    let recorded = 0;
     for (const letter of waiting) {
       if (letter.followUp === undefined && !first.includes(letter)) continue;
       const what = server(letter);
-      if (typeof what === 'object') return what;
+      if (typeof what === 'object') {
+        if (what.ok || recorded === 0 || /^\d+ (?:recorded|sent) /.test(what.reason)) return what;
+        return {
+          ok: false,
+          reason: `${String(recorded)} recorded before stopping. ${what.reason}`,
+        };
+      }
       if (what === 'kept back by upstream') continue;
+      if (what !== 'not now') recorded += 1;
       scripted.edit((state) => {
         note(state, letter, what);
       });
@@ -52,13 +61,16 @@ function note(state: EditedState, { ref, followUp, to }: WaitingLetter, what: Ta
     delete request['send_refused'];
     if (what === 'no such address') {
       clear(() => true, 'set aside, not sent');
-      Object.assign(request, { state: 'bounced', bounced_to: to });
+      const hasPage = 'website' in (state.brokers[String(request['broker'])] ?? {});
+      Object.assign(request, hasPage ? { state: 'form', via: 'form' } : { state: 'bounced' });
+      request['bounced_to'] = to;
       lines.push(`Bounced: ${to} does not exist.`);
     } else if (followUp !== undefined) {
       clear((label) => label === followUp, 'sent');
-    } else {
+    } else if (request['state'] !== 'bounced') {
+      const how = request['state'] === 'form' ? 'Form submitted' : 'Sent';
       Object.assign(request, { state: 'sent', sent_at: 1_798_506_900, due_at: 1_801_098_900 });
-      lines.push('Sent. They have until 2027-01-28.');
+      lines.push(`${how}. They have until 2027-01-28.`);
       clear(() => true, 'sent');
     }
   }
@@ -66,7 +78,7 @@ function note(state: EditedState, { ref, followUp, to }: WaitingLetter, what: Ta
   log.push(...lines.map((line) => `2026-12-29  ${line}`));
 }
 
-/** The first letter that waits in the recorded folder, as often as this. */
+/** The first letter that waits in the recorded folder, as often as this, each to a broker of its own. */
 export function writeFirstLetters(scripted: ScriptedUpstream, count: number): void {
   scripted.edit((state) => {
     const [letter] = Object.values(state.requests).filter(
@@ -75,7 +87,12 @@ export function writeFirstLetters(scripted: ScriptedUpstream, count: number): vo
     if (letter === undefined) throw new Error('Expected a letter that waits');
     for (let number = 1; number < count; number += 1) {
       const ref = asRequestRef(`req-${number.toString(16).padStart(8, '0')}`);
-      state.requests[ref] = { ...structuredClone(letter), ref };
+      const broker = `me-copy-${String(number)}`;
+      state.brokers[broker] = {
+        ...state.brokers[String(letter['broker'])],
+        email: `privacy@copy-${String(number)}.example.org`,
+      };
+      state.requests[ref] = { ...structuredClone(letter), ref, broker };
     }
   });
 }
