@@ -63,7 +63,7 @@ What the current versions change about writing tests here:
 
 ## The sandbox
 
-A launcher limits what a job of upstream can use ([decision 0009](decisions/0009-job-sandbox.md)). Jobs do not start through it yet. Its tests are in `packages/upstream-adapter/src/sandbox`.
+A launcher limits what a job of upstream can use ([decision 0009](decisions/0009-job-sandbox.md)). Its tests are in `packages/upstream-adapter/src/sandbox`.
 
 **They need Linux with glibc, and Python 3.** The limits on files need Landlock (Linux 5.13 or newer, switched on), and those on network ports need Linux 6.7. What your machine cannot do is skipped, and a line that starts with `SKIPPED:` says what and why. In GitHub Actions the tests fail instead. A launcher that does not work for any other reason always fails.
 
@@ -72,7 +72,9 @@ A launcher limits what a job of upstream can use ([decision 0009](decisions/0009
 - **Every refused call is on two lists**, the launcher's and `REFUSED_CALLS` in `launcher.test.ts`. A test compares them and has the kernel refuse each call, so that one which gets lost is noticed.
 - **The file rules must hold with every version of Landlock.** The attempts run with each older version that this kernel can stand in for, and a test compares the files beside the job's folder before and after.
 - **Other kernels are pretended.** `kernel.test-helper.py` starts a program for which the kernel seems to lack something, to have an older Landlock, or to say "done" and do nothing. A new check in the launcher gets a test like that, which also shows that the job has not run.
-- **Not covered here:** what upstream itself needs. The live upstream tests will show that once they start through the launcher ([#248](https://github.com/MitchCroft/Unlisted/issues/248)).
+- **Two jobs at the same time** are in `src/mcp/sandboxed-jobs.test.ts`, with a made-up package in the place of upstream. Each tries to reach the other, the app, its key and its database, with and without the launcher.
+- **What upstream itself needs** is shown by the live tests. They start it through the launcher, in the strict form, where a refusal ends the job. If a new release ends with `SIGSYS`, it tries something that a job may not do: find out what, before anything is allowed.
+- **Only the files listed in `eslint.config.js` may start a process** in `packages/upstream-adapter`, tests included. To run upstream in a test, use `installUpstream` and `Person` in `src/person.test-helper.ts`: they go through the launcher. What these files start has to come from `sandboxedCommand`. `anyCommand` in `src/sandbox/any-command.test-helper.ts` makes another command for a test, and `subprocess-imports.test.ts` has a list of the files that may use it. `installUpstream` can run Python before upstream, to stand in for a full disk or another clock, and `ask` runs a few lines that import the package.
 
 ## Fakes
 

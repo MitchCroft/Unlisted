@@ -1,4 +1,4 @@
-import { cpSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -23,7 +23,7 @@ import {
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
-import { UpstreamMcpClient, upstreamMcpCommand } from '../mcp/index.js';
+import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { readUpstreamRecord } from './index.js';
@@ -65,7 +65,7 @@ describe.skipIf(upstreamDirectory === undefined)(
   { timeout: 120_000 },
   () => {
     it('stays, whatever upstream does later, and each earlier copy is told from the newest', async (test) => {
-      const zoe = await Person.create(upstream.python, test.onTestFinished, {
+      const zoe = await Person.create(upstream, test.onTestFinished, {
         brokers: [ALPHA, BRAVO],
       });
       const repository = new FakeRequestRepository();
@@ -147,12 +147,12 @@ describe.skipIf(upstreamDirectory === undefined)(
   { timeout: 120_000 },
   () => {
     it('gets no job once an earlier copy is in its place, also where a rebuild sees no difference', async (test) => {
-      const zoe = await Person.create(upstream.python, test.onTestFinished, {
+      const zoe = await Person.create(upstream, test.onTestFinished, {
         brokers: [ALPHA, BRAVO],
       });
       const [repository, logger] = [new FakeRequestRepository(), new RecordingLogger()];
       const runs = new RunRecords();
-      const command = upstreamMcpCommand(upstream.python);
+      const command = upstream.mcp;
       const gateway = new SubprocessUpstreamGateway({
         folders: { open: () => Promise.resolve(zoe.home) },
         client: new UpstreamMcpClient({ command, logger }),
@@ -251,6 +251,8 @@ describe.skipIf(upstreamDirectory === undefined)(
       const putBack = (copy: string): void => {
         rmSync(zoe.home, { recursive: true });
         cpSync(copy, zoe.home, { recursive: true });
+        // As the app does when it opens the folder. What is in it stays open to others.
+        chmodSync(zoe.home, 0o700);
       };
       const files = (): unknown =>
         readdirSync(zoe.home, { recursive: true, withFileTypes: true })

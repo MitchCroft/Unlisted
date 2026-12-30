@@ -1,7 +1,9 @@
 import {
   chmodSync,
+  chownSync,
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -9,14 +11,17 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildJobEnvironment } from '../job-environment.js';
+import { anyCommand } from './any-command.test-helper.js';
 import {
   SANDBOX_EXIT_CODES,
   sandboxedCommand,
   type SandboxCommand,
   type SandboxedJob,
 } from './command.js';
+import { sandboxRefusal } from './refusal.js';
 import { sandboxOnThisMachine } from './sandbox-for-tests.test-helper.js';
 import {
   GROUPS,
@@ -24,6 +29,7 @@ import {
   Neighbour,
   onOtherKernel,
   runToEnd,
+  startAfter,
   tryEverything,
   Workplace,
   type Attempts,
@@ -143,15 +149,6 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] what a job can do', S
   }
 });
 
-/** Runs some Python first, and then the launcher or the script in the same process. */
-const startAfter =
-  (before: string) =>
-  ({ program, args }: SandboxCommand): SandboxCommand => {
-    const at = args.findIndex((argument) => argument.endsWith('.py'));
-    const go = `import runpy, sys\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')`;
-    return { program, args: [...args.slice(0, at), '-c', `${before}\n${go}`, ...args.slice(at)] };
-  };
-
 /** Runs one script in folders of its own, through the launcher unless `plain` is set. */
 interface Start extends Partial<Omit<SandboxedJob, 'python'>> {
   readonly script?: string;
@@ -191,7 +188,7 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] how a job starts and 
     } = how;
     const name = place.script(script);
     let command = plain
-      ? { program: python, args: ['-I', '-S', '-B', name] }
+      ? anyCommand(python, ['-I', '-S', '-B', name])
       : sandboxedCommand({
           python,
           run: { kind: 'script', name, arguments: [] },
@@ -241,6 +238,17 @@ print('end')`;
     };
     expect(await withFile(true)).toBe('made-up\nend\n');
     expect(await withFile(false)).toBe('end\n');
+  });
+
+  // As with the package python3-minimal of Debian, which has no ctypes.
+  it('does not start with a Python that lacks a part, and says so', async () => {
+    const change = startAfter("import sys\nsys.modules['ctypes'] = None");
+    expect(await start({ script: "print('the job ran')", change })).toEqual({
+      code: SANDBOX_EXIT_CODES.notSafe,
+      signal: null,
+      output: '',
+      problem: 'sandbox: this Python lacks a module that the launcher needs\n',
+    });
   });
 
   it('cannot become another program', async () => {
@@ -297,6 +305,185 @@ os.rmdir('folder')`;
     const change = startAfter('import os\nos.umask(0)');
     expect((await start({ script, change, plain: true })).output).toBe('0o666 0o777\n');
     expect((await start({ script, change })).output).toBe('0o600 0o700\n');
+  });
+
+  // Upstream closes them itself, and stops when it cannot. A job may change no permissions.
+  describe('closes the folders in the folder of the job to others, as after a backup was put back', () => {
+    /** The launcher's own function for it, in the folder of the job, with something else in its way. */
+    const closeWith = (stand_in: string): Promise<Ended> => {
+      const code = `
+import errno, os, runpy, sys
+launcher = runpy.run_path(sys.argv[1])
+os.chdir(sys.argv[2])
+${stand_in}
+try:
+    launcher['close_folders_inside']()
+except launcher['NotSafe'] as problem:
+    print(problem)`;
+      const args = ['-I', '-S', '-B', '-c', code, LAUNCHER, place.own];
+      return runToEnd(anyCommand(python, args), {});
+    };
+    const modeOf = (path: string): string => (lstatSync(path).mode & 0o7777).toString(8);
+    const make = (path: string, mode: number): string => {
+      mkdirSync(path);
+      chmodSync(path, mode);
+      return path;
+    };
+
+    it('and leaves none of them open in the job, which could not do it itself', async () => {
+      const inside = make(join(place.own, 'inside'), 0o755);
+      // Upstream does not leave a set-group-id bit either.
+      const ofGroup = make(join(place.own, 'of-a-group'), 0o2700);
+      const below = make(join(inside, 'below'), 0o755);
+      const script = "import os\nprint(os.dup(0), os.dup(0))\nos.chmod('inside', 0o700)";
+      const { output, problem } = await start({ script });
+      expect(output).toBe('3 4\n');
+      expect(problem).toContain('PermissionError');
+      expect([inside, ofGroup, below].map(modeOf)).toEqual(['700', '700', '755']);
+    });
+
+    it('and changes no file, and nothing behind a link', async () => {
+      const file = join(place.own, 'file');
+      writeFileSync(file, 'made-up');
+      chmodSync(file, 0o644);
+      const folder = make(join(place.outside, 'elsewhere'), 0o755);
+      const other = join(place.outside, 'other');
+      writeFileSync(other, 'made-up');
+      chmodSync(other, 0o644);
+      symlinkSync(folder, join(place.own, 'link-to-folder'));
+      symlinkSync(other, join(place.own, 'link-to-file'));
+      symlinkSync(join(place.outside, 'none'), join(place.own, 'link-to-nothing'));
+      const before = [place.outside, folder, other].map((path) => lstatSync(path).ctimeMs);
+      const ended = await start({ script: "print('the job ran')" });
+      // Without its note about a folder that it could not close.
+      expect(ended).toMatchObject({ code: 0, problem: '' });
+      expect([file, folder, other].map(modeOf)).toEqual(['644', '755', '644']);
+      // Any change of a file or folder moves this time, also one that is taken back.
+      const after = [place.outside, folder, other].map((path) => lstatSync(path).ctimeMs);
+      expect(after).toEqual(before);
+    });
+
+    /** Upstream uses this folder. It closes no other one itself, and does not look at any. */
+    const USED = 'outbox';
+    const LEFT =
+      "sandbox: a folder in the job's folder was left as it is, because the app may not change it\n";
+
+    /** What the launcher does when nothing in the folder can be changed as the lines say. */
+    const FAILURES: [what: string, stand_in: string, reason: string][] = [
+      [
+        "is somebody else's",
+        'os.geteuid = lambda: 12345',
+        "a folder in the job's folder belongs to another user\n",
+      ],
+      [
+        "is somebody else's and closed",
+        `
+def refuse(*_, **__):
+    raise OSError(errno.EACCES, 'made-up', 'marker')
+
+os.open, os.geteuid = refuse, lambda: 12345`,
+        "a folder in the job's folder belongs to another user\n",
+      ],
+      ...['EPERM', 'EROFS'].map((code): [string, string, string] => [
+        `cannot be closed (${code})`,
+        `
+def refuse(*_):
+    raise OSError(errno.${code}, 'made-up', 'marker')
+
+os.fchmod = refuse`,
+        `could not close the folders in the job's folder: ${code}\n`,
+      ]),
+      [
+        'cannot be opened',
+        `
+def refuse(*_, **__):
+    raise OSError(errno.EACCES, 'made-up', 'marker')
+
+os.open = refuse`,
+        "could not close the folders in the job's folder: EACCES\n",
+      ],
+    ];
+
+    it.each(FAILURES)('or does not start when the one of upstream %s', async (_, how, reason) => {
+      const inside = make(join(place.own, USED), 0o755);
+      expect(await closeWith(how)).toMatchObject({ output: reason, problem: '' });
+      expect(modeOf(inside)).toBe('755');
+    });
+
+    // Backup programs and storage devices make such folders by themselves, and upstream looks at none.
+    it.each(FAILURES)('and says so, and goes on, when another one %s', async (_, how) => {
+      const others = ['one', 'two'].map((name) => make(join(place.own, name), 0o755));
+      expect(await closeWith(how)).toMatchObject({ output: '', problem: LEFT });
+      expect(others.map(modeOf)).toEqual(['755', '755']);
+    });
+
+    it('and still closes the others when it has to leave one', async () => {
+      const [one, two, three] = ['one', 'two', 'three'].map((name) =>
+        make(join(place.own, name), 0o755),
+      );
+      const { problem } = await closeWith(`
+really_change, changed = os.fchmod, []
+def refuse_once(*all):
+    changed.append(1)
+    if len(changed) == 1:
+        raise OSError(errno.EPERM, 'made-up')
+    really_change(*all)
+os.fchmod = refuse_once`);
+      expect(problem).toBe(LEFT);
+      expect([one, two, three].map((path) => modeOf(path ?? '')).sort()).toEqual([
+        '700',
+        '700',
+        '755',
+      ]);
+    });
+
+    it.each([USED, 'link'])(
+      'and does not follow a link that takes the place of a folder in that moment: %s',
+      async (name) => {
+        const folder = make(join(place.outside, 'elsewhere'), 0o755);
+        symlinkSync(folder, join(place.own, name));
+        const { output, problem } = await closeWith(`
+class LooksLikeAFolder:
+    name = ${JSON.stringify(name)}
+    is_dir = lambda self, **_: True
+
+class Listing(list):
+    __enter__ = lambda self: self
+    __exit__ = lambda self, *_: None
+
+os.scandir = lambda _: Listing([LooksLikeAFolder()])`);
+        expect({ output, problem }).toEqual(
+          name === USED
+            ? {
+                output: "could not close the folders in the job's folder: ENOTDIR\n",
+                problem: '',
+              }
+            : { output: '', problem: LEFT },
+        );
+        expect(modeOf(folder)).toBe('755');
+      },
+    );
+
+    // Root could close them. Then the job of one person would have changed what belongs to somebody else.
+    it.skipIf(process.getuid?.() !== 0).each([
+      [
+        USED,
+        SANDBOX_EXIT_CODES.notSafe,
+        '',
+        "sandbox: a folder in the job's folder belongs to another user\n",
+      ],
+      ['backup', 0, 'the job ran\n', LEFT],
+    ])(
+      'and changes no folder of somebody else, also when the app runs as root: %s',
+      async (name, code, output, problem) => {
+        const inside = make(join(place.own, name), 0o755);
+        chownSync(inside, 12345, 12345);
+        const ended = await start({ script: "print('the job ran')" });
+        expect(ended).toEqual({ code, signal: null, output, problem });
+        expect(modeOf(inside)).toBe('755');
+        expect(lstatSync(inside).uid).toBe(12345);
+      },
+    );
   });
 
   it('is closed to other processes of the same user, and leaves no memory dump', async () => {
@@ -419,6 +606,13 @@ except OSError:
     expect(await start({ script, strict: true })).toMatchObject({ code: 0, output: 'went on\n' });
   });
 
+  // Python then looks for the lines of the program that failed, also in files that a job may not read.
+  it('says in the strict form too what went wrong when the job itself fails', async () => {
+    const ended = await start({ script: "raise ValueError('made-up reason')", strict: true });
+    expect(ended).toMatchObject({ code: 1, signal: null });
+    expect(ended.problem).toMatch(/ValueError: made-up reason\n$/);
+  });
+
   describe('and what keeps it from starting', () => {
     const script = 'print("the job ran")\nopen("mark", "w").close()';
     const { noSupport: NO_SUPPORT, notSafe: NOT_SAFE } = SANDBOX_EXIT_CODES;
@@ -471,10 +665,11 @@ except OSError:
         const stricter = source.replace(/^LOWEST_LANDLOCK = 1$/m, 'LOWEST_LANDLOCK = 4');
         expect(stricter).not.toBe(source);
         writeFileSync(launcher, stricter);
-        const change = ({ program, args }: SandboxCommand) => ({
-          program,
-          args: args.map((argument) => (argument.endsWith('/launcher.py') ? launcher : argument)),
-        });
+        const change = ({ program, args }: SandboxCommand) =>
+          anyCommand(
+            program,
+            args.map((argument) => (argument.endsWith('/launcher.py') ? launcher : argument)),
+          );
         const old = { kernel: { landlock: 3 }, change };
         await expectNotStarted({ ...old, acceptWeaker: false }, NO_SUPPORT, 'is too old');
         const list = `import os\ntry:\n    os.listdir('/')\nexcept PermissionError:\n    print('refused')`;
@@ -577,8 +772,8 @@ ctypes.CDLL = AnotherLibrary`);
     it('refuses a folder that is missing, not private, a link, or not given in full', async () => {
       const at = (path: string) => ({ environment: { FDB_HOME: path } });
       const { own, outside } = place;
-      await expectNotStarted(at(join(own, 'missing')), NOT_SAFE, 'No such file');
-      await expectNotStarted(at(join(outside, 'file')), NOT_SAFE, 'Not a directory');
+      await expectNotStarted(at(join(own, 'missing')), NOT_SAFE, 'ENOENT');
+      await expectNotStarted(at(join(outside, 'file')), NOT_SAFE, 'ENOTDIR');
       await expectNotStarted(at(outside), NOT_SAFE, 'closed to all others');
       await expectNotStarted(at(''), NOT_SAFE, 'full path');
       await expectNotStarted(at('.'), NOT_SAFE, 'full path');
@@ -619,10 +814,11 @@ ctypes.CDLL = AnotherLibrary`);
 
     it('refuses to start with a Python that loads more than the standard library', async () => {
       for (const missing of ['-I', '-S']) {
-        const change = ({ program, args }: SandboxCommand) => ({
-          program,
-          args: args.filter((argument) => argument !== missing),
-        });
+        const change = ({ program, args }: SandboxCommand) =>
+          anyCommand(
+            program,
+            args.filter((argument) => argument !== missing),
+          );
         await expectNotStarted({ change }, NOT_SAFE, 'with -I and -S');
       }
     });
@@ -642,10 +838,8 @@ ctypes.CDLL = AnotherLibrary`);
     it('refuses a terminal', async () => {
       const inTerminal =
         'import pty, subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], stdin=pty.openpty()[1]).returncode)';
-      const change = ({ program, args }: SandboxCommand) => ({
-        program: python,
-        args: ['-I', '-c', inTerminal, program, ...args],
-      });
+      const change = ({ program, args }: SandboxCommand) =>
+        anyCommand(python, ['-I', '-c', inTerminal, program, ...args]);
       await expectNotStarted({ change }, NOT_SAFE, 'must not be a terminal');
     });
 
@@ -665,10 +859,8 @@ ctypes.CDLL = AnotherLibrary`);
         (job: string) => [job.replace('"readable":["', '"readable":[1,"')],
       ],
     ])('refuses a description that is not valid: %s', async (_, describeJob) => {
-      const change = ({ program, args }: SandboxCommand) => ({
-        program,
-        args: [...args.slice(0, -1), ...describeJob(args.at(-1) ?? '')],
-      });
+      const change = ({ program, args }: SandboxCommand) =>
+        anyCommand(program, [...args.slice(0, -1), ...describeJob(args.at(-1) ?? '')]);
       const reason = 'the description of the job is not valid';
       await expectNotStarted({ change }, NOT_SAFE, reason);
     });
@@ -706,6 +898,7 @@ const REFUSED_CALLS = `
 `
   .trim()
   .split(/\s+/);
+const LAUNCHER = fileURLToPath(new URL('./launcher.py', import.meta.url));
 /** ARM does not have these. The C library uses newer ones there. */
 const ONLY_ON_INTEL = `
   fork vfork chmod chown lchown utime utimes futimesat link symlink mknod
@@ -730,8 +923,7 @@ def ask(number):
     return errno.errorcode[ctypes.get_errno()] if result == -1 else 'done'
 calls = {name: both for group in launcher['REFUSED'].values() for name, both in group.items()}
 print(json.dumps({name: ask(both[kernel.column]) for name, both in calls.items()}))`;
-    const launcher = new URL('./launcher.py', import.meta.url).pathname;
-    const command = { program: python, args: ['-I', '-S', '-B', '-c', script, launcher] };
+    const command = anyCommand(python, ['-I', '-S', '-B', '-c', script, LAUNCHER]);
     const { output, problem } = await runToEnd(command, {});
     expect(problem).toBe('');
     const missing = (name: string) => process.arch !== 'x64' && ONLY_ON_INTEL.includes(name);
@@ -740,6 +932,51 @@ print(json.dumps({name: ask(both[kernel.column]) for name, both in calls.items()
         REFUSED_CALLS.map((name) => [name, missing(name) ? 'not there' : 'ENOTNAM']),
       ),
     );
+  });
+});
+
+/**
+ * A second copy of the launcher's list, on purpose. No machine has all of these, so the tests on one
+ * machine would not notice when a path is lost that another system needs. For example, OpenSSL on
+ * Fedora takes what it accepts as secure from `/usr/share/crypto-policies`.
+ */
+const SYSTEM_FILES = `
+  /lib /lib64 /usr/lib /usr/lib64 /usr/local/lib /etc/ld.so.cache
+  /etc/ssl/certs /etc/ssl/cert.pem /etc/ssl/openssl.cnf
+  /etc/pki/ca-trust/extracted /etc/pki/tls/cert.pem /etc/pki/tls/certs /etc/pki/tls/openssl.cnf
+  /etc/crypto-policies /usr/share/crypto-policies
+  /usr/share/ca-certificates /usr/local/share/ca-certificates
+  /etc/gai.conf /etc/host.conf /etc/hosts /etc/nsswitch.conf /etc/resolv.conf /etc/services
+  /etc/localtime /usr/share/zoneinfo /etc/mime.types /dev/urandom`
+  .trim()
+  .split(/\s+/);
+
+describe.skipIf(machine === undefined)(
+  '[isolation-rule-5] what a job may read of the system',
+  () => {
+    it('is what is listed here, no less and no more', async () => {
+      const source =
+        "import json, runpy, sys; print(json.dumps(runpy.run_path(sys.argv[1])['SYSTEM_FILES']))";
+      const { output } = await runToEnd(
+        anyCommand(python, ['-I', '-S', '-B', '-c', source, LAUNCHER]),
+        {},
+      );
+      expect(JSON.parse(output)).toEqual(SYSTEM_FILES);
+    });
+  },
+);
+
+describe.skipIf(machine === undefined)('[failure-contract] the names of errors', () => {
+  it('that Python has for this system are all known to the app', async () => {
+    const source = 'import errno, json; print(json.dumps(list(errno.errorcode.values())))';
+    const { output } = await runToEnd(anyCommand(python, ['-I', '-S', '-B', '-c', source]), {});
+    const names = JSON.parse(output) as string[];
+    expect(names.length).toBeGreaterThan(100);
+    const lost = names.filter((name) => {
+      const sentence = `sandbox: could not limit files and ports: ${name}\n`;
+      return !sandboxRefusal(SANDBOX_EXIT_CODES.notSafe, sentence)?.reason.endsWith(name);
+    });
+    expect(lost).toEqual([]);
   });
 });
 
@@ -768,7 +1005,7 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] the numbers of the sy
     const print = `import json, runpy, sys
 launcher = runpy.run_path(sys.argv[1])
 print(json.dumps([launcher['CALLS'], *launcher['REFUSED'].values()]))`;
-    const command = { program: python, args: ['-I', '-S', '-B', '-c', print, launcher] };
+    const command = anyCommand(python, ['-I', '-S', '-B', '-c', print, launcher]);
     const { output } = await runToEnd(command, {});
     const groups = JSON.parse(output) as Record<string, (number | null)[]>[];
     // Headers older than a call do not know it.

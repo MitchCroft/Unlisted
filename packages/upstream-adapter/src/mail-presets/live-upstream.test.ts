@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { networkInterfaces } from 'node:os';
 import { MAIL_PRESETS } from '@unlisted/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -32,12 +31,8 @@ describe.skipIf(upstreamDirectory === undefined)(
       upstream.remove();
     });
 
-    it('names the same Microsoft domains as the preset', () => {
-      const answer = execFileSync(upstream.python, ['-I', '-c', READ_PROVIDERS], {
-        env: {},
-        encoding: 'utf8',
-      });
-      const providers = JSON.parse(answer) as string[];
+    it('names the same Microsoft domains as the preset', async () => {
+      const providers = (await upstream.ask(READ_PROVIDERS)) as string[];
       const preset = MAIL_PRESETS.find(({ id }) => id === 'microsoft');
       expect([...(preset?.domains ?? [])].sort()).toEqual(
         providers.filter((domain) => MICROSOFT_NAME.test(domain)),

@@ -1,13 +1,9 @@
-import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { runUpstreamScript, SYSTEM_PYTHON } from '../sandbox/run-script.js';
 import { parseJurisdictionExport, type JurisdictionExport } from './export-format.js';
 
 const PROBE = fileURLToPath(new URL('./probe.py', import.meta.url));
 const TIMEOUT_MS = 170_000;
-
-/** All the probe may see: nothing is inherited, so a developer's own mailbox settings cannot reach it. */
-const ENVIRONMENT = { PATH: '/usr/local/bin:/usr/bin:/bin', LC_ALL: 'C.UTF-8' };
 
 export interface ProbeResult {
   readonly export: JurisdictionExport;
@@ -16,8 +12,12 @@ export interface ProbeResult {
 }
 
 /** Runs probe.py against an unpacked upstream package. Takes about ten seconds. */
-export async function runProbe(upstreamDirectory: string, asOf: string): Promise<ProbeResult> {
-  const result = await runScript([upstreamDirectory, asOf]);
+export async function runProbe(
+  upstreamDirectory: string,
+  asOf: string,
+  python = SYSTEM_PYTHON,
+): Promise<ProbeResult> {
+  const result = await runScript(python, upstreamDirectory, [asOf]);
   if (
     typeof result !== 'object' ||
     result === null ||
@@ -38,15 +38,18 @@ export async function countWritten(
   upstreamDirectory: string,
   asOf: string,
   places: readonly string[],
+  python = SYSTEM_PYTHON,
 ): Promise<unknown> {
-  return runScript([upstreamDirectory, asOf, ...places]);
+  return runScript(python, upstreamDirectory, [asOf, ...places]);
 }
 
-async function runScript(args: readonly string[]): Promise<unknown> {
-  const { stdout } = await promisify(execFile)('python3', ['-I', '-B', PROBE, ...args], {
-    env: ENVIRONMENT,
-    timeout: TIMEOUT_MS,
-    maxBuffer: 16 * 1024 * 1024,
+function runScript(python: string, directory: string, args: readonly string[]): Promise<unknown> {
+  return runUpstreamScript({
+    python,
+    script: PROBE,
+    upstreamDirectory: directory,
+    // The script takes the folder as an argument too, because its own test runs it without the sandbox.
+    arguments: [directory, ...args],
+    timeoutMs: TIMEOUT_MS,
   });
-  return JSON.parse(stdout) as unknown;
 }

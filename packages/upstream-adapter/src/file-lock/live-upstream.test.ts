@@ -44,7 +44,7 @@ describe
       });
 
       it('where the file system has no locks, two runs go ahead together and one undoes the other', async (test) => {
-        const person = await Person.create(withoutLocks.python, test.onTestFinished, {
+        const person = await Person.create(withoutLocks, test.onTestFinished, {
           brokers: [ALPHA],
         });
         const waiting = person.start('letters', '--match', ALPHA.name);
@@ -62,7 +62,7 @@ describe
       });
 
       it('keys that this version does not know are kept when it saves', async (test) => {
-        const person = await Person.create(upstream.python, test.onTestFinished, {
+        const person = await Person.create(upstream, test.onTestFinished, {
           brokers: [ALPHA],
         });
         const [letter] = await person.recordLetters();

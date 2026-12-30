@@ -46,7 +46,7 @@ describe
 
       /** A person whose one letter was sent and is a day past upstream's waiting time. */
       async function overdue(test: TestContext): Promise<[Person, Letter]> {
-        const person = await Person.create(upstream.python, test.onTestFinished, {
+        const person = await Person.create(upstream, test.onTestFinished, {
           brokers: [ALPHA],
         });
         const [letter] = await person.recordLetters();

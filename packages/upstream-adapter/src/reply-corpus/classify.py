@@ -1,10 +1,10 @@
 """Ask an installed upstream package how it reads some broker replies, and print the answers as JSON.
 
-Usage: python3 -I -B classify.py UPSTREAM_DIRECTORY < TEXTS
+Usage: classify.py < TEXTS
 
-UPSTREAM_DIRECTORY holds the unpacked `fuck_data_brokers` package. TEXTS is a JSON array of texts. Upstream is imported
-and used as it is: only its built-in and shared rules apply, not rules a person taught it. Every use of the network is
-refused, and nothing is sent or saved.
+run-classifier.ts starts it in the sandbox, where the unpacked `fuck_data_brokers` package can be imported. TEXTS is a
+JSON array of texts. Upstream is imported and used as it is: only its built-in and shared rules apply, not rules a
+person taught it. Every use of the network is refused, and nothing is sent or saved.
 """
 
 import json
@@ -18,7 +18,6 @@ def refuse_network(event, _args):
 
 def main():
     sys.addaudithook(refuse_network)
-    sys.path.insert(0, sys.argv[1])
     import fuck_data_brokers
     from fuck_data_brokers import replies
 
