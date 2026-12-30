@@ -1,14 +1,20 @@
+import { writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo, type Socket } from 'node:net';
+import { join } from 'node:path';
+import type { Duplex } from 'node:stream';
+import { TLSSocket } from 'node:tls';
 import { inspect } from 'node:util';
 import { asAccountId } from '@unlisted/core';
-import { RecordingLogger } from '@unlisted/testing';
+import { RecordingLogger, createSelfSignedCertificate } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PostgresQueryError, keepValuesOutOfErrors } from './postgres-errors.js';
 import { connectPostgres, type PostgresConnection } from './postgres.js';
 import * as schema from './schema/postgres.js';
-import { seedAccounts } from './test-support.js';
+import { seedAccounts, withTempFolder } from './test-support.js';
 
-const LIMIT_MS = 200;
+/** Also how long the request to end a query may take, so it must be enough on a busy machine. */
+const LIMIT_MS = 400;
+const ENCRYPTED_LIMIT_MS = 1_000;
 const marker = 'marker-7d2e';
 const marked = seedAccounts([asAccountId(marker)]);
 
@@ -24,49 +30,89 @@ const READY = message('Z', Buffer.from('I'));
 const DONE = Buffer.concat([message('C', Buffer.from('SELECT 0\0')), READY]);
 /** What a request to end a query starts with: its length, and the number that stands for it. */
 const CANCEL = Buffer.from([0, 0, 0, 16, 4, 210, 22, 46]);
+const ASK_FOR_TLS = Buffer.from([0, 0, 0, 8, 4, 210, 22, 47]);
+
+const certificate = createSelfSignedCertificate();
+const otherCertificate = createSelfSignedCertificate();
+
+interface CancelRequest {
+  readonly bytes: Buffer;
+  readonly encrypted: boolean;
+  /** Whether the connection of the query was still open when the request came. A pooler needs that. */
+  readonly inTime: boolean;
+}
 
 /** Locks and long migrations need a real server: see `postgres-server.test.ts`. */
 describe('[query-limit] a Postgres server that takes queries and never answers', () => {
   const sockets = new Set<Socket>();
   /** What holds one of these gets no answer. */
   let unanswered: readonly string[] = [];
-  let connections = 0;
   let queries: string[] = [];
-  let cancelled: number[] = [];
-  let cancelRequests: Buffer[] = [];
-  const server = createServer((socket) => {
-    sockets.add(socket);
+  let cancelRequests: CancelRequest[] = [];
+  /** The connections for queries, by the number that the server gave each one. */
+  let connections = new Map<number, Duplex>();
+  /** What the server does with a request to end a query, once it has it. */
+  let onCancel = (_query: Duplex | undefined, request: Duplex): void => {
+    request.end();
+  };
+  /** The certificate for each connection that asks for one, in this order. Without one it says no. */
+  let certificates: (typeof certificate)[] = [];
+
+  const serve = (socket: Duplex, encrypted: boolean): void => {
     socket.on('error', () => undefined);
-    socket.on('close', () => sockets.delete(socket));
-    socket.once('data', (first) => {
-      if (first.subarray(0, 8).equals(CANCEL)) {
-        cancelRequests.push(first);
-        cancelled.push(first.readInt32BE(8));
-        socket.end();
+    socket.once('data', (first: Buffer) => {
+      // The second one begins with the encryption at once, which Postgres can do since version 17.
+      const isDirect = first[0] === 0x16;
+      if (first.equals(ASK_FOR_TLS) || isDirect) {
+        const own = certificates.shift();
+        if (isDirect) {
+          socket.pause();
+          socket.unshift(first);
+        } else socket.write(own === undefined ? 'N' : 'S');
+        if (own === undefined) serve(socket, false);
+        else {
+          const { certificatePem: cert, privateKeyPem: key } = own;
+          const ALPNProtocols = ['postgresql'];
+          serve(new TLSSocket(socket, { isServer: true, cert, key, ALPNProtocols }), true);
+        }
         return;
       }
-      connections += 1;
+      if (first.subarray(0, 8).equals(CANCEL)) {
+        const query = connections.get(first.readInt32BE(8));
+        const inTime = query?.destroyed === false && !query.readableEnded;
+        cancelRequests.push({ bytes: first, encrypted, inTime });
+        onCancel(query, socket);
+        return;
+      }
+      const id = connections.size + 1;
+      connections.set(id, socket);
       const key = Buffer.alloc(8);
-      key.writeInt32BE(connections, 0);
-      key.writeInt32BE(-connections, 4);
+      key.writeInt32BE(id, 0);
+      key.writeInt32BE(-id, 4);
       socket.write(Buffer.concat([message('R', Buffer.alloc(4)), message('K', key), READY]));
-      socket.on('data', (data) => {
+      socket.on('data', (data: Buffer) => {
         const text = data.toString('latin1');
         if (text.startsWith('X')) return;
         queries.push(text);
         if (!unanswered.some((part) => text.includes(part))) socket.write(DONE);
       });
     });
+  };
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    serve(socket, false);
   });
   let logger = new RecordingLogger();
   let url = '';
 
   beforeEach(async () => {
     unanswered = [];
-    connections = 0;
     queries = [];
-    cancelled = [];
     cancelRequests = [];
+    connections = new Map();
+    onCancel = (_query, request) => request.end();
+    certificates = [];
     logger = new RecordingLogger();
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address() as AddressInfo;
@@ -106,18 +152,25 @@ describe('[query-limit] a Postgres server that takes queries and never answers',
     return error;
   }
 
-  const entry = (query: string, limitMs = LIMIT_MS): unknown => ({
+  const entry = (
+    query: string,
+    limitMs = LIMIT_MS,
+    ending = 'The app asked Postgres to end it',
+  ): unknown => ({
     level: 'warn',
-    message: expect.stringContaining('did not answer a query in time') as string,
+    message: expect.stringContaining(
+      `Postgres did not answer a query in time. ${ending}`,
+    ) as string,
     fields: { query, limitMs },
   });
+  const notAsked = 'The app could not ask Postgres to end it, so it may go on there';
 
   it('fails the query, says that a change may have been saved, and leaves one entry', async () => {
     unanswered = ['insert into'];
     await withConnection(async ({ db }) => {
       const error = await failureOf(db.insert(schema.account).values(marked));
       expect(error.message).toContain(
-        'No clear answer from Postgres (no answer within 0.2 seconds), so any changes may or may ' +
+        'No clear answer from Postgres (no answer within 0.4 seconds), so any changes may or may ' +
           'not have been saved: insert into "account"',
       );
       expect(error).toMatchObject({ code: undefined, outcomeUnknown: true });
@@ -135,7 +188,7 @@ describe('[query-limit] a Postgres server that takes queries and never answers',
       const errors = await Promise.all(work.map(failureOf));
       expect(errors).toHaveLength(12);
       await db.execute('select 1');
-      expect(connections).toBe(13);
+      expect(connections.size).toBe(13);
     });
   });
 
@@ -146,7 +199,7 @@ describe('[query-limit] a Postgres server that takes queries and never answers',
         db.transaction((outer) => outer.transaction((inner) => inner.execute('lost'))),
       );
       expect(error).toMatchObject({ query: 'lost', outcomeUnknown: false });
-      expect(error.message).toContain('Postgres query failed (no answer within 0.2 seconds)');
+      expect(error.message).toContain('Postgres query failed (no answer within 0.4 seconds)');
       expect(queries.join()).not.toContain('rollback');
       expect(logger.entries).toEqual([entry('lost')]);
     });
@@ -165,11 +218,114 @@ describe('[query-limit] a Postgres server that takes queries and never answers',
     await withConnection(async ({ db }) => {
       await db.execute('select 1');
       await failureOf(db.execute('lost'));
-      await expect.poll(() => cancelRequests).toHaveLength(1);
       const key = Buffer.alloc(8);
       key.writeInt32BE(1, 0);
       key.writeInt32BE(-1, 4);
-      expect(cancelRequests).toEqual([Buffer.concat([CANCEL, key])]);
+      const bytes = Buffer.concat([CANCEL, key]);
+      expect(cancelRequests).toEqual([{ bytes, encrypted: false, inTime: true }]);
+    });
+  });
+
+  it('keeps the connection until the request has been dealt with, as a pooler needs it', async () => {
+    unanswered = ['lost'];
+    let isOver = false;
+    let wasOver: boolean | undefined;
+    let wasClosed: boolean | undefined;
+    onCancel = (query, request) => {
+      setTimeout(() => {
+        wasOver = isOver;
+        wasClosed = query?.destroyed === true || query?.readableEnded === true;
+        request.end();
+      }, LIMIT_MS / 2);
+    };
+    await withConnection(async ({ db }) => {
+      await failureOf(db.execute('lost')).finally(() => {
+        isOver = true;
+      });
+      expect({ wasOver, wasClosed }).toEqual({ wasOver: false, wasClosed: false });
+      await expect.poll(() => sockets.size).toBe(0);
+    });
+  });
+
+  it('does not wait long for the request, and says when it could not be made', async () => {
+    unanswered = ['lost'];
+    onCancel = () => undefined;
+    await withConnection(async ({ db }) => {
+      const error = await failureOf(db.execute('lost'));
+      expect(error).toMatchObject({ query: 'lost', outcomeUnknown: true });
+      await expect.poll(() => sockets.size).toBe(0);
+      expect(logger.entries).toEqual([entry('lost', LIMIT_MS, notAsked)]);
+    });
+  });
+
+  it.each([
+    ['success', DONE, 'lost'],
+    [
+      'an error',
+      Buffer.concat([message('E', Buffer.from('SERROR\0C57014\0Mmade-up\0\0')), READY]),
+      'lost',
+    ],
+    ['success, for a commit', DONE, 'commit'],
+  ])('does not count an answer that comes after the limit: %s', async (_kind, answer, lost) => {
+    unanswered = [lost];
+    onCancel = (query, request) => {
+      query?.write(answer);
+      setTimeout(() => request.end(), LIMIT_MS / 4);
+    };
+    await withConnection(async ({ db }) => {
+      const error = await failureOf(
+        lost === 'commit' ? db.transaction((own) => own.execute('select 1')) : db.execute(lost),
+      );
+      expect(error).toMatchObject({ query: lost, code: undefined, outcomeUnknown: true });
+      expect(error.message).toContain('no answer within 0.4 seconds');
+      expect(logger.entries).toEqual([entry(lost)]);
+      unanswered = [];
+      // Nobody may get a connection that is about to be closed.
+      await Promise.all([db.execute('select 1'), db.execute('select 1')]);
+      expect(connections.size).toBe(3);
+      await db.transaction((own) => own.execute('select 1'));
+      expect(connections.size).toBe(3);
+    });
+  });
+
+  describe('over an encrypted connection', () => {
+    async function withEncryption(
+      run: (one: PostgresConnection) => Promise<void>,
+      options = '',
+    ): Promise<void> {
+      await withTempFolder(async (folder) => {
+        const file = join(folder, 'server.pem');
+        await writeFile(file, certificate.certificatePem);
+        url += `?sslmode=verify-full&sslrootcert=${encodeURIComponent(file)}${options}`;
+        await withConnection(run, ENCRYPTED_LIMIT_MS);
+      });
+    }
+
+    it.each([
+      ['asks for it first', ''],
+      ['begins with it at once', '&sslnegotiation=direct'],
+    ])('encrypts the request too, when the driver %s', async (_way, options) => {
+      unanswered = ['lost'];
+      certificates = [certificate, certificate];
+      await withEncryption(async ({ db }) => {
+        await failureOf(db.execute('lost'));
+        expect(cancelRequests).toMatchObject([{ encrypted: true, inTime: true }]);
+        expect(logger.entries).toEqual([entry('lost', ENCRYPTED_LIMIT_MS)]);
+      }, options);
+    });
+
+    it.each([
+      ['has a certificate that the app does not trust', [certificate, otherCertificate]],
+      ['does not encrypt', [certificate]],
+    ])('sends no request, and says so, when the server %s', async (_case, given) => {
+      unanswered = ['lost'];
+      certificates = [...given];
+      await withEncryption(async ({ db }) => {
+        await failureOf(db.execute('lost'));
+        expect(cancelRequests).toEqual([]);
+        expect(certificates).toEqual([]);
+        expect(logger.entries).toEqual([entry('lost', ENCRYPTED_LIMIT_MS, notAsked)]);
+      });
     });
   });
 
@@ -192,6 +348,22 @@ describe('[query-limit] a Postgres server that takes queries and never answers',
     });
   });
 
+  it.each([
+    ['select "id" from "person" where "person"."id" = $1', 'select from "person"'],
+    ['SELECT count(*) FROM "account"', 'select from "account"'],
+    ['update "job" set "beat" = 1', 'update "job"'],
+    ['delete from "job"', 'delete from "job"'],
+    ['select 1', 'select'],
+    ['commit', 'commit'],
+    ['(select 1)', 'unknown'],
+  ])('names what a query does and its table: %s', async (query, shown) => {
+    unanswered = [query];
+    await withConnection(async ({ db }) => {
+      await failureOf(db.execute(query));
+      expect(logger.entries).toEqual([entry(shown)]);
+    });
+  });
+
   it('counts the time of each query, not of a transaction or of its connection', async () => {
     await withConnection(async ({ db }) => {
       await db.transaction(async (own) => {
@@ -202,7 +374,7 @@ describe('[query-limit] a Postgres server that takes queries and never answers',
         await new Promise((resolve) => setTimeout(resolve, 1.5 * LIMIT_MS));
         await own.execute('select 1');
       });
-      expect(connections).toBe(1);
+      expect(connections.size).toBe(1);
       expect(logger.entries).toEqual([]);
     });
   });
@@ -219,7 +391,7 @@ describe('[query-limit] a Postgres server that takes queries and never answers',
       expect(isOver).toBe(false);
       for (const socket of sockets) socket.destroy();
       await over;
-      expect(cancelled).toEqual([]);
+      expect(cancelRequests).toEqual([]);
     });
   });
 

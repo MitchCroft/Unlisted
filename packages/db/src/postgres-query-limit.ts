@@ -1,6 +1,5 @@
-import { connect } from 'node:net';
 import type { Logger } from '@unlisted/core';
-import type pg from 'pg';
+import pg from 'pg';
 import { noAnswer } from './postgres-errors.js';
 
 /** The two ways in which the pool and Drizzle call the driver. */
@@ -54,29 +53,44 @@ export class QueryLimit {
     query: string,
   ): Promise<unknown> {
     let timer: NodeJS.Timeout | undefined;
-    const timeUp = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        this.log(query);
-        giveUp(client);
-        reject(noAnswer(this.limitMs));
-      }, this.limitMs);
+    const timeUp = new Promise<'time up'>((resolve) => {
+      timer = setTimeout(resolve, this.limitMs, 'time up');
     });
+    const answer = Promise.resolve(send()).then((result) => ({ result }));
     try {
-      const result = await Promise.race([send(), timeUp]);
-      this.unanswered.delete(query);
-      return result;
+      const first = await Promise.race([answer, timeUp]);
+      if (first !== 'time up') {
+        this.unanswered.delete(query);
+        return first.result;
+      }
     } finally {
       clearTimeout(timer);
     }
+    // An answer that comes from here on does not count. After a wait for a standby server was ended,
+    // Postgres says that a change was saved, although the standby server may not have it.
+    throw await this.giveUp(client, query);
   }
 
-  private log(query: string): void {
+  /** Returns what the query fails with. By then nobody can get the connection any more. */
+  private async giveUp(client: pg.PoolClient, query: string): Promise<Error> {
+    // A pooler can end the query only while the app still holds the connection.
+    const wasAsked = await askToEnd(client as Connected, Math.min(this.limitMs, ASK_LIMIT_MS));
+    void (client as Connected).end();
+    this.log(query, wasAsked);
+    return noAnswer(this.limitMs);
+  }
+
+  private log(query: string, wasAsked: boolean): void {
     if (this.unanswered.has(query)) return;
     this.unanswered.add(query);
     this.logger.warn(
-      'Postgres did not answer a query in time. The app closed the connection and opens a new one ' +
-        'when it needs it. If this was a change, it may have been saved all the same. Look for what ' +
-        'holds Postgres up, such as a lock, a standby server that is away, or a proxy in between',
+      'Postgres did not answer a query in time. ' +
+        (wasAsked
+          ? 'The app asked Postgres to end it, and closed the connection. '
+          : 'The app could not ask Postgres to end it, so it may go on there. The app closed the ' +
+            'connection. ') +
+        'If this was a change, it may have been saved all the same. Look for what holds Postgres ' +
+        'up, such as a lock, a standby server that is away, or a proxy in between',
       { query: kindOf(query), limitMs: this.limitMs },
     );
   }
@@ -84,46 +98,76 @@ export class QueryLimit {
 
 /** What the log may show of a query: what it does, and to which table. The names are the schema's. */
 function kindOf(query: string): string {
-  return /^(?:insert into|update|delete from) "\w+"|^\w+/i.exec(query)?.[0] ?? 'unknown';
+  const [first, change, , read] =
+    /^((?:insert into|update|delete from) "\w+")|^(select)\b.*? from ("\w+")|^\w+/is.exec(query) ??
+    [];
+  return change ?? (read === undefined ? (first ?? 'unknown') : `select from ${read}`);
 }
 
 const textOf = (config: string | pg.QueryConfig): string =>
   typeof config === 'string' ? config : config.text;
 
-/** How long the request to end a query may take. */
-const CANCEL_LIMIT_MS = 10_000;
+/** How long to wait until the request to end a query has been dealt with. */
+const ASK_LIMIT_MS = 5_000;
 
-/** What the pool hands out is the driver's `Client`. The two numbers are missing in its types. */
+/** What the pool hands out is the driver's `Client`. These are missing in its types. */
 type Connected = pg.PoolClient &
-  pg.Client & { readonly processID: unknown; readonly secretKey: unknown };
+  pg.Client & {
+    readonly processID: unknown;
+    readonly secretKey: unknown;
+    readonly sslNegotiation: unknown;
+  };
 
-function giveUp(client: pg.PoolClient): void {
-  const connected = client as Connected;
-  cancel(connected);
-  // With a query under way this closes the connection at once.
-  void connected.end();
-}
+/** The driver's own connection, without a login. These are missing in its types too. */
+type Wire = pg.Connection & {
+  connect(portOrPath: number | string, host?: string): void;
+  requestSsl(): void;
+  cancel(processId: number, secretKey: number): void;
+};
 
 /**
- * Asks the server to end the query. A server does not notice that the app is gone while the query
- * waits, for a lock or for a standby server. It would keep the connection, and with each new try one
- * more, until it accepts no others. Postgres takes this request on a connection of its own, without a
- * login and always without encryption. The two numbers are good for nothing but this one connection.
+ * Asks the server to end the query, and says whether it has taken the request. A server does not
+ * notice that the app is gone while the query waits, for a lock or for a standby server. It would keep
+ * the connection, and with each new try one more, until it accepts no others.
  *
- * It is only a request. When it does not arrive, for example because of a proxy, the query is given up
- * all the same and is in the log already, so nobody hears of it.
+ * Postgres takes this request on a connection of its own, without a login. The connection is encrypted
+ * when that of the query is, by the driver and with the same checks. If that fails, nothing is sent.
  */
-function cancel({ host, port, processID, secretKey }: Connected): void {
-  if (typeof processID !== 'number' || typeof secretKey !== 'number') return;
-  const request = Buffer.alloc(16);
-  [request.length, 80_877_102, processID, secretKey].forEach((value, index) => {
-    request.writeInt32BE(value, 4 * index);
+function askToEnd(client: Connected, limitMs: number): Promise<boolean> {
+  const { host, port, ssl, sslNegotiation, processID, secretKey } = client;
+  return new Promise((resolve) => {
+    if (typeof processID !== 'number' || typeof secretKey !== 'number') {
+      resolve(false);
+      return;
+    }
+    const settings: pg.ConnectionConfig & Pick<Connected, 'sslNegotiation'> = {
+      ssl,
+      sslNegotiation,
+    };
+    const wire = new pg.Connection(settings) as Wire;
+    let isSent = false;
+    const send = (): void => {
+      wire.cancel(processID, secretKey);
+      isSent = true;
+    };
+    const timer = setTimeout(() => {
+      wire.stream.destroy();
+      resolve(false);
+    }, limitMs);
+    // The entry about the query says whether the request was made.
+    wire.on('error', () => undefined);
+    // The server closes the connection when it has dealt with the request.
+    wire.once('end', () => {
+      clearTimeout(timer);
+      resolve(isSent);
+    });
+    wire.once('connect', () => {
+      if (!ssl) send();
+      else if (sslNegotiation !== 'direct') wire.requestSsl();
+    });
+    // Only once the certificate has been checked.
+    wire.once('sslconnect', () => wire.stream.once('secureConnect', send));
+    if (host.startsWith('/')) wire.connect(`${host}/.s.PGSQL.${String(port)}`);
+    else wire.connect(port, host);
   });
-  const socket = host.startsWith('/')
-    ? connect(`${host}/.s.PGSQL.${String(port)}`)
-    : connect(port, host);
-  socket.on('error', () => undefined);
-  socket.setTimeout(CANCEL_LIMIT_MS, () => socket.destroy());
-  socket.unref();
-  socket.end(request);
 }
