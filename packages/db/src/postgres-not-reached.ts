@@ -116,3 +116,16 @@ export function explainNotReached(error: unknown): unknown {
   const meaning = MEANINGS.get(error.message);
   return meaning === undefined ? error : new ProblemError('START-09', meaning);
 }
+
+/**
+ * What PgBouncer 1.22, 1.24 and 1.25 say when they take no more connections. Their code, 08P01, is the one for
+ * nearly everything that they refuse. As above, the words are compared and never repeated.
+ */
+const POOLER_IS_FULL = /\(max_(?:client_conn|(?:db|user)_client_connections)\)$/;
+
+/** Whether Postgres, or a pooler in front of it, only has no place for another connection just now. */
+export function hasNoFreePlace(error: unknown): boolean {
+  const { code } = describeError(error);
+  if (code === '53300') return true;
+  return code === '08P01' && error instanceof Error && POOLER_IS_FULL.test(error.message);
+}

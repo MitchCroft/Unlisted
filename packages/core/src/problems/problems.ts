@@ -51,6 +51,7 @@ export const PROBLEM_CODES = {
   'START-18': 'The Postgres user of Unlisted lacks a right, or does not see the tables',
   'START-19': 'The Postgres database needs a backup before it can be upgraded',
   'START-20': 'Data in the database belongs to something that is gone',
+  'START-21': 'A pooler shares the connections to Postgres in a way that Unlisted cannot work with',
 
   // The saved passwords and tokens, and the key that protects them.
   'KEY-01': 'A saved password or token does not open with this SECRET_KEY',
