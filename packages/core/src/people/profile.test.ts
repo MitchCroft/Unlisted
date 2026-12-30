@@ -46,7 +46,7 @@ describe('[onboarding] details that are complete', () => {
   it.each([
     ['a letter that is only a gap', '\u3164'],
     ['an empty braille pattern', '\u2800'],
-    ['several of them, with spaces', ' \u2800 \u200b\u3164\ufe0f '],
+    ['several of them, with spaces', ' \u2800 \u200b\u3164\u2800\ufe0f '],
   ])('hold nothing for a field in which there is nothing to read: %s', (_what, blank) => {
     expect(accepted({ ...BEN, city: blank, region: blank })).toEqual(BEN);
     // The place decides which law the letters use, and they state the country.
