@@ -141,6 +141,8 @@ describe('[migrations] a server or a pooler that lets nobody in', () => {
     async (code, words) => {
       const { asked, error } = await startWith(refusal(code, words), 1_200);
       expect(asked).toBeGreaterThan(1);
+      // With a pause in between, so that it does not use up everything the other side can do.
+      expect(asked).toBeLessThanOrEqual(41);
       expect(error).toBeInstanceOf(ProblemError);
       expect(error).toMatchObject({
         problemCode: 'START-09',
@@ -152,7 +154,7 @@ describe('[migrations] a server or a pooler that lets nobody in', () => {
 
   it.each([
     ['08P01', 'password authentication failed'],
-    ['08P01', 'no such database: max_client_conn'],
+    ['08P01', 'no such database: made-up (max_client_conn) name'],
     ['28P01', 'made-up words (max_client_conn)'],
   ])('is asked only once when that is for another reason: %s, %s', async (code, words) => {
     const { asked, error } = await startWith(refusal(code, words), 1_200);

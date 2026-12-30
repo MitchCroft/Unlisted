@@ -1,4 +1,4 @@
-import type { Logger } from '@unlisted/core';
+import type { Logger, ProblemCode } from '@unlisted/core';
 import { sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { PostgresQueryError } from './postgres-errors.js';
@@ -17,6 +17,8 @@ const WHOLE_SERVER = 'the whole server';
 
 /** A server that has just done the upgrade answers at once. The start must not wait for one that is gone. */
 const LIMIT_MS = 5_000;
+
+const CAN_LOSE_CHANGES: ProblemCode = 'DATABASE-03';
 
 interface Setting {
   readonly name: string;
@@ -51,12 +53,12 @@ export async function warnIfChangesCanBeLost<Schema extends Record<string, unkno
       'The Postgres settings synchronous_commit, fsync and full_page_writes could not be read. ' +
         'Check that none of them is off for the connection of Unlisted, or Postgres may lose its ' +
         'last changes when it crashes, and a job can run a second time',
-      answer.failure,
+      { problemCode: CAN_LOSE_CHANGES, ...answer.failure },
     );
     return;
   }
   const off = answer.settings.filter(({ value }) => value === 'off');
-  if (off.length > 0) logger.warn(warningFor(off));
+  if (off.length > 0) logger.warn(warningFor(off), { problemCode: CAN_LOSE_CHANGES });
 }
 
 function warningFor(off: readonly Setting[]): string {

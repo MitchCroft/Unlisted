@@ -24,6 +24,8 @@ export const PROBLEM_CODES = {
 
   // The database while the app runs.
   'DATABASE-01': 'Postgres does not let Unlisted set the isolation level',
+  'DATABASE-02': 'A connection to the database fails, or the database does not answer',
+  'DATABASE-03': 'Postgres may lose changes that it has confirmed',
 
   // Whatever the app does with its files while it runs. A start that fails for this has a START code.
   'DISK-01': 'The disk with the data is full or read-only, or refuses the app',

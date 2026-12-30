@@ -98,10 +98,13 @@ const CONNECTION_LIMIT_MS = 30_000;
  * - Behind a pooler with too few places, a start keeps its first connection while it waits for the others.
  *   It waits only this part of the limit, so that another start still gets that place in time.
  * - A server or a pooler without a free place refuses at once. A start asks again, for twice as long as
- *   another one can keep its place in that way.
+ *   another one can keep its place in that way. The time counts, and not the tries: each answer can take
+ *   long too.
  */
 const PART_FOR_COMPARING = 1 / 6;
-const TRIES_FOR_A_PLACE = 40;
+const PART_FOR_A_PLACE = 2 * PART_FOR_COMPARING;
+/** The pause between two of these tries, as a part of their whole time. */
+const PAUSE = 1 / 40;
 
 /**
  * How long to wait for the answer to one query. Migrations, everything before them and the wait for
@@ -205,12 +208,14 @@ export function connectPostgres(
     }
   };
   const waitForPlace = async (): Promise<pg.PoolClient> => {
-    for (let tries = 1; ; tries += 1) {
+    const limitMs = Math.ceil(connectionLimitMs * PART_FOR_A_PLACE);
+    const time = AbortSignal.timeout(limitMs);
+    for (;;) {
       try {
-        return await connectOrExplain(pool);
+        return await pool.connect();
       } catch (error) {
-        if (tries === TRIES_FOR_A_PLACE || !hasNoFreePlace(error)) throw error;
-        await wait((2 * connectionLimitMs * PART_FOR_COMPARING) / TRIES_FOR_A_PLACE);
+        if (time.aborted || !hasNoFreePlace(error)) throw explainNotReached(error);
+        await wait(limitMs * PAUSE);
       }
     }
   };

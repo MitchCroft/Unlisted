@@ -1,4 +1,4 @@
-import { ProblemError, describeError, type Logger } from '@unlisted/core';
+import { ProblemError, describeError, type Logger, type ProblemCode } from '@unlisted/core';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type pg from 'pg';
@@ -16,6 +16,8 @@ const CONNECTIONS = 4;
  * that is busy, where a session can go to somebody else between two questions.
  */
 const ROUNDS = 5;
+
+const NO_CONNECTION: ProblemCode = 'DATABASE-02';
 
 /**
  * Refuses a pooler that gives a session of the server to another connection after each transaction. The
@@ -84,6 +86,9 @@ function warnOfTooFew(logger: Logger, opened: number, why: unknown): void {
       'mode. It did not get all of them, so it may have waited for them, and may have missed such a ' +
       'pooler. Unlisted uses up to 10 at the same time: check how many Postgres, or a pooler such as ' +
       'PgBouncer, allows for it',
-    { opened, ...(why instanceof ProblemError ? { reason: why.message } : describeError(why)) },
+    { problemCode: NO_CONNECTION, opened, ...fieldsOf(why) },
   );
 }
+
+const fieldsOf = (why: unknown): Readonly<Record<string, string>> =>
+  why instanceof ProblemError ? { ...why.origin, reason: why.message } : describeError(why);
