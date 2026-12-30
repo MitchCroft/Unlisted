@@ -91,7 +91,8 @@ export interface PersonRepository {
    * Replaces the profile that has the version `basedOn`, and saves the consent to the new one. Earlier
    * consents stay as they are and none of them counts, also when `basedOn` is lower than what one of them
    * is for. A display name that was the name in the old profile becomes the new name. When the place is
-   * another one, `workContacts` is off: the yes to it was to the number of companies for the old place.
+   * another one, or there was no profile, `startingSet` and `workContacts` go back to what a new person
+   * has: a yes to more companies was to their number for the old place.
    * `not-current` when there is no such person or their profile has another version by now.
    */
   changeProfile(personId: PersonId, basedOn: number, change: ProfileChange): Promise<ProfileSaved>;

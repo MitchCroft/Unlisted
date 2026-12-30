@@ -178,12 +178,19 @@ export function addedPerson(person: NewPerson): ProfileColumns & {
 export function changedProfile(
   profileVersion: number,
   profile: PersonProfile,
-): ProfileColumns & { displayName: SQL; workContacts: SQL; profileVersion: number } {
+): ProfileColumns & {
+  displayName: SQL;
+  startingSet: SQL;
+  workContacts: SQL;
+  profileVersion: number;
+} {
+  // The columns in these have their old values. A person without details, who has the version 0, can have
+  // a place all the same, but nobody was told a number of companies for it.
+  const isSamePlace = sql`profile_version > 0 and jurisdiction = ${profile.place}`;
   return {
-    // The columns on the right have their old values here.
     displayName: sql`case when display_name = full_name then ${profile.name} else display_name end`,
-    // Without a place there was no number of companies either.
-    workContacts: sql`case when jurisdiction = ${profile.place} then work_contacts else false end`,
+    startingSet: sql`case when ${isSamePlace} then starting_set else 'people-search' end`,
+    workContacts: sql`case when ${isSamePlace} then work_contacts else false end`,
     ...profileColumns(profile),
     profileVersion,
   };

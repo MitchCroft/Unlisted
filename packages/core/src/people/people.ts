@@ -227,8 +227,8 @@ export class People {
 
   /**
    * Replaces the details that letters state. Any change of them ends the consent, unless a new one comes
-   * with it. Details that are the same as before change nothing. After a move to another place, sellers
-   * of work contact details are not written to any more until the owner asks for it again.
+   * with it. Details that are the same as before change nothing. After a move to another place, only the
+   * fewest companies are written to, until the owner says yes to the number for the new place.
    *
    * For a person whose record is damaged this enters them anew, with the settings of a new person. No
    * earlier consent counts after that, even if the details are the same: nobody can tell what it was
@@ -303,7 +303,10 @@ export class People {
     }
     if (decision.via !== 'owner') return ONLY_OWNER_ADDS_COMPANIES;
     const yes = input.moreCompaniesConfirmed;
-    if (!isConfirmed(adds, yes)) return confirmMoreCompanies(adds);
+    // Without a version it would be saved for any details, also for those of a place that nobody saw.
+    if (!isConfirmed(adds, yes) || !Number.isSafeInteger(yes.basedOn)) {
+      return confirmMoreCompanies(adds);
+    }
     return this.answer(personId, await repository.changeSettings(personId, settings, yes.basedOn));
   }
 

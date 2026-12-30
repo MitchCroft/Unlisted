@@ -103,12 +103,15 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     const isSaved = await this.change(personId, basedOn, ({ person, consents, ...known }) => {
       const wasName = person.displayName === person.profile?.name;
       const profileVersion = basedOn + 1;
+      const isSamePlace = person.profile?.place === profile.place;
+      const { startingSet, workContacts } = isSamePlace ? person : newSettings(profile.name);
       return {
         ...known,
         person: {
           ...person,
           displayName: wasName ? profile.name : person.displayName,
-          workContacts: person.workContacts && person.profile?.place === profile.place,
+          startingSet,
+          workContacts,
           profile: structuredClone(profile),
           profileVersion,
         },
