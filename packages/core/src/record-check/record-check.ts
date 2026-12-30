@@ -1,8 +1,8 @@
 import type { Actor } from '../access/authorise.js';
+import { describeError } from '../errors/describe-error.js';
 import type { JobId, PersonId } from '../ids.js';
 import type { JobHandler, JobHandlers, JobHold, JobResult } from '../jobs/job-handler.js';
 import type { Job } from '../jobs/job.js';
-import { describeError } from '../people/person-folder.js';
 import type { JobRepository } from '../ports/job-repository.js';
 import type { Logger } from '../ports/logger.js';
 import type { OpenJobs } from '../ports/open-jobs.js';

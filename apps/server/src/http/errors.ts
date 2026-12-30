@@ -6,7 +6,7 @@ import {
   type FastifyRequest,
   type FastifyServerOptions,
 } from 'fastify';
-import type { Logger } from '@unlisted/core';
+import { describeError as describe, type Logger } from '@unlisted/core';
 
 /**
  * Every error reply that the server sends by itself, in words of its own. The text of an error can
@@ -127,9 +127,9 @@ interface FailureLog {
 
 function failureLog(logger: Logger): FailureLog {
   const logged = new WeakSet<FastifyRequest>();
-  const write = (message: string, describe: () => ErrorKind): void => {
+  const write = (message: string, fields: () => Readonly<Record<string, unknown>>): void => {
     try {
-      logger.error(message, describe());
+      logger.error(message, fields());
     } catch {
       // There is nowhere left to report it, and the request and the server must carry on.
     }
@@ -144,7 +144,7 @@ function failureLog(logger: Logger): FailureLog {
   };
   return {
     ofServer: (message, error) => {
-      write(message, () => kindOf(error));
+      write(message, () => describe(error));
     },
     apart,
     always,
@@ -429,15 +429,11 @@ function namesIn(schemaPath: unknown): string[] {
   return names;
 }
 
-interface ErrorKind extends Readonly<Record<string, unknown>> {
-  /** The class of an error, or the type of anything else that was thrown. */
-  readonly error: string;
-  readonly code: string | undefined;
-}
-
-export interface ErrorDescription extends ErrorKind {
+export interface ErrorDescription extends Readonly<Record<string, unknown>> {
   readonly method: string;
   readonly route: string | undefined;
+  readonly error: string;
+  readonly code?: string;
 }
 
 /**
@@ -448,42 +444,8 @@ export function describeError(error: unknown, request: FastifyRequest): ErrorDes
   return {
     method: request.method,
     route: request.routeOptions.url,
-    ...kindOf(error),
+    ...describe(error),
   };
-}
-
-function kindOf(error: unknown): ErrorKind {
-  return { error: isError(error) ? classOf(error) : typeof error, code: codeOf(error) };
-}
-
-/** Real names and codes are shorter. Anything longer would only fill the log. */
-const LONGEST_NAME = 64;
-
-/** Comes from the class itself. What is set on the error, such as `name`, can be anything. */
-function classOf(error: Error): string {
-  let prototype: unknown;
-  try {
-    prototype = Object.getPrototypeOf(error);
-  } catch {
-    return 'Error';
-  }
-  const type = property(prototype, 'constructor');
-  const name = typeof type === 'function' ? property(type, 'name') : undefined;
-  return typeof name === 'string' ? name.slice(0, LONGEST_NAME) : 'Error';
-}
-
-/** Such as `ENOENT`, `FST_ERR_VALIDATION` or `23505`, which is how Postgres writes one. */
-const CODE = /^(?:[A-Z][A-Z0-9_]*|[0-9A-Z]{5})$/;
-
-/** Drizzle wraps the driver's error, so the code can be further down. */
-function codeOf(error: unknown): string | undefined {
-  let current = error;
-  for (let depth = 0; depth < 5 && isError(current); depth += 1) {
-    const code = property(current, 'code');
-    if (typeof code === 'string' && code.length <= LONGEST_NAME && CODE.test(code)) return code;
-    current = property(current, 'cause');
-  }
-  return undefined;
 }
 
 /** False if it cannot even be asked, which a proxy can bring about. */
@@ -495,7 +457,7 @@ function isError(value: unknown): value is Error {
   }
 }
 
-/** Undefined too if reading it throws, so that an odd error is still answered and logged. */
+/** Undefined too if reading it throws, so that an odd error is still answered. */
 function property(value: unknown, name: string): unknown {
   if ((typeof value !== 'object' && typeof value !== 'function') || value === null)
     return undefined;

@@ -1,6 +1,7 @@
 export * from './ids.js';
 export * from './access/authorise.js';
 export * from './credentials/index.js';
+export * from './errors/describe-error.js';
 export * from './events/events.js';
 export * from './jobs/index.js';
 export * from './mail/mail-password.js';
@@ -20,6 +21,7 @@ export type * from './ports/access-repository.js';
 export type * from './ports/credential-repository.js';
 export type * from './ports/notify-channel.js';
 export type * from './ports/auth-provider.js';
+export * from './ports/database-error.js';
 export * from './ports/upstream.js';
 export type * from './ports/upstream-runs.js';
 export * from './ports/person-folders.js';

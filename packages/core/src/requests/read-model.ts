@@ -1,5 +1,5 @@
 import type { PersonId } from '../ids.js';
-import { describeError } from '../people/person-folder.js';
+import { describeError } from '../errors/describe-error.js';
 import type { Clock } from '../ports/clock.js';
 import type { Logger } from '../ports/logger.js';
 import type { Damage, RequestRepository, StoredRequests } from '../ports/request-repository.js';
