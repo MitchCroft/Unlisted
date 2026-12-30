@@ -52,6 +52,7 @@ const SENTENCES: ReadonlySet<string> = new Set([
   'the input and output of a job must not be a terminal',
   "FDB_HOME must be the full path of the job's folder, with no link in it",
   "the job's folder must belong to its user and be closed to all others",
+  "a folder in the job's folder belongs to another user",
   'something that the job has to read is missing, or its path is not absolute',
   "the job's folder and what the job may read must lie apart",
   'this process still belongs to the program that started it',

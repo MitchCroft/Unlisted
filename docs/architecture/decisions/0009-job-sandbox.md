@@ -30,7 +30,7 @@ In tests there is also a strict form, where such an attempt ends the job. It sho
 
 Temporary files go into the job's own folder, because the usual places are refused.
 
-**Permissions.** A job cannot change any, also not in its own folder. Upstream wants to do that in one case: it closes its `outbox` folder if others can look into it, as after a backup was put back without permissions. So the launcher closes the folders in the job's folder before the limits hold.
+**Permissions.** A job cannot change any, also not in its own folder. Upstream wants to do that in one case: it closes its `outbox` folder if others can look into it, as after a backup was put back without permissions. So the launcher closes the folders in the job's folder before the limits hold. It changes nothing else: no file, no folder further down, and nothing behind a link. If a folder there belongs to another user, or cannot be closed, the job does not start. A folder that somebody has mounted there counts as one of them.
 
 **What each job is given** comes from its own environment, in `upstreamCommand`:
 

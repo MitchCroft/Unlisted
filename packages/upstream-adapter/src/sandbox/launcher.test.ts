@@ -1,11 +1,12 @@
 import {
   chmodSync,
+  chownSync,
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -302,26 +303,129 @@ os.rmdir('folder')`;
   });
 
   // Upstream closes them itself, and stops when it cannot. A job may change no permissions.
-  it('closes the folders in the folder of the job to others, as after a backup was put back', async () => {
-    const folders: [path: string, before: number, after: number][] = [
-      [join(place.own, 'inside'), 0o755, 0o700],
-      // Upstream does not leave a set-group-id bit either.
-      [join(place.own, 'of-a-group'), 0o2700, 0o700],
-      [join(place.own, 'inside/below'), 0o755, 0o755],
-      [join(place.outside, 'elsewhere'), 0o755, 0o755],
-    ];
-    for (const [path, before] of folders) {
+  describe('closes the folders in the folder of the job to others, as after a backup was put back', () => {
+    /** The launcher's own function for it, in the folder of the job, with something else in its way. */
+    const closeWith = (stand_in: string): Promise<Ended> => {
+      const code = `
+import errno, os, runpy, sys
+launcher = runpy.run_path(sys.argv[1])
+os.chdir(sys.argv[2])
+${stand_in}
+try:
+    launcher['close_folders_inside']()
+except launcher['NotSafe'] as problem:
+    print(problem)`;
+      const args = ['-I', '-S', '-B', '-c', code, LAUNCHER, place.own];
+      return runToEnd({ program: python, args }, {});
+    };
+    const modeOf = (path: string): string => (lstatSync(path).mode & 0o7777).toString(8);
+    const make = (path: string, mode: number): string => {
       mkdirSync(path);
-      chmodSync(path, before);
-    }
-    symlinkSync(join(place.outside, 'elsewhere'), join(place.own, 'link'));
-    // The job cannot do it itself, and is not left with any of them open.
-    const script = "import os\nprint(os.dup(0), os.dup(0))\nos.chmod('inside', 0o700)";
-    const { output, problem } = await start({ script });
-    expect(output).toBe('3 4\n');
-    expect(problem).toContain('PermissionError');
-    const modes = folders.map(([path]) => statSync(path).mode & 0o7777);
-    expect(modes).toEqual(folders.map(([, , after]) => after));
+      chmodSync(path, mode);
+      return path;
+    };
+
+    it('and leaves none of them open in the job, which could not do it itself', async () => {
+      const inside = make(join(place.own, 'inside'), 0o755);
+      // Upstream does not leave a set-group-id bit either.
+      const ofGroup = make(join(place.own, 'of-a-group'), 0o2700);
+      const below = make(join(inside, 'below'), 0o755);
+      const script = "import os\nprint(os.dup(0), os.dup(0))\nos.chmod('inside', 0o700)";
+      const { output, problem } = await start({ script });
+      expect(output).toBe('3 4\n');
+      expect(problem).toContain('PermissionError');
+      expect([inside, ofGroup, below].map(modeOf)).toEqual(['700', '700', '755']);
+    });
+
+    it('and changes no file, and nothing behind a link', async () => {
+      const file = join(place.own, 'file');
+      writeFileSync(file, 'made-up');
+      chmodSync(file, 0o644);
+      const folder = make(join(place.outside, 'elsewhere'), 0o755);
+      const other = join(place.outside, 'other');
+      writeFileSync(other, 'made-up');
+      chmodSync(other, 0o644);
+      symlinkSync(folder, join(place.own, 'link-to-folder'));
+      symlinkSync(other, join(place.own, 'link-to-file'));
+      symlinkSync(join(place.outside, 'none'), join(place.own, 'link-to-nothing'));
+      const before = [place.outside, folder, other].map((path) => lstatSync(path).ctimeMs);
+      expect(await start({ script: "print('the job ran')" })).toMatchObject({ code: 0 });
+      expect([file, folder, other].map(modeOf)).toEqual(['644', '755', '644']);
+      // Any change of a file or folder moves this time, also one that is taken back.
+      const after = [place.outside, folder, other].map((path) => lstatSync(path).ctimeMs);
+      expect(after).toEqual(before);
+    });
+
+    it('and does not follow a link that takes the place of a folder in that moment', async () => {
+      const folder = make(join(place.outside, 'elsewhere'), 0o755);
+      symlinkSync(folder, join(place.own, 'link'));
+      const { output, problem } = await closeWith(`
+class LooksLikeAFolder:
+    name = 'link'
+    is_dir = lambda self, **_: True
+    stat = lambda self, **_: os.stat('.')
+
+class Listing(list):
+    __enter__ = lambda self: self
+    __exit__ = lambda self, *_: None
+
+os.scandir = lambda _: Listing([LooksLikeAFolder()])`);
+      expect({ output, problem }).toEqual({
+        output: "could not close the folders in the job's folder: ENOTDIR\n",
+        problem: '',
+      });
+      expect(modeOf(folder)).toBe('755');
+    });
+
+    it("or does not start, and changes nothing, when one is somebody else's", async () => {
+      const inside = make(join(place.own, 'inside'), 0o755);
+      const { output } = await closeWith('os.geteuid = lambda: 12345');
+      expect(output).toBe("a folder in the job's folder belongs to another user\n");
+      expect(modeOf(inside)).toBe('755');
+    });
+
+    it.each(['EPERM', 'EROFS'])('or does not start when that fails (%s)', async (code) => {
+      make(join(place.own, 'inside'), 0o755);
+      const { output } = await closeWith(`
+def refuse(*_):
+    raise OSError(errno.${code}, 'made-up', 'marker')
+
+os.fchmod = refuse`);
+      expect(output).toBe(`could not close the folders in the job's folder: ${code}\n`);
+    });
+
+    // Root could close it. Then the job of one person would have changed what belongs to somebody else.
+    it.skipIf(process.getuid?.() !== 0)('and that also when the app runs as root', async () => {
+      const inside = make(join(place.own, 'inside'), 0o755);
+      chownSync(inside, 12345, 12345);
+      expect(await start({ script: "print('the job ran')" })).toEqual({
+        code: SANDBOX_EXIT_CODES.notSafe,
+        signal: null,
+        output: '',
+        problem: "sandbox: a folder in the job's folder belongs to another user\n",
+      });
+      expect(modeOf(inside)).toBe('755');
+      expect(lstatSync(inside).uid).toBe(12345);
+    });
+
+    it('or runs nothing of the job when it cannot open one', async () => {
+      const inside = make(join(place.own, 'inside'), 0o755);
+      const change = startAfter(`
+import errno, os
+really_open = os.open
+def refuse(path, *more, **others):
+    if path == 'inside':
+        raise OSError(errno.EACCES, 'made-up')
+    return really_open(path, *more, **others)
+os.open = refuse`);
+      expect(await start({ script: "print('the job ran')", change })).toEqual({
+        code: SANDBOX_EXIT_CODES.notSafe,
+        signal: null,
+        output: '',
+        problem: "sandbox: could not close the folders in the job's folder: EACCES\n",
+      });
+      expect(modeOf(inside)).toBe('755');
+    });
   });
 
   it('is closed to other processes of the same user, and leaves no memory dump', async () => {
