@@ -77,6 +77,9 @@ export interface UpstreamGateway {
    * there is room to record what goes. It stops at the first failure and tries nothing again: only a
    * person decides about that.
    *
+   * Before the first letter it asks the mail server whether it takes this person, and sends nothing
+   * after a "no", or when it cannot tell. `sendAllTheSame` leaves the question out.
+   *
    * Throws only when no letter was tried. After that, whatever goes wrong is part of the result, also
    * when the person's folder or record is gone since.
    */
