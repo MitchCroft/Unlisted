@@ -2,7 +2,7 @@
 
 When Unlisted meets a problem that you can do something about, it gives a short code, such as `START-07`. Search this page for the code. Each entry says what it means, how to check and how to fix it.
 
-There is no released version yet, so this page grows with the app. So far it covers what stops the start of the server, and one problem with the list of brokers. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
+There is no released version yet, so this page grows with the app. So far it covers what stops the start of the server, one problem with the list of brokers, and saved passwords that do not open. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
 
 ## Find the code
 
@@ -343,24 +343,29 @@ It shows an address as `192.168.1.20/24`. In `LISTEN_ADDRESS`, leave out the par
 
 `belongsTo` in the entry says whether it is a mailbox or a notification channel, and `id` which one. Each has one entry, when the app needs it for the first time. A new entry comes only if it has opened in between, or after a new start of the app.
 
-**How to check.** Count the entries. This shows them all:
+**How to check.** This shows each mailbox and channel with such an entry once, however many entries it has:
 
 ```sh
-docker compose logs | grep KEY-01
+docker compose logs | grep KEY-01 | grep -o '"belongsTo".*' | sort -u
 ```
 
-- If every mailbox that the app has used since its last start is there, it is the key. This happens after a restore, a move to another computer, or a new key file.
-- If there is only one, and others work, that one is damaged.
+- If there are several, it is almost certainly the key. This happens after a restore, a move to another computer, or a new key file.
+- If there is only one, and others work, that one is probably damaged. But after a change of the key it looks the same when everybody else has connected again already.
 
-If you have an older copy of the key, for example in a backup, compare the two. The two commands show the same text if it is the same key, and the text does not give the key away. If the key is in `SECRET_KEY` itself and not in a file, compare the two values by eye.
+To be sure, compare the key with an older copy of it, for example from a backup:
 
 ```sh
-base64 -d unlisted_key.txt | sha256sum
-base64 -d /path/to/the/backup/unlisted_key.txt | sha256sum
+sudo diff -qsb unlisted_key.txt /path/to/the/backup/unlisted_key.txt
 ```
+
+- `are identical` means that it is the same key.
+- `differ` means that the key was changed.
+- Anything else, such as `Permission denied` or `No such file or directory`, says nothing about the keys: a file could not be read.
+
+The command does not show the keys. If the key is in `SECRET_KEY` itself and not in a file, compare the two values by eye.
 
 **How to fix it.** Look for the old key before anybody enters a password again.
 
-- You have the old key: keep the present one under another name, and put the old one in its place. Then make the app read it, with `docker compose up -d --force-recreate`. Everything that was saved with the old key works again, and nothing is lost. Only a password that somebody has entered since the change was saved with the other key. That one has to be entered once more.
+- You have the old key: keep the present one under another name, and put the old one in its place. Give it the same owner and rights as the present one, or the app cannot read it: START-02 says how. Then make the app read it, with `docker compose up -d --force-recreate`. Everything that was saved with the old key works again, and nothing is lost. Only a password that somebody has entered since the change was saved with the other key. That one has to be entered once more.
 - The old key is gone: nobody can open what was saved with it. Everybody connects their mailbox again, and enters the tokens of their notification channels again. The requests and their history stay.
 - Only one is damaged: leave the key as it is. The person enters that password or token again.

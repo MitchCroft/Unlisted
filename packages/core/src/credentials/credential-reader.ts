@@ -24,8 +24,9 @@ const DOES_NOT_OPEN: ProblemCode = 'KEY-01';
  * The only way to get a stored secret back, for the worker just before a job or a notification.
  * Never give it to code that answers requests: that uses `CredentialStore`.
  *
- * It logs a stored secret that does not open, once for each, until that one opens again. It remembers
- * them itself, so the app makes one reader and keeps it, not one for each job.
+ * It logs a stored secret that does not open, once for each, until that one opens again or is found to
+ * be taken away. It remembers them itself, so the app makes one reader and keeps it, not one for each
+ * job.
  */
 export class CredentialReader {
   private readonly logged = new Set<string>();

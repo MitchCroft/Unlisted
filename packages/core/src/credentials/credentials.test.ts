@@ -336,6 +336,23 @@ describe('[secret-storage] the log about a stored secret that does not open', ()
     ]);
   });
 
+  it('comes again for a new secret when the old one was found to be taken away', async () => {
+    const { box, reader, store, logger, one } = await withSecrets();
+    box.key = 'wrong';
+    await reader.openMailConnection(first, one.id);
+    await store.removeMailSecret(first, one.id);
+    const opened = await reader.openMailConnection(first, one.id);
+    expect(opened?.credential).toEqual({ state: 'none' });
+    await store.saveMailConnection({
+      ...mailbox,
+      id: one.id,
+      personId: first,
+      secret: new Secret(PASSWORD),
+    });
+    await reader.openMailConnection(first, one.id);
+    expect(logger.entries).toEqual([warning('mailbox', one.id), warning('mailbox', one.id)]);
+  });
+
   it('keeps a mailbox and a channel with the same id apart', async () => {
     const { box, reader, store, repository, logger, one } = await withSecrets();
     repository.addChannel(alice, one.id);
