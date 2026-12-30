@@ -61,7 +61,12 @@ export class ProblemError extends Error {
   }
 }
 
-/** The code to log or show for anything that was thrown, as the field `problemCode`. */
+/** The code to log or show for anything that was thrown, as the field `problemCode`. It never throws. */
 export function problemCodeOf(error: unknown): ProblemCode {
-  return error instanceof ProblemError ? error.problemCode : 'APP-01';
+  try {
+    return error instanceof ProblemError ? error.problemCode : 'APP-01';
+  } catch {
+    // Something that cannot even be asked, which a proxy can bring about.
+    return 'APP-01';
+  }
 }
