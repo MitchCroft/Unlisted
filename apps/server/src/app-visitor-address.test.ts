@@ -301,7 +301,7 @@ describe('[logging] a problem with a proxy', () => {
   const MISSING = {
     level: 'warn',
     message: expect.stringMatching(
-      /without .*X-Forwarded-For.*nothing to do.*only once/s,
+      /without .*X-Forwarded-For.*or the visitor did not come through the proxy.*nothing to do.*only once/s,
     ) as unknown,
     fields: {},
   };
