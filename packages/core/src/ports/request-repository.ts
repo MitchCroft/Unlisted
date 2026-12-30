@@ -1,4 +1,4 @@
-import type { PersonId, RequestRef } from '../ids.js';
+import type { JobId, PersonId, RequestRef } from '../ids.js';
 import type { KeptLetter, KnownRequest, RequestSummary } from '../requests/request.js';
 import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
 import type { WaitingLetter } from './upstream.js';
@@ -15,6 +15,11 @@ export interface Damage {
 export interface DamagedRequest extends Damage {
   /** Whether something went for the request, as far as the row still tells. */
   readonly went: boolean;
+  /**
+   * What an older copy is told by, when the damage is in another part of the row. `ref` is right then as
+   * well. Left out when one of the three is not what was saved, and nobody can say which.
+   */
+  readonly saved?: Pick<KnownRequest, 'sentAt' | 'log'>;
 }
 
 /** Something stored about the requests of a person is damaged. Holds no stored value. */
@@ -50,13 +55,32 @@ export interface RequestWithLetters {
   readonly damaged: readonly Damage[];
 }
 
+/**
+ * How the last job left the record in a person's folder. `RecordCheck` compares the record with it before
+ * the next job (docs/design.md, isolation rule 7). A fingerprint is `UpstreamRecord.fingerprint`.
+ */
+export type RecordMark =
+  /** The person has had no job, or none has left a record. */
+  | { readonly kind: 'none' }
+  | { readonly kind: 'left'; readonly fingerprint: string }
+  /**
+   * This job began, and nobody has noted how it left the record. It is at work, or it was cut off.
+   * `before` is the fingerprint that it began with, if there was a record.
+   */
+  | { readonly kind: 'job'; readonly jobId: JobId; readonly before?: string };
+
+/** `damaged` when what is stored is no mark. */
+export type StoredMark = RecordMark | { readonly kind: 'damaged' };
+
 /** Everything that is stored about the requests of a person, for a rebuild. */
 export interface StoredRequests {
-  /** Another one after each change. It says nothing else, and is empty when nothing is stored. */
+  /**
+   * Another one after each change of the rest, and not of the mark. It says nothing else, and is empty
+   * when nothing is stored.
+   */
   readonly version: string;
   readonly readAt: Date | undefined;
-  /** `UpstreamRecord.fingerprint` of that read. */
-  readonly fingerprint: string | undefined;
+  readonly mark: StoredMark;
   readonly requests: readonly KnownRequest[];
   readonly waiting: readonly WaitingLetter[];
   /** What went, oldest first. */
@@ -66,7 +90,7 @@ export interface StoredRequests {
    * sending time or history can be read but is not what was saved: an older copy is told by these three.
    */
   readonly damaged: {
-    /** When the record was read, and its fingerprint. The next save writes both again. */
+    /** When the record was read. The next save writes it again. */
     readonly record: readonly Damage[];
     readonly requests: readonly DamagedRequest[];
     readonly waiting: readonly Damage[];
@@ -77,7 +101,6 @@ export interface StoredRequests {
 /** What one read of upstream's record changes. Everything that is not named here stays as it is. */
 export interface RequestChanges {
   readonly readAt: Date;
-  readonly fingerprint: string | undefined;
   /** New requests, and what takes the place of the ones stored under the same references. */
   readonly changed: readonly KnownRequest[];
   /** Requests that upstream no longer has. `all` empties the list before `changed` is written. */
@@ -118,6 +141,11 @@ export interface RequestRepository {
    * another one by now or there is no such person.
    */
   save(personId: PersonId, basedOn: string, changes: RequestChanges): Promise<boolean>;
+  /**
+   * Puts `now` in the place of `was`. False, with nothing changed, when another mark is there by now or
+   * there is no such person. Only `RecordCheck` calls this, and nothing else changes a mark.
+   */
+  replaceMark(personId: PersonId, was: StoredMark, now: RecordMark): Promise<boolean>;
   /**
    * Keeps letters that have just gone, in this order, with what only the app knows of them: the
    * address and the time. False when there is no such person.

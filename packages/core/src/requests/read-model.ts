@@ -102,8 +102,7 @@ export class RequestReadModel {
       const read = fromRecord(record);
       const problem = acceptOlder ? undefined : whyNotNewest(before, record, read);
       if (problem !== undefined) return this.failed(personId, problem);
-      const { fingerprint } = record;
-      const changes = { readAt, fingerprint, ...changesFrom(before, read) };
+      const changes = { readAt, ...changesFrom(before, read) };
       if (await repository.save(personId, before.version, changes)) {
         this.problems.delete(personId);
         this.logDamage(personId, before.damaged);

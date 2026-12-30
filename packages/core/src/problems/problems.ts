@@ -15,11 +15,18 @@ export const PROBLEM_CODES = {
   // Anything without a code of its own. The log entry says where it happened.
   'APP-01': 'Something went wrong that has no code of its own',
 
+  // The copies of a SQLite database that the app makes before an upgrade.
+  'BACKUP-01': 'Old copies of the database are not removed',
+  'BACKUP-02': 'A copy of the database is damaged or cannot be read',
+
   // The list of brokers that letters are written from.
   'BROKERS-01': 'The newest list of data brokers cannot be fetched',
 
   // The database while the app runs.
   'DATABASE-01': 'Postgres does not let Unlisted set the isolation level',
+
+  // Whatever the app does with its files while it runs. A start that fails for this has a START code.
+  'DISK-01': 'The disk with the data is full or read-only, or refuses the app',
 
   // The start of the server: its settings, the database, and where it listens.
   'START-01': 'A setting that Unlisted needs is missing',

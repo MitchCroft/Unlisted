@@ -1,5 +1,5 @@
 import { RequestReadModel, asPersonId } from '@unlisted/core';
-import { FakeClock, RecordingLogger } from '@unlisted/testing';
+import { RecordingLogger } from '@unlisted/testing';
 import { openSqlite } from '../sqlite.js';
 import { APP, START } from '../test-support.js';
 import { createRequestRepository } from './index.js';
@@ -24,7 +24,8 @@ async function rebuildWithoutEnd(): Promise<void> {
       },
     },
     repository: createRequestRepository(await openSqlite({ path, ...APP })),
-    clock: new FakeClock(START),
+    // A rebuild asks for the time right before it reads the record.
+    clock: { now: () => new Date(START.getTime() + round + 1) },
     logger: new RecordingLogger(),
   });
   for (;;) {

@@ -1,12 +1,20 @@
-import { UnreadableRequestError, asAccountId, asPersonId, asRequestRef } from '@unlisted/core';
+import {
+  UnreadableRequestError,
+  asAccountId,
+  asJobId,
+  asPersonId,
+  asRequestRef,
+} from '@unlisted/core';
 import type {
   AccountId,
   KeptLetter,
   KnownRequest,
   PersonId,
+  RecordMark,
   RequestChanges,
   RequestRef,
   RequestRepository,
+  StoredMark,
   StoredRequests,
   WaitingLetter,
 } from '@unlisted/core';
@@ -16,8 +24,17 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 export interface RequestRepositoryHarness {
   readonly repository: RequestRepository;
   removePerson(personId: PersonId): Promise<void>;
-  /** Puts a value where it does not belong: in `reminder` of the request, or in `kind` of the letter. */
-  damage(personId: PersonId, what: 'request' | 'waiting' | 'sent', ref: RequestRef): Promise<void>;
+  /**
+   * Puts a value where it does not belong: in `reminder` of the request, in its checksum, or in `kind` of
+   * the letter.
+   */
+  damage(
+    personId: PersonId,
+    what: 'request' | 'checksum' | 'waiting' | 'sent',
+    ref: RequestRef,
+  ): Promise<void>;
+  /** Puts something in place of the person's mark that is none. */
+  damageMark(personId: PersonId): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -96,7 +113,6 @@ export const went = (name: string, more: Partial<KeptLetter> = {}): KeptLetter =
 
 export const changes = (more: Partial<RequestChanges> = {}): RequestChanges => ({
   readAt: at(10),
-  fingerprint: 'fingerprint-1',
   changed: [],
   removed: [],
   waiting: undefined,
@@ -113,6 +129,9 @@ export async function storedOf(
   if (stored === undefined) throw new Error('Expected a person');
   return stored;
 }
+
+const NO_MARK: RecordMark = { kind: 'none' };
+const FIRST = asJobId('4f0c2a7e-6b1d-4d52-9a83-1e5b7c9d0f21');
 
 /** The behaviour every `RequestRepository` must have, whether a fake or a real database. */
 export function describeRequestRepositoryContract(
@@ -143,7 +162,7 @@ export function describeRequestRepositoryContract(
         expect(await storedOf(repository, ann)).toEqual({
           ...nothing,
           version: '',
-          fingerprint: undefined,
+          mark: NO_MARK,
           waiting: [],
           sent: [],
           damaged: { record: [], requests: [], waiting: [], sent: [] },
@@ -174,7 +193,7 @@ export function describeRequestRepositoryContract(
         expect(await storedOf(repository, ann)).toStrictEqual({
           version: expect.stringMatching(/./) as string,
           readAt: at(10),
-          fingerprint: 'fingerprint-1',
+          mark: NO_MARK,
           requests,
           waiting,
           sent,
@@ -210,10 +229,9 @@ export function describeRequestRepositoryContract(
           waiting,
           sent: [went('alpha')],
         });
-        await save(ann, { readAt: at(11), fingerprint: undefined });
+        await save(ann, { readAt: at(11) });
         expect(await storedOf(repository, ann)).toMatchObject({
           readAt: at(11),
-          fingerprint: undefined,
           requests: [whole('alpha'), whole('bravo'), request('charlie')],
           waiting,
           sent: [went('alpha')],
@@ -322,18 +340,31 @@ export function describeRequestRepositoryContract(
         expect(await repository.listWaiting(ann)).toHaveLength(2);
         expect(await storedOf(repository, ann)).toMatchObject({
           requests: [request('bravo')],
-          damaged: { requests: [{ ...broken, went: false }], waiting: [], sent: [] },
+          damaged: { requests: [{ ...broken, went: false, saved: {} }], waiting: [], sent: [] },
         });
 
         await save(ann, { changed: [request('alpha'), request('bravo')], removed: 'all' });
         expect(await repository.list(ann)).toMatchObject({ requests: [{}, {}], damaged: [] });
       });
 
-      it('tell a rebuild whether a letter went for them', async () => {
-        await save(ann, { changed: [request('alpha', { sentAt: at(1) })] });
+      it('tell a rebuild whether a letter went for them, when, and their history', async () => {
+        const saved = { sentAt: at(1), log: ['a line'] };
+        await save(ann, { changed: [request('alpha', saved), request('bravo', { log: ['b'] })] });
         await harness.damage(ann, 'request', ref('alpha'));
-        expect((await storedOf(repository, ann)).damaged.requests).toEqual([
-          { ...broken, went: true },
+        await harness.damage(ann, 'request', ref('bravo'));
+        expect((await storedOf(repository, ann)).damaged.requests).toStrictEqual([
+          { ...broken, went: true, saved },
+          { ...broken, ref: ref('bravo'), went: false, saved: { log: ['b'] } },
+        ]);
+      });
+
+      it('tell a rebuild less when these values may be what is damaged', async () => {
+        await save(ann, { changed: [request('alpha', { sentAt: at(1) })] });
+        await harness.damage(ann, 'checksum', ref('alpha'));
+        const place = 'request_view.checksum';
+        expect(await storedOf(repository, ann)).toMatchObject({ requests: [request('bravo')] });
+        expect((await storedOf(repository, ann)).damaged.requests).toStrictEqual([
+          { ref: ref('alpha'), place, went: true },
         ]);
       });
 
@@ -368,6 +399,76 @@ export function describeRequestRepositoryContract(
           sent: [went('bravo'), went('alpha', { text: 'new' })],
           damaged: { requests: [], waiting: [], sent: [brokenLetter, brokenLetter] },
         });
+      });
+    });
+
+    describe('[isolation-rule-7] the mark of the record that the last job left', () => {
+      const left = (fingerprint: string): RecordMark => ({ kind: 'left', fingerprint });
+      const job: RecordMark = { kind: 'job', jobId: FIRST };
+      const markOf = async (personId = ann) => (await storedOf(repository, personId)).mark;
+
+      it('is replaced only by somebody who knows what is there', async () => {
+        const marks: readonly RecordMark[] = [
+          job,
+          left('0a1b'),
+          { ...job, before: '0a1b' },
+          left('2c3d'),
+          NO_MARK,
+          left('4e:5f'),
+          { ...job, before: '4e:5f' },
+        ];
+        let was = NO_MARK;
+        for (const now of marks) {
+          const others: readonly StoredMark[] = [...marks, left('other'), { kind: 'damaged' }];
+          for (const other of others) {
+            if (JSON.stringify(other) === JSON.stringify(was)) continue;
+            expect(await repository.replaceMark(ann, other, left('wrong'))).toBe(false);
+          }
+          expect(await markOf()).toStrictEqual(was);
+          expect(await repository.replaceMark(ann, was, now)).toBe(true);
+          expect(await markOf()).toStrictEqual(now);
+          was = now;
+        }
+      });
+
+      it('and what is known of the requests do not change each other', async () => {
+        await repository.replaceMark(ann, NO_MARK, job);
+        expect(await storedOf(repository, ann)).toMatchObject({ readAt: undefined, requests: [] });
+        await save(ann, { changed: [request('alpha')], waiting: [letter('alpha')] });
+        await repository.addSent(ann, [went('alpha')]);
+        const { mark, ...rest } = await storedOf(repository, ann);
+        expect(mark).toStrictEqual(job);
+        expect(await repository.replaceMark(ann, job, left('0a1b'))).toBe(true);
+        expect(await storedOf(repository, ann)).toStrictEqual({ ...rest, mark: left('0a1b') });
+        // So a save that began before the mark was changed still counts.
+        expect(await repository.save(ann, rest.version, changes())).toBe(true);
+        expect(await markOf()).toStrictEqual(left('0a1b'));
+      });
+
+      it('is damaged when it is none, and can then be replaced', async () => {
+        await repository.replaceMark(ann, NO_MARK, left('0a1b'));
+        await save(ann, { changed: [request('alpha')] });
+        await harness.damageMark(ann);
+        expect(await storedOf(repository, ann)).toMatchObject({
+          readAt: at(10),
+          mark: { kind: 'damaged' },
+          requests: [{}],
+          damaged: { record: [] },
+        });
+        expect(await repository.replaceMark(ann, left('0a1b'), left('2c3d'))).toBe(false);
+        expect(await repository.replaceMark(ann, { kind: 'damaged' }, left('2c3d'))).toBe(true);
+        expect(await markOf()).toStrictEqual(left('2c3d'));
+      });
+
+      it('belongs to one person, and goes with them', async () => {
+        await repository.replaceMark(ben, NO_MARK, left('of-ben'));
+        await repository.replaceMark(ann, NO_MARK, job);
+        expect(await markOf(ben)).toStrictEqual(left('of-ben'));
+        expect(await repository.replaceMark(nobody, NO_MARK, job)).toBe(false);
+        await harness.removePerson(ann);
+        expect(await repository.replaceMark(ann, job, left('0a1b'))).toBe(false);
+        expect(await repository.load(ann)).toBeUndefined();
+        expect(await markOf(ben)).toStrictEqual(left('of-ben'));
       });
     });
 

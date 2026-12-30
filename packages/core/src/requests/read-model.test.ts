@@ -1,9 +1,14 @@
 import { FakeClock, FakeRequestRepository, RecordingLogger } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
-import { asPersonId } from '../ids.js';
+import { asJobId, asPersonId } from '../ids.js';
 import { PersonFolderError } from '../ports/person-folders.js';
-import type { RequestRepository, StoredRequests } from '../ports/request-repository.js';
-import { UpstreamError, type UpstreamRecord } from '../ports/upstream.js';
+import type {
+  RecordMark,
+  RequestRepository,
+  StoredMark,
+  StoredRequests,
+} from '../ports/request-repository.js';
+import { UpstreamError, type UpstreamRecord, type UpstreamRequest } from '../ports/upstream.js';
 import { RequestReadModel } from './read-model.js';
 import { SENT_AT, draft, record, ref, sent, waits } from './test-support.js';
 
@@ -300,25 +305,40 @@ describe('[read-model] a read that failed, or that is not the newest', () => {
     },
   );
 
-  it.each([
-    ['only a record without requests', record([]), []],
-    ['only a request', undefined, []],
-    ['only a request that is damaged', undefined, ['alpha']],
-  ])('is lost when it is not there and the app knows %s', async (_name, first, damaged) => {
+  const left: RecordMark = { kind: 'left', fingerprint: 'fingerprint-1' };
+  const jobId = asJobId('4f0c2a7e-6b1d-4d52-9a83-1e5b7c9d0f21');
+  it.each<readonly [string, RecordMark | undefined, UpstreamRecord, readonly string[]]>([
+    ['only a record without requests', left, record([]), []],
+    ['only that a job began with one', { kind: 'job', jobId, before: 'x' }, record([]), []],
+    ['only a request', undefined, record([draft('alpha')]), []],
+    ['only a request that is damaged', undefined, record([draft('alpha')]), ['alpha']],
+  ])('is lost when it is not there and the app knows %s', async (_name, mark, first, damaged) => {
     const repository = new FakeRequestRepository();
     const { model, put } = world(repository);
-    put(first ?? record([draft('alpha')]));
+    put(first);
     await model.rebuild(zoe);
-    const { version, readAt, requests } = await storedOf(repository);
-    if (first === undefined) {
-      const rest = { removed: [], waiting: undefined, sent: [], fingerprint: undefined };
-      await repository.save(zoe, version, { readAt: readAt ?? START, changed: requests, ...rest });
-    }
+    if (mark !== undefined) await repository.replaceMark(zoe, { kind: 'none' }, mark);
     for (const name of damaged) repository.damage(zoe, 'request', ref(name));
     const before = await storedOf(repository);
     put({ ...record([]), fingerprint: undefined });
     expect(await model.rebuild(zoe)).toEqual({ ok: false, problem: 'lost' });
     expect(await storedOf(repository)).toEqual(before);
+  });
+
+  it('is not lost when no job has left one yet', async () => {
+    const marks: readonly StoredMark[] = [
+      { kind: 'none' },
+      { kind: 'job', jobId },
+      { kind: 'damaged' },
+    ];
+    for (const mark of marks) {
+      const repository = new FakeRequestRepository();
+      if (mark.kind === 'job') await repository.replaceMark(zoe, { kind: 'none' }, mark);
+      if (mark.kind === 'damaged') repository.damageMark(zoe);
+      const { model } = world(repository);
+      expect(await model.rebuild(zoe)).toMatchObject({ ok: true });
+      expect((await storedOf(repository)).mark).toEqual(mark);
+    }
   });
 
   it('says why it could not be read, in words that hold nothing personal', async () => {
@@ -449,37 +469,79 @@ describe('[read-model] stored rows that are damaged', () => {
 });
 
 describe('[read-model] a damaged row of a request', () => {
-  /** Zoe has `alpha`, which went, and `bravo`, which did not. The row of one of them is damaged. */
-  async function withDamaged(name: string) {
+  /** Zoe has these. The rows of some are damaged, but not the values that an older copy is told by. */
+  async function withDamaged(
+    names: readonly string[],
+    {
+      what = 'request',
+      has = [sent('alpha'), draft('bravo')],
+    }: { readonly what?: 'request' | 'checksum'; readonly has?: readonly UpstreamRequest[] } = {},
+  ) {
     const repository = new FakeRequestRepository();
     const it = world(repository);
-    it.put(record([sent('alpha'), draft('bravo')]));
+    it.put(record(has));
     await it.model.rebuild(zoe);
-    repository.damage(zoe, 'request', ref(name));
+    for (const name of names) repository.damage(zoe, what, ref(name));
     return { ...it, before: await storedOf(repository) };
   }
+  /** It may be the reference that is damaged. */
+  const what = 'checksum';
+  const two = [sent('alpha'), sent('charlie')];
 
   it('does not let an older copy through that lacks the request', async () => {
-    const { repository, model, put, before } = await withDamaged('alpha');
+    const { repository, model, put, before } = await withDamaged(['alpha']);
     // Upstream has taken `charlie` off its list since.
     put(record([draft('bravo'), draft('charlie')]));
     expect(await model.rebuild(zoe)).toEqual({ ok: false, problem: 'older' });
     expect(await storedOf(repository)).toEqual(before);
   });
 
+  it.each([
+    ['is a draft again', draft('alpha')],
+    ['went at another time', sent('alpha', { sentAt: START })],
+    ['lacks a line of its history', sent('alpha', { log: ['2026-12-01 written'] })],
+  ])('does not let an older copy through in which the request %s', async (_name, alpha) => {
+    const { repository, model, put, before } = await withDamaged(['alpha']);
+    put(record([alpha, draft('bravo')]));
+    expect(await model.rebuild(zoe)).toEqual({ ok: false, problem: 'older' });
+    expect(await storedOf(repository)).toEqual(before);
+  });
+
+  it('does not let a new request take its place when its reference is not what is damaged', async () => {
+    const { model, put } = await withDamaged(['alpha']);
+    put(record([sent('other'), draft('bravo')]));
+    expect(await model.rebuild(zoe)).toEqual({ ok: false, problem: 'older' });
+  });
+
   it('may go when nothing went for the request', async () => {
-    const { repository, model, put } = await withDamaged('bravo');
-    put(record([sent('alpha')]));
-    expect(await model.rebuild(zoe)).toMatchObject({ ok: true });
-    expect(await repository.list(zoe)).toMatchObject({ requests: [{}], damaged: [] });
+    for (const part of ['request', 'checksum'] as const) {
+      const { repository, model, put } = await withDamaged(['bravo'], { what: part });
+      put(record([sent('alpha')]));
+      expect(await model.rebuild(zoe)).toMatchObject({ ok: true });
+      expect(await repository.list(zoe)).toMatchObject({ requests: [{}], damaged: [] });
+    }
   });
 
   it('is written again under the right reference when that was the damaged part', async () => {
-    const { repository, model, put } = await withDamaged('alpha');
+    const { repository, model, put } = await withDamaged(['alpha'], { what });
     put(record([sent('other'), draft('bravo')]));
     expect(await model.rebuild(zoe)).toMatchObject({ ok: true });
     const { requests } = await repository.list(zoe);
     expect(requests.map((request) => request.ref)).toEqual([ref('bravo'), ref('other')]);
+  });
+
+  it('does not take a request that the app knows already for the one with the damaged reference', async () => {
+    const { model, put } = await withDamaged(['alpha'], { what, has: two });
+    put(record([sent('charlie')]));
+    expect(await model.rebuild(zoe)).toEqual({ ok: false, problem: 'older' });
+  });
+
+  it('needs a new request for each damaged reference', async () => {
+    const { model, put } = await withDamaged(['alpha', 'charlie'], { what, has: two });
+    put(record([sent('other')]));
+    expect(await model.rebuild(zoe)).toEqual({ ok: false, problem: 'older' });
+    put(record([sent('other'), sent('another')]));
+    expect(await model.rebuild(zoe)).toMatchObject({ ok: true });
   });
 });
 

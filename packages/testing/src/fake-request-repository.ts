@@ -1,15 +1,18 @@
+import { isDeepStrictEqual } from 'node:util';
 import { UnreadableRequestError } from '@unlisted/core';
 import type {
   Damage,
   KeptLetter,
   KnownRequest,
   PersonId,
+  RecordMark,
   RequestChanges,
   RequestList,
   RequestRef,
   RequestRepository,
   RequestSummary,
   RequestWithLetters,
+  StoredMark,
   StoredRequests,
   WaitingLetter,
 } from '@unlisted/core';
@@ -17,12 +20,14 @@ import type {
 interface Stored<Item> {
   readonly item: Item;
   readonly isDamaged?: boolean;
+  /** The damage may be in what an older copy is told by. */
+  readonly isUnsure?: boolean;
 }
 
 interface FakePerson {
   readonly version: number;
   readonly readAt: Date | undefined;
-  readonly fingerprint: string | undefined;
+  readonly mark: StoredMark;
   readonly requests: readonly Stored<KnownRequest>[];
   readonly waiting: readonly Stored<WaitingLetter>[];
   readonly sent: readonly Stored<KeptLetter>[];
@@ -31,7 +36,7 @@ interface FakePerson {
 const NOTHING: FakePerson = {
   version: 0,
   readAt: undefined,
-  fingerprint: undefined,
+  mark: { kind: 'none' },
   requests: [],
   waiting: [],
   sent: [],
@@ -58,18 +63,28 @@ export class FakeRequestRepository implements RequestRepository {
   }
 
   /** From now on this cannot be read, until it is written again. */
-  damage(personId: PersonId, what: 'request' | 'waiting' | 'sent', ref: RequestRef): this {
+  damage(
+    personId: PersonId,
+    what: 'request' | 'checksum' | 'waiting' | 'sent',
+    ref: RequestRef,
+  ): this {
     const person = this.person(personId);
+    const damage = { isDamaged: true, isUnsure: what === 'checksum' };
     const spoil = <Item extends { readonly ref: RequestRef }>(
       items: readonly Stored<Item>[],
     ): readonly Stored<Item>[] =>
-      items.map((each) => (each.item.ref === ref ? { ...each, isDamaged: true } : each));
+      items.map((each) => (each.item.ref === ref ? { ...each, ...damage } : each));
     this.stored.set(personId, {
       ...person,
-      ...(what === 'request' ? { requests: spoil(person.requests) } : {}),
+      ...(what === 'request' || what === 'checksum' ? { requests: spoil(person.requests) } : {}),
       ...(what === 'waiting' ? { waiting: spoil(person.waiting) } : {}),
       ...(what === 'sent' ? { sent: spoil(person.sent) } : {}),
     });
+    return this;
+  }
+
+  damageMark(personId: PersonId): this {
+    this.stored.set(personId, { ...this.person(personId), mark: { kind: 'damaged' } });
     return this;
   }
 
@@ -104,11 +119,11 @@ export class FakeRequestRepository implements RequestRepository {
 
   load(personId: PersonId): Promise<StoredRequests | undefined> {
     if (!this.isThere(personId)) return Promise.resolve(undefined);
-    const { version, readAt, fingerprint, requests, waiting, sent } = this.person(personId);
+    const { version, readAt, mark, requests, waiting, sent } = this.person(personId);
     return answer({
       version: version === 0 ? '' : String(version),
       readAt,
-      fingerprint,
+      mark,
       requests: whole(requests),
       waiting: whole(waiting),
       sent: whole(sent),
@@ -116,10 +131,13 @@ export class FakeRequestRepository implements RequestRepository {
         record: [],
         requests: requests
           .filter(({ isDamaged }) => isDamaged === true)
-          .map(({ item: { ref, sentAt } }) => ({
+          .map(({ item: { ref, sentAt, log }, isUnsure }) => ({
             ref,
-            place: REQUEST,
+            place: isUnsure === true ? CHECKSUM : REQUEST,
             went: sentAt !== undefined,
+            ...(isUnsure === true
+              ? {}
+              : { saved: { log, ...(sentAt === undefined ? {} : { sentAt }) } }),
           })),
         waiting: damagedIn(waiting, LETTER),
         sent: damagedIn(sent, LETTER),
@@ -128,12 +146,11 @@ export class FakeRequestRepository implements RequestRepository {
   }
 
   async save(personId: PersonId, basedOn: string, given: RequestChanges): Promise<boolean> {
-    const { readAt, fingerprint, changed, removed, waiting, sent } = structuredClone(given);
+    const { readAt, changed, removed, waiting, sent } = structuredClone(given);
     if ((await this.load(personId))?.version !== basedOn) return false;
     const gone = new Set([...(removed === 'all' ? [] : removed), ...changed.map(({ ref }) => ref)]);
     return this.change(personId, (person) => ({
       readAt,
-      fingerprint,
       requests: [
         ...(removed === 'all' ? [] : person.requests.filter(({ item }) => !gone.has(item.ref))),
         ...changed.map((item) => ({ item })),
@@ -141,6 +158,14 @@ export class FakeRequestRepository implements RequestRepository {
       waiting: waiting?.map((item) => ({ item })) ?? person.waiting,
       sent: [...person.sent, ...sent.map((item) => ({ item }))],
     }));
+  }
+
+  replaceMark(personId: PersonId, was: StoredMark, now: RecordMark): Promise<boolean> {
+    if (!this.isThere(personId)) return Promise.resolve(false);
+    const person = this.person(personId);
+    const isSame = isDeepStrictEqual(person.mark, was);
+    if (isSame) this.stored.set(personId, { ...person, mark: structuredClone(now) });
+    return Promise.resolve(isSame);
   }
 
   addSent(personId: PersonId, letters: readonly KeptLetter[]): Promise<boolean> {
@@ -169,6 +194,7 @@ export class FakeRequestRepository implements RequestRepository {
 
 /** Where the real databases find it when their tests damage something. */
 const REQUEST = 'request_view.reminder';
+const CHECKSUM = 'request_view.checksum';
 const LETTER = 'letter.kind';
 
 const answer = <Answer>(value: Answer): Promise<Answer> => Promise.resolve(structuredClone(value));
