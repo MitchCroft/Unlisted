@@ -66,12 +66,12 @@ These are for SQLite only. Before an upgrade changes the database, the app makes
 
 **What it means.** There are copies that are no longer needed, and something keeps the app from removing them. The app works as usual, and nothing is lost. But the copies take up room, and they can still hold the details of people who were deleted since. `message` says what is in the way:
 
-- `"backups" beside it is not a real folder`: it is a link to another place. The app makes its copies there, but it removes nothing, because the files in that place could belong to something else.
+- `"backups" beside it is not a real folder`: mostly it is a link to another place. The app makes its copies there, but it removes nothing, because the files in that place could belong to something else. It can also be a file. Then the next upgrade cannot make its copy, and stops.
 - `the clock is earlier than an upgrade`: the clock of the computer is wrong now, or it was ahead during an upgrade. The app cannot tell how old the copies are, so it removes none before the time in `until`.
 - `the recorded time of an upgrade is damaged`: here too, the app cannot tell which copies are old.
 - `Could not remove an old or unfinished copy`: mostly another program is using the file, such as a backup program or a virus scanner.
 
-**How to check.** The first command shows a line that begins with `d` for a real folder, and with `l` for a link. After the arrow it says where the link leads. The second one shows the time in the same way as `until`, so that you can compare them:
+**How to check.** The first command shows a line that begins with `d` for a real folder, with `l` for a link, and with `-` for a file. After the arrow it says where a link leads. The second one shows the time in the same way as `until`, so that you can compare them:
 
 ```sh
 sudo ls -ld /path/to/the/folder/backups
@@ -89,11 +89,17 @@ date -u +%Y-%m-%dT%H:%M:%SZ
 
   If the copies have to be on another disk, mount a folder of that disk in place of the link. In a compose file, that is one more line under `volumes:`, such as `- /other/disk/copies:/data/backups`.
 
+- **A file.** Give it another name, as here. The next upgrade makes the folder.
+
+  ```sh
+  sudo mv /path/to/the/folder/backups /path/to/the/folder/backups.old
+  ```
+
 - **A clock that is wrong.** Correct it, and start the app again. A container has the clock of its computer. If the clock is right now, wait until the time in `until`, or delete the copies by hand.
 - **A damaged time.** Delete the copies by hand. Do not change anything in the database for this.
 - **Another program.** Close it, and start the app again. It tries at each start.
 
-If you delete copies by hand, keep the newest one, and also the newest one of the highest version. You need them if an upgrade goes wrong.
+If you delete copies by hand, keep the newest good one, and also the newest good one of the highest version. You need them if an upgrade goes wrong. A copy can be damaged although it is the newest, so look at the ones that you keep with the command in BACKUP-02 before you delete any other.
 
 ### BACKUP-02: A copy of the database is damaged or cannot be read
 
@@ -115,13 +121,15 @@ sudo sqlite3 -readonly /path/to/the/folder/backups/unlisted.db.v6.2026-12-27T09-
 ```
 
 - `ok` means that the copy is good. Only with `NO_TABLES` it is not: an empty copy is `ok` too, but there is nothing in it.
+- `file is not a database`, `database disk image is malformed` or a list of faults means that the copy is damaged.
+- `unable to open database file` says nothing about the copy. There is a mistake in the name or the folder, or `sudo` is missing.
 - `database is locked` means that another program is still using it.
-- With anything else, such as `file is not a database` or `database disk image is malformed`, the copy is damaged.
+- `disk I/O error` is about the disk, and not about the copy. DISK-01 says what to do.
 
-**How to fix it.** It depends on what you found:
+**How to fix it.** Delete a copy only if it is certain that it is damaged. It depends on what you found:
 
-- If the copy is good, there is nothing to do. If another program was using it, close that program. The next start then does not name the copy any more.
-- A damaged copy cannot be repaired. If you have a backup of the whole folder from an earlier day, the copy may still be good there. If not, make a copy of the whole folder as it is now, with the app stopped, because you cannot go back to this one. Then delete the damaged one, and the warning is gone.
+- If the copy is good, there is nothing to do. If another program was using it, close that program, and the next start does not name the copy any more. With `WRONG_SIZE`, something was added at the end of a good copy. Each start then names it until the app removes it as an old one.
+- A damaged copy cannot be repaired. If you have a backup of the whole folder from an earlier day, the copy may still be good there. If not, stop the app and make a copy of the whole folder as it is now, because you cannot go back to this one. Then delete the damaged one, and the warning is gone.
 - If it happens again, or to several copies, the disk itself may have a fault. DISK-01 says how to check it.
 
 ## The list of brokers
@@ -154,13 +162,13 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 20 https://cppa.ca.gov/
 
 **What it means.** The app wanted to read, save or remove something in the folder with its data, and the computer did not let it, or could not do it. `message` says what it was. `code` says why:
 
-| `code`                               | What it usually means                                                                                                     |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `EACCES`, `EPERM`                    | The user that the app runs as may not use a file or a folder. Often another user has made it, such as `root` with `sudo`. |
-| `EROFS`                              | The disk can only be read. Linux also sets a disk to that by itself when it finds a fault.                                |
-| `ENOSPC`                             | The disk is full.                                                                                                         |
-| `EIO`, `SQLITE_IOERR_READ` and so on | The disk cannot read or save something. It may be wearing out, or the connection to it is broken.                         |
-| No code                              | The app's user has used up the room that it may have (its quota), although the disk is not full.                          |
+| `code`                               | What it usually means                                                                                                                                               |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EACCES`, `EPERM`                    | The user that the app runs as may not use a file or a folder. Often another user has made it, such as `root` with `sudo`.                                           |
+| `EROFS`                              | The disk can only be read. Linux also sets a disk to that by itself when it finds a fault.                                                                          |
+| `ENOSPC`, `SQLITE_FULL`              | The disk is full.                                                                                                                                                   |
+| `EIO`, `SQLITE_IOERR_READ` and so on | The disk cannot read or save something. It may be wearing out, or the connection to it is broken. With a code that begins with `SQLITE_IOERR`, it can also be full. |
+| No code                              | The app's user has used up the room that it may have (its quota), although the disk is not full.                                                                    |
 
 If the entry is about copies of the database, the app works as usual. If it could not read a copy, that copy can still be good.
 
@@ -172,9 +180,9 @@ df -h /path/to/the/folder
 findmnt -T /path/to/the/folder
 ```
 
-**How to fix it.** Correct what is wrong, and start the app again:
+**How to fix it.** Stop the app first, whatever it is. Correct what is wrong, and start the app again:
 
-- `EACCES` or `EPERM`: stop the app, make its user the owner of the folder and of all that is in it, and let that user read and change it. Replace `1000` with the number of the app's user. START-02 says how to find it.
+- `EACCES` or `EPERM`: make the app's user the owner of the folder and of all that is in it, and let that user read and change it. Replace `1000` with the number of that user. START-02 says how to find it.
 
   ```sh
   sudo chown -R 1000 /path/to/the/folder
@@ -182,8 +190,8 @@ findmnt -T /path/to/the/folder
   ```
 
 - `EROFS`: in a compose file, take `:ro` off the end of the line under `volumes:`. If it is not there, the disk may have a fault.
-- `ENOSPC`, or no code: make room on the disk, or let the user have more of it. In the folder with the data, delete nothing but old copies of the database. BACKUP-01 says which ones to keep.
-- `EIO`, or a code that begins with `SQLITE_IOERR`: copy the whole folder to another disk now, while it can still be read. Then look at the cable or the network, and replace the disk if it happens again.
+- `ENOSPC`, `SQLITE_FULL`, or no code: make room on the disk, or let the user have more of it. In the folder with the data, delete nothing but old copies of the database. BACKUP-01 says which ones to keep, and how to see that those are good.
+- `EIO`, or a code that begins with `SQLITE_IOERR`: look first whether the disk is full. If it is not, copy the whole folder to another disk, while it can still be read. The app must not run while you do that: a copy that is made while it saves something can be of no use. Then look at the cable or the network, and replace the disk if it happens again.
 
 ## Starting the server
 
@@ -344,7 +352,7 @@ networks:
 | `42501`                            | Postgres: the user lacks a right, mostly the one to connect to this database.     |
 | `DATABASE_URL asks for TLS`        | Postgres: the address asks for an encrypted connection, and the server has none.  |
 
-DISK-01 says what `EPERM`, `EROFS`, `ENOSPC` and `EIO` mean, and how to fix them. For any other code, search the web for it together with "SQLite" or "Postgres". If `reason` has no code and none of these words, do what APP-01 says.
+DISK-01 says what `SQLITE_FULL`, `ENOSPC`, `EPERM`, `EROFS`, `EIO` and the codes that begin with `SQLITE_IOERR` mean, and how to fix them. For any other code, search the web for it together with "SQLite" or "Postgres". If `reason` has no code and none of these words, do what APP-01 says.
 
 **How to check.** For SQLite, look at who owns the folder of the file. The app has to be allowed to write to the folder too, not only to the file. The second command shows how much room the disk has:
 
