@@ -32,6 +32,7 @@ import { PostgresQueryError, connectionTimeout, keepValuesOutOfErrors } from './
 import { clientWithOwnLevel } from './postgres-isolation.js';
 import { checkAddress, explainNotReached } from './postgres-not-reached.js';
 import { QueryLimit } from './postgres-query-limit.js';
+import { checkSessions } from './postgres-sessions.js';
 import * as schema from './schema/postgres.js';
 
 export type PostgresDatabase = PgDatabase<PgQueryResultHKT, typeof schema>;
@@ -47,6 +48,11 @@ export interface PostgresAppDatabase {
 /** A connected client. The driver is chosen by the caller, so tests can use an in-process Postgres. */
 export interface PostgresConnection {
   readonly db: PostgresDatabase;
+  /**
+   * Throws a `ProblemError` if a pooler shares the sessions of the server between connections. The lock of
+   * `exclusively` would then stay after its connection.
+   */
+  readonly checkSessions: () => Promise<void>;
   /**
    * Runs one piece of work at a time, across every process that uses the database, on a session that
    * holds the lock. The lock goes with the session, so a crash cannot leave it behind.
@@ -183,6 +189,7 @@ export function connectPostgres(
   };
   return {
     db,
+    checkSessions: () => checkSessions(() => connectAtStart(pool)),
     exclusively: async (work) => {
       const client = await connectAtStart(pool);
       queryLimit.lift(client);
@@ -243,6 +250,7 @@ export async function preparePostgres(
       );
     }
   };
+  await connection.checkSessions();
   await connection.exclusively(async (session) => {
     await upgrade(session);
     // Here, because this needs no other connection, and this one is closed afterwards in any case.
