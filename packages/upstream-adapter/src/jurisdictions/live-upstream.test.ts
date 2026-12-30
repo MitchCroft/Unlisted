@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { JURISDICTION_EXPORT } from './jurisdictions.js';
 import { compareKeys } from './matrix.js';
-import { countWritten, runProbe, type ProbeResult } from './run-probe.js';
+import { countCompanies, countWritten, runProbe, type ProbeResult } from './run-probe.js';
 
 // The directory of an unpacked upstream wheel. Set it to compare the export with the real package:
 // see docs/research/jurisdiction-coverage.md.
@@ -23,6 +23,8 @@ const COUNTED = [
   'uk',
   'australia',
 ];
+
+const CHOICES = ['uk', 'australia', 'taiwan'];
 
 describe.skipIf(upstreamDirectory === undefined)(
   '[jurisdictions] real upstream package (skipped unless UNLISTED_UPSTREAM_DIR is set)',
@@ -54,6 +56,26 @@ describe.skipIf(upstreamDirectory === undefined)(
       expect(written).toEqual(
         Object.fromEntries(
           places.map(({ key, localBrokers: { email, form } }) => [key, { email, form }]),
+        ),
+      );
+    }, 180_000);
+
+    // Two with ordinary letters, and one of the four where only sellers of work contacts are written to.
+    it('[contract-tests] writes as many letters and forms for each choice as the export says', async () => {
+      const places = JURISDICTION_EXPORT.places.filter(({ key }) => CHOICES.includes(key));
+      const written = await countCompanies(
+        upstreamDirectory ?? '',
+        JURISDICTION_EXPORT.asOf,
+        places.map((row) => row.key),
+      );
+      expect(places).toHaveLength(CHOICES.length);
+      expect(written).toEqual(
+        Object.fromEntries(
+          places.map(({ key, companies }) => [
+            key,
+            // With people-search sites only, sellers of work contacts add nobody.
+            { ...companies, peopleSearchWithWorkContacts: companies.peopleSearch },
+          ]),
         ),
       );
     }, 180_000);

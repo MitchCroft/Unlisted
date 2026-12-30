@@ -29,6 +29,7 @@ const twoPlaces: JurisdictionExport = {
     letterChangesOn: [],
     countries: key === 'testland' ? ['TL'] : 'any',
     localBrokers: { email: 1, form: 2, workContacts: key === 'testland' ? 3 : 0 },
+    companies: { peopleSearch: 4, all: 70, allWithWorkContacts: 73 },
   })),
 };
 
