@@ -77,26 +77,51 @@ export async function ask(
   return answer;
 }
 
-const FIRST_CALL_MINUTES = 5;
+/** How long the first call of a job may take, and what happens after that. */
+interface FirstCall {
+  readonly minutes: number;
+  /** The caller goes on without a new list. */
+  readonly goesOn: boolean;
+}
+
+/**
+ * Enough for a registry with 14 addresses. The whole job is told to stop after 30 minutes
+ * (`JOB_LIMITS` in packages/jobs), so this leaves half of that for the work itself.
+ */
+const UNTIL_UPSTREAM_GOES_ON: FirstCall = { minutes: 15, goesOn: false };
 
 /**
  * The first call of a job. When upstream takes in a new broker list, it asks a public registry for it,
  * and waits up to a minute for each address of that server before it goes on with the list it came
- * with. If that takes too long the job fails, and what the call would have changed is not saved.
+ * with. If all that takes too long this throws a `NoNewListError`, and what the call would have changed
+ * is not saved.
  */
 export async function askFirst(
   upstream: McpSession,
   tool: string,
   args: ToolArguments = {},
+  { minutes, goesOn }: FirstCall = UNTIL_UPSTREAM_GOES_ON,
 ): Promise<JsonRecord> {
   try {
-    return await ask(upstream, tool, args, { timeoutMs: FIRST_CALL_MINUTES * 60_000 });
+    return await ask(upstream, tool, args, { timeoutMs: minutes * 60_000 });
   } catch (error) {
     if (!(error instanceof UpstreamMcpError) || error.failure !== 'timeout') throw error;
-    throw new UpstreamError(
-      'not-finished',
-      `Upstream was stopped after ${String(FIRST_CALL_MINUTES)} minutes in ${tool}, in which it can ask ` +
-        'the public registry at cppa.ca.gov for its broker list. Check that this server can reach it',
+    throw new NoNewListError(
+      `Upstream was stopped after ${String(minutes)} minutes in ${tool}, in which it can ask the ` +
+        'public registry at cppa.ca.gov for its broker list. ' +
+        (goesOn ? 'The job goes on with the list that is there. ' : '') +
+        'Check that this server can reach the registry',
+      goesOn,
     );
+  }
+}
+
+/** The first call took too long, most likely because the public registry does not answer. */
+export class NoNewListError extends UpstreamError {
+  constructor(
+    message: string,
+    readonly goesOn: boolean,
+  ) {
+    super('not-finished', message, 'BROKERS-01');
   }
 }

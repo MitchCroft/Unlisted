@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   check,
+  foreignKey,
   index,
   integer,
   primaryKey,
@@ -100,8 +101,9 @@ export const identity = sqliteTable(
 );
 
 /**
- * A migration that rebuilds this table has to drop the trigger `consent_not_deleted` first, and make it
- * again at the end (docs/architecture/decisions, 0010).
+ * A migration that rebuilds this table has to drop the triggers `consent_not_deleted` and
+ * `consent_taken_back_not_deleted` first, and make them again at the end (docs/architecture/decisions,
+ * 0010).
  */
 export const person = sqliteTable(
   'person',
@@ -115,8 +117,8 @@ export const person = sqliteTable(
     displayName: text('display_name').notNull(),
     /**
      * What letters state about the person (`PersonProfile`), from here to `jurisdiction`, which is the
-     * place. Without a value there is nothing to state. Every change of one of them adds one to
-     * `profileVersion`; 0 means that nobody has filled them in.
+     * place. Without a value there is nothing to state. Every change of one of them gives a new
+     * `profileVersion`, and so does a consent that is taken back; 0 means that nobody has filled them in.
      */
     fullName: text('full_name'),
     email: text('email'),
@@ -143,7 +145,7 @@ export const person = sqliteTable(
 /**
  * Every consent that was given for a person. Rows are only added: triggers in the migration refuse a
  * change, and a consent goes only together with the person. The one that counts is the last, if it was
- * given for the details as they are now.
+ * given for the details as they are now. Whether it was taken back is in `consentTakenBack`.
  */
 export const consent = sqliteTable(
   'consent',
@@ -168,6 +170,31 @@ export const consent = sqliteTable(
   ],
 );
 
+/**
+ * Which consents were taken back. Rows are only added, as in `consent`, by triggers of their own. The
+ * same step gives the person a new `profileVersion`, so the consent does not count even if this row is
+ * damaged.
+ */
+export const consentTakenBack = sqliteTable(
+  'consent_taken_back',
+  {
+    personId: text('person_id').notNull(),
+    /** `consent.number` of the one that it ended. */
+    number: integer('number').notNull(),
+    /** No foreign key, as for `consent.given_by`. */
+    takenBackBy: text('taken_back_by').notNull(),
+    takenBackAt: time('taken_back_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'consent_taken_back_pk', columns: [table.personId, table.number] }),
+    foreignKey({
+      name: 'consent_taken_back_consent_fk',
+      columns: [table.personId, table.number],
+      foreignColumns: [consent.personId, consent.number],
+    }).onDelete('cascade'),
+  ],
+);
+
 export const personAccess = sqliteTable(
   'person_access',
   {
@@ -183,6 +210,32 @@ export const personAccess = sqliteTable(
     primaryKey({ name: 'person_access_pk', columns: [table.personId, table.accountId] }),
     index('person_access_account_idx').on(table.accountId),
     check('person_access_rights_check', sql`${table.rights} in ('view', 'manage')`),
+  ],
+);
+
+/**
+ * What the owner of a person allowed a helper besides the right, one row for each permission. It
+ * belongs to the share, and goes with it. The names are not checked here, so that a new one needs no
+ * migration: `AccessService` knows them, and any other allows nothing.
+ */
+export const personPermission = sqliteTable(
+  'person_permission',
+  {
+    personId: text('person_id').notNull(),
+    accountId: text('account_id').notNull(),
+    /** A `PersonPermission`. */
+    permission: text('permission').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'person_permission_pk',
+      columns: [table.personId, table.accountId, table.permission],
+    }),
+    foreignKey({
+      name: 'person_permission_share_fk',
+      columns: [table.personId, table.accountId],
+      foreignColumns: [personAccess.personId, personAccess.accountId],
+    }).onDelete('cascade'),
   ],
 );
 

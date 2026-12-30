@@ -77,7 +77,7 @@ describe('[status-mapping] mapStatus', () => {
     ['no_record', false, 'they_say_resolved', 'They say they hold nothing'],
     ['refused', false, 'needs_escalation', 'Refused twice'],
     ['id_wall', true, 'needs_escalation', 'Their only form demands ID'],
-    ['bounced', false, 'closed', 'Their email address does not work'],
+    ['bounced', false, 'closed', 'Your letter could not be delivered'],
   ] as const)(
     'maps %s (form sheet: %s) to %s / %s',
     (upstreamState, hasFormSheet, bucket, label) => {
@@ -601,11 +601,13 @@ describe('[honest-wording] mapStatus', () => {
   });
 
   it('never calls a form "emailed"', () => {
-    for (const { input, text } of shown.filter(({ input }) => input.hasFormSheet)) {
-      expect(text).not.toMatch(/e-?mailed/i);
-      // A bounce is about the broker's address, so only its label may speak of email at all.
-      if (input.upstreamState !== 'bounced') expect(text).not.toMatch(/e-?mail/i);
+    for (const { text } of shown.filter(({ input }) => input.hasFormSheet)) {
+      expect(text).not.toMatch(/e-?mail/i);
     }
+  });
+
+  it('never says that an address does not work, because a mail server can refuse it by its own rules', () => {
+    for (const { text } of shown) expect(text).not.toMatch(/address/i);
   });
 
   it('never calls the waiting time a legal deadline, and never promises a second reminder', () => {

@@ -100,6 +100,8 @@ async function world(time?: FakeTimers) {
     },
     inherited: {},
     runs,
+    logger,
+    mailCertificates: '/dev/null',
   });
   const readModel = new RequestReadModel({ gateway, repository: requests, clock, logger });
   const check = new RecordCheck({

@@ -9,7 +9,7 @@ import {
   type PersonProfile,
   type StopSignal,
 } from '@unlisted/core';
-import { NEVER_STOPS, RecordingRuns } from '@unlisted/testing';
+import { NEVER_STOPS, RecordingLogger, RecordingRuns } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EVERY_JOB, EVERY_METHOD } from './gateway/every-method.test-helper.js';
 import { stubUpstreamGateway } from './gateway/stub.js';
@@ -51,7 +51,7 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-const gateway = (): SubprocessUpstreamGateway =>
+const gateway = (mailCertificates = '/dev/null'): SubprocessUpstreamGateway =>
   new SubprocessUpstreamGateway({
     folders: {
       open: (personId, options) => {
@@ -80,6 +80,8 @@ const gateway = (): SubprocessUpstreamGateway =>
     },
     inherited: { PATH: '/usr/bin' },
     runs,
+    logger: new RecordingLogger(),
+    mailCertificates,
   });
 
 async function failureOf(work: Promise<unknown>): Promise<unknown> {
@@ -88,6 +90,12 @@ async function failureOf(work: Promise<unknown>): Promise<unknown> {
     (reason: unknown) => reason,
   );
 }
+
+describe('[isolation-rule-5] the certificates for mail servers', () => {
+  it('have to have an absolute path, because jobs run in the folder of a person', () => {
+    expect(() => gateway('ca.pem')).toThrow('must be an absolute path');
+  });
+});
 
 describe('[isolation-rule-1] the folder of the real gateway', () => {
   it.each(EVERY_METHOD)(
@@ -185,7 +193,8 @@ describe('[upstream-contract] setProfile starts one job', () => {
     expect(error).not.toHaveProperty('cause');
   });
 
-  it.each(['folder', 'start', 'timeout', 'stopped', 'protocol', 'cancelled'] as const)(
+  // `set-profile.test.ts` has the one that is left out, `timeout`.
+  it.each(['folder', 'start', 'stopped', 'protocol', 'cancelled'] as const)(
     'gives not-finished when the process fails (%s)',
     async (failure) => {
       answer = () => Promise.reject(new UpstreamMcpError(failure, 'What went wrong'));

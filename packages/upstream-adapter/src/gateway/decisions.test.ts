@@ -1,5 +1,6 @@
 import {
   asRequestRef,
+  problemCodeOf,
   UpstreamError,
   type FormProblem,
   type LetterId,
@@ -334,25 +335,25 @@ describe('[upstream-contract] what goes wrong in a decision', () => {
     ['setAside', setAside({ ref: WAITING }), 'fdb_status'],
     ['addReply', addReply, 'fdb_status'],
     ['listForms', listForms, 'fdb_forms'],
-    [
-      'prepare',
-      (gateway) => gateway.prepare(person, { brokers: 'all' }, NEVER_STOPS),
-      'fdb_import_brokers',
-    ],
   ])(
-    'tells the operator in %s that the public registry may be out of reach',
+    'gives upstream 15 minutes in %s, and then tells the operator that the public registry may be out of reach',
     async (_method, decide, tool) => {
       const upstream = scripted({
         [tool]: () => {
           throw new UpstreamMcpError('timeout', `Upstream did not finish ${tool}`);
         },
       });
-      await expect(decide(upstream.gateway)).rejects.toMatchObject({
+      const error = await failureOf(decide(upstream.gateway));
+      expect(error).toMatchObject({
         name: 'UpstreamError',
         problem: 'not-finished',
-        message: expect.stringContaining('public registry at cppa.ca.gov') as string,
+        message: expect.stringMatching(/15 minutes.*public registry at cppa\.ca\.gov/) as string,
       });
+      expect(problemCodeOf(error)).toBe('BROKERS-01');
+      expect(String(error)).not.toContain('goes on');
       expect(upstream.calls).toHaveLength(1);
+      // A minute for each address of the registry. The job itself is told to stop after 30.
+      expect(upstream.timeouts.get(tool)).toBe(15 * 60_000);
     },
   );
 

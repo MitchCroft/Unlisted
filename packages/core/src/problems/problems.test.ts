@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { UpstreamError } from '../ports/upstream.js';
 import { PROBLEM_CODES, ProblemError, problemCodeOf } from './problems.js';
 
 const codes = Object.keys(PROBLEM_CODES);
@@ -12,6 +13,7 @@ const sentences = Object.values(PROBLEM_CODES);
  */
 const KNOWN = [
   'APP-01: Something went wrong that has no code of its own',
+  'BROKERS-01: The newest list of data brokers cannot be fetched',
   'START-01: A setting that Unlisted needs is missing',
   'START-02: A file that a setting names cannot be read',
   'START-03: SECRET_KEY is not a valid key',
@@ -27,6 +29,12 @@ const KNOWN = [
   'START-13: This machine does not have the address in LISTEN_ADDRESS',
   'START-14: Unlisted cannot listen, for another reason',
   'START-15: DATABASE_URL is not an address that Unlisted can use',
+  'START-16: Another version of Unlisted has upgraded the database',
+  'START-17: Another start of Unlisted is not finished yet',
+  'START-18: The Postgres user of Unlisted lacks a right, or does not see the tables',
+  'START-19: The Postgres database needs a backup before it can be upgraded',
+  'START-20: Data in the database belongs to something that is gone',
+  'KEY-01: A saved password or token does not open with this SECRET_KEY',
 ];
 
 describe('[error-codes] the list of codes', () => {
@@ -64,9 +72,25 @@ describe('[error-codes] an error with a code', () => {
     expect(problemCodeOf(error)).toBe('START-07');
   });
 
+  it('keeps only what it is given about the error that it stands for', () => {
+    const origin = { error: 'MadeUpError', code: 'EACCES' };
+    const error = new ProblemError('START-09', 'made-up message', origin);
+    expect(error.origin).toEqual(origin);
+    expect(error).not.toHaveProperty('cause');
+    expect(new ProblemError('START-07', 'made-up message').origin).toBeUndefined();
+  });
+
   it('can be of a more specific class', () => {
     class MadeUpError extends ProblemError {}
     expect(problemCodeOf(new MadeUpError('START-01', 'made-up message'))).toBe('START-01');
+  });
+
+  it('can be a failure of upstream, which has the general code when nobody gave it one', () => {
+    const message = 'made-up message';
+    const error = new UpstreamError('not-finished', message, 'BROKERS-01');
+    expect(error).toMatchObject({ name: 'UpstreamError', problem: 'not-finished', message });
+    expect(problemCodeOf(error)).toBe('BROKERS-01');
+    expect(problemCodeOf(new UpstreamError('not-finished', message))).toBe('APP-01');
   });
 
   it.each([

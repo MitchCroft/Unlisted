@@ -158,6 +158,8 @@ describe.skipIf(upstreamDirectory === undefined)(
         client: new UpstreamMcpClient({ command, logger }),
         inherited: { PATH: '/usr/bin:/bin' },
         runs,
+        logger,
+        mailCertificates: '/dev/null',
       });
       const readModel = new RequestReadModel({
         gateway,

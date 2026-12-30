@@ -1,6 +1,7 @@
-import type { PrepareOptions } from '@unlisted/core';
+import { problemCodeOf, type PrepareOptions } from '@unlisted/core';
 import { NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
+import { UpstreamMcpError } from '../mcp/index.js';
 import {
   answers,
   failureOf,
@@ -14,7 +15,10 @@ const NO_REMINDERS = { fdb_chase: answers({ reminders: [], complaints: [] }) };
 const OLD_FORM = { ref: 'req-4c443394' };
 
 /** Tools that write for so many brokers and then have nobody left, and count as upstream does. */
-function writingFor(brokers: { letters: number; forms: number }): ScriptedUpstream {
+function writingFor(
+  brokers: { letters: number; forms: number },
+  more: ConstructorParameters<typeof ScriptedUpstream>[1] = {},
+): ScriptedUpstream {
   let made = 0;
   const left = { ...brokers };
   const write = (kind: 'letters' | 'forms', limit: string | undefined): { ref: string }[] => {
@@ -33,8 +37,14 @@ function writingFor(brokers: { letters: number; forms: number }): ScriptedUpstre
       forms.push(...write('forms', limit));
       return { ok: true, value: { forms } };
     },
+    ...more,
   });
 }
+
+/** Upstream waits for a server that never answers, and is stopped. */
+const stopped = (failure: 'timeout' | 'stopped' | 'cancelled') => (): never => {
+  throw new UpstreamMcpError(failure, 'MARKER');
+};
 
 const callsOf = ({ calls }: ScriptedUpstream, tool: string): object[] =>
   calls.filter(([name]) => name === tool).map(([, args]) => args);
@@ -137,5 +147,88 @@ describe('[job-cycle] prepare', () => {
     expect(error).toMatchObject({ problem: 'disk' });
     expect(String(error)).not.toContain('MARKER');
     expect(upstream.calls).toHaveLength(1);
+  });
+});
+
+describe('[contract-tests] prepare when the public registry does not answer', () => {
+  const MINUTE = 60_000;
+  const EVERYONE = { brokers: 'all' } as const;
+  const namesOf = ({ calls }: ScriptedUpstream): string[] => calls.map(([tool]) => tool);
+  const SILENT = { fdb_import_brokers: stopped('timeout') };
+
+  it('goes on in a new process, without asking for a new list, when the person has one', async () => {
+    const upstream = writingFor({ letters: 3, forms: 2 }, SILENT);
+    expect(await upstream.gateway.prepare(person, EVERYONE, NEVER_STOPS)).toEqual({
+      letters: 3,
+      forms: 2,
+      reminders: 0,
+    });
+    expect(upstream.jobs).toBe(2);
+    expect(namesOf(upstream)).toEqual([
+      'fdb_import_brokers',
+      // Brings a list from before an update up to date, for which upstream has to ask as well.
+      'fdb_status',
+      'fdb_write_letters',
+      'fdb_forms',
+      'fdb_chase',
+    ]);
+    expect(upstream.timeouts.get('fdb_import_brokers')).toBe(5 * MINUTE);
+    expect(upstream.timeouts.get('fdb_status')).toBe(15 * MINUTE);
+  });
+
+  it.each([
+    ['none', {}],
+    ['only brokers that they added themselves', { 'me-0a1b2c3d': { name: 'Synthetic' } }],
+  ])('gives the call more time, and does not go on, when the person has %s', async (_, brokers) => {
+    const upstream = writingFor({ letters: 3, forms: 2 }, SILENT);
+    upstream.edit((state) => Object.assign(state, { brokers, requests: {}, mail: [] }));
+    const error = await failureOf(upstream.gateway.prepare(person, EVERYONE, NEVER_STOPS));
+    expect(error).toMatchObject({
+      name: 'UpstreamError',
+      problem: 'not-finished',
+      message: expect.stringMatching(/15 minutes.*cppa\.ca\.gov/) as string,
+    });
+    expect(problemCodeOf(error)).toBe('BROKERS-01');
+    expect(String(error)).not.toContain('goes on');
+    expect(namesOf(upstream)).toEqual(['fdb_import_brokers']);
+    expect(upstream.timeouts.get('fdb_import_brokers')).toBe(15 * MINUTE);
+  });
+
+  it('writes nothing when upstream cannot go on without the registry either', async () => {
+    const upstream = writingFor(
+      { letters: 3, forms: 2 },
+      { ...SILENT, fdb_status: stopped('timeout') },
+    );
+    const error = await failureOf(upstream.gateway.prepare(person, EVERYONE, NEVER_STOPS));
+    expect(error).toMatchObject({
+      problem: 'not-finished',
+      message: expect.stringMatching(/15 minutes.*cppa\.ca\.gov/) as string,
+    });
+    expect(problemCodeOf(error)).toBe('BROKERS-01');
+    expect(String(error)).not.toContain('goes on');
+    expect(namesOf(upstream)).toEqual(['fdb_import_brokers', 'fdb_status']);
+  });
+
+  it.each([
+    ['is told to stop', stopped('cancelled')],
+    ['stops by itself', stopped('stopped')],
+    ['cannot save', says("It failed: [Errno 28] No space left on device: '/MARKER'")],
+    ['answers something else', answers('MARKER')],
+  ])('does not try again when upstream %s', async (_, wrong) => {
+    const upstream = writingFor({ letters: 3, forms: 2 }, { fdb_import_brokers: wrong });
+    const error = await failureOf(upstream.gateway.prepare(person, EVERYONE, NEVER_STOPS));
+    expect(error).toMatchObject({ name: 'UpstreamError' });
+    expect(problemCodeOf(error)).toBe('APP-01');
+    expect(upstream.jobs).toBe(1);
+    expect(upstream.calls).toHaveLength(1);
+  });
+
+  // By then letters are written, and a second try would not know which.
+  it('does not try again when a later call takes too long', async () => {
+    const upstream = writingFor({ letters: 3, forms: 2 }, { fdb_forms: stopped('timeout') });
+    const error = await failureOf(upstream.gateway.prepare(person, EVERYONE, NEVER_STOPS));
+    expect(error).toMatchObject({ problem: 'not-finished' });
+    expect(problemCodeOf(error)).toBe('APP-01');
+    expect(upstream.jobs).toBe(1);
   });
 });

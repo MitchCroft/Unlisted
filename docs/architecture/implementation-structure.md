@@ -14,7 +14,7 @@ packages/
   db/                Database: Drizzle schema and migrations for SQLite and Postgres, backup before migrating, repositories
   jobs/              Upstream jobs: the folder of each person, the queue and the runner
   testing/           Fakes and test helpers shared by every package (fake clock, fake gateway, recording logger)
-  repo-automation/   Repository housekeeping run by GitHub Actions (marks issues ready when their dependencies close), and checks of the whole repository that run as tests; depends on nothing else
+  repo-automation/   Repository housekeeping run by GitHub Actions (marks issues ready when their dependencies close, and reads the daily dependency audit), and checks of the whole repository that run as tests; depends on nothing else
 docs/                Design, research, architecture, agent workflow
 fixtures/            Recorded upstream states and the reply corpus (real behaviour, not invented)
 tools/reference-lab/ Python scripts from the research, kept as a reference for the TypeScript test helpers
@@ -58,7 +58,7 @@ core ──► nothing
 | `PersonFolders`        | Make and open a person's upstream folder                    | `DiskPersonFolders` (jobs)                                        | `FakePersonFolders`         |
 | `KnownPeople`          | Whose folder was made: asked and recorded by person folders | `SqliteKnownPeople`, `PostgresKnownPeople` (db)                   | `FakeKnownPeople`           |
 | `PersonRepository`     | People with their details, settings and consents            | `SqlitePersonRepository`, `PostgresPersonRepository` (db)         | `FakePersonRepository`      |
-| `UpstreamGateway`      | Run upstream for a person, and read what it recorded        | `SubprocessUpstreamGateway` (in parts: #166)                      | `FakeUpstreamGateway`       |
+| `UpstreamGateway`      | Run upstream for a person, and read what it recorded        | `SubprocessUpstreamGateway`                                       | `FakeUpstreamGateway`       |
 | `AuthProvider`         | Login method (local, OIDC)                                  | Planned                                                           | Planned fake IdP            |
 | `NotifyChannel`        | In-app inbox, ntfy, later webhook                           | Planned                                                           | Planned fake ntfy           |
 
@@ -68,7 +68,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 
 - `core`: branded ids, ports, `AccessService.authorise` (isolation rule 2), `mapStatus` (the state-mapping table, with `unmapped` for a state nobody has placed yet), event kinds and severities.
 - `core/src/mail`: `checkMailSettings`, `checkMailPassword` (kept apart, because the password is), and the mail presets as plain data (`preset-data.ts`). They are in `core` because the browser needs them too.
-- `upstream-adapter`: `buildJobEnvironment` (isolation rule 5), the supported-version list, the read-only `state.json` reader (`src/state`), the client that runs upstream's MCP server for one job (`src/mcp`), and the gateway (`src/gateway`, one file per method). Sending and reading mail refuse until #166, and the server has a stub until #170.
+- `upstream-adapter`: `buildJobEnvironment` (isolation rule 5), the supported-version list, the read-only `state.json` reader (`src/state`), the client that runs upstream's MCP server for one job (`src/mcp`), and the gateway (`src/gateway`, one file per method). The server has a stub until #170.
 - `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`, and `startServer`, which opens the database, listens and stops cleanly.
 - `web`: a placeholder shell that proves the shared types reach the browser.
 - `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories.
@@ -79,7 +79,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `core/src/jobs`: what a job is, what its handler must do (`JobHandler`), and `checkJobArguments`, which keeps text out of job records.
 - `jobs`: `DiskPersonFolders` (isolation rule 1), `JobQueue` for requests that start a job, and `JobRunner`, which runs the jobs (isolation rule 4). Nothing uses them yet: the server starts the runner once there is a real handler (#170).
 - `testing`: fakes for each existing port, and local SMTP and IMAP servers (`FakeSmtpServer`, `FakeImapServer`) for testing mail without a real mailbox, and the guard that keeps tests from reaching other machines (`src/egress`).
-- `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow; the leak scan and the licence check, which run as tests (`src/checks`).
+- `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow; the leak scan and the licence check, which run as tests (`src/checks`); the rules of the dependency audit (`src/audit`), which its workflow runs with Node alone, without installing anything.
 
 ## Build order
 

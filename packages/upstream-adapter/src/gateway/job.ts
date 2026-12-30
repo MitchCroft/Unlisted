@@ -1,5 +1,9 @@
+import { lstat } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   UpstreamError,
+  type Logger,
+  type MailboxLogin,
   type PersonFolders,
   type PersonId,
   type StopSignal,
@@ -8,6 +12,8 @@ import {
 import type { JobEnvironmentInput, MailEnvironment } from '../job-environment.js';
 import { UpstreamMcpError, type McpSession, type UpstreamMcpClient } from '../mcp/index.js';
 import { readUpstreamRecord } from '../state/index.js';
+import { codeOf } from '../state/state-file.js';
+import { mailVariables } from './mail-variables.js';
 import { WatchedCalls } from './watched-calls.js';
 
 /** What the real gateway works with. */
@@ -18,6 +24,13 @@ export interface GatewayParts {
   readonly inherited: JobEnvironmentInput['inherited'];
   /** Is told of each call of upstream, and can refuse it. */
   readonly runs: UpstreamRuns;
+  /** For failures that end up in a result. One that is thrown is logged by whoever handles it. */
+  readonly logger: Logger;
+  /**
+   * The absolute path of a file with the certificates that mail servers are checked against, beside
+   * those of the system. It can be the system's own.
+   */
+  readonly mailCertificates: string;
 }
 
 /**
@@ -62,12 +75,34 @@ export class PersonJob {
     return new PersonJob(await OpenedFolder.open(personId, parts.folders), parts, stop);
   }
 
+  get logger(): Logger {
+    return this.parts.logger;
+  }
+
+  /** As `run`, and upstream can reach this mailbox. */
+  async runWithMail<T>(
+    mailbox: MailboxLogin,
+    work: (upstream: McpSession) => Promise<T>,
+  ): Promise<T> {
+    return this.run(work, await mailVariables(mailbox, this.parts.mailCertificates));
+  }
+
+  /**
+   * Throws while the folder has mail settings of upstream's own. `run` looks before each call too. This
+   * is for work that has to know that its call was not made.
+   */
+  async checkMailSettings(): Promise<void> {
+    await refuseOtherMailSettings(this.folder.home);
+  }
+
   /**
    * Runs upstream once, for one or more calls. Settles when its process has ended, also when the job is
    * told to stop.
    *
    * Upstream does not start from a record that the app cannot read. It refuses a damaged one itself,
    * but a file without its requests, or only the copy of an earlier save, is a new person to it.
+   *
+   * It is also never called while the folder has mail settings of upstream's own.
    *
    * `UpstreamRuns` is told of each call, and has heard of the last one when this settles.
    */
@@ -76,9 +111,25 @@ export class PersonJob {
     const { home } = this.folder;
     const calls = new WatchedCalls(this.folder, runs);
     try {
-      if (!this.stop.aborted) await readUpstreamRecord(home);
+      if (!this.stop.aborted) {
+        await readUpstreamRecord(home);
+        await refuseOtherMailSettings(home);
+      }
       return await client
-        .withSession({ home, mail, inherited }, (session) => work(calls.around(session)), this.stop)
+        .withSession(
+          { home, mail, inherited },
+          (session) => {
+            const watched = calls.around(session);
+            return work({
+              listTools: (options) => watched.listTools(options),
+              callTool: async (...call) => {
+                await refuseOtherMailSettings(home);
+                return watched.callTool(...call);
+              },
+            });
+          },
+          this.stop,
+        )
         .finally(() => calls.sessionEnded());
     } catch (error) {
       if (!(error instanceof UpstreamMcpError) && !(error instanceof UpstreamError)) throw error;
@@ -88,4 +139,25 @@ export class PersonJob {
       throw new UpstreamError('not-finished', error.message);
     }
   }
+}
+
+/** Where `setup --mail` of upstream saves mail settings. The app gives them to each job instead. */
+const OWN_MAIL_SETTINGS = 'mail.json';
+
+async function refuseOtherMailSettings(home: string): Promise<void> {
+  try {
+    await lstat(join(home, OWN_MAIL_SETTINGS));
+  } catch (error) {
+    const code = codeOf(error);
+    if (code === 'ENOENT') return;
+    throw new UpstreamError(
+      'disk',
+      `The app cannot look for ${OWN_MAIL_SETTINGS} in the person's folder (${code ?? 'unknown error'})`,
+    );
+  }
+  throw new UpstreamError(
+    'other-mail-settings',
+    `The person's folder has a ${OWN_MAIL_SETTINGS}, which the app never makes. Jobs get their mail ` +
+      'settings from the app alone, so no job runs before it is taken away',
+  );
 }

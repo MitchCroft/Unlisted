@@ -16,6 +16,7 @@ import {
   addMigration,
   connectPglite,
   keepFirstMigrations,
+  ownWords,
   readJournal,
   sharedPostgres,
   withTempFolder,
@@ -188,8 +189,11 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
       await database.start(migrations, '0.2.0');
       const versions = await database.query(VERSIONS);
 
-      await expect(database.start(await older(current), '0.1.0')).rejects.toThrow(
-        `This database is version ${String(current + 2)}; this app supports up to version ${String(current)}.`,
+      await expect(database.start(await older(current), '0.1.0')).rejects.toMatchObject(
+        ownWords(
+          'START-16',
+          `This database is version ${String(current + 2)}; this app supports up to version ${String(current)}.`,
+        ),
       );
       expect(await database.query(VERSIONS)).toEqual(versions);
       expect(await database.query('SELECT * FROM latest')).toEqual([]);
@@ -208,8 +212,11 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
       // The app of this test cannot write to the changed table, so Drizzle takes the step.
       await database.migrateWithoutCounter(migrations);
       await database.run(`INSERT INTO database_version (version) VALUES (${String(current + 1)})`);
-      await expect(database.start(first, '0.1.0')).rejects.toThrow(
-        `This database is version ${String(current + 1)}; this app supports up to version ${String(current)}.`,
+      await expect(database.start(first, '0.1.0')).rejects.toMatchObject(
+        ownWords(
+          'START-16',
+          `This database is version ${String(current + 1)}; this app supports up to version ${String(current)}.`,
+        ),
       );
     });
   });
@@ -220,8 +227,11 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
       await addMigration(migrations, 'later', ['CREATE TABLE one (id integer)']);
       await addMigration(other, 'later', ['CREATE TABLE another (id integer)']);
       await database.start(migrations, '0.2.0');
-      await expect(database.start(other, '0.2.0')).rejects.toThrow(
-        `This database is version ${String(current + 1)}, reached by different steps`,
+      await expect(database.start(other, '0.2.0')).rejects.toMatchObject(
+        ownWords(
+          'START-16',
+          `This database is version ${String(current + 1)}, reached by different steps`,
+        ),
       );
     });
   });
@@ -247,7 +257,9 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
       const error: unknown = await database
         .start(migrations, '0.2.0')
         .catch((reason: unknown) => reason);
-      expect(String(error)).toContain('version number does not match its migration history');
+      expect(error).toMatchObject(
+        ownWords('START-10', 'version number does not match its migration history'),
+      );
       // A restore in place would also undo the changes of a program that shares the database.
       expect(String(error)).toContain('Restore a backup, into a database of its own');
       expect(await database.query(`SELECT hash FROM ${history}`)).toEqual(before);
@@ -270,7 +282,9 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
   ])('is refused, before a backup or any change, when it %s', async (_case, create, message) => {
     await withDatabase(async ({ database, migrations }) => {
       await database.run(create);
-      await expect(database.start(migrations, '0.1.0')).rejects.toThrow(message);
+      await expect(database.start(migrations, '0.1.0')).rejects.toMatchObject(
+        ownWords('START-10', message),
+      );
       expect(await database.query('SELECT * FROM database_version')).toEqual([]);
       await expect(database.query('SELECT * FROM account')).rejects.toThrow();
       expect(await database.backups()).toBe(0);
@@ -281,8 +295,11 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
     await withDatabase(async ({ database, migrations }) => {
       await database.start(migrations, '0.1.0');
       await database.run('ALTER TABLE database_version RENAME COLUMN version TO number');
-      await expect(database.start(migrations, '0.1.0')).rejects.toThrow(
-        `(migrations recorded: ${String(current)}; this app supports up to version ${String(current)})`,
+      await expect(database.start(migrations, '0.1.0')).rejects.toMatchObject(
+        ownWords(
+          'START-10',
+          `(migrations recorded: ${String(current)}; this app supports up to version ${String(current)})`,
+        ),
       );
     });
   });
@@ -310,10 +327,10 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
         const error: unknown = await database
           .start(migrations, '0.2.0')
           .catch((reason: unknown) => reason);
-        expect(String(error)).toContain(`names are already used in this database: ${names}.`);
+        expect(error).toMatchObject(
+          ownWords('START-10', `names are already used in this database: ${names}.`),
+        );
         expect(String(error)).toContain(OWN_DATABASE_ADVICE);
-        // The server hides a message with quotes, because it may come from a library.
-        expect(String(error)).not.toContain('"');
         expect(await database.query(VERSIONS)).toEqual(versions);
         expect(await database.backups()).toBe(0);
       });
@@ -337,8 +354,8 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
     await withDatabase(async ({ database, migrations }) => {
       await database.run('CREATE TABLE reply (label text)');
       await addMigration(migrations, 'later', later);
-      await expect(database.start(migrations, '0.1.0')).rejects.toThrow(
-        'names are already used in this database: reply.',
+      await expect(database.start(migrations, '0.1.0')).rejects.toMatchObject(
+        ownWords('START-10', 'names are already used in this database: reply.'),
       );
       expect(await database.backups()).toBe(0);
     });

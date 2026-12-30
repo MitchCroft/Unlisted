@@ -2,7 +2,7 @@
 
 When Unlisted meets a problem that you can do something about, it gives a short code, such as `START-07`. Search this page for the code. Each entry says what it means, how to check and how to fix it.
 
-There is no released version yet, so this page grows with the app. So far it covers what stops the start of the server. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
+There is no released version yet, so this page grows with the app. So far it covers what stops the start of the server, one problem with the list of brokers, and saved passwords that do not open. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
 
 ## Find the code
 
@@ -18,6 +18,8 @@ The code is in the log, under `problemCode`. With Docker Compose, `docker compos
 ```
 
 In the log it is on one line. `reason` says what is wrong this time, and names the setting. It never repeats the value, so you can show the entry to somebody who helps you.
+
+When the system or another program such as Postgres has refused something, the entry can also have `error`, the kind of error, and `code`, the name that the other program has for it. The words of the other program are not in the log, because they can repeat a password, an address or a path.
 
 ## See which settings the app gets
 
@@ -35,15 +37,50 @@ This command does show the values, and with them any password that is in the fil
 
 After a change, run `docker compose up -d`. A plain restart does not read the file again.
 
+## Before you go back to a backup
+
+Some of the fixes below end with a backup. Before you restore one:
+
+- Stop the app, and make a copy of what is there now. For SQLite, copy the whole folder: the last changes can be in the files beside `unlisted.db`. For Postgres, use `pg_dump`.
+- Take the database and the folders of the people from the same backup.
+- The app then does not know what it has done since the backup, so it can write to a broker a second time.
+- A consent that somebody took back since the backup counts again too, so look at each person before letters go out.
+
+Never delete the database to make a message go away.
+
 ## Any part of the app
 
 ### APP-01: Something went wrong that has no code of its own
 
 **What it means.** Nobody has foreseen this problem, or it has no code yet. It can also be a mistake in Unlisted.
 
-**How to check.** `message` in the same entry says what failed. Look at the entries just before it too. If it began after you changed something, look at that first.
+**How to check.** `message` in the same entry says what failed, and `error` what kind of error it was. Look at the entries just before it too. If it began after you changed something, look at that first.
 
 **How to fix it.** If nothing explains it, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new. Give the entry from the log and what happened before it. Leave out names, addresses and passwords.
+
+## The list of brokers
+
+### BROKERS-01: The newest list of data brokers cannot be fetched
+
+**What it means.** Before Unlisted writes letters, it asks a public registry in California, `cppa.ca.gov`, for its newest list of data brokers. The registry gave no answer in time. Nothing is lost, and nothing was sent. `reason` in the same entry says how it went on:
+
+- `The job goes on with the list that is there`: letters and reminders are written all the same, although `message` says that a job failed. Only the part that waited was stopped. A company that was added to the registry only lately can be missing.
+- Without these words, that job has failed. This can happen to a new person, and to the first job after an update. You can start it again.
+
+**How to check.** Run this on the computer that runs Unlisted:
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' --max-time 20 https://cppa.ca.gov/
+```
+
+- A number such as `200` or `403` means that the registry can be reached from there. If the problem goes on all the same, containers may not be allowed to go out.
+- `000` means that there was no answer, and the line with `curl:` says why. `curl: (28)`, which speaks of a time-out, means that nothing answers: something on the way drops the question, or the registry is out of order.
+- If the registry can be reached and containers may go out too, something else held the job up, such as a disk that does not answer. Look at the disk with your data. If it is fine, [report it](https://github.com/MitchCroft/Unlisted/issues) with the entry from the log, and leave out names, addresses and passwords.
+
+**How to fix it.** If it happened only once, there is nothing to do: the next job asks again. If it happens every time:
+
+- Let the computer that runs Unlisted reach `cppa.ca.gov` with HTTPS, on port 443. Look in the firewall of that computer and in your router.
+- If you do not want Unlisted to ask there, set the firewall to refuse the connection (`REJECT`) and not to drop it (`DROP`). Unlisted then goes on at once with the list that came with it.
 
 ## Starting the server
 
@@ -183,25 +220,28 @@ networks:
 
 ### START-09: The database cannot be opened
 
-**What it means.** The app cannot reach the database that `DATABASE_URL` names, or may not use it. `reason` often has a code in brackets, or a sentence of the program that talks to Postgres:
+**What it means.** The app cannot reach the database that `DATABASE_URL` names, or may not use it. `reason` has a code in brackets, or says in words what is wrong:
 
-| In `reason`                                   | What it usually means                                                             |
-| --------------------------------------------- | --------------------------------------------------------------------------------- |
-| `EACCES`                                      | SQLite: the user that the app runs as may not use the file or its folder.         |
-| `EISDIR`                                      | SQLite: the address names a folder. It has to name a file.                        |
-| `SQLITE_NOTADB`                               | SQLite: the file is not a database.                                               |
-| `SQLITE_CORRUPT`                              | SQLite: the file is damaged.                                                      |
-| `SQLITE_FULL`                                 | SQLite: the disk is full.                                                         |
-| `ECONNREFUSED`                                | Postgres: nothing answers there. It is not running, or the host or port is wrong. |
-| `no connection to Postgres within`            | Postgres: the host is wrong, or a firewall is in between.                         |
-| `Connection terminated unexpectedly`          | Postgres: another program answers on that port, such as a web server.             |
-| `ENOTFOUND`                                   | Postgres: there is no computer with that name.                                    |
-| `57P03`                                       | Postgres: it is still starting.                                                   |
-| `28P01`                                       | Postgres: the user name or the password is wrong.                                 |
-| `SASL` … `client password must be`            | Postgres: the address has no password, or an empty one.                           |
-| `28000`                                       | Postgres: the user may not sign in from the app's address.                        |
-| `3D000`                                       | Postgres: there is no database with that name.                                    |
-| `The server does not support SSL connections` | Postgres: the address asks for TLS, but the server has none.                      |
+| In `reason`                        | What it usually means                                                             |
+| ---------------------------------- | --------------------------------------------------------------------------------- |
+| `EACCES`                           | SQLite: the user that the app runs as may not use the file or its folder.         |
+| `EISDIR`                           | SQLite: the address names a folder. It has to name a file.                        |
+| `SQLITE_NOTADB`                    | SQLite: the file is not a database.                                               |
+| `SQLITE_CORRUPT`                   | SQLite: the file is damaged.                                                      |
+| `SQLITE_FULL`                      | SQLite: the disk is full.                                                         |
+| `ECONNREFUSED`                     | Postgres: nothing answers there. It is not running, or the host or port is wrong. |
+| `no connection to Postgres within` | Postgres: the host is wrong, or a firewall is in between.                         |
+| `not as Postgres does`             | Postgres: another program answers on that port, or Postgres is just starting.     |
+| `ENOTFOUND`                        | Postgres: there is no computer with that name.                                    |
+| `57P03`                            | Postgres: it is still starting.                                                   |
+| `28P01`                            | Postgres: the user name or the password is wrong.                                 |
+| `Postgres asks for a password`     | Postgres: the address has no password, or an empty one.                           |
+| `28000`                            | Postgres: the user may not sign in from the app's address.                        |
+| `3D000`                            | Postgres: there is no database with that name.                                    |
+| `42501`                            | Postgres: the user lacks a right, mostly the one to connect to this database.     |
+| `DATABASE_URL asks for TLS`        | Postgres: the address asks for an encrypted connection, and the server has none.  |
+
+For any other code, search the web for it together with "SQLite" or "Postgres". If `reason` has no code and none of these words, do what APP-01 says.
 
 **How to check.** For SQLite, look at who owns the folder of the file. The app has to be allowed to write to the folder too, not only to the file. The second command shows how much room the disk has:
 
@@ -226,32 +266,32 @@ The second command asks for the password.
 - A special character in the password, such as `/` or `%`, can lead to `ENOTFOUND` or `28P01`. START-15 says how to write it.
 - `57P03`: wait a moment, and start the app again.
 - `28000`: the file `pg_hba.conf` of Postgres says who may sign in from where.
-- `The server does not support SSL connections`: take `sslmode` out of the address, if Postgres is on the same computer. Otherwise turn on TLS in Postgres.
-- `SQLITE_CORRUPT`: do not delete the file. Stop the app, copy the whole folder to a safe place, and restore your latest backup. START-10 says what to know before you do.
+- `not as Postgres does`: look at the port in the address. If it is the one of Postgres, wait a moment, and start the app again.
+- `42501`: START-18 says how to give the user what it needs.
+- `DATABASE_URL asks for TLS`: take the options that begin with `ssl` out of the address, if Postgres is on the same computer. Otherwise turn on TLS in Postgres.
+- `SQLITE_CORRUPT`: do not delete the file. [Go back to your latest backup](#before-you-go-back-to-a-backup).
 
 ### START-10: Unlisted cannot use the database as it is
 
-**What it means.** The app has reached the database, and something in it or about it is not right. To protect your data, it leaves the database as it was and stops. `reason` says what is wrong.
+**What it means.** The app has reached the database, but does not find there what it expects. Another program may use the same database, or the tables in which Unlisted records its upgrades have been changed. To protect your data, the app leaves the database as it was and stops.
 
-**How to check.** Read what `reason` says after `The database cannot be opened:`. These are common:
+**How to check.** `reason` says what is in the way. Think of what else uses this database. For Postgres, this shows the tables in it:
 
-- `This database is version 5; this app supports up to version 4`: a newer version of Unlisted has used this database. That happens when you go back to an older version.
-- `Another process is still starting on the same database`: two copies of the app are starting at once.
-- `The Postgres user that Unlisted connects as may not do what this upgrade needs`: the user may not make tables. It also says which rights are missing.
-- `The Postgres database must be backed up before it is migrated, and no backup step is configured`: this version of Unlisted cannot upgrade a Postgres database yet.
+```sh
+psql "postgres://unlisted@127.0.0.1:5432/unlisted" -c "\dt"
+```
 
-**How to fix it.** Never delete the database to make the message go away. Before you change anything in it, stop the app and make a copy. For SQLite, copy the whole folder: the last changes can be in the files beside `unlisted.db`. For Postgres, use `pg_dump`. Then, for the same four:
+The tables of Unlisted have names such as `account`, `person` and `database_version`.
 
-- Run the newer version again. Go back to an older copy only if that is not possible. The app then does not know what it has done since, so brokers can be written to twice. Take the database and the folders of the people from the same backup.
-- Stop the other copy, wait a few minutes and start again.
-- Make the user the owner of the database. If both are called `unlisted`, an administrator of Postgres runs the first line. The second is needed only if the right `CREATE on the schema public` is still missing after that. Run it in the database of Unlisted:
+**How to fix it.** `reason` ends with advice for your case. Mostly it is one of these:
+
+- If another program uses the database, give Unlisted one of its own. For SQLite, name another file in `DATABASE_URL`. For Postgres, an administrator makes one, and you put its name at the end of `DATABASE_URL`:
 
   ```sql
-  ALTER DATABASE unlisted OWNER TO unlisted;
-  GRANT CREATE ON SCHEMA public TO unlisted;
+  CREATE DATABASE unlisted OWNER unlisted;
   ```
 
-- Run the version that you used before. The database still fits it.
+- If only Unlisted uses it, [go back to your latest backup](#before-you-go-back-to-a-backup). A consent that somebody took back since that copy counts again too, so look at each person before letters go out.
 
 ### START-11: Another program uses the port in PORT
 
@@ -299,7 +339,11 @@ It shows an address as `192.168.1.20/24`. In `LISTEN_ADDRESS`, leave out the par
 
 ### START-15: DATABASE_URL is not an address that Unlisted can use
 
-**What it means.** `DATABASE_URL` says where the database is. It has to be `sqlite:` and the path of a file, or an address that begins with `postgres://`. `ERR_INVALID_URL` in `reason` means that it begins like that, but the rest cannot be read.
+**What it means.** `DATABASE_URL` says where the database is. It has to be `sqlite:` and the path of a file, or an address that begins with `postgres://`. If `reason` says that the address begins as it should, the mistake is after that. The code in brackets says more:
+
+- `ERR_INVALID_URL`: the app cannot tell the parts of the address apart. Mostly there is a special character in the password, or the port is not a number up to 65535.
+- `ENOENT` or `EACCES`: the address names a file with a certificate, and the app does not find it or may not read it.
+- No code: the password has a `%` that is not written as `%25`, or an option after the `?` is wrong or lacks another one that belongs to it.
 
 **How to check.** Compare your value with these. If it is in a file, look in the file that `DATABASE_URL_FILE` names:
 
@@ -309,4 +353,116 @@ It shows an address as `192.168.1.20/24`. In `LISTEN_ADDRESS`, leave out the par
 - `mysql://…` does not work. Unlisted uses SQLite or Postgres.
 - An empty value does not work. The app does not take the default then, so that it never begins with a new, empty database by mistake.
 
-**How to fix it.** Correct the address. Some characters in a password have to be written in another way: `%40` for `@`, `%2F` for `/`, `%23` for `#`, `%3F` for `?`, `%3A` for `:` and `%25` for `%`. If you have used the app before, do not take the setting out: without it, the app makes a new SQLite file in the folder `data`.
+**How to fix it.** Correct the address. Some characters in a password have to be written in another way: `%40` for `@`, `%2F` for `/`, `%23` for `#`, `%3F` for `?`, `%3A` for `:` and `%25` for `%`. For Postgres with TLS, put `?sslmode=verify-full` after the name of the database. If you made its certificate yourself, add `&sslrootcert=` and the path of the file with the certificate that signed it.
+
+If you have used the app before, do not take the setting out: without it, the app makes a new SQLite file in the folder `data`.
+
+### START-16: Another version of Unlisted has upgraded the database
+
+**What it means.** The database was last used by a newer version of Unlisted, or by a different one. This version does not know what is new in it, so it leaves the database as it was and stops. That happens when you go back to an older version.
+
+**How to check.** `reason` gives the version of the database, and the highest one that this version of the app knows. Look at which version of Unlisted you ran before: in a compose file, it is at the end of the line `image:`.
+
+**How to fix it.** Run the newer version again. If that is not possible, [go back to a backup](#before-you-go-back-to-a-backup) from before the upgrade. For SQLite, the app itself made a copy then. It is in the folder `backups` beside the database, and its name says which version it holds, as in `unlisted.db.v4.….before-migration`.
+
+### START-17: Another start of Unlisted is not finished yet
+
+**What it means.** For SQLite only. Two copies of the app were starting on the same file. The second waited five minutes for the first, and then gave up. Nothing is wrong with the database.
+
+**How to check.** See whether Unlisted runs twice. With Docker, this shows everything that runs:
+
+```sh
+docker ps
+```
+
+**How to fix it.** Stop the copy that should not be there. If there is only one, a large upgrade can still be going on: wait until the log says `Unlisted server started`, and do not start another one. The app cannot be locked out for good. When the first start ends, however it ends, the next one can go on.
+
+### START-18: The Postgres user of Unlisted lacks a right, or does not see the tables
+
+**What it means.** The app has reached the database, but the user in `DATABASE_URL` may not do there what it has to, or Postgres looks for the tables in the wrong place. A database can have several places for tables, called schemas. The list in which Postgres looks is the search path. The tables of Unlisted belong in the schema `public`.
+
+**How to check.** If START-09 with `42501` has sent you here, the user may not even connect: go on to the first point below. Otherwise `reason` names the missing rights after `It lacks:`, or says that a table is not found or would be made elsewhere. This shows the search path. The second command shows which schemas there are, and who owns them:
+
+```sh
+psql "postgres://unlisted@127.0.0.1:5432/unlisted" -c "show search_path"
+psql "postgres://unlisted@127.0.0.1:5432/unlisted" -c "\dn"
+```
+
+`"$user", public` is what Postgres has by itself. It is right, unless there is also a schema with the name of the user. Then Postgres takes that one first.
+
+**How to fix it.** An administrator of Postgres runs these. Here the user and the database are both called `unlisted`:
+
+- If a right is missing, make the user the owner of the database. The second line is needed only if `CREATE on the schema public` is still missing after that. Run it in the database of Unlisted:
+
+  ```sql
+  ALTER DATABASE unlisted OWNER TO unlisted;
+  GRANT CREATE ON SCHEMA public TO unlisted;
+  ```
+
+- If a table is not found or would be made elsewhere, put `public` first:
+
+  ```sql
+  ALTER ROLE unlisted IN DATABASE unlisted SET search_path TO public;
+  ```
+
+If `reason` names an `ownership` that is missing, or says that the user may not read the tables, another user has made them. Put that user in `DATABASE_URL`, if it was Unlisted that used it before. If another program has made them, give Unlisted a database of its own, as in START-10.
+
+### START-19: The Postgres database needs a backup before it can be upgraded
+
+**What it means.** Unlisted has to change the tables in this database, and something is in it already. The app cannot make a copy of a Postgres database itself, so it stops before it changes anything. This version cannot upgrade a Postgres database with data in it yet.
+
+<!-- Rewrite this entry when the app has a way to do it (#60). -->
+
+**How to check.** Have you used Unlisted with this database before? If not, another program has its tables there.
+
+**How to fix it.** It depends on that:
+
+- If you have, run the version of Unlisted that you used before. The database still fits it.
+- If you have not, give Unlisted an empty database of its own, as in START-10.
+
+### START-20: Data in the database belongs to something that is gone
+
+**What it means.** For SQLite only. Some entries refer to others that are not there, such as the rights to a person who has been deleted. The app itself never leaves that behind, so another program may have changed the file, or an upgrade has gone wrong.
+
+**How to check.** `reason` names the tables, and says what has happened:
+
+- `The upgrade would leave broken references`: the upgrade would have caused it. The app has undone it, and your data is as it was.
+- `The database already had broken references`: it was so before this upgrade, which the app has undone.
+- `The database has broken references`: there was no upgrade to do.
+
+**How to fix it.** In the first case, run the version of Unlisted that you used before, and [report the problem](https://github.com/MitchCroft/Unlisted/issues), without names or addresses. In the other two, [go back to a backup](#before-you-go-back-to-a-backup) from before the entries were lost. The copy that the app made for this upgrade has the same fault.
+
+## Saved passwords
+
+### KEY-01: A saved password or token does not open with this SECRET_KEY
+
+**What it means.** Unlisted keeps the passwords of mailboxes and the tokens of notification channels encrypted with your `SECRET_KEY`. One of them does not open. Either the key is another one than when it was saved, or what was saved is damaged. The app cannot tell which. It deletes nothing, but it cannot use that mailbox or channel, and asks the person to connect it again.
+
+`belongsTo` in the entry says whether it is a mailbox or a notification channel, and `id` which one. Each has one entry, when the app needs it for the first time. A new entry comes only if it has opened in between, or after a new start of the app.
+
+**How to check.** This shows each mailbox and channel with such an entry once, however many entries it has:
+
+```sh
+docker compose logs | grep KEY-01 | grep -o '"belongsTo".*' | sort -u
+```
+
+- If there are several, it is almost certainly the key. This happens after a restore, a move to another computer, or a new key file.
+- If there is only one, and others work, that one is probably damaged. But after a change of the key it looks the same when everybody else has connected again already.
+
+To be sure, compare the key with an older copy of it, for example from a backup:
+
+```sh
+sudo diff -qsb unlisted_key.txt /path/to/the/backup/unlisted_key.txt
+```
+
+- `are identical` means that it is the same key.
+- `differ` means that the key was changed.
+- Anything else, such as `Permission denied` or `No such file or directory`, says nothing about the keys: a file could not be read.
+
+The command does not show the keys. If the key is in `SECRET_KEY` itself and not in a file, compare the two values by eye.
+
+**How to fix it.** Look for the old key before anybody enters a password again.
+
+- You have the old key: keep the present one under another name, and put the old one in its place. Give it the same owner and rights as the present one, or the app cannot read it: START-02 says how. Then make the app read it, with `docker compose up -d --force-recreate`. Everything that was saved with the old key works again, and nothing is lost. Only a password that somebody has entered since the change was saved with the other key. That one has to be entered once more.
+- The old key is gone: nobody can open what was saved with it. Everybody connects their mailbox again, and enters the tokens of their notification channels again. The requests and their history stay.
+- Only one is damaged: leave the key as it is. The person enters that password or token again.

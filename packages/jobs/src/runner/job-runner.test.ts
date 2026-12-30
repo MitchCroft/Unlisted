@@ -1871,7 +1871,7 @@ describe('[isolation-rule-2] the right to manage the person is checked when a jo
     await world.queue('job-1', ann);
     world.rights = {
       findOwner: () => Promise.reject(new Error('marker-text')),
-      findGrant: () => Promise.resolve('manage'),
+      findGrant: () => Promise.resolve({ right: 'manage', permissions: [] }),
     };
     world.startApp();
     await world.pass(3 * SECOND);

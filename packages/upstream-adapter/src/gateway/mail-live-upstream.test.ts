@@ -1,0 +1,941 @@
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { connect, createServer, type AddressInfo } from 'node:net';
+import { networkInterfaces } from 'node:os';
+import { join } from 'node:path';
+import {
+  asPersonId,
+  asRequestRef,
+  Secret,
+  type LetterId,
+  type MailboxLogin,
+  type SendResult,
+  type UpstreamGateway,
+} from '@unlisted/core';
+import { HELD, heldUntil, NEVER_STOPS, RecordingLogger, RecordingRuns } from '@unlisted/testing';
+import { afterAll, beforeAll, describe, expect, it, vi, type TestContext } from 'vitest';
+import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { UpstreamMcpClient, upstreamMcpCommand } from '../mcp/index.js';
+import {
+  diskFullAfter,
+  installUpstream,
+  Person,
+  type Broker,
+  type Installation,
+  type Letter,
+} from '../person.test-helper.js';
+import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
+
+// Sending and reading mail on the real pinned release, with mail servers on this machine only: what
+// goes wrong there, and what the app then says (docs/research/upstream-findings.md, sections 5 and 7).
+// The common cases are in the suites that the fake passes too.
+const upstreamDirectory = liveUpstreamDirectory('the test of sending and reading mail', {
+  environment: process.env,
+  networkInterfaces: networkInterfaces(),
+  warn: console.warn,
+});
+
+const broker = (name: string): Broker => ({
+  name: `${name} Synthetic`,
+  email: `privacy@${name.toLowerCase()}.example.org`,
+});
+const [ALPHA, BRAVO, CHARLIE] = [broker('Alpha'), broker('Bravo'), broker('Charlie')];
+
+const person = asPersonId('11111111-1111-4111-8111-111111111111');
+
+/** Upstream waits two seconds after each letter. */
+const FAST = `
+import time
+sleep = time.sleep
+time.sleep = lambda seconds: sleep(min(seconds, 0.01))
+`;
+
+const NOTHING_WENT = {
+  sent: [],
+  bounced: [],
+  doubtfulBounces: [],
+  refused: [],
+  heldForConsent: 0,
+} as const;
+/** Upstream is killed right after it saved what it read. */
+const KILLED_AFTER_READING = `
+import imaplib, os, signal
+login, replace = imaplib.IMAP4.login, os.replace
+
+def then_last(*args, **more):
+    answer = login(*args, **more)
+    os.replace = last
+    return answer
+
+def last(source, target, **more):
+    replace(source, target, **more)
+    if str(target).endswith('state.json'):
+        os.kill(os.getpid(), signal.SIGKILL)
+
+imaplib.IMAP4.login = then_last
+`;
+
+const NOTHING_READ = { replies: [], unconfirmed: [], takenAsSent: [], foldersNotFound: [] };
+
+describe
+  .skipIf(upstreamDirectory === undefined)
+  .concurrent(
+    '[contract-tests] mail on real upstream (skipped unless UNLISTED_UPSTREAM_DIR is set)',
+    { timeout: 120_000 },
+    () => {
+      let upstream: Installation;
+      let fullAfterLetter: Installation;
+      let fullAfterMail: Installation;
+      let fullOnce: Installation;
+      let killedAfterReading: Installation;
+
+      beforeAll(() => {
+        const directory = upstreamDirectory ?? '';
+        upstream = installUpstream(directory, FAST);
+        fullAfterLetter = installUpstream(
+          directory,
+          FAST + diskFullAfter('smtplib.SMTP', 'sendmail'),
+        );
+        fullAfterMail = installUpstream(directory, FAST + diskFullAfter('imaplib.IMAP4', 'login'));
+        fullOnce = installUpstream(directory, FAST + diskFullAfter('imaplib.IMAP4', 'login', 1));
+        killedAfterReading = installUpstream(directory, KILLED_AFTER_READING);
+      });
+      afterAll(() => {
+        for (const { remove } of [
+          upstream,
+          fullAfterLetter,
+          fullAfterMail,
+          fullOnce,
+          killedAfterReading,
+        ]) {
+          remove();
+        }
+      });
+
+      interface Zoe {
+        readonly zoe: Person;
+        readonly letters: readonly Letter[];
+        readonly gateway: UpstreamGateway;
+        readonly logger: RecordingLogger;
+        readonly send: (mailbox?: MailboxLogin) => Promise<SendResult>;
+        /** The entries that say what went wrong. */
+        readonly problems: () => unknown[];
+      }
+
+      async function personWith(
+        { onTestFinished }: TestContext,
+        brokers: readonly Broker[],
+        { python } = upstream,
+      ): Promise<Zoe> {
+        const zoe = await Person.create(upstream.python, onTestFinished, { brokers });
+        const letters = await zoe.writeLetters();
+        const logger = new RecordingLogger();
+        const gateway = new SubprocessUpstreamGateway({
+          folders: { open: () => Promise.resolve(zoe.home) },
+          client: new UpstreamMcpClient({ command: upstreamMcpCommand(python), logger }),
+          inherited: { PATH: '/usr/bin:/bin' },
+          runs: new RecordingRuns(),
+          logger,
+          mailCertificates: zoe.certificates,
+        });
+        return {
+          zoe,
+          letters,
+          gateway,
+          logger,
+          send: async (mailbox = zoe.mailbox) => {
+            const { waiting } = await gateway.readRecord(person);
+            const options = { approved: waiting, acceptFirstLetterWarning: true };
+            return gateway.sendQueued(person, mailbox, options, HELD);
+          },
+          problems: () => logger.entries.filter(({ level }) => level !== 'info'),
+        };
+      }
+
+      const sendingBy = (zoe: Person, port: number): MailboxLogin => ({
+        ...zoe.mailbox,
+        settings: { ...zoe.mailbox.settings, sending: { ...zoe.mailbox.settings.sending, port } },
+      });
+
+      /** More than the 30 days that a broker gets to answer. */
+      const monthPasses = (zoe: Person): void => {
+        zoe.editState(({ requests }) => {
+          for (const request of Object.values(requests)) {
+            for (const time of ['sent_at', 'due_at']) {
+              if (request[time]) request[time] = Number(request[time]) - 40 * 24 * 60 * 60;
+            }
+          }
+        });
+      };
+
+      /** Beside an answer. Upstream takes the answer away whenever a letter goes again, so this edits. */
+      const letterWaitsAgain = (zoe: Person, ref: string): void => {
+        zoe.editState(({ requests }) => {
+          Object.assign(requests[ref] ?? {}, { state: 'draft' });
+        });
+      };
+
+      /** Hangs up in place of passing on the answer to the letter with this number. */
+      async function hangingUpAt(
+        { onTestFinished }: TestContext,
+        zoe: Person,
+        number: number,
+      ): Promise<MailboxLogin> {
+        const relay = createServer((client) => {
+          const server = connect(zoe.smtp.port, zoe.smtp.host);
+          client.pipe(server);
+          server.on('data', (data) => {
+            if (zoe.delivered.length < number) client.write(data);
+            else client.destroy();
+          });
+          client.on('error', () => server.destroy());
+          client.on('close', () => server.destroy());
+          server.on('error', () => client.destroy());
+        });
+        onTestFinished(() => {
+          relay.close();
+        });
+        await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
+        return sendingBy(zoe, (relay.address() as AddressInfo).port);
+      }
+
+      it('[consent-send-queue] sends in batches, with the answer in the first', async (test) => {
+        const brokers = Array.from({ length: 12 }, (_, at) => broker(`Broker-${String(at + 10)}`));
+        const { zoe, letters, send, logger, problems } = await personWith(test, brokers);
+        const [first] = letters;
+        if (first === undefined) throw new Error('Expected a letter');
+        await zoe.receiveIdDemand(first);
+
+        const result = await send();
+        expect(result).toEqual({
+          ...NOTHING_WENT,
+          sent: [
+            { ref: first.ref, followUp: 'answer-wants_id' },
+            ...letters.slice(1).map(({ ref }) => ({ ref })),
+          ],
+          mayHaveGone: 'none',
+        });
+        expect(zoe.delivered).toEqual(brokers.map(({ email }) => email));
+        expect(problems()).toEqual([]);
+        const tools = logger.entries.map(({ fields }) => fields['tool']);
+        expect(tools.filter((tool) => tool === 'fdb_send')).toHaveLength(2);
+      });
+
+      it('[failure-contract] tells apart what the mail server took, refused and does not know', async (test) => {
+        const dead = { name: 'Dead Synthetic', email: 'dead@delta.example.org' };
+        const { zoe, letters, send, gateway } = await personWith(test, [ALPHA, BRAVO, dead]);
+        const [alpha, bravo, delta] = letters;
+        if (!alpha || !delta || !bravo) throw new Error('Expected 3 letters');
+        await zoe.receiveIdDemand(alpha);
+        await zoe.receiveIdDemand(delta);
+        letterWaitsAgain(zoe, delta.ref);
+        const answer = { ref: alpha.ref, followUp: 'answer-wants_id' };
+        await zoe.replaceSmtp({
+          refuseRecipientsContaining: 'dead@',
+          limitSubjectsContaining: alpha.ref,
+          limitAnswer: '554 5.7.1 marker looks like spam',
+        });
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          sent: [{ ref: bravo.ref }],
+          bounced: [{ ref: delta.ref, followUp: 'answer-wants_id' }, { ref: delta.ref }],
+          refused: [answer],
+          mayHaveGone: 'none',
+        });
+        expect((await gateway.readRecord(person)).waiting).toMatchObject([answer]);
+
+        await zoe.replaceSmtp();
+        expect(await send()).toEqual({ ...NOTHING_WENT, sent: [answer], mayHaveGone: 'none' });
+        expect(zoe.delivered).toEqual([ALPHA.email]);
+      });
+
+      it('[failure-contract] an answer that the mail server refused counts as sent once the first letter of its request goes, and the result says that it was refused', async (test) => {
+        const { zoe, letters, send, gateway } = await personWith(test, [ALPHA]);
+        const ref = letters[0]?.ref ?? '';
+        await zoe.receiveIdDemand({ ref, to: ALPHA.email });
+        letterWaitsAgain(zoe, ref);
+        const { waiting } = await gateway.readRecord(person);
+        expect(waiting).toMatchObject([
+          { followUp: 'answer-wants_id' },
+          { ref, kind: 'first-letter' },
+        ]);
+        await zoe.replaceSmtp({
+          limitSubjectsContaining: 'Re: ',
+          limitAnswer: '554 5.7.1 marker looks like spam',
+        });
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          sent: [{ ref }],
+          refused: [{ ref, followUp: 'answer-wants_id' }],
+          mayHaveGone: 'none',
+        });
+        expect(zoe.delivered).toEqual([ALPHA.email]);
+        expect((await gateway.readRecord(person)).waiting).toEqual([]);
+      });
+
+      it.for([
+        '553 5.7.1 marker: Sender address rejected: not owned by user',
+        '554 5.7.1 marker: Relay access denied',
+        '550 5.7.1 marker: refused by policy',
+      ] as const)(
+        '[failure-contract] a mail server that refuses every address with "%s" gets one letter',
+        async (answer, test) => {
+          const brokers = Array.from({ length: 12 }, (_, at) =>
+            broker(`Broker-${String(at + 10)}`),
+          );
+          const { zoe, letters, send, gateway, logger, problems } = await personWith(test, brokers);
+          await zoe.replaceSmtp({ recipientAnswer: () => answer });
+          const lost = [{ ref: letters[0]?.ref }];
+          const result = await send();
+          expect(result).toEqual({
+            ...NOTHING_WENT,
+            bounced: lost,
+            doubtfulBounces: lost,
+            stopped: 'addresses-refused',
+            mayHaveGone: 'none',
+          });
+          expect((await gateway.readRecord(person)).waiting).toHaveLength(11);
+          expect(problems()).toMatchObject([
+            { message: 'Sending mail stopped', fields: { failure: 'addresses-refused' } },
+            { fields: { sent: 0, bounced: 1, doubtful: 1, refused: 0 } },
+          ]);
+          expect(JSON.stringify(result)).not.toContain('marker');
+          expect(logger.contains('marker')).toBe(false);
+        },
+      );
+
+      it.for([
+        [0, 'every address'],
+        [1, 'every address after the first'],
+      ] as const)(
+        '[failure-contract] loses each reminder that is still to come, and one first letter, to a mail server that takes %i and refuses %s',
+        async ([taken], test) => {
+          const brokers = [ALPHA, BRAVO, CHARLIE, broker('Delta'), broker('Echo')];
+          const { zoe, letters, send, gateway } = await personWith(test, brokers);
+          const reminded = letters.slice(0, 4).map(({ ref }) => ref);
+          await zoe.call('fdb_mark_sent', { refs: reminded.join(',') });
+          monthPasses(zoe);
+          await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+          await zoe.replaceSmtp({
+            recipientAnswer: (_address, number) =>
+              number > taken ? '550 5.7.1 marker: refused by policy' : undefined,
+          });
+          const all = [
+            ...reminded.map((ref) => ({ ref, followUp: 'reminder' })),
+            { ref: letters[4]?.ref },
+          ];
+          expect((await gateway.readRecord(person)).waiting).toMatchObject(all);
+          expect(await send()).toEqual({
+            ...NOTHING_WENT,
+            sent: all.slice(0, taken),
+            bounced: all.slice(taken),
+            doubtfulBounces: all.slice(taken),
+            stopped: 'addresses-refused',
+            mayHaveGone: 'none',
+          });
+          // Nothing is left to send when the mail server takes letters again.
+          const { waiting, requests } = await gateway.readRecord(person);
+          expect(waiting).toEqual([]);
+          expect(requests.filter(({ state }) => state === 'bounced')).toHaveLength(5 - taken);
+        },
+      );
+
+      it.for(['421 4.3.2 marker', '502 5.5.2 marker', '250 2.0.0 marker'] as const)(
+        '[failure-contract] a mail server that answers the end of the connection with "%s" gets all letters, and that does not hide that it refuses everyone',
+        async (quitAnswer, test) => {
+          const brokers = Array.from({ length: 13 }, (_, at) =>
+            broker(`Broker-${String(at + 10)}`),
+          );
+          const { zoe, letters, send, problems, logger } = await personWith(test, brokers);
+          const ids = letters.map(({ ref }) => ({ ref }));
+          await zoe.replaceSmtp({ quitAnswer, recipientAnswer: () => '550 5.7.1 marker' });
+          expect(await send()).toEqual({
+            ...NOTHING_WENT,
+            bounced: ids.slice(0, 1),
+            doubtfulBounces: ids.slice(0, 1),
+            stopped: 'addresses-refused',
+            mayHaveGone: 'none',
+          });
+          await zoe.replaceSmtp({ quitAnswer });
+          expect(await send()).toEqual({
+            ...NOTHING_WENT,
+            sent: ids.slice(1),
+            mayHaveGone: 'none',
+          });
+          expect(zoe.delivered).toHaveLength(12);
+          expect(problems().at(-1)).toMatchObject({
+            message: 'Sending mail went on after an error',
+          });
+          expect(logger.contains('marker')).toBe(false);
+        },
+      );
+
+      it('[failure-contract] a mail server that begins to refuse every address in the middle of a batch gets no other one', async (test) => {
+        const brokers = Array.from({ length: 13 }, (_, at) => broker(`Broker-${String(at + 10)}`));
+        const { zoe, letters, send, gateway } = await personWith(test, brokers);
+        await zoe.replaceSmtp({
+          recipientAnswer: (_address, number) =>
+            number > 4 ? '550 5.7.1 marker: refused by policy' : undefined,
+        });
+        const ids = letters.map(({ ref }) => ({ ref }));
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          sent: ids.slice(0, 4),
+          bounced: ids.slice(4, 11),
+          doubtfulBounces: ids.slice(4, 11),
+          stopped: 'addresses-refused',
+          mayHaveGone: 'none',
+        });
+        expect((await gateway.readRecord(person)).waiting).toMatchObject(ids.slice(11));
+      });
+
+      /** The answer to one letter and a reminder of it wait, with the first letter to another broker. */
+      async function answerAndReminder({ zoe, letters, gateway }: Zoe): Promise<LetterId[]> {
+        const [ref, other] = letters.map((letter) => asRequestRef(letter.ref));
+        if (ref === undefined || other === undefined) throw new Error('Expected 2 letters');
+        await zoe.call('fdb_mark_sent', { refs: ref });
+        const text = 'Please send a copy of your government-issued photo ID.';
+        await gateway.addReply(person, { ref, text }, NEVER_STOPS);
+        monthPasses(zoe);
+        await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+        const ids = [
+          { ref, followUp: 'answer-wants_id' },
+          { ref, followUp: 'reminder' },
+          { ref: other },
+        ];
+        expect((await gateway.readRecord(person)).waiting).toMatchObject(ids);
+        return ids;
+      }
+
+      it('[failure-contract] counts a letter as sent that the mail server took after it had refused another one to the same address', async (test) => {
+        const zoes = await personWith(test, [ALPHA, BRAVO]);
+        const [answer, reminder, letter] = await answerAndReminder(zoes);
+        await zoes.zoe.replaceSmtp({
+          recipientAnswer: (_address, number) => (number === 1 ? '550 5.1.1 marker' : undefined),
+        });
+        expect(await zoes.send()).toEqual({
+          ...NOTHING_WENT,
+          sent: [reminder, letter],
+          bounced: [answer],
+          mayHaveGone: 'none',
+        });
+        expect(zoes.zoe.delivered).toEqual([ALPHA.email, BRAVO.email]);
+      });
+
+      it('[failure-contract] names an answer as bounced that was refused for its text, when the address is refused for the reminder after it', async (test) => {
+        const zoes = await personWith(test, [ALPHA, BRAVO]);
+        const [answer, reminder, letter] = await answerAndReminder(zoes);
+        if (answer === undefined || reminder === undefined) throw new Error('Expected 3 letters');
+        await zoes.zoe.replaceSmtp({
+          limitSubjectsContaining: 'Re: ',
+          limitAnswer: '554 5.7.1 marker looks like spam',
+          recipientAnswer: (_address, number) => (number === 2 ? '550 5.1.1 marker' : undefined),
+        });
+        expect(await zoes.send()).toEqual({
+          ...NOTHING_WENT,
+          sent: [letter],
+          bounced: [answer, reminder],
+          mayHaveGone: 'none',
+        });
+        expect((await zoes.gateway.readRecord(person)).waiting).toEqual([]);
+      });
+
+      it.for([
+        ['a page', { ...ALPHA, website: 'https://alpha.example.org' }],
+        ['no page', ALPHA],
+      ] as const)(
+        '[failure-contract] does the same with a first letter, to a broker with %s',
+        async ([, alpha], test) => {
+          const { zoe, letters, send } = await personWith(test, [alpha]);
+          const ref = letters[0]?.ref ?? '';
+          await zoe.receiveIdDemand({ ref, to: alpha.email });
+          letterWaitsAgain(zoe, ref);
+          await zoe.replaceSmtp({
+            recipientAnswer: (_address, number) => (number === 1 ? '550 5.1.1 marker' : undefined),
+          });
+          expect(await send()).toEqual({
+            ...NOTHING_WENT,
+            sent: [{ ref }],
+            bounced: [{ ref, followUp: 'answer-wants_id' }],
+            mayHaveGone: 'none',
+          });
+          expect(zoe.delivered).toEqual([alpha.email]);
+        },
+      );
+
+      it('[failure-contract] says that more than one may have gone when it is cut off after another one had bounced', async (test) => {
+        const zoes = await personWith(test, [ALPHA, BRAVO]);
+        const [answer, reminder] = await answerAndReminder(zoes);
+        await zoes.zoe.replaceSmtp({
+          recipientAnswer: (_address, number) => (number === 1 ? '550 5.1.1 marker' : undefined),
+        });
+        const result = await zoes.send(await hangingUpAt(test, zoes.zoe, 2));
+        expect(result).toMatchObject({
+          sent: [],
+          // Upstream has no line about the reminder, although it went.
+          bounced: [answer, reminder],
+          stopped: 'server-unreachable',
+          mayHaveGone: 'any',
+        });
+        expect(result).not.toHaveProperty('stoppedAt');
+        expect(zoes.zoe.delivered).toEqual([ALPHA.email, BRAVO.email]);
+      });
+
+      it('[failure-contract] stops after three refusals in a row, and names those as refused', async (test) => {
+        const brokers = [ALPHA, BRAVO, CHARLIE, broker('Delta'), broker('Echo'), broker('Foxtrot')];
+        const { zoe, letters, send } = await personWith(test, brokers);
+        await zoe.replaceSmtp({
+          limitSubjectsContaining: 'req-',
+          limitAnswer: '554 5.7.1 marker looks like spam',
+        });
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          // One in the first call, and three in the second.
+          refused: letters.slice(0, 4).map(({ ref }) => ({ ref })),
+          stopped: 'interrupted',
+          mayHaveGone: 'none',
+        });
+      });
+
+      it.for([
+        [3, undefined],
+        [5, undefined],
+        // This takes the place of what upstream says about the refusals.
+        [5, '502 5.5.2 marker'],
+      ] as const)(
+        '[failure-contract] sends every first letter in the second try when the mail server refuses %i answers for their text, and ends the connection with "%s"',
+        async ([count, quitAnswer], test) => {
+          const brokers = Array.from({ length: count + 12 }, (_, at) =>
+            broker(`Broker-${String(at + 10)}`),
+          );
+          const { zoe, letters, send, problems } = await personWith(test, brokers);
+          for (const letter of letters.slice(0, count)) await zoe.receiveIdDemand(letter);
+          await zoe.replaceSmtp({
+            limitSubjectsContaining: 'Re: ',
+            limitAnswer: '554 5.7.1 marker looks like spam',
+            ...(quitAnswer === undefined ? {} : { quitAnswer }),
+          });
+          const answers = letters
+            .slice(0, count)
+            .map(({ ref }) => ({ ref, followUp: 'answer-wants_id' }));
+          expect(await send()).toEqual({
+            ...NOTHING_WENT,
+            refused: answers.slice(0, 3),
+            stopped: 'interrupted',
+            mayHaveGone: 'none',
+          });
+          expect(zoe.delivered).toEqual([]);
+          const { refused, ...result } = await send();
+          expect(result).toMatchObject({
+            sent: letters.slice(count).map(({ ref }) => ({ ref })),
+            bounced: [],
+            mayHaveGone: 'none',
+          });
+          expect(result).not.toHaveProperty('stopped');
+          expect(refused).toHaveLength(count);
+          expect(refused).toEqual(expect.arrayContaining(answers));
+          expect(zoe.delivered).toEqual(brokers.slice(count).map(({ email }) => email));
+          expect(problems().slice(2)).toMatchObject([
+            { message: 'Sending mail went on after an error', fields: { failure: 'interrupted' } },
+            { fields: { sent: 12, bounced: 0, doubtful: 0, refused: count } },
+          ]);
+        },
+      );
+
+      it('[failure-contract] never comes to a letter again that was refused once, behind three answers that are always refused, until those are set aside', async (test) => {
+        const { zoe, letters, send, gateway } = await personWith(test, [
+          ALPHA,
+          BRAVO,
+          CHARLIE,
+          broker('Delta'),
+        ]);
+        for (const letter of letters.slice(0, 3)) await zoe.receiveIdDemand(letter);
+        let asked = 0;
+        await zoe.replaceSmtp({
+          limitSubjectsContaining: 'Re: ',
+          limitAnswer: '554 5.7.1 marker looks like spam',
+          recipientAnswer: (address) => {
+            if (!address.includes('delta')) return undefined;
+            asked += 1;
+            return asked === 1 ? '552 5.2.2 marker: mailbox full' : undefined;
+          },
+        });
+        const answers = letters
+          .slice(0, 3)
+          .map(({ ref }) => ({ ref, followUp: 'answer-wants_id' }));
+        const last = { ref: letters[3]?.ref };
+        const again = { ...NOTHING_WENT, stopped: 'interrupted', mayHaveGone: 'none' };
+        expect(await send()).toEqual({ ...again, refused: answers });
+        // It has its turn before two of the answers, and is refused too.
+        expect(await send()).toEqual({ ...again, refused: [last, ...answers.slice(0, 2)] });
+        for (let press = 3; press < 6; press += 1) {
+          expect(await send()).toEqual({ ...again, refused: answers });
+        }
+        expect(asked).toBe(1);
+
+        const { waiting } = await gateway.readRecord(person);
+        for (const letter of waiting.filter(({ followUp }) => followUp !== undefined)) {
+          await gateway.setAside(person, letter, NEVER_STOPS);
+        }
+        expect(await send()).toEqual({ ...NOTHING_WENT, sent: [last], mayHaveGone: 'none' });
+      });
+
+      it('[failure-contract] never comes to it either behind three first letters that are always refused, until those are set aside', async (test) => {
+        const { zoe, letters, send, gateway } = await personWith(test, [
+          ALPHA,
+          BRAVO,
+          CHARLIE,
+          broker('Delta'),
+        ]);
+        let asked = 0;
+        await zoe.replaceSmtp({
+          recipientAnswer: (address) => {
+            const isLast = address.includes('delta');
+            if (isLast) asked += 1;
+            return isLast && asked > 1 ? undefined : '552 5.2.2 marker: mailbox full';
+          },
+        });
+        const ids = letters.map(({ ref }) => ({ ref }));
+        const [three, last] = [ids.slice(0, 3), ids.slice(3)];
+        const refused = { ...NOTHING_WENT, mayHaveGone: 'none' };
+        // Each has its turn the first time.
+        expect(await send()).toEqual({ ...refused, refused: ids });
+        for (let press = 2; press < 6; press += 1) {
+          expect(await send()).toEqual({ ...refused, refused: three, stopped: 'interrupted' });
+        }
+        expect(asked).toBe(1);
+
+        for (const letter of (await gateway.readRecord(person)).waiting.slice(0, 3)) {
+          await gateway.setAside(person, letter, NEVER_STOPS);
+        }
+        expect(await send()).toEqual({ ...NOTHING_WENT, sent: last, mayHaveGone: 'none' });
+        expect((await gateway.readRecord(person)).waiting).toEqual([]);
+      });
+
+      it('[failure-contract] never sends an answer again that may have gone when it was tried once more after a refusal', async (test) => {
+        const { zoe, letters, send } = await personWith(test, [ALPHA, BRAVO, CHARLIE]);
+        const [alpha] = letters;
+        if (alpha === undefined) throw new Error('Expected a letter');
+        await zoe.receiveIdDemand(alpha);
+        // It takes the answer in the second call, and the connection is lost right after that.
+        await zoe.replaceSmtp({
+          recipientAnswer: (_address, number) =>
+            number === 1 ? '552 5.2.2 marker: Mailbox full' : undefined,
+        });
+        expect(await send(await hangingUpAt(test, zoe, 3))).toEqual({
+          ...NOTHING_WENT,
+          sent: letters.slice(1).map(({ ref }) => ({ ref })),
+          stopped: 'server-unreachable',
+          mayHaveGone: 'one',
+          stoppedAt: { ref: alpha.ref, followUp: 'answer-wants_id' },
+        });
+        expect(zoe.delivered).toEqual([BRAVO.email, CHARLIE.email, ALPHA.email]);
+      });
+
+      it('[failure-contract] says that one letter may have gone when the connection is lost after it, and sends nothing again', async (test) => {
+        const { zoe, letters, send, problems, logger } = await personWith(test, [
+          ALPHA,
+          BRAVO,
+          CHARLIE,
+        ]);
+        expect(await send(await hangingUpAt(test, zoe, 2))).toEqual({
+          ...NOTHING_WENT,
+          sent: [{ ref: letters[0]?.ref }],
+          stopped: 'server-unreachable',
+          mayHaveGone: 'one',
+          stoppedAt: { ref: letters[1]?.ref },
+        });
+        expect(zoe.delivered).toEqual([ALPHA.email, BRAVO.email]);
+        expect(problems()).toMatchObject([
+          { message: 'Sending mail stopped', fields: { failure: 'server-unreachable' } },
+        ]);
+        expect(logger.contains('nothing will be sent twice')).toBe(false);
+      });
+
+      it('[failure-contract] says that one letter may have gone when it could not be recorded', async (test) => {
+        const { zoe, letters, send, problems, logger } = await personWith(
+          test,
+          [ALPHA, BRAVO],
+          fullAfterLetter,
+        );
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          stopped: 'disk-full',
+          mayHaveGone: 'one',
+          stoppedAt: { ref: letters[0]?.ref },
+        });
+        expect(zoe.delivered).toEqual([ALPHA.email]);
+        expect(problems()).toMatchObject([{ fields: { failure: 'disk-full', code: 28 } }]);
+        expect(logger.contains('marker')).toBe(false);
+      });
+
+      it.for(['421 4.3.2 marker', '502 5.5.2 marker'] as const)(
+        '[failure-contract] says that one letter may have gone when it could not be recorded, also when the mail server then ends the connection with "%s"',
+        async (quitAnswer, test) => {
+          const { zoe, letters, send, problems, logger } = await personWith(
+            test,
+            [ALPHA, BRAVO],
+            fullAfterLetter,
+          );
+          await zoe.replaceSmtp({ quitAnswer });
+          expect(await send()).toEqual({
+            ...NOTHING_WENT,
+            stopped: 'disk-full',
+            mayHaveGone: 'one',
+            stoppedAt: { ref: letters[0]?.ref },
+          });
+          expect(zoe.delivered).toEqual([ALPHA.email]);
+          expect(problems()).toMatchObject([{ fields: { failure: 'disk-full' } }]);
+          expect(logger.contains('marker')).toBe(false);
+        },
+      );
+
+      it('[failure-contract] says that one letter may have gone when upstream was cut off in the middle of it', async (test) => {
+        const { zoe, letters, gateway } = await personWith(test, [ALPHA, BRAVO]);
+        const controller = new AbortController();
+        // Takes everything, and answers nothing any more once it has the first letter.
+        const relay = createServer((client) => {
+          const server = connect(zoe.smtp.port, zoe.smtp.host);
+          client.pipe(server);
+          server.on('data', (data) => {
+            if (zoe.delivered.length === 0) client.write(data);
+            else controller.abort();
+          });
+          client.on('error', () => server.destroy());
+          client.on('close', () => server.destroy());
+          server.on('error', () => client.destroy());
+        });
+        test.onTestFinished(() => {
+          relay.close();
+        });
+        await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
+        const { waiting } = await gateway.readRecord(person);
+        expect(
+          await gateway.sendQueued(
+            person,
+            sendingBy(zoe, (relay.address() as AddressInfo).port),
+            { approved: waiting, acceptFirstLetterWarning: true },
+            heldUntil(controller.signal),
+          ),
+        ).toEqual({
+          ...NOTHING_WENT,
+          stopped: 'interrupted',
+          mayHaveGone: 'one',
+          stoppedAt: { ref: letters[0]?.ref },
+        });
+        expect(zoe.delivered).toEqual([ALPHA.email]);
+      });
+
+      it('[failure-contract] stops at a sending limit, with that letter not gone', async (test) => {
+        const { zoe, letters, send } = await personWith(test, [ALPHA, BRAVO]);
+        await zoe.replaceSmtp({ limitSubjectsContaining: letters[1]?.ref ?? '' });
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          sent: [{ ref: letters[0]?.ref }],
+          stopped: 'sending-limit',
+          mayHaveGone: 'none',
+          stoppedAt: { ref: letters[1]?.ref },
+        });
+      });
+
+      it('[failure-contract] does not call it a sending limit when the mail server only postpones one address, and the others go once that letter is off the queue', async (test) => {
+        const { zoe, letters, send, gateway, logger } = await personWith(test, [
+          ALPHA,
+          BRAVO,
+          CHARLIE,
+        ]);
+        const bravo = letters[1]?.ref ?? '';
+        await zoe.replaceSmtp({
+          recipientAnswer: (address) =>
+            address === BRAVO.email
+              ? '450 4.1.2 marker: Recipient address rejected: Domain not found'
+              : undefined,
+        });
+        const atBravo = {
+          stopped: 'refused-for-now',
+          mayHaveGone: 'none',
+          stoppedAt: { ref: bravo },
+        };
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          sent: [{ ref: letters[0]?.ref }],
+          ...atBravo,
+        });
+        expect(await send()).toEqual({ ...NOTHING_WENT, ...atBravo });
+        const letter = (await gateway.readRecord(person)).waiting.find(({ ref }) => ref === bravo);
+        if (letter === undefined) throw new Error('Expected the letter');
+        await gateway.setAside(person, letter, NEVER_STOPS);
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          sent: [{ ref: letters[2]?.ref }],
+          mayHaveGone: 'none',
+        });
+        expect(logger.contains('marker')).toBe(false);
+      });
+
+      it.for([
+        ['454 4.7.0 Temporary authentication failure', 'sending-limit'],
+        ['421 4.7.0 Try again later', 'sending-limit'],
+        ['550 5.7.0 Too many login attempts, try again later', 'sending-limit'],
+        ['534 5.7.9 Application-specific password required', 'wrong-password'],
+        ['535 5.7.8 Not accepted', 'wrong-password'],
+      ] as const)(
+        '[failure-contract] a login that gets "%s" stops with %s',
+        async ([loginAnswer, stopped], test) => {
+          const { zoe, send } = await personWith(test, [ALPHA]);
+          await zoe.replaceSmtp({ loginAnswer });
+          expect(await send()).toEqual({ ...NOTHING_WENT, stopped, mayHaveGone: 'none' });
+        },
+      );
+
+      it('[failure-contract] stops at an address that the mail server cannot take, and the others go once that letter is off the queue', async (test) => {
+        const { zoe, letters, send, gateway } = await personWith(test, [ALPHA, BRAVO, CHARLIE]);
+        const bravo = letters[1]?.ref ?? '';
+        zoe.editState(({ requests, brokers }) => {
+          Object.assign(brokers[String(requests[bravo]?.['broker'])] ?? {}, {
+            email: 'datenschütz@bravo.example.org',
+          });
+        });
+        const stopped = 'address-not-supported';
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          sent: [{ ref: letters[0]?.ref }],
+          stopped,
+          mayHaveGone: 'none',
+          stoppedAt: { ref: bravo },
+        });
+        // Upstream comes to it again each time.
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          stopped,
+          mayHaveGone: 'none',
+          stoppedAt: { ref: bravo },
+        });
+        const letter = (await gateway.readRecord(person)).waiting.find(({ ref }) => ref === bravo);
+        if (letter === undefined) throw new Error('Expected the letter');
+        await gateway.setAside(person, letter, NEVER_STOPS);
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          sent: [{ ref: letters[2]?.ref }],
+          mayHaveGone: 'none',
+        });
+        expect(zoe.delivered).toEqual([ALPHA.email, CHARLIE.email]);
+      });
+
+      it('[failure-contract] says when another run holds the folder, and changes nothing', async (test) => {
+        const { zoe, gateway, send } = await personWith(test, [ALPHA]);
+        await zoe.addBroker(BRAVO);
+        const letters = zoe.start('letters');
+        await vi.waitFor(() => {
+          expect(letters.output()).toContain('Write to them anyway? (y/N)');
+        }, 10_000);
+        const before = zoe.savedState;
+        expect(await send()).toEqual({ ...NOTHING_WENT, stopped: 'busy', mayHaveGone: 'none' });
+        expect(await gateway.readReplies(person, zoe.mailbox, HELD)).toEqual({
+          ...NOTHING_READ,
+          stopped: 'busy',
+        });
+        expect(zoe.savedState).toBe(before);
+        expect(zoe.delivered).toEqual([]);
+        letters.closeInput();
+        await letters.finished;
+      });
+
+      it('[failure-contract] says when it does not trust the mail server, and gives it no password', async (test) => {
+        const { zoe, gateway, send } = await personWith(test, [ALPHA]);
+        // The certificates of others.
+        const { certificates } = await Person.create(upstream.python, test.onTestFinished);
+        writeFileSync(zoe.certificates, readFileSync(certificates));
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          stopped: 'bad-certificate',
+          mayHaveGone: 'none',
+        });
+        expect(await gateway.readReplies(person, zoe.mailbox, HELD)).toEqual({
+          ...NOTHING_READ,
+          stopped: 'bad-certificate',
+        });
+        expect(zoe.delivered).toEqual([]);
+      });
+
+      it('[mail-contract] keeps nothing of a read that could not be saved, and reads the same mail the next time', async (test) => {
+        const { zoe, gateway, letters } = await personWith(test, [ALPHA], fullAfterMail);
+        const ref = letters[0]?.ref ?? '';
+        await zoe.call('fdb_mark_sent', { refs: ref });
+        zoe.receive({ from: ALPHA.email, subject: `Re: ${ref}`, body: 'We received it.' });
+        const before = zoe.savedState;
+        expect(await gateway.readReplies(person, zoe.mailbox, HELD)).toEqual({
+          ...NOTHING_READ,
+          stopped: 'disk-full',
+        });
+        expect(zoe.savedState).toBe(before);
+        expect(await zoe.checkInbox()).toMatchObject({ replies: [{ ref, kind: 'received' }] });
+      });
+
+      it('[mail-contract] tells of a reply that upstream recorded but left out of its answer, because it could not write the draft', async (test) => {
+        const { zoe, gateway, letters } = await personWith(test, [ALPHA], fullOnce);
+        const ref = letters[0]?.ref ?? '';
+        await zoe.call('fdb_mark_sent', { refs: ref });
+        const body = 'Please send a copy of your government-issued photo ID.';
+        zoe.receive({ from: ALPHA.email, subject: `Re: ${ref}`, body });
+        expect(await gateway.readReplies(person, zoe.mailbox, HELD)).toEqual({
+          ...NOTHING_READ,
+          replies: [{ ref, kind: 'wants_id' }],
+        });
+        expect((await gateway.readRecord(person)).waiting).toEqual([]);
+        // It is read by now, so no later look tells of it.
+        expect(await zoe.checkInbox()).toMatchObject({ new_replies: 0 });
+      });
+
+      it('[mail-contract] says for how much mail it was cut off after upstream had counted it as read', async (test) => {
+        const { zoe, gateway, letters } = await personWith(test, [ALPHA], killedAfterReading);
+        const ref = letters[0]?.ref ?? '';
+        await zoe.call('fdb_mark_sent', { refs: ref });
+        zoe.receive({ from: ALPHA.email, subject: `Re: ${ref}`, body: 'We received it.' });
+        zoe.receive({ from: ALPHA.email, subject: 'Hello', body: 'Marker.' });
+        zoe.receive({ from: 'other@example.net', subject: `Re: ${ref}`, body: 'We received it.' });
+        expect(await gateway.readReplies(person, zoe.mailbox, HELD)).toEqual({
+          ...NOTHING_READ,
+          replies: [{ ref, kind: 'received' }],
+          unconfirmed: [{}, {}],
+          stopped: 'mailbox-not-read',
+        });
+        // No later look tells of them.
+        expect(await zoe.checkInbox()).toMatchObject({ new_replies: 0 });
+      });
+
+      it('[mail-contract] reads the mailboxes that exist, and names those that do not', async (test) => {
+        const { zoe, gateway, letters } = await personWith(test, [ALPHA]);
+        const ref = letters[0]?.ref ?? '';
+        await zoe.call('fdb_mark_sent', { refs: ref });
+        zoe.receive({ from: ALPHA.email, subject: `Re: ${ref}`, body: 'We received it.' });
+        zoe.receive({ from: 'other@example.net', subject: `Re: ${ref}`, body: 'We received it.' });
+        const { mailbox } = zoe;
+        const settings = { ...mailbox.settings, mailboxes: ['INBOX', 'Archive'] };
+        expect(await gateway.readReplies(person, { ...mailbox, settings }, HELD)).toMatchObject({
+          replies: [{ ref, kind: 'received' }],
+          unconfirmed: [{ ref }],
+          foldersNotFound: ['Archive'],
+        });
+      });
+
+      it('[isolation-rule-6] the password is in no log entry, no result and no file, whatever happens', async (test) => {
+        const { zoe, gateway, letters, send, logger } = await personWith(test, [ALPHA, BRAVO]);
+        const marker = 'marker-of-a-wrong-password';
+        const wrong = { ...zoe.mailbox, password: new Secret(marker) };
+        const right = zoe.mailbox.password.reveal();
+        const results: unknown[] = [];
+        results.push(await send(wrong), await gateway.readReplies(person, wrong, HELD));
+        results.push(await send(), await gateway.readReplies(person, zoe.mailbox, HELD));
+        expect(zoe.delivered).toHaveLength(letters.length);
+        const files = readdirSync(zoe.home, { recursive: true, withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8'));
+        expect(files.length).toBeGreaterThan(1);
+        for (const secret of [marker, right]) {
+          expect(JSON.stringify(results)).not.toContain(secret);
+          expect(logger.contains(secret)).toBe(false);
+          expect(files.join('\n')).not.toContain(secret);
+        }
+      });
+    },
+  );
