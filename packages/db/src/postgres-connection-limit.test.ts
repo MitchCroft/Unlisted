@@ -1,6 +1,6 @@
 import { createServer, Socket, type AddressInfo } from 'node:net';
 import { inspect } from 'node:util';
-import { asAccountId } from '@unlisted/core';
+import { ProblemError, asAccountId } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from './open-database.js';
@@ -70,10 +70,11 @@ describe('[connection-limit] a Postgres server that accepts a connection and nev
     firstAnswer = answer;
     await withConnection(async (connection) => {
       const error = await failureOf(preparePostgres(connection, APP));
-      expect(error.message).toBe('no connection to Postgres within 0.2 seconds');
-      // The server repeats only errors of this kind to the operator. See `start-server.ts`.
-      expect(error.constructor).toBe(Error);
-      expect(error).not.toHaveProperty('code');
+      expect(error).toBeInstanceOf(ProblemError);
+      expect(error).toMatchObject({
+        problemCode: 'START-09',
+        message: 'no connection to Postgres within 0.2 seconds',
+      });
     });
   });
 
@@ -89,7 +90,10 @@ describe('[connection-limit] a Postgres server that accepts a connection and nev
     await vi.advanceTimersByTimeAsync(29_000);
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect((await failure).message).toBe('no connection to Postgres within 30 seconds');
+    expect(await failure).toMatchObject({
+      problemCode: 'START-09',
+      message: 'no connection to Postgres within 30 seconds',
+    });
   });
 
   it('has the system check after 30 quiet seconds whether a connection still works', async () => {

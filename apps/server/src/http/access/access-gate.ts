@@ -8,6 +8,7 @@ import type {
   RouteOptions,
 } from 'fastify';
 import {
+  ProblemError,
   asAccountId,
   asPersonId,
   type AccessService,
@@ -68,6 +69,9 @@ export interface AccessGateDependencies {
   readonly logger: Logger;
 }
 
+/** The log of a start that fails shows only what is marked as the app's own. For whoever adds a route. */
+const startProblem = (message: string): ProblemError => new ProblemError('APP-01', message);
+
 /**
  * The one place that decides whether a request may reach its handler (docs/design.md, Isolation
  * rules, rule 2). Handlers never do their own check. Install it before any route or plug-in.
@@ -100,7 +104,7 @@ export function installAccessGate(
     // Fastify would still serve a route added from an onReady hook, without any hooks, if the
     // caller swallowed its error. Throwing here stops the route before it reaches the router.
     if (checked) {
-      throw new Error(`${route.url} was added after the start-up check of routes`);
+      throw startProblem(`${route.url} was added after the start-up check of routes`);
     }
     const record: RegisteredRoute = {
       url: route.url,
@@ -127,7 +131,7 @@ export function installAccessGate(
         // Fastify would refuse it as well, but a route with several methods only after it had added
         // some of them.
         registered.delete(record);
-        throw new Error(`${taken} ${record.url} was already added`);
+        throw startProblem(`${taken} ${record.url} was already added`);
       }
       record.declared = copyDeclaration(route);
       route.handler = onlyIfPassed(route.handler, passed);
@@ -169,7 +173,7 @@ export function installAccessGate(
     done(
       problems.length === 0
         ? undefined
-        : new Error(`The server cannot start:\n- ${problems.join('\n- ')}`),
+        : startProblem(`The server cannot start:\n- ${problems.join('\n- ')}`),
     );
   });
 

@@ -29,6 +29,11 @@ const KNOWN = [
   'START-13: This machine does not have the address in LISTEN_ADDRESS',
   'START-14: Unlisted cannot listen, for another reason',
   'START-15: DATABASE_URL is not an address that Unlisted can use',
+  'START-16: Another version of Unlisted has upgraded the database',
+  'START-17: Another start of Unlisted is not finished yet',
+  'START-18: The Postgres user of Unlisted lacks a right, or does not see the tables',
+  'START-19: The Postgres database needs a backup before it can be upgraded',
+  'START-20: Data in the database belongs to something that is gone',
 ];
 
 describe('[error-codes] the list of codes', () => {
@@ -64,6 +69,14 @@ describe('[error-codes] an error with a code', () => {
     expect(error).toBeInstanceOf(Error);
     expect(error.message).toBe('made-up message');
     expect(problemCodeOf(error)).toBe('START-07');
+  });
+
+  it('keeps only what it is given about the error that it stands for', () => {
+    const origin = { error: 'MadeUpError', code: 'EACCES' };
+    const error = new ProblemError('START-09', 'made-up message', origin);
+    expect(error.origin).toEqual(origin);
+    expect(error).not.toHaveProperty('cause');
+    expect(new ProblemError('START-07', 'made-up message').origin).toBeUndefined();
   });
 
   it('can be of a more specific class', () => {

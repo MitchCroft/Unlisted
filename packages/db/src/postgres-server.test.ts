@@ -1,7 +1,7 @@
 import { cp } from 'node:fs/promises';
 import { connect as connectSocket, createServer, type AddressInfo, type Socket } from 'node:net';
 import { inspect } from 'node:util';
-import { asAccountId } from '@unlisted/core';
+import { ProblemError, asAccountId, type ProblemCode } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 import { sql } from 'drizzle-orm';
 import pg from 'pg';
@@ -22,6 +22,7 @@ import {
   POSTGRES_NAMES_IN_USE,
   addMigration,
   keepFirstMigrations,
+  ownWords,
   readJournal,
   seedAccounts,
   wholeDatabase,
@@ -114,6 +115,23 @@ describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', ()
     });
   });
 
+  it('is not asked for TLS with a word that is wrong, whether it has TLS or not', async () => {
+    await withServerDatabase(async (_connect, url) => {
+      const start = async (option: string, value: string): Promise<void> => {
+        const address = new URL(url);
+        address.searchParams.set(option, value);
+        const logger = new RecordingLogger();
+        await (await openDatabase({ url: address.href, ...APP, logger })).close();
+      };
+      for (const word of ['require', 'prefer', 'false']) {
+        await expect(start('ssl', word)).rejects.toMatchObject(
+          ownWords('START-15', 'Write sslmode=disable instead'),
+        );
+      }
+      await start('sslmode', 'disable');
+    });
+  });
+
   it('leaves everything as it was when a migration fails at the commit', async () => {
     await withTempFolder(async (migrationsFolder) => {
       await withServerDatabase(async (connect) => {
@@ -143,8 +161,8 @@ describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', ()
       await connection.db.execute('CREATE TABLE other (version integer)');
       await connection.db.execute('CREATE INDEX database_version ON other (version)');
       const backup = (): Promise<void> => Promise.reject(new Error('the backup step ran'));
-      await expect(preparePostgres(connection, { ...APP, backup })).rejects.toThrow(
-        'The name database_version is already used by something else',
+      await expect(preparePostgres(connection, { ...APP, backup })).rejects.toMatchObject(
+        ownWords('START-10', 'The name database_version is already used by something else'),
       );
     });
   });
@@ -159,7 +177,9 @@ describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', ()
         const backup = (): Promise<void> => Promise.reject(new Error('the backup step ran'));
         await expect(
           preparePostgres(connect(), { ...APP, migrationsFolder, backup }),
-        ).rejects.toThrow('The table database_version has been changed (columns: applied_at)');
+        ).rejects.toMatchObject(
+          ownWords('START-10', 'The table database_version has been changed (columns: applied_at)'),
+        );
       });
     });
   });
@@ -219,8 +239,12 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
   const noBackup = (): Promise<void> => Promise.reject(new Error('the backup step ran'));
   const backup = (): Promise<void> => Promise.resolve();
 
-  /** The error of a start that changed nothing. Without a backup step in `options`, none may run. */
+  /**
+   * The error of a start that changed nothing, which has to be one that the log shows. Without a backup
+   * step in `options`, none may run.
+   */
   async function refused(
+    problemCode: ProblemCode,
     admin: pg.Client,
     connection: PostgresConnection,
     options: Partial<PostgresPrepareOptions> = {},
@@ -232,8 +256,8 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
       ...options,
     }).catch((reason: unknown) => reason);
     expect(await wholeDatabase(admin)).toEqual(before);
-    // The server hides a message with quotes, because it may come from a library.
-    expect(String(error)).not.toContain('"');
+    expect(error).toBeInstanceOf(ProblemError);
+    expect(error).toMatchObject({ problemCode });
     return error;
   }
 
@@ -248,7 +272,7 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
         await admin.connect();
         try {
           await admin.query(create);
-          const shown = await refusal(admin, connect());
+          const shown = await refusal('START-10', admin, connect());
           expect(shown).toContain(message);
           expect(shown).not.toMatch(/marker|61400000000/);
         } finally {
@@ -275,7 +299,9 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
   ])('says what is in the way when its user may not read %s', async (_case, create) => {
     await withOrdinaryUser(async ({ admin, connectAsUser }) => {
       await admin.query(`GRANT CREATE ON SCHEMA public TO PUBLIC; ${create}`);
-      const shown = await refusal(admin, connectAsUser());
+      const error = await refused('START-18', admin, connectAsUser());
+      expect(error).toHaveProperty('origin', { error: 'PostgresQueryError', code: '42501' });
+      const shown = String(error);
       expect(shown).toContain('The Postgres user that Unlisted connects as may not read');
       expect(shown).toContain('use a database of its own for Unlisted');
       expect(shown).not.toContain('query failed');
@@ -292,7 +318,7 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
       );
       await preparePostgres(connectAsUser(), APP);
       await admin.query(`REVOKE CREATE ON SCHEMA public FROM ${user}; ${hide}`);
-      const shown = await refusal(admin, connectAsUser(searchPath));
+      const shown = await refusal('START-18', admin, connectAsUser(searchPath));
       expect(shown).toContain('cannot see its table database_version');
       expect(shown).toContain('Correct the search path or the rights of the user');
     });
@@ -362,7 +388,7 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
         CREATE SCHEMA own AUTHORIZATION ${user};
         CREATE TABLE public.database_version (label text);
       `);
-      expect(await refusal(admin, connectAsUser('own,public'))).toContain(
+      expect(await refusal('START-10', admin, connectAsUser('own,public'))).toContain(
         'The table database_version has no version column',
       );
     });
@@ -398,7 +424,7 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
           CREATE SCHEMA own AUTHORIZATION ${user};
           CREATE SCHEMA AUTHORIZATION ${user};
         `);
-        const shown = await refusal(admin, connectAsUser(searchPath));
+        const shown = await refusal('START-18', admin, connectAsUser(searchPath));
         expect(shown).toContain('Its tables have to be in the schema public');
         expect(shown).toContain('Put public first in the search path');
         expect(shown).not.toContain(user);
@@ -416,7 +442,7 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
     async (searchPath, change) => {
       await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
         await admin.query(`DROP SCHEMA drizzle CASCADE; ${change}`);
-        const shown = await refusal(admin, connectAsUser(searchPath));
+        const shown = await refusal('START-18', admin, connectAsUser(searchPath));
         expect(shown).toContain('If Unlisted has used this database before');
         expect(shown).toContain('Restore a backup');
       });
@@ -435,7 +461,7 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
             END LOOP;
           END $$;
         `);
-        const shown = await refusal(admin, connectAsUser(searchPath));
+        const shown = await refusal('START-10', admin, connectAsUser(searchPath));
         expect(shown).toContain('version number does not match its migration history');
         expect(shown).toContain('Restore a backup');
       });
@@ -482,7 +508,7 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
   ])('says so when an upgrade does not find the tables: %s', async (_case, version, change) => {
     await withAppDatabase(version, async ({ admin, connectAsUser }) => {
       await admin.query(change);
-      const shown = await refusal(admin, connectAsUser('own'));
+      const shown = await refusal('START-18', admin, connectAsUser('own'));
       expect(shown).toContain('does not find the tables that this upgrade changes: job');
       expect(shown).toContain('Correct the search path');
       await preparePostgres(connectAsUser('own,public'), { ...APP, backup });
@@ -518,7 +544,7 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
               GRANT ${kind} ON ALL TABLES IN SCHEMA public, drizzle TO ${user};
               GRANT ${kind} ON ALL SEQUENCES IN SCHEMA drizzle TO ${user}`,
       );
-      const shown = await refusal(admin, connectAsUser());
+      const shown = await refusal('START-18', admin, connectAsUser());
       // Later migrations may alter more tables, which come after these.
       expect(shown).toContain(`may not do what this upgrade needs. It lacks: ${missing}`);
       expect(shown).not.toContain('query failed');
@@ -541,11 +567,11 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
           GRANT USAGE ON SCHEMA own TO ${user};
         `);
         const upgrade = { migrationsFolder: later };
-        expect(await refusal(admin, connectAsUser('public'), upgrade)).toContain(
+        expect(await refusal('START-18', admin, connectAsUser('public'), upgrade)).toContain(
           'It lacks: CREATE on the schema public.',
         );
         // The name of another schema can say something about another program.
-        expect(await refusal(admin, connectAsUser('own,public'), upgrade)).toContain(
+        expect(await refusal('START-18', admin, connectAsUser('own,public'), upgrade)).toContain(
           'It lacks: CREATE on the first schema of its search path.',
         );
         await admin.query(`GRANT CREATE ON SCHEMA public TO ${user}`);
@@ -616,12 +642,11 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
           // The user owns the tables, but a new index also needs this right.
           await admin.query(`REVOKE CREATE ON SCHEMA public FROM ${user}`);
           const upgrade = { migrationsFolder: later, backup };
-          const error = await refused(admin, connectAsUser(), upgrade);
+          const error = await refused('START-18', admin, connectAsUser(), upgrade);
           expect(String(error)).toContain(
             `may not do what this upgrade needs. It was refused at: ${step}. The upgrade was undone`,
           );
-          expect(error).toHaveProperty('cause', expect.any(PostgresQueryError));
-          expect(error).toHaveProperty('cause.code', '42501');
+          expect(error).toHaveProperty('origin', { error: 'PostgresQueryError', code: '42501' });
         });
       });
     },
@@ -651,7 +676,7 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
       await admin.query(`CREATE ROLE ${owner}; GRANT ${owner} TO ${user} WITH INHERIT FALSE`);
       try {
         await admin.query(`ALTER TABLE job OWNER TO ${owner}`);
-        expect(await refusal(admin, connectAsUser())).toContain(
+        expect(await refusal('START-18', admin, connectAsUser())).toContain(
           'It lacks: ownership of the table job',
         );
       } finally {
@@ -701,14 +726,14 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
   ])('says plainly that another program may be in the way of a step: %s', async (create, code) => {
     await withAppDatabase(2, async ({ admin, connectAsUser, user }) => {
       await admin.query(`SET ROLE ${user}; ${create}; RESET ROLE`);
-      const error = await refused(admin, connectAsUser('own,public'), { backup });
+      const error = await refused('START-10', admin, connectAsUser('own,public'), { backup });
       expect(String(error)).toMatch(
         new RegExp(`stopped at a step that does not fit this database \\(${code}\\): \\w+ .*job`),
       );
       expect(String(error)).toContain('The upgrade was undone');
       expect(String(error)).toContain('correct the search path');
       expect(String(error)).not.toContain('query failed');
-      expect(error).toHaveProperty('cause.code', code);
+      expect(error).toHaveProperty('origin', { error: 'PostgresQueryError', code });
       await preparePostgres(connectAsUser('public,own'), { ...APP, backup });
     });
   });
@@ -722,7 +747,7 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
       await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
         await admin.query('ALTER TABLE person SET SCHEMA own');
         const upgrade = { migrationsFolder: later, backup };
-        const shown = await refusal(admin, connectAsUser('public,own'), upgrade);
+        const shown = await refusal('START-10', admin, connectAsUser('public,own'), upgrade);
         expect(shown).toContain('a step that does not fit this database (42P01): ALTER TABLE job');
         expect(shown).toContain('moved out of the schema public: then move it back');
       });
@@ -738,7 +763,7 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
       await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
         await admin.query('CREATE TABLE later_pk (label text)');
         const upgrade = { migrationsFolder: later, backup };
-        expect(await refusal(admin, connectAsUser(), upgrade)).toContain(
+        expect(await refusal('START-10', admin, connectAsUser(), upgrade)).toContain(
           'a step that does not fit this database (42P07): CREATE TABLE later (',
         );
       });
@@ -758,7 +783,9 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
         // The app makes its table in the first schema, where the type is not in the way.
         await preparePostgres(connectAsUser('own,public'), { ...APP, backup });
         await preparePostgres(connectAsUser('own,public'), { ...APP, backup: noBackup });
-        expect(await refusal(admin, connectAsUser('public'))).toContain('cannot see its table');
+        expect(await refusal('START-18', admin, connectAsUser('public'))).toContain(
+          'cannot see its table',
+        );
       });
     });
   });
@@ -775,7 +802,7 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
         await preparePostgres(connectAsUser(), { ...APP, backup: noBackup });
         // Losing the history must not look like a new database and give an empty app.
         await admin.query('DROP SCHEMA drizzle CASCADE');
-        expect(await refusal(admin, connectAsUser())).toContain(
+        expect(await refusal('START-10', admin, connectAsUser())).toContain(
           'version number does not match its migration history',
         );
       });

@@ -2,10 +2,10 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
-import type { AccountId, PersonId } from '@unlisted/core';
+import type { AccountId, PersonId, ProblemCode } from '@unlisted/core';
 import { FakeClock, RecordingLogger } from '@unlisted/testing';
 import { drizzle } from 'drizzle-orm/pglite';
-import { afterAll, beforeAll } from 'vitest';
+import { afterAll, beforeAll, expect } from 'vitest';
 import { openDatabase, type SqliteAppDatabase } from './open-database.js';
 import type { PostgresConnection } from './postgres.js';
 import * as postgresSchema from './schema/postgres.js';
@@ -16,6 +16,15 @@ export const START = new Date('2026-12-29T00:00:00Z');
 
 /** What the app supplies when it opens a database, besides the database itself. */
 export const APP = { clock: new FakeClock(START), appVersion: '0.0.0-test' };
+
+/**
+ * What an error looks like whose message is the app's own. The log shows the message of no other error,
+ * so one that an operator has to read needs a code. See `docs/design.md`, Failures in the log.
+ */
+export const ownWords = (problemCode: ProblemCode, words: string): object => ({
+  problemCode,
+  message: expect.stringContaining(words) as string,
+});
 
 /** An in-memory SQLite database, opened the way the app opens one. */
 export async function openTestSqlite(): Promise<SqliteAppDatabase> {

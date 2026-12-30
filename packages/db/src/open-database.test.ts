@@ -4,7 +4,7 @@ import { inspect } from 'node:util';
 import { RecordingLogger } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { openDatabase, parseDatabaseUrl, type AppDatabase } from './open-database.js';
-import { APP, withTempFolder } from './test-support.js';
+import { APP, ownWords, withTempFolder } from './test-support.js';
 
 const open = (url: string): Promise<AppDatabase> =>
   openDatabase({ url, ...APP, logger: new RecordingLogger() });
@@ -30,14 +30,14 @@ describe('[configuration] DATABASE_URL', () => {
   it.each(['', 'sqlite:', 'sqlite://data/unlisted.db', 'mysql://user:synthetic-pass@db/x'])(
     'refuses %j without repeating it, because it may hold a password',
     (url) => {
-      let message = '';
+      let thrown: unknown;
       try {
         parseDatabaseUrl(url);
       } catch (error) {
-        message = String(error);
+        thrown = error;
       }
-      expect(message).toContain('DATABASE_URL must be');
-      expect(message).not.toContain('synthetic-pass');
+      expect(thrown).toMatchObject(ownWords('START-15', 'DATABASE_URL must be'));
+      expect(String(thrown)).not.toContain('synthetic-pass');
     },
   );
 
@@ -77,6 +77,92 @@ describe('[configuration] DATABASE_URL', () => {
       (reason: unknown) => reason,
     );
     const waited = new Promise((resolve) => setTimeout(resolve, 2_000, 'still waiting'));
-    expect(await Promise.race([outcome, waited])).toMatchObject({ code: 'ERR_SOCKET_BAD_PORT' });
+    expect(await Promise.race([outcome, waited])).toMatchObject({
+      ...ownWords('START-15', 'DATABASE_URL has a port that is out of range'),
+      origin: { code: 'ERR_SOCKET_BAD_PORT' },
+    });
+  });
+
+  it.each([
+    [
+      'a part that is not written for an address',
+      'made-up:made/up@db.example.org/x',
+      'TypeError',
+      'ERR_INVALID_URL',
+    ],
+    // Without a certificate the driver refuses this pair, in many words of its own.
+    [
+      'options that do not go together',
+      'db.example.org/x?uselibpqcompat=true&sslmode=verify-ca',
+      'Error',
+      undefined,
+    ],
+    [
+      'an option that the driver does not know',
+      'db.example.org/x?sslnegotiation=made-up',
+      'Error',
+      undefined,
+    ],
+  ])('refuses %s in the app’s own words', async (_what, rest, error, code) => {
+    const thrown: unknown = await open(`postgres://${rest}`).catch((reason: unknown) => reason);
+    expect(thrown).toMatchObject(
+      ownWords('START-15', 'DATABASE_URL begins as it should, but the rest cannot be used'),
+    );
+    expect(thrown).toHaveProperty('origin', code === undefined ? { error } : { error, code });
+    if (code !== undefined) expect(String(thrown)).toContain(`(${code})`);
+    expect(inspect(thrown, { depth: null, showHidden: true })).not.toMatch(/made|example|WARNING/);
+  });
+
+  it('refuses a certificate that is not there in the app’s own words', async () => {
+    await withTempFolder(async (folder) => {
+      const file = join(folder, 'made-up.crt');
+      const thrown: unknown = await open(
+        `postgres://made-up@db.example.org/x?sslrootcert=${file}`,
+      ).catch((reason: unknown) => reason);
+      expect(thrown).toMatchObject({
+        problemCode: 'START-15',
+        message: 'DATABASE_URL begins as it should, but the rest cannot be used (ENOENT)',
+        origin: { error: 'Error', code: 'ENOENT' },
+      });
+      const printed = inspect(thrown, { depth: null, showHidden: true });
+      expect(printed).not.toMatch(/made|example/);
+      expect(printed).not.toContain(folder);
+    });
+  });
+
+  // The driver takes any word that it does not know as a wish for TLS, also "false", and fails later.
+  it.each(['require', 'prefer', 'false', 'TRUE', 'made-up'])(
+    'refuses ssl=%s, and says what to write instead',
+    async (word) => {
+      const thrown: unknown = await open(
+        `postgres://user:synthetic-pass@127.0.0.1:1/x?ssl=${word}`,
+      ).catch((reason: unknown) => reason);
+      expect(thrown).toMatchObject({
+        problemCode: 'START-15',
+        message:
+          'DATABASE_URL has a value for ssl that cannot be used. Write sslmode=disable instead for a ' +
+          'connection without TLS, or sslmode=verify-full for one with TLS',
+      });
+      expect(inspect(thrown, { depth: null, showHidden: true })).not.toMatch(/synthetic|made-up/);
+    },
+  );
+
+  it.each([
+    'ssl=true',
+    'ssl=1',
+    'ssl=0',
+    'ssl=no-verify',
+    'ssl=',
+    'sslmode=disable',
+    'sslmode=require',
+    'sslmode=verify-full',
+    // With sslmode, the driver does not look at ssl.
+    'ssl=require&sslmode=disable',
+    'ssl=require&sslmode=verify-full',
+  ])('leaves an address with %s to the driver', async (options) => {
+    const thrown: unknown = await open(`postgres://user@127.0.0.1:1/x?${options}`).catch(
+      (reason: unknown) => reason,
+    );
+    expect(thrown).toHaveProperty('code', 'ECONNREFUSED');
   });
 });
