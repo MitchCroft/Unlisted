@@ -7,7 +7,6 @@ import {
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { asPersonId, asRequestRef } from '../ids.js';
-import type { UpstreamRecord } from '../ports/upstream.js';
 import { RequestReadModel } from '../requests/read-model.js';
 import { record, sent } from '../requests/test-support.js';
 import { ReplyKeeper, type ReadMail, type ReadReply } from './reply-keeper.js';
@@ -102,7 +101,7 @@ describe('[reply-text] what a look into the mailbox stores', () => {
   it('has no text, sender or subject while the switch is off, and the request still changes', async () => {
     const { keeper, repository, first, clock, logger } = world();
     const requests = new FakeRequestRepository();
-    let now: UpstreamRecord = record([sent('alpha')]);
+    let now = record([sent('alpha')]);
     const model = new RequestReadModel({
       gateway: { readRecord: () => Promise.resolve(now) },
       repository: requests,

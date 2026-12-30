@@ -1,0 +1,66 @@
+/** 12 months, as docs/design.md says. */
+export const DEFAULT_KEPT_FOR_DAYS = 365;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Content is noted this long before its time is over, so that a look once a week still notes it. */
+const NOTED_BEFORE_DAYS = 8;
+/** Content goes only when this much time lies between the look that noted it and a later one. */
+const NOTED_FOR_DAYS = 3;
+/** No shorter, or the time between the two looks would decide and not the setting. */
+const FEWEST_DAYS = 7;
+const MOST_DAYS = 36_500;
+
+/** One look for content that is too old. */
+export interface RetentionLook {
+  readonly now: Date;
+  /** What was stored before this is too old. */
+  readonly oldBefore: Date;
+  /** What was stored before this is too old soon. */
+  readonly oldSoonBefore: Date;
+  /** What was noted no later than this can go. */
+  readonly notedUntil: Date;
+}
+
+const daysBefore = (time: Date, days: number): Date => new Date(time.getTime() - days * DAY_MS);
+
+export const isKeptFor = (days: number): boolean =>
+  Number.isSafeInteger(days) && days >= FEWEST_DAYS && days <= MOST_DAYS;
+
+export const lookAt = (now: Date, keptForDays: number): RetentionLook => ({
+  now,
+  oldBefore: daysBefore(now, keptForDays),
+  oldSoonBefore: daysBefore(now, keptForDays - NOTED_BEFORE_DAYS),
+  notedUntil: daysBefore(now, NOTED_FOR_DAYS),
+});
+
+/** The two times by which a look decides. Undefined where there is none, or what is stored is no time. */
+export interface ContentAge {
+  readonly storedAt: Date | undefined;
+  readonly notedAt: Date | undefined;
+}
+
+/**
+ * What a look does with a reply that has content.
+ *
+ * Deleting cannot be undone, and the clock of a computer can be wrong by years, for example after its
+ * battery was empty. So one look alone deletes nothing: an earlier one has to have noted that the time is
+ * nearly over. A clock that is wrong for a few hours notes too much, and the next look with the right time
+ * takes that back.
+ */
+export function retentionStep(
+  { storedAt, notedAt }: ContentAge,
+  { now, oldBefore, oldSoonBefore, notedUntil }: RetentionLook,
+):
+  | 'delete'
+  /** Write down that its time is nearly over. */
+  | 'note'
+  /** Take that back. */
+  | 'forget-note'
+  /** Nobody can tell how old it is. Its time begins again, so that it goes at some point. */
+  | 'start-again'
+  | 'leave' {
+  if (storedAt === undefined) return 'start-again';
+  if (storedAt >= oldSoonBefore) return notedAt === undefined ? 'leave' : 'forget-note';
+  if (notedAt === undefined || notedAt > now) return 'note';
+  return storedAt < oldBefore && notedAt <= notedUntil ? 'delete' : 'leave';
+}

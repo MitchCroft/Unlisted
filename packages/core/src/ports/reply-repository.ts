@@ -1,0 +1,111 @@
+import type { PersonId, RequestRef } from '../ids.js';
+import type { Reply, ReplyContent, ReplyId, ReplySummary } from '../replies/reply.js';
+import type { RetentionLook } from '../replies/retention.js';
+import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
+
+/** A mail that was looked at. */
+export interface SeenMail {
+  /**
+   * Its Message-ID, or what upstream's record has in place of one. Undefined for a text that is in no
+   * mailbox, which nobody can tell from another one like it: it is stored each time.
+   */
+  readonly mailId: string | undefined;
+  /** Undefined for a mail that is no reply. Then only that somebody looked at it is remembered. */
+  readonly reply: NewReply | undefined;
+}
+
+export interface NewReply {
+  readonly id: ReplyId;
+  readonly ref: RequestRef;
+  readonly receivedAt: Date;
+  /** The time for which the content is kept begins here. */
+  readonly storedAt: Date;
+  readonly kind: string;
+  /** Undefined when the mail could not be read. */
+  readonly content: ReplyContent | undefined;
+}
+
+/** A stored reply that cannot be read: where the damage is, and never what is there. */
+export interface ReplyDamage {
+  /** Undefined where these are damaged as well. */
+  readonly id: ReplyId | undefined;
+  readonly ref: RequestRef | undefined;
+  /** The table and the column, for example `reply.received_at`. */
+  readonly place: string;
+}
+
+export interface ReplyList {
+  /** Oldest first. Those of the same moment are in the order in which they were stored. */
+  readonly replies: readonly ReplySummary[];
+  /** What is not among them because it cannot be read. */
+  readonly damaged: readonly ReplyDamage[];
+}
+
+/** Something stored about the replies to a person is damaged. Holds no stored value. */
+export class UnreadableReplyError extends DatabaseError {
+  readonly code = UNREADABLE_VALUE;
+
+  constructor(
+    readonly personId: PersonId,
+    readonly place: string,
+  ) {
+    super('What is stored about a reply cannot be read');
+  }
+}
+
+/** What came of switching the keeping of content off. */
+export type StoppedKeeping =
+  | { readonly stopped: true }
+  /** Nothing was changed: so many replies have content, and that are more than somebody agreed to. */
+  | { readonly stopped: false; readonly replies: number };
+
+/**
+ * The replies of companies, and which mails were looked at.
+ *
+ * It does not check who may see what: ask `AccessService` first. Except for `removeOld`, every method
+ * names one person, and nothing of another one is ever read or changed, also not with the id of their
+ * reply. Each method reads one state of the database, and saves all of its change or nothing. Everything
+ * here goes when the person is deleted. Errors never repeat a stored value.
+ */
+export interface ReplyRepository {
+  /**
+   * Those of these mails that nobody has looked at yet, in the same order. The app never forgets one, also
+   * not after the content of its reply was deleted, because upstream never forgets one either.
+   */
+  notLookedAt(personId: PersonId, mailIds: readonly string[]): Promise<readonly string[]>;
+  /**
+   * Remembers these mails and stores their replies. A mail that was looked at before is left alone, so
+   * several processes can bring the same one at the same moment. The content is left out when the person
+   * wants none to be kept.
+   *
+   * Answers with the ids of the replies that were stored now, or undefined when there is no such person.
+   * Fails with an `UnreadableReplyError` when nobody can tell whether the person wants content to be kept.
+   */
+  add(personId: PersonId, mails: readonly SeenMail[]): Promise<readonly ReplyId[] | undefined>;
+  /** All replies of a person, or those to one request, without their content. */
+  list(personId: PersonId, ref?: RequestRef): Promise<ReplyList>;
+  /**
+   * Undefined for the id of somebody else's reply, as for one that never was. Fails with an
+   * `UnreadableReplyError` when the reply is damaged.
+   */
+  find(personId: PersonId, id: ReplyId): Promise<Reply | undefined>;
+  /** The first time stays. False when the person has no such reply. */
+  markRead(personId: PersonId, id: ReplyId, readAt: Date): Promise<boolean>;
+  /**
+   * Whether the content of new replies is kept. Undefined when there is no such person. Fails with an
+   * `UnreadableReplyError` when that is damaged. Setting it again repairs it.
+   */
+  keepsContent(personId: PersonId): Promise<boolean | undefined>;
+  /** Does not bring back what was deleted. False when there is no such person. */
+  startKeeping(personId: PersonId): Promise<boolean>;
+  /**
+   * Keeps no content from now on and deletes what there is, in one step. Changes nothing when more than
+   * `atMost` replies have content. Undefined when there is no such person.
+   */
+  stopKeeping(personId: PersonId, atMost: number): Promise<StoppedKeeping | undefined>;
+  /**
+   * Deletes the content that is too old, of all people, as `retentionStep` says for each. Answers with
+   * how many replies lost theirs.
+   */
+  removeOld(look: RetentionLook): Promise<number>;
+}

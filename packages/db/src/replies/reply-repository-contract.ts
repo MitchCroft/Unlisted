@@ -67,8 +67,10 @@ export const reply = (id: string, ref = 'alpha', more: Partial<NewReply> = {}): 
 });
 
 /** A mail with this reply, and an id of its own. */
-export const mail = (its: NewReply | undefined, mailId = `<${its?.id ?? 'other'}@example.org>`) =>
-  ({ mailId, reply: its }) satisfies SeenMail;
+export const mail = (
+  its: NewReply | undefined,
+  mailId = `<${its?.id ?? 'other'}@example.org>`,
+): SeenMail => ({ mailId, reply: its });
 
 /** What `find` gives for it. */
 const stored = (its: NewReply): Reply => ({
@@ -183,7 +185,7 @@ export function describeReplyRepositoryContract(
         const mails = Array.from({ length: 1_203 }, (_, index) =>
           mail(reply(`r${String(index).padStart(4, '0')}`)),
         );
-        const ids = mails.map((each) => each.reply.id);
+        const ids = mails.map((each) => each.reply?.id);
         expect(await repository.add(ann, mails)).toEqual(ids);
         expect(await idsOf(ann)).toEqual(ids);
         expect(await repository.add(ann, mails)).toEqual([]);

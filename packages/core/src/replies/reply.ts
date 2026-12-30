@@ -1,0 +1,68 @@
+import type { RequestRef } from '../ids.js';
+
+declare const brand: unique symbol;
+/** The app's own id of a stored reply. It is random and says nothing about the mail. */
+export type ReplyId = string & { readonly [brand]: 'ReplyId' };
+export const asReplyId = (value: string): ReplyId => value as ReplyId;
+
+/**
+ * What the company wrote, and never an attachment. A stranger decided what is in it: show it as plain
+ * text, follow no link in it, and never put it into a log or an error.
+ */
+export interface ReplyContent {
+  /** As the mail names it. Anybody can write anything here. */
+  readonly sender: string;
+  readonly subject: string;
+  readonly text: string;
+  /** Only the start of the text is here. The whole mail is in the mailbox. */
+  readonly isCut: boolean;
+  /** The mail had an attachment. It is only in the mailbox. */
+  readonly hasAttachments: boolean;
+}
+
+/** Why there is no content. The mail may still be in the mailbox. */
+export type NoContentBecause =
+  /** The mail could not be read again after upstream had read it. */
+  | 'not-fetched'
+  /** The person wants no text of replies to be kept. */
+  | 'switched-off'
+  /** It was deleted after the time for which text is kept. */
+  | 'too-old';
+
+/** That a company answered. This stays for as long as the person does, also without the content. */
+export interface ReplySummary {
+  readonly id: ReplyId;
+  readonly ref: RequestRef;
+  /** When the mail came. For a mail without a date that can be right, when the app looked. */
+  readonly receivedAt: Date;
+  /** What upstream took it to mean, in its own word. It can be wrong, and it can be a new word. */
+  readonly kind: string;
+  /** When somebody first said that it is read. Undefined until then. */
+  readonly readAt: Date | undefined;
+  readonly content: 'kept' | NoContentBecause;
+}
+
+export interface Reply extends Omit<ReplySummary, 'content'> {
+  readonly content: ReplyContent | NoContentBecause;
+}
+
+/** What upstream acts on, or what needs nothing. A person has to read any other reply. */
+const UNDERSTOOD: ReadonlySet<string> = new Set([
+  'bounced',
+  'done',
+  'moved',
+  'no_record',
+  'received',
+  'refused',
+  'suppressed',
+  'use_form',
+  'wants_details',
+  'wants_id',
+]);
+
+/**
+ * Whether the reply waits for somebody to read it, because the app cannot tell what it asks for: it is
+ * `unclear`, wants a link opened, or is of a kind that a later upstream version brought.
+ */
+export const waitsToBeRead = ({ kind, readAt }: Pick<ReplySummary, 'kind' | 'readAt'>): boolean =>
+  readAt === undefined && !UNDERSTOOD.has(kind);

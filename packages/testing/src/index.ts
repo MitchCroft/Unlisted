@@ -5,6 +5,7 @@ export * from './fake-job-repository.js';
 export * from './fake-open-jobs.js';
 export * from './fake-person-folders.js';
 export * from './fake-person-repository.js';
+export * from './fake-reply-repository.js';
 export * from './fake-request-repository.js';
 export * from './fake-timers.js';
 export * from './never-stops.js';

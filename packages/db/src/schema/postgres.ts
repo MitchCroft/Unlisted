@@ -22,6 +22,7 @@ import type {
   JobArguments,
   JobKind,
   JobState,
+  NoContentBecause,
   PersonRight,
   ReminderProgress,
   StartingSet,
@@ -115,6 +116,7 @@ export const person = pgTable(
     profileVersion: integer('profile_version').notNull().default(0),
     startingSet: text('starting_set').$type<StartingSet>().notNull().default('people-search'),
     workContacts: flag('work_contacts').notNull().default(false),
+    keepsReplies: flag('keeps_replies').notNull().default(true),
     reviewMode: text('review_mode').notNull(),
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),
@@ -368,16 +370,34 @@ export const reply = pgTable(
       .notNull()
       .references(() => person.id, { onDelete: 'cascade' }),
     requestRef: text('request_ref').notNull(),
+    number: integer('number').notNull().default(0),
     receivedAt: time('received_at').notNull(),
+    storedAt: time('stored_at').notNull(),
     class: text('class').notNull(),
-    sender: text('sender').notNull(),
-    subject: text('subject').notNull(),
-    text: text('text').notNull(),
+    readAt: time('read_at'),
+    oldNotedAt: time('old_noted_at'),
+    noContentBecause: text('no_content_because').$type<NoContentBecause>(),
+    isCut: flag('is_cut').notNull().default(false),
+    hasAttachments: flag('has_attachments').notNull().default(false),
+    sender: text('sender'),
+    subject: text('subject'),
+    text: text('text'),
   },
   (table) => [
     index('reply_request_idx').on(table.personId, table.requestRef),
-    index('reply_received_idx').on(table.receivedAt),
+    index('reply_stored_idx').on(table.storedAt),
   ],
+);
+
+export const seenMail = pgTable(
+  'seen_mail',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    mail: text('mail').notNull(),
+  },
+  (table) => [primaryKey({ name: 'seen_mail_pk', columns: [table.personId, table.mail] })],
 );
 
 export const auditEvent = pgTable(

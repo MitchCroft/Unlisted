@@ -45,6 +45,7 @@ const ENTITIES = [
   'read_model',
   'reply',
   'request_view',
+  'seen_mail',
 ];
 
 interface TableShape {
@@ -195,11 +196,13 @@ describe.each([
       personId,
       requestRef: 'req-1',
       receivedAt: START,
+      storedAt: START,
       class: 'done',
       sender: 'broker@example.org',
       subject: 'Synthetic',
       text: 'Synthetic reply',
     });
+    await db.insert(schema.seenMail).values({ personId, mail: 'synthetic' });
     await db.insert(schema.auditEvent).values({
       id: 'audit-1',
       personId,
@@ -221,6 +224,7 @@ describe.each([
       schema.letter,
       schema.readModel,
       schema.reply,
+      schema.seenMail,
     ]) {
       expect(await db.select().from(table)).toEqual([]);
     }
