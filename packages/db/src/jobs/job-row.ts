@@ -56,6 +56,9 @@ export function queued(job: NewJob): NewJob & { state: 'queued'; sequence: SQL<n
   return { ...job, state: 'queued', sequence: nextSequence };
 }
 
+/** Both databases write the row again, also when no value in it changes. */
+export const unchanged = { beat: sql<number>`beat` };
+
 export function started({ mark, startedAt }: JobClaim): {
   state: 'running';
   startedAt: Date;

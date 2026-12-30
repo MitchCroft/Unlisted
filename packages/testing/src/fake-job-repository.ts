@@ -79,16 +79,17 @@ export class FakeJobRepository implements JobRepository {
   }
 
   claimNext({ mark, startedAt, except }: JobClaim): Promise<Job | undefined> {
-    const [next] = [...this.entries.values()]
-      .filter(({ job }) => job.state === 'queued' && !except.includes(job.personId))
-      .filter((entry) => this.isFirstOfPerson(entry))
-      .sort((a, b) => this.lastTurn(a) - this.lastTurn(b) || a.sequence - b.sequence);
+    const next = this.nextInTurn(except);
     if (next === undefined) return Promise.resolve(undefined);
     next.job = { ...next.job, state: 'running', startedAt };
     next.sequence = this.nextSequence();
     next.mark = mark;
     next.beat = 0;
     return Promise.resolve(structuredClone(next.job));
+  }
+
+  tryToSave(except: readonly PersonId[]): Promise<boolean> {
+    return Promise.resolve(this.nextInTurn(except) !== undefined);
   }
 
   listRunning(): Promise<readonly RunningJob[]> {
@@ -119,6 +120,14 @@ export class FakeJobRepository implements JobRepository {
   private running({ id, mark }: JobStart): Entry | undefined {
     const entry = this.entries.get(id);
     return entry?.job.state === 'running' && entry.mark === mark ? entry : undefined;
+  }
+
+  private nextInTurn(except: readonly PersonId[]): Entry | undefined {
+    const [next] = [...this.entries.values()]
+      .filter(({ job }) => job.state === 'queued' && !except.includes(job.personId))
+      .filter((entry) => this.isFirstOfPerson(entry))
+      .sort((a, b) => this.lastTurn(a) - this.lastTurn(b) || a.sequence - b.sequence);
+    return next;
   }
 
   private nextSequence(): number {

@@ -264,6 +264,32 @@ export function describeJobRepositoryContract(
       expect(await claim(jobs, { except: [cleo] })).toBe('job-1');
     });
 
+    it('saves the next job once more, and nothing about the queue changes', async () => {
+      await add(newJob('job-1', ann), newJob('job-2', ben), newJob('job-3', ann));
+      const before = await jobs.find(ann, id('job-1'));
+      for (let time = 0; time < 3; time += 1) expect(await jobs.tryToSave([])).toBe(true);
+      expect(await others.find(ann, id('job-1'))).toEqual(before);
+      expect(await others.listRunning()).toEqual([]);
+      expect(await claim(others)).toBe('job-1');
+      expect(await others.listRunning()).toEqual([{ ...start('job-1'), beat: 0 }]);
+      expect(await jobs.tryToSave([])).toBe(true);
+      expect(await claim()).toBe('job-2');
+    });
+
+    it('saves nothing once more when no job can start now', async () => {
+      expect(await jobs.tryToSave([])).toBe(false);
+      await add(newJob('job-1', ann), newJob('job-2', ann));
+      expect(await jobs.tryToSave([ann])).toBe(false);
+      await claim();
+      await jobs.beat(start('job-1'));
+      expect(await jobs.tryToSave([])).toBe(false);
+      expect(await jobs.listRunning()).toEqual([{ ...start('job-1'), beat: 1 }]);
+      await claimAll();
+      await done(id('job-1'));
+      await claimAll();
+      expect(await jobs.tryToSave([])).toBe(false);
+    });
+
     it('takes nothing from somebody whose start has another mark', async () => {
       await add(newJob('job-1', ann));
       await claim(jobs, { mark: 'mark-new' });

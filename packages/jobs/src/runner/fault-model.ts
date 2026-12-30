@@ -32,6 +32,8 @@ export interface Plan {
   readonly apps: 1 | 2;
   /** Faults of the app that starts first, second and so on. After a crash another app starts. */
   readonly faults: readonly (Fault | undefined)[];
+  /** One more, in the app that starts first. */
+  readonly alsoInFirst?: Fault;
 }
 
 export interface Result {
@@ -61,10 +63,10 @@ const CALL_ENDS_WITHIN = 5 * SECOND;
  * The handler does what `JobHold` asks for: it makes a call only after a yes from `confirm`. Says
  * which rules were broken on the way, and whether the queue still works afterwards.
  */
-export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
+export async function runWithFaults({ apps, faults, alsoInFirst }: Plan): Promise<Result> {
   const world = new World();
   const broken: string[] = [];
-  const reached = new Set<number>();
+  const reached = new Set<Fault>();
   const given: JobId[] = [];
   /** Jobs of which one run got to its end. */
   const complete = new Set<JobId>();
@@ -76,8 +78,9 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
 
   // What nothing in the app can prevent, as decision 0008 says. An app knows what it has started, but
   // not what another one has, or it did itself before it was started again.
+  const planned = [...faults, alsoInFirst];
   const has = (...any: Fault['what'][]): boolean =>
-    faults.some((fault) => fault !== undefined && any.includes(fault.what));
+    planned.some((fault) => fault !== undefined && any.includes(fault.what));
   const losesStart = has(
     'confirmed, then lost with the last start',
     'confirmed, then lost with the last start, and the app started again',
@@ -123,9 +126,9 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
   let started = 0;
   const startApp = (): void => {
     const number = started;
-    const fault = faults[number];
+    const own = [faults[number], number === 0 ? alsoInFirst : undefined];
     started += 1;
-    let count = 0;
+    const counts = new Map<Method, number>();
     world.startApp({
       handlersOf: (app) => ({ prepare: handlerOf(app) }),
       prepare: (app) => {
@@ -143,10 +146,11 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
             if (undo !== undefined && answer !== undefined) undoLastStart = undo;
             return answer;
           };
-          if (method === fault?.method) count += 1;
-          const late = world.timers.now() > FAULTS_UNTIL;
-          if (method !== fault?.method || count !== fault.call || late) return call();
-          reached.add(number);
+          const count = (counts.get(method) ?? 0) + 1;
+          counts.set(method, count);
+          const fault = own.find((one) => one?.method === method && one.call === count);
+          if (fault === undefined || world.timers.now() > FAULTS_UNTIL) return call();
+          reached.add(fault);
           switch (fault.what) {
             case 'refused':
               throw new Error('refused');
@@ -227,7 +231,7 @@ export async function runWithFaults({ apps, faults }: Plan): Promise<Result> {
     if (state !== 'done') broken.push(`afterwards ${id} is ${String(state)}`);
   }
   return {
-    reached: faults.every((fault, i) => fault === undefined || reached.has(i)),
+    reached: planned.every((fault) => fault === undefined || reached.has(fault)),
     broken,
     exceptions,
   };

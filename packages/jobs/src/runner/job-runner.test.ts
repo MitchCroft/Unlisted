@@ -1154,6 +1154,154 @@ describe('[job-cycle] a database that does not answer for long', () => {
     for (const id of ['job-1', 'job-2', 'job-3']) expect(await world.state(id)).toBe('done');
   });
 
+  /** Without its standby server, Postgres saves a change and does not say so. The app then gives it up. */
+  it.each([
+    ['are saved', true],
+    ['are not saved', false],
+  ])(
+    'loses 2 waiting jobs at most in an hour in which changes %s but not answered',
+    async (_what, isSaved) => {
+      const world = new World();
+      const people = [ann, ben, cleo];
+      const all = Array.from({ length: 40 }, (_, i) => `job-${String(i + 1)}`);
+      const queue = (from: number, to: number): Promise<unknown> =>
+        Promise.all(all.slice(from, to).map((id, i) => world.queue(id, people[i % 3] ?? ann)));
+      await queue(0, 30);
+      const app = world.startApp({
+        handlers: {
+          prepare: {
+            run: async (job, hold) => {
+              const over = new Promise<void>((resolve) => {
+                hold.stop.addEventListener('abort', () => {
+                  resolve();
+                });
+              });
+              await Promise.race([world.handler.run(job, hold), over]);
+              return { outcome: 'done' };
+            },
+          },
+        },
+      });
+      await world.pass(SECOND);
+      expect(world.handler.started).toHaveLength(2);
+
+      const counter = new Counter();
+      const changes: readonly Method[] = [
+        'claimNext',
+        'tryToSave',
+        'beat',
+        'finish',
+        'failAbandoned',
+      ];
+      app.interference = counter.counting(async (method, call) => {
+        if (!changes.includes(method)) return call();
+        const undo = world.repository.remember();
+        const answer = await call();
+        // A change that finds nothing to change is a query that only reads.
+        if (answer === undefined || answer === false) return answer;
+        if (!isSaved) undo();
+        await wait(world, MINUTE);
+        throw new Error('no answer in time');
+      });
+      await world.pass(HOUR / 2);
+      // The queue gets shorter and longer meanwhile.
+      await queue(30, 40);
+      await world.pass(HOUR / 2);
+      expect(world.handler.started).toHaveLength(2);
+      expect(counter.most).toBeLessThanOrEqual(3);
+      const lost = async (): Promise<string[]> => {
+        const states = await Promise.all(all.map((id) => world.state(id)));
+        const started: readonly string[] = world.handler.started;
+        return all.filter((id, i) => states[i] !== 'queued' && !started.includes(id));
+      };
+      expect((await lost()).length).toBeLessThanOrEqual(isSaved ? 2 : 0);
+
+      app.interference = passOn;
+      // What is out has to come back first.
+      await world.pass(MINUTE + 5 * SECOND);
+      expect(world.handler.started.length).toBeGreaterThan(2);
+      const ended = new Set(world.handler.runs.slice(0, 2));
+      for (let time = 0; time < 100; time += 1) {
+        for (const run of world.handler.runs) if (!ended.has(run)) run.end();
+        await world.pass(5 * SECOND);
+      }
+      await world.pass(5 * MINUTE);
+      const { started } = world.handler;
+      expect(new Set(started).size).toBe(started.length);
+      expect(started.length + (await lost()).length).toBe(all.length);
+    },
+  );
+
+  it('does not lose a job that comes later in the same outage, after the queue was empty', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const app = world.startApp({
+      prepare: (one) => {
+        one.interference = async (method, call) => {
+          const answer = await call();
+          if (method === 'listRunning' || answer === undefined || answer === false) return answer;
+          await wait(world, MINUTE);
+          throw new Error('no answer in time');
+        };
+      },
+    });
+    await world.pass(5 * MINUTE);
+    expect(await world.state('job-1')).toBe('failed');
+    await world.queue('job-2', ben);
+    await world.pass(30 * MINUTE);
+    expect(await world.state('job-2')).toBe('queued');
+    app.interference = passOn;
+    await world.pass(75 * SECOND);
+    expect(world.handler.started).toEqual(['job-2']);
+  });
+
+  it('does not say that all is well while the only waiting job is locked by its own try', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    await world.queue('job-2', ben);
+    let isLocked = false;
+    world.startApp({
+      prepare: (app) => {
+        app.interference = async <T>(method: Method, call: () => Promise<T>): Promise<T> => {
+          // Postgres skips a job that is locked, and it stays locked until its change is answered.
+          if (method === 'tryToSave' && isLocked) return false as T;
+          const answer = await call();
+          if (method === 'listRunning' || answer === undefined || answer === false) return answer;
+          if (method === 'tryToSave') isLocked = true;
+          await wait(world, MINUTE);
+          if (method === 'tryToSave') isLocked = false;
+          throw new Error('no answer in time');
+        };
+      },
+    });
+    await world.pass(HOUR);
+    expect(await world.state('job-2')).toBe('queued');
+    const messages = world.logger.entries.map(({ message }) => message);
+    expect(messages).not.toContain('The job queue works again');
+  });
+
+  it('says that the queue works again when no job waits after a lost answer', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    let isLost = false;
+    world.startApp({
+      prepare: (app) => {
+        app.interference = async (method, call) => {
+          const answer = await call();
+          if (method !== 'claimNext' || isLost) return answer;
+          isLost = true;
+          return new Promise(() => undefined);
+        };
+      },
+    });
+    await world.pass(10 * MINUTE);
+    expect(world.logger.entries.map(({ message }) => message)).toEqual([
+      expect.stringContaining('did not answer a call for the job queue'),
+      'The job queue works again',
+      expect.stringContaining('A job was cut off'),
+    ]);
+  });
+
   it('has no more than 3 calls out when that happens while jobs run', async () => {
     const world = new World();
     await world.queue('job-1', ann);
@@ -1242,11 +1390,11 @@ describe('[job-cycle] a database that does not answer for long', () => {
     release();
     await world.pass(3 * SECOND);
     expect(world.handler.started).toEqual(['job-1']);
-    // No wait, and no question whether the database answers at all.
+    // No wait, and no try whether the database saves changes.
     await world.queue('job-2', ben);
     await world.pass(3 * SECOND);
     expect(world.handler.started).toEqual(['job-1', 'job-2']);
-    expect(counter.calls.get('listRunning')).toBeUndefined();
+    expect(counter.calls.get('tryToSave')).toBeUndefined();
   });
 
   it('does not say that it stands still while late jobs run in all places', async () => {

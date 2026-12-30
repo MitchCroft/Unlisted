@@ -11,6 +11,7 @@ import type {
   JobRepository,
   JobStart,
   Logger,
+  PersonId,
   Timers,
 } from '@unlisted/core';
 import { AbandonedJobs } from './abandoned-jobs.js';
@@ -71,8 +72,16 @@ export class JobRunner {
   private readonly runs = new Set<Promise<unknown>>();
   /** Claims without an answer, also those that were given up. Each keeps a place for its job. */
   private readonly claims = new Set<Promise<boolean>>();
-  /** Above 0 after a claim that was not answered in time. */
+  /**
+   * Above 0 after a claim that was not answered in time, until a job has been claimed again. As long as
+   * that is so, each claim comes only after the database has saved a change that costs no job.
+   */
   private claimWaitMs = 0;
+  /**
+   * How many of these changes have no answer. Each keeps a place too, so that a running job always finds
+   * one of the few calls free for its signs of life.
+   */
+  private tries = 0;
   /** No claim before this, by `Timers`. */
   private claimAgainAt = 0;
   private loops: readonly Promise<void>[] = [];
@@ -161,15 +170,31 @@ export class JobRunner {
   }
 
   private async startWaitingJobs(): Promise<boolean> {
-    const { repository, timers } = this.parts;
     const mayClaim = (): boolean => !this.stopping && this.freePlaces() > 0;
-    if (!mayClaim() || timers.now() < this.claimAgainAt) return false;
-    // First see whether the database answers at all.
-    if (this.claimWaitMs > 0) {
-      await this.answers.ask(() => repository.listRunning());
+    if (!mayClaim() || this.parts.timers.now() < this.claimAgainAt) return false;
+    if (this.claimWaitMs > 0 && !(await this.savesChanges())) {
+      // While an earlier try is out, its job is locked and was skipped. So this no says nothing.
+      return this.tries === 0;
     }
     while (mayClaim()) if (!(await this.startNextJob())) break;
     return true;
+  }
+
+  /**
+   * Whether the database saves changes again, tried with the job that would be claimed. A claim that is
+   * not answered costs a job, and this does not. Fails when there is no answer in time. False when no
+   * job can start now: then nothing was tried, and there is nothing to claim either.
+   */
+  private savesChanges(): Promise<boolean> {
+    return this.answers.ask(() => {
+      this.tries += 1;
+      return this.parts.repository.tryToSave(this.busyPeople()).finally(() => (this.tries -= 1));
+    });
+  }
+
+  /** Nobody whom this process still works for may get a job, whatever the database says about theirs. */
+  private busyPeople(): readonly PersonId[] {
+    return [...new Set([...this.held.values()].map(({ job }) => job.personId))];
   }
 
   /** False when no job can start now. */
@@ -180,7 +205,8 @@ export class JobRunner {
         this.claims.add(claim);
         return claim;
       });
-      this.claimWaitMs = 0;
+      // A claim that found no job changed nothing, so its answer does not show that changes are saved.
+      if (claimed) this.claimWaitMs = 0;
       return claimed;
     } catch (error) {
       if (error instanceof NoAnswerError) {
@@ -198,8 +224,7 @@ export class JobRunner {
     if (this.stopping) return false;
     const { repository, clock, ids } = this.parts;
     const mark = ids.newId();
-    // Nobody whom this process still works for, whatever the database says about their job.
-    const except = [...new Set([...this.held.values()].map(({ job }) => job.personId))];
+    const except = this.busyPeople();
     try {
       const job = await repository.claimNext({ mark, startedAt: clock.now(), except });
       if (job !== undefined) this.take(job, mark);
@@ -213,7 +238,7 @@ export class JobRunner {
 
   private freePlaces(): number {
     const running = [...this.held.values()].filter((held) => held.takesPlace());
-    return this.limits.jobsAtOnce - running.length - this.claims.size;
+    return this.limits.jobsAtOnce - running.length - this.claims.size - this.tries;
   }
 
   /** Holds a claimed job until its end is saved. */
