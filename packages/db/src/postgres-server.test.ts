@@ -32,6 +32,9 @@ import {
  * Opt-in: needs a real Postgres server and a user that may create databases. Each test makes a
  * database of its own and removes it. For example:
  * UNLISTED_TEST_POSTGRES_URL=postgres://postgres@127.0.0.1:5432/postgres npx vitest run packages/db
+ *
+ * The server needs `fsync` and `full_page_writes` on, as they are by default. With `-c fsync=off`, which
+ * is common for tests, the app warns at every start, and the tests that expect no warning fail.
  */
 const serverUrl = process.env['UNLISTED_TEST_POSTGRES_URL'];
 const alice = asAccountId('account-alice');
