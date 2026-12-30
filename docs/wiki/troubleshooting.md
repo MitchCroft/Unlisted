@@ -362,11 +362,14 @@ It shows an address as `192.168.1.20/24`. In `LISTEN_ADDRESS`, leave out the par
 
 ### START-15: DATABASE_URL is not an address that Unlisted can use
 
-**What it means.** `DATABASE_URL` says where the database is. It has to be `sqlite:` and the path of a file, or an address that begins with `postgres://`. If `reason` says that the address begins as it should, the mistake is after that. The code in brackets says more:
+**What it means.** `DATABASE_URL` says where the database is. It has to be `sqlite:` and the path of a file, or an address that begins with `postgres://`. If it does begin like that, `reason` says what is wrong after it:
 
-- `ERR_INVALID_URL`: the app cannot tell the parts of the address apart. Mostly there is a special character in the password, or the port is not a number up to 65535.
-- `ENOENT` or `EACCES`: the address names a file with a certificate, and the app does not find it or may not read it.
-- No code: the password has a `%` that is not written as `%25`, or an option after the `?` is wrong or lacks another one that belongs to it.
+- It has an `@` after the first `/`, `?` or `#`: mostly there is such a character in the password, written as it is. The app would then take a part of the password for the name of the server, and ask the network where that is. So it stops before it asks anybody.
+- The port is out of range: it is not a number from 1 to 65535.
+- The rest cannot be used. The code in brackets says more:
+  - `ERR_INVALID_URL`: the app cannot tell the parts of the address apart. Mostly the port is not a number up to 65535, or there is a special character in the password.
+  - `ENOENT` or `EACCES`: the address names a file with a certificate, and the app does not find it or may not read it.
+  - No code: the password has a `%` that is not written as `%25`, or an option after the `?` is wrong or lacks another one that belongs to it.
 
 **How to check.** Compare your value with these. If it is in a file, look in the file that `DATABASE_URL_FILE` names:
 
@@ -377,6 +380,8 @@ It shows an address as `192.168.1.20/24`. In `LISTEN_ADDRESS`, leave out the par
 - An empty value does not work. The app does not take the default then, so that it never begins with a new, empty database by mistake.
 
 **How to fix it.** Correct the address. Some characters in a password have to be written in another way: `%40` for `@`, `%2F` for `/`, `%23` for `#`, `%3F` for `?`, `%3A` for `:` and `%25` for `%`. For Postgres with TLS, put `?sslmode=verify-full` after the name of the database. If you made its certificate yourself, add `&sslrootcert=` and the path of the file with the certificate that signed it.
+
+If the name of your database has an `@`, write the server and the user after the `?`, as in `postgres:///my@database?host=postgres&port=5432&user=unlisted&password=…`. There, a password also needs `%26` for `&` and `%2B` for `+`.
 
 If you have used the app before, do not take the setting out: without it, the app makes a new SQLite file in the folder `data`.
 

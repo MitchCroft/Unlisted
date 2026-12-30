@@ -557,7 +557,9 @@ describe('[error-codes] a database that stops the start', () => {
     // A password that is not written for an address, and a port that cannot be one.
     'postgres://app:made/up@db.example.org/x',
     'postgres://app:made#up@db.example.org/x',
+    'postgres://app:made@up/word@db.example.org/x',
     'postgres://app@db.example.org:99999/x',
+    'postgres://app@db.example.org/x?port=99999',
   ])('has an address in a wrong form: %j', async (databaseUrl) => {
     expect(await codeOf(databaseUrl)).toBe('START-15');
   });
