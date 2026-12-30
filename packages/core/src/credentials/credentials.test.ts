@@ -1,4 +1,8 @@
-import { FakeCredentialRepository, SequentialIdGenerator } from '@unlisted/testing';
+import {
+  FakeCredentialRepository,
+  RecordingLogger,
+  SequentialIdGenerator,
+} from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { asAccountId, asPersonId } from '../ids.js';
 import type { SecretBox, SecretContext } from '../ports/secret-box.js';
@@ -40,10 +44,12 @@ const mailbox = { id: undefined, kind: 'smtp', preset: undefined, settings };
 
 function setUp(box: SecretBox = new TestBox(), repository = new FakeCredentialRepository()) {
   repository.addChannel(alice, 'channel-1');
+  const logger = new RecordingLogger();
   return {
     repository,
+    logger,
     store: new CredentialStore(repository, box, new SequentialIdGenerator()),
-    reader: new CredentialReader(repository, box),
+    reader: new CredentialReader(repository, box, logger),
   };
 }
 
@@ -212,7 +218,7 @@ describe('[key-loss] secrets sealed with another key', () => {
 
     const box = new TestBox();
     const store = new CredentialStore(repository, box, new SequentialIdGenerator());
-    const reader = new CredentialReader(repository, box);
+    const reader = new CredentialReader(repository, box, new RecordingLogger());
     const states = async (from: CredentialStore) =>
       (await from.listMailConnections(first)).map(({ secretState }) => secretState);
     const stored = await repository.listMailConnections(first);
@@ -240,6 +246,146 @@ describe('[key-loss] secrets sealed with another key', () => {
       throw new TypeError('a bug');
     };
     await expect(store.channelSecretState(alice, 'channel-1')).rejects.toThrow('a bug');
+  });
+});
+
+describe('[secret-storage] the log about a stored secret that does not open', () => {
+  /** Opens everything until `key` says otherwise. Its error holds what the log must not. */
+  class KeyedBox extends TestBox {
+    key: 'right' | 'wrong' | 'broken' = 'right';
+
+    override open(sealed: string, context: SecretContext): string {
+      const plaintext = super.open(sealed, context);
+      const words = `marker-key does not open ${sealed}, which holds ${plaintext}`;
+      if (this.key === 'wrong') throw new SecretUnreadableError(words);
+      if (this.key === 'broken') throw new TypeError(words);
+      return plaintext;
+    }
+  }
+
+  const MESSAGE =
+    'A stored password or token does not open with this SECRET_KEY. If the key was changed by ' +
+    'mistake, put the old one back, and it works again. If only this one does not open, the ' +
+    'stored value is damaged and has to be entered again';
+  const warning = (belongsTo: string, id: string) => ({
+    level: 'warn',
+    message: MESSAGE,
+    fields: { problemCode: 'KEY-01', belongsTo, id },
+  });
+
+  async function withSecrets() {
+    const box = new KeyedBox();
+    const parts = setUp(box);
+    const save = async (personId: typeof first) =>
+      parts.store.saveMailConnection({ ...mailbox, personId, secret: new Secret(PASSWORD) });
+    const one = await save(first);
+    const two = await save(second);
+    await parts.store.saveChannelSecret(alice, 'channel-1', new Secret('marker-token'));
+    return { ...parts, box, one, two };
+  }
+
+  it('says once for a mailbox and once for a channel what to do, and nothing secret', async () => {
+    const { box, reader, repository, logger, one } = await withSecrets();
+    box.key = 'wrong';
+    const opened = await reader.openMailConnection(first, one.id);
+    expect(opened?.credential).toEqual({ state: 'reconnect' });
+    expect(await reader.openChannelSecret(alice, 'channel-1')).toEqual({ state: 'reconnect' });
+    // This is all there is, so nothing about a value or a length is in it either.
+    expect(logger.entries).toEqual([
+      warning('mailbox', one.id),
+      warning('notification channel', 'channel-1'),
+    ]);
+    const [stored] = await repository.listMailConnections(first);
+    const sealed = stored?.sealedSecret ?? '';
+    expect(sealed).not.toBe('');
+    for (const text of ['marker', sealed, 'example.org']) {
+      expect(logger.contains(text), text).toBe(false);
+    }
+  });
+
+  it('is not repeated by further jobs, but each secret has its own entry', async () => {
+    const { box, reader, logger, one, two } = await withSecrets();
+    box.key = 'wrong';
+    for (let job = 0; job < 3; job += 1) {
+      await reader.openMailConnection(first, one.id);
+      await reader.openMailConnection(second, two.id);
+      await reader.openChannelSecret(alice, 'channel-1');
+    }
+    expect(logger.entries).toEqual([
+      warning('mailbox', one.id),
+      warning('mailbox', two.id),
+      warning('notification channel', 'channel-1'),
+    ]);
+  });
+
+  it('comes again when the secret has opened in between', async () => {
+    const { box, reader, logger, one, two } = await withSecrets();
+    const openBoth = async (key: typeof box.key) => {
+      box.key = key;
+      await reader.openMailConnection(first, one.id);
+      await reader.openMailConnection(second, two.id);
+    };
+    await openBoth('wrong');
+    box.key = 'right';
+    await reader.openMailConnection(first, one.id);
+    await openBoth('wrong');
+    expect(logger.entries).toEqual([
+      warning('mailbox', one.id),
+      warning('mailbox', two.id),
+      warning('mailbox', one.id),
+    ]);
+  });
+
+  it('comes again for a new secret when the old one was found to be taken away', async () => {
+    const { box, reader, store, logger, one } = await withSecrets();
+    box.key = 'wrong';
+    await reader.openMailConnection(first, one.id);
+    await store.removeMailSecret(first, one.id);
+    const opened = await reader.openMailConnection(first, one.id);
+    expect(opened?.credential).toEqual({ state: 'none' });
+    await store.saveMailConnection({
+      ...mailbox,
+      id: one.id,
+      personId: first,
+      secret: new Secret(PASSWORD),
+    });
+    await reader.openMailConnection(first, one.id);
+    expect(logger.entries).toEqual([warning('mailbox', one.id), warning('mailbox', one.id)]);
+  });
+
+  it('keeps a mailbox and a channel with the same id apart', async () => {
+    const { box, reader, store, repository, logger, one } = await withSecrets();
+    repository.addChannel(alice, one.id);
+    await store.saveChannelSecret(alice, one.id, new Secret(PASSWORD));
+    box.key = 'wrong';
+    await reader.openMailConnection(first, one.id);
+    await reader.openChannelSecret(alice, one.id);
+    expect(logger.entries).toEqual([
+      warning('mailbox', one.id),
+      warning('notification channel', one.id),
+    ]);
+  });
+
+  it('has nothing about a secret that opens, that was never stored or that is not there', async () => {
+    const { reader, store, repository, logger, one } = await withSecrets();
+    const input = { ...mailbox, personId: first, secret: undefined };
+    const { id } = await store.saveMailConnection(input);
+    repository.addChannel(alice, 'channel-2');
+    await reader.openMailConnection(first, one.id);
+    await reader.openMailConnection(first, id);
+    await reader.openMailConnection(first, 'missing');
+    await reader.openChannelSecret(alice, 'channel-1');
+    await reader.openChannelSecret(alice, 'channel-2');
+    await reader.openChannelSecret(alice, 'missing');
+    expect(logger.entries).toEqual([]);
+  });
+
+  it('leaves another failure to whoever handles it', async () => {
+    const { box, reader, logger, one } = await withSecrets();
+    box.key = 'broken';
+    await expect(reader.openMailConnection(first, one.id)).rejects.toThrow(TypeError);
+    await expect(reader.openChannelSecret(alice, 'channel-1')).rejects.toThrow(TypeError);
+    expect(logger.entries).toEqual([]);
   });
 });
 

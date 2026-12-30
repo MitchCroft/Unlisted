@@ -8,10 +8,11 @@ import {
   Secret,
   asAccountId,
   asPersonId,
+  type Logger,
   type SecretBox,
 } from '@unlisted/core';
 import { credentialRepositoryFor } from '@unlisted/db';
-import { FakeClock, SequentialIdGenerator } from '@unlisted/testing';
+import { FakeClock, RecordingLogger, SequentialIdGenerator } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 // The package keeps these to itself. The app always migrates with the shipped steps, so only the
 // package's own tools can make a database that is waiting for a later one.
@@ -70,7 +71,8 @@ async function withStoredSecrets(
     readonly connectionId: string;
     readonly run: (statement: string) => void;
     readonly storeWith: (other: SecretBox) => CredentialStore;
-    readonly readerWith: (other: SecretBox) => CredentialReader;
+    readonly readerWith: (other: SecretBox, logger?: Logger) => CredentialReader;
+    readonly sealedValues: () => readonly string[];
   }) => Promise<void>,
 ): Promise<void> {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'unlisted-secrets-')));
@@ -146,7 +148,16 @@ async function withStoredSecrets(
           database.db.run(statement);
         },
         storeWith,
-        readerWith: (other) => new CredentialReader(repository, other),
+        readerWith: (other, logger = new RecordingLogger()) =>
+          new CredentialReader(repository, other, logger),
+        sealedValues: () => {
+          const { mailConnection, notificationChannel } = database.schema;
+          return [mailConnection, notificationChannel]
+            .flatMap((table) =>
+              database.db.select({ sealed: table.encryptedSecret }).from(table).all(),
+            )
+            .map(({ sealed }) => sealed ?? '');
+        },
       });
     } finally {
       await database.close();
@@ -243,6 +254,33 @@ describe('[key-loss] secrets stored with another key', () => {
 
       expect((await store.findMailConnection(first, connectionId))?.secretState).toBe('stored');
       expect(await store.channelSecretState(alice, 'channel-1')).toBe('stored');
+    });
+  });
+
+  it('[secret-storage] leave one warning each in the log, without the secret, the sealed value or a key', async () => {
+    await withStoredSecrets(box, async ({ readerWith, sealedValues, connectionId }) => {
+      const otherKey = Buffer.alloc(32, 8);
+      const logger = new RecordingLogger();
+      const reader = readerWith(new AesGcmSecretBox(otherKey), logger);
+      for (let job = 0; job < 2; job += 1) {
+        await reader.openMailConnection(first, connectionId);
+        await reader.openChannelSecret(alice, 'channel-1');
+      }
+      expect(logger.entries).toMatchObject([
+        { level: 'warn', fields: { belongsTo: 'mailbox', id: connectionId } },
+        { level: 'warn', fields: { belongsTo: 'notification channel', id: 'channel-1' } },
+      ]);
+
+      const written = Buffer.from(inspect(logger.entries, { depth: null, showHidden: true }));
+      const sealed = sealedValues();
+      expect(sealed).toHaveLength(2);
+      for (const value of sealed) expect(value).toMatch(/^v1\../);
+      const values = [PASSWORD, TOKEN, KEY.toString('latin1'), otherKey.toString('latin1')];
+      for (const value of [...values, ...sealed]) {
+        expect(formsOf(value).some((form) => written.includes(form))).toBe(false);
+      }
+      // What the crypto library says when it refuses the key.
+      expect(written.toString()).not.toMatch(/unable to authenticate|Unsupported state/);
     });
   });
 });
