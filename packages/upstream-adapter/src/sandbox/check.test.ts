@@ -1,4 +1,4 @@
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { anyCommand } from './any-command.test-helper.js';
@@ -48,7 +48,8 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] the check of the sand
   it.skipIf(landlock === 0).each([false, true])(
     'says which limits hold on this machine (weaker protection accepted: %s)',
     async (acceptWeaker) => {
-      const expected = { outcome: 'limited', files: true, ports: landlock >= 4, landlock };
+      const [ports, udp] = [landlock >= 4, landlock >= 10];
+      const expected = { outcome: 'limited', files: true, ports, udp, landlock };
       expect(await checkSandbox({ python, acceptWeaker })).toEqual(expected);
     },
   );
@@ -59,7 +60,7 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] the check of the sand
   ])('says for version %i of Landlock whether ports are limited: %s', async (version, ports) => {
     const kernel = { landlock: Math.min(version, landlock) };
     const found = await checkSandbox({ python: pythonOn(kernel), acceptWeaker: false });
-    expect(found).toMatchObject({ outcome: 'limited', files: true, ports });
+    expect(found).toMatchObject({ outcome: 'limited', files: true, ports, udp: false });
   });
 
   it('says what the system lacks, and that files are not limited once that is accepted', async () => {
@@ -72,6 +73,7 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] the check of the sand
       outcome: 'limited',
       files: false,
       ports: false,
+      udp: false,
       landlock: 0,
     });
   });
@@ -88,6 +90,11 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] the check of the sand
   it.each([
     ['ends well and says nothing', 'pass', 'an unexpected answer'],
     ['gives an answer of another shape', `print('{"files": 1}')`, 'an unexpected answer'],
+    [
+      'says nothing about UDP',
+      `print('{"files": true, "ports": true, "landlock": 7}')`,
+      'an unexpected answer',
+    ],
     ['ends without a reason', 'os._exit(100)', 'ended without saying why'],
     ['is stopped', 'os.kill(os.getpid(), 9)', 'ended without saying why'],
     [
@@ -99,6 +106,22 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] the check of the sand
     const found = await checkSandbox({ python: standIn(line), acceptWeaker: true });
     expect(found).toHaveProperty('outcome', 'failed');
     expect(found).toHaveProperty('reason', expect.stringContaining(reason));
+  });
+
+  // Such as a script that somebody has put in the place of Python.
+  it('does not wait for a program that it cannot stop, because another one started it', async () => {
+    const note = join(place.outside, 'started');
+    const python = join(place.outside, 'program');
+    writeFileSync(python, `#!/bin/sh\nsleep 60 &\necho $! > '${note}'\nwait\n`, { mode: 0o700 });
+    const times = { killAfterMs: 2_000, giveUpAfterMs: 2_500 };
+    try {
+      expect(await checkSandbox({ python, acceptWeaker: true, times })).toEqual({
+        outcome: 'failed',
+        reason: 'the check of the sandbox did not end',
+      });
+    } finally {
+      process.kill(Number(readFileSync(note, 'utf8')));
+    }
   });
 
   it('fails when Python cannot be started, and names no path', async () => {

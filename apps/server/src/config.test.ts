@@ -443,6 +443,15 @@ describe('[isolation-rule-5] JOB_ISOLATION', () => {
     });
   });
 
+  // Every secret has such a second setting. This one is no secret, so a file for it would only confuse.
+  it('is not taken from a file', () => {
+    const env = { ...settings, JOB_ISOLATION_FILE: '/x' };
+    const readFile = () => {
+      throw new Error('opened a file');
+    };
+    expect(loadConfig(env, readFile).jobIsolation).toBe('required');
+  });
+
   it('is read before anything else could go wrong, without a word of the value', () => {
     const refused = failure({ JOB_ISOLATION: 'made-up-marker' });
     expect(refused).toMatchObject({ problemCode: 'START-22' });
@@ -473,8 +482,8 @@ describe('[isolation-rule-6] with weaker protection, a job could read a file wit
     expect(refused).toMatchObject({ problemCode: 'START-23' });
     expect(refused.message).toBe(
       `JOB_ISOLATION is weaker, so a job could read the file with ${what}. Put it into the ` +
-        `variable ${name} itself, without ${name}_FILE, and take the file away. Whoever manages ` +
-        `Docker on this computer can then see ${what}`,
+        `variable ${name} itself, without ${name}_FILE. The troubleshooting page says how to do that ` +
+        `without losing it. Whoever manages Docker on this computer can then see ${what}`,
     );
     expect(JSON.stringify([refused, refused.message, refused.stack])).not.toContain('marker');
   });

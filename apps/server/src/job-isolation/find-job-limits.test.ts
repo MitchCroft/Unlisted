@@ -5,14 +5,17 @@ import { findJobLimits, type JobLimits, type JobLimitsParts } from './find-job-l
 const NO_LANDLOCK = 'Landlock, which limits files, is not part of this kernel';
 const NO_FILTER = 'this kernel cannot filter system calls';
 
-const limited = (limits: { files: boolean; ports: boolean }): SandboxCheck => ({
+const limited = (files: boolean, ports = false, udp = false): SandboxCheck => ({
   outcome: 'limited',
-  landlock: limits.files ? 7 : 0,
-  ...limits,
+  landlock: files ? 7 : 0,
+  files,
+  ports,
+  udp,
 });
-const everything = limited({ files: true, ports: true });
-const filesOnly = limited({ files: true, ports: false });
-const filterOnly = limited({ files: false, ports: false });
+const everything = limited(true, true, true);
+const allButUdp = limited(true, true);
+const filesOnly = limited(true);
+const filterOnly = limited(false);
 const lacks = (reason: string): SandboxCheck => ({ outcome: 'no-support', reason });
 const failed: SandboxCheck = { outcome: 'failed', reason: 'Python could not be started' };
 
@@ -29,6 +32,7 @@ function system(strict: SandboxCheck, weaker = strict, isKeyOpen = false) {
 describe('[isolation-rule-5] what limits the jobs on this system', () => {
   it.each<[string, SandboxCheck, JobLimits]>([
     ['every limit', everything, { kind: 'full' }],
+    ['all but the one on UDP', allButUdp, { kind: 'no-udp-limits' }],
     ['all but the one on ports', filesOnly, { kind: 'no-port-limits' }],
     ['nothing', lacks(NO_LANDLOCK), { kind: 'none', reason: NO_LANDLOCK }],
     [
@@ -44,6 +48,7 @@ describe('[isolation-rule-5] what limits the jobs on this system', () => {
 
   it.each<[string, SandboxCheck, JobLimits]>([
     ['every limit', everything, { kind: 'full' }],
+    ['all but the one on UDP', allButUdp, { kind: 'no-udp-limits' }],
     ['all but the one on ports', filesOnly, { kind: 'no-port-limits' }],
   ])('is %s also with `weaker`, where the system has it', async (_what, answer, found) => {
     expect(await findJobLimits('weaker', system(answer, filterOnly, true))).toEqual(found);
@@ -58,6 +63,26 @@ describe('[isolation-rule-5] what limits the jobs on this system', () => {
         reason: NO_LANDLOCK,
         isKeyOpen,
       });
+    },
+  );
+
+  it('names what `weaker` does not help with, when that is missing as well', async () => {
+    expect(await findJobLimits('weaker', system(lacks(NO_LANDLOCK), lacks(NO_FILTER)))).toEqual({
+      kind: 'none',
+      reason: NO_FILTER,
+    });
+  });
+
+  // Nobody asked for weaker protection here, so an answer that describes it cannot be right.
+  it.each(['required', 'weaker'] as const)(
+    'is unknown when the check without weaker protection says that files are open (%s)',
+    async (setting) => {
+      const here = system(filterOnly);
+      expect(await findJobLimits(setting, here)).toEqual({
+        kind: 'check-failed',
+        reason: 'the check of the sandbox gave an unexpected answer',
+      });
+      expect(here.check.mock.calls).toEqual([[false]]);
     },
   );
 

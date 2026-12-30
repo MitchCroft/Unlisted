@@ -36,6 +36,31 @@ const WORDS: readonly [JobIsolation, JobLimits, JobLimitsInWords][] = [
   ],
   [
     'required',
+    { kind: 'no-udp-limits' },
+    {
+      level: 'info',
+      canJobsRun: true,
+      message:
+        'Jobs run with limits. A job can change only the folder of its own person and read only what ' +
+        'it needs. With TCP, which mail and websites use, it can connect only to the ports that it ' +
+        'needs. UDP is not limited, as on most systems of today',
+    },
+  ],
+  [
+    'weaker',
+    { kind: 'no-udp-limits' },
+    {
+      level: 'info',
+      canJobsRun: true,
+      message:
+        'Jobs run with limits. A job can change only the folder of its own person and read only what ' +
+        'it needs. With TCP, which mail and websites use, it can connect only to the ports that it ' +
+        'needs. UDP is not limited, as on most systems of today. JOB_ISOLATION is weaker, ' +
+        'but that changes nothing on this system, so leave the setting out',
+    },
+  ],
+  [
+    'required',
     { kind: 'no-port-limits' },
     {
       level: 'info',
@@ -140,7 +165,8 @@ describe('[isolation-rule-5] the words about what limits the jobs', () => {
 
   it('have a code from the list wherever there is something to do', () => {
     for (const [, limits, { problemCode }] of WORDS) {
-      expect(problemCode !== undefined).toBe(limits.kind !== 'full');
+      const isNothingToDo = limits.kind === 'full' || limits.kind === 'no-udp-limits';
+      expect(problemCode === undefined).toBe(isNothingToDo);
       if (problemCode !== undefined) expect(PROBLEM_CODES).toHaveProperty(problemCode);
     }
   });

@@ -30,7 +30,8 @@ vi.mock('@unlisted/upstream-adapter', async (importOriginal) => ({
   ...(await importOriginal<typeof UpstreamAdapter>()),
   checkSandbox,
 }));
-const EVERY_LIMIT: SandboxCheck = { outcome: 'limited', files: true, ports: true, landlock: 7 };
+const limited = { outcome: 'limited', files: true, ports: true, udp: true, landlock: 10 } as const;
+const EVERY_LIMIT: SandboxCheck = limited;
 beforeEach(() => {
   checkSandbox.mockReset().mockResolvedValue(EVERY_LIMIT);
 });
@@ -339,7 +340,13 @@ describe('[no-secrets-in-logs] the most detailed level', { timeout: 30_000 }, ()
 
 describe('[isolation-rule-5] JOB_ISOLATION', { timeout: 30_000 }, () => {
   const reason = 'Landlock, which limits files, is not part of this kernel';
-  const FILTER_ONLY: SandboxCheck = { outcome: 'limited', files: false, ports: false, landlock: 0 };
+  const FILTER_ONLY: SandboxCheck = {
+    outcome: 'limited',
+    files: false,
+    ports: false,
+    udp: false,
+    landlock: 0,
+  };
 
   beforeEach(() => {
     checkSandbox.mockImplementation(({ acceptWeaker }) =>

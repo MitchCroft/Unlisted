@@ -251,6 +251,28 @@ describe('[isolation-rule-5] the start says what limits the jobs', () => {
     return { status, entry: logger.entries[1] };
   }
 
+  it('answers only once the log has said it', async () => {
+    let found: (limits: JobLimits) => void = () => undefined;
+    let isAsked = false;
+    const findJobLimits = () => {
+      isAsked = true;
+      return new Promise<JobLimits>((resolve) => (found = resolve));
+    };
+    let hasStarted = false;
+    const starting = start(configFor('sqlite::memory:'), { ...parts(), findJobLimits }).then(() => {
+      hasStarted = true;
+    });
+    await vi.waitFor(() => {
+      expect(isAsked).toBe(true);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(hasStarted).toBe(false);
+    expect(logger.entries).toHaveLength(1);
+    found({ kind: 'none', reason });
+    await starting;
+    expect(logger.entries).toHaveLength(3);
+  });
+
   it('starts all the same without any, and says what is missing and where to read on', async () => {
     expect(await startOn({ kind: 'none', reason }, 'required')).toEqual({
       status: 200,
