@@ -206,13 +206,56 @@ describe('[database-version] a server or a pooler that is asked for the isolatio
       keepValuesOutOfErrors(db);
       const error = await failureOf(db.execute('first'));
       expect(error).toBeInstanceOf(PostgresQueryError);
-      expect(error).toMatchObject({ code });
+      expect(error).toMatchObject({ code, outcomeUnknown: false });
       expect(sent).toEqual([[SET]]);
       answerToSet = (socket) => void socket.write(DONE);
       await db.execute('second');
       expect(sent).toEqual([[SET], [SET, 'second']]);
     });
   });
+
+  // The pool forgets a connection that was not made, so nothing else would ever close it.
+  it.each<[string, () => void]>([
+    [
+      'the login',
+      () => {
+        answerToLogin = (socket) => void socket.write(refusal('FATAL', '28P01'));
+      },
+    ],
+    [
+      'the question for the level with FATAL',
+      () => {
+        answerToSet = (socket) => void socket.write(refusal('FATAL', '53300'));
+      },
+    ],
+    [
+      'the question for the level because it is stopping',
+      () => {
+        answerToSet = (socket) =>
+          void socket.write(Buffer.concat([refusal('ERROR', '57P01'), READY]));
+      },
+    ],
+  ])(
+    'closes a connection when the other side refuses %s and leaves it open',
+    async (_what, set) => {
+      set();
+      await withConnection(async (connection) => {
+        const { db } = connection;
+        keepValuesOutOfErrors(db);
+        const work = [
+          ...['first', 'second', 'third'].map((query) => db.execute(query)),
+          db.transaction((own) => own.execute('fourth')),
+          preparePostgres(connection, APP),
+        ];
+        await Promise.all(work.map(failureOf));
+        const error = await failureOf(db.execute('last'));
+        expect(logins).toHaveLength(6);
+        await expect.poll(() => sockets.size).toBe(0);
+        expect(error).toMatchObject({ outcomeUnknown: false });
+        expect(sent.flat().filter((query) => query !== SET)).toEqual([]);
+      });
+    },
+  );
 
   it('says in its own words that a connection was lost before it got any work', async () => {
     answerToSet = (socket) => socket.destroy();
