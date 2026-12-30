@@ -1431,9 +1431,9 @@ describe('[job-cycle] a database that does not answer for long', () => {
     expect(counter.most).toBeLessThanOrEqual(3);
     expect(world.handler.of('job-1').stop.aborted).toBe(true);
     expect(await world.state('job-3')).toBe('queued');
-    // Both jobs have ended, and only that cannot be saved. So there is nothing to wait for.
+    // Both jobs have ended, and only that cannot be saved. A start before it is would lose it.
     const [standsStill] = world.logger.entries.filter(({ level }) => level === 'error');
-    expect(standsStill?.message).toContain('If the rest of the app works, start the app again');
+    expect(standsStill?.message).toContain('Do not start the app again before the database works');
     release();
     await world.pass(MINUTE);
     expect(await world.state('job-1')).toBe('failed');

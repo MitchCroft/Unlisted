@@ -307,11 +307,18 @@ describe('[failure-contract] a job that has done its work when the database goes
     });
     const running = it.run('prepare', ann);
     await passUntil(time, hasWorked);
-    await time.advance(4 * 60_000);
+    await time.advance(10 * 60_000);
     it.away.clear();
     await time.advance(2_000);
     expect(await running).toEqual(['done']);
-    expect(it.logger.entries.filter(({ level }) => level === 'error')).toEqual([]);
+    // Otherwise the person would be stopped.
+    expect(it.logger.entries.filter(({ level }) => level === 'error')).toEqual([
+      {
+        level: 'error',
+        message: expect.stringContaining('Do not start the app again') as string,
+        fields: { during: 'saving the end of a job' },
+      },
+    ]);
     expect(it.logger.entries.filter(({ message }) => message.includes('stop'))).toEqual([
       {
         level: 'warn',
