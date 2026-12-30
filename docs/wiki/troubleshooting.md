@@ -350,12 +350,12 @@ It answers with yes or no, in the same words as the log. Run it where Unlisted r
 
 **How to fix it.** It depends on `reason`:
 
-- Not part of this kernel, or too old: if Linux is older than 5.13, update the system. If it is newer, the kernel was built without Landlock, and no setting adds it. You need another kernel that has it, or another system. On a Raspberry Pi, for example, Ubuntu has it with all its updates. From Linux 6.7 on, the limits also cover network ports.
+- Not part of this kernel, or too old: if Linux is older than 5.13, update the system. If it is newer, the kernel was built without Landlock, and no setting adds it. You need another kernel that has it, or another system. On a Raspberry Pi, for example, Ubuntu has it with all its updates. From Linux 6.7 on, the limits also cover the ports that a job connects to with TCP. [JOB-04](#job-04-this-system-cannot-limit-which-ports-a-job-connects-to) says what that means.
 - Not part of this kernel, although the second command shows `=y`: something between the app and the kernel can refuse it, such as an old version of Docker. Update that.
 - Switched off: add it to the setting `lsm=` that the kernel starts with. Take the list that the third command has shown, put `landlock,` in front of it, and start the computer again. How to change that setting depends on your system. This helps only here.
-- Another C library, or a system that is not Linux: run Unlisted on a system that has what is needed, or in a virtual machine with one. On a Mac, that can be a container, and on Windows WSL 2.
+- Another C library, or a system that is not Linux: run Unlisted on a system that has what is needed, or in a virtual machine with one. On Windows, that can be WSL 2.
 
-If `reason` is about Landlock and you cannot change the system, you can accept weaker protection. With it, a job can read everything that Unlisted keeps about everybody. Read [JOB-03](#job-03-jobs-run-with-weaker-protection) before you choose it. It does not help with the other reasons.
+If `reason` is about Landlock and you cannot change the system, you can accept weaker protection. With it, a job can read and change everything that Unlisted keeps about everybody, and it can get at the passwords of all mailboxes. Read [JOB-03](#job-03-jobs-run-with-weaker-protection) before you choose it. It does not help with the other reasons.
 
 ### JOB-02: A job cannot be started with its limits
 
@@ -363,7 +363,8 @@ If `reason` is about Landlock and you cannot change the system, you can accept w
 
 - `Python could not be started`: there is no Python at `/usr/bin/python3`, or it cannot be run. On Windows it is always so, because jobs need Linux: see JOB-01.
 - `a temporary folder could not be made`: the app may not write to the folder for temporary files, which is usually `/tmp`. Only the check needs it.
-- `the check of the sandbox ended without saying why`: it was stopped, or took longer than 30 seconds. The computer can be too busy, or short of memory.
+- `the check of the sandbox ended without saying why`: it was stopped, or took longer than 30 seconds, because the computer is too busy or short of memory. It is also so when something else than a working Python is at `/usr/bin/python3`, or when a part of Unlisted is damaged.
+- `the check of the sandbox did not end`: what is at `/usr/bin/python3` is not Python itself but starts another program, and that one hangs. The app has stopped waiting for it.
 - `Could not start`, with a path: Python is not there, or cannot be run. The name after the path is the system's own, such as `ENOENT` for a missing file.
 - `this Python lacks a module that the launcher needs`: only a part of Python is installed, as with the package `python3-minimal` of Debian and Ubuntu.
 - `Python could not open the launcher, which is a part of Unlisted`: a file of the app is missing, or the user that the app runs as may not read it.
@@ -392,7 +393,8 @@ Other folders in there stop nothing. If one belongs to another user, the log has
 - A missing file: correct the path, or put the file there. If it is a part of Unlisted, install the app again.
 - No Python, or only a part of it: install all of it. On Debian and Ubuntu, that is the package `python3`.
 - No temporary folder: with `read_only: true` in the compose file, add `tmpfs: /tmp` beside it. Otherwise, let the user that the app runs as write to `/tmp`.
-- The check was stopped: start the app again when the computer has less to do.
+- The check ended without saying why: start the app again when the computer has less to do. If that does not help, run `/usr/bin/python3 --version` where the app runs. If it does not answer with a version, install Python again. If it does, install Unlisted again.
+- The check did not end: put the Python of the system itself at `/usr/bin/python3`, as its package does.
 - The wrong owner or rights: give the folders back to the user that the app runs as, and close them to others. Replace `1000` with the number of that user:
 
   ```sh
@@ -404,7 +406,7 @@ Other folders in there stop nothing. If one belongs to another user, the log has
 
 ### JOB-03: Jobs run with weaker protection
 
-**What it means.** A job writes, sends and reads mail for one person. For that it runs another program, [f\*ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers), with the password of that person's mailbox. Unlisted normally locks each job in, so that it reaches only the folder of its own person. This system cannot do that, and somebody has accepted it with `JOB_ISOLATION=weaker`. The app says so at every start.
+**What it means.** A job writes, sends and reads mail for one person. For that it runs another program, [f\*ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers), with the password of that person's mailbox. Unlisted normally locks each job in, so that it reaches only the folder of its own person. This system cannot do that, and somebody has accepted it with `JOB_ISOLATION=weaker`. The app says so in the log at every start, unless `LOG_LEVEL` is `error`: then the log has no warnings, and this is one.
 
 A job still cannot start another program, and it is given the password of only one mailbox. But if there is something bad in the other program, or somebody finds a mistake in it, nothing keeps a job from this:
 
@@ -413,7 +415,7 @@ A job still cannot start another program, and it is given the password of only o
 - It can get at the app's own secrets: `SECRET_KEY`, which opens those passwords, and `DATABASE_URL` with the password of Postgres. **They are not protected from a job.** The app looks at every start whether a job could simply read them. If so, the message says `It can also read SECRET_KEY`. If it does not say that, it is only harder, not impossible. With the same means, a job could take over the running app.
 - It can send what it has read to any computer.
 
-Nobody knows of a release of the other program that does any of this, and each one is looked at before Unlisted uses it. The limits are there for the day when something is missed.
+**So a bad release of the other program could take the passwords of all mailboxes and send them away.** We know of none that does. Before Unlisted uses a release in which the program has changed, a person reads the change. A release that changes only the lists of companies goes in without that, after automatic tests. The limits are there for the day when something is missed.
 
 So weaker protection is reasonable for a household in which everybody trusts each other. It is not if you run Unlisted for others who trust you with their mailbox.
 
@@ -445,6 +447,8 @@ uname -r
 ```
 
 **How to fix it.** You do not have to do anything. If you want the limit too, update the system of the computer to one with Linux 6.7 or newer, such as Debian 13 or Ubuntu 24.04. A newer image of Unlisted does not change this.
+
+The limit does not close everything. It is on TCP, which mail and websites use. With UDP, another way to send, a job can still reach every port on nearly all systems of today. And it limits ports, not computers: a job can still reach a router or a printer at a port that it needs, such as 443.
 
 ## Mailboxes
 
@@ -884,24 +888,35 @@ If several poolers share one address, look at each of them. When there are four 
 
 **What it means.** `JOB_ISOLATION` is `weaker`. A job can then read every file that the app can read, and that includes the file with the key, or the one with the address of the database and its password. `reason` names the setting. A variable is not a full protection either, only a better one: JOB-03 says what a job can still do.
 
+The app looks only at these two settings. Any other file with a secret that the app can read is open to a job as well, and the app does not notice it. An example is a password file for Postgres, such as `.pgpass`.
+
 This does not depend on the system. The app also stops where it could limit jobs, and there you can simply take `JOB_ISOLATION` out.
 
 **How to check.** Look for `SECRET_KEY_FILE` and `DATABASE_URL_FILE` in the output of `docker compose config`. With SQLite only the first one counts.
 
-**How to fix it.** If the system can limit jobs, take `JOB_ISOLATION` out and leave the files as they are. JOB-01 says how to find out. Otherwise, put the key into the variable itself:
+**How to fix it.** If the system can limit jobs, take `JOB_ISOLATION` out and leave the files as they are. JOB-01 says how to find out. Otherwise, put the key into the variable itself. **Do not delete the file with the key.** Without the key, nobody can open the saved passwords again.
 
-1. Copy it into a file called `.env` beside the compose file. This does it without showing it:
+1. Copy the key into a file called `.env` beside the compose file. This does it without showing it:
 
    ```sh
-   (umask 077; echo "SECRET_KEY=$(cat unlisted_key.txt)" >> .env)
+   (umask 077; printf '\nSECRET_KEY=%s\n' "$(cat unlisted_key.txt)" >> .env)
    chmod 600 .env
    ```
 
    Docker reads this file, and the container does not see it. Do not keep it in the folder with the data.
 
-2. In the compose file, write `SECRET_KEY: ${SECRET_KEY}` in the place of `SECRET_KEY_FILE`. Also remove the lines that bring the file into the container, under `secrets:` or `volumes:`.
-3. Do the same with `DATABASE_URL`, if the app names it. If the address has a `$`, put it in single quotes in `.env`.
-4. Run `docker compose up -d`.
+2. Look whether the whole key is there. This has to answer `1`, and does not show the key:
+
+   ```sh
+   grep -c '^SECRET_KEY=.\{44\}$' .env
+   ```
+
+   If it answers anything else, go no further. Take every line with `SECRET_KEY` out of `.env` and do step 1 again. If that said `Permission denied`, write `sudo cat` in the place of `cat`.
+
+3. In the compose file, write `SECRET_KEY: ${SECRET_KEY}` in the place of `SECRET_KEY_FILE`. Also remove the lines that bring the file into the container, under `secrets:` or `volumes:`.
+4. Do the same with `DATABASE_URL`, if the app names it. If the address has a `$`, put it in single quotes in `.env`.
+5. Run `docker compose up -d`. If the app does not start, the log says why.
+6. Keep the file with the key as a copy, apart from the backups of the data. If Unlisted runs without a container, move it to where the user that the app runs as cannot read it.
 
 Take the same key and not a new one, or the saved passwords no longer open. From now on, whoever manages Docker on this computer can see the key, for example with `docker inspect`. Do not show the output of that to anybody.
 

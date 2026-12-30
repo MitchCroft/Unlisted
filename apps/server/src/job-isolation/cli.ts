@@ -8,4 +8,5 @@ const { text, canJobsRun } = await runCheckCommand(
   findJobLimitsHere,
 );
 console.log(text);
-process.exitCode = canJobsRun ? 0 : 1;
+// Not `process.exitCode`: a check that gave up can leave a program behind, and Node would wait for it.
+process.exit(canJobsRun ? 0 : 1);

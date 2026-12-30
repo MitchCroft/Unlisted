@@ -32,6 +32,7 @@ export async function runCheckCommand(
 
 const ANSWERS: Readonly<Record<JobLimits['kind'], string>> = {
   full: 'Yes, jobs can run on this system.',
+  'no-udp-limits': 'Yes, jobs can run on this system.',
   'no-port-limits': 'Yes, jobs can run on this system.',
   weaker: 'Yes, but only with weaker protection.',
   none: 'No, jobs cannot run on this system.',

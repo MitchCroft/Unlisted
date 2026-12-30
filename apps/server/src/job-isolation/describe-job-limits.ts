@@ -32,6 +32,16 @@ export function describeJobLimits(limits: JobLimits, setting: JobIsolation): Job
           'what it needs, and connect only to the ports that it needs' +
           (isWeakerAccepted ? CHANGES_NOTHING : ''),
       };
+    case 'no-udp-limits':
+      return {
+        level: 'info',
+        canJobsRun: true,
+        message:
+          'Jobs run with limits. A job can change only the folder of its own person and read only ' +
+          'what it needs. With TCP, which mail and websites use, it can connect only to the ports ' +
+          'that it needs. UDP is not limited, as on most systems of today' +
+          (isWeakerAccepted ? CHANGES_NOTHING : ''),
+      };
     case 'no-port-limits':
       return {
         level: 'info',

@@ -208,8 +208,8 @@ function readableByJobs(name: SecretName): ProblemError {
   return new ProblemError(
     'START-23',
     `JOB_ISOLATION is weaker, so a job could read the file with ${what}. Put it into the variable ` +
-      `${name} itself, without ${name}_FILE, and take the file away. Whoever manages Docker on this ` +
-      `computer can then see ${what}`,
+      `${name} itself, without ${name}_FILE. The troubleshooting page says how to do that without ` +
+      `losing it. Whoever manages Docker on this computer can then see ${what}`,
   );
 }
 

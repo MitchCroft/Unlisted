@@ -26,7 +26,7 @@ export interface ServerParts extends Omit<Adapters, 'accessRepository'> {
   /** Recorded in the database with each migration. */
   readonly appVersion: string;
   readonly openDatabase: (options: DatabaseOptions) => Promise<OpenDatabase>;
-  /** Finds out what limits the jobs on this system. It never fails, and takes a minute at most. */
+  /** Finds out what limits the jobs on this system. It never fails, and takes about a minute at most. */
   readonly findJobLimits: (setting: JobIsolation) => Promise<JobLimits>;
   /** Tests use shorter times. */
   readonly stopLimits?: StopLimits;

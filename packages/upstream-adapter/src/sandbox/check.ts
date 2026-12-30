@@ -9,6 +9,8 @@ export interface SandboxCheckOptions {
   /** Absolute path of the system's own Python. */
   readonly python: string;
   readonly acceptWeaker: boolean;
+  /** Tests use shorter ones. */
+  readonly times?: { readonly killAfterMs: number; readonly giveUpAfterMs: number };
 }
 
 export type SandboxCheck =
@@ -16,8 +18,10 @@ export type SandboxCheck =
       readonly outcome: 'limited';
       /** False only with the weaker protection that the operator has accepted. */
       readonly files: boolean;
-      /** False on a kernel older than 6.7. A job can then connect to any port. */
+      /** False on a kernel older than 6.7. A job can then connect to any port. True is about TCP. */
       readonly ports: boolean;
+      /** Whether what a job sends with UDP is limited to ports as well. Few systems can do that yet. */
+      readonly udp: boolean;
       /** The version of Landlock, the part of Linux that limits both. 0 without it. */
       readonly landlock: number;
     }
@@ -27,13 +31,21 @@ export type SandboxCheck =
    */
   | { readonly outcome: 'no-support' | 'failed'; readonly reason: string };
 
-const TIMEOUT_MS = 30_000;
+/**
+ * The check gives up a little later than it kills the program. If that is a script which has started
+ * another one, the other one goes on and holds the output open, and the end would never come.
+ */
+const TIMES = { killAfterMs: 30_000, giveUpAfterMs: 35_000 };
 
 /**
  * Finds out whether jobs can run on this system, by starting one that does nothing. The launcher sets
  * the limits, tries them from the inside and says which of them hold.
  */
-export async function checkSandbox(options: SandboxCheckOptions): Promise<SandboxCheck> {
+export async function checkSandbox({
+  python,
+  acceptWeaker,
+  times: { killAfterMs, giveUpAfterMs } = TIMES,
+}: SandboxCheckOptions): Promise<SandboxCheck> {
   let folder: string;
   try {
     // The real path, because a job's folder may not lie behind a link. Only its owner can open it.
@@ -43,18 +55,20 @@ export async function checkSandbox(options: SandboxCheckOptions): Promise<Sandbo
   }
   try {
     const command = sandboxedCommand({
-      ...options,
+      python,
+      acceptWeaker,
       run: { kind: 'check' },
       readable: [],
       // A job that may use a port, so that the check also tries another one.
       ports: [443],
     });
     const environment = { FDB_HOME: folder };
-    const { code, output, problem } = await runToEnd(command, {
-      folder,
-      environment,
-      timeoutMs: TIMEOUT_MS,
-    });
+    const ended = await within(
+      giveUpAfterMs,
+      runToEnd(command, { folder, environment, timeoutMs: killAfterMs }),
+    );
+    if (ended === 'no end') return failed('the check of the sandbox did not end');
+    const { code, output, problem } = ended;
     if (code === 0) return parseAnswer(output);
     const refusal = sandboxRefusal(code, problem);
     if (refusal !== undefined && refusal.reason !== NO_REASON) return refusal;
@@ -64,6 +78,18 @@ export async function checkSandbox(options: SandboxCheckOptions): Promise<Sandbo
     return failed('Python could not be started');
   } finally {
     await rm(folder, { recursive: true, force: true });
+  }
+}
+
+async function within<T>(ms: number, work: Promise<T>): Promise<T | 'no end'> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<'no end'>((resolve) => {
+    timer = setTimeout(resolve, ms, 'no end' as const);
+  });
+  try {
+    return await Promise.race([work, limit]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -79,15 +105,17 @@ function parseAnswer(output: string): SandboxCheck {
     limits === null ||
     !('files' in limits) ||
     !('ports' in limits) ||
+    !('udp' in limits) ||
     !('landlock' in limits) ||
     typeof limits.files !== 'boolean' ||
     typeof limits.ports !== 'boolean' ||
+    typeof limits.udp !== 'boolean' ||
     typeof limits.landlock !== 'number'
   ) {
     return failed('the check of the sandbox gave an unexpected answer');
   }
-  const { files, ports, landlock } = limits;
-  return { outcome: 'limited', files, ports, landlock };
+  const { files, ports, udp, landlock } = limits;
+  return { outcome: 'limited', files, ports, udp, landlock };
 }
 
 function failed(reason: string): SandboxCheck {
