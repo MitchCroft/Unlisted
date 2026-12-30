@@ -13,7 +13,10 @@ const sentences = Object.values(PROBLEM_CODES);
  */
 const KNOWN = [
   'APP-01: Something went wrong that has no code of its own',
+  'BACKUP-01: Old copies of the database are not removed',
+  'BACKUP-02: A copy of the database is damaged or cannot be read',
   'BROKERS-01: The newest list of data brokers cannot be fetched',
+  'DISK-01: The disk with the data is full or read-only, or refuses the app',
   'START-01: A setting that Unlisted needs is missing',
   'START-02: A file that a setting names cannot be read',
   'START-03: SECRET_KEY is not a valid key',
