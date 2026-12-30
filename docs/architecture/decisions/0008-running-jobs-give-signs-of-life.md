@@ -29,7 +29,7 @@
   - Such a try without an answer keeps one of the two places for running jobs, like a claim does. So a job that runs always finds one of the three calls free. On Postgres a job that is being written is skipped by other claims, as if it was being claimed.
   - After a claim without an answer the process also waits 10 seconds, then twice as long each time, up to 5 minutes, until a claim has returned a job. That is for a database that answers the small change in time, but each claim too late. There each claim still costs a job: up to 6 in the first 10 minutes, and then about 12 an hour.
 - The check of the right to manage the person asks two questions, so it gets 20 seconds. If that is not enough, it is tried once more, and then the job fails. It is not tried for longer, because each try without an answer keeps one of the three calls, and a job that runs needs one for its signs of life.
-- After 5 minutes in which some of the queue's work has failed each time, the log says so as an error, and names that work. It advises to start the app again only when no job is running, because that would cut the job off.
+- After 5 minutes in which some of the queue's work has failed each time, the log says so as an error, and names that work. It advises to start the app again only when no job is running, because that would cut the job off, and when no job waits for its end to be saved, because that would be lost.
 
 **A row that is damaged.** SQLite stores text in a column for numbers. One such row must not stop the queue.
 

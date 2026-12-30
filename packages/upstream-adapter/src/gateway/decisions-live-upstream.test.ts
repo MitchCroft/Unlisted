@@ -17,7 +17,7 @@ import {
   type UpstreamRecord,
   type WaitingLetter,
 } from '@unlisted/core';
-import { NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
+import { NEVER_STOPS, RecordingLogger, RecordingRuns } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient, upstreamMcpCommand, type CallOptions } from '../mcp/index.js';
@@ -201,6 +201,7 @@ describe
               ),
           },
           inherited: { PATH: '/usr/bin:/bin' },
+          runs: new RecordingRuns(),
           logger,
           mailCertificates: '/etc/ssl/certs/ca-certificates.crt',
         });

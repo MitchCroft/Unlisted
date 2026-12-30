@@ -102,6 +102,11 @@ export class HeldJob implements JobHold {
     return !this.isOver();
   }
 
+  /** Whether it has done all it had to, and only its end is not saved yet. */
+  waitsToBeSaved(): boolean {
+    return this.hasEnded;
+  }
+
   tellToStop(reason: StopReason): void {
     if (this.isOver()) return;
     const { logger, timers } = this.parts;

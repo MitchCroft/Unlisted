@@ -1,11 +1,31 @@
-import { writeFileSync } from 'node:fs';
+import { cpSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
-import { RequestReadModel, asPersonId, asRequestRef, type RebuildResult } from '@unlisted/core';
-import { FakeClock, FakeRequestRepository, RecordingLogger } from '@unlisted/testing';
+import {
+  RecordCheck,
+  RequestReadModel,
+  RunRecords,
+  asAccountId,
+  asJobId,
+  asPersonId,
+  asRequestRef,
+  type RebuildResult,
+  type UpstreamRecord,
+} from '@unlisted/core';
+import {
+  FakeClock,
+  FakeJobRepository,
+  FakeOpenJobs,
+  FakeRequestRepository,
+  NEVER_STOPS,
+  RecordingLogger,
+  asUpstream,
+} from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { UpstreamMcpClient, upstreamMcpCommand } from '../mcp/index.js';
 import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
+import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { readUpstreamRecord } from './index.js';
 
 // The app takes a record for an older copy when a request that a letter went for is not in it, went at
@@ -26,31 +46,31 @@ const BRAVO: Broker = { name: 'Bravo Synthetic', email: 'privacy@bravo.example.o
 const person = asPersonId('11111111-1111-4111-8111-111111111111');
 const DAY = 86_400;
 
+async function readRecordOf(zoe: Person): Promise<UpstreamRecord> {
+  const record = await readUpstreamRecord(zoe.home);
+  if (record === undefined) throw new Error('Expected a record');
+  return record;
+}
+
+let upstream: Installation;
+beforeAll(() => {
+  if (upstreamDirectory !== undefined) upstream = installUpstream(upstreamDirectory);
+});
+afterAll(() => {
+  if (upstreamDirectory !== undefined) upstream.remove();
+});
+
 describe.skipIf(upstreamDirectory === undefined)(
   '[contract-tests] a request that a letter went for (skipped unless UNLISTED_UPSTREAM_DIR is set)',
   { timeout: 120_000 },
   () => {
-    let upstream: Installation;
-    beforeAll(() => {
-      upstream = installUpstream(upstreamDirectory ?? '');
-    });
-    afterAll(() => {
-      upstream.remove();
-    });
-
     it('stays, whatever upstream does later, and each earlier copy is told from the newest', async (test) => {
       const zoe = await Person.create(upstream.python, test.onTestFinished, {
         brokers: [ALPHA, BRAVO],
       });
       const repository = new FakeRequestRepository();
       const model = new RequestReadModel({
-        gateway: {
-          readRecord: async () => {
-            const record = await readUpstreamRecord(zoe.home);
-            if (record === undefined) throw new Error('Expected a record');
-            return record;
-          },
-        },
+        gateway: { readRecord: () => readRecordOf(zoe) },
         repository,
         clock: new FakeClock(new Date()),
         logger: new RecordingLogger(),
@@ -118,6 +138,156 @@ describe.skipIf(upstreamDirectory === undefined)(
       }
       writeFileSync(join(zoe.home, 'state.json'), copies.at(-1)?.state ?? '');
       expect(await rebuild()).toMatchObject({ ok: true });
+    });
+  },
+);
+
+describe.skipIf(upstreamDirectory === undefined)(
+  '[isolation-rule-7] a folder that upstream really wrote (skipped unless UNLISTED_UPSTREAM_DIR is set)',
+  { timeout: 120_000 },
+  () => {
+    it('gets no job once an earlier copy is in its place, also where a rebuild sees no difference', async (test) => {
+      const zoe = await Person.create(upstream.python, test.onTestFinished, {
+        brokers: [ALPHA, BRAVO],
+      });
+      const [repository, logger] = [new FakeRequestRepository(), new RecordingLogger()];
+      const runs = new RunRecords();
+      const command = upstreamMcpCommand(upstream.python);
+      const gateway = new SubprocessUpstreamGateway({
+        folders: { open: () => Promise.resolve(zoe.home) },
+        client: new UpstreamMcpClient({ command, logger }),
+        inherited: { PATH: '/usr/bin:/bin' },
+        runs,
+        logger,
+        mailCertificates: '/dev/null',
+      });
+      const readModel = new RequestReadModel({
+        gateway,
+        repository,
+        clock: new FakeClock(new Date()),
+        logger,
+      });
+      const check = new RecordCheck({
+        gateway,
+        repository,
+        readModel,
+        jobs: new FakeOpenJobs(),
+        runs,
+        logger,
+      });
+      let number = 0;
+      const run = async (work: () => Promise<unknown>): Promise<string | undefined> => {
+        number += 1;
+        const { handlers, repository: queue } = check.guard(
+          {
+            act: {
+              run: async () => {
+                await work();
+                await readModel.rebuild(person);
+                return { outcome: 'done' };
+              },
+            },
+          },
+          new FakeJobRepository(),
+        );
+        const job = {
+          id: asJobId(`job-${String(number)}`),
+          personId: person,
+          kind: 'act',
+          state: 'running',
+          arguments: {},
+          requestedBy: undefined,
+          createdAt: new Date(),
+          startedAt: undefined,
+          finishedAt: undefined,
+          exitCode: undefined,
+        } as const;
+        const hold = { stop: NEVER_STOPS, confirm: () => Promise.resolve(true) };
+        const result = await handlers.act?.run(job, hold);
+        const end = { state: 'done', exitCode: undefined, finishedAt: new Date() } as const;
+        await queue.finish({ id: job.id, mark: 'mark' }, end);
+        return result?.outcome;
+      };
+      /** What the gateway cannot ask for: letters to these two only, and to leave one out. */
+      const call = (work: () => Promise<unknown>) => () =>
+        asUpstream(runs, person, () => readRecordOf(zoe), work);
+      const writeLetters = call(() => zoe.writeLetters());
+      const admin = { accountId: asAccountId('account-admin'), role: 'admin' } as const;
+      const useWhatIsThere = async (): Promise<unknown> => {
+        const seen = await check.look(admin, person);
+        const shown = seen.ok && seen.problem !== undefined ? seen.fingerprint : undefined;
+        return check.useWhatIsThere(admin, person, shown);
+      };
+
+      // Upstream wrote this record before the app knew of any job.
+      expect(await run(writeLetters)).toBe('failed');
+      expect(await useWhatIsThere()).toEqual({ ok: true });
+
+      const names = async (): Promise<string[]> =>
+        (await readRecordOf(zoe)).waiting.map(({ brokerName }) => brokerName);
+      const copies: string[] = [];
+      for (const work of [
+        writeLetters,
+        async () => {
+          const { waiting } = await readRecordOf(zoe);
+          const letter = waiting.find(({ brokerName }) => brokerName === ALPHA.name);
+          if (letter === undefined) throw new Error('Expected a letter');
+          await gateway.markSent(person, letter, NEVER_STOPS);
+        },
+        call(() => zoe.call('fdb_skip_brokers', { text: BRAVO.name })),
+        () =>
+          gateway.setProfile(
+            person,
+            { name: 'Zoë Newname', email: 'zoe@example.net', place: 'australia' },
+            NEVER_STOPS,
+          ),
+      ]) {
+        expect(await run(work)).toBe('done');
+        copies.push(join(zoe.home, '..', `copy-${String(copies.length)}`));
+        cpSync(zoe.home, copies.at(-1) ?? '', { recursive: true });
+      }
+      expect(await names()).toEqual([]);
+
+      const putBack = (copy: string): void => {
+        rmSync(zoe.home, { recursive: true });
+        cpSync(copy, zoe.home, { recursive: true });
+      };
+      const files = (): unknown =>
+        readdirSync(zoe.home, { recursive: true, withFileTypes: true })
+          .filter((entry) => entry.isFile())
+          .map(({ parentPath, name }) => [name, readFileSync(join(parentPath, name), 'utf8')]);
+      const rebuilt: unknown[] = [];
+      const newest = copies.pop() ?? '';
+      for (const copy of copies) {
+        putBack(copy);
+        const before = files();
+        expect(await run(() => Promise.reject(new Error('It started')))).toBe('failed');
+        expect(files()).toEqual(before);
+        const result = await readModel.rebuild(person);
+        rebuilt.push(result.ok ? 'ok' : result.problem);
+      }
+      // The last two differ only in who is left out, and in the person's details.
+      expect(rebuilt).toEqual(['older', 'ok', 'ok']);
+      putBack(newest);
+      expect(await run(() => Promise.resolve())).toBe('done');
+
+      putBack(copies[1] ?? '');
+      expect(await run(() => Promise.resolve())).toBe('failed');
+      expect(await useWhatIsThere()).toEqual({ ok: true });
+      expect(await run(writeLetters)).toBe('done');
+      // That is why nobody but an operator decides this: the company that was left out is back.
+      expect(await names()).toEqual([BRAVO.name]);
+
+      // Upstream leaves the record alone before its first call, between two and after the last one.
+      for (const work of [
+        () => gateway.prepare(person, { brokers: 'all', letters: 3, forms: 2 }, NEVER_STOPS),
+        () => gateway.listForms(person, NEVER_STOPS),
+        () => Promise.resolve(),
+      ]) {
+        expect(await run(work)).toBe('done');
+      }
+      expect(await names()).toHaveLength(4);
+      expect(logger.contains('Zoë')).toBe(false);
     });
   },
 );

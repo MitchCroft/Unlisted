@@ -13,13 +13,23 @@ import {
 } from 'node:fs';
 import { constants } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import type { Clock, Logger } from '@unlisted/core';
+import {
+  describeError,
+  problemCodeOf,
+  type Clock,
+  type Logger,
+  type ProblemCode,
+} from '@unlisted/core';
 import Database from 'better-sqlite3';
 
 /** The owner's decision in issue #61: at most this many copies, and none older than this. */
 const COPIES_TO_KEEP = 3;
 const DAYS_TO_KEEP = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+const NOT_REMOVED: ProblemCode = 'BACKUP-01';
+const NOT_RELIABLE: ProblemCode = 'BACKUP-02';
+const REFUSED_BY_DISK: ProblemCode = 'DISK-01';
 
 const BACKUP_SUFFIX = '.before-migration';
 const PARTIAL_SUFFIX = `${BACKUP_SUFFIX}.partial`;
@@ -162,6 +172,7 @@ export function removeUnfinishedBackups(path: string, logger: Logger | undefined
   removeFiles(path, logger, choose, () => {
     logger?.warn(
       'Old copies of the database are not removed, because "backups" beside it is not a real folder',
+      { problemCode: NOT_REMOVED },
     );
   });
 }
@@ -237,7 +248,7 @@ export function removeOldBackups(
     const old = unneeded(datable);
     const doubt = doubtAboutClock(upgrades, now);
     if (old.length > 0 && doubt !== undefined) {
-      logger?.warn(doubt.message, { kept: old.length, ...doubt.fields });
+      logger?.warn(doubt.message, { problemCode: NOT_REMOVED, kept: old.length, ...doubt.fields });
       return [];
     }
     // Only a copy that would go for want of a place can have been pushed out by repeated ones.
@@ -351,21 +362,36 @@ function mayBeLastOfItsVersion(
 interface Inside {
   /** The version of the database in the copy. Undefined when the copy does not count as a whole one. */
   readonly holds: number | undefined;
-  /** Why the app does not count on it, as a code: that of the error, or one of the app's own. */
-  readonly problem?: unknown;
+  /** Why the app does not count on it. */
+  readonly problem?: Problem;
 }
+
+interface Problem {
+  readonly problemCode: ProblemCode;
+  /** That of the error, or one of the app's own. */
+  readonly code: string;
+}
+
+const damaged = (code: string): Inside => ({
+  holds: undefined,
+  problem: { problemCode: NOT_RELIABLE, code },
+});
 
 type SeenCopy = Copy & Inside;
 
 /**
- * The finished copies of this database with what is in them, newest first. One warning names all that
- * are damaged or cannot be read, except those that this start has named before. The app cannot always
- * tell the two apart, so the warning must not call a copy useless: somebody might delete a good one.
+ * The finished copies of this database with what is in them, newest first. One warning for each problem
+ * code names all that are damaged or cannot be read, except those that this start has named before. The
+ * app cannot always tell the two apart, so it must not call a copy useless: somebody might delete a good
+ * one.
  */
 function lookAtCopies(path: string, named: Set<string>, logger: Logger | undefined): SeenCopy[] {
   const copies = copiesOf(path).map((copy) => ({ ...copy, ...lookInside(copy.file) }));
-  const doubtful = copies.filter(({ file, problem }) => problem !== undefined && !named.has(file));
-  if (doubtful.length > 0) {
+  for (const problemCode of [REFUSED_BY_DISK, NOT_RELIABLE]) {
+    const doubtful = copies.filter(
+      ({ file, problem }) => problem?.problemCode === problemCode && !named.has(file),
+    );
+    if (doubtful.length === 0) continue;
     for (const { file } of doubtful) named.add(file);
     logger?.warn(
       'Some copies of the database from before an upgrade are damaged or could not be read at this ' +
@@ -373,8 +399,9 @@ function lookAtCopies(path: string, named: Set<string>, logger: Logger | undefin
         'another program had locked it, may still be good: check it before you delete it. They are ' +
         'in the "backups" folder beside the database.',
       {
+        problemCode,
         count: doubtful.length,
-        copies: doubtful.map((copy) => ({ ...forLog(copy), code: copy.problem })),
+        copies: doubtful.map((copy) => ({ ...forLog(copy), code: copy.problem?.code })),
       },
     );
   }
@@ -398,20 +425,24 @@ function lookInside(file: string): Inside {
     const pages = client.pragma('page_count', { simple: true });
     const pageSize = client.pragma('page_size', { simple: true });
     if (Number(pages) * Number(pageSize) !== statSync(file).size) {
-      return { holds: undefined, problem: 'WRONG_SIZE' };
+      return damaged('WRONG_SIZE');
     }
     const tables = client
       .prepare<[], string>(`SELECT name FROM sqlite_master WHERE type = 'table'`)
       .pluck()
       .all();
     // The app copies only databases with tables. SQLite takes an empty file for one with none.
-    if (tables.length === 0) return { holds: undefined, problem: 'NO_TABLES' };
+    if (tables.length === 0) return damaged('NO_TABLES');
     if (!tables.includes('__drizzle_migrations')) return { holds: 0 };
     return {
       holds: client.prepare<[], number>('SELECT count(*) FROM __drizzle_migrations').pluck().get(),
     };
   } catch (error) {
-    return { holds: undefined, problem: codeOf(error) ?? 'unknown' };
+    const { code = 'unknown' } = describeError(error);
+    return {
+      holds: undefined,
+      problem: { problemCode: diskProblem(error) ?? NOT_RELIABLE, code },
+    };
   } finally {
     client?.close();
   }
@@ -448,7 +479,8 @@ function removeFiles(
     }
     return unlinkEach(choose(), logger);
   } catch (error) {
-    logFailure(error, logger);
+    // The copies were not even looked at, so they may not be what is at fault.
+    logFailure(error, problemCodeOf(error), logger);
     return 0;
   }
 }
@@ -461,19 +493,18 @@ function unlinkEach(files: readonly string[], logger: Logger | undefined): numbe
       unlinkSync(file);
       removed += 1;
     } catch (error) {
-      logFailure(error, logger);
+      logFailure(error, NOT_REMOVED, logger);
     }
   }
   return removed;
 }
 
-/**
- * Logged and never thrown, because a copy too many is no reason to keep the app from starting. The
- * log gets the error's code only: its message holds the path.
- */
-function logFailure(error: unknown, logger: Logger | undefined): void {
-  const code = codeOf(error) ?? 'unknown';
-  logger?.warn('Could not remove an old or unfinished copy of the database', { code });
+/** Logged and never thrown, because a copy too many is no reason to keep the app from starting. */
+function logFailure(error: unknown, otherwise: ProblemCode, logger: Logger | undefined): void {
+  logger?.warn('Could not remove an old or unfinished copy of the database', {
+    problemCode: diskProblem(error) ?? otherwise,
+    ...describeError(error),
+  });
 }
 
 export interface CompareCopies {
@@ -519,7 +550,8 @@ export function copyComparer(logger: Logger | undefined): CompareCopies {
       if (!named.has(reading.file)) {
         named.add(reading.file);
         logger?.warn('Could not read a copy of the database to compare it with another', {
-          code: codeOf(error) ?? 'unknown',
+          problemCode: diskProblem(error) ?? NOT_RELIABLE,
+          ...describeError(error),
           ...forLog(reading),
         });
       }
@@ -530,6 +562,22 @@ export function copyComparer(logger: Logger | undefined): CompareCopies {
   };
   return Object.assign(isSame, { named });
 }
+
+/**
+ * What the system says when a disk is full, read-only or damaged, or refuses the app. SQLite has names
+ * of its own for a fault.
+ */
+const OF_THE_DISK = /^(?:EACCES|EPERM|EROFS|ENOSPC|EIO|SQLITE_IOERR(?:_[A-Z_]+)?)$/;
+
+/** The code for a problem with the disk and not with the copies. Only for an error from using a file. */
+function diskProblem(error: unknown): ProblemCode | undefined {
+  const { code = '' } = describeError(error);
+  return OF_THE_DISK.test(code) || isQuotaUsedUp(error) ? REFUSED_BY_DISK : undefined;
+}
+
+/** Node has no name for a full quota (EDQUOT), so it is told by its number. */
+const isQuotaUsedUp = (error: unknown): boolean =>
+  error instanceof Error && 'errno' in error && error.errno === -constants.errno.EDQUOT;
 
 /** The database holds personal data, so nobody but the app's own user may read it or its copies. */
 export function createOwnerOnly(file: string): void {
@@ -583,14 +631,10 @@ function flushFolder(folder: string): void {
   }
 }
 
-/**
- * Whether the system tried to save something and could not, as opposed to cannot try. Node has no
- * name for a full quota (EDQUOT), so that one is told by its number.
- */
+/** Whether the system tried to save something and could not, as opposed to cannot try. */
 function savingFailed(error: unknown): boolean {
-  const code = codeOf(error);
-  if (code === 'EIO' || code === 'ENOSPC') return true;
-  return error instanceof Error && 'errno' in error && error.errno === -constants.errno.EDQUOT;
+  const { code } = describeError(error);
+  return code === 'EIO' || code === 'ENOSPC' || isQuotaUsedUp(error);
 }
 
 function flushToDisk(path: string, flags: 'r' | 'r+'): void {
@@ -600,8 +644,4 @@ function flushToDisk(path: string, flags: 'r' | 'r+'): void {
   } finally {
     closeSync(handle);
   }
-}
-
-function codeOf(error: unknown): unknown {
-  return error instanceof Error && 'code' in error ? error.code : undefined;
 }

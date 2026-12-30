@@ -445,19 +445,33 @@ export class JobRunner {
     this.parts.logger.info('The job queue works again');
   }
 
+  /** While the database is away. */
+  private whatToDo(): string {
+    const held = [...this.held.values()];
+    // A restart would cut off a job that runs well while only new ones do not start.
+    if (held.some((job) => job.takesPlace())) {
+      return (
+        'A job is still running, so let it end. If new jobs do not start after that, start the app ' +
+        'again'
+      );
+    }
+    // A restart would lose that it was done, and how it left the folder of the person (decision 0012).
+    if (held.some((job) => job.waitsToBeSaved())) {
+      return (
+        'A job has ended, and that is not saved yet. Do not start the app again before the database ' +
+        'works, or the job counts as failed'
+      );
+    }
+    return 'If the rest of the app works, start the app again';
+  }
+
   private notAnswered(what: Work, error: unknown): void {
     const { logger, timers } = this.parts;
     if (this.unanswered.size === 0) {
       this.cancelAlarm = timers.after(STANDS_STILL_AFTER_MS, () => {
-        // A restart would cut off a job that runs well while only new ones do not start.
-        const isRunning = [...this.held.values()].some((held) => held.takesPlace());
         logger.error(
           'For 5 minutes the database has refused calls of the job queue or not answered them. New ' +
-            'jobs may not start. ' +
-            (isRunning
-              ? 'A job is still running, so let it end. If new jobs do not start after that, start ' +
-                'the app again'
-              : 'If the rest of the app works, start the app again'),
+            `jobs may not start. ${this.whatToDo()}`,
           { during: [...this.unanswered].join(', ') },
         );
       });

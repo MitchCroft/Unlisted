@@ -11,7 +11,7 @@ import {
   type SendResult,
   type UpstreamGateway,
 } from '@unlisted/core';
-import { HELD, heldUntil, NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
+import { HELD, heldUntil, NEVER_STOPS, RecordingLogger, RecordingRuns } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, vi, type TestContext } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient, upstreamMcpCommand } from '../mcp/index.js';
@@ -133,6 +133,7 @@ describe
           folders: { open: () => Promise.resolve(zoe.home) },
           client: new UpstreamMcpClient({ command: upstreamMcpCommand(python), logger }),
           inherited: { PATH: '/usr/bin:/bin' },
+          runs: new RecordingRuns(),
           logger,
           mailCertificates: zoe.certificates,
         });

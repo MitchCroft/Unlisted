@@ -138,18 +138,19 @@ describe('[read-model] what the app stores of a recorded state', () => {
   });
 
   it('takes no notice of a field that a later upstream adds', async () => {
-    const { rebuild, stored, edit } = await withRecord('v1228');
+    const { file, rebuild, stored, edit } = await withRecord('v1228');
     await rebuild();
     const before = await stored();
+    const asFound = await readFile(file, 'utf8');
     await edit(({ requests }) => {
       for (const request of Object.values(requests)) {
         request['numbers'] = { 'CASE-77': 'privacy@broker.example.org' };
       }
     });
     expect(await rebuild()).toMatchObject({ ok: true });
-    const { version, fingerprint, ...after } = await stored();
+    const { version, ...after } = await stored();
     expect(version).not.toBe(before.version);
-    expect(fingerprint).not.toBe(before.fingerprint);
+    expect(await readFile(file, 'utf8')).not.toBe(asFound);
     expect({ ...before, ...after }).toEqual(before);
     expect(JSON.stringify(after)).not.toContain('CASE-77');
   });
