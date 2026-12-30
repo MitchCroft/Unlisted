@@ -894,16 +894,16 @@ This does not depend on the system. The app also stops where it could limit jobs
 
 **How to check.** Look for `SECRET_KEY_FILE` and `DATABASE_URL_FILE` in the output of `docker compose config`. With SQLite only the first one counts.
 
-**How to fix it.** If the system can limit jobs, take `JOB_ISOLATION` out and leave the files as they are. JOB-01 says how to find out. Otherwise, the app has to get the key from the variable itself. Do these steps in this order, and take out only what they name. **Do not delete the file with the key.** Without the key, nobody can open the saved passwords again.
+**How to fix it.** If the system can limit jobs, take `JOB_ISOLATION` out and leave the files as they are. JOB-01 says how to find out. Otherwise, the app has to get the key from the variable itself. Do these steps in this order, and take out only what they name. **Do not delete the file with the key, and do not make a new key.** Without the old one, nobody can open the saved passwords again.
 
-1. Look at the part for Unlisted in the output of `docker compose config`. If `SECRET_KEY` has a value there, the app uses that one and not the file, and the two can be different keys. Then leave that value as it is, and go on with step 5. The output shows secrets, so show it to nobody.
+1. Look at the part for Unlisted in the output of `docker compose config`. It shows secrets, so show it to nobody. If `SECRET_KEY` has a value there, the app uses that one and not the file, and the two can be different keys. Then leave it as it is, skip steps 2 and 3, and take out only the lines about the file in step 4. `""`, `null` or no line at all means that it has no value.
 2. If it has no value, copy the key to the end of a file called `.env` beside the compose file. This does not show the key, and what is in `.env` already stays. If your file with the key has another name than `unlisted_key.txt`, write that:
 
    ```sh
-   (umask 077; printf '\nUNLISTED_SECRET_KEY=%s\n' "$(cat unlisted_key.txt | tr -d '[:space:]')" >> .env)
+   (umask 077; printf '\nUNLISTED_SECRET_KEY=%s\n' "$(cat unlisted_key.txt | tr -cd 'A-Za-z0-9+/=_-')" >> .env)
    ```
 
-   The name begins with `UNLISTED_`, because `.env` can hold the `SECRET_KEY` of another program. Docker reads `.env`, and the container does not see it. Do not keep it in the folder with the data. Whoever can read `.env` can now read the key, and `ls -l .env` shows who that is.
+   The name begins with `UNLISTED_`, because `.env` can hold the `SECRET_KEY` of another program. Docker reads `.env`, and the container does not see it. Do not keep it in the folder with the data. Whoever can read `.env` can now read the key. `ls -l .env` shows who that is: only the owner, if the line begins with `-rw-------`.
 
 3. Look whether the whole key is in the last line. This has to answer `1`, and does not show the key:
 
@@ -911,23 +911,49 @@ This does not depend on the system. The app also stops where it could limit jobs
    tail -n 1 .env | grep -c '^UNLISTED_SECRET_KEY=.\{43,44\}$'
    ```
 
-   If step 2 said something, or this answers `0`, go no further. If the last line begins with `UNLISTED_SECRET_KEY=`, take out that line and no other. Then do step 2 again. If it said `Permission denied` for the file with the key, write `sudo cat` in the place of `cat`. If the answer stays `0`, START-03 says how to check the file.
+   If it answers `0`, or step 2 said something, go no further. If the last line begins with `UNLISTED_SECRET_KEY=`, take out that line and no other. Then:
 
-4. In the compose file, write `SECRET_KEY: ${UNLISTED_SECRET_KEY}` beside `SECRET_KEY_FILE`. If there is a `SECRET_KEY` without a value, write it in the place of that one.
-5. Take out `SECRET_KEY_FILE`, and under `secrets:` or `volumes:` the lines that bring this file into the container of Unlisted.
-6. If the app gets the address of Postgres from `DATABASE_URL_FILE`, do steps 1 to 5 for `DATABASE_URL` too. These are the commands for steps 2 and 3. They keep spaces, because one can belong to the password:
+   - `Permission denied` for the file with the key: do step 2 again, with `sudo cat` in the place of `cat`.
+   - `Permission denied` for `.env`: begin again after `sudo -s`. `exit` ends that when you are done.
+   - Nothing like that: do step 2 again. If the answer stays `0`, START-03 says how to check the file.
+
+4. Change the part for Unlisted in the compose file, and no other part. This is an example before the change:
+
+   ```yaml
+   services:
+     unlisted:
+       environment:
+         SECRET_KEY_FILE: /run/secrets/unlisted_key
+       secrets:
+         - unlisted_key
+   ```
+
+   And after it:
+
+   ```yaml
+   services:
+     unlisted:
+       environment:
+         SECRET_KEY: ${UNLISTED_SECRET_KEY}
+   ```
+
+   - If your lines under `environment:` begin with `-`, write `- SECRET_KEY=${UNLISTED_SECRET_KEY}`.
+   - If the file comes in through a line under `volumes:`, take out that line.
+   - If something else is under `secrets:` or `volumes:`, leave it there. If nothing is left, take that word out as well, or Docker refuses the file.
+
+5. If the app gets the address of Postgres from `DATABASE_URL_FILE`, do steps 1 to 4 for `DATABASE_URL` too. The line for step 4 is `DATABASE_URL: ${UNLISTED_DATABASE_URL}`, and these are the commands for steps 2 and 3. They keep spaces, because one can belong to the password:
 
    ```sh
    (umask 077; printf "\nUNLISTED_DATABASE_URL='%s'\n" "$(cat unlisted_database.txt | tr -d '\r\n')" >> .env)
    tail -n 1 .env | grep -c "^UNLISTED_DATABASE_URL='[^'\\]\{9,\}'$"
    ```
 
-   If the address has a `'` or a `\`, this answers `0`. Then write `%27` for the one and `%5C` for the other in that last line, and look again.
+   If the address has a `'` or a `\`, this answers `0`. Then write `%27` for the one and `%5C` for the other in that last line, and a space or a single `%` as START-15 says. Then look again.
 
-7. Run `docker compose up -d`. If the app does not start, the log says why.
-8. Keep the file with the key as a copy, apart from the backups of the data. If Unlisted runs without a container, move it to where the user that the app runs as cannot read it.
+6. Run `docker compose up -d`. If the app does not start, the log says why.
+7. Keep a copy of the key that the app uses now, apart from the backups of the data. That is the file, or the value from step 1. If Unlisted runs without a container, move the file to where the user that the app runs as cannot read it.
 
-Take the same key and not a new one, or the saved passwords no longer open. From now on, whoever manages Docker on this computer can see the key, for example with `docker inspect`. Do not show the output of that to anybody.
+From now on, whoever manages Docker on this computer can see the key, for example with `docker inspect`. Do not show the output of that to anybody.
 
 ## Saved passwords
 
