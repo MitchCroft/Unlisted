@@ -513,7 +513,8 @@ describe('[isolation-rule-7] a job that did what it had to when the app stops', 
     it.restart();
     it.away.clear();
     expect(await it.starts()).toBe(true);
-    expect(it.logger.entries.filter(({ level }) => level === 'error')).toEqual([]);
+    // The runner logs that it cannot save the end.
+    expect(it.logger.entries).toEqual([]);
   });
 
   it('stops the person for another process only until this one has saved how it left the folder', async () => {
@@ -732,12 +733,12 @@ describe('[failure-contract] the check of the record when something fails', () =
     const end = { state: 'done', exitCode: undefined, finishedAt: new Date(0) } as const;
     await handlers.prepare?.run(jobOf('job-1', ann), HOLD);
     it.database.replaceMark = () => new Promise(() => undefined);
-    void repository.finish(start, end);
-    await it.timers.advance(0);
-    expect(it.logger.entries).toEqual([]);
-    // The runner has waited long enough.
-    for (let again = 0; again < 3; again += 1) void repository.finish(start, end);
-    await it.timers.advance(0);
+    // The runner tries again whenever it has waited long enough.
+    for (const entries of [0, 1, 1]) {
+      void repository.finish(start, end);
+      await it.timers.advance(0);
+      expect(it.logger.entries).toHaveLength(entries);
+    }
     expect(it.logger.entries).toMatchObject([{ level: 'warn', fields: { personId: ann } }]);
   });
 
