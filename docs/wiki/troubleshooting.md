@@ -212,7 +212,7 @@ If the answer is still another one, it is set for the user, which counts more. T
 | In `reason`                        | What it usually means                                                                                      |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `has no free place`                | All places are in use at the moment. With `08P01`, a pooler such as PgBouncer said so. Otherwise Postgres. |
-| `no connection to Postgres within` | A pooler took the connection, but all its own connections to Postgres are in use.                          |
+| `no connection to Postgres within` | A pooler took the connection, but all of its own to Postgres are in use, or Postgres gives it no more.     |
 
 A start that gets no connection at all has START-09.
 
@@ -244,7 +244,7 @@ psql "postgres://admin@127.0.0.1:6432/pgbouncer" -c "show config" -c "show pools
   ALTER SYSTEM SET max_connections = 200;
   ```
 
-- For PgBouncer, raise the number in `pgbouncer.ini`, and let it read the file again, as START-21 shows. From version 1.24 on, a user or a database can also have a limit there: `max_user_client_connections` and `max_db_client_connections`.
+- For PgBouncer, raise the number in `pgbouncer.ini`, and let it read the file again, as START-21 shows. From version 1.24 on, a user or a database can also have a limit there: `max_user_client_connections` and `max_db_client_connections`. None of this helps while the log of PgBouncer says `server login failed` with `too many` or `connection slots`: then Postgres gives it no more connections, and the points above make room.
 
 ### DATABASE-03: Postgres may lose changes that it has confirmed
 
@@ -258,7 +258,7 @@ If `message` says that the settings could not be read, Unlisted does not know wh
 psql "postgres://unlisted@127.0.0.1:5432/unlisted" -c "select name, setting, source from pg_settings where name in ('synchronous_commit', 'fsync', 'full_page_writes')"
 ```
 
-If `setting` is `off` nowhere, there is nothing to fix.
+If `setting` is `off` nowhere, see whether `message` names `PGOPTIONS`. This command cannot show what that variable does, so look for it in the environment of the app, for example in the compose file. If `message` does not name it, there is nothing to fix.
 
 **How to fix it.** Turn on what is off, in the place that `source` names, and start the app again. `fsync` and `full_page_writes` can only be set for the whole server.
 
@@ -551,7 +551,7 @@ networks:
 | `ENOTFOUND`                        | Postgres: there is no computer with that name.                                    |
 | `57P03`                            | Postgres: it is still starting.                                                   |
 | `has no free place`, `53300`       | Postgres, or a pooler such as PgBouncer: all places are in use. See DATABASE-02.  |
-| `08P01` without these words        | A pooler refuses the user, the password or the database. Its log says which.      |
+| `08P01` without these words        | A pooler refuses the user, password, database or an option. Its log says which.   |
 | `28P01`                            | Postgres: the user name or the password is wrong.                                 |
 | `Postgres asks for a password`     | Postgres: the address has no password, or an empty one.                           |
 | `28000`                            | Postgres: the user may not sign in from the app's address.                        |
@@ -583,7 +583,8 @@ The second command asks for the password.
 - The password can be missing because the address takes it from a variable that has no value. `docker compose config` shows that.
 - A special character in the password, such as `/` or `%`, can lead to `ENOTFOUND` or `28P01`. START-15 says how to write it.
 - `57P03`: wait a moment, and start the app again.
-- `has no free place`: the app has already asked again for about 10 seconds. DATABASE-02 says how to make room.
+- `has no free place`: the app has already asked again for about 10 seconds. If the first answer alone took longer, as from PgBouncer in front of a full Postgres, it asked only once. DATABASE-02 says how to make room.
+- `08P01`, and the log of the pooler says `unsupported startup parameter`: take that option out of `DATABASE_URL`, or out of the variable `PGOPTIONS` of the app.
 - `28000`: the file `pg_hba.conf` of Postgres says who may sign in from where.
 - `not as Postgres does`: look at the port in the address. If it is the one of Postgres, wait a moment, and start the app again.
 - `42501`: START-18 says how to give the user what it needs.
