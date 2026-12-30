@@ -1,0 +1,240 @@
+import type {
+  KeptLetter,
+  PersonId,
+  RequestChanges,
+  RequestList,
+  RequestRef,
+  RequestRepository,
+  RequestWithLetters,
+  StoredRequests,
+  WaitingLetter,
+} from '@unlisted/core';
+import { and, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
+import type { PostgresDatabase } from '../postgres.js';
+import * as schema from '../schema/postgres.js';
+import {
+  HIGHEST_VERSION,
+  NO_MODEL,
+  everyWaiting,
+  inPortions,
+  letterRows,
+  numbersAfter,
+  readKept,
+  readRequest,
+  readSaved,
+  readSummary,
+  readWaiting,
+  requestRow,
+  toList,
+  toRequestWithLetters,
+  toStored,
+  type ModelRow,
+  type StoredLetterRow,
+} from './request-row.js';
+
+const { letter, person, readModel, requestView } = schema;
+
+const { personId: _ofPerson, nextAction: _unused, ...DETAILS } = getTableColumns(requestView);
+const {
+  log: _log,
+  theirRef: _theirs,
+  bouncedTo: _bounced,
+  formText: _form,
+  checksum: _checksum,
+  ...SUMMARY
+} = DETAILS;
+const { personId: _sentFor, number: _number, ...LETTER } = getTableColumns(letter);
+
+const VERSION = sql<string>`${readModel.version}::text`;
+/** Always another one, whatever a damaged one is. */
+const NEXT_VERSION = sql<number>`case
+  when ${readModel.version} between 1 and ${sql.raw(String(HIGHEST_VERSION))}
+  then ${readModel.version} + 1 else 1 end`;
+
+/** Every statement of a read sees what was there when it began, whatever others save meanwhile. */
+const AT_ONCE = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
+/**
+ * Each statement sees what was committed before it, whatever the server's own setting is. A save relies
+ * on this after it waited for the lock.
+ */
+const COMMITTED = { isolationLevel: 'read committed' } as const;
+
+export class PostgresRequestRepository implements RequestRepository {
+  constructor(private readonly db: PostgresDatabase) {}
+
+  async list(personId: PersonId): Promise<RequestList> {
+    return this.db.transaction(async (tx) => {
+      const model = await modelOf(tx, personId);
+      const rows = await tx
+        .select(SUMMARY)
+        .from(requestView)
+        .where(eq(requestView.personId, personId))
+        .orderBy(requestView.requestRef);
+      return toList(model, rows.map(readSummary));
+    }, AT_ONCE);
+  }
+
+  async find(personId: PersonId, ref: RequestRef): Promise<RequestWithLetters | undefined> {
+    return this.db.transaction(async (tx) => {
+      const [request] = await requestsOf(tx, personId, ref);
+      if (request === undefined) return undefined;
+      const waiting = await lettersOf(tx, personId, 'waiting', ref);
+      const sent = await lettersOf(tx, personId, 'sent', ref);
+      return toRequestWithLetters(
+        personId,
+        readRequest(request),
+        waiting.map(readWaiting),
+        sent.map(readKept),
+      );
+    }, AT_ONCE);
+  }
+
+  async listWaiting(personId: PersonId): Promise<readonly WaitingLetter[]> {
+    const rows = await lettersOf(this.db, personId, 'waiting');
+    return everyWaiting(personId, rows.map(readWaiting));
+  }
+
+  async load(personId: PersonId): Promise<StoredRequests | undefined> {
+    return this.db.transaction(async (tx) => {
+      const [there] = await tx
+        .select({ id: person.id })
+        .from(person)
+        .where(eq(person.id, personId));
+      if (there === undefined) return undefined;
+      const model = await modelOf(tx, personId);
+      const requests = await requestsOf(tx, personId);
+      const waiting = await lettersOf(tx, personId, 'waiting');
+      const sent = await lettersOf(tx, personId, 'sent');
+      return toStored(model, requests.map(readSaved), waiting.map(readWaiting), sent.map(readKept));
+    }, AT_ONCE);
+  }
+
+  async save(
+    personId: PersonId,
+    basedOn: string,
+    { readAt, fingerprint, changed, removed, waiting, sent }: RequestChanges,
+  ): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      if (!(await lock(tx, personId))) return false;
+      if ((await modelOf(tx, personId)).version !== basedOn) return false;
+
+      const its = eq(requestView.personId, personId);
+      if (removed === 'all') await tx.delete(requestView).where(its);
+      const gone = [...(removed === 'all' ? [] : removed), ...changed.map(({ ref }) => ref)];
+      for (const refs of inPortions(gone)) {
+        await tx.delete(requestView).where(and(its, inArray(requestView.requestRef, refs)));
+      }
+      for (const requests of inPortions(changed)) {
+        const rows = requests.map((request) => requestRow(personId, request));
+        await tx.insert(requestView).values(rows);
+      }
+      if (waiting !== undefined) {
+        await tx
+          .delete(letter)
+          .where(and(eq(letter.personId, personId), eq(letter.status, 'waiting')));
+        await addLetters(tx, letterRows(personId, 'waiting', waiting));
+      }
+      await keep(tx, personId, sent);
+      const read = { readAt, fingerprint: fingerprint ?? null };
+      await tx
+        .insert(readModel)
+        .values({ personId, version: 1, ...read })
+        .onConflictDoUpdate({
+          target: readModel.personId,
+          set: { version: NEXT_VERSION, ...read },
+        });
+      return true;
+    }, COMMITTED);
+  }
+
+  async addSent(personId: PersonId, letters: readonly KeptLetter[]): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      if (!(await lock(tx, personId))) return false;
+      await keep(tx, personId, letters);
+      await tx
+        .insert(readModel)
+        .values({ personId, version: 1 })
+        .onConflictDoUpdate({ target: readModel.personId, set: { version: NEXT_VERSION } });
+      return true;
+    }, COMMITTED);
+  }
+}
+
+type Transaction = Parameters<Parameters<PostgresDatabase['transaction']>[0]>[0];
+type Reader = Pick<PostgresDatabase, 'select'>;
+
+/** Saves for one person take turns, and the person stays until the end. False when there is none. */
+async function lock(tx: Transaction, personId: PersonId): Promise<boolean> {
+  const there = await tx
+    .select({ id: person.id })
+    .from(person)
+    .where(eq(person.id, personId))
+    .for('no key update');
+  return there.length > 0;
+}
+
+async function modelOf(db: Reader, personId: PersonId): Promise<ModelRow> {
+  const { readAt, fingerprint } = readModel;
+  const [row] = await db
+    .select({ version: VERSION, readAt, fingerprint })
+    .from(readModel)
+    .where(eq(readModel.personId, personId));
+  return row ?? NO_MODEL;
+}
+
+const requestsOf = (
+  db: Reader,
+  personId: PersonId,
+  ref?: RequestRef,
+): Promise<Parameters<typeof readRequest>[0][]> =>
+  db
+    .select(DETAILS)
+    .from(requestView)
+    .where(
+      and(
+        eq(requestView.personId, personId),
+        ref === undefined ? undefined : eq(requestView.requestRef, ref),
+      ),
+    )
+    .orderBy(requestView.requestRef)
+    .execute();
+
+const lettersOf = (
+  db: Reader,
+  personId: PersonId,
+  status: 'waiting' | 'sent',
+  ref?: RequestRef,
+): Promise<StoredLetterRow[]> =>
+  db
+    .select(LETTER)
+    .from(letter)
+    .where(
+      and(
+        eq(letter.personId, personId),
+        eq(letter.status, status),
+        ref === undefined ? undefined : eq(letter.requestRef, ref),
+      ),
+    )
+    .orderBy(letter.number)
+    .execute();
+
+async function keep(
+  tx: Transaction,
+  personId: PersonId,
+  letters: readonly KeptLetter[],
+): Promise<void> {
+  if (letters.length === 0) return;
+  const there = await tx
+    .select({ number: letter.number })
+    .from(letter)
+    .where(and(eq(letter.personId, personId), eq(letter.status, 'sent')));
+  const numbers = numbersAfter(
+    there.map(({ number }) => number),
+    letters.length,
+  );
+  await addLetters(tx, letterRows(personId, 'sent', letters, numbers));
+}
+
+async function addLetters(tx: Transaction, rows: ReturnType<typeof letterRows>): Promise<void> {
+  for (const portion of inPortions(rows)) await tx.insert(letter).values(portion);
+}
