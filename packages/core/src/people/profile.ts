@@ -1,6 +1,6 @@
 import type { PersonProfile } from '../ports/upstream.js';
 import { checkPlace, type PlaceCheck, type PlaceList } from '../places/places.js';
-import { Problems, checkLine, tidySpaces, type PersonProblem } from './problems.js';
+import { Problems, checkLine, seen, type PersonProblem } from './problems.js';
 import type { PROBLEMS } from './strings.js';
 
 export type ProfileCheck =
@@ -131,13 +131,6 @@ function checkOtherEmails(
   if (email !== undefined && found.has(fold(email))) problems.add('otherEmails', 'sameEmail');
   return [...found.values()];
 }
-
-/**
- * What somebody can see of a line of text. Left out are the characters that only format a text, and those
- * that Unicode says to show as nothing (`DI`), some of which are letters and marks. A name keeps them,
- * because some languages need them.
- */
-export const seen = (text: string): string => tidySpaces(text.replace(/[\p{Cf}\p{DI}]/gu, ''));
 
 /** The same for two spellings that look the same but for the capitals. */
 const fold = (text: string): string => seen(text).normalize('NFC').toLowerCase();
