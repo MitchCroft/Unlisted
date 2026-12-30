@@ -72,6 +72,8 @@ interface Setup {
   readonly restart: () => Promise<void>;
   /** Puts synthetic files in the backups folder. */
   readonly put: (...names: readonly string[]) => Promise<void>;
+  /** Puts whole copies there, each of the version in its name. */
+  readonly putWhole: (...names: readonly string[]) => void;
   readonly left: () => Promise<string[]>;
 }
 
@@ -109,6 +111,11 @@ async function withDatabase(run: (setup: Setup) => Promise<void>): Promise<void>
       },
       put: async (...names) => {
         for (const name of names) await writeFile(join(backups, name), 'synthetic');
+      },
+      putWhole: (...names) => {
+        for (const name of names) {
+          writeCopy(join(backups, name), Number(/\.v(\d+)\./.exec(name)?.[1]));
+        }
       },
       left: async () => (await readdir(backups)).sort(),
     });
@@ -148,6 +155,37 @@ const day = (number: number): Date => new Date(START.getTime() + number * DAY_MS
 const IN_1970 = new Date(60_000);
 
 const sorted = (...names: readonly string[]): string[] => [...names].sort();
+
+/** Runs something while opening one of the copies fails, after the first few times. */
+async function whileUnreadable(
+  name: string,
+  opensThatWork: number,
+  run: () => Promise<unknown>,
+): Promise<void> {
+  const { openSync: open } = await vi.importActual<typeof fs>('node:fs');
+  let opened = 0;
+  vi.mocked(openSync).mockImplementation((file, ...rest) => {
+    if (basename(String(file)) === name) {
+      opened += 1;
+      if (opened > opensThatWork) throw systemError('EACCES', String(file));
+    }
+    return open(file, ...rest);
+  });
+  try {
+    await run();
+  } finally {
+    vi.mocked(openSync).mockReset();
+  }
+}
+
+/** The copies that warnings name, one by one or as a list. */
+function copiesNamedIn(logger: RecordingLogger): unknown[] {
+  return logger.entries
+    .filter(({ level }) => level === 'warn')
+    .flatMap(({ fields }) =>
+      Array.isArray(fields['copies']) ? (fields['copies'] as unknown[]) : [fields],
+    );
+}
 
 describe('[backup-retention] After a successful start', () => {
   it('keeps the newest 3 copies as the clock moves on', async () => {
@@ -208,8 +246,8 @@ describe('[backup-retention] After a successful start', () => {
   });
 
   it('says how many it removed, without paths', async () => {
-    await withDatabase(async ({ path, logger, restart, put }) => {
-      await put(copyName(1), copyName(40), copyName(50));
+    await withDatabase(async ({ path, logger, restart, putWhole }) => {
+      putWhole(copyName(1), copyName(40), copyName(50));
       await restart();
       expect(logger.entries).toEqual([
         { level: 'info', message: expect.any(String) as string, fields: { removed: 2 } },
@@ -327,8 +365,8 @@ describe('[backup-retention] When a copy cannot be removed', () => {
   });
 
   it('reaches the logger given to openDatabase', async () => {
-    await withDatabase(async ({ path, clock, logger, put }) => {
-      await put(copyName(1), copyName(40));
+    await withDatabase(async ({ path, clock, logger, putWhole }) => {
+      putWhole(copyName(1), copyName(40));
       const { appVersion } = APP;
       await (await openDatabase({ url: `sqlite:${path}`, clock, appVersion, logger })).close();
       expect(logger.entries).toHaveLength(1);
@@ -654,7 +692,10 @@ describe('[backup-retention] An upgrade on the same data as in an earlier copy',
         {
           level: 'warn',
           message: expect.any(String) as string,
-          fields: { code: 'EIO', version: current, takenAt: day(0).toISOString() },
+          fields: {
+            count: 1,
+            copies: [{ version: current, takenAt: day(0).toISOString(), code: 'EIO' }],
+          },
         },
       ]);
       expect(logger.contains(dirname(path))).toBe(false);
@@ -675,31 +716,6 @@ describe('[backup-retention] Comparing more copies than are kept', () => {
     return names;
   }
 
-  /** Runs something while opening one of the copies fails, after the first few times. */
-  async function whileUnreadable(
-    name: string,
-    opensThatWork: number,
-    run: () => Promise<unknown>,
-  ): Promise<void> {
-    const { openSync: open } = await vi.importActual<typeof fs>('node:fs');
-    let opened = 0;
-    vi.mocked(openSync).mockImplementation((file, ...rest) => {
-      if (basename(String(file)) === name) {
-        opened += 1;
-        if (opened > opensThatWork) throw systemError('EACCES', String(file));
-      }
-      return open(file, ...rest);
-    });
-    try {
-      await run();
-    } finally {
-      vi.mocked(openSync).mockReset();
-    }
-  }
-
-  const warningsOf = (logger: RecordingLogger): unknown[] =>
-    logger.entries.filter(({ level }) => level === 'warn').map(({ fields }) => fields);
-
   // The app looks inside each copy before it compares them.
   it.each([
     ['the newest cannot be read', 0, 0],
@@ -714,7 +730,7 @@ describe('[backup-retention] Comparing more copies than are kept', () => {
         await whileUnreadable(names[position] ?? '', opensThatWork, restart);
         // What goes is past the 3 newest that can be read.
         expect(await left()).toEqual(sorted(...names.slice(0, opensThatWork === 0 ? 4 : 3)));
-        expect(warningsOf(logger)).toEqual([
+        expect(copiesNamedIn(logger)).toEqual([
           { code: 'EACCES', version: current, takenAt: day(-position - 1).toISOString() },
         ]);
         expect(logger.contains(dirname(path))).toBe(false);
@@ -745,7 +761,7 @@ describe('[backup-retention] Comparing more copies than are kept', () => {
         }
         // What goes is past the 3 newest.
         expect(await left()).toEqual(sorted(...names.slice(0, 3)));
-        expect(warningsOf(logger)).toEqual([
+        expect(copiesNamedIn(logger)).toEqual([
           { code: 'EIO', version: current, takenAt: day(-position - 1).toISOString() },
         ]);
         expect(logger.contains(dirname(path))).toBe(false);
@@ -753,24 +769,30 @@ describe('[backup-retention] Comparing more copies than are kept', () => {
     },
   );
 
-  it('names a copy that cannot be read once in a start that upgrades', async () => {
-    await withDatabase(async (setup) => {
-      const { path, logger, left } = setup;
-      const { failAt, repair } = await breakUpgrades(setup);
-      for (const time of [1, 2, 3, 4]) {
-        setStatus(path, `state${String(time)}`);
-        await failAt(day(time));
-      }
-      await repair();
-      setStatus(path, 'state5');
-      // Compared with the database before the upgrade, and with the other copies after it.
-      await whileUnreadable(copyName(-3), 0, () => upgradeAt(setup, day(5)));
-      expect(warningsOf(logger)).toEqual([
-        { code: 'EACCES', version: current, takenAt: day(3).toISOString() },
-      ]);
-      expect(await left()).toEqual([-2, -3, -4, -5].map((days) => copyName(days)));
-    });
-  });
+  it.each([
+    ['from the beginning', 0],
+    ['from the first comparison on', 1],
+  ])(
+    'names a copy that cannot be read %s once in a start that upgrades',
+    async (_name, opensThatWork) => {
+      await withDatabase(async (setup) => {
+        const { path, logger, left } = setup;
+        const { failAt, repair } = await breakUpgrades(setup);
+        for (const time of [1, 2, 3, 4]) {
+          setStatus(path, `state${String(time)}`);
+          await failAt(day(time));
+        }
+        await repair();
+        setStatus(path, 'state5');
+        // Compared with the database before the upgrade, and with the other copies after it.
+        await whileUnreadable(copyName(-3), opensThatWork, () => upgradeAt(setup, day(5)));
+        expect(copiesNamedIn(logger)).toEqual([
+          { code: 'EACCES', version: current, takenAt: day(3).toISOString() },
+        ]);
+        expect(await left()).toEqual([-2, -3, -4, -5].map((days) => copyName(days)));
+      });
+    },
+  );
 
   // Each start would otherwise read a large database several times.
   it('does not compare them when none would go', async () => {
@@ -837,10 +859,10 @@ describe('[backup-retention] When the clock was wrong', () => {
 
   it('removes nothing while the clock is earlier than a recorded upgrade, and says so', async () => {
     await withDatabase(async (setup) => {
-      const { path, clock, logger, restart, put, left } = setup;
+      const { path, clock, logger, restart, putWhole, left } = setup;
       const latest = await upgradeAt(setup, day(365));
       const old = [40, 50, 60, 70].map((days) => copyName(days));
-      await put(...old);
+      putWhole(...old);
       setClock(clock, day(1));
       await restart();
       expect(await left()).toEqual(sorted(latest, ...old));
@@ -872,9 +894,9 @@ describe('[backup-retention] When the clock was wrong', () => {
     ['text', `'synthetic'`],
     ['a number that is no date', '9e999'],
   ])('removes nothing when the time of an upgrade is %s, and says so', async (_name, value) => {
-    await withDatabase(async ({ path, logger, restart, put, left }) => {
+    await withDatabase(async ({ path, logger, restart, putWhole, left }) => {
       change(path, `UPDATE database_version SET applied_at = ${value} WHERE version = 2`);
-      await put(copyName(1), copyName(40));
+      putWhole(copyName(1), copyName(40));
       await restart();
       expect(await left()).toEqual(sorted(copyName(1), copyName(40)));
       expect(logger.entries).toEqual([
@@ -889,9 +911,9 @@ describe('[backup-retention] When the clock was wrong', () => {
   });
 
   it('still removes old copies when an upgrade has no recorded time', async () => {
-    await withDatabase(async ({ path, logger, restart, put, left }) => {
+    await withDatabase(async ({ path, logger, restart, putWhole, left }) => {
       change(path, 'UPDATE database_version SET applied_at = NULL WHERE version = 1');
-      await put(copyName(1), copyName(40));
+      putWhole(copyName(1), copyName(40));
       await restart();
       expect(await left()).toEqual([copyName(1)]);
       expect(logger.entries.map(({ level }) => level)).toEqual(['info']);
@@ -1106,6 +1128,135 @@ describe('[backup-retention] A copy that is not what its name says', () => {
       writeCopy(join(backups, copyName(50, { version: 1 })), 1);
       await restart();
       expect(await left()).toEqual(sorted(opened, copyName(40, { version: 2 })));
+    });
+  });
+});
+
+describe('[backup-retention] A copy that is damaged or cannot be read', () => {
+  /** An entry of the one warning about such copies. */
+  const entry = (daysAgo: number, code: string, version = current): unknown => ({
+    version,
+    takenAt: day(-daysAgo).toISOString(),
+    code,
+  });
+
+  it('is named in one warning at each start, with the reason and without its content or a path', async () => {
+    await withDatabase(async ({ path, backups, logger, restart, put, putWhole, left }) => {
+      const cut = copyName(1, { version: current + 1 });
+      putWhole(cut, copyName(2));
+      change(join(backups, cut), `INSERT INTO filler VALUES ('synthetic')`);
+      await truncate(join(backups, cut), statSync(join(backups, cut)).size - 10);
+      await put(copyName(3), copyName(-1));
+      await writeFile(join(backups, copyName(-2)), '');
+      const before = await left();
+      const warning = {
+        level: 'warn',
+        message: expect.stringContaining(
+          'are damaged or could not be read at this start',
+        ) as string,
+        fields: {
+          count: 4,
+          copies: [
+            entry(-2, 'NO_TABLES'),
+            entry(-1, 'SQLITE_NOTADB'),
+            entry(1, 'WRONG_SIZE', current + 1),
+            entry(3, 'SQLITE_NOTADB'),
+          ],
+        },
+      };
+      await restart();
+      expect(logger.entries).toEqual([warning]);
+      await restart();
+      expect(logger.entries).toEqual([warning, warning]);
+      expect(logger.contains(dirname(path))).toBe(false);
+      expect(logger.contains('synthetic')).toBe(false);
+      expect(await left()).toEqual(before);
+    });
+  });
+
+  it('is named with the code of the system when the system does not let the app read it', async () => {
+    await withDatabase(async ({ path, logger, restart, putWhole }) => {
+      putWhole(copyName(1), copyName(2));
+      await whileUnreadable(copyName(1), 0, restart);
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.any(String) as string,
+          fields: { count: 1, copies: [entry(1, 'EACCES')] },
+        },
+      ]);
+      expect(logger.contains(dirname(path))).toBe(false);
+    });
+  });
+
+  // Somebody who took it for damaged could delete the only way back.
+  it('is not called useless when another program has locked it, because it can be whole', async () => {
+    await withDatabase(async ({ path, backups, logger, restart, putWhole, left }) => {
+      putWhole(copyName(1), copyName(2));
+      const other = new Database(join(backups, copyName(1)));
+      try {
+        other.exec('BEGIN EXCLUSIVE');
+        await restart();
+      } finally {
+        other.close();
+      }
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.stringContaining('may still be good') as string,
+          fields: { count: 1, copies: [entry(1, 'SQLITE_BUSY')] },
+        },
+      ]);
+      expect(logger.contains('cannot be used')).toBe(false);
+      expect(logger.contains(dirname(path))).toBe(false);
+      expect(await left()).toEqual(sorted(copyName(1), copyName(2)));
+      logger.entries.length = 0;
+      await restart();
+      expect(logger.entries).toEqual([]);
+    });
+  });
+
+  // That is when somebody is likely to look for a copy to go back to.
+  it('is named once at a start whose upgrade fails, and at one whose upgrade works', async () => {
+    await withDatabase(async (setup) => {
+      const { logger, put } = setup;
+      await put(copyName(1), copyName(2, { version: current - 1 }));
+      const damaged = [entry(1, 'SQLITE_NOTADB'), entry(2, 'SQLITE_NOTADB', current - 1)];
+      const { failAt, repair } = await breakUpgrades(setup);
+      for (const time of [0, 1]) {
+        await failAt(day(time));
+        expect(logger.entries).toHaveLength(time + 1);
+      }
+      await repair();
+      await upgradeAt(setup, day(2));
+      expect(logger.entries).toHaveLength(3);
+      expect(copiesNamedIn(logger)).toEqual([...damaged, ...damaged, ...damaged]);
+    });
+  });
+
+  it('is named also at the start that removes it, and not after that', async () => {
+    await withDatabase(async ({ logger, restart, put, putWhole, left }) => {
+      putWhole(copyName(1));
+      await put(copyName(40), copyName(50));
+      await restart();
+      expect(await left()).toEqual([copyName(1)]);
+      expect(copiesNamedIn(logger)).toEqual([
+        entry(40, 'SQLITE_NOTADB'),
+        entry(50, 'SQLITE_NOTADB'),
+      ]);
+      logger.entries.length = 0;
+      await restart();
+      expect(logger.entries).toEqual([]);
+    });
+  });
+
+  it('is not named when it is whole, holds another version or was switched to a write-ahead log', async () => {
+    await withDatabase(async ({ backups, logger, restart, putWhole }) => {
+      putWhole(copyName(1), copyName(2));
+      change(join(backups, copyName(2)), 'PRAGMA journal_mode = WAL');
+      writeCopy(join(backups, copyName(3)), current + 1);
+      await restart();
+      expect(logger.entries).toEqual([]);
     });
   });
 });

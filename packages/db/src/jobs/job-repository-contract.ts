@@ -309,6 +309,15 @@ export function describeJobRepositoryContract(
       expect(await jobs.find(ann, id('job-2'))).toMatchObject({ state: 'queued' });
     });
 
+    it('does not end a job as abandoned that has ended since', async () => {
+      await add(newJob('job-1', ann));
+      await claim();
+      const [seen] = await others.listRunning();
+      await jobs.finish(start('job-1'), { state: 'done', exitCode: 0, finishedAt: at(5) });
+      expect(seen && (await others.failAbandoned(seen, at(7)))).toBe(false);
+      expect(await jobs.find(ann, id('job-1'))).toMatchObject({ state: 'done', finishedAt: at(5) });
+    });
+
     it('forgets who asked when that account is deleted, and keeps the job', async () => {
       await add(newJob('job-1', ann, { requestedBy: helper }));
       await harness?.removeAccount(helper);
