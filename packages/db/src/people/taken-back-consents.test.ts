@@ -14,14 +14,13 @@ import {
   connectPglite,
   keepFirstMigrations,
   openTestSqlite,
-  readJournal,
   seedAccounts,
   sharedPostgres,
   withTempFolder,
 } from '../test-support.js';
 import { createKnownPeople, createPersonRepository } from './index.js';
 import { ann, ben, consentBy, newPerson } from './person-repository-contract.js';
-import { peopleWith } from './test-support.js';
+import { OLDER_VERSIONS, addToOlder, expectUpgraded, peopleWith } from './test-support.js';
 
 /** What the shared contract suite cannot check, because it depends on how it is stored. */
 
@@ -349,26 +348,6 @@ describe('[consent] one damaged value after a consent was taken back, in SQLite'
   });
 });
 
-/** Every version that an app of before may have left behind: how many migrations it had. */
-const { entries } = await readJournal(migrationsFolderFor('sqlite'));
-const OLDER = entries.map((_entry, index) => index).slice(1);
-/** The first version that stores the details and consents. */
-const WITH_CONSENTS = 4;
-
-/** Names only the columns that there were in the version. */
-const oldRows = (migrations: number): readonly SQL[] => [
-  sql`insert into person (id, owner_account_id, display_name, jurisdiction, review_mode, autopilot, status)
-    values (${ann}, ${owner}, 'Old Example', 'australia', 'every_batch', false, 'active')`,
-  sql`insert into person_access (person_id, account_id, rights) values (${ann}, ${helper}, 'manage')`,
-  ...(migrations < WITH_CONSENTS
-    ? []
-    : [
-        sql`update person set full_name = 'Ann Example', email = 'requests@example.org', profile_version = 1`,
-        sql`insert into consent (person_id, number, profile_version, given_by, given_at, given_for, wording)
-          select ${ann}, 1, 1, ${owner}, created_at, 'self', 'I agreed before' from account where id = ${owner}`,
-      ]),
-];
-
 interface UpgradedDatabase {
   /** Opens the same database again, with the migrations of this version of the app or an older one. */
   readonly open: (migrationsFolder?: string) => Promise<TestDatabase>;
@@ -413,7 +392,7 @@ describe.each([
   ['sqlite', sqliteIn],
   ['postgres', postgresIn],
 ] as const)('[migrations] an upgrade of %s', (dialect, databaseIn) => {
-  it.each(OLDER)(
+  it.each(OLDER_VERSIONS)(
     'from version %i keeps a consent and a share, and gives nobody more than before',
     async (migrations) => {
       await withTempFolder(async (folder) => {
@@ -422,24 +401,11 @@ describe.each([
         await keepFirstMigrations(older, migrations);
         const { open, run, structure } = await databaseIn(folder);
         const first = await open(older);
-        await first.db.insert(first.schema.account).values(seedAccounts([owner, helper]));
-        for (const statement of oldRows(migrations)) await run(first, statement);
+        await addToOlder(first, migrations, (statement) => run(first, statement));
         if (dialect === 'sqlite') await first.close();
 
         const database = await open();
-        const repository = createPersonRepository(database);
-        const hadConsent = migrations >= WITH_CONSENTS;
-        const before = await repository.find(ann);
-        expect(before?.consent?.wording).toBe(hadConsent ? 'I agreed before' : undefined);
-        expect(await database.accessRepository.findGrant(ann, helper)).toEqual({
-          right: 'manage',
-          permissions: [],
-        });
-        expect(await repository.takeBackConsent(ann, takenBack)).toBe(hadConsent);
-        expect((await repository.find(ann))?.consent).toBeUndefined();
-        const history = await repository.listConsents(ann);
-        expect(history).toMatchObject(hadConsent ? [{ takenBack }] : []);
-
+        await expectUpgraded(database, migrations);
         const upgraded = await structure(database);
         await database.close();
         await withTempFolder(async (another) => {

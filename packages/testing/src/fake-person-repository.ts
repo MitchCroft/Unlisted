@@ -258,7 +258,7 @@ const withConsent = (
 
 function thatCounts({ person, consents }: FakePerson): Person['consent'] {
   const last = consents.at(-1);
-  if (last === undefined || last.profileVersion !== person.profileVersion) return undefined;
+  if (last?.profileVersion !== person.profileVersion) return undefined;
   const { takenBack, ...consent } = last;
   return takenBack === undefined ? consent : undefined;
 }

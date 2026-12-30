@@ -1,6 +1,6 @@
 # 0010. A person is saved, then gets a folder, and a consent stands for the details it was given for
 
-**Status:** accepted, 29 Dec 2026 (#167), and what it says about damage and hidden characters completed on 30 Dec (#317). The four points under "For the owner" are decided for now only, until the owner says otherwise.
+**Status:** accepted, 29 Dec 2026 (#167), and what it says about damage and hidden characters completed on 30 Dec (#317). Taking a consent back was added on 30 Dec, as the owner decided it (#295). The points under "For the owner" are decided for now only, until the owner says otherwise, except the second, which is decided.
 
 **Decision.** `People` in `packages/core` is the only way for a request to see or change a person. It asks `AccessService` first: `view` to look, `manage` to change anything. Only the account that owns the person can give a consent. The person and their consent are saved in one transaction. Then the person gets a folder. Consents are rows of their own, which are only added.
 
@@ -26,10 +26,24 @@ Only the account's own people are compared, and only when the owner makes the ch
 
 A change or a consent also names the version that was on the screen. If somebody else has changed the details since, nothing is saved, and the person sees the new ones first.
 
+**Taking it back.** From then on nothing may be sent in the person's name, neither letters nor reminders nor answers, until somebody agrees again. Replies are still read. The owner of this project decided that (#295), because a letter that is out cannot be called back, and its answer may still matter.
+
+- _Who._ The account that owns the person, always. Somebody with whom the person is shared, only when the owner gave them the permission `take-back-consent`. Nobody else, also not an admin. Neither `view` nor `manage` includes it, and somebody with either can have it. Only the owner can agree again, and that is no permission that can be given.
+- _A roundabout way._ Somebody with `manage` can still change a detail, which ends the consent as well. The owner of this project knows this, and it stays.
+- _How._ One step adds a row to `consent_taken_back`, with who and when, and gives the details the next `profile_version`, although they are the same. The row is for the history. The version makes sure that the consent does not count: whatever was shown, agreed to or approved before then has another version. So a screen that was open before cannot bring the consent back, and neither can a batch that was approved before.
+- It needs no version from the screen, because it only ever stops something. The second of two at the same moment changes nothing.
+- The triggers of `consent` protect this table too. For a migration that rebuilds `person` on SQLite, `consent_taken_back_not_deleted` is a second trigger to drop and make again.
+
+**Damage and a consent that was taken back.** One damaged value never makes it count again, because two things say so, and they are in different rows. If the version of the details goes back to that consent, the record says that it was taken back, so the two contradict each other. The person then counts as one who cannot be read: nothing is sent, the log names the column, and entering the details again repairs it. A new consent always gets a number that no such record names, so a damaged record cannot stop somebody from agreeing again.
+
+A consent that comes together with such a repair counts only from a screen that said that the details cannot be read. A screen that still shows details is from before the damage, and the consent may have been taken back since.
+
+**Permissions for one helper.** `person_permission` has one row for each person, account and permission. It belongs to the row in `person_access` and goes with it, so somebody with whom a person is shared again starts with none. The access check is asked for one action by its name, and not for a bundle. A name that this version of the app does not know allows nothing, whoever stored it, and a damaged one allows nothing either. If the right itself is damaged or unknown, all of that share allows nothing. The database does not check the names, so another permission needs a name in `PersonPermission` and in the access check, and no migration. Today there is only this one. #356 adds the others that the owner confirmed.
+
 **What the record cannot show.**
 
 - The old details are not kept. The record says that somebody agreed to version 1 and when, and not what version 1 said. What letters said is in the person's folder.
-- So the app cannot notice one kind of damage: a wrong version that makes an old consent fit the details as they are now, when nobody has agreed to later ones. That is so when the version of the details went back to the one that was agreed to, or when the version of a consent became the current one. The old consent then counts, although nobody agreed to these details.
+- So the app cannot notice one kind of damage: a wrong version that makes an old consent fit the details as they are now, when nobody has agreed to later ones. That is so when the version of the details went back to the one that was agreed to, or when the version of a consent became the current one. The old consent then counts, although nobody agreed to these details. One that was taken back does not.
 - Once an account is deleted, "who" is only its random id. Nothing says any more whose account that was.
 - Deleting a person deletes their consents too. After that, nobody can show that there was one.
 
@@ -39,10 +53,10 @@ Damage in an id, in who owns the person, or in the right that somebody was given
 
 Entering the details again repairs the record. It gets a new version that no consent names, so no earlier consent counts, whatever the damaged value was. The settings become those of a new person, because one of them may be the damaged value and nobody could see it. The owner, the rights of others, the folder and the consents stay. One thing cannot be repaired: a consent that is damaged stays so, because consents never change, and with most kinds of damage the list of that person's consents cannot be shown then. Once the details were entered again it is in nobody's way: the owner can agree to them, and that consent counts.
 
-**For the owner.** What the app does for now, and why:
+**For the owner.** What the app does, and why:
 
 1. **Every change of the details needs a new consent,** also a small one such as another town. For now, because it is the safe side: no letter says anything that nobody agreed to. The price is one more question after a correction.
-2. **Only the account that owns the person can consent,** also as a parent or guardian. Somebody with the right `manage` can change the details, which ends the consent, and then the owner has to agree. For now, because it is the safe side: nobody can agree to letters in the name of somebody whom they only help. A helper is often neither the person nor their guardian, so the two answers that a consent can hold would not be true for them. #309 asks what should be possible when sharing is built, and what the rights `view` and `manage` allow. One of its questions is about choice 4: a helper with `manage` can switch the person to all brokers, and the owner's consent still counts.
+2. **Only the account that owns the person can consent,** also as a parent or guardian. Somebody with the right `manage` can change the details, which ends the consent, and then the owner has to agree. The owner of this project decided on 29 and 30 December that it stays so when sharing is built (#309, #295). It is the safe side: nobody can agree to letters in the name of somebody whom they only help. A helper is often neither the person nor their guardian, so the two answers that a consent can hold would not be true for them. One thing from #309 is still to be built, and it is about choice 4: a helper with `manage` can switch the person to all brokers, and the owner's consent still counts.
 3. **One account cannot have the same person twice, even on purpose,** with the exception above. For now, because two folders mean two letters to each broker. It is not a question of safety alone: two people who really have the same name and address cannot both be added by one account.
 4. **Going from people-search sites to all brokers needs no new consent.** This is not the safe side. It is so for now because the letters say the same and somebody looks at each batch before it goes, but about 700 companies instead of 40 then get the name and address. A middle way is in #296: the screen says how many more companies that is, and asks for a yes.
 
@@ -51,4 +65,7 @@ Entering the details again repairs the record. It gets a new version that no con
 - **Only an audit entry for a consent.** The audit trail may be shortened, and then nobody could show that there was one.
 - **A flag that is set back when the details change.** It would lose who agreed to the earlier letters.
 - **The folder first, then the person.** A crash would leave folders that nobody owns, and the rule is that a folder is made only for a person the database knows.
+- **Columns in `consent` that say that it was taken back.** The rows would then have to change, and that nothing in them ever changes is what makes them a record.
+- **Only the row in `consent_taken_back`, with the same version of the details.** One damaged number would bring the consent back, and every screen and approval from before would still fit.
+- **A column for each permission.** Each new one would need a migration on both databases.
 - **Keeping every version of the details.** It would show what somebody agreed to. It would also keep names and addresses that were corrected, for as long as the person is there.
