@@ -480,6 +480,13 @@ describe('[mcp-client] a server that ends badly after its last answer', { timeou
     ['has to be killed', 'lingerstubborn', {}, { ending: 'killed', signal: 'SIGKILL' }],
     ['has an exit code', 'endbadly', { code: '5' }, { ending: 'failed', exitCode: 5 }],
     ['gets a signal', 'endbadly', { signal: 'SIGTERM' }, { ending: 'failed', signal: 'SIGTERM' }],
+    // As the system does when the memory is full. It was not the app.
+    [
+      'is killed by somebody else',
+      'endbadly',
+      { signal: 'SIGKILL' },
+      { ending: 'failed', signal: 'SIGKILL' },
+    ],
     ['prints half a line more', 'talkon', {}, { ending: 'unasked-output', exitCode: 0 }],
     [
       'prints more and stays',
