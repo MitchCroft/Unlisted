@@ -13,6 +13,7 @@ import {
   changes,
   letter,
   request,
+  storedOf,
   went,
 } from './request-repository-contract.js';
 import { seedPeople } from './test-support.js';
@@ -86,7 +87,7 @@ describe.skipIf(serverUrl === undefined)(
             RequestRepository,
           ];
           await one.save(ben, '', marked('of ben'));
-          const ofBen = await one.load(ben);
+          const ofBen = await storedOf(one, ben);
           let version = '';
           for (let round = 0; round < ROUNDS; round += 1) {
             const [a, b] = [`a-${String(round)}`, `b-${String(round)}`];
@@ -95,13 +96,13 @@ describe.skipIf(serverUrl === undefined)(
               two.save(ann, version, marked(b, NAMES.slice(5))),
             ]);
             expect([...saved].sort()).toEqual([false, true]);
-            const stored = await two.load(ann);
+            const stored = await storedOf(two, ann);
             expect(marksIn(stored)).toEqual([saved[0] ? a : b]);
             expect(stored.requests).toHaveLength(saved[0] ? 30 : 25);
             expect(stored.sent).toHaveLength(round + 1);
             ({ version } = stored);
           }
-          expect(await one.load(ben)).toEqual(ofBen);
+          expect(await storedOf(one, ben)).toEqual(ofBen);
         }, isolation);
       },
     );
@@ -116,7 +117,7 @@ describe.skipIf(serverUrl === undefined)(
         const saver = { isDone: false };
         const saving = (async () => {
           for (let round = 1; round <= ROUNDS; round += 1) {
-            const { version } = await one.load(ann);
+            const { version } = await storedOf(one, ann);
             await one.save(ann, version, marked(String(round)));
           }
         })().finally(() => {
@@ -124,7 +125,7 @@ describe.skipIf(serverUrl === undefined)(
         });
         const seen = new Set<string>();
         while (!saver.isDone) {
-          const stored = await two.load(ann);
+          const stored = await storedOf(two, ann);
           const marks = marksIn(stored);
           expect(marks).toHaveLength(1);
           const found = await two.find(ann, asRequestRef('r07'));
@@ -148,7 +149,7 @@ describe.skipIf(serverUrl === undefined)(
             (index % 2 === 0 ? one : two).addSent(ann, [went('r00', { text })]),
           ),
         );
-        const { sent } = await one.load(ann);
+        const { sent } = await storedOf(one, ann);
         expect(sent.map(({ text }) => text).sort()).toEqual([...texts].sort());
       });
     });
@@ -163,7 +164,7 @@ describe.skipIf(serverUrl === undefined)(
             repository.save(ann, '', marked('late')),
             two.db.delete(person).where(eq(person.id, ann)),
           ]);
-          expect(await other.load(ann)).toMatchObject({ version: '', requests: [], sent: [] });
+          expect(await other.load(ann)).toBeUndefined();
           await one.db.insert(person).values({
             id: ann,
             ownerAccountId: owner?.id ?? '',
@@ -171,6 +172,7 @@ describe.skipIf(serverUrl === undefined)(
             reviewMode: 'every_batch',
             status: 'active',
           });
+          expect(await storedOf(other, ann)).toMatchObject({ version: '', requests: [], sent: [] });
         }
       });
     });

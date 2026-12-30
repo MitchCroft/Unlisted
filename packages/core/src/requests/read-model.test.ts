@@ -2,7 +2,7 @@ import { FakeClock, FakeRequestRepository, RecordingLogger } from '@unlisted/tes
 import { describe, expect, it } from 'vitest';
 import { asPersonId } from '../ids.js';
 import { PersonFolderError } from '../ports/person-folders.js';
-import type { RequestRepository } from '../ports/request-repository.js';
+import type { RequestRepository, StoredRequests } from '../ports/request-repository.js';
 import { UpstreamError, type UpstreamRecord } from '../ports/upstream.js';
 import { RequestReadModel } from './read-model.js';
 import { SENT_AT, draft, record, ref, sent, waits } from './test-support.js';
@@ -12,6 +12,13 @@ const ben = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-000000000002');
 const START = new Date('2026-12-29T00:00:00Z');
 /** Stands for anything personal. */
 const MARKER = 'marker-of-something-personal';
+
+/** What is stored for somebody who is there. */
+async function storedOf(repository: RequestRepository, person = zoe): Promise<StoredRequests> {
+  const stored = await repository.load(person);
+  if (stored === undefined) throw new Error('Expected a person');
+  return stored;
+}
 
 /** What is in each person's folder: a record, or what goes wrong when it is read. */
 type Folder = UpstreamRecord | Error;
@@ -95,7 +102,7 @@ describe('[read-model] a rebuild from one read', () => {
     const numbers = { numbers: [{ number: MARKER }] };
     put(record([{ ...sent('alpha'), ...numbers }]));
     expect(await model.rebuild(zoe)).toMatchObject({ ok: true });
-    expect(JSON.stringify(await repository.load(zoe))).not.toContain(MARKER);
+    expect(JSON.stringify(await storedOf(repository))).not.toContain(MARKER);
   });
 
   it('says that the person sends it when a letter of the request is left to them', async () => {
@@ -111,11 +118,11 @@ describe('[read-model] a rebuild from one read', () => {
 
   it('changes nothing the second time but when it was read', async () => {
     const { repository, clock, model } = await withTwo();
-    const before = await repository.load(zoe);
+    const before = await storedOf(repository);
     clock.advanceMs(60_000);
     await model.rebuild(zoe);
     const readAt = new Date(START.getTime() + 60_000);
-    const { version: _, ...after } = await repository.load(zoe);
+    const { version: _, ...after } = await storedOf(repository);
     expect({ version: before.version, ...after }).toEqual({ ...before, readAt });
   });
 
@@ -135,6 +142,16 @@ describe('[read-model] a rebuild from one read', () => {
       { ref: ref('charlie'), state: 'draft' },
     ]);
     expect(await repository.listWaiting(zoe)).toEqual([moved]);
+  });
+
+  it('says that it was read when the read began, because it can be older than the end of it', async () => {
+    const { repository, clock, reading, model, put } = world();
+    put(record([draft('alpha')]));
+    reading.before = () => {
+      clock.advanceMs(60_000);
+    };
+    expect(await model.rebuild(zoe)).toMatchObject({ ok: true, after: { readAt: START } });
+    expect(await repository.list(zoe)).toMatchObject({ readAt: START });
   });
 
   it('gives what was there before and what is there now, and nothing before the first time', async () => {
@@ -186,13 +203,13 @@ describe('[read-model] a rebuild from one read', () => {
     });
     // What is stored is not another text than what is read, so nothing is kept twice.
     await model.rebuild(zoe);
-    expect((await repository.load(zoe)).sent).toHaveLength(1);
+    expect((await storedOf(repository)).sent).toHaveLength(1);
   });
 });
 
 describe('[read-model] letters that went', () => {
   const kept = async ({ repository }: World) =>
-    (await repository.load(zoe)).sent.map(({ subject, text }) => [subject, text]);
+    (await storedOf(repository)).sent.map(({ subject, text }) => [subject, text]);
   const LETTER = ['Privacy request alpha', 'Dear alpha, delete my data.'];
 
   it('stay when upstream has their text no longer, or only another subject', async () => {
@@ -217,6 +234,14 @@ describe('[read-model] letters that went', () => {
     await world.model.rebuild(zoe);
     await world.model.rebuild(zoe);
     expect(await kept(world)).toEqual([LETTER, ['Again', 'Dear alpha, I moved.']]);
+  });
+
+  it('are joined by one with the same words and another subject', async () => {
+    const world = await withTwo();
+    const again = { subject: 'Again', text: 'Dear alpha, delete my data.' };
+    world.put(record([sent('alpha', { sentLetter: again })]));
+    await world.model.rebuild(zoe);
+    expect(await kept(world)).toEqual([LETTER, ['Again', 'Dear alpha, delete my data.']]);
   });
 
   it('are kept once when the app wrote down where and when they went', async () => {
@@ -264,16 +289,37 @@ describe('[read-model] a read that failed, or that is not the newest', () => {
     'changes no row and says so once when the record %s',
     async (_name, folder, problem) => {
       const { repository, clock, logger, model, put } = await withTwo();
-      const before = await repository.load(zoe);
+      const before = await storedOf(repository);
       put(folder);
       clock.advanceMs(60_000);
       expect(await model.rebuild(zoe)).toEqual({ ok: false, problem });
       expect(await model.rebuild(zoe)).toEqual({ ok: false, problem });
-      expect(await repository.load(zoe)).toEqual(before);
+      expect(await storedOf(repository)).toEqual(before);
       expect(logger.entries).toMatchObject([{ level: 'error', fields: { personId: zoe } }]);
       expect(logger.contains(MARKER)).toBe(false);
     },
   );
+
+  it.each([
+    ['only a record without requests', record([]), []],
+    ['only a request', undefined, []],
+    ['only a request that is damaged', undefined, ['alpha']],
+  ])('is lost when it is not there and the app knows %s', async (_name, first, damaged) => {
+    const repository = new FakeRequestRepository();
+    const { model, put } = world(repository);
+    put(first ?? record([draft('alpha')]));
+    await model.rebuild(zoe);
+    const { version, readAt, requests } = await storedOf(repository);
+    if (first === undefined) {
+      const rest = { removed: [], waiting: undefined, sent: [], fingerprint: undefined };
+      await repository.save(zoe, version, { readAt: readAt ?? START, changed: requests, ...rest });
+    }
+    for (const name of damaged) repository.damage(zoe, 'request', ref(name));
+    const before = await storedOf(repository);
+    put({ ...record([]), fingerprint: undefined });
+    expect(await model.rebuild(zoe)).toEqual({ ok: false, problem: 'lost' });
+    expect(await storedOf(repository)).toEqual(before);
+  });
 
   it('says why it could not be read, in words that hold nothing personal', async () => {
     const { logger, model, put } = await withTwo();
@@ -307,7 +353,7 @@ describe('[read-model] a read that failed, or that is not the newest', () => {
     const result = await model.rebuild(zoe, { acceptOlder: true });
     expect(result).toMatchObject({ ok: true });
     expect((await repository.list(zoe)).requests).toMatchObject([{ ref: ref('charlie') }]);
-    expect((await repository.load(zoe)).sent).toMatchObject([{ ref: ref('alpha') }]);
+    expect((await storedOf(repository)).sent).toMatchObject([{ ref: ref('alpha') }]);
     expect(await model.rebuild(zoe)).toMatchObject({ ok: true });
     expect(logger.entries).toEqual([]);
   });
@@ -331,14 +377,36 @@ describe('[read-model] a read that failed, or that is not the newest', () => {
     expect((await repository.list(zoe)).requests).toMatchObject([{ lastEvent: 'new' }]);
   });
 
+  it('has a reason of its own for somebody who is not there any more, and reads no folder', async () => {
+    const repository = new FakeRequestRepository();
+    const { logger, reading, model } = world(repository);
+    let reads = 0;
+    // The first time the person goes while their folder is read, and then they are gone.
+    reading.before = () => {
+      reads += 1;
+      repository.deletePerson(zoe);
+    };
+    for (let times = 0; times < 2; times += 1) {
+      expect(await model.rebuild(zoe)).toEqual({ ok: false, problem: 'gone' });
+    }
+    expect(reads).toBe(1);
+    expect(logger.entries).toEqual([
+      {
+        level: 'warn',
+        message: expect.stringContaining('not in the app any more') as string,
+        fields: { personId: zoe },
+      },
+    ]);
+  });
+
   it('gives up when others are always faster, and changes nothing', async () => {
     const { repository, logger, reading, model } = await withTwo();
     reading.before = async () => {
       await repository.addSent(zoe, []);
     };
-    const { version: _, ...before } = await repository.load(zoe);
+    const { version: _, ...before } = await storedOf(repository);
     expect(await model.rebuild(zoe)).toEqual({ ok: false, problem: 'busy' });
-    expect(await repository.load(zoe)).toMatchObject(before);
+    expect(await storedOf(repository)).toMatchObject(before);
     expect(logger.entries).toMatchObject([{ level: 'error', fields: { personId: zoe } }]);
   });
 
@@ -380,7 +448,52 @@ describe('[read-model] stored rows that are damaged', () => {
   });
 });
 
+describe('[read-model] a damaged row of a request', () => {
+  /** Zoe has `alpha`, which went, and `bravo`, which did not. The row of one of them is damaged. */
+  async function withDamaged(name: string) {
+    const repository = new FakeRequestRepository();
+    const it = world(repository);
+    it.put(record([sent('alpha'), draft('bravo')]));
+    await it.model.rebuild(zoe);
+    repository.damage(zoe, 'request', ref(name));
+    return { ...it, before: await storedOf(repository) };
+  }
+
+  it('does not let an older copy through that lacks the request', async () => {
+    const { repository, model, put, before } = await withDamaged('alpha');
+    put(record([draft('bravo')]));
+    expect(await model.rebuild(zoe)).toEqual({ ok: false, problem: 'older' });
+    expect(await storedOf(repository)).toEqual(before);
+  });
+
+  it('may go when nothing went for the request', async () => {
+    const { repository, model, put } = await withDamaged('bravo');
+    put(record([sent('alpha')]));
+    expect(await model.rebuild(zoe)).toMatchObject({ ok: true });
+    expect(await repository.list(zoe)).toMatchObject({ requests: [{}], damaged: [] });
+  });
+
+  it('is written again under the right reference when that was the damaged part', async () => {
+    const { repository, model, put } = await withDamaged('alpha');
+    put(record([sent('other'), draft('bravo')]));
+    expect(await model.rebuild(zoe)).toMatchObject({ ok: true });
+    const { requests } = await repository.list(zoe);
+    expect(requests.map((request) => request.ref)).toEqual([ref('bravo'), ref('other')]);
+  });
+});
+
 describe('[read-model] stored letters that are damaged', () => {
+  it('go when upstream has sent them since', async () => {
+    const repository = new FakeRequestRepository();
+    const { model, put } = world(repository);
+    put(record([draft('bravo')], [waits('bravo')]));
+    await model.rebuild(zoe);
+    repository.damage(zoe, 'waiting', ref('bravo'));
+    put(record([sent('bravo')], []));
+    expect(await model.rebuild(zoe)).toMatchObject({ ok: true });
+    expect(await repository.listWaiting(zoe)).toEqual([]);
+  });
+
   it('are written again when they wait', async () => {
     const repository = new FakeRequestRepository();
     const { logger, model, put } = world(repository);
@@ -419,13 +532,13 @@ describe('[isolation-rule-1] a rebuild of one person', () => {
     const { repository, model, put } = await withTwo();
     put(record([sent('alpha', { brokerName: 'Of Ben' })]), ben);
     await model.rebuild(ben);
-    const [ofZoe, ofBen] = [await repository.load(zoe), await repository.load(ben)];
+    const [ofZoe, ofBen] = [await storedOf(repository), await storedOf(repository, ben)];
     expect(ofBen.requests).toMatchObject([{ brokerName: 'Of Ben' }]);
     expect(ofZoe.requests).toMatchObject([{ brokerName: 'Broker alpha' }, {}]);
 
     put(record([sent('alpha', { state: 'done' })], [], 'fingerprint-2'));
     await model.rebuild(zoe);
-    expect(await repository.load(ben)).toEqual(ofBen);
+    expect(await storedOf(repository, ben)).toEqual(ofBen);
   });
 
   it('logs the problem of each', async () => {

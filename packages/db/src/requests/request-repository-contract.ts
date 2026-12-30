@@ -7,6 +7,7 @@ import type {
   RequestChanges,
   RequestRef,
   RequestRepository,
+  StoredRequests,
   WaitingLetter,
 } from '@unlisted/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -103,6 +104,16 @@ export const changes = (more: Partial<RequestChanges> = {}): RequestChanges => (
   ...more,
 });
 
+/** What is stored for somebody who is there. */
+export async function storedOf(
+  repository: RequestRepository,
+  personId: PersonId,
+): Promise<StoredRequests> {
+  const stored = await repository.load(personId);
+  if (stored === undefined) throw new Error('Expected a person');
+  return stored;
+}
+
 /** The behaviour every `RequestRepository` must have, whether a fake or a real database. */
 export function describeRequestRepositoryContract(
   implementation: string,
@@ -119,7 +130,7 @@ export function describeRequestRepositoryContract(
 
     /** Saves to what is stored now, as nobody else does in between. */
     async function save(personId: PersonId, more: Partial<RequestChanges>): Promise<void> {
-      const { version } = await repository.load(personId);
+      const { version } = await storedOf(repository, personId);
       expect(await repository.save(personId, version, changes(more))).toBe(true);
     }
 
@@ -129,13 +140,13 @@ export function describeRequestRepositoryContract(
         expect(await repository.list(ann)).toEqual({ ...nothing, damaged: [] });
         expect(await repository.find(ann, ref('alpha'))).toBeUndefined();
         expect(await repository.listWaiting(ann)).toEqual([]);
-        expect(await repository.load(ann)).toEqual({
+        expect(await storedOf(repository, ann)).toEqual({
           ...nothing,
           version: '',
           fingerprint: undefined,
           waiting: [],
           sent: [],
-          damaged: { requests: [], waiting: [], sent: [] },
+          damaged: { record: [], requests: [], waiting: [], sent: [] },
         });
       });
 
@@ -160,14 +171,14 @@ export function describeRequestRepositoryContract(
 
         const requests = [request('alpha'), whole('bravo')];
         // `toStrictEqual`: what was left out is left out here too, and not there without a value.
-        expect(await repository.load(ann)).toStrictEqual({
+        expect(await storedOf(repository, ann)).toStrictEqual({
           version: expect.stringMatching(/./) as string,
           readAt: at(10),
           fingerprint: 'fingerprint-1',
           requests,
           waiting,
           sent,
-          damaged: { requests: [], waiting: [], sent: [] },
+          damaged: { record: [], requests: [], waiting: [], sent: [] },
         });
         expect(await repository.list(ann)).toStrictEqual({
           readAt: at(10),
@@ -200,7 +211,7 @@ export function describeRequestRepositoryContract(
           sent: [went('alpha')],
         });
         await save(ann, { readAt: at(11), fingerprint: undefined });
-        expect(await repository.load(ann)).toMatchObject({
+        expect(await storedOf(repository, ann)).toMatchObject({
           readAt: at(11),
           fingerprint: undefined,
           requests: [whole('alpha'), whole('bravo'), request('charlie')],
@@ -210,7 +221,7 @@ export function describeRequestRepositoryContract(
 
         const changed = [request('delta'), request('bravo')];
         await save(ann, { changed, removed: [ref('charlie')], waiting: [], sent: [went('delta')] });
-        expect(await repository.load(ann)).toMatchObject({
+        expect(await storedOf(repository, ann)).toMatchObject({
           // Nothing is left of what `bravo` had before.
           requests: [whole('alpha'), request('bravo'), request('delta')],
           waiting: [],
@@ -219,7 +230,7 @@ export function describeRequestRepositoryContract(
         expect((await repository.find(ann, ref('bravo')))?.request).toStrictEqual(request('bravo'));
 
         await save(ann, { changed: [request('echo')], removed: 'all' });
-        expect(await repository.load(ann)).toMatchObject({
+        expect(await storedOf(repository, ann)).toMatchObject({
           requests: [request('echo')],
           sent: [went('alpha'), went('delta')],
         });
@@ -227,31 +238,31 @@ export function describeRequestRepositoryContract(
 
       it('saves nothing to what has changed since it was loaded', async () => {
         await save(ann, { changed: [request('alpha')] });
-        const loaded = await repository.load(ann);
+        const loaded = await storedOf(repository, ann);
         await save(ann, { readAt: at(11) });
-        const newer = await repository.load(ann);
+        const newer = await storedOf(repository, ann);
         expect(newer.version).not.toBe(loaded.version);
         const late = changes({ removed: 'all', waiting: [letter('alpha')], sent: [went('alpha')] });
         expect(await repository.save(ann, loaded.version, late)).toBe(false);
         expect(await repository.save(ann, '', late)).toBe(false);
-        expect(await repository.load(ann)).toStrictEqual(newer);
+        expect(await storedOf(repository, ann)).toStrictEqual(newer);
         expect(await repository.addSent(ann, [])).toBe(true);
-        expect((await repository.load(ann)).version).not.toBe(newer.version);
+        expect((await storedOf(repository, ann)).version).not.toBe(newer.version);
       });
 
       it('keeps letters that just went behind those that are there', async () => {
         expect(await repository.addSent(ann, [went('alpha', { text: '1' })])).toBe(true);
-        expect(await repository.load(ann)).toMatchObject({ readAt: undefined, requests: [] });
+        expect(await storedOf(repository, ann)).toMatchObject({ readAt: undefined, requests: [] });
         await save(ann, { sent: [went('alpha', { text: '2' }), went('bravo', { text: '3' })] });
         await repository.addSent(ann, [went('alpha', { text: '4' }), went('alpha', { text: '5' })]);
-        expect((await repository.load(ann)).sent.map(({ text }) => text)).toEqual([
+        expect((await storedOf(repository, ann)).sent.map(({ text }) => text)).toEqual([
           '1',
           '2',
           '3',
           '4',
           '5',
         ]);
-        expect(await repository.load(ann)).toMatchObject({ readAt: at(10) });
+        expect(await storedOf(repository, ann)).toMatchObject({ readAt: at(10) });
       });
 
       it('saves nothing for somebody who is not there', async () => {
@@ -259,7 +270,8 @@ export function describeRequestRepositoryContract(
           false,
         );
         expect(await repository.addSent(nobody, [went('alpha')])).toBe(false);
-        expect((await repository.load(nobody)).requests).toEqual([]);
+        expect(await repository.load(nobody)).toBeUndefined();
+        expect(await repository.list(nobody)).toMatchObject({ readAt: undefined, requests: [] });
       });
 
       it('takes more requests and letters at once than anybody has', async () => {
@@ -273,7 +285,7 @@ export function describeRequestRepositoryContract(
           sent: names.map((name) => went(name)),
         };
         await save(ann, all);
-        expect(await repository.load(ann)).toMatchObject({
+        expect(await storedOf(repository, ann)).toMatchObject({
           requests: all.changed,
           waiting: all.waiting,
           sent: all.sent,
@@ -308,13 +320,21 @@ export function describeRequestRepositoryContract(
           request: request('bravo'),
         });
         expect(await repository.listWaiting(ann)).toHaveLength(2);
-        expect(await repository.load(ann)).toMatchObject({
+        expect(await storedOf(repository, ann)).toMatchObject({
           requests: [request('bravo')],
-          damaged: { requests: [broken], waiting: [], sent: [] },
+          damaged: { requests: [{ ...broken, went: false }], waiting: [], sent: [] },
         });
 
         await save(ann, { changed: [request('alpha'), request('bravo')], removed: 'all' });
         expect(await repository.list(ann)).toMatchObject({ requests: [{}, {}], damaged: [] });
+      });
+
+      it('tell a rebuild whether a letter went for them', async () => {
+        await save(ann, { changed: [request('alpha', { sentAt: at(1) })] });
+        await harness.damage(ann, 'request', ref('alpha'));
+        expect((await storedOf(repository, ann)).damaged.requests).toEqual([
+          { ...broken, went: true },
+        ]);
       });
 
       it('fail a list of waiting letters that would lack one', async () => {
@@ -325,7 +345,7 @@ export function describeRequestRepositoryContract(
           sent: [{}, {}],
           damaged: [brokenLetter],
         });
-        expect(await repository.load(ann)).toMatchObject({
+        expect(await storedOf(repository, ann)).toMatchObject({
           waiting: [letter('bravo')],
           damaged: { requests: [], waiting: [brokenLetter], sent: [] },
         });
@@ -344,7 +364,7 @@ export function describeRequestRepositoryContract(
           'unreadable',
           went('alpha', { text: 'new' }),
         ]);
-        expect(await repository.load(ann)).toMatchObject({
+        expect(await storedOf(repository, ann)).toMatchObject({
           sent: [went('bravo'), went('alpha', { text: 'new' })],
           damaged: { requests: [], waiting: [], sent: [brokenLetter, brokenLetter] },
         });
@@ -359,7 +379,7 @@ export function describeRequestRepositoryContract(
           sent: [went('alpha', { text: 'Of Ben' })],
         };
         await save(ben, ofBen);
-        const before = await repository.load(ben);
+        const before = await storedOf(repository, ben);
         expect(await repository.list(ann)).toMatchObject({ readAt: undefined, requests: [] });
         expect(await repository.find(ann, ref('alpha'))).toBeUndefined();
 
@@ -369,7 +389,7 @@ export function describeRequestRepositoryContract(
           sent: [went('alpha')],
         });
         await repository.addSent(ann, [went('alpha')]);
-        expect(await repository.load(ben)).toStrictEqual(before);
+        expect(await storedOf(repository, ben)).toStrictEqual(before);
         expect(await repository.find(ben, ref('alpha'))).toMatchObject({
           request: { brokerName: 'Of Ben' },
           waiting: [{ text: 'Of Ben' }],
@@ -378,7 +398,7 @@ export function describeRequestRepositoryContract(
 
         await save(ann, { changed: [], removed: [ref('alpha')], waiting: [] });
         await save(ann, { changed: [], removed: 'all', waiting: [] });
-        expect(await repository.load(ben)).toStrictEqual(before);
+        expect(await storedOf(repository, ben)).toStrictEqual(before);
       });
 
       it('go with their person, letters included, and with nobody else', async () => {
@@ -389,15 +409,13 @@ export function describeRequestRepositoryContract(
         };
         await save(ann, all);
         await save(ben, all);
-        const before = await repository.load(ben);
+        const before = await storedOf(repository, ben);
         await harness.removePerson(ann);
-        expect(await repository.load(ann)).toMatchObject({
-          version: '',
-          requests: [],
-          waiting: [],
-          sent: [],
-        });
-        expect(await repository.load(ben)).toStrictEqual(before);
+        expect(await repository.load(ann)).toBeUndefined();
+        expect(await repository.list(ann)).toMatchObject({ readAt: undefined, requests: [] });
+        expect(await repository.find(ann, ref('alpha'))).toBeUndefined();
+        expect(await repository.listWaiting(ann)).toEqual([]);
+        expect(await storedOf(repository, ben)).toStrictEqual(before);
       });
     });
   });

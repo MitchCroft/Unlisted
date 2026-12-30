@@ -10,8 +10,9 @@ import {
   type UpstreamRecord,
 } from '@unlisted/core';
 import { FakeClock, RecordingLogger } from '@unlisted/testing';
-import { sql, type SQL } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import Database from 'better-sqlite3';
+import { eq, sql, type SQL } from 'drizzle-orm';
+import { describe, expect, it, vi } from 'vitest';
 import type { SqliteAppDatabase } from '../open-database.js';
 import { openSqlite } from '../sqlite.js';
 import { APP, START, openTestSqlite, withTempFolder } from '../test-support.js';
@@ -23,6 +24,7 @@ import {
   changes,
   letter,
   request,
+  storedOf,
   went,
 } from './request-repository-contract.js';
 import { recordOf, seedPeople, testDatabases } from './test-support.js';
@@ -59,7 +61,17 @@ async function rebuild(database: SqliteAppDatabase, record: UpstreamRecord, pers
   return { result: await model.rebuild(person), logger };
 }
 
-describe.each(testDatabases())('[read-model] requests stored in %s', (_name, open) => {
+/** Calls this with each query just before it runs. */
+function beforeEachQuery({ db }: SqliteAppDatabase, call: (query: string) => void): void {
+  const { $client } = db as typeof db & { readonly $client: Database.Database };
+  const prepare = $client.prepare.bind($client);
+  vi.spyOn($client, 'prepare').mockImplementation((query) => {
+    call(query);
+    return prepare(query);
+  });
+}
+
+describe.each(testDatabases())('[read-model] requests stored in %s', (name, open) => {
   it('stay as they were when a save fails halfway, and the error tells nothing about them', async () => {
     await withPeople(open, async (database) => {
       const repository = createRequestRepository(database);
@@ -69,7 +81,7 @@ describe.each(testDatabases())('[read-model] requests stored in %s', (_name, ope
         sent: [went('alpha')],
       };
       await repository.save(ann, '', changes(some));
-      const before = await repository.load(ann);
+      const before = await storedOf(repository, ann);
       // The requests are written by then. No letter can be without a text.
       const broken = { ...went('bravo', { subject: MARKER }), text: null as unknown as string };
       const error: unknown = await repository
@@ -87,7 +99,7 @@ describe.each(testDatabases())('[read-model] requests stored in %s', (_name, ope
       expect(error).toBeInstanceOf(Error);
       expect(everythingIn(error)).not.toContain(MARKER);
       await expect(repository.addSent(ann, [went('bravo'), broken])).rejects.toThrow();
-      expect(await repository.load(ann)).toStrictEqual(before);
+      expect(await storedOf(repository, ann)).toStrictEqual(before);
     });
   });
 
@@ -98,7 +110,7 @@ describe.each(testDatabases())('[read-model] requests stored in %s', (_name, ope
       expect(result).toMatchObject({ ok: true });
       const { result: again } = await rebuild(database, recordOf(['alpha', 'bravo'], odd));
       expect(again).toMatchObject({ ok: true });
-      const stored = await createRequestRepository(database).load(ann);
+      const stored = await storedOf(createRequestRepository(database), ann);
       expect(stored.sent.map(({ text }) => text)).toEqual([
         `${MARKER} \ufffd \ufffd \u0007 \r\n 😀`,
       ]);
@@ -116,17 +128,135 @@ describe.each(testDatabases())('[read-model] requests stored in %s', (_name, ope
       const repository = createRequestRepository(database);
       const record = recordOf(['alpha', 'bravo']);
       await rebuild(database, record);
-      const before = await repository.load(ann);
+      const before = await storedOf(repository, ann);
       await db
         .update(schema.requestView)
         .set(damage)
         .where(sql`request_ref = 'alpha'`);
-      expect((await repository.load(ann)).damaged.requests).toEqual([{ ref: 'alpha', place }]);
+      expect((await storedOf(repository, ann)).damaged.requests).toEqual([
+        { ref: 'alpha', place, went: true },
+      ]);
       const { logger } = await rebuild(database, record);
       expect(logger.entries).toMatchObject([{ fields: { places: [place] } }]);
-      expect({ ...(await repository.load(ann)), version: before.version }).toStrictEqual(before);
+      expect({ ...(await storedOf(repository, ann)), version: before.version }).toStrictEqual(
+        before,
+      );
     });
   });
+
+  it.each([
+    ['reference', { requestRef: 'alhpa' }],
+    ['time', { sentAt: new Date(1_000) }],
+    ['line of history', { log: ['Letter written.', 'Please delete my dada.'] }],
+    ['number that shows damage', { checksum: 'other' }],
+  ])(
+    'are written again when a %s is another one but looks right, also after a job',
+    async (_case, damage) => {
+      await withPeople(open, async (database) => {
+        const { db, schema } = database;
+        const repository = createRequestRepository(database);
+        const record = recordOf(['alpha', 'bravo']);
+        await rebuild(database, record);
+        await db
+          .update(schema.requestView)
+          .set(damage)
+          .where(sql`request_ref = 'alpha'`);
+        const place = 'request_view.checksum';
+        expect((await storedOf(repository, ann)).damaged.requests).toEqual([
+          { ref: damage.requestRef ?? 'alpha', place, went: true },
+        ]);
+
+        const requests = record.requests.map((each) => ({
+          ...each,
+          log: [...each.log, 'A reply.'],
+        }));
+        const { result, logger } = await rebuild(database, { ...record, requests });
+        expect(result).toMatchObject({ ok: true });
+        expect(logger.entries).toMatchObject([{ level: 'warn', fields: { places: [place] } }]);
+        expect(await storedOf(repository, ann)).toMatchObject({
+          requests: requests.map(({ ref: name, log }) => ({ ref: name, log })),
+          damaged: { requests: [] },
+        });
+      });
+    },
+  );
+
+  it('do not let an older copy, or none, take their place when all are damaged', async () => {
+    await withPeople(open, async (database) => {
+      const { db, schema } = database;
+      const repository = createRequestRepository(database);
+      const record = recordOf(['alpha', 'bravo']);
+      await rebuild(database, record);
+      await db.update(schema.requestView).set({ via: sql`'marker'` });
+      await db.update(schema.readModel).set({ fingerprint: null });
+      const before = await storedOf(repository, ann);
+      expect(before.damaged.requests).toHaveLength(2);
+
+      const none = { fingerprint: undefined, requests: [], waiting: [], mailRead: [] };
+      expect((await rebuild(database, none)).result).toEqual({ ok: false, problem: 'lost' });
+      const older = recordOf(['bravo'], undefined, 'draft');
+      expect((await rebuild(database, older)).result).toEqual({ ok: false, problem: 'older' });
+      expect(await storedOf(repository, ann)).toStrictEqual(before);
+      expect((await rebuild(database, record)).result).toMatchObject({ ok: true });
+      expect(await repository.list(ann)).toMatchObject({ requests: [{}, {}], damaged: [] });
+    });
+  });
+
+  it('are the subject of a problem of its own when the person is gone', async () => {
+    await withPeople(open, async (database) => {
+      const { db, schema } = database;
+      await db.delete(schema.person).where(eq(schema.person.id, ann));
+      const { result, logger } = await rebuild(database, recordOf(['alpha']));
+      expect(result).toEqual({ ok: false, problem: 'gone' });
+      expect(logger.entries).toMatchObject([{ level: 'warn', fields: { personId: ann } }]);
+    });
+  });
+
+  it('refuse every late save, whatever stands for the number of changes', async () => {
+    await withPeople(open, async (database) => {
+      const repository = createRequestRepository(database);
+      await repository.save(ann, '', changes());
+      // The largest one that Postgres takes. SQLite takes anything.
+      const values =
+        name === 'SQLite'
+          ? ['2147483647', '9223372036854775807', '1e300', '9e999', '-9e999', '-7', `x'00'`, `'1'`]
+          : ['2147483647', '-2147483648', '-7'];
+      for (const value of values) {
+        await database.db.update(database.schema.readModel).set({ version: sql.raw(value) });
+        const damaged = await storedOf(repository, ann);
+        const versions = [damaged.version];
+        for (let times = 0; times < 3; times += 1) {
+          const { version } = await storedOf(repository, ann);
+          expect(await repository.save(ann, version, changes())).toBe(true);
+          expect(await repository.save(ann, version, changes())).toBe(false);
+          versions.push((await storedOf(repository, ann)).version);
+        }
+        expect(new Set(versions).size, value).toBe(4);
+      }
+    });
+  });
+
+  it.each([3, 4, 5, 1_999_999_999, 2_000_000_000, 2_147_483_647, -1])(
+    '[sent-log] take every new letter, in order, also when one has the number %i',
+    async (number) => {
+      await withPeople(open, async (database) => {
+        const { db, schema } = database;
+        const repository = createRequestRepository(database);
+        await repository.addSent(ann, [went('alpha', { text: '1' }), went('alpha', { text: '2' })]);
+        await db.update(schema.letter).set({ number }).where(eq(schema.letter.text, '1'));
+        const texts = ['3', '4', '5', '6', '7', '8'];
+        for (const text of texts.slice(0, 4))
+          await repository.addSent(ann, [went('alpha', { text })]);
+        await repository.addSent(
+          ann,
+          texts.slice(4).map((text) => went('alpha', { text })),
+        );
+        const kept = (await storedOf(repository, ann)).sent.map(({ text }) => text);
+        expect(kept).toHaveLength(8);
+        expect(kept.filter((text) => text !== '1')).toEqual(['2', ...texts]);
+      });
+    },
+  );
 
   it.each(['recipient', 'subject'] as const)(
     'do not show a letter that waits without its %s',
@@ -154,8 +284,8 @@ describe('[read-model] SQLite rows with a value of another type', () => {
     ['request_view.reminder_after_days', text, 'requests'],
     ['request_view.log', text, 'requests'],
     ['request_view.request_ref', bytes, 'requests'],
-    ['read_model.read_at', text, 'requests'],
-    ['read_model.fingerprint', bytes, 'requests'],
+    ['read_model.read_at', text, 'record'],
+    ['read_model.fingerprint', bytes, 'record'],
     ['letter.text', bytes, 'waiting'],
     ['letter.by_hand_only', text, 'waiting'],
     ['letter.request_ref', bytes, 'waiting'],
@@ -167,7 +297,7 @@ describe('[read-model] SQLite rows with a value of another type', () => {
       const record = recordOf(['alpha', 'bravo', 'charlie']);
       await rebuild(database, record);
       await rebuild(database, record, ben);
-      const [before, ofBen] = [await repository.load(ann), await repository.load(ben)];
+      const [before, ofBen] = [await storedOf(repository, ann), await storedOf(repository, ben)];
       const [table = '', column = ''] = place.split('.');
       const first = sql.raw(table === 'read_model' ? '' : `and request_ref <> 'alpha' limit 1`);
       database.db.run(
@@ -175,7 +305,7 @@ describe('[read-model] SQLite rows with a value of another type', () => {
           where rowid = (select rowid from ${sql.raw(table)} where person_id = ${ann} ${first})`,
       );
 
-      const damaged = await repository.load(ann);
+      const damaged = await storedOf(repository, ann);
       expect(damaged.damaged[part as keyof StoredRequests['damaged']]).toMatchObject([{ place }]);
       expect(JSON.stringify(damaged)).not.toContain(MARKER);
       expect(damaged.requests.length + (part === 'requests' ? 1 : 0)).toBeGreaterThanOrEqual(3);
@@ -192,8 +322,54 @@ describe('[read-model] SQLite rows with a value of another type', () => {
       expect(result).toMatchObject({ ok: true });
       expect(logger.entries).toMatchObject([{ level: 'warn', fields: { places: [place] } }]);
       expect(logger.contains(MARKER)).toBe(false);
-      expect({ ...(await repository.load(ann)), version: before.version }).toStrictEqual(before);
-      expect(await repository.load(ben)).toStrictEqual(ofBen);
+      expect({ ...(await storedOf(repository, ann)), version: before.version }).toStrictEqual(
+        before,
+      );
+      expect(await storedOf(repository, ben)).toStrictEqual(ofBen);
+    });
+  });
+
+  it.each([
+    ['went', 'alpha', bytes],
+    ['went', 'alpha', sql.raw(`cast(x'616cff' as text)`)],
+    ['did not go', 'bravo', sql.raw(`cast(x'616cff' as text)`)],
+  ])('replaces a request that %s when its reference cannot be read', async (_what, name, value) => {
+    await withPeople(openTestSqlite, async (database) => {
+      const repository = createRequestRepository(database);
+      const record = recordOf(['alpha', 'bravo']);
+      await rebuild(database, record);
+      const before = await storedOf(repository, ann);
+      database.db.run(
+        sql`update request_view set request_ref = ${value} where request_ref = ${name}`,
+      );
+      const { result, logger } = await rebuild(database, record);
+      expect(result).toMatchObject({ ok: true });
+      expect(logger.entries).toMatchObject([{ level: 'warn' }]);
+      expect({ ...(await storedOf(repository, ann)), version: before.version }).toStrictEqual(
+        before,
+      );
+    });
+  });
+
+  it.each([
+    ['whole list', /from "request_view" where .*person_id/],
+    ['row beside a damaged one', /from "request_view" where rowid/],
+  ])('does not take a disk that fails for damage while it reads the %s', async (_what, failing) => {
+    await withPeople(openTestSqlite, async (database) => {
+      const repository = createRequestRepository(database);
+      await rebuild(database, recordOf(['alpha', 'bravo']));
+      database.db.run(
+        sql`update request_view set broker_name = ${bytes} where request_ref = 'alpha'`,
+      );
+      let failures = 0;
+      beforeEachQuery(database, (query) => {
+        if (failures > 0 || !failing.test(query)) return;
+        failures += 1;
+        throw new Database.SqliteError('disk I/O error', 'SQLITE_IOERR');
+      });
+      await expect(repository.load(ann)).rejects.toMatchObject({ code: 'SQLITE_IOERR' });
+      expect(failures).toBe(1);
+      expect((await repository.list(ann)).damaged).toHaveLength(1);
     });
   });
 
@@ -202,7 +378,7 @@ describe('[read-model] SQLite rows with a value of another type', () => {
       const repository = createRequestRepository(database);
       await rebuild(database, recordOf(['alpha']));
       database.db.run(sql`update read_model set version = ${bytes}`);
-      const { version } = await repository.load(ann);
+      const { version } = await storedOf(repository, ann);
       expect((await rebuild(database, recordOf(['alpha', 'bravo']))).result.ok).toBe(true);
       expect(await repository.save(ann, version, changes({ removed: 'all' }))).toBe(false);
       expect((await repository.list(ann)).requests).toHaveLength(2);
@@ -215,7 +391,7 @@ describe('[read-model] SQLite rows with a value of another type', () => {
       await repository.addSent(ann, [went('alpha', { text: '1' }), went('alpha', { text: '2' })]);
       database.db.run(sql`update letter set number = ${text} where number = 1`);
       await repository.addSent(ann, [went('alpha', { text: '3' })]);
-      expect((await repository.load(ann)).sent.map((each) => each.text).sort()).toEqual([
+      expect((await storedOf(repository, ann)).sent.map((each) => each.text).sort()).toEqual([
         '1',
         '2',
         '3',
@@ -224,6 +400,79 @@ describe('[read-model] SQLite rows with a value of another type', () => {
         sql`select number from letter where typeof(number) = 'integer'`,
       );
       expect(numbers).toEqual([{ number: 2 }, { number: 3 }]);
+    });
+  });
+});
+
+describe('[read-model] two processes of the app on one SQLite file', () => {
+  /** A connection for each. The second one never waits for the file, because both are in this process. */
+  async function withTwo(
+    run: (one: SqliteAppDatabase, two: Database.Database) => Promise<void>,
+  ): Promise<void> {
+    await withTempFolder(async (folder) => {
+      const path = join(folder, 'unlisted.db');
+      const one = await openSqlite({ path, ...APP });
+      const two = new Database(path, { timeout: 0 });
+      try {
+        await seedPeople(one, CONTRACT_PEOPLE);
+        await run(one, two);
+      } finally {
+        two.close();
+        await one.close();
+      }
+    });
+  }
+
+  it('do not write between what a save reads and what it writes', async () => {
+    await withTwo(async (one, two) => {
+      const repository = createRequestRepository(one);
+      const others: string[] = [];
+      beforeEachQuery(one, () => {
+        try {
+          two.exec('BEGIN IMMEDIATE; ROLLBACK');
+          others.push('wrote');
+        } catch (error) {
+          others.push(String((error as { code?: unknown }).code));
+        }
+      });
+      expect(await repository.save(ann, '', changes({ sent: [went('alpha')] }))).toBe(true);
+      expect(await repository.addSent(ann, [went('alpha')])).toBe(true);
+      expect(others.length).toBeGreaterThan(4);
+      expect(new Set(others)).toEqual(new Set(['SQLITE_BUSY']));
+    });
+  });
+
+  it('do not change what a read has not reached yet', async () => {
+    await withTwo(async (one, two) => {
+      const repository = createRequestRepository(one);
+      await rebuild(one, recordOf(['alpha', 'bravo']));
+      const change = two.transaction((mark: number) => {
+        two.prepare('update request_view set last_event = ?').run(String(mark));
+        two.prepare('update letter set text = ?').run(String(mark));
+        two.prepare('update read_model set fingerprint = ?, read_at = ?').run(String(mark), mark);
+      });
+      change(0);
+      let mark = 0;
+      beforeEachQuery(one, () => {
+        mark += 1;
+        change(mark);
+      });
+      const stored = await storedOf(repository, ann);
+      expect(mark).toBeGreaterThan(3);
+      const marks = [
+        stored.fingerprint,
+        String(stored.readAt?.getTime()),
+        ...stored.requests.map(({ lastEvent }) => lastEvent),
+        ...[...stored.waiting, ...stored.sent].map(({ text }) => text),
+      ];
+      expect(new Set(marks).size).toBe(1);
+
+      const list = await repository.list(ann);
+      expect(list.requests.map(({ lastEvent }) => lastEvent)).toEqual(
+        list.requests.map(() => String(list.readAt?.getTime())),
+      );
+      const found = await repository.find(ann, ref('alpha'));
+      expect(found?.sent).toMatchObject([{ text: found?.request.lastEvent }]);
     });
   });
 });
@@ -252,7 +501,7 @@ describe('[read-model] a process of the app that is killed while it rebuilds', (
           await gone;
         }
         const database = await open();
-        const stored = await createRequestRepository(database).load(ann);
+        const stored = await storedOf(createRequestRepository(database), ann);
         await database.close();
         expect(stored.requests).toHaveLength(500);
         // Each rebuild writes its own number everywhere.
