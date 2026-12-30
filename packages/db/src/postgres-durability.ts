@@ -81,7 +81,8 @@ function warningFor(off: readonly Setting[]): string {
     'and start the app again' +
     (canDamage
       ? '. Some providers turn fsync or full_page_writes off because their storage does not need ' +
-        'them. Ask yours if you cannot change them'
+        'them. A file system such as ZFS needs fsync, but not full_page_writes. Leave off only what ' +
+        'yours does not need'
       : '')
   );
 }
