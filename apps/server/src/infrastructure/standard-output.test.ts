@@ -104,6 +104,20 @@ describe('[logging] the last line before the process ends', () => {
     expect(performance.now() - from).toBeLessThan(4_000);
   });
 
+  it('waits for the standard error too, when that is busy for a moment', () => {
+    const taken = system({ [OUTPUT]: ['EAGAIN'], [ERRORS]: ['EAGAIN', 'EAGAIN', 1_000] });
+    writeLast();
+    expect(taken[ERRORS]).toBe('the last one\n');
+  });
+
+  it('holds up the end for one second at most, for both outputs together', () => {
+    system({ [OUTPUT]: ['EAGAIN'], [ERRORS]: ['EAGAIN'] });
+    const wait = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+    writeLast();
+    const pauses = wait.mock.calls.map((call) => call[3] ?? Number.POSITIVE_INFINITY);
+    expect(pauses.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(1_000);
+  });
+
   it('does not throw when nothing takes it', () => {
     const taken = system({ [OUTPUT]: ['EPIPE'], [ERRORS]: ['EPIPE'] });
     expect(writeLast).not.toThrow();

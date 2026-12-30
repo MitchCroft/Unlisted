@@ -45,17 +45,38 @@ describe('[logging] the places in the app’s own code where an error happened',
     expect(placesInCode(withStack(`    at x (${file}:12:3)`))).toEqual([]);
   });
 
-  it('hold nothing of a message that looks like a step, unless it names a file of the app', () => {
-    const message =
-      `made-up-marker\n    at made-up-marker (${ROOT}apps/server/src/made-up-marker.ts:1:1)\n` +
-      `    at x (${ROOT}apps/server/src/main.ts:made-up-marker)\n` +
-      `    at x (${ROOT}apps/server/src/main.ts:1:1 made-up-marker`;
+  const step = `    at x (${ROOT}apps/server/src/main.ts:999999:1)`;
+  it.each([
+    ['a file of the app', `made-up-marker\n${step}`],
+    ['nothing else', `\n${step}\n${step}`],
+    ['a file that is not there', `x\n    at x (${ROOT}apps/server/src/made-up-marker.ts:1:1)`],
+    ['no line', `x\n    at x (${ROOT}apps/server/src/main.ts:made-up-marker)`],
+  ])('hold nothing of a message that looks like a step with %s', (_what, message) => {
     const places = placesInCode(new Error(message));
-    expect(places).toHaveLength(1);
-    expect(places[0]).toContain(HERE);
+    expect(places).toEqual([expect.stringMatching(new RegExp(`^${HERE}:\\d+$`))]);
+    expect(places).not.toContain('apps/server/src/main.ts:999999');
   });
 
-  it('are at most ten, the last ones, because a message can begin with others', () => {
+  it('hold nothing of a name that looks like a step either', () => {
+    class Odd extends Error {
+      override get name(): string {
+        return `made-up-marker\n${step}`;
+      }
+    }
+    expect(placesInCode(new Odd('x'))).toEqual([expect.stringContaining(HERE)]);
+  });
+
+  it.each(['another one', 'Error', 'made-up'])(
+    'are none when the stack was made with another message than the one of now: %s',
+    (message) => {
+      const error = new Error(`made-up-marker\n${step}`);
+      expect(error.stack).toContain('999999');
+      error.message = message;
+      expect(placesInCode(error)).toEqual([]);
+    },
+  );
+
+  it('are at most ten, the last ones', () => {
     const steps = Array.from(
       { length: 30 },
       (_, line) => `    at x (${ROOT}apps/server/src/main.ts:${String(line)}:1)`,

@@ -7,9 +7,10 @@ import { ProblemError } from '@unlisted/core';
  */
 const MARKER = 'made-up-marker';
 
-/** The marker stands for a secret, an address or a stored value. One line looks like a step of the stack. */
+/** The marker stands for a secret, an address or a stored value. Two lines look like steps of the stack. */
 function broken(): Error {
-  const message = `${MARKER}\n    at ${MARKER} (${import.meta.filename}-${MARKER}:1:1)`;
+  const step = `    at ${MARKER} (${import.meta.filename}`;
+  const message = `${MARKER}\n${step}-${MARKER}:1:1)\n${step}:999999:1)`;
   const error = new RangeError(message, { cause: new Error(MARKER) });
   return Object.assign(error, { code: 'EMADEUP', path: `/${MARKER}`, name: MARKER });
 }
@@ -26,16 +27,28 @@ function writeMany(): void {
   for (let line = 0; line < 5_000; line += 1) console.log(`{"filler":"${'x'.repeat(200)}"}`);
 }
 
-/** To the last byte, and says so. It stays full if nobody reads. */
-function fillOutput(): void {
-  for (const size of [4_096, 1]) {
-    try {
-      for (;;) fs.writeSync(1, ' '.repeat(size));
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'EAGAIN')) throw error;
+/** To the last byte, and says so. An output stays full if nobody reads it. */
+function fill(...outputs: readonly (NodeJS.WriteStream & { fd: number })[]): void {
+  for (const output of outputs) {
+    setBlocking(output, false);
+    for (const size of [4_096, 1]) {
+      try {
+        for (;;) fs.writeSync(output.fd, ' '.repeat(size));
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'EAGAIN')) throw error;
+      }
     }
+    // As when another program has the same output. `tsx` starts one that has the standard error.
+    setBlocking(output, true);
   }
   process.send?.('full');
+}
+
+/** Whether a write waits for the reader when there is no room. Node has no other way to say so. */
+function setBlocking(output: NodeJS.WriteStream, isBlocking: boolean): void {
+  (output as unknown as { _handle: { setBlocking(on: boolean): void } })._handle.setBlocking(
+    isBlocking,
+  );
 }
 
 const breaks: Readonly<Record<string, () => void>> = {
@@ -63,8 +76,18 @@ const breaks: Readonly<Record<string, () => void>> = {
     });
     throw broken();
   },
-  'write a lot': writeMany,
-  'fill the output': fillOutput,
+  'throw when nothing can be logged': () => {
+    JSON.stringify = () => {
+      throw broken();
+    };
+    throw broken();
+  },
+  'fill the output': () => {
+    fill(process.stdout);
+  },
+  'fill both outputs': () => {
+    fill(process.stdout, process.stderr);
+  },
   'write a lot and throw': () => {
     writeMany();
     throw broken();

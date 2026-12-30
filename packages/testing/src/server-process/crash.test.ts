@@ -126,6 +126,25 @@ class ServerProcess {
     return { exitCode, signal };
   }
 
+  /** No longer reads these, and lets the server fill them until nothing more goes in. */
+  async leaveUnread(fill: string, names: readonly ('stdout' | 'stderr')[]): Promise<void> {
+    const isFull = async (): Promise<void> => {
+      const answer = once(this.child, 'message');
+      this.child.send(fill);
+      expect(await answer).toEqual(['full', undefined]);
+    };
+    for (const name of names) this.child[name]?.pause();
+    await isFull();
+    // This process still takes a part, up to a limit of its own. The second time, all of it stays there.
+    await vi.waitFor(() => {
+      for (const name of names) {
+        const { readableLength = 0, readableHighWaterMark = 1 } = this.child[name] ?? {};
+        expect(readableLength).toBeGreaterThanOrEqual(readableHighWaterMark);
+      }
+    });
+    await isFull();
+  }
+
   /** Stops reading what it writes there, so that its next write fails. */
   async close(name: 'stdout' | 'stderr'): Promise<void> {
     const stream = this.child[name];
@@ -239,6 +258,16 @@ describe('[logging] an error that nothing catches', options, () => {
     expect(server.written.stderr).toBe('');
   });
 
+  it('ends the server also when the entry about it cannot be made', async () => {
+    const server = await ServerProcess.started();
+    expect(await server.breakBy('throw when nothing can be logged')).toEqual({
+      exitCode: 1,
+      signal: null,
+    });
+    expect(entriesIn(server.written.stdout)).toEqual([opening, started]);
+    expect(server.written.stderr).toBe('');
+  });
+
   it('is logged also while the server is still starting', async () => {
     // Takes the connection, and never says anything.
     const database = await listen();
@@ -328,7 +357,7 @@ describe('[logging] a log that cannot be written', options, () => {
   it('still ends with the crash when Node had much more to write', async () => {
     const server = await ServerProcess.started();
     expect(await server.breakBy('write a lot and throw')).toEqual({ exitCode: 1, signal: null });
-    // In the standard error if this process was too busy to read for a second.
+    // In the standard error if this process was too busy to read for half a second.
     const { stdout, stderr } = server.written;
     const last = (stdout + stderr).trimEnd().split('\n').at(-1) ?? '';
     expect(entriesIn(last)).toEqual([broken]);
@@ -336,17 +365,7 @@ describe('[logging] a log that cannot be written', options, () => {
 
   it('does not hold up the end for long when nobody reads it', async () => {
     const server = await ServerProcess.started();
-    const { stdout } = server.child;
-    if (stdout === null) throw new Error('expected an output to read');
-    stdout.pause();
-    server.child.send('write a lot');
-    // From then on this process takes nothing more out of the pipe.
-    await vi.waitFor(() => {
-      expect(stdout.readableLength).toBeGreaterThanOrEqual(stdout.readableHighWaterMark);
-    });
-    const full = once(server.child, 'message');
-    server.child.send('fill the output');
-    expect(await full).toEqual(['full', undefined]);
+    await server.leaveUnread('fill the output', ['stdout']);
     const from = performance.now();
     const exited = once(server.child, 'exit');
     server.child.send('throw');
@@ -355,6 +374,16 @@ describe('[logging] a log that cannot be written', options, () => {
     await vi.waitFor(() => {
       expect(entriesIn(server.written.stderr)).toEqual([broken]);
     });
+  });
+
+  it('does not hold up the end for long when nobody reads the standard error either', async () => {
+    const server = await ServerProcess.started();
+    await server.leaveUnread('fill both outputs', ['stdout', 'stderr']);
+    const from = performance.now();
+    const exited = once(server.child, 'exit');
+    server.child.send('throw');
+    expect(await exited).toEqual([1, null]);
+    expect(performance.now() - from).toBeLessThan(10_000);
   });
 });
 
