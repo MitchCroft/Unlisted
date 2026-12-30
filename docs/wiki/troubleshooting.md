@@ -339,7 +339,7 @@ A job still cannot start another program, and it is given the password of only o
 
 - It can read and change the letters, replies and details of everybody who uses this Unlisted.
 - It can read and change the database, if that is SQLite. The passwords of the mailboxes are encrypted in it.
-- It can get at the app's own secrets: `SECRET_KEY`, which opens those passwords, and `DATABASE_URL` with the password of Postgres. **They are not protected from a job.** The app looks at every start whether a job could simply read them. If so, the message ends with `It can also read SECRET_KEY`. If it does not, that is only harder, not impossible. With the same means, a job could take over the running app.
+- It can get at the app's own secrets: `SECRET_KEY`, which opens those passwords, and `DATABASE_URL` with the password of Postgres. **They are not protected from a job.** The app looks at every start whether a job could simply read them. If so, the message says `It can also read SECRET_KEY`. If it does not say that, it is only harder, not impossible. With the same means, a job could take over the running app.
 - It can send what it has read to any computer.
 
 Nobody knows of a release of the other program that does any of this, and each one is looked at before Unlisted uses it. The limits are there for the day when something is missed.
