@@ -1,11 +1,14 @@
 import { UnreadablePersonError, asAccountId, asPersonId, isSamePerson } from '@unlisted/core';
 import type {
+  AccountId,
   Consent,
+  ListedPeople,
   NewConsent,
   NewPerson,
   Person,
   PersonId,
   PersonProfile,
+  PersonRight,
   PersonSettings,
 } from '@unlisted/core';
 import { sql, type SQL } from 'drizzle-orm';
@@ -32,22 +35,71 @@ type ReadRow = Pick<
 >;
 
 /**
- * No consent has this number or a higher one, unless it is damaged. SQLite sorts text and bytes above
- * every number, so they are not below it either. Written into the SQL, because Postgres would take a
- * parameter for the type of the column, which is smaller.
+ * Consents are numbered from 1, and so are the versions of the details. Nobody ever gets this far, and
+ * both databases can still store and count it. Any other value is damage.
  */
-const TOO_HIGH = Number.MAX_SAFE_INTEGER;
-const tooHigh = sql.raw(String(TOO_HIGH));
+const TOO_HIGH = 2_000_000_000;
+const isCount = (stored: unknown): stored is number =>
+  Number.isInteger(stored) && (stored as number) >= 0 && (stored as number) < TOO_HIGH;
 
 /**
- * The number of the consent that was given last. Another one counts only when that is for the same
- * details. One whose number is damaged is found when it is for the details as they are now, so that
- * `toPerson` can say so. After a repair these are other ones, and it is in nobody's way any more.
+ * The number or version after those that are stored, which can be anything: one above the highest. Where
+ * damage leaves no room above that one, it is the next lower number that is free, so there always is one.
+ * Of two consents to the same details, the earlier one can then be the last.
+ *
+ * For a new version give all that anything was ever stored for. Then no earlier consent counts for the new
+ * details, whatever the version of the person has become. Whatever else comes to keep a version has to be
+ * among them.
+ */
+export function nextAfter(stored: readonly unknown[]): number {
+  const taken = new Set(stored);
+  return Math.max(
+    ...[0, ...stored.filter(isCount)]
+      .map((number) => number + 1)
+      .filter((number) => number < TOO_HIGH && !taken.has(number)),
+  );
+}
+
+/**
+ * The number of the last consent to the details as they are now, or to later ones. It counts only in the
+ * first case: in the second, the version of the person went back, and these are not the details that an
+ * earlier consent was for. One to earlier details cannot get in the way, whatever its number has become.
+ * SQLite sorts text and bytes above every number, so a damaged one to these details is found, and
+ * `toPerson` can say so.
  */
 export const lastConsent = sql<number>`(
-  select max(number) from consent as given where given.person_id = person.id
-    and (given.number < ${tooHigh} or given.profile_version = person.profile_version)
+  select max(number) from consent as given where given.person_id = person.id and (
+    given.profile_version = person.profile_version
+    or (given.profile_version > person.profile_version and given.number < ${TOO_HIGH})
+  )
 )`;
+
+/** As they are stored, whatever that is. `right` is empty when the account was given none. */
+interface ListedRow {
+  readonly id: unknown;
+  readonly owner: unknown;
+  readonly right: unknown;
+}
+
+const RIGHTS: Readonly<Record<PersonRight, true>> = { view: true, manage: true };
+
+/** Leaves out whom the access check cannot read, or not judge, so that it fails for nobody else. */
+export function toListed(rows: readonly ListedRow[], accountId: AccountId): ListedPeople {
+  const ids: PersonId[] = [];
+  const leftOut: string[] = [];
+  for (const { id, owner, right } of rows) {
+    if (typeof id !== 'string') leftOut.push('person.id');
+    else if (typeof owner !== 'string') leftOut.push('person.owner_account_id');
+    else if (right !== null && !isRight(right, owner === accountId)) {
+      leftOut.push('person_access.rights');
+    } else ids.push(asPersonId(id));
+  }
+  return { ids, leftOut };
+}
+
+/** The owner may do everything, whatever right they were given besides, as long as it can be read. */
+const isRight = (right: unknown, isOwner: boolean): boolean =>
+  typeof right === 'string' && (isOwner || Object.hasOwn(RIGHTS, right));
 
 /** What letters state, all of it, so that nothing of an earlier profile stays. */
 function profileColumns(profile: PersonProfile): {
@@ -100,37 +152,29 @@ export function addedPerson(person: NewPerson): ProfileColumns & {
 }
 
 export function changedProfile(
-  basedOn: number,
+  profileVersion: number,
   profile: PersonProfile,
 ): ProfileColumns & { displayName: SQL; profileVersion: number } {
   return {
     // The columns on the right have their old values here.
     displayName: sql`case when display_name = full_name then ${profile.name} else display_name end`,
     ...profileColumns(profile),
-    profileVersion: basedOn + 1,
+    profileVersion,
   };
 }
 
-/**
- * Writes every column that `toPerson` reads, because any of them may be the damaged one. `versions` are
- * all versions of the profile that anything was stored for, as they are in the database. The new one is
- * higher than each of them, so that no earlier consent counts. Whatever else comes to keep a version has
- * to be among them.
- */
+/** Writes every column that `toPerson` reads, because any of them may be the damaged one. */
 export function replacedPerson(
-  versions: readonly { readonly version: unknown }[],
+  profileVersion: number,
   profile: PersonProfile,
 ): ProfileColumns &
   Pick<PersonRow, 'displayName' | 'startingSet' | 'reviewMode' | 'profileVersion'> {
-  const known = versions
-    .map(({ version }) => version)
-    .filter((version): version is number => Number.isSafeInteger(version));
   return {
     displayName: profile.name,
     ...profileColumns(profile),
     startingSet: 'people-search',
     reviewMode: 'every_batch',
-    profileVersion: Math.max(0, ...known) + 1,
+    profileVersion,
   };
 }
 
@@ -153,41 +197,40 @@ export function changedSettings({
 
 export function addedConsent(
   personId: PersonId,
+  number: number,
   profileVersion: number,
   { givenBy, givenAt, givenFor, wording }: NewConsent,
-): Omit<ConsentRow, 'number'> & { number: SQL } {
-  const number = sql`(
-    select coalesce(max(number), 0) + 1 from consent
-    where person_id = ${personId} and number < ${tooHigh}
-  )`;
+): ConsentRow {
   return { personId, number, profileVersion, givenBy, givenAt, givenFor, wording };
 }
 
 /**
  * Another person of the account whom these details make the same as the one with `personId`. Nobody, if
- * they are the same already. The names come as they are stored: one that is damaged cannot be compared,
- * and must not get in the way of the others.
+ * they are the same already. All comes as it is stored: somebody with a damaged name cannot be compared,
+ * and nobody can open somebody with a damaged id. They must not get in the way of the others.
  */
 export function sameAsAnother(
-  own: readonly { readonly id: string; readonly fullName: unknown; readonly email: unknown }[],
+  own: readonly { readonly id: unknown; readonly fullName: unknown; readonly email: unknown }[],
   personId: PersonId,
   profile: PersonProfile,
 ): PersonId | undefined {
-  const same = own.filter(
-    ({ fullName: name, email }) =>
-      typeof name === 'string' &&
-      typeof email === 'string' &&
-      isSamePerson({ name, email }, profile),
+  const same = own.flatMap(({ id, fullName: name, email }) =>
+    typeof id === 'string' &&
+    typeof name === 'string' &&
+    typeof email === 'string' &&
+    isSamePerson({ name, email }, profile)
+      ? [asPersonId(id)]
+      : [],
   );
-  const [first] = same;
-  return first === undefined || same.some(({ id }) => id === personId)
-    ? undefined
-    : asPersonId(first.id);
+  return same.includes(personId) ? undefined : same[0];
 }
 
 export function toPerson(row: ReadRow, consent: ConsentRow | null): Person {
   const profile = toProfile(row);
-  if (consent !== null && consent.number >= TOO_HIGH) {
+  if (!isCount(row.profileVersion)) {
+    throw new UnreadablePersonError(asPersonId(row.id), 'person.profile_version');
+  }
+  if (consent !== null && !isCount(consent.number)) {
     throw new UnreadablePersonError(asPersonId(row.id), 'consent.number');
   }
   return {

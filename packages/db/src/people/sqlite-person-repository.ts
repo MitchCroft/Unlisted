@@ -1,6 +1,7 @@
 import type {
   AccountId,
   Consent,
+  ListedPeople,
   NewConsent,
   NewPerson,
   Person,
@@ -12,7 +13,7 @@ import type {
   ProfileSaved,
 } from '@unlisted/core';
 import { UnreadablePersonError, asPersonId } from '@unlisted/core';
-import { and, eq, exists, gt, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
 import { SqliteQueryError } from '../sqlite-errors.js';
@@ -22,9 +23,11 @@ import {
   changedProfile,
   changedSettings,
   lastConsent,
+  nextAfter,
   replacedPerson,
   sameAsAnother,
   toConsent,
+  toListed,
   toPerson,
 } from './person-row.js';
 
@@ -47,9 +50,15 @@ const READ = {
 };
 /** As they are stored, whatever that is. See `sameAsAnother`. */
 const NAMES = {
-  id: person.id,
+  id: sql<unknown>`${person.id}`,
   fullName: sql<unknown>`${person.fullName}`,
   email: sql<unknown>`${person.email}`,
+};
+/** As they are stored, too. See `toListed`. */
+const LISTED = {
+  id: sql<unknown>`${person.id}`,
+  owner: sql<unknown>`${person.ownerAccountId}`,
+  right: sql<unknown>`${personAccess.rights}`,
 };
 
 export class SqlitePersonRepository implements PersonRepository {
@@ -70,17 +79,26 @@ export class SqlitePersonRepository implements PersonRepository {
     return answered(() => findPerson(this.db, personId));
   }
 
-  async listFor(accountId: AccountId): Promise<readonly PersonId[]> {
-    const granted = this.db
-      .select()
-      .from(personAccess)
-      .where(and(eq(personAccess.personId, person.id), eq(personAccess.accountId, accountId)));
+  async listFor(accountId: AccountId): Promise<ListedPeople> {
+    // As text, so that bytes that spell the same are found, and can be left out with a word.
     const rows = await this.db
-      .select({ id: person.id })
+      .select(LISTED)
       .from(person)
-      .where(or(eq(person.ownerAccountId, accountId), exists(granted)))
+      .leftJoin(
+        personAccess,
+        and(
+          eq(personAccess.personId, sql`cast(${person.id} as text)`),
+          eq(personAccess.accountId, accountId),
+        ),
+      )
+      .where(
+        or(
+          eq(sql`cast(${person.ownerAccountId} as text)`, accountId),
+          isNotNull(personAccess.accountId),
+        ),
+      )
       .orderBy(person.id);
-    return rows.map(({ id }) => asPersonId(id));
+    return toListed(rows, accountId);
   }
 
   changeProfile(
@@ -91,14 +109,14 @@ export class SqlitePersonRepository implements PersonRepository {
     return this.alone((tx) => {
       const same = sameOf(tx, owner, personId, profile);
       if (same !== undefined) return { sameAs: same };
-      const changed = changedProfile(basedOn, profile);
+      const version = nextAfter([basedOn, ...ofConsents(tx, personId, consent.profileVersion)]);
       const { changes } = tx
         .update(person)
-        .set(changed)
+        .set(changedProfile(version, profile))
         .where(and(eq(person.id, personId), eq(person.profileVersion, basedOn)))
         .run();
       if (changes === 0) return 'not-current';
-      addIfGiven(tx, personId, changed.profileVersion, given);
+      addIfGiven(tx, personId, version, given);
       return 'saved';
     });
   }
@@ -111,20 +129,17 @@ export class SqlitePersonRepository implements PersonRepository {
       const same = sameOf(tx, owner, personId, profile);
       if (same !== undefined) return { sameAs: same };
       if (isReadable(tx, personId)) return 'not-current';
-      const versions = tx
+      const own = tx
         .select({ version: sql<unknown>`${person.profileVersion}` })
         .from(person)
         .where(eq(person.id, personId))
-        .unionAll(
-          tx
-            .select({ version: sql<unknown>`${consent.profileVersion}` })
-            .from(consent)
-            .where(eq(consent.personId, personId)),
-        )
-        .all();
-      const replaced = replacedPerson(versions, profile);
-      tx.update(person).set(replaced).where(eq(person.id, personId)).run();
-      addIfGiven(tx, personId, replaced.profileVersion, given);
+        .get();
+      const version = nextAfter([
+        own?.version,
+        ...ofConsents(tx, personId, consent.profileVersion),
+      ]);
+      tx.update(person).set(replacedPerson(version, profile)).where(eq(person.id, personId)).run();
+      addIfGiven(tx, personId, version, given);
       return 'saved';
     });
   }
@@ -173,7 +188,7 @@ export class SqlitePersonRepository implements PersonRepository {
     const rows = await this.db
       .select({ id: person.id })
       .from(person)
-      .where(isNull(person.folderMadeAt))
+      .where(and(isNull(person.folderMadeAt), sql`typeof(${person.id}) = 'text'`))
       .orderBy(person.id);
     return rows.map(({ id }) => asPersonId(id));
   }
@@ -264,7 +279,21 @@ function addIfGiven(
   given: NewConsent | undefined,
 ): void {
   if (given === undefined) return;
+  const number = nextAfter(ofConsents(tx, personId, consent.number));
   tx.insert(consent)
-    .values(addedConsent(personId, profileVersion, given))
+    .values(addedConsent(personId, number, profileVersion, given))
     .run();
 }
+
+/** What a column holds in each consent of the person, as it is stored. */
+const ofConsents = (
+  tx: Transaction,
+  personId: PersonId,
+  column: typeof consent.number | typeof consent.profileVersion,
+): readonly unknown[] =>
+  tx
+    .select({ stored: sql<unknown>`${column}` })
+    .from(consent)
+    .where(eq(consent.personId, personId))
+    .all()
+    .map(({ stored }) => stored);

@@ -5,6 +5,7 @@ import type {
   Consent,
   FolderStatus,
   KnownPeople,
+  ListedPeople,
   NewConsent,
   NewPerson,
   Person,
@@ -81,12 +82,11 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     return Promise.resolve(structuredClone({ ...known.person, consent }));
   }
 
-  listFor(accountId: AccountId): Promise<readonly PersonId[]> {
-    return Promise.resolve(
-      this.idsWhere(
-        ({ owner }, id) => owner === accountId || this.grants.has(`${id}|${accountId}`),
-      ),
+  listFor(accountId: AccountId): Promise<ListedPeople> {
+    const ids = this.idsWhere(
+      ({ owner }, id) => owner === accountId || this.grants.has(`${id}|${accountId}`),
     );
+    return Promise.resolve({ ids, leftOut: [] });
   }
 
   async changeProfile(

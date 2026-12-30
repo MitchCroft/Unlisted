@@ -38,6 +38,15 @@ describe('[configuration] loadConfig', () => {
     expect(() => loadConfig({ ...base, SECRET_KEY: key, LOG_LEVEL: 'loud' })).toThrow(/LOG_LEVEL/);
   });
 
+  // A compose file passes on a variable that has no value as an empty one.
+  it.each([undefined, '', '   ', '\n'])('logs from info on when LOG_LEVEL is %j', (level) => {
+    expect(loadConfig({ ...base, SECRET_KEY: key, LOG_LEVEL: level }).logLevel).toBe('info');
+  });
+
+  it.each(['debug', 'info', 'warn', 'error'])('takes the log level %s', (level) => {
+    expect(loadConfig({ ...base, SECRET_KEY: key, LOG_LEVEL: level }).logLevel).toBe(level);
+  });
+
   const databaseSettings = { ...base, SECRET_KEY: key };
   const databaseUrl = 'postgres://app:made-up@db.example.org/unlisted';
 

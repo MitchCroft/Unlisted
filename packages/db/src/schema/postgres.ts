@@ -13,6 +13,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type {
   AccountRole,
+  AnswerProgress,
   AppEvent,
   ConsentFor,
   EventKind,
@@ -21,7 +22,10 @@ import type {
   JobKind,
   JobState,
   PersonRight,
+  ReminderProgress,
   StartingSet,
+  UpstreamRequest,
+  WaitingLetter,
 } from '@unlisted/core';
 import type { AuditDetails, AuthProviderKind, Settings } from './types.js';
 
@@ -261,9 +265,60 @@ export const requestView = pgTable(
     sentAt: time('sent_at'),
     dueAt: time('due_at'),
     nextAction: text('next_action'),
+    brokerKey: text('broker_key').notNull().default(''),
+    ownPhoneCompany: flag('own_phone_company').notNull().default(false),
+    via: text('via').$type<UpstreamRequest['via']>().notNull().default('unknown'),
+    law: text('law'),
+    reminderAfterDays: integer('reminder_after_days'),
+    answer: text('answer').$type<AnswerProgress>().notNull().default('unknown'),
+    reminder: text('reminder').$type<ReminderProgress>().notNull().default('unknown'),
+    remindedAt: time('reminded_at'),
+    noticeDueAt: time('notice_due_at'),
+    sendRefused: flag('send_refused').notNull().default(false),
+    byHandOnly: flag('by_hand_only').notNull().default(false),
+    lastEvent: text('last_event'),
+    theirRef: text('their_ref'),
+    bouncedTo: text('bounced_to'),
+    formText: text('form_text'),
+    log: json('log').$type<readonly string[]>().notNull().default([]),
+    checksum: text('checksum').notNull().default(''),
   },
   (table) => [primaryKey({ name: 'request_view_pk', columns: [table.personId, table.requestRef] })],
 );
+
+export const letter = pgTable(
+  'letter',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    status: text('status').$type<'waiting' | 'sent'>().notNull(),
+    number: integer('number').notNull(),
+    requestRef: text('request_ref').notNull(),
+    followUp: text('follow_up'),
+    kind: text('kind').$type<WaitingLetter['kind']>().notNull(),
+    brokerName: text('broker_name').notNull(),
+    recipient: text('recipient'),
+    subject: text('subject'),
+    sentAt: time('sent_at'),
+    byHandOnly: flag('by_hand_only').notNull().default(false),
+    text: text('text').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'letter_pk', columns: [table.personId, table.status, table.number] }),
+    index('letter_request_idx').on(table.personId, table.requestRef),
+    check('letter_status_check', sql`${table.status} in ('waiting', 'sent')`),
+  ],
+);
+
+export const readModel = pgTable('read_model', {
+  personId: text('person_id')
+    .primaryKey()
+    .references(() => person.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  readAt: time('read_at'),
+  fingerprint: text('fingerprint'),
+});
 
 export const reply = pgTable(
   'reply',
