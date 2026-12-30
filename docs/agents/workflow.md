@@ -106,6 +106,28 @@ Dependabot opens routine and security update pull requests (`.github/dependabot.
 - If an update fails `check`, an agent may fix the breakage in the same pull request branch, but must not weaken a test, a lint rule or a type setting to do it. A fix that needs more than a small change becomes an issue.
 - A vulnerability alert with no fixed version yet gets an issue labelled `security` and `needs-owner`, naming the package, the severity and whether it is used at run time or only in development.
 
+### When the dependency audit fails
+
+`.github/workflows/audit.yml` asks npm every day whether the packages in `package-lock.json` have known weaknesses, and also on pull requests that change that file. It can be started by hand too. It fails only on a finding that is high or critical in a package the app runs with. The rest is in the job summary, which also names the package that has to be updated. `tsx` and `esbuild` count as part of the app, although the lock file has them as development packages, because `npm start` runs them. It is not a required check. A pull request fails only because of what it adds, not because of what `main` has already.
+
+The daily run fails when a finding is new, and then once a week until it is dealt with. The owner gets a message each time. On the days in between it passes, with the open findings at the top of the summary, so a green run alone does not mean that nothing is open. Do one of these soon:
+
+1. **There is a fixed version:** update the package in a small pull request. The rules above say who may merge it.
+2. **There is none, or the update has to wait:** open the issue described above. Then add a note to `knownFindings` in `packages/repo-automation/src/audit/dependency-audit.ts`, with the finding, the package, the reason and an end date at most 90 days ahead. Give that pull request the label `needs-owner`: the owner decides whether the app can live with the finding until then. The audit passes until the end of that day, and shows the note in each summary.
+
+   ```ts
+   {
+     advisory: 'GHSA-xxxx-xxxx-xxxx',
+     package: 'some-package',
+     reason: 'No fix yet (#N). The app never passes it text from outside.',
+     until: '2027-03-01',
+   },
+   ```
+
+3. **"npm gave no usable answer":** npm was not reachable for a few minutes. Run it again later.
+
+When a note ends and there is still no fix, look at the finding again before you set a new date. A note holds for every way in which the package comes in. So when "Brought in by" names another package than before, check that the reason is still true. The summary says when a note is not needed any more. Findings in packages used only in development need no note.
+
 ## Tooling notes for cloud sessions
 
 - Pull requests and issues go through the REST API. `gh pr create` uses GraphQL and is refused in cloud sessions. Use `gh api repos/MitchCroft/Unlisted/pulls -f title=... -f head=... -f base=main -f body=...`.
