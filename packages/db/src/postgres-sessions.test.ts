@@ -43,16 +43,21 @@ describe('[migrations] a pooler with one session of the server', () => {
     expect(locks.rows).toEqual([]);
   });
 
-  it('makes a start wait for others, and then go on, if a connection keeps the session', async () => {
+  it('makes a start wait, but refuses none of several at once, if a connection keeps it', async () => {
     const options = { mode: 'session', next: 'last used' } as const;
     const logger = new RecordingLogger();
     await withPoolers([[pgliteSession(await emptyPostgres())]], options, async (url) => {
-      const connection = connectPostgres(url, logger, 2_000);
-      await preparePostgres(connection, APP);
-      await connection.close();
+      const start = async (): Promise<void> => {
+        const connection = connectPostgres(url, logger, 6_000);
+        await preparePostgres(connection, APP);
+        await connection.close();
+      };
+      // One after another, because there is only one session.
+      await Promise.all([start(), start(), start()]);
     });
-    expect(logger.entries).toEqual([tooFew(1, { error: 'Error' })]);
-  });
+    const waited = tooFew(1, { reason: 'no connection to Postgres within 1 seconds' });
+    expect(logger.entries).toEqual([waited, waited, waited]);
+  }, 20_000);
 });
 
 describe('[migrations] the processes of the server that the connections talk to', () => {
@@ -91,7 +96,7 @@ describe('[migrations] the processes of the server that the connections talk to'
       );
     };
     try {
-      await checkSessions(connect, logger);
+      await checkSessions(connect, connect, logger);
     } catch (error) {
       expect(connections.map(({ closed }) => closed)).toEqual(processes.map(() => true));
       throw error;
@@ -146,7 +151,9 @@ describe('[migrations] the processes of the server that the connections talk to'
               }),
             );
           };
-          await expect(checkSessions(connect, new RecordingLogger())).rejects.toEqual(REFUSAL);
+          await expect(checkSessions(connect, connect, new RecordingLogger())).rejects.toEqual(
+            REFUSAL,
+          );
         }
       }
     },
@@ -156,14 +163,16 @@ describe('[migrations] the processes of the server that the connections talk to'
     let made = 0;
     let letAllIn: () => void = () => undefined;
     const all = new Promise<void>((resolve) => (letAllIn = resolve));
-    await checkSessions(async () => {
+    const connectOther = async (): Promise<pg.PoolClient> => {
       made += 1;
       const process = made;
-      if (made === 4) letAllIn();
-      if (made > 1) await all;
+      if (made === 3) letAllIn();
+      await all;
       return connected([], () => process);
-    }, new RecordingLogger());
-    expect(made).toBe(4);
+    };
+    const connectFirst = (): Promise<pg.PoolClient> => Promise.resolve(connected([], () => 0));
+    await checkSessions(connectFirst, connectOther, new RecordingLogger());
+    expect(made).toBe(3);
   });
 
   it.each([
