@@ -1559,7 +1559,7 @@ describe.skipIf(serverUrl === undefined)('[postgres-durability] real Postgres se
         {
           level: 'warn',
           message: expect.stringContaining('could not be read') as string,
-          fields: { error: 'no answer in time', limitMs: 200 },
+          fields: { problemCode: 'DATABASE-03', error: 'no answer in time', limitMs: 200 },
         },
       ]);
     });
@@ -1753,7 +1753,11 @@ describe.skipIf(serverUrl === undefined)(
       await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
         await admin.query(`ALTER ROLE ${user} CONNECTION LIMIT 0`);
         await expect(start(connectAsUser(undefined, 600))).rejects.toMatchObject({
-          code: '53300',
+          problemCode: 'START-09',
+          message: expect.stringContaining(
+            'has no free place for another connection (53300)',
+          ) as string,
+          origin: { error: 'DatabaseError', code: '53300' },
         });
       });
     });

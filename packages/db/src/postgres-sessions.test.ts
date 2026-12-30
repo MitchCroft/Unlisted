@@ -1,10 +1,12 @@
+import { once } from 'node:events';
+import { createServer, type AddressInfo } from 'node:net';
 import { setTimeout as wait } from 'node:timers/promises';
 import { ProblemError } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { openDatabase } from './open-database.js';
-import { pgliteSession, withPoolers } from './pooler-test-support.js';
+import { pgliteSession, refusal, withPoolers } from './pooler-test-support.js';
 import { checkSessions } from './postgres-sessions.js';
 import { connectPostgres, preparePostgres } from './postgres.js';
 import { APP, sharedPostgres, wholeDatabase } from './test-support.js';
@@ -26,8 +28,13 @@ const tooFew = (opened: number, why: Record<string, unknown>): unknown => ({
     'get all of them, so it may have waited for them, and may have missed such a pooler. Unlisted ' +
     'uses up to 10 at the same time: check how many Postgres, or a pooler such as PgBouncer, ' +
     'allows for it',
-  fields: { opened, ...why },
+  fields: { problemCode: 'DATABASE-02', opened, ...why },
 });
+
+/** What the log says instead of the words of Postgres or of a pooler. */
+const noFreePlace = (code: string): string =>
+  'Postgres, or a pooler in front of it such as PgBouncer, has no free place for another ' +
+  `connection (${code})`;
 
 /** A whole start, with a limit for a connection that is not the usual one. */
 async function start(url: string, logger: RecordingLogger, limitMs?: number): Promise<void> {
@@ -68,7 +75,11 @@ describe('[migrations] a pooler with one session of the server', () => {
 
   describe('that takes only one connection, and refuses others at once', () => {
     const options = { mode: 'session', next: 'last used', places: 1 } as const;
-    const refused = tooFew(1, { error: 'DatabaseError', code: '08P01' });
+    const refused = tooFew(1, {
+      error: 'DatabaseError',
+      code: '08P01',
+      reason: noFreePlace('08P01'),
+    });
 
     it('lets several starts at once go on, one after another', async () => {
       const logger = new RecordingLogger();
@@ -89,6 +100,74 @@ describe('[migrations] a pooler with one session of the server', () => {
       expect(logger.entries).toEqual([refused]);
     }, 20_000);
   });
+});
+
+describe('[migrations] a server or a pooler that lets nobody in', () => {
+  /** What a start says in the end, and how often it asked for its first connection. */
+  async function startWith(
+    answer: Buffer,
+    limitMs: number,
+    afterMs = 0,
+  ): Promise<{ readonly asked: number; readonly error: unknown }> {
+    let asked = 0;
+    const server = createServer((socket) => {
+      asked += 1;
+      socket.on('error', () => undefined);
+      socket.once('data', () => void wait(afterMs).then(() => socket.end(answer)));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    try {
+      const url = `postgres://app@127.0.0.1:${String(port)}/x`;
+      const error: unknown = await start(url, new RecordingLogger(), limitMs).catch(
+        (reason: unknown) => reason,
+      );
+      return { asked, error };
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
+  }
+
+  // The last two settings are in PgBouncer since 1.24.
+  it.each([
+    ['53300', 'sorry, too many clients already'],
+    ['08P01', 'no more connections allowed (max_client_conn)'],
+    ['08P01', 'client connections exceeded (max_db_client_connections)'],
+    ['08P01', 'client connections exceeded (max_user_client_connections)'],
+  ])(
+    'is asked again when it has no free place, and the log says so in words: %s, %s',
+    async (code, words) => {
+      const { asked, error } = await startWith(refusal(code, words), 1_200);
+      expect(asked).toBeGreaterThan(1);
+      expect(error).toBeInstanceOf(ProblemError);
+      expect(error).toMatchObject({
+        problemCode: 'START-09',
+        message: noFreePlace(code),
+        origin: { error: 'DatabaseError', code },
+      });
+    },
+  );
+
+  it.each([
+    ['08P01', 'password authentication failed'],
+    ['08P01', 'no such database: max_client_conn'],
+    ['28P01', 'made-up words (max_client_conn)'],
+  ])('is asked only once when that is for another reason: %s, %s', async (code, words) => {
+    const { asked, error } = await startWith(refusal(code, words), 1_200);
+    expect(asked).toBe(1);
+    expect(error).not.toBeInstanceOf(ProblemError);
+    expect(error).toMatchObject({ code });
+  });
+
+  it('is asked for a limited time, also when it takes long to say that it is full', async () => {
+    const full = refusal('53300', 'sorry, too many clients already');
+    // A third of the limit is for asking again.
+    const { asked, error } = await startWith(full, 1_200, 300);
+    expect(asked).toBeLessThanOrEqual(3);
+    expect(error).toMatchObject({ message: noFreePlace('53300') });
+  }, 20_000);
 });
 
 describe('[migrations] the processes of the server that the connections talk to', () => {

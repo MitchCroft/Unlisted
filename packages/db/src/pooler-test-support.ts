@@ -168,8 +168,11 @@ function message(type: string, content: string): Buffer {
 }
 
 const LOGGED_IN = Buffer.concat([message('R', '\0\0\0\0'), message('Z', 'I')]);
+/** What a server or a pooler says when it does not let somebody in. */
+export const refusal = (code: string, words: string): Buffer =>
+  message('E', `SFATAL\0VFATAL\0C${code}\0M${words}\0\0`);
 /** In the words of PgBouncer, which has no code of its own for this. */
-const FULL = message('E', 'SFATAL\0C08P01\0Mno more connections allowed (max_client_conn)\0\0');
+const FULL = refusal('08P01', 'no more connections allowed (max_client_conn)');
 const DISCARD_ALL = message('Q', 'DISCARD ALL\0');
 
 /** Every reply ends with this and one letter, which says whether a transaction is open. */
