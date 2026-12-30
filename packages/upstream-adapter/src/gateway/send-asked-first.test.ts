@@ -1,3 +1,5 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   UpstreamError,
   type MailCheckAnswer,
@@ -202,6 +204,16 @@ describe('[job-cycle] a send that ends while the mail server is asked', () => {
       ...NOTHING_WENT,
       stopped: 'interrupted',
     });
+    expect(tools(scripted)).toEqual(['fdb_status']);
+  });
+
+  it('sends nothing when there is no room for the record any more by then', async () => {
+    const scripted = withFirstLetters(3);
+    scripted.mailCheck.whileAsked = () => {
+      // The system refuses to write there, as it does on a full disk.
+      mkdirSync(join(scripted.home, '.unlisted-room-2'));
+    };
+    expect(await send(scripted)).toEqual({ ...NOTHING_WENT, stopped: 'disk-full' });
     expect(tools(scripted)).toEqual(['fdb_status']);
   });
 

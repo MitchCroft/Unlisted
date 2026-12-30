@@ -1561,7 +1561,7 @@ describe('[failure-contract] room for the record', () => {
     expect(readdirSync(scripted.home)).toEqual(['state.json']);
   });
 
-  it('that is not there stops the send before the mail server is asked', async () => {
+  it('that is not there stops the send before the first letter', async () => {
     const scripted = withFirstLetters(3);
     // The system refuses to write there, as it does on a full disk.
     mkdirSync(join(scripted.home, ROOM));

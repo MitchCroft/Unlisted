@@ -127,13 +127,13 @@ class Sending {
         this.heldForConsent = record.waiting.filter(isFirstLetter).filter(isSentByUpstream).length;
         return;
       }
+      if (!this.hasAsked && !this.options.sendAllTheSame) {
+        await confirm(this.hold);
+        // This can take minutes, so the rest is looked at after it.
+        await this.askMailServer(record.waiting.filter(isSentByUpstream));
+      }
       await this.checkRoom();
       await confirm(this.hold);
-      if (!this.hasAsked && !this.options.sendAllTheSame) {
-        await this.askMailServer(record.waiting.filter(isSentByUpstream));
-        // That can take minutes.
-        await confirm(this.hold);
-      }
       if (!(await this.send(upstream, batch))) break;
     }
     if (this.isAnyPassedOver()) throw new MailStop(REFUSED_IN_A_ROW);
