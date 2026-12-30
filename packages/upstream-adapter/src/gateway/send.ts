@@ -159,9 +159,9 @@ class Sending {
 
   /**
    * The record after a call that failed, if the failure is about no letter that is still to come: each one
-   * had its result, and some for the first time. That is so when the mail server answers the end of the
-   * connection with an error, and when it refused three letters in a row that it had refused before.
-   * Anything else ends the send.
+   * had its result. That is so when the mail server answers the end of the connection with an error, and
+   * when it refused three letters in a row and had refused all that come after them before. Anything else
+   * ends the send.
    */
   private async recordDespite(
     { record, letters, first }: Batch,
@@ -191,12 +191,10 @@ class Sending {
     );
     // After any other failure, a letter that was refused before can be the one that it was at.
     const isNoMatter = ({ ref }: WaitingLetter): boolean => isInARow && hadRefused.has(ref);
-    const hasNew = all.some(
-      ({ letter, fate }) => fate !== undefined && !this.fates.has(nameOf(letter)),
-    );
-    if (!hasNew || !isThrough(all, first, isNoMatter)) throw new MailStop(failure);
+    if (!isThrough(all, first, isNoMatter)) throw new MailStop(failure);
     for (const name of afterTheLast(all).map(({ letter }) => nameOf(letter))) {
-      if (isInARow && batch.has(name)) this.passedOver.add(name);
+      // Any other one is for a later batch, or `limit` holds it back.
+      if (batch.has(name)) this.passedOver.add(name);
     }
     this.wentOn.add(new MailStop(isInARow ? failure : { ...failure, ...ENDED_AFTER_ALL }));
     return after;
@@ -245,7 +243,7 @@ class Sending {
       // It can have come to the end all the same.
       ...(isRefusing
         ? { stopped: ADDRESSES_REFUSED.stopped }
-        : hasAll && this.nextBatch(after) === undefined && !this.isAnyPassedOver()
+        : hasAll && this.nextBatch(after) === undefined
           ? {}
           : { stopped }),
       mayHaveGone: inDoubt === 0 ? 'none' : inDoubt === 1 ? 'one' : 'any',

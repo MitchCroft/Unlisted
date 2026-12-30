@@ -473,6 +473,24 @@ describe('[failure-contract] three letters in a row that the mail server refuses
     },
   );
 
+  it.each([
+    'Your email provider stopped sending: it limits how many emails you may send, and said "4.3.2 marker". That email did not go out.',
+    "That did not work: (502, b'5.5.2 marker')",
+  ])('are the reason also when the connection then ends with an error: %s', async (words) => {
+    const scripted = withFirstLetters(25, {
+      fdb_send: sending(({ followUp }) => (followUp === undefined ? 'taken' : 'not now'), words),
+    });
+    const result = await send(scripted);
+    expect(result).toMatchObject({ sent: [], refused: [{}, {}, {}], mayHaveGone: 'none' });
+    expect(result).toMatchObject({ stopped: 'interrupted' });
+    expect(result).not.toHaveProperty('stoppedAt');
+    expect(problems(scripted)).toContainEqual({
+      level: 'warn',
+      message: 'Sending mail stopped',
+      fields: { failure: 'interrupted', reason: IN_A_ROW },
+    });
+  });
+
   /** Four answers wait, and this many first letters. */
   const withFourAnswers = async (count: number, fdb_send: Answers): Promise<ScriptedUpstream> => {
     const scripted = withFirstLetters(count, { fdb_send });
@@ -521,15 +539,20 @@ describe('[failure-contract] three letters in a row that the mail server refuses
   });
 
   it('are no reason when each letter had its turn in the end, or when only the limit holds letters back', async () => {
-    const scripted = withFirstLetters(3, { fdb_send: answersRefused });
-    const { waiting } = await recordOf(scripted);
-    refusedBefore(
-      scripted,
-      waiting.slice(0, 3).map(({ ref }) => ref),
-    );
-    const result = await send(scripted, { limit: 1 });
-    expect(result).toMatchObject({ sent: [{}], refused: [{}, {}, {}] });
-    expect(result).not.toHaveProperty('stopped');
+    for (const refusedFirstLetters of [0, 2]) {
+      const scripted = withFirstLetters(3, { fdb_send: answersRefused });
+      const { waiting } = await recordOf(scripted);
+      // Two first letters come after the answers then.
+      refusedBefore(
+        scripted,
+        [...waiting.slice(0, 3), ...waiting.slice(waiting.length - refusedFirstLetters)].map(
+          ({ ref }) => ref,
+        ),
+      );
+      const result = await send(scripted, { limit: 1 });
+      expect(result).toMatchObject({ sent: [{}], refused: [{}, {}, {}] });
+      expect(result).not.toHaveProperty('stopped');
+    }
   });
 
   it('are three, and not two and one that the mail server does not take for now', async () => {
@@ -658,6 +681,9 @@ describe('[failure-contract] three letters in a row that the mail server refuses
     const result = await send(scripted);
     expect(result.sent).toHaveLength(24);
     expect(result.refused).toHaveLength(3);
+    // The last call was for the letter that is kept back. Nothing else is left.
+    expect(limitsOf(scripted)).toEqual(['1', '10', '10', '4', '1']);
+    expect(result).not.toHaveProperty('stopped');
   });
 
   it('are no reason because of a letter that upstream went past and keeps back', async () => {
