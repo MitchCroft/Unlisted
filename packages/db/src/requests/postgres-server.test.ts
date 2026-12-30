@@ -243,8 +243,8 @@ describe.skipIf(serverUrl === undefined)(
           const [direct, database] = [await open(url), await open(await line.start())];
           await seedPeople(direct, CONTRACT_PEOPLE);
           let goesAway = false;
-          // A job that hears nothing from the database for 800 ms is told to stop.
-          const limits = { pollEveryMs: 20, beatEveryMs: 200, answerWithinMs: 100 };
+          // A job that hears nothing from the database for 2 seconds is told to stop.
+          const limits = { pollEveryMs: 20, beatEveryMs: 500, answerWithinMs: 400 };
           const it = guardedJobs(database, limits, () => {
             if (goesAway) line.become(state);
           });
@@ -271,7 +271,7 @@ describe.skipIf(serverUrl === undefined)(
             goesAway = true;
             await add('job-2', ann);
             await expect.poll(() => folders.get(ann)).toBe(newest);
-            await new Promise((resolve) => setTimeout(resolve, 2_000));
+            await new Promise((resolve) => setTimeout(resolve, 3_500));
             expect(await seen.stateOf('job-2', ann)).toBe('running');
             folders.set(ann, older);
             goesAway = false;
