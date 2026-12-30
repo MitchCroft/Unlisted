@@ -266,7 +266,7 @@ The second command asks for the password.
 
 **How to fix it.** Never delete the database to make the message go away. Before you change anything in it, stop the app and make a copy. For SQLite, copy the whole folder: the last changes can be in the files beside `unlisted.db`. For Postgres, use `pg_dump`. Then, for the same four:
 
-- Run the newer version again. Go back to an older copy only if that is not possible. The app then does not know what it has done since, so brokers can be written to twice. Take the database and the folders of the people from the same backup.
+- Run the newer version again. Go back to an older copy only if that is not possible. The app then does not know what it has done since, so brokers can be written to twice. A consent that somebody took back since that copy counts again too, so look at each person before letters go out. Take the database and the folders of the people from the same backup.
 - Stop the other copy, wait a few minutes and start again.
 - Make the user the owner of the database. If both are called `unlisted`, an administrator of Postgres runs the first line. The second is needed only if the right `CREATE on the schema public` is still missing after that. Run it in the database of Unlisted:
 

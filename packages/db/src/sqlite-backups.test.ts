@@ -1024,7 +1024,7 @@ describe('[backup-retention] When the clock was wrong', () => {
 
   it('keeps copies with the same time, because their order is unknown', async () => {
     await withDatabase(async ({ clock, restart, put, left }) => {
-      const same = [2, 3, 4, 5].map((version) => copyName(1, { version }));
+      const same = [3, 2, 1, 0].map((before) => copyName(1, { version: current - before }));
       await put(...same, copyName(2));
       await restart();
       expect(await left()).toEqual(sorted(...same));

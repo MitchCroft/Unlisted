@@ -12,11 +12,15 @@ import type {
   PlaceList,
 } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
+import { sql, type SQL } from 'drizzle-orm';
+import { expect } from 'vitest';
 // By path, not by name: this package does not depend on the other one, only these tests do.
 import { DiskPersonFolders } from '../../../jobs/src/index.js';
+import { migrationsFolderFor } from '../migrations.js';
 import type { AppDatabase, SqliteAppDatabase } from '../open-database.js';
-import { APP, seedAccounts } from '../test-support.js';
+import { APP, START, readJournal, seedAccounts } from '../test-support.js';
 import { createKnownPeople, createPersonRepository } from './index.js';
+import { ann } from './person-repository-contract.js';
 
 /** Helpers for the tests of people with a real disk and several processes. All data is synthetic. */
 
@@ -104,4 +108,50 @@ async function nameOfWhole({ repository, folders }: RunningApp, id: PersonId): P
     throw new Error('A person without their own consent');
   }
   return name;
+}
+
+const { entries } = await readJournal(migrationsFolderFor('sqlite'));
+/** Every version that an app of before may have left behind: how many migrations it had. */
+export const OLDER_VERSIONS = entries.map((_entry, index) => index).slice(1);
+/** The first version that stores the details and consents. */
+const WITH_CONSENTS = 4;
+const helper = asAccountId('account-helper');
+
+/** Ann, with her consent where that version stores one, and shared with a helper. */
+export async function addToOlder(
+  database: AppDatabase,
+  version: number,
+  run: (statement: SQL) => Promise<unknown>,
+): Promise<void> {
+  const { db, schema } = database as SqliteAppDatabase;
+  await db.insert(schema.account).values(seedAccounts([owner.accountId, helper]));
+  // By hand, because the tables that the app knows have columns that this version had not.
+  await run(sql`insert into person (id, owner_account_id, display_name, jurisdiction, review_mode, autopilot, status)
+    values (${ann}, ${owner.accountId}, 'Old Example', 'australia', 'every_batch', false, 'active')`);
+  await run(
+    sql`insert into person_access (person_id, account_id, rights) values (${ann}, ${helper}, 'manage')`,
+  );
+  if (version < WITH_CONSENTS) return;
+  await run(
+    sql`update person set full_name = 'Ann Example', email = 'requests@example.org', profile_version = 1`,
+  );
+  await run(sql`insert into consent (person_id, number, profile_version, given_by, given_at, given_for, wording)
+    select ${ann}, 1, 1, id, created_at, 'self', 'I agreed before' from account where id = ${owner.accountId}`);
+}
+
+/** All of that is there after the upgrade, nobody may do more than before, and it can be taken back. */
+export async function expectUpgraded(database: AppDatabase, version: number): Promise<void> {
+  const repository = createPersonRepository(database);
+  const hadConsent = version >= WITH_CONSENTS;
+  const before = await repository.find(ann);
+  expect(before?.consent?.wording).toBe(hadConsent ? 'I agreed before' : undefined);
+  expect(await database.accessRepository.findGrant(ann, helper)).toEqual({
+    right: 'manage',
+    permissions: [],
+  });
+  const takenBack = { by: owner.accountId, at: START };
+  expect(await repository.takeBackConsent(ann, takenBack)).toBe(hadConsent);
+  expect((await repository.find(ann))?.consent).toBeUndefined();
+  const history = await repository.listConsents(ann);
+  expect(history).toMatchObject(hadConsent ? [{ takenBack }] : []);
 }

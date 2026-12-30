@@ -33,17 +33,32 @@ export interface Consent {
   readonly profileVersion: number;
 }
 
+/** Somebody ended a consent. Nothing in it ever changes either. */
+export interface TakenBack {
+  /** The account may have been deleted since. */
+  readonly by: AccountId;
+  readonly at: Date;
+}
+
+/** A consent as the history shows it, whether it counts or not. */
+export interface RecordedConsent extends Consent {
+  readonly takenBack: TakenBack | undefined;
+}
+
 /** Someone whose data is being removed. */
 export interface Person extends PersonSettings {
   readonly id: PersonId;
   /** What letters say about the person. Undefined when nobody has filled it in yet. */
   readonly profile: PersonProfile | undefined;
-  /** Goes up by one with every change of the profile. 0 when there is none. */
+  /**
+   * Another one after every change of the profile, and after a consent was taken back. So whatever was
+   * shown, agreed to or approved before that does not fit any more. 0 when there is no profile.
+   */
   readonly profileVersion: number;
   /**
    * The consent that counts now. Without one, nothing may be sent for the person. It is undefined until
-   * somebody agrees, and again after every change of the profile: a consent stands only for the details
-   * that it was given for.
+   * somebody agrees, after every change of the profile, because a consent stands only for the details
+   * that it was given for, and after it was taken back.
    */
   readonly consent: Consent | undefined;
 }

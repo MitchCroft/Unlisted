@@ -7,6 +7,8 @@ export interface AccessRepositoryHarness {
   readonly repository: AccessRepository;
   addPerson(personId: PersonId, owner: AccountId): Promise<void>;
   grant(personId: PersonId, accountId: AccountId, right: PersonRight): Promise<void>;
+  /** For an account that was given a right on the person. */
+  permit(personId: PersonId, accountId: AccountId, permission: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -51,7 +53,30 @@ export function describeAccessRepositoryContract(
 
     it.each(['view', 'manage'] as const)('finds a %s grant', async (right) => {
       await harness?.grant(first, bob, right);
-      expect(await repository.findGrant(first, bob)).toBe(right);
+      expect(await repository.findGrant(first, bob)).toEqual({ right, permissions: [] });
+    });
+
+    it('finds what an account was given besides its right, and nothing of others', async () => {
+      await harness?.grant(first, bob, 'view');
+      await harness?.grant(first, carol, 'manage');
+      await harness?.grant(second, carol, 'view');
+      await harness?.permit(first, bob, 'take-back-consent');
+      await harness?.permit(second, carol, 'one from a later version');
+      await harness?.permit(second, carol, 'take-back-consent');
+      expect(await repository.findGrant(first, bob)).toEqual({
+        right: 'view',
+        permissions: ['take-back-consent'],
+      });
+      expect(await repository.findGrant(first, carol)).toEqual({
+        right: 'manage',
+        permissions: [],
+      });
+      const both = await repository.findGrant(second, carol);
+      expect(both?.right).toBe('view');
+      expect([...(both?.permissions ?? [])].sort()).toEqual([
+        'one from a later version',
+        'take-back-consent',
+      ]);
     });
 
     it('returns undefined when there is no grant', async () => {
@@ -72,8 +97,8 @@ export function describeAccessRepositoryContract(
     it('keeps different rights for different accounts on one person', async () => {
       await harness?.grant(first, bob, 'view');
       await harness?.grant(first, carol, 'manage');
-      expect(await repository.findGrant(first, bob)).toBe('view');
-      expect(await repository.findGrant(first, carol)).toBe('manage');
+      expect(await repository.findGrant(first, bob)).toMatchObject({ right: 'view' });
+      expect(await repository.findGrant(first, carol)).toMatchObject({ right: 'manage' });
     });
 
     it('treats ids as plain values, not as query text', async () => {
