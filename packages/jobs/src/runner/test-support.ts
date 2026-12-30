@@ -167,6 +167,7 @@ export class AppProcess {
         add: (job) => call('add', () => database.add(job)),
         find: (person, job) => call('find', () => database.find(person, job)),
         claimNext: (claim) => call('claimNext', () => database.claimNext(claim)),
+        tryToSave: (except) => call('tryToSave', () => database.tryToSave(except)),
         listRunning: () => call('listRunning', () => database.listRunning()),
         beat: (start) => call('beat', () => database.beat(start)),
         finish: (start, end) => call('finish', () => database.finish(start, end)),
