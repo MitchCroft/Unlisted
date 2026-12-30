@@ -31,6 +31,14 @@ const NOT_TRUSTED =
   'visitors count as one. If you do not, somebody sent such a header, and there is nothing to do. ' +
   'This is logged only once per start';
 
+/** Worded so that it is also true for a request that no visitor sent, which looks the same. */
+const MISSING =
+  'A request came from an address in TRUSTED_PROXIES, but without the address of a visitor in ' +
+  'X-Forwarded-For. If a visitor sent it, the reverse proxy does not pass addresses on. Set it to ' +
+  'add them: until then its visitors count as one, and they may be able to make up an address. If ' +
+  'the proxy itself or a program on this machine sent it, such as a check, there is nothing to do. ' +
+  'This is logged only once per start';
+
 const UNREADABLE =
   'A reverse proxy in TRUSTED_PROXIES did not give the address of a visitor in X-Forwarded-For as an ' +
   'IP address without a port, so visitors may count as one. Check the settings of the proxy. This is ' +
@@ -53,21 +61,28 @@ export function installVisitorAddress(
   const warnAboutUntrusted = once(() => {
     logger.warn(NOT_TRUSTED);
   });
+  const warnAboutMissing = once(() => {
+    logger.warn(MISSING);
+  });
   const warnAboutUnreadable = once(() => {
     logger.warn(UNREADABLE);
   });
   app.decorateRequest('visitorAddress');
+  // No limit on the number of header lines. Older versions of Node 22, such as 22.12, leave out those
+  // after about the first 1,000 and say nothing. The last one, which the proxy wrote, would then be
+  // missing, and one that the visitor wrote would count. The limit of 16 KB for all of them stays.
+  app.server.maxHeadersCount = 0;
 
   const isTrusted = (address: IpAddress) => isInRanges(address, trustedProxies);
 
   /**
    * Every proxy adds the address that it sees at the end. So from there, an entry can be believed as
    * long as the one who wrote it is a trusted proxy. What is in front of the first other address can
-   * be made up by anybody.
+   * be made up by anybody. If the proxy adds nothing, the app cannot tell: then the last entry is one
+   * that the visitor wrote.
    */
   const behind = (proxy: IpAddress, forwardedFor: string): IpAddress => {
     let known = proxy;
-    if (forwardedFor.trim() === '') return known;
     for (const entry of forwardedFor.split(',').reverse()) {
       const next = parseAddress(entry.trim());
       if (next === undefined) {
@@ -86,7 +101,13 @@ export function installVisitorAddress(
     if (connection !== undefined) {
       if (isTrusted(connection)) {
         const forwardedFor = String(headers['x-forwarded-for'] ?? '');
-        request.visitorAddress = behind(connection, forwardedFor).text;
+        if (forwardedFor.trim() !== '') {
+          request.visitorAddress = behind(connection, forwardedFor).text;
+        } else {
+          // Proxies and containers often ask this one by themselves.
+          if (request.routeOptions.url !== '/healthz') warnAboutMissing();
+          request.visitorAddress = connection.text;
+        }
       } else {
         if (FORWARDED.some((name) => headers[name] !== undefined)) warnAboutUntrusted();
         request.visitorAddress = connection.text;

@@ -20,8 +20,10 @@ export interface AddressRange {
 
 /** What the IPv6 form of every IPv4 address starts with, `::ffff:`. */
 const IPV4 = '0'.repeat(80) + '1'.repeat(16);
-/** What every public IPv6 address starts with, `2000::/3`. */
-const PUBLIC_IPV6 = '001';
+/** Every address below `224.0.0.0`. The rest is for multicast or reserved, so no visitor has it. */
+const VISITORS_IPV4 = [`${IPV4}0`, `${IPV4}10`, `${IPV4}110`];
+/** Every public address, `2000::/3`. */
+const VISITORS_IPV6 = ['001'];
 
 /**
  * Undefined if the text is anything but one whole address. `node:net` decides, which refuses the short
@@ -67,9 +69,11 @@ export function isInRanges(address: IpAddress, ranges: readonly AddressRange[]):
   return ranges.some((range) => address.bits.startsWith(range.start));
 }
 
-/** Whether the ranges together hold every IPv4 address, or every public IPv6 address. */
+/** Whether the ranges together hold every address that a visitor can have over IPv4 or over IPv6. */
 export function coverEverybody(ranges: readonly AddressRange[]): boolean {
-  return holdAll(ranges, IPV4) || holdAll(ranges, PUBLIC_IPV6);
+  return [VISITORS_IPV4, VISITORS_IPV6].some((starts) =>
+    starts.every((start) => holdAll(ranges, start)),
+  );
 }
 
 /** Whether the ranges together hold every address that starts with these binary digits. */

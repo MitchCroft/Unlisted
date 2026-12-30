@@ -60,8 +60,8 @@ function parseBaseUrl(value: string): string {
   if (!/^https?:\/\/[^\s/?#@\\]+\/?$/i.test(text) || !URL.canParse(text)) {
     throw new Error(
       'BASE_URL must be https:// or http:// with a host name and, if needed, a port, and nothing ' +
-        'after that, such as https://unlisted.example.org. The app needs a host name of its own, ' +
-        'so it cannot be under a path',
+        'after that, such as https://unlisted.example.org, without quotes. The app needs a host ' +
+        'name of its own, so it cannot be under a path',
     );
   }
   return new URL(text).origin;
@@ -71,7 +71,7 @@ function parseListenAddress(value: string): string {
   if (isIP(value) === 0) {
     throw new Error(
       'LISTEN_ADDRESS must be the IP address of an interface, such as 127.0.0.1, or 0.0.0.0 for ' +
-        'every interface. It takes no name, port or brackets',
+        'every interface. It takes no name, port, brackets or quotes',
     );
   }
   return value;
@@ -79,7 +79,7 @@ function parseListenAddress(value: string): string {
 
 function parsePort(value: string): number {
   if (!/^[1-9][0-9]{0,4}$/.test(value) || Number(value) > 65_535) {
-    throw new Error('PORT must be a whole number from 1 to 65535');
+    throw new Error('PORT must be a whole number from 1 to 65535, without quotes');
   }
   return Number(value);
 }
@@ -92,22 +92,23 @@ function parseTrustedProxies(value: string | undefined): readonly AddressRange[]
     if (range === 'not a range') {
       throw new Error(
         `${name} is not an IP address or range, such as 172.20.0.2 or 10.0.0.0/24. Entries are ` +
-          'separated by commas. It takes no names of hosts or containers',
+          'separated by commas, without quotes. It takes no names of hosts or containers',
       );
     }
     // Not guessed: 172.20.0.2/16 can be meant as one address or as 65,536 of them.
     if (range === 'not its first address') {
       throw new Error(
-        `${name} is a range, but the address in it is not the first one of that range. Write the ` +
-          'first one, or leave out the slash and the number to name a single address',
+        `${name} is a range, but the address in it is not the first one of that range. To name ` +
+          'only that address, leave out the slash and the number. To name the whole range, write ' +
+          'its first address',
       );
     }
     return range;
   });
   if (coverEverybody(ranges)) {
     throw new Error(
-      'TRUSTED_PROXIES covers every IPv4 address or every public IPv6 address, so anybody could ' +
-        'pretend to be somebody else. Name only the reverse proxy',
+      'TRUSTED_PROXIES covers every address that a visitor can have over IPv4 or over IPv6, so ' +
+        'anybody could pretend to be somebody else. Name only the reverse proxy',
     );
   }
   return ranges;
