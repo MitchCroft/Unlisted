@@ -148,6 +148,27 @@ What the app has to know before it changes one letter. Covered by the contract s
 - **Each of these tools saves once, at its end.** A job that was stopped at any moment left the record as it was before the call or as it is after it, and never in between.
 - **Only `cppa.ca.gov` is asked.** Writing letters, forms and reminders, both decisions, form reports and pasted replies looked up no other server, also with mail settings of upstream itself in the folder. `fdb_import_brokers` asks every time, and the other tools only when the list is older than the release.
 
+### Sellers of work contact details
+
+What `business on` and `fdb_business` do. Covered by `packages/upstream-adapter/src/profile/work-contacts-live-upstream.test.ts`, except where it says "read" or "measured".
+
+- **Off by default.** Upstream writes to such a company only when somebody asked for that, or named that one company in full (read).
+- **It adds few companies, and in four places all brokers are none.** Counted for all 77 places on 30 December 2026, letters and forms together (measured):
+
+  | Places                          | People-search sites | All brokers | The switch adds |
+  | ------------------------------- | ------------------- | ----------- | --------------- |
+  | China, Hong Kong, Macao, Taiwan | 0                   | 0           | 6 to 8          |
+  | The other 73                    | 39 to 53            | 706 to 793  | 3 to 17         |
+
+  Going from people-search sites to all brokers adds 667 to 749. That number depends on the switch: in the UK it is 707, and 715 with the switch on. Of the 2,926 pairs of places, 225 have the same three numbers.
+
+- **The number that `fdb_business` gives is not that number.** Its `companies` counts the sellers of all places together, 29 to 32 of them, and most do not apply to the person. So the app cannot show it as "how many more".
+- **With people-search sites only, it adds nobody.** `fdb_write_letters` with `type` `people-search` leaves these companies out, whatever was chosen. The type `work-contacts` writes to them, and to more than 100 others as well (measured).
+- **Off again, their unsent first letters are thrown away** (measured). Letters that went stay, and their requests go on (read).
+- **All other letters stay when somebody goes back to fewer.** With people-search sites only, `fdb_write_letters` and `fdb_forms` leave what waits already as it is: in the UK all 751 still waited, where 44 are the fewest. After a move, `fdb_setup` drops the ones that do not apply to the new place and rewrites the others. From the UK to Australia 709 still waited then, where 41 are the fewest (measured, #398).
+- **Leaving out a request and taking its broker back removes only the letter.** With people-search sites it is not written again, and with all brokers it is (measured with five).
+- **A move keeps the choice,** except to, from or between China, Hong Kong, Macao and Taiwan. In those four, the companies are fixed at the moment when it is switched on: one that joins the list later is written to only after somebody asks again (read).
+
 ### A registry that does not answer
 
 Tested in `decisions-live-upstream.test.ts` in `packages/upstream-adapter/src/gateway`, with a stand-in that has seven addresses and drops every connection, as a firewall does. In the test a minute is a second.

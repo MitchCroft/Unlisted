@@ -44,7 +44,7 @@ Some of the fixes below end with a backup. Before you restore one:
 - Stop the app, and make a copy of what is there now. For SQLite, copy the whole folder: the last changes can be in the files beside `unlisted.db`. For Postgres, use `pg_dump`.
 - Take the database and the folders of the people from the same backup.
 - The app then does not know what it has done since the backup, so it can write to a broker a second time.
-- A consent that somebody took back since the backup counts again too, so look at each person before letters go out.
+- A consent that somebody took back since the backup counts again too, and the choice of brokers is the one from then, which can be more companies than now. So look at each person before letters go out.
 
 Never delete the database to make a message go away.
 
@@ -314,7 +314,7 @@ The tables of Unlisted have names such as `account`, `person` and `database_vers
   CREATE DATABASE unlisted OWNER unlisted;
   ```
 
-- If only Unlisted uses it, [go back to your latest backup](#before-you-go-back-to-a-backup). A consent that somebody took back since that copy counts again too, so look at each person before letters go out.
+- If only Unlisted uses it, [go back to your latest backup](#before-you-go-back-to-a-backup). A consent that somebody took back since that copy counts again too, and the choice of brokers is the one from then. So look at each person before letters go out.
 
 ### START-11: Another program uses the port in PORT
 

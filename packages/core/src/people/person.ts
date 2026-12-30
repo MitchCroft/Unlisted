@@ -10,11 +10,16 @@ export type StartingSet = PrepareOptions['brokers'];
  */
 export type ReviewMode = 'every_batch';
 
-/** What the app does for a person. None of it is in a letter, so it changes without a new consent. */
+/**
+ * What the app does for a person. None of it is in a letter, so it changes without a new consent. What
+ * lets more companies get the name and address needs a yes of the owner (`MoreCompanies`).
+ */
 export interface PersonSettings {
   /** What the app calls the person. Letters use the name in the profile. */
   readonly displayName: string;
   readonly startingSet: StartingSet;
+  /** Whether those are written to as well that sell the contact details of people at work. */
+  readonly workContacts: boolean;
   readonly reviewMode: ReviewMode;
 }
 
