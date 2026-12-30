@@ -534,7 +534,7 @@ describe('[consent] who agreed, to what and for whom', () => {
 
 describe('[consent] taken back', () => {
   /** Zoë, whose consent was taken back a minute after it was given. */
-  async function takenBack(): Promise<
+  async function zoeTakenBack(): Promise<
     World & { readonly zoe: Person; readonly now: Person; readonly at: Date }
   > {
     const made = await worldWithZoe();
@@ -544,14 +544,14 @@ describe('[consent] taken back', () => {
   }
 
   it('does not count any more, and all else about the person stays', async () => {
-    const { people, zoe, now } = await takenBack();
+    const { people, zoe, now } = await zoeTakenBack();
     expect(now.consent).toBeUndefined();
     expect(now).toEqual({ ...zoe, consent: undefined, profileVersion: 2 });
     expect(personOf(await people.find(owner, zoe.id))).toEqual(now);
   });
 
   it('stays in the history, with who took it back and when, for all who may look', async () => {
-    const { people, zoe, at } = await takenBack();
+    const { people, zoe, at } = await zoeTakenBack();
     const takenBack = { by: owner.accountId, at };
     const history = { ok: true, consents: [{ ...zoe.consent, takenBack }] };
     for (const who of [owner, manager, viewer]) {
@@ -591,7 +591,7 @@ describe('[consent] taken back', () => {
   );
 
   it('counts again only when somebody agrees again', async () => {
-    const { people, clock, zoe, at } = await takenBack();
+    const { people, clock, zoe, at } = await zoeTakenBack();
     clock.advanceMs(60_000);
     const again = { ...SELF, wording: 'Agreed again' };
     const given = personOf(await people.giveConsent(owner, zoe.id, { basedOn: 2, ...again }));
@@ -609,7 +609,7 @@ describe('[consent] taken back', () => {
   });
 
   it('changes nothing the second time, or when there was none', async () => {
-    const { people, repository, clock, zoe, now } = await takenBack();
+    const { people, repository, clock, zoe, now } = await zoeTakenBack();
     const before = await repository.listConsents(zoe.id);
     clock.advanceMs(60_000);
     expect(personOf(await people.takeBackConsent(owner, zoe.id))).toEqual(now);
@@ -641,7 +641,7 @@ describe('[consent] taken back', () => {
   ])(
     'is not brought back by a screen that was open since before, and %s',
     async (_what, oldScreen) => {
-      const { people, repository, zoe, now } = await takenBack();
+      const { people, repository, zoe, now } = await zoeTakenBack();
       const answer = await oldScreen(people, zoe.id);
       expect(answer).toEqual({ ok: false, reason: 'changed-since', person: now });
       expect(await repository.find(zoe.id)).toEqual(now);
@@ -650,14 +650,14 @@ describe('[consent] taken back', () => {
   );
 
   it('is not brought back by adding the same person again', async () => {
-    const { people, repository, zoe, now } = await takenBack();
+    const { people, repository, zoe, now } = await zoeTakenBack();
     const again = await people.add(owner, { profile: ZOE, consent: SELF });
     expect(again).toEqual({ ok: false, reason: 'already-added', personId: zoe.id });
     expect(await repository.find(zoe.id)).toEqual(now);
   });
 
   it('is not brought back by an old screen when the record was damaged since', async () => {
-    const { people, repository, zoe } = await takenBack();
+    const { people, repository, zoe } = await zoeTakenBack();
     repository.makeUnreadable(zoe.id);
     // The details that it shows cannot be the ones that are there: nobody can read those.
     for (const basedOn of [1, 2]) {
@@ -682,7 +682,7 @@ describe('[consent] taken back', () => {
   });
 
   it('is not needed to change the person', async () => {
-    const { people, zoe } = await takenBack();
+    const { people, zoe } = await zoeTakenBack();
     const settings = await people.changeSettings(manager, zoe.id, { startingSet: 'all' });
     expect(personOf(settings)).toMatchObject({ startingSet: 'all', consent: undefined });
     const change = { basedOn: 2, profile: { ...ZOE, city: 'Perth' } };

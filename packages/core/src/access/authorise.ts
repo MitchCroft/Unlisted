@@ -1,5 +1,10 @@
 import type { AccountId, PersonId } from '../ids.js';
-import type { AccessRepository, AccountRole, PersonRight } from '../ports/access-repository.js';
+import type {
+  AccessRepository,
+  AccountRole,
+  PersonPermission,
+  PersonRight,
+} from '../ports/access-repository.js';
 
 export interface Actor {
   readonly accountId: AccountId;
@@ -13,13 +18,24 @@ export type AccessDecision =
       readonly reason: 'no_such_person' | 'no_access' | 'insufficient_right';
     };
 
+/** What somebody wants to do with a person. The owner may do all of it. */
+export type PersonAction = PersonRight | PersonPermission;
+
 /**
  * What each right on a shared person allows. Whatever is not in here is refused: a stored right that the
  * app does not know, and something new to ask for until it is decided who may do it.
  */
-const ALLOWS: ReadonlyMap<PersonRight | undefined, readonly PersonRight[]> = new Map([
+const ALLOWS: ReadonlyMap<PersonRight | undefined, readonly PersonAction[]> = new Map([
   ['view', ['view']],
   ['manage', ['view', 'manage']],
+]);
+
+/**
+ * What no right includes. A helper may do it only when the owner of the person gave them the permission
+ * of that name. No permission gives anything else, whatever name is stored.
+ */
+const NEEDS_PERMISSION: ReadonlySet<PersonAction> = new Set<PersonPermission>([
+  'take-back-consent',
 ]);
 
 /**
@@ -35,7 +51,7 @@ export class AccessService {
   async authorise(
     actor: Actor,
     personId: PersonId,
-    required: PersonRight,
+    required: PersonAction,
   ): Promise<AccessDecision> {
     // Always make both lookups before deciding. Stopping early for a missing person would let a
     // stranger tell it apart, by timing, from a person that belongs to someone else.
@@ -44,9 +60,14 @@ export class AccessService {
 
     if (owner === undefined) return { allowed: false, reason: 'no_such_person' };
     if (owner === actor.accountId) return { allowed: true, via: 'owner' };
-    const allowed = ALLOWS.get(grant);
-    if (allowed === undefined) return { allowed: false, reason: 'no_access' };
-    if (!allowed.includes(required)) return { allowed: false, reason: 'insufficient_right' };
-    return { allowed: true, via: 'grant' };
+    const allowed = ALLOWS.get(grant?.right);
+    if (grant === undefined || allowed === undefined)
+      return { allowed: false, reason: 'no_access' };
+    const isAllowed = NEEDS_PERMISSION.has(required)
+      ? grant.permissions.includes(required)
+      : allowed.includes(required);
+    return isAllowed
+      ? { allowed: true, via: 'grant' }
+      : { allowed: false, reason: 'insufficient_right' };
   }
 }

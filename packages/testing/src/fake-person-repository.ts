@@ -2,13 +2,13 @@ import { UnreadablePersonError, isSamePerson } from '@unlisted/core';
 import type {
   AccessRepository,
   AccountId,
-  Consent,
   FolderStatus,
   KnownPeople,
   ListedPeople,
   NewConsent,
   NewPerson,
   Person,
+  PersonGrant,
   PersonId,
   PersonProfile,
   PersonRepository,
@@ -16,12 +16,14 @@ import type {
   PersonSettings,
   ProfileChange,
   ProfileSaved,
+  RecordedConsent,
+  TakenBack,
 } from '@unlisted/core';
 
 interface FakePerson {
   readonly owner: AccountId;
   readonly person: Omit<Person, 'consent'>;
-  readonly consents: readonly Consent[];
+  readonly consents: readonly RecordedConsent[];
   readonly hasFolder: boolean;
   readonly isDamaged?: boolean;
 }
@@ -33,10 +35,15 @@ interface FakePerson {
  */
 export class FakePersonRepository implements PersonRepository, KnownPeople, AccessRepository {
   private readonly people = new Map<PersonId, FakePerson>();
-  private readonly grants = new Map<string, PersonRight>();
+  private readonly grants = new Map<string, PersonGrant>();
 
-  grant(personId: PersonId, accountId: AccountId, right: PersonRight): this {
-    this.grants.set(`${personId}|${accountId}`, right);
+  grant(
+    personId: PersonId,
+    accountId: AccountId,
+    right: PersonRight,
+    permissions: readonly string[] = [],
+  ): this {
+    this.grants.set(`${personId}|${accountId}`, { right, permissions });
     return this;
   }
 
@@ -65,21 +72,20 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     const same = this.sameAs(id, profile, owner);
     if (same !== undefined) return Promise.resolve(same);
     const person = structuredClone({ id, ...settings, profile, profileVersion: 1 });
-    const consents =
-      consent === undefined ? [] : [{ ...structuredClone(consent), profileVersion: 1 }];
-    this.people.set(id, { owner, person, consents, hasFolder: false });
+    this.people.set(id, {
+      owner,
+      person,
+      consents: withConsent([], consent, 1),
+      hasFolder: false,
+    });
     return Promise.resolve(id);
   }
 
   find(personId: PersonId): Promise<Person | undefined> {
     const known = this.people.get(personId);
     if (known === undefined) return Promise.resolve(undefined);
-    if (known.isDamaged === true) {
-      return Promise.reject(new UnreadablePersonError(personId, 'person.other_emails'));
-    }
-    const last = known.consents.at(-1);
-    const consent = last?.profileVersion === known.person.profileVersion ? last : undefined;
-    return Promise.resolve(structuredClone({ ...known.person, consent }));
+    if (known.isDamaged === true) return Promise.reject(damaged(personId));
+    return Promise.resolve(structuredClone({ ...known.person, consent: thatCounts(known) }));
   }
 
   listFor(accountId: AccountId): Promise<ListedPeople> {
@@ -150,11 +156,24 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     if (basedOn === 0) return Promise.resolve(false);
     return this.change(personId, basedOn, (known) => ({
       ...known,
-      consents: [...known.consents, { ...structuredClone(consent), profileVersion: basedOn }],
+      consents: withConsent(known.consents, consent, basedOn),
     }));
   }
 
-  listConsents(personId: PersonId): Promise<readonly Consent[]> {
+  takeBackConsent(personId: PersonId, takenBack: TakenBack): Promise<boolean> {
+    const known = this.people.get(personId);
+    if (known?.isDamaged === true) return Promise.reject(damaged(personId));
+    if (known === undefined || thatCounts(known) === undefined) return Promise.resolve(false);
+    return this.change(personId, undefined, ({ person, consents, ...known }) => ({
+      ...known,
+      person: { ...person, profileVersion: person.profileVersion + 1 },
+      consents: consents.map((consent, index) =>
+        index === consents.length - 1 ? { ...consent, takenBack: { ...takenBack } } : consent,
+      ),
+    }));
+  }
+
+  listConsents(personId: PersonId): Promise<readonly RecordedConsent[]> {
     return Promise.resolve(structuredClone(this.people.get(personId)?.consents ?? []));
   }
 
@@ -190,7 +209,7 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     return Promise.resolve(this.people.get(personId)?.owner);
   }
 
-  findGrant(personId: PersonId, accountId: AccountId): Promise<PersonRight | undefined> {
+  findGrant(personId: PersonId, accountId: AccountId): Promise<PersonGrant | undefined> {
     return Promise.resolve(this.grants.get(`${personId}|${accountId}`));
   }
 
@@ -225,9 +244,21 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
   }
 }
 
+const damaged = (personId: PersonId): UnreadablePersonError =>
+  new UnreadablePersonError(personId, 'person.other_emails');
+
 const withConsent = (
-  consents: readonly Consent[],
+  consents: readonly RecordedConsent[],
   added: NewConsent | undefined,
   profileVersion: number,
-): readonly Consent[] =>
-  added === undefined ? consents : [...consents, { ...structuredClone(added), profileVersion }];
+): readonly RecordedConsent[] =>
+  added === undefined
+    ? consents
+    : [...consents, { ...structuredClone(added), profileVersion, takenBack: undefined }];
+
+function thatCounts({ person, consents }: FakePerson): Person['consent'] {
+  const last = consents.at(-1);
+  if (last === undefined || last.profileVersion !== person.profileVersion) return undefined;
+  const { takenBack, ...consent } = last;
+  return takenBack === undefined ? consent : undefined;
+}

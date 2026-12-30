@@ -1,5 +1,11 @@
 import type { AccountId, PersonId } from '../ids.js';
-import type { Consent, Person, PersonSettings } from '../people/person.js';
+import type {
+  Consent,
+  Person,
+  PersonSettings,
+  RecordedConsent,
+  TakenBack,
+} from '../people/person.js';
 import type { PersonProfile } from './upstream.js';
 
 /** A consent before it is saved. The repository says which details it is for. */
@@ -99,10 +105,17 @@ export interface PersonRepository {
    */
   addConsent(personId: PersonId, basedOn: number, consent: NewConsent): Promise<boolean>;
   /**
-   * Every consent that was ever given for the person, oldest first. Fails with an
-   * `UnreadablePersonError` when one of them is damaged.
+   * Ends the consent that counts, whatever version the profile has, and says in the history who did it.
+   * The profile gets the next version, so no consent to what was shown before is taken any more. False,
+   * with nothing changed, when none counts or there is no such person. Fails with an
+   * `UnreadablePersonError` when nobody can tell whether one does.
    */
-  listConsents(personId: PersonId): Promise<readonly Consent[]>;
+  takeBackConsent(personId: PersonId, takenBack: TakenBack): Promise<boolean>;
+  /**
+   * Every consent that was ever given for the person, oldest first, with who took it back. Fails with
+   * an `UnreadablePersonError` when one of them is damaged, or what says that one was taken back.
+   */
+  listConsents(personId: PersonId): Promise<readonly RecordedConsent[]>;
 
   /**
    * Everybody whose folder has not been recorded, in the order of their ids. Without those whose id is
