@@ -228,6 +228,7 @@ describe('[no-secrets-in-logs] the most detailed level', { timeout: 30_000 }, ()
   it.each([
     refusedAddress,
     'postgres://made-up:made-up@made-up/made-up@db.example.org/x',
+    'postgres://made-up%3Amade-up%40db.example.org/x',
     'postgres://made-up:made-up@db.example.org/x?port=99999',
   ])('shows no part of the database address %s when the start fails', async (address) => {
     const { output } = await run({ DATABASE_URL: address, LOG_LEVEL: 'debug' });

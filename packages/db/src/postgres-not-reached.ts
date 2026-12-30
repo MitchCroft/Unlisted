@@ -1,6 +1,15 @@
+import { isIPv6 } from 'node:net';
 import { ProblemError, describeError } from '@unlisted/core';
 import pg from 'pg';
 import { isNeverConnected } from './postgres-errors.js';
+
+/**
+ * `%` comes first, because the others bring new ones. With a plain space in the address, the driver reads
+ * some of the others wrongly.
+ */
+const HOW_TO_WRITE =
+  '. In the user and the password, write % as %25 first, and then a space as %20, @ as %40, / as %2F, ' +
+  '? as %3F, # as %23 and : as %3A. Leave the : and the @ between the parts as they are';
 
 /**
  * Refuses an address that the driver cannot use, or would read in another way than it is meant. The
@@ -11,9 +20,8 @@ export function checkAddress(connectionString: string): void {
   if (hidesTheServer(connectionString)) {
     throw new ProblemError(
       'START-15',
-      'DATABASE_URL has an @ after the first /, ? or #, so a part of the password could be taken for ' +
-        'the name of the server. In the user and the password, write %40 for @, %2F for /, %3F for ? ' +
-        'and %23 for #',
+      'DATABASE_URL has an @ after the first /, ? or # behind postgres://, so a part of the password ' +
+        `could be taken for the name of the server${HOW_TO_WRITE}`,
     );
   }
   let client: pg.Client;
@@ -29,6 +37,16 @@ export function checkAddress(connectionString: string): void {
       origin,
     );
   }
+  const { host, port } = client;
+  // Only an IPv6 address has one of these. Mostly the : and the @ between the parts are written as %3A
+  // and %40 too, so that the driver takes the login for a part of the name. It takes only one server.
+  if (/[@:%]/.test(host) && !isIPv6(host) && !isSocket(host)) {
+    throw new ProblemError(
+      'START-15',
+      'DATABASE_URL has an @, a : or a % in the name of the server, so a part of the password may be ' +
+        `in that name${HOW_TO_WRITE}`,
+    );
+  }
   // The driver keeps a word that it does not know, such as "require" or "false", and takes it as a wish
   // for TLS. If the server has TLS, it then throws where nothing can catch it.
   const ssl: unknown = client.ssl;
@@ -41,14 +59,16 @@ export function checkAddress(connectionString: string): void {
   }
   // The driver throws for such a port, and its time limit for the connection does so again later, where
   // nothing can catch it. For a socket, the port is only a part of the name of a file.
-  const { host, port } = client;
-  if (!host.startsWith('/') && !(port >= 1 && port <= 65_535)) {
+  if (!isSocket(host) && !(port >= 1 && port <= 65_535)) {
     throw new ProblemError(
       'START-15',
       'DATABASE_URL has a port that is out of range. It has to be a number from 1 to 65535',
     );
   }
 }
+
+/** The driver takes such a name for a folder on this machine. */
+const isSocket = (host: string): boolean => host.startsWith('/');
 
 /** The options of the driver whose value can have an `@`. */
 const MAY_HAVE_AT =
