@@ -18,6 +18,12 @@ export interface SendingFailure extends MailFailure {
    * - `unclear`: the mail server may have taken it.
    */
   readonly letter: 'untouched' | 'not-taken' | 'unclear';
+  /**
+   * How many letters went or bounced in this call, as upstream counts them. It counts each one before it
+   * saves it. When it cannot save, what it says after that can be about something else, because the mail
+   * server's answer to the end of the connection takes the place of the error.
+   */
+  readonly recorded: number;
 }
 
 /** Ends the work on a mailbox. The one who catches it logs it, and makes a result of it. */
@@ -101,15 +107,15 @@ const SENDING: readonly (readonly [...Row, letter: SendingFailure['letter']])[] 
 
 /** What it means that `fdb_send` did not get to the end. */
 export function sendingFailure(reason: string): SendingFailure {
-  const { text, hasBegun, code } = parts(reason);
+  const { text, recorded, code } = parts(reason);
   const row = SENDING.find(([says]) => says.test(text));
   if (row === undefined) {
-    return { stopped: 'interrupted', reason: OWN_ERROR, letter: 'unclear', ...code };
+    return { stopped: 'interrupted', reason: OWN_ERROR, letter: 'unclear', recorded, ...code };
   }
   const [says, stopped, means, letter] = row;
   // After the first letter there is no new connection, so then this is something else.
-  const isOdd = says === CONNECTING && hasBegun;
-  return { stopped, reason: means, letter: isOdd ? 'unclear' : letter, ...code };
+  const isOdd = says === CONNECTING && recorded > 0;
+  return { stopped, reason: means, letter: isOdd ? 'unclear' : letter, recorded, ...code };
 }
 
 const READING: readonly Row[] = [
@@ -176,13 +182,18 @@ const SAID_NO: readonly Row[] = [
 /** Upstream says first how many letters it recorded in this call, and whether it knows the error. */
 function parts(reason: string): {
   readonly text: string;
-  readonly hasBegun: boolean;
+  readonly recorded: number;
   readonly code: Pick<MailFailure, 'code'>;
 } {
-  const [begun = ''] =
-    /^\d+ (?:recorded before stopping\. |sent and recorded, then it stopped: )/.exec(reason) ?? [];
+  const [begun = '', recorded = '0'] =
+    /^(\d+) (?:recorded before stopping\. |sent and recorded, then it stopped: )/.exec(reason) ??
+    [];
   const text = reason.slice(begun.length).replace(/^(?:It failed|That did not work): /, '');
   const [, reply, system] = /^(?:\((\d{3}),|\[Errno (-?\d{1,3})\])/.exec(text) ?? [];
   const code = reply ?? system;
-  return { text, hasBegun: begun !== '', code: code === undefined ? {} : { code: Number(code) } };
+  return {
+    text,
+    recorded: Number(recorded),
+    code: code === undefined ? {} : { code: Number(code) },
+  };
 }

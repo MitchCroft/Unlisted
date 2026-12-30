@@ -318,6 +318,71 @@ describe
           ]);
         });
 
+        it.for([
+          '553 5.7.1 marker: Sender address rejected: not owned by user',
+          '554 5.7.1 marker: Relay access denied',
+          '550 5.7.1 marker: Refused by policy',
+        ] as const)(
+          'a refusal with "%s" counts as a missing address too, and nothing is kept of its words',
+          async (answer, test) => {
+            const person = await personWith(test, ALPHA, BRAVO);
+            const letters = await person.writeLetters();
+            await person.replaceSmtp({ recipientAnswer: () => answer });
+
+            const said = await person.call('fdb_send', { accept_warning: 'yes' });
+            expect(await person.states(letters)).toEqual(['bounced', 'bounced']);
+            const log = letters.flatMap(({ ref }) => person.rawState().requests[ref]?.['log']);
+            for (const { email } of [ALPHA, BRAVO]) {
+              expect(log).toContainEqual(
+                expect.stringContaining(`Bounced: ${email} does not exist.`),
+              );
+            }
+            const everything = JSON.stringify([said, person.rawState()]);
+            for (const words of ['5.7.1', 'marker']) expect(everything).not.toContain(words);
+          },
+        );
+
+        it('no command brings a letter back that bounced, except a new address from the company', async (test) => {
+          const person = await personWith(
+            test,
+            { ...ALPHA, website: 'https://alpha.example.org' },
+            BRAVO,
+          );
+          const letters = await twoLetters(person);
+          const [alpha, bravo] = letters;
+          await person.replaceSmtp({ recipientAnswer: () => '554 5.7.1 Relay access denied' });
+          await person.call('fdb_send', { accept_warning: 'yes' });
+          await person.replaceSmtp();
+          expect(await person.states(letters)).toEqual(['form', 'bounced']);
+
+          for (const { name } of [ALPHA, BRAVO])
+            await person.call('fdb_write_letters', { match: name });
+          for (const email of ['other@bravo.example.org', BRAVO.email]) {
+            expect(await person.command('fix', BRAVO.name, '--email', email)).toMatchObject({
+              code: 0,
+            });
+          }
+          await person.command('skip', bravo.ref);
+          await person.command('skip', bravo.ref, '--undo');
+          await person.call('fdb_mark_sent', { refs: bravo.ref });
+          await person.command('formproblem', bravo.ref, 'retry');
+          await person.command('noid', bravo.ref);
+          const reply = (text: string): Promise<unknown> =>
+            person.call('fdb_read_reply', { ref: bravo.ref, text });
+          await reply(`Please send your request to ${BRAVO.email} instead.`);
+          expect(await person.states(letters)).toEqual(['form', 'bounced']);
+          expect(Object.keys(person.rawState().requests)).toHaveLength(2);
+          await person.call('fdb_send');
+          expect(person.delivered).toEqual([]);
+
+          await reply('Please send your request to dpo@bravo.example.org instead.');
+          expect(await person.states(letters)).toEqual(['form', 'draft']);
+          // This writes a letter in place of the form, but one that says something untrue.
+          await person.command('noid', alpha.ref);
+          expect(await person.states(letters)).toEqual(['draft', 'draft']);
+          expect(person.rawState().requests[alpha.ref]?.['body']).toMatch(/form.*identity/is);
+        });
+
         it('a 4xx refusal stops the run: earlier letters stay recorded, that one and the rest stay queued', async (test) => {
           const person = await personWith(test, ALPHA, BRAVO, CHARLIE);
           const letters = await person.writeLetters();

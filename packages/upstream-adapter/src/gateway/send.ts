@@ -14,11 +14,12 @@ import { isRecord, own, type JsonRecord } from '../state/json.js';
 import { codeOf } from '../state/state-file.js';
 import { refused } from './decisions-refusal.js';
 import { requireRecord } from './decisions-upstream.js';
-import { MailStop, sendingFailure, type SendingFailure } from './failures.js';
+import { MailStop, sendingFailure, type MailFailure, type SendingFailure } from './failures.js';
 import type { PersonJob } from './job.js';
 import { beginWithMail, confirm, isToldToStop, MailLog } from './mail-job.js';
 import { readRecord } from './read-record.js';
-import { idOf, nameOf, outcomes, type Fate } from './send-outcome.js';
+import { doubtfulBounces, isRefusingAddresses, type Tried } from './send-bounces.js';
+import { idOf, nameOf, outcomes, type Fate, type Outcome } from './send-outcome.js';
 import { trySaving } from './send-room.js';
 
 /**
@@ -26,6 +27,11 @@ import { trySaving } from './send-room.js';
  * follow-ups go with the first call, because upstream has no way to hold them back.
  */
 const FIRST_LETTERS_AT_ONCE = 10;
+/**
+ * As long as the mail server took no letter, and after a letter that bounced. A mail server that refuses
+ * everyone would use up a whole batch, and upstream has no way to bring those letters back.
+ */
+const FIRST_LETTERS_TO_TRY = 1;
 /** The most that upstream takes. */
 const MOST_AT_ONCE = 500;
 
@@ -69,6 +75,8 @@ interface Batch {
 class Sending {
   private readonly log: MailLog;
   private readonly fates = new Map<string, { readonly id: LetterId; readonly fate: Fate }>();
+  /** What the mail server said to each letter, in order, without a second refusal of the same one. */
+  private readonly tried: Tried[] = [];
   /** The names of the letters that upstream took off its queue. */
   private readonly gone = new Set<string>();
   private hasCalled = false;
@@ -116,7 +124,7 @@ class Sending {
       { limit: String(Math.max(1, first)), ...(first > 0 ? { accept_warning: 'yes' } : {}) },
       { timeoutMs: TIME_LIMIT.toConnect + letters.length * TIME_LIMIT.forEachLetter },
     );
-    if (!answer.ok) throw new MailStop(sendingFailure(answer.reason));
+    if (!answer.ok) throw new MailStop(await this.failureOf(batch, answer.reason));
     const before = this.fates.size;
     const { isClear } = this.settle(batch, await this.readRecord(), true);
     if (!isClear) {
@@ -126,7 +134,36 @@ class Sending {
       });
     }
     this.underway = undefined;
+    if (isRefusingAddresses(this.tried)) {
+      throw new MailStop({
+        stopped: 'addresses-refused',
+        reason: 'the mail server refuses the address of one letter after another',
+      });
+    }
     return this.fates.size > before;
+  }
+
+  /** What upstream says, unless its count shows that it could not save. */
+  private async failureOf(
+    { record }: Batch,
+    reason: string,
+  ): Promise<MailFailure | SendingFailure> {
+    const failure = sendingFailure(reason);
+    const after = await this.readAgain();
+    if (after === undefined) return failure;
+    const told = outcomes(record.waiting, record, after).filter(
+      ({ fate }) => fate === 'sent' || fate === 'bounced',
+    );
+    if (failure.recorded === told.length) return failure;
+    if (failure.recorded < told.length || failure.stopped === 'disk-full') {
+      return { ...failure, letter: 'unclear' };
+    }
+    return {
+      ...failure,
+      stopped: 'disk-full',
+      reason: 'upstream could not save what became of a letter',
+      letter: 'unclear',
+    };
   }
 
   /** Throws what stopped it if no letter was tried by then, and it is no result of sending mail. */
@@ -135,7 +172,7 @@ class Sending {
       throw error;
     }
     this.log.add(error, true);
-    const failure: SendingFailure = {
+    const failure: MailFailure & Pick<SendingFailure, 'letter'> = {
       letter: this.underway === undefined ? 'untouched' : 'unclear',
       ...(error instanceof MailStop
         ? error.failure
@@ -156,11 +193,15 @@ class Sending {
       this.end = { stopped, mayHaveGone: 'any' };
       return;
     }
-    const at = this.whereItStopped(failure, untold);
+    const waiting = untold.filter(({ waits }) => waits).map(({ letter }) => letter);
+    const isUnclear = failure.letter === 'unclear';
+    // Upstream took one off its queue when another one bounced. Whether that one went cannot be known.
+    const isAnyUnclear = isUnclear || waiting.length < untold.length;
+    const at = isUnclear === isAnyUnclear ? this.whereItStopped(failure, waiting) : undefined;
     this.end = {
       // It can have come to the end all the same.
       ...(untold.length === 0 && this.nextBatch(after) === undefined ? {} : { stopped }),
-      mayHaveGone: failure.letter === 'unclear' && untold.length > 0 ? 'one' : 'none',
+      mayHaveGone: isAnyUnclear && untold.length > 0 ? 'one' : 'none',
       ...(at === undefined ? {} : { stoppedAt: idOf(at) }),
     };
   }
@@ -169,14 +210,24 @@ class Sending {
     const those = (fate: Fate): LetterId[] =>
       [...this.fates.values()].filter((each) => each.fate === fate).map(({ id }) => id);
     const [sent, bounced, refused] = [those('sent'), those('bounced'), those('refused')];
+    const inDoubt = new Set(doubtfulBounces(this.tried).map(({ ref }) => ref));
+    const doubtful = bounced.filter(({ ref }) => inDoubt.has(ref));
     if (bounced.length + refused.length > 0) {
       this.job.logger.warn('The mail server did not take every letter', {
         sent: sent.length,
         bounced: bounced.length,
+        doubtful: doubtful.length,
         refused: refused.length,
       });
     }
-    return { sent, bounced, refused, heldForConsent: this.heldForConsent, ...this.end };
+    return {
+      sent,
+      bounced,
+      doubtfulBounces: doubtful,
+      refused,
+      heldForConsent: this.heldForConsent,
+      ...this.end,
+    };
   }
 
   /** Between two calls too: what did not go yet has to be what the person agreed to. */
@@ -202,8 +253,10 @@ class Sending {
       waiting.filter(isFirstLetter),
     ];
     const done = [...this.fates.values()].filter(({ id }) => id.followUp === undefined).length;
+    const isSure = this.tried.length > 0 && this.tried.at(-1)?.fate !== 'bounced';
     // Every call tries a refused follow-up again, so then the rest goes in one call.
-    const atOnce = followUps.every(isNew) ? FIRST_LETTERS_AT_ONCE : MOST_AT_ONCE;
+    const most = followUps.every(isNew) ? FIRST_LETTERS_AT_ONCE : MOST_AT_ONCE;
+    const atOnce = isSure ? most : FIRST_LETTERS_TO_TRY;
     // More can be done than the limit: some leave the queue without being tried.
     const left = Math.max(0, this.options.limit - done);
     const last = first.filter(isNew).slice(0, Math.min(atOnce, left)).at(-1);
@@ -246,42 +299,48 @@ class Sending {
   }
 
   /**
-   * Notes what one call did. `untold` are the letters of the batch that upstream wrote nothing about,
-   * in order. It is not clear when one of them no longer waits for a reason that the app does not know.
+   * Notes what one call did. `untold` are the letters of the batch that upstream may not have come to, in
+   * order: it wrote nothing about them. It is not clear when one of them no longer waits for a reason that
+   * the app does not know.
    */
   private settle(
     { record, letters }: Batch,
     after: UpstreamRecord,
     isFinished: boolean,
-  ): { readonly isClear: boolean; readonly untold: readonly WaitingLetter[] } {
+  ): { readonly isClear: boolean; readonly untold: readonly Outcome[] } {
     const batch = new Set(letters.map(nameOf));
     const all = outcomes(record.waiting, record, after);
+    // Upstream has been through all letters before the last one that it wrote something about.
+    const passed = isFinished ? all.length : all.findLastIndex(({ fate }) => fate !== undefined);
+    const untold: Outcome[] = [];
     const bounced = new Set(all.filter(({ fate }) => fate === 'bounced').map((o) => o.letter.ref));
     let isClear = true;
-    for (const { letter, waits, ...told } of all) {
+    for (const [at, outcome] of all.entries()) {
+      const { letter, waits } = outcome;
       const name = nameOf(letter);
-      let { fate } = told;
+      let { fate } = outcome;
       if (!waits) this.gone.add(name);
-      if (fate === undefined && !waits && !bounced.has(letter.ref)) isClear = false;
-      else if (fate === undefined && !waits) {
-        // When one bounces, upstream takes the others of its request off the queue, and still tries those
-        // of the batch. It has no line for one that the mail server then took.
-        const wasTaken = isFinished && batch.has(name) && !isFirstLetter(letter);
-        fate = wasTaken ? 'sent' : 'bounced';
+      const isWithBounced = fate === undefined && !waits && bounced.has(letter.ref);
+      // When one bounces, upstream takes the others of its request off the queue, and still tries those of
+      // the batch. It has no line for one that the mail server then took.
+      if (isWithBounced && batch.has(name) && at < passed) fate = 'sent';
+      if (fate === undefined && batch.has(name)) untold.push(outcome);
+      // A second refusal says nothing new.
+      if (fate !== undefined && !(fate === 'refused' && this.fates.has(name))) {
+        this.tried.push({ ref: letter.ref, to: letter.to, fate });
       }
+      if (isWithBounced) fate ??= 'bounced';
+      else if (fate === undefined && !waits) isClear = false;
       if (fate === undefined) continue;
       // Last, also when it was refused before.
       this.fates.delete(name);
       this.fates.set(name, { id: idOf(letter), fate });
     }
-    const untold = all.filter(
-      ({ letter, fate }) => fate === undefined && batch.has(nameOf(letter)),
-    );
-    return { isClear, untold: untold.map(({ letter }) => letter) };
+    return { isClear, untold };
   }
 
   private whereItStopped(
-    { letter, stopped }: SendingFailure,
+    { letter, stopped }: MailFailure & Pick<SendingFailure, 'letter'>,
     untold: readonly WaitingLetter[],
   ): WaitingLetter | undefined {
     if (letter === 'untouched') return undefined;

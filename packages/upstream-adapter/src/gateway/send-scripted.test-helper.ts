@@ -28,8 +28,13 @@ export const sending =
         };
       }
       if (what === 'kept back by upstream') continue;
-      if (what !== 'not now') recorded += 1;
       scripted.edit((state) => {
+        const { ref, followUp } = letter;
+        // It does not count a follow-up that a bounce took off the queue before.
+        const isQueued =
+          followUp === undefined ||
+          state.mail.some((mail) => mail['ref'] === ref && mail['label'] === followUp);
+        if (what === 'no such address' || (what === 'taken' && isQueued)) recorded += 1;
         note(state, letter, what);
       });
     }

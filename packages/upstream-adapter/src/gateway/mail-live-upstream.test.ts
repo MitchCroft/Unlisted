@@ -391,7 +391,7 @@ describe
       });
 
       it('[failure-contract] stops after three refusals in a row, and names those as refused', async (test) => {
-        const brokers = [ALPHA, BRAVO, CHARLIE, broker('Delta')];
+        const brokers = [ALPHA, BRAVO, CHARLIE, broker('Delta'), broker('Echo'), broker('Foxtrot')];
         const { zoe, letters, send } = await personWith(test, brokers);
         await zoe.replaceSmtp({
           limitSubjectsContaining: 'req-',
@@ -399,7 +399,8 @@ describe
         });
         expect(await send()).toEqual({
           ...NOTHING_WENT,
-          refused: letters.slice(0, 3).map(({ ref }) => ({ ref })),
+          // One in the first call, and three in the second.
+          refused: letters.slice(0, 4).map(({ ref }) => ({ ref })),
           stopped: 'interrupted',
           mayHaveGone: 'none',
         });

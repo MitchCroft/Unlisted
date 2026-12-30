@@ -670,26 +670,33 @@ describe('[failure-contract] a send that fails or is cut off', () => {
 
   it('names no letter when the one that may have gone no longer waits', async () => {
     const ref = 'req-55598c7a';
-    const scripted = withFirstLetters(1, {
-      fdb_send: nth((at) => (at === 1 ? 'no such address' : cutOff())),
-    });
-    scripted.edit((state) => {
-      state.mail = ['answer-wants_id', 'reminder'].map((label) => ({
-        ...state.mail[0],
-        ref,
-        label,
-      }));
-      delete state.requests['req-c6348835'];
-    });
-    const result = await send(scripted);
-    expect(result).toMatchObject({ stopped: 'interrupted', mayHaveGone: 'one' });
-    expect(result).not.toHaveProperty('stoppedAt');
+    const limit = { ok: false, reason: 'Your email provider stopped sending: marker' } as const;
+    for (const [letters, end, stopped] of [
+      [1, cutOff, 'interrupted'],
+      // It can be at the reminder, or at the first letter after the reminder went.
+      [2, () => limit, 'sending-limit'],
+    ] as const) {
+      const scripted = withFirstLetters(letters, {
+        fdb_send: nth((at) => (at === 1 ? 'no such address' : at === letters ? 'taken' : end())),
+      });
+      scripted.edit((state) => {
+        state.mail = ['answer-wants_id', 'reminder'].map((label) => ({
+          ...state.mail[0],
+          ref,
+          label,
+        }));
+        if (letters === 1) delete state.requests['req-c6348835'];
+      });
+      const result = await send(scripted);
+      expect(result).toMatchObject({ stopped, mayHaveGone: 'one' });
+      expect(result).not.toHaveProperty('stoppedAt');
+    }
   });
 
   it('names the letter whose address the mail server cannot take, wherever it is in the queue', async () => {
     const reason =
       'It failed: One or more source or delivery addresses require internationalized email support';
-    const scripted = withFirstLetters(3, { fdb_send: says(reason) });
+    const scripted = withFirstLetters(4, { fdb_send: says(reason) });
     const stopped = 'address-not-supported';
     // It can be the address that the letters go from.
     expect(await send(scripted)).toEqual({
@@ -702,11 +709,18 @@ describe('[failure-contract] a send that fails or is cut off', () => {
       mayHaveGone: 'none',
     });
     scripted.edit(({ requests, brokers }) => {
-      const broker = { ...brokers[String(requests['req-00000001']?.['broker'])] };
-      brokers['me-other'] = { ...broker, email: 'privacy@bücher.example.org' };
-      Object.assign(requests['req-00000001'] ?? {}, { broker: 'me-other' });
+      const broker = brokers[String(requests['req-00000002']?.['broker'])] ?? {};
+      Object.assign(broker, { email: 'privacy@bücher.example.org' });
     });
-    expect(await send(scripted)).toMatchObject({ stopped, stoppedAt: { ref: 'req-00000001' } });
+    // It is not in this call.
+    expect(await send(scripted)).not.toHaveProperty('stoppedAt');
+    // In the next one, it is the second of three.
+    const later = withFirstLetters(4, { fdb_send: after(4, () => ({ ok: false, reason })) });
+    later.edit(({ requests, brokers }) => {
+      const broker = brokers[String(requests['req-00000002']?.['broker'])] ?? {};
+      Object.assign(broker, { email: 'privacy@bücher.example.org' });
+    });
+    expect(await send(later)).toMatchObject({ stopped, stoppedAt: { ref: 'req-00000002' } });
   });
 
   it('does not name a letter while upstream keeps some back that the record shows as waiting', async () => {

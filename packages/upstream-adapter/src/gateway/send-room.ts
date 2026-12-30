@@ -16,12 +16,15 @@ const FILES = ['.unlisted-room-1', '.unlisted-room-2'] as const;
  * They hold the record itself, so they take the room that upstream's will take, also on a disk that
  * packs files. Throws the system's own error, which repeats the path.
  */
-export async function trySaving(home: string): Promise<void> {
+export async function trySaving(
+  home: string,
+  remove = (path: string): Promise<void> => rm(path, { force: true }),
+): Promise<void> {
   const record = await readFile(join(home, 'state.json'));
   const files = FILES.map((name) => join(home, name));
   try {
     // One can be left of an app that was killed.
-    await removeAll(files);
+    for (const path of files) await remove(path);
     for (const path of files) {
       const file = await open(path, 'wx', 0o600);
       try {
@@ -33,10 +36,6 @@ export async function trySaving(home: string): Promise<void> {
       }
     }
   } finally {
-    await removeAll(files);
+    for (const path of files) await remove(path);
   }
-}
-
-async function removeAll(files: readonly string[]): Promise<void> {
-  for (const path of files) await rm(path, { force: true });
 }

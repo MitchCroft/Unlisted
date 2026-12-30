@@ -215,7 +215,7 @@ describe('[mail-contract] a read that is cut off after upstream saved', () => {
       all.read = [...(all.read ?? []), ...ids];
     };
     const upstream = inbox(
-      (args, { edit }) => {
+      (_args, { edit }) => {
         edit((state) => {
           readNow(state, '<1@example.org>', '<2@example.org>', '<3@example.org>', 'sha256:4');
           takeAsSent(state);
@@ -223,7 +223,7 @@ describe('[mail-contract] a read that is cut off after upstream saved', () => {
         });
         return cutOff();
       },
-      // Not in this job.
+      // Not by the read itself.
       {
         fdb_status: ScriptedUpstream.newList((state) => {
           readNow(state, '<0@example.org>');

@@ -63,7 +63,11 @@ export function newLines(
     .map((line) => line.replace(/^\S+ {2}/, ''));
 }
 
-const SENT = /^(?:Sent\. |(.+) sent\.$)/;
+/**
+ * A first letter that goes after another one of its request bounced: upstream has put a form in its
+ * place by then, and writes that this was submitted.
+ */
+const SENT = /^(?:(?:Sent|Form submitted|Reminder form submitted)\. |(.+) sent\.$)/;
 
 function* fatesOf(
   letters: readonly WaitingLetter[],

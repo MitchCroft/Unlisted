@@ -64,7 +64,7 @@ export async function readReplies(
     else stopped = hold.stop.aborted ? 'interrupted' : 'mailbox-not-read';
   }
 
-  let changes: Changes = { replies: [], takenAsSent: [] };
+  let changes: Changes = { replies: [], takenAsSent: [], mailRead: 0 };
   if (begun.record !== undefined) {
     try {
       changes = changesBetween(begun.record, await readRecord(job.folder));
@@ -73,7 +73,14 @@ export async function readReplies(
       stopped ??= 'interrupted';
     }
   }
-  const { replies = [], unconfirmed = [], unreadable = 0, foldersNotFound = [] } = answer ?? {};
+  // Without an answer, there is no more to say about the other mail than how much it is.
+  const neverNamed = Math.max(0, changes.mailRead - changes.replies.length);
+  const { replies, unconfirmed, unreadable, foldersNotFound }: Answer = answer ?? {
+    replies: [],
+    unconfirmed: Array.from({ length: neverNamed }, () => ({})),
+    unreadable: 0,
+    foldersNotFound: [],
+  };
   const leftOut = without(changes.replies, replies);
   if (answer !== undefined && unreadable + leftOut.length > 0) {
     job.logger.warn('Upstream could not read some mail to the end', {
@@ -94,7 +101,10 @@ export async function readReplies(
   };
 }
 
-type Changes = Pick<ReadRepliesResult, 'replies' | 'takenAsSent'>;
+interface Changes extends Pick<ReadRepliesResult, 'replies' | 'takenAsSent'> {
+  /** How much mail upstream now counts as read that it did not before. */
+  readonly mailRead: number;
+}
 
 /**
  * What reading mail did to the requests, by the lines that their history got. Reading sends nothing.
@@ -113,7 +123,9 @@ function changesBetween(before: UpstreamRecord, after: UpstreamRecord): Changes 
     const waits = after.waiting.some((each) => each.ref === ref && each.followUp === undefined);
     if (!waits && lines.some((line) => line.startsWith('Sent. '))) takenAsSent.push(ref);
   }
-  return { replies, takenAsSent };
+  const known = new Set(before.mailRead);
+  const mailRead = after.mailRead.filter((id) => !known.has(id)).length;
+  return { replies, takenAsSent, mailRead };
 }
 
 /**
