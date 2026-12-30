@@ -37,7 +37,7 @@ npm run dev:web      run the web app
 - **Never send real mail or contact real brokers** from tests, scripts or experiments.
 - **The app never says "deleted" on its own authority.** Broker claims are shown as "they say".
 - **Strict TypeScript.** Do not weaken `tsconfig.base.json`, lint rules or tests to make a change pass. No `any`, no unchecked non-null assertions.
-- **Do not lose information.** If you learn something about upstream, jurisdictions or behaviour, record it in `docs/research/` in the same pull request, with a test.
+- **Do not lose information.** If you learn something about upstream, jurisdictions or behaviour, record it in `docs/research/` in the same pull request, with a test. Security weaknesses of upstream or another package are the exception: tell only the owner ([workflow](docs/agents/workflow.md#weak-points-that-a-pull-request-leaves), rule 6).
 
 ## Coordination
 
