@@ -1,5 +1,6 @@
 import { cp, readFile, readdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { ProblemCode } from '@unlisted/core';
 import { FakeClock } from '@unlisted/testing';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
@@ -10,6 +11,7 @@ import {
   START,
   TABLE_NAMES_IN_USE,
   addMigration,
+  ownWords,
   readJournal,
   withTempFolder,
 } from './test-support.js';
@@ -174,8 +176,11 @@ describe('[migrations] SQLite migration that fails', () => {
       const bytes = await readFile(path);
       for (const later of [WORKS, ['DELETE FROM account']]) {
         const error: unknown = await start(await withLater(later)).catch((why: unknown) => why);
-        expect(String(error)).toContain(
-          'The database already had broken references in: person_access. The upgrade was undone, so',
+        expect(error).toMatchObject(
+          ownWords(
+            'START-20',
+            'The database already had broken references in: person_access. The upgrade was undone, so',
+          ),
         );
         expect(String(error)).toContain('Restore a backup from before the references broke');
         // That version checks them at every start, so it would refuse this database as well.
@@ -183,7 +188,9 @@ describe('[migrations] SQLite migration that fails', () => {
       }
       expect((await readFile(path)).equals(bytes)).toBe(true);
       expect(await backups()).toHaveLength(1);
-      await expect(start(await withLater())).rejects.toThrow('broken references in: person_access');
+      await expect(start(await withLater())).rejects.toMatchObject(
+        ownWords('START-20', 'broken references in: person_access'),
+      );
     });
   });
 
@@ -223,14 +230,15 @@ describe('[database-version] SQLite database that is refused', () => {
     { path, run, start, backups }: Setup,
     migrationsFolder: string,
     message: string,
+    problemCode: ProblemCode = 'START-10',
   ): Promise<string> {
     let shown = '';
     for (const mode of ['WAL', 'DELETE']) {
       run(`PRAGMA journal_mode = ${mode}`);
       const bytes = await readFile(path);
       const error: unknown = await start(migrationsFolder).catch((reason: unknown) => reason);
+      expect(error).toMatchObject(ownWords(problemCode, message));
       shown = String(error);
-      expect(shown).toContain(message);
       expect((await readFile(path)).equals(bytes)).toBe(true);
       expect(await backups()).toEqual([]);
     }
@@ -418,6 +426,7 @@ describe('[database-version] SQLite database that is refused', () => {
         setup,
         await setup.withLater(),
         'The database has broken references in: person_access. Restore the backup',
+        'START-20',
       );
     });
   });

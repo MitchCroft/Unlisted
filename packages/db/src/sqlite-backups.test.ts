@@ -35,6 +35,7 @@ import {
   START,
   addMigration,
   keepFirstMigrations,
+  ownWords,
   readJournal,
   seedAccounts,
   withTempFolder,
@@ -331,7 +332,7 @@ describe('[backup-retention] What is never removed', () => {
         path,
         `PRAGMA foreign_keys = OFF; INSERT INTO person_access VALUES ('p', 'a', 'view')`,
       );
-      await expect(restart()).rejects.toThrow('broken references');
+      await expect(restart()).rejects.toMatchObject(ownWords('START-20', 'broken references'));
       expect(await left()).toEqual(sorted(...existing));
       change(path, 'DELETE FROM person_access');
 
@@ -1024,7 +1025,7 @@ describe('[backup-retention] When the clock was wrong', () => {
 
   it('keeps copies with the same time, because their order is unknown', async () => {
     await withDatabase(async ({ clock, restart, put, left }) => {
-      const same = [2, 3, 4, 5].map((version) => copyName(1, { version }));
+      const same = [3, 2, 1, 0].map((before) => copyName(1, { version: current - before }));
       await put(...same, copyName(2));
       await restart();
       expect(await left()).toEqual(sorted(...same));

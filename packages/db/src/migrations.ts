@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { ProblemError } from '@unlisted/core';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 
 export type Dialect = 'sqlite' | 'postgres';
@@ -43,14 +44,15 @@ const OWN_DATABASE =
 export const RESTORE =
   'Restore a backup, into a database of its own if another program uses this one too.';
 
-const nameTaken = (name: string): Error =>
-  new Error(
+const nameTaken = (name: string): ProblemError =>
+  new ProblemError(
+    'START-10',
     `The name ${name} is already used by something else in this database, such as a view, ` +
       `an index or a table spelled with capitals. Another program may have made it. ${OWN_DATABASE}`,
   );
 
 /** For a database in which something has names that the plan needs. */
-export function namesTaken({ version }: MigrationPlan, taken: readonly NewName[]): Error {
+export function namesTaken({ version }: MigrationPlan, taken: readonly NewName[]): ProblemError {
   const list = (names: readonly NewName[]): string =>
     names
       .map(({ name }) => name)
@@ -58,13 +60,15 @@ export function namesTaken({ version }: MigrationPlan, taken: readonly NewName[]
       .join(', ');
   const tables = taken.filter(({ table }) => table === undefined);
   if (version === 0 && tables.length > 0) {
-    return new Error(
+    return new ProblemError(
+      'START-10',
       'Unlisted has to make its tables, but their names are already used in this database: ' +
         `${list(tables)}. If they are the tables of Unlisted, its migration history is gone. ` +
         `${RESTORE} If another program made them, use a database of its own for Unlisted.`,
     );
   }
-  return new Error(
+  return new ProblemError(
+    'START-10',
     'Unlisted has to make tables or indexes whose names are already used in this database: ' +
       `${list(taken)}. Another program may have made them. ${OWN_DATABASE}`,
   );
@@ -91,7 +95,8 @@ export function hasHistory(
       : `${column} is missing`,
   );
   if (problems.length === 0) return true;
-  throw new Error(
+  throw new ProblemError(
+    'START-10',
     `The table ${name}, which holds the migration history, cannot be used (${problems.join(', ')}). ` +
       `Another program may have made or changed it. ${OWN_DATABASE}`,
   );
@@ -148,7 +153,8 @@ export function planMigrations(
   const version = history.length;
   const known = readMigrationFiles({ migrationsFolder });
   if (version > 0 && history[0] !== known[0]?.hash) {
-    throw new Error(
+    throw new ProblemError(
+      'START-10',
       'The migration history in this database does not begin with the first step of Unlisted, so ' +
         'another program that uses Drizzle, or a different version of Unlisted, may have made it. ' +
         OWN_DATABASE,
@@ -156,7 +162,8 @@ export function planMigrations(
   }
   if (versions === 'name-taken') throw nameTaken('database_version');
   if (versions === 'out-of-sight') {
-    throw new Error(
+    throw new ProblemError(
+      'START-18',
       `This database has a migration history (migrations recorded: ${String(version)}), but Unlisted ` +
         'cannot see its table database_version. A table with that name is in a schema that is not in ' +
         'the search path of the connection, or that its Postgres user may not use. Correct the ' +
@@ -164,7 +171,8 @@ export function planMigrations(
     );
   }
   if (versions === 'unreadable') {
-    throw new Error(
+    throw new ProblemError(
+      'START-10',
       'The table database_version has no version column, so the version of this database cannot be ' +
         `read (migrations recorded: ${String(version)}; this app supports up to version ` +
         `${String(known.length)}). Another program may have made the table. ${OWN_DATABASE}`,
@@ -174,7 +182,8 @@ export function planMigrations(
   const recorded =
     versions === 'absent' ? versions : versions.map(describeVersion).join(', ') || 'none';
   if (recorded !== (numbersUpTo(version).join(', ') || 'absent')) {
-    throw new Error(
+    throw new ProblemError(
+      'START-10',
       `The database's version number does not match its migration history (versions recorded: ` +
         `${recorded}; migrations recorded: ${String(version)}). ` +
         // With all the columns it is the app's own table, so the history was changed or is gone.
@@ -182,14 +191,16 @@ export function planMigrations(
     );
   }
   if (version > known.length) {
-    throw new Error(
+    throw new ProblemError(
+      'START-16',
       `This database is version ${String(version)}; this app supports up to version ` +
         `${String(known.length)}. It was migrated by a newer or different version of Unlisted. ` +
         'Run that version, or restore the backup taken before the upgrade.',
     );
   }
   if (history.some((hash, position) => hash !== known[position]?.hash)) {
-    throw new Error(
+    throw new ProblemError(
+      'START-16',
       `This database is version ${String(version)}, reached by different steps from the ones this ` +
         `app has, which supports up to version ${String(known.length)}. It was migrated by a ` +
         'newer or different version of Unlisted. ' +
@@ -198,7 +209,8 @@ export function planMigrations(
   }
   // Last, because a newer version may have changed the table itself, and that is what to say then.
   if (changed.length > 0) {
-    throw new Error(
+    throw new ProblemError(
+      'START-10',
       `The table database_version has been changed (columns: ${changed.join(', ')}), so an upgrade ` +
         `could not be recorded in it. ${RESTORE}`,
     );

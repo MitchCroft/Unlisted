@@ -1,3 +1,5 @@
+import type { ErrorFields } from '../errors/describe-error.js';
+
 /**
  * The code of each problem that a person or an operator can do something about, with a fixed sentence
  * that says what the problem is. `docs/wiki/troubleshooting.md` has an entry for each, under the same
@@ -32,18 +34,28 @@ export const PROBLEM_CODES = {
   'START-13': 'This machine does not have the address in LISTEN_ADDRESS',
   'START-14': 'Unlisted cannot listen, for another reason',
   'START-15': 'DATABASE_URL is not an address that Unlisted can use',
+  'START-16': 'Another version of Unlisted has upgraded the database',
+  'START-17': 'Another start of Unlisted is not finished yet',
+  'START-18': 'The Postgres user of Unlisted lacks a right, or does not see the tables',
+  'START-19': 'The Postgres database needs a backup before it can be upgraded',
+  'START-20': 'Data in the database belongs to something that is gone',
 } as const;
 
 export type ProblemCode = keyof typeof PROBLEM_CODES;
 
 /**
- * An error whose message is written for the person who can fix it. The message must hold no secret,
- * address or personal detail either.
+ * An error whose message is written for the person who can fix it, so the log shows it. The message must
+ * hold no secret, address or personal detail, and no words of a library, which could hold one.
  */
 export class ProblemError extends Error {
   constructor(
     readonly problemCode: ProblemCode,
     message: string,
+    /**
+     * What `describeError` says about the error behind this one, if there is one. That error itself is not
+     * kept, not even as the `cause`: printing this one would show it.
+     */
+    readonly origin?: ErrorFields,
   ) {
     super(message);
   }

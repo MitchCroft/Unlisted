@@ -1,4 +1,10 @@
-import { ProblemError, type AccessRepository, type Logger, type ProblemCode } from '@unlisted/core';
+import {
+  ProblemError,
+  describeError,
+  type AccessRepository,
+  type ErrorFields,
+  type Logger,
+} from '@unlisted/core';
 import type { DatabaseOptions } from '@unlisted/db';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
@@ -54,7 +60,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     logger,
   }).catch((error: unknown) => {
     // Without the original as its `cause`, so that printing this error cannot show it.
-    throw whyUnavailable(error, config.databaseUrl);
+    throw whyUnavailable(error);
   });
   try {
     const container = compose(config, { ...adapters, accessRepository: database.accessRepository });
@@ -98,37 +104,39 @@ function describeInterface(listenAddress: string): string {
 /** The system's own error repeats the address, so it is neither quoted nor kept as the `cause`. */
 function whyNotListening(error: unknown): unknown {
   if (!(error instanceof Error && 'syscall' in error && error.syscall === 'listen')) return error;
-  const code = findCode(error);
-  return Object.assign(explainListenCode(code), { code });
+  return explainListenError(describeError(error));
 }
 
-function explainListenCode(code: string | undefined): ProblemError {
-  switch (code) {
+function explainListenError(origin: ErrorFields): ProblemError {
+  switch (origin.code) {
     case 'EADDRINUSE':
       return new ProblemError(
         'START-11',
         'The server cannot listen on the port in PORT (EADDRINUSE), because another program uses ' +
           'it. Stop that program, or choose another port',
+        origin,
       );
     case 'EACCES':
       return new ProblemError(
         'START-12',
         'The server is not allowed to listen on the port in PORT (EACCES). Ports below 1024 often ' +
           'need special rights: choose a higher one, such as 3000',
+        origin,
       );
     case 'EADDRNOTAVAIL':
     case 'EAFNOSUPPORT': // An IPv6 address where IPv6 is turned off.
       return new ProblemError(
         'START-13',
-        `The server cannot listen on the address in LISTEN_ADDRESS (${code}), because this machine ` +
-          'does not have it. Inside a container, use an address of the container, or 0.0.0.0 for ' +
-          'all of them',
+        `The server cannot listen on the address in LISTEN_ADDRESS (${origin.code}), because this ` +
+          'machine does not have it. Inside a container, use an address of the container, or ' +
+          '0.0.0.0 for all of them',
+        origin,
       );
     default:
       return new ProblemError(
         'START-14',
-        `The server cannot listen${code === undefined ? '' : ` (${code})`}. ` +
-          'Check LISTEN_ADDRESS and PORT',
+        `The server cannot listen${inBrackets(origin.code)}. Check LISTEN_ADDRESS and PORT`,
+        origin,
       );
   }
 }
@@ -166,57 +174,22 @@ async function settlesWithin(limitMs: number, work: Promise<unknown>): Promise<b
 }
 
 /**
- * The database layer's own errors are written for the operator and are repeated. Errors from the
- * system, a driver or a query can hold the address, a path or a stored value, so only their code is.
+ * The database layer marks what it writes for the operator, and that is repeated. Errors from the
+ * system, a driver or a query can hold the address, a path or a stored value, so of those the log gets
+ * only the class and the code.
  */
-function whyUnavailable(error: unknown, url: string): ProblemError {
-  if (error instanceof ProblemError || isWrittenForTheOperator(error, url)) {
-    return new ProblemError(problemOf(error), `The database cannot be opened: ${error.message}`);
+function whyUnavailable(error: unknown): ProblemError {
+  if (error instanceof ProblemError) {
+    const message = `The database cannot be opened: ${error.message}`;
+    return new ProblemError(error.problemCode, message, error.origin);
   }
-  const code = findCode(error);
+  const origin = describeError(error);
   return new ProblemError(
-    code === 'ERR_INVALID_URL' ? 'START-15' : 'START-09',
-    `The database cannot be opened${code === undefined ? '' : ` (${code})`}. ` +
+    'START-09',
+    `The database cannot be opened${inBrackets(origin.code)}. ` +
       'Check DATABASE_URL, and that the user the server runs as can reach and change the database.',
+    origin,
   );
 }
 
-/**
- * What the driver says, and what the database layer says after a wait, when the app never got to the
- * database. They are plain errors, and so are the ones about what is in the database.
- */
-const NOT_REACHED =
-  /^(?:SASL: |Connection terminated|The server does not support SSL|There was an error establishing an SSL|no connection to Postgres|no answer)/;
-
-function problemOf(error: Error): ProblemCode {
-  if (error instanceof ProblemError) return error.problemCode;
-  return NOT_REACHED.test(error.message) ? 'START-09' : 'START-10';
-}
-
-/** Matches the start of an absolute or relative path, but not `sqlite:<path>` in an explanation. */
-const PATH = /(?:^|[\s'"(])(?:\.{0,2}\/|[A-Za-z]:\\)/;
-
-function isWrittenForTheOperator(error: unknown, url: string): error is Error {
-  return (
-    error instanceof Error &&
-    // Drivers and Drizzle use classes of their own, or add a code.
-    error.constructor === Error &&
-    !('code' in error) &&
-    !PATH.test(error.message) &&
-    // The driver quotes a setting it does not accept. Our own messages quote nothing.
-    !error.message.includes('"') &&
-    (url === '' || !error.message.includes(url))
-  );
-}
-
-/** Drizzle wraps the driver's error, so the code can be further down. */
-function findCode(error: unknown): string | undefined {
-  let current = error;
-  for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
-    if ('code' in current && typeof current.code === 'string' && /^\w+$/.test(current.code)) {
-      return current.code;
-    }
-    current = current.cause;
-  }
-  return undefined;
-}
+const inBrackets = (code: string | undefined): string => (code === undefined ? '' : ` (${code})`);

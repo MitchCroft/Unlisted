@@ -36,6 +36,13 @@
       "when": 1798588834184,
       "tag": "0004_stored_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1798601700010,
+      "tag": "0005_consent_taken_back",
+      "breakpoints": true
     }
   ]
 }

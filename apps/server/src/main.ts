@@ -1,5 +1,5 @@
 import { stubUpstreamGateway } from '@unlisted/upstream-adapter';
-import { problemCodeOf } from '@unlisted/core';
+import { ProblemError, describeError, problemCodeOf } from '@unlisted/core';
 import { openDatabase } from '@unlisted/db';
 import packageJson from '../package.json' with { type: 'json' };
 import { RandomUuidGenerator, SystemClock } from './compose.js';
@@ -52,9 +52,12 @@ function stop(_signal: string, signalNumber: number): void {
 }
 
 main().catch((error: unknown) => {
-  // The message only: a printed error also shows its cause and the paths in its stack.
-  const reason = error instanceof Error ? error.message : 'unknown reason';
-  logger.error('Unlisted server did not start', { reason, problemCode: problemCodeOf(error) });
+  // Any other message could be of a library, and hold an address, a path or a stored value.
+  const why =
+    error instanceof ProblemError
+      ? { ...error.origin, reason: error.message }
+      : describeError(error);
+  logger.error('Unlisted server did not start', { ...why, problemCode: problemCodeOf(error) });
   // Not exitCode: after some refused logins the Postgres driver leaves its connection open, and the
   // process would stay until the server gives up on it.
   process.exit(1);
