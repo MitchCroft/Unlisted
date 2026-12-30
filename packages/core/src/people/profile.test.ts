@@ -58,6 +58,7 @@ describe('[onboarding] details that upstream or a broker could not use', () => {
   it.each<[string, Input, PersonField]>([
     ['no name', { name: ' ' }, 'name'],
     ['a name without a letter', { name: '123 -' }, 'name'],
+    ['a name that nobody can see', { name: '\u3164 \u034f\ufe0f\u115f\u200b' }, 'name'],
     ['a name that is no text', { name: 5 }, 'name'],
     ['a line break in the name', { name: 'marker\nBcc: marker@example.org' }, 'name'],
     ['a name that is far too long', { name: 'marker'.repeat(100) }, 'name'],
@@ -68,6 +69,18 @@ describe('[onboarding] details that upstream or a broker could not use', () => {
     ['a name around the address', { email: 'Marker <marker@example.org>' }, 'email'],
     ['only brackets around the address', { email: '<marker@example.org>' }, 'email'],
     ['a hidden character in the address', { email: 'marker\u200b@example.org' }, 'email'],
+    ['a hidden letter in the address', { email: 'marker\u3164@example.org' }, 'email'],
+    ['a hidden mark in the address', { email: 'marker@exam\u034fple.org' }, 'email'],
+    [
+      'a hidden mark in the last part of the address',
+      { email: 'marker@example.org\ufe0f' },
+      'email',
+    ],
+    [
+      'a hidden letter in another address',
+      { otherEmails: ['marker\u3164@example.net'] },
+      'otherEmails',
+    ],
     ['an address that is far too long', { email: `${'a'.repeat(300)}@example.org` }, 'email'],
     ['other addresses that are no list', { otherEmails: 'marker@example.org' }, 'otherEmails'],
     ['two addresses in one', { otherEmails: ['a@example.net,marker@example.net'] }, 'otherEmails'],
@@ -139,8 +152,29 @@ describe('[people] the same person', () => {
     expect(isSamePerson(ZOE, { name: 'ZOË EXAMPLE', email: 'Requests@Example.org' })).toBe(true);
     // The same letters, written in two ways.
     expect(isSamePerson(ZOE, { ...ZOE, name: 'Zoe\u0308 Example' })).toBe(true);
+    expect(isSamePerson(ZOE, { ...ZOE, name: 'Zoe\u034f\u0308 Example' })).toBe(true);
     // Nobody sees that these are there.
     expect(isSamePerson(ZOE, { ...ZOE, name: '\ufeffZoë\u200b Exam\u00adple' })).toBe(true);
+  });
+
+  it.each([
+    ['a joiner that keeps marks apart', '\u034f'],
+    ['a choice between two forms of a character', '\ufe0f'],
+    ['a letter that is only a gap', '\u3164'],
+    ['a mark for the direction of writing', '\u200e'],
+    ['a tag', '\u{e0041}'],
+    ['a note in the text', '\ufff9'],
+  ])('is the same with something that nobody can see: %s', (_what, unseen) => {
+    for (const name of [
+      `Zo${unseen}ë Example`,
+      `Zoë Example ${unseen}`,
+      `${unseen} Zoë Example`,
+      `Zoë ${unseen} Example`,
+    ]) {
+      expect(isSamePerson(ZOE, { ...ZOE, name })).toBe(true);
+      expect(isSamePerson({ ...ZOE, name }, ZOE)).toBe(true);
+    }
+    expect(isSamePerson(ZOE, { ...ZOE, name: `Zoë${unseen}Example` })).toBe(false);
   });
 
   it('is not somebody with only one of them', () => {

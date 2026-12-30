@@ -22,7 +22,7 @@ import type {
   StartingSet,
 } from './person.js';
 import { Problems, checkLine, type PersonProblem } from './problems.js';
-import { checkProfile, isSameProfile } from './profile.js';
+import { checkProfile, isSameProfile, seen } from './profile.js';
 
 export interface PeopleParts {
   readonly repository: PersonRepository;
@@ -118,7 +118,7 @@ const FOLDER_FAILED = { ok: false, reason: 'folder-failed' } as const;
  * a result is in the log already, if it was a failure.
  */
 export class People {
-  /** Which damaged records are in the log. One that can be read again is taken out. */
+  /** Which damage is in the log. What can be read again is taken out. */
   private readonly reported = new Map<string, string>();
 
   constructor(private readonly parts: PeopleParts) {}
@@ -166,11 +166,16 @@ export class People {
     return (await this.makeFolderOrTakeBack(id)) ? this.find(actor, id) : FOLDER_FAILED;
   }
 
-  /** Everybody the actor may see. An admin sees no more than others do. */
+  /**
+   * Everybody the actor may see. An admin sees no more than others do. Somebody of whom nobody can tell
+   * who may see them is only in the log.
+   */
   async list(actor: Actor): Promise<PeopleList> {
     const people: Person[] = [];
     const unreadable: PersonId[] = [];
-    for (const personId of await this.parts.repository.listFor(actor.accountId)) {
+    const { ids, leftOut } = await this.parts.repository.listFor(actor.accountId);
+    this.reportLeftOut(actor, leftOut);
+    for (const personId of ids) {
       const result = await this.find(actor, personId);
       if (result.ok) people.push(result.person);
       // Anybody else was removed, or is not for this actor any more, since the list was made.
@@ -321,6 +326,23 @@ export class People {
     }
   }
 
+  /** One entry for all of them, and the next one only when that changes. */
+  private reportLeftOut({ accountId }: Actor, columns: readonly string[]): void {
+    const what = `the list of ${accountId}`;
+    const column = [...new Set(columns)].sort().join(', ');
+    const damage = `${String(columns.length)} ${column}`;
+    if (columns.length === 0) {
+      this.reported.delete(what);
+    } else if (this.reported.get(what) !== damage) {
+      this.reported.set(what, damage);
+      this.parts.logger.error(
+        'Somebody is missing from a list of people: what is stored about who may see them cannot be ' +
+          'read. Nobody else is affected',
+        { people: columns.length, column },
+      );
+    }
+  }
+
   /** Who gives a consent and when is never taken from the request. */
   private checkConsent(actor: Actor, given: AgreedTo | undefined): ConsentCheck {
     if (given === undefined) return { ok: true, consent: undefined };
@@ -404,7 +426,7 @@ function checkSettings(given: Partial<PersonSettings>): SettingsCheck {
   const problems = new Problems();
   const { displayName, startingSet, reviewMode } = given;
   const name = checkLine(displayName, 'displayName', problems);
-  if (displayName !== undefined && name === undefined && problems.list.length === 0) {
+  if (displayName !== undefined && seen(name ?? '') === '' && problems.list.length === 0) {
     problems.add('displayName', 'emptyName');
   }
   if (startingSet !== undefined && !STARTING_SETS.includes(startingSet)) {
