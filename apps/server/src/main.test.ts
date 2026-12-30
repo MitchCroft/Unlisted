@@ -1,17 +1,30 @@
+import { once } from 'node:events';
+import { createServer, type AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /** All data is synthetic. */
 const SECRET_KEY = Buffer.alloc(32, 7).toString('base64');
+const port = await freePort();
 const settings = {
   BASE_URL: 'http://localhost:3000',
   DATA_ROOT: '/made-up-folder',
   SECRET_KEY,
   DATABASE_URL: 'sqlite::memory:',
-  PORT: '0',
+  PORT: String(port),
   LOG_LEVEL: undefined,
 };
 /** Refused before anything is opened, so the start fails at once. */
 const refusedAddress = 'mysql://made-up-password@db.example.org/x';
+
+/** A port that was free a moment ago. */
+async function freePort(): Promise<number> {
+  const server = createServer().listen(0, '0.0.0.0');
+  await once(server, 'listening');
+  const { port } = server.address() as AddressInfo;
+  server.close();
+  await once(server, 'close');
+  return port;
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -93,7 +106,7 @@ describe('[no-secrets-in-logs] the most detailed level', { timeout: 30_000 }, ()
     expect(exitCode).toBe(0);
     expect(lines).toEqual([
       opening,
-      { level: 'info', message: 'Unlisted server started', port: 0 },
+      { level: 'info', message: 'Unlisted server started', port, listensOn: 'every interface' },
       { level: 'info', message: 'Unlisted server stopped' },
     ]);
     for (const value of [SECRET_KEY, settings.DATA_ROOT, settings.DATABASE_URL]) {

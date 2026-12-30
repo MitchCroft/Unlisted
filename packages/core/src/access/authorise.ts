@@ -14,6 +14,15 @@ export type AccessDecision =
     };
 
 /**
+ * What each right on a shared person allows. Whatever is not in here is refused: a stored right that the
+ * app does not know, and something new to ask for until it is decided who may do it.
+ */
+const ALLOWS: ReadonlyMap<PersonRight | undefined, readonly PersonRight[]> = new Map([
+  ['view', ['view']],
+  ['manage', ['view', 'manage']],
+]);
+
+/**
  * The one authorisation function for every read and write of a person's data
  * (docs/design.md, Isolation rules, rule 2). Handlers and workers must call this and nothing else.
  *
@@ -35,10 +44,9 @@ export class AccessService {
 
     if (owner === undefined) return { allowed: false, reason: 'no_such_person' };
     if (owner === actor.accountId) return { allowed: true, via: 'owner' };
-    if (grant === undefined) return { allowed: false, reason: 'no_access' };
-    if (required === 'manage' && grant === 'view') {
-      return { allowed: false, reason: 'insufficient_right' };
-    }
+    const allowed = ALLOWS.get(grant);
+    if (allowed === undefined) return { allowed: false, reason: 'no_access' };
+    if (!allowed.includes(required)) return { allowed: false, reason: 'insufficient_right' };
     return { allowed: true, via: 'grant' };
   }
 }
