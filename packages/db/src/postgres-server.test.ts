@@ -655,6 +655,91 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
     });
   });
 
+  it('upgrades version 1 beside another program with the same tables later in the path', async () => {
+    await withAppDatabase(1, async ({ admin, connectAsUser }) => {
+      await admin.query(`
+        CREATE TABLE other.account (label text);
+        CREATE TABLE other.database_version
+          (version integer, app_version text, applied_at timestamptz(3));
+      `);
+      await preparePostgres(connectAsUser('public,other'), { ...APP, backup });
+    });
+  });
+
+  it('upgrades beside things with the names that it needs where they are not in the way', async () => {
+    await withTempFolder(async (later) => {
+      await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+      await addMigration(later, '9999_later', [
+        'CREATE TABLE "later" (id integer)',
+        'CREATE INDEX "later_idx" ON "later" ("id")',
+        'CREATE INDEX "job_later" ON "job" ("id")',
+        'CREATE INDEX "job_type" ON "job" ("id")',
+      ]);
+      await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
+        await admin.query(`
+          CREATE TABLE other.later (label text);
+          CREATE INDEX later_idx ON other.later (label);
+          CREATE TABLE own.program (label text);
+          CREATE INDEX job_later ON own.program (label);
+          CREATE TYPE public.job_type AS ENUM ('one');
+        `);
+        const upgrade = { ...APP, migrationsFolder: later, backup };
+        // The new table goes into the first schema, and an index into the schema of its table.
+        await preparePostgres(connectAsUser('own,public,other'), upgrade);
+      });
+    });
+  });
+
+  it.each([
+    ['CREATE TABLE own.job (label text)', '42703'],
+    ['CREATE VIEW own.job AS SELECT 1 AS label', '42809'],
+  ])('says plainly that another program may be in the way of a step: %s', async (create, code) => {
+    await withAppDatabase(2, async ({ admin, connectAsUser, user }) => {
+      await admin.query(`SET ROLE ${user}; ${create}; RESET ROLE`);
+      const error = await refused(admin, connectAsUser('own,public'), { backup });
+      expect(String(error)).toMatch(
+        new RegExp(`stopped at a step that does not fit this database \\(${code}\\): \\w+ .*job`),
+      );
+      expect(String(error)).toContain('The upgrade was undone');
+      expect(String(error)).toContain('correct the search path');
+      expect(String(error)).not.toContain('query failed');
+      expect(error).toHaveProperty('cause.code', code);
+      await preparePostgres(connectAsUser('public,own'), { ...APP, backup });
+    });
+  });
+
+  it('says plainly that a step needs a table that was moved out of public', async () => {
+    await withTempFolder(async (later) => {
+      await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+      await addMigration(later, '9999_later', [
+        'ALTER TABLE "job" ADD CONSTRAINT "job_later_fk" FOREIGN KEY ("person_id") REFERENCES "public"."person"("id")',
+      ]);
+      await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
+        await admin.query('ALTER TABLE person SET SCHEMA own');
+        const upgrade = { migrationsFolder: later, backup };
+        const shown = await refusal(admin, connectAsUser('public,own'), upgrade);
+        expect(shown).toContain('a step that does not fit this database (42P01): ALTER TABLE job');
+        expect(shown).toContain('moved out of the schema public: then move it back');
+      });
+    });
+  });
+
+  it('says plainly that the name of a constraint is in use', async () => {
+    await withTempFolder(async (later) => {
+      await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+      await addMigration(later, '9999_later', [
+        'CREATE TABLE "later" (id integer, CONSTRAINT "later_pk" PRIMARY KEY ("id"))',
+      ]);
+      await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
+        await admin.query('CREATE TABLE later_pk (label text)');
+        const upgrade = { migrationsFolder: later, backup };
+        expect(await refusal(admin, connectAsUser(), upgrade)).toContain(
+          'a step that does not fit this database (42P07): CREATE TABLE later (',
+        );
+      });
+    });
+  });
+
   it('upgrades version 1 beside a type called database_version in public', async () => {
     await withTempFolder(async (older) => {
       await cp(migrationsFolderFor('postgres'), older, { recursive: true });
@@ -797,6 +882,8 @@ describe.skipIf(serverUrl === undefined)('[unsaved-transaction] real Postgres se
 class BreakableNetwork {
   /** Loses the connection when this SQL is sent: before the server gets it, or once it has answered. */
   loseAt: { readonly sql: string; readonly when: 'before' | 'after' } | undefined;
+  /** What holds this SQL is not passed on, and the connection stays open. */
+  withoutAnswer: string | undefined;
   /** New connections are accepted, but nothing on them is passed on. */
   silent = false;
   /** How often `loseAt` has happened. */
@@ -806,6 +893,11 @@ class BreakableNetwork {
   private readonly server = createServer((app) => {
     this.join(app);
   });
+
+  /** How many connections are open, counted at both ends. */
+  get open(): number {
+    return this.sockets.size;
+  }
 
   async start(port = 0): Promise<number> {
     await new Promise<void>((resolve) => this.server.listen(port, '127.0.0.1', resolve));
@@ -836,6 +928,7 @@ class BreakableNetwork {
     };
     let loseTheAnswer = false;
     app.on('data', (data) => {
+      if (this.withoutAnswer !== undefined && data.includes(this.withoutAnswer)) return;
       if (this.loseAt === undefined || !data.includes(this.loseAt.sql)) server.write(data);
       else if (this.loseAt.when === 'before') lose();
       else {
@@ -1265,6 +1358,77 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
         await Promise.all([start(), start()]);
         expect(await db.$count(schema.databaseVersion)).toBe(before + 1);
       }, 500);
+    });
+  });
+});
+
+describe.skipIf(serverUrl === undefined)('[postgres-durability] real Postgres server', () => {
+  const setting = (value: string): string => `-c synchronous_commit=${value}`;
+
+  it('warns when the setting is off for the database or the connection, whichever counts', async () => {
+    await withServerDatabase(async (connect, url) => {
+      const warnings = async (options?: string): Promise<string[]> => {
+        const address = new URL(url);
+        if (options !== undefined) address.searchParams.set('options', options);
+        const logger = new RecordingLogger();
+        await (await openDatabase({ url: address.href, ...APP, logger })).close();
+        expect(logger.contains(address.pathname.slice(1))).toBe(false);
+        return logger.entries.map(({ level, message }) => `${level}: ${message}`);
+      };
+      expect(await warnings()).toEqual([]);
+      expect(await warnings(setting('off'))).toEqual([
+        expect.stringMatching(/^warn: .*for the connection, in the options of DATABASE_URL/),
+      ]);
+
+      await connect().db.execute(
+        `ALTER DATABASE ${new URL(url).pathname.slice(1)} SET synchronous_commit = off`,
+      );
+      expect(await warnings()).toEqual([expect.stringMatching(/^warn: .*for the database\./)]);
+      expect(await warnings(setting('on'))).toEqual([]);
+    });
+  });
+
+  it('starts when Postgres does not answer, and leaves no connection behind', async () => {
+    await withServerDatabase(async (_connect, url) => {
+      const network = new BreakableNetwork();
+      network.withoutAnswer = 'synchronous_commit';
+      const address = new URL(url);
+      address.host = `127.0.0.1:${String(await network.start())}`;
+      const logger = new RecordingLogger();
+      const connection = connectPostgres(address.href, logger);
+      try {
+        const { db } = await preparePostgres(connection, { ...APP, logger, settingLimitMs: 200 });
+        await expect.poll(() => network.open).toBe(0);
+        await db.execute('SELECT 1');
+      } finally {
+        await connection.close();
+        await network.stop();
+      }
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.stringContaining('could not be read') as string,
+          fields: { error: 'no answer in time', limitMs: 200 },
+        },
+      ]);
+    });
+  });
+
+  it.each([
+    ['', 'the database user'],
+    ['IN DATABASE', 'the database user in this database'],
+  ])('warns when the setting is off for its user %s', async (scope, place) => {
+    await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+      const { rows } = await admin.query<{ name: string }>('SELECT current_database() AS name');
+      const database = scope === '' ? '' : (rows[0]?.name ?? '');
+      await admin.query(`GRANT CREATE ON SCHEMA public TO ${user};
+        ALTER ROLE ${user} ${scope} ${database} SET synchronous_commit = off`);
+      const logger = new RecordingLogger();
+      await preparePostgres(connectAsUser(), { ...APP, logger });
+      expect(logger.entries.map(({ message }) => message)).toEqual([
+        expect.stringContaining(`for ${place}.`),
+      ]);
+      expect(logger.contains(user)).toBe(false);
     });
   });
 });

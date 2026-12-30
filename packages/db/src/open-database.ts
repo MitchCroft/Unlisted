@@ -29,6 +29,7 @@ export async function openDatabase(options: DatabaseOptions): Promise<AppDatabas
     return await preparePostgres(connection, {
       clock,
       appVersion,
+      logger,
       ...(options.backupPostgres === undefined ? {} : { backup: options.backupPostgres }),
     });
   } catch (error) {
