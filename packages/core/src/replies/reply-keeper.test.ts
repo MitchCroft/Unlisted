@@ -255,6 +255,22 @@ describe('[retention] replies that are too old', () => {
     expect((await first())?.content).toBe('too-old');
   });
 
+  it('lose it on time when the clock is at 1970 at each start, until it is set', async () => {
+    const { keeper, clock, first } = world();
+    await keeper.save(ann, [mail('<1@example.org>')]);
+    let day = 0;
+    while ((await first())?.content !== 'too-old' && day < 800) {
+      day += 1;
+      clock.advanceMs(DAY_MS);
+      const wrongBy = clock.now().getTime();
+      clock.advanceMs(-wrongBy);
+      await keeper.removeOld();
+      clock.advanceMs(wrongBy);
+      await keeper.save(ann, []);
+    }
+    expect(day).toBe(366);
+  });
+
   it('keep it when the clock is wrong once', async () => {
     const { keeper, clock, first } = world();
     await keeper.save(ann, [mail('<1@example.org>')]);

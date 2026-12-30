@@ -58,9 +58,23 @@ describe('[retention] how long content is kept', () => {
     expect(goesOn(days)).toBeUndefined();
   });
 
-  it('does not end while the clock is behind', () => {
+  it('is left as it is by a look from before it was stored', () => {
     expect(step(-10_000)).toBe('leave');
-    expect(step(-10_000, 360)).toBe('forget-note');
+    expect(step(-10_000, 360)).toBe('leave');
+  });
+
+  // Such a computer gets the time from the network, but only after the look at the start.
+  it.each([
+    ['1970', '1970-01-01T00:00:20Z', 1],
+    ['2015', '2015-06-01T00:00:00Z', 1],
+    ['some months before the reply came', '2026-06-01T00:00:00Z', 1],
+    ['1970, every third day', '1970-01-01T00:00:20Z', 3],
+  ])('ends on time when each start has a clock at %s', (_what, atStart, days) => {
+    const wrong = (Date.parse(atStart) - STORED.getTime()) / (24 * 60 * 60 * 1000);
+    const starts = [...every(days)].slice(0, 500);
+    const day = goesOn(starts.flatMap((start) => [wrong, start + 0.1]));
+    expect(day).toBeGreaterThan(365);
+    expect(day).toBeLessThanOrEqual(365 + days);
   });
 
   it('notes again what was noted in the future', () => {
@@ -86,6 +100,13 @@ describe('[retention] how long content is kept', () => {
     expect(retentionStep({ storedAt: first, notedAt: later(360) }, lookAt(later(366), 365))).toBe(
       'delete',
     );
+  });
+
+  it('takes a time for a wrong one until the last moment of 2025, and not from 2026 on', () => {
+    const at = (storedAt: string): string =>
+      retentionStep({ storedAt: new Date(storedAt), notedAt: undefined }, lookAt(after(0), 365));
+    expect(at('2025-12-31T23:59:59.999Z')).toBe('start-again');
+    expect(at('2026-01-01T00:00:00.000Z')).toBe('note');
   });
 
   it('can end at most 8 days too early by one look with a wrong clock', () => {

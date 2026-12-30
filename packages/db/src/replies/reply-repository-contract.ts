@@ -412,6 +412,16 @@ export function describeReplyRepositoryContract(
         expect(await contentOf('r1')).toEqual(content());
       });
 
+      it('goes on time when looks in between have a clock from before it was stored', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        for (const day of [95, 98, 100]) {
+          await repository.removeOld(lookOn(-20_000));
+          expect(await repository.removeOld(lookOn(day))).toBe(0);
+        }
+        expect(await repository.removeOld(lookOn(-20_000))).toBe(0);
+        expect(await repository.removeOld(lookOn(101))).toBe(1);
+      });
+
       it('does not count what was looked at in the future', async () => {
         await repository.add(ann, [mail(reply('r1'))]);
         await repository.removeOld(lookOn(4_000));
