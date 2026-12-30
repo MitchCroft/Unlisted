@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { connect, createServer, type AddressInfo, type Server } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -138,6 +146,21 @@ describe.skipIf(upstreamDirectory === undefined)(
       expect(written).toMatchObject({ written: 2 });
       expect(await states()).toEqual(['draft', 'draft']);
       expect(server.messages).toEqual([]);
+    });
+
+    // Upstream wants to close such a folder itself, with a call that no job may make.
+    it('fdb_write_letters works in a folder that was put back without its permissions', async () => {
+      const write = (session: McpSession) => call(session, 'fdb_write_letters', { limit: '1' });
+      await run(async (session) => {
+        await call(session, 'fdb_setup', PROFILE);
+        await call(session, 'fdb_import_brokers');
+        await write(session);
+      });
+      chmodSync(join(home, 'outbox'), 0o755);
+      chmodSync(join(home, 'state.json'), 0o644);
+      expect(await run(write)).toMatchObject({ written: 1 });
+      expect(await states()).toEqual(['draft', 'draft']);
+      expect(statSync(join(home, 'outbox')).mode & 0o777).toBe(0o700);
     });
 
     it('fdb_send holds first letters without accept_warning, and sends them with it', async () => {

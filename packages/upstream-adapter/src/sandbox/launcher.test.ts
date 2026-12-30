@@ -5,6 +5,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -298,6 +299,24 @@ os.rmdir('folder')`;
     const change = startAfter('import os\nos.umask(0)');
     expect((await start({ script, change, plain: true })).output).toBe('0o666 0o777\n');
     expect((await start({ script, change })).output).toBe('0o600 0o700\n');
+  });
+
+  // Upstream closes them itself, and stops when it cannot. A job may change no permissions.
+  it('closes the folders in the folder of the job to others, as after a backup was put back', async () => {
+    const [inside, below, elsewhere] = [
+      join(place.own, 'inside'),
+      join(place.own, 'inside/below'),
+      join(place.outside, 'elsewhere'),
+    ];
+    for (const folder of [inside, below, elsewhere]) {
+      mkdirSync(folder);
+      chmodSync(folder, 0o2755);
+    }
+    symlinkSync(elsewhere, join(place.own, 'link'));
+    const modes = () => [inside, below, elsewhere].map((path) => statSync(path).mode & 0o7777);
+    const script = "import os\nos.chmod('inside', 0o700)";
+    expect((await start({ script })).problem).toContain('PermissionError');
+    expect(modes()).toEqual([0o700, 0o2755, 0o2755]);
   });
 
   it('is closed to other processes of the same user, and leaves no memory dump', async () => {

@@ -97,6 +97,7 @@ const STEPS: ReadonlySet<string> = new Set(
     'ask for Landlock',
     'look at this process',
     "open the job's folder",
+    "close the folders in the job's folder",
     'leave the group of the program that started this one',
     'give up special rights',
     'close this process to others of the same user',

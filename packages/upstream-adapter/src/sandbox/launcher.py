@@ -396,7 +396,25 @@ def enter_folder():
             raise NotSafe("the job's folder must belong to its user and be closed to all others")
         os.chdir(folder)
         os.close(folder)
+    close_folders_inside()
     return path
+
+
+def close_folders_inside():
+    """Closes the folders in the job's folder to others, as they can be open after a restore.
+
+    Nobody else can reach them there. But upstream closes such a folder itself, and stops if it cannot,
+    because a job may change no permissions.
+    """
+    with step("close the folders in the job's folder"), os.scandir('.') as entries:
+        for entry in entries:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            folder = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            found = os.fstat(folder)
+            if found.st_uid == os.geteuid() and stat.S_IMODE(found.st_mode) != 0o700:
+                os.fchmod(folder, 0o700)
+            os.close(folder)
 
 
 def is_within(path, folder):
