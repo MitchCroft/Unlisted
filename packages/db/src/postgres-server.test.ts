@@ -882,6 +882,8 @@ describe.skipIf(serverUrl === undefined)('[unsaved-transaction] real Postgres se
 class BreakableNetwork {
   /** Loses the connection when this SQL is sent: before the server gets it, or once it has answered. */
   loseAt: { readonly sql: string; readonly when: 'before' | 'after' } | undefined;
+  /** What holds this SQL is not passed on, and the connection stays open. */
+  withoutAnswer: string | undefined;
   /** New connections are accepted, but nothing on them is passed on. */
   silent = false;
   /** How often `loseAt` has happened. */
@@ -891,6 +893,11 @@ class BreakableNetwork {
   private readonly server = createServer((app) => {
     this.join(app);
   });
+
+  /** How many connections are open, counted at both ends. */
+  get open(): number {
+    return this.sockets.size;
+  }
 
   async start(port = 0): Promise<number> {
     await new Promise<void>((resolve) => this.server.listen(port, '127.0.0.1', resolve));
@@ -921,6 +928,7 @@ class BreakableNetwork {
     };
     let loseTheAnswer = false;
     app.on('data', (data) => {
+      if (this.withoutAnswer !== undefined && data.includes(this.withoutAnswer)) return;
       if (this.loseAt === undefined || !data.includes(this.loseAt.sql)) server.write(data);
       else if (this.loseAt.when === 'before') lose();
       else {
@@ -1350,6 +1358,77 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
         await Promise.all([start(), start()]);
         expect(await db.$count(schema.databaseVersion)).toBe(before + 1);
       }, 500);
+    });
+  });
+});
+
+describe.skipIf(serverUrl === undefined)('[postgres-durability] real Postgres server', () => {
+  const setting = (value: string): string => `-c synchronous_commit=${value}`;
+
+  it('warns when the setting is off for the database or the connection, whichever counts', async () => {
+    await withServerDatabase(async (connect, url) => {
+      const warnings = async (options?: string): Promise<string[]> => {
+        const address = new URL(url);
+        if (options !== undefined) address.searchParams.set('options', options);
+        const logger = new RecordingLogger();
+        await (await openDatabase({ url: address.href, ...APP, logger })).close();
+        expect(logger.contains(address.pathname.slice(1))).toBe(false);
+        return logger.entries.map(({ level, message }) => `${level}: ${message}`);
+      };
+      expect(await warnings()).toEqual([]);
+      expect(await warnings(setting('off'))).toEqual([
+        expect.stringMatching(/^warn: .*for the connection, in the options of DATABASE_URL/),
+      ]);
+
+      await connect().db.execute(
+        `ALTER DATABASE ${new URL(url).pathname.slice(1)} SET synchronous_commit = off`,
+      );
+      expect(await warnings()).toEqual([expect.stringMatching(/^warn: .*for the database\./)]);
+      expect(await warnings(setting('on'))).toEqual([]);
+    });
+  });
+
+  it('starts when Postgres does not answer, and leaves no connection behind', async () => {
+    await withServerDatabase(async (_connect, url) => {
+      const network = new BreakableNetwork();
+      network.withoutAnswer = 'synchronous_commit';
+      const address = new URL(url);
+      address.host = `127.0.0.1:${String(await network.start())}`;
+      const logger = new RecordingLogger();
+      const connection = connectPostgres(address.href, logger);
+      try {
+        const { db } = await preparePostgres(connection, { ...APP, logger, settingLimitMs: 200 });
+        await expect.poll(() => network.open).toBe(0);
+        await db.execute('SELECT 1');
+      } finally {
+        await connection.close();
+        await network.stop();
+      }
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.stringContaining('could not be read') as string,
+          fields: { error: 'no answer in time', limitMs: 200 },
+        },
+      ]);
+    });
+  });
+
+  it.each([
+    ['', 'the database user'],
+    ['IN DATABASE', 'the database user in this database'],
+  ])('warns when the setting is off for its user %s', async (scope, place) => {
+    await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+      const { rows } = await admin.query<{ name: string }>('SELECT current_database() AS name');
+      const database = scope === '' ? '' : (rows[0]?.name ?? '');
+      await admin.query(`GRANT CREATE ON SCHEMA public TO ${user};
+        ALTER ROLE ${user} ${scope} ${database} SET synchronous_commit = off`);
+      const logger = new RecordingLogger();
+      await preparePostgres(connectAsUser(), { ...APP, logger });
+      expect(logger.entries.map(({ message }) => message)).toEqual([
+        expect.stringContaining(`for ${place}.`),
+      ]);
+      expect(logger.contains(user)).toBe(false);
     });
   });
 });
