@@ -473,6 +473,37 @@ describe('[failure-contract] three letters in a row that the mail server refuses
     },
   );
 
+  it('do not make one count as sent that upstream did not come to', async () => {
+    const scripted = withFirstLetters(1, {
+      fdb_send: sending(({ ref, followUp }) =>
+        followUp === undefined ? 'taken' : ref === 'req-55598c7a' ? 'no such address' : 'not now',
+      ),
+    });
+    scripted.edit((state) => {
+      const [mail] = state.mail;
+      state.mail = [
+        ['req-55598c7a', 'answer-wants_id'],
+        ['req-3c050abf', 'answer-wants_id'],
+        ['req-3c050abf', 'answer-other'],
+        ['req-3c050abf', 'answer-wants_form'],
+        ['req-55598c7a', 'reminder'],
+      ].map(([ref, label]) => ({ ...mail, ref, label }));
+    });
+    refusedBefore(scripted, ['req-55598c7a', 'req-3c050abf']);
+    // The address was refused, so upstream takes the reminder off its queue too. It never got to it.
+    const result = await send(scripted);
+    expect(result).toMatchObject({
+      sent: [{ ref: 'req-c6348835' }],
+      bounced: [
+        { ref: 'req-55598c7a', followUp: 'answer-wants_id' },
+        { ref: 'req-55598c7a', followUp: 'reminder' },
+      ],
+      refused: [{}, {}, {}],
+      mayHaveGone: 'none',
+    });
+    expect(result).not.toHaveProperty('stopped');
+  });
+
   it('end the send when a connection is lost after them, because then the next one may have gone', async () => {
     const scripted = withFirstLetters(25, {
       fdb_send: sending(
@@ -640,6 +671,22 @@ describe('[failure-contract] a mail server that answers the end of the connectio
       expect(scripted.logger.contains('marker')).toBe(false);
     },
   );
+
+  it('does not wait for a letter that upstream leaves to the person', async () => {
+    const scripted = withFirstLetters(3, { fdb_send: sending(() => 'taken', AT_THE_END[1]) });
+    const { waiting } = await recordOf(scripted);
+    const [byHand] = waiting;
+    scripted.edit(({ requests, brokers }) => {
+      const broker = brokers[String(requests[byHand?.ref ?? '']?.['broker'])];
+      Object.assign(broker ?? {}, { unseen: true });
+    });
+    // So it is the last one, after all that upstream sends.
+    refusedBefore(scripted, byHand === undefined ? [] : [byHand.ref]);
+    const result = await send(scripted);
+    expect(result.sent).toHaveLength(5);
+    expect(result).not.toHaveProperty('stopped');
+    expect(limitsOf(scripted)).toEqual(['1', '2']);
+  });
 
   it.each(AT_THE_END)(
     'does not hide that it refuses the address of each letter, with "%s"',
