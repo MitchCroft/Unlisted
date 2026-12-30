@@ -13,7 +13,11 @@ const sentences = Object.values(PROBLEM_CODES);
  */
 const KNOWN = [
   'APP-01: Something went wrong that has no code of its own',
+  'BACKUP-01: Old copies of the database are not removed',
+  'BACKUP-02: A copy of the database is damaged or cannot be read',
   'BROKERS-01: The newest list of data brokers cannot be fetched',
+  'DATABASE-01: Postgres does not let Unlisted set the isolation level',
+  'DISK-01: The disk with the data is full or read-only, or refuses the app',
   'JOB-01: This system cannot limit what a job can do',
   'JOB-02: A job cannot be started with its limits',
   'MAILBOX-01: The port of a mail server is one that Unlisted or its database uses',
@@ -108,6 +112,37 @@ describe('[error-codes] an error with a code', () => {
     ['null', null],
   ])('is the only thing with a code of its own: %s has the general one', (_what, thrown) => {
     expect(problemCodeOf(thrown)).toBe('APP-01');
+  });
+
+  it('is never in the way: something that cannot even be asked has the general code', () => {
+    const trap = (): never => {
+      throw new Error('made-up message');
+    };
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const odd = new Proxy(new ProblemError('START-07', 'x'), { get: trap });
+    for (const thrown of [proxy, odd, new Proxy({}, { getPrototypeOf: trap })]) {
+      expect(problemCodeOf(thrown)).toBe('APP-01');
+    }
+  });
+
+  const withField = (field: PropertyDescriptor): ProblemError =>
+    Object.defineProperty(new ProblemError('START-09', 'x'), 'problemCode', field);
+
+  // The types allow none of these. The last one is no JSON, so with it the log would lose the entry.
+  it.each([
+    ['a text that is not in the list', 'made-up-marker'],
+    ['a name that every object has', 'toString'],
+    ['a list with a code in it', ['START-07']],
+    ['nothing', undefined],
+    ['a very large number', 1n],
+  ])('passes on only a code from the list: %s becomes the general one', (_what, value) => {
+    expect(problemCodeOf(withField({ value }))).toBe('APP-01');
+  });
+
+  it('asks the error only once, so that what it gives is what it has checked', () => {
+    const answers = ['START-07', 'made-up-marker', 'made-up-marker'];
+    expect(problemCodeOf(withField({ get: () => answers.shift() }))).toBe('START-07');
   });
 });
 

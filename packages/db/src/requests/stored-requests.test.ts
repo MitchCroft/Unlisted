@@ -61,6 +61,9 @@ async function rebuild(database: SqliteAppDatabase, record: UpstreamRecord, pers
   return { result: await model.rebuild(person), logger };
 }
 
+/** What `recordOf` says of its first request, by which an older copy is told. */
+const SAVED = { sentAt: new Date(0), log: ['Letter written.', 'Please delete my data.'] };
+
 /** Calls this with each query just before it runs. */
 function beforeEachQuery({ db }: SqliteAppDatabase, call: (query: string) => void): void {
   const { $client } = db as typeof db & { readonly $client: Database.Database };
@@ -123,6 +126,8 @@ describe.each(testDatabases())('[read-model] requests stored in %s', (name, open
     ['a way that the app does not know', { via: sql`'marker'` }, 'request_view.via'],
     ['an answer that the app does not know', { answer: sql`'toString'` }, 'request_view.answer'],
   ])('say where %s is, and are written again', async (_case, damage, place) => {
+    // The history is one of the values that an older copy is told by.
+    const saved = 'log' in damage ? {} : { saved: SAVED };
     await withPeople(open, async (database) => {
       const { db, schema } = database;
       const repository = createRequestRepository(database);
@@ -134,7 +139,7 @@ describe.each(testDatabases())('[read-model] requests stored in %s', (name, open
         .set(damage)
         .where(sql`request_ref = 'alpha'`);
       expect((await storedOf(repository, ann)).damaged.requests).toEqual([
-        { ref: 'alpha', place, went: true },
+        { ref: 'alpha', place, went: true, ...saved },
       ]);
       const { logger } = await rebuild(database, record);
       expect(logger.entries).toMatchObject([{ fields: { places: [place] } }]);
@@ -181,6 +186,61 @@ describe.each(testDatabases())('[read-model] requests stored in %s', (name, open
     },
   );
 
+  it('are not all taken for damaged after an update, because the number that shows damage has a fixed form', async () => {
+    await withPeople(open, async (database) => {
+      const { db, schema } = database;
+      await rebuild(database, recordOf(['alpha', 'bravo']));
+      const { requestRef, checksum } = schema.requestView;
+      // The SHA-256 hash of ["alpha","1970-01-01T00:00:00.000Z",["Letter written.","Please delete my
+      // data."]], and of the same with "bravo" and null. Do not write new ones here: `checksumOf` says why.
+      expect(
+        await db.select({ requestRef, checksum }).from(schema.requestView).orderBy(requestRef),
+      ).toEqual([
+        { requestRef: 'alpha', checksum: '4x6opBidQ_70U8hNa_oCelOQ1CdInMaiiBQNEmvKEXg' },
+        { requestRef: 'bravo', checksum: 'vN1GLfhybhkwoL8jgVPhbS38TATfVVjfvRmD8MGhl6M' },
+      ]);
+    });
+  });
+
+  it.runIf(name === 'Postgres')(
+    'are written again when a time is infinite, also of a request that did not go',
+    async () => {
+      await withPeople(open, async (database) => {
+        const { db, schema } = database;
+        const repository = createRequestRepository(database);
+        const record = recordOf(['alpha', 'bravo']);
+        for (const [damaged, column, place] of [
+          ['bravo', 'sentAt', 'request_view.sent_at'],
+          ['alpha', 'sentAt', 'request_view.sent_at'],
+          ['bravo', 'dueAt', 'request_view.due_at'],
+          ['bravo', 'remindedAt', 'request_view.reminded_at'],
+          ['bravo', 'noticeDueAt', 'request_view.notice_due_at'],
+        ] as const) {
+          await rebuild(database, record);
+          await db
+            .update(schema.requestView)
+            .set({ [column]: sql`'infinity'` })
+            .where(eq(schema.requestView.requestRef, damaged));
+          expect((await repository.list(ann)).damaged).toEqual([{ ref: damaged, place }]);
+          const { result, logger } = await rebuild(database, record);
+          expect(result).toMatchObject({ ok: true });
+          expect(logger.entries).toMatchObject([{ level: 'warn', fields: { places: [place] } }]);
+          expect(await repository.list(ann)).toMatchObject({ requests: [{}, {}], damaged: [] });
+        }
+        await db.update(schema.readModel).set({ readAt: sql`'infinity'` });
+        expect(await repository.list(ann)).toMatchObject({
+          readAt: undefined,
+          damaged: [{ ref: undefined, place: 'read_model.read_at' }],
+        });
+        expect((await rebuild(database, record)).result).toMatchObject({ ok: true });
+        await db.update(schema.letter).set({ sentAt: sql`'infinity'` });
+        expect((await storedOf(repository, ann)).damaged.sent).toEqual([
+          { ref: 'alpha', place: 'letter.sent_at' },
+        ]);
+      });
+    },
+  );
+
   it('do not let an older copy, or none, take their place when all are damaged', async () => {
     await withPeople(open, async (database) => {
       const { db, schema } = database;
@@ -188,7 +248,6 @@ describe.each(testDatabases())('[read-model] requests stored in %s', (name, open
       const record = recordOf(['alpha', 'bravo']);
       await rebuild(database, record);
       await db.update(schema.requestView).set({ via: sql`'marker'` });
-      await db.update(schema.readModel).set({ fingerprint: null });
       const before = await storedOf(repository, ann);
       expect(before.damaged.requests).toHaveLength(2);
 
@@ -285,7 +344,6 @@ describe('[read-model] SQLite rows with a value of another type', () => {
     ['request_view.log', text, 'requests'],
     ['request_view.request_ref', bytes, 'requests'],
     ['read_model.read_at', text, 'record'],
-    ['read_model.fingerprint', bytes, 'record'],
     ['letter.text', bytes, 'waiting'],
     ['letter.by_hand_only', text, 'waiting'],
     ['letter.request_ref', bytes, 'waiting'],
@@ -326,6 +384,24 @@ describe('[read-model] SQLite rows with a value of another type', () => {
         before,
       );
       expect(await storedOf(repository, ben)).toStrictEqual(ofBen);
+    });
+  });
+
+  it.each([
+    ['broker_name', bytes],
+    ['own_phone_company', text],
+  ])('do not let an older copy take their place when %s is damaged', async (column, value) => {
+    await withPeople(openTestSqlite, async (database) => {
+      const repository = createRequestRepository(database);
+      await rebuild(database, recordOf(['alpha', 'bravo']));
+      database.db.run(
+        sql`update request_view set ${sql.raw(column)} = ${value} where request_ref = 'alpha'`,
+      );
+      expect((await storedOf(repository, ann)).damaged.requests).toEqual([
+        { ref: 'alpha', place: `request_view.${column}`, went: true, saved: SAVED },
+      ]);
+      const older = recordOf(['alpha', 'bravo'], undefined, 'draft');
+      expect((await rebuild(database, older)).result).toEqual({ ok: false, problem: 'older' });
     });
   });
 
@@ -464,7 +540,9 @@ describe('[read-model] two processes of the app on one SQLite file', () => {
       const change = two.transaction((mark: number) => {
         two.prepare('update request_view set last_event = ?').run(String(mark));
         two.prepare('update letter set text = ?').run(String(mark));
-        two.prepare('update read_model set fingerprint = ?, read_at = ?').run(String(mark), mark);
+        two
+          .prepare('update read_model set fingerprint = ?, read_at = ?')
+          .run(`left:${String(mark)}`, mark);
       });
       change(0);
       let mark = 0;
@@ -475,7 +553,7 @@ describe('[read-model] two processes of the app on one SQLite file', () => {
       const stored = await storedOf(repository, ann);
       expect(mark).toBeGreaterThan(3);
       const marks = [
-        stored.fingerprint,
+        stored.mark.kind === 'left' ? stored.mark.fingerprint : stored.mark.kind,
         String(stored.readAt?.getTime()),
         ...stored.requests.map(({ lastEvent }) => lastEvent),
         ...[...stored.waiting, ...stored.sent].map(({ text }) => text),
@@ -523,7 +601,7 @@ describe('[read-model] a process of the app that is killed while it rebuilds', (
         const numbers = new Set([
           ...stored.requests.map(({ lastEvent }) => lastEvent),
           ...stored.waiting.map(({ text: written }) => written),
-          stored.fingerprint,
+          String((stored.readAt?.getTime() ?? 0) - START.getTime()),
         ]);
         expect(numbers.size).toBe(1);
       }

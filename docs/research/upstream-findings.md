@@ -54,7 +54,8 @@ CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`,
 - **Where the file system has no locks, upstream runs without one and says nothing.** It treats every error from the lock except "held by another run" as permission to go on, which is deliberate for "some network drives". Two runs then work together, and the one that saves last undoes what the other saved. Tested by making the lock fail as Linux does on a drive without locks. So the app's own rule of one job at a time per person is needed there, and is not only a second safeguard.
 - **A bind mount is safe.** With a run holding the lock on a folder, a second run on a bind mount of that folder waited 10 seconds and exited with 1, as on the folder itself. This is a manual check of 29 December 2026 and not a test, because CI does not allow mounts. To repeat it, leave `letters` waiting at its question in one terminal and run in another: `unshare --user --map-root-user --mount sh -c 'mount --bind <folder> <empty folder> && FDB_HOME=<empty folder> <python> -I -m fuck_data_brokers status'`.
 - The points above are covered by `packages/upstream-adapter/src/file-lock/live-upstream.test.ts`, except where they say otherwise.
-- A damaged `state.json` makes the tool refuse to run and say what to do. If `state.bak` can be read, that is to put it in its place, which is one save older (`storage.damaged`, read). Upstream also never waits until a file is on the disk (`storage.private_output` has no `fsync`, read), so after a power cut the record can be a save older too. The app takes both for an older copy ([decision 0011](../architecture/decisions/0011-stored-requests.md)).
+- A damaged `state.json` makes the tool refuse to run and say what to do. If `state.bak` can be read, that is to put it in its place, which is one save older (`storage.damaged`, read). Upstream also never waits until a file is on the disk (`storage.private_output` has no `fsync`, read), so after a power cut the record can be a save older too. The app starts no job on either ([decision 0012](../architecture/decisions/0012-no-job-on-another-copy.md)).
+- **Which companies are left out, and the person's details, are only in `state.json`.** An older copy of the folder undoes both: the next `fdb_write_letters` writes to a company that was left out since. Nothing about the requests that went shows it. Tested in `packages/upstream-adapter/src/state/older-copy-live-upstream.test.ts`.
 - `FDB_HOME` must be an absolute path with no symbolic links, owned by the running user and not writable by its group or by others. The check stops at that folder: upstream does not look at who can change the ones above it (read).
 - **A missing `FDB_HOME` is made without a word,** also when the folders above it are missing, and `status` then answers as for a new person. So a wrong path or a disk that is not mounted looks like "nothing sent yet". The app checks the folder itself before every use (`packages/jobs/src/person-folders`). Tested in `packages/upstream-adapter/src/gateway/live-upstream.test.ts`.
 - **On a full or read-only disk every send repeats a letter.** The mail server takes the first waiting letter, upstream cannot save that it went, and it stops. Its answer is "1 sent and recorded, then it stopped" and "nothing will be sent twice", which is wrong here: each further `fdb_send` sent the same letter to the same broker again. On a read-only disk upstream also runs without its lock (read). These are manual checks of 29 December 2026 on the pinned release, with the fake mail server and a small memory disk (`mount -t tmpfs -o size=30m`) that was filled or remounted read-only. A test repeats the first one with a save that fails (`send-path/live-upstream.test.ts`). So before each `fdb_send` the app writes and removes two files as large as the new record and its copy (`gateway/send-room.ts`), and calls upstream only if that works. That leaves a disk that fills up during the call. Then one letter went without a record, and the app stops and says so.
@@ -148,6 +149,27 @@ What the app has to know before it changes one letter. Covered by the contract s
 - **`fdb_import_brokers` makes a record for somebody without details,** with `profile: null` and the whole list. The other tools then refuse with "Tell me who you are first".
 - **Each of these tools saves once, at its end.** A job that was stopped at any moment left the record as it was before the call or as it is after it, and never in between.
 - **Only `cppa.ca.gov` is asked.** Writing letters, forms and reminders, both decisions, form reports and pasted replies looked up no other server, also with mail settings of upstream itself in the folder. `fdb_import_brokers` asks every time, and the other tools only when the list is older than the release.
+
+### Sellers of work contact details
+
+What `business on` and `fdb_business` do. Covered by `packages/upstream-adapter/src/profile/work-contacts-live-upstream.test.ts`, except where it says "read" or "measured".
+
+- **Off by default.** Upstream writes to such a company only when somebody asked for that, or named that one company in full (read).
+- **It adds few companies, and in four places all brokers are none.** Counted for all 77 places on 30 December 2026, letters and forms together (measured):
+
+  | Places                          | People-search sites | All brokers | The switch adds |
+  | ------------------------------- | ------------------- | ----------- | --------------- |
+  | China, Hong Kong, Macao, Taiwan | 0                   | 0           | 6 to 8          |
+  | The other 73                    | 39 to 53            | 706 to 793  | 3 to 17         |
+
+  Going from people-search sites to all brokers adds 667 to 749. That number depends on the switch: in the UK it is 707, and 715 with the switch on. Of the 2,926 pairs of places, 225 have the same three numbers.
+
+- **The number that `fdb_business` gives is not that number.** Its `companies` counts the sellers of all places together, 29 to 32 of them, and most do not apply to the person. So the app cannot show it as "how many more".
+- **With people-search sites only, it adds nobody.** `fdb_write_letters` with `type` `people-search` leaves these companies out, whatever was chosen. The type `work-contacts` writes to them, and to more than 100 others as well (measured).
+- **Off again, their unsent first letters are thrown away** (measured). Letters that went stay, and their requests go on (read).
+- **All other letters stay when somebody goes back to fewer.** With people-search sites only, `fdb_write_letters` and `fdb_forms` leave what waits already as it is: in the UK all 751 still waited, where 44 are the fewest. After a move, `fdb_setup` drops the ones that do not apply to the new place and rewrites the others. From the UK to Australia 709 still waited then, where 41 are the fewest (measured, #398).
+- **Leaving out a request and taking its broker back removes only the letter.** With people-search sites it is not written again, and with all brokers it is (measured with five).
+- **A move keeps the choice,** except to, from or between China, Hong Kong, Macao and Taiwan. In those four, the companies are fixed at the moment when it is switched on: one that joins the list later is written to only after somebody asks again (read).
 
 ### A registry that does not answer
 

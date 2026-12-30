@@ -2,11 +2,13 @@ import { asRequestRef } from '@unlisted/core';
 import type {
   KeptLetter,
   PersonId,
+  RecordMark,
   RequestChanges,
   RequestList,
   RequestRef,
   RequestRepository,
   RequestWithLetters,
+  StoredMark,
   StoredRequests,
   WaitingLetter,
 } from '@unlisted/core';
@@ -19,7 +21,9 @@ import {
   NO_MODEL,
   everyWaiting,
   inPortions,
+  isSameMark,
   letterRows,
+  markText,
   numbersAfter,
   readKept,
   readRequest,
@@ -27,7 +31,9 @@ import {
   readSummary,
   readWaiting,
   requestRow,
+  savedIn,
   toList,
+  toModel,
   toRequestWithLetters,
   toStored,
   type ModelRow,
@@ -49,6 +55,8 @@ const { personId: _sentFor, number: _number, ...LETTER } = getTableColumns(lette
 
 /** Whatever is stored there, also when it is no number. */
 const VERSION = sql<string>`quote(${readModel.version})`;
+/** Whatever is stored there. */
+const MARK = sql<unknown>`${readModel.fingerprint}`;
 /** Always another one. A damaged one can be anything, also a number that does not change by adding 1. */
 const NEXT_VERSION = sql<number>`case
   when ${readModel.version} between 1 and ${sql.raw(String(HIGHEST_VERSION))}
@@ -107,7 +115,7 @@ export class SqliteRequestRepository implements RequestRepository {
   save(
     personId: PersonId,
     basedOn: string,
-    { readAt, fingerprint, changed, removed, waiting, sent }: RequestChanges,
+    { readAt, changed, removed, waiting, sent }: RequestChanges,
   ): Promise<boolean> {
     return this.alone((tx) => {
       const current = tx
@@ -137,13 +145,24 @@ export class SqliteRequestRepository implements RequestRepository {
         addLetters(tx, letterRows(personId, 'waiting', waiting));
       }
       keep(tx, personId, sent);
-      const read = { readAt, fingerprint: fingerprint ?? null };
       tx.insert(readModel)
-        .values({ personId, version: 1, ...read })
+        .values({ personId, version: 1, readAt })
         .onConflictDoUpdate({
           target: readModel.personId,
-          set: { version: NEXT_VERSION, ...read },
+          set: { version: NEXT_VERSION, readAt },
         })
+        .run();
+      return true;
+    });
+  }
+
+  replaceMark(personId: PersonId, was: StoredMark, now: RecordMark): Promise<boolean> {
+    return this.alone((tx) => {
+      if (!isThere(tx, personId) || !isSameMark(modelOf(tx, personId).mark, was)) return false;
+      const fingerprint = markText(now);
+      tx.insert(readModel)
+        .values({ personId, version: 1, fingerprint })
+        .onConflictDoUpdate({ target: readModel.personId, set: { fingerprint } })
         .run();
       return true;
     });
@@ -185,15 +204,17 @@ const isThere = (tx: Transaction, personId: PersonId): boolean =>
   tx.select({ id: person.id }).from(person).where(eq(person.id, personId)).get() !== undefined;
 
 function modelOf(tx: Transaction, personId: PersonId): ModelRow {
-  const { readAt, fingerprint } = getTableColumns(readModel);
+  const { readAt } = readModel;
   const its = eq(readModel.personId, personId);
-  const version = tx.select({ version: VERSION }).from(readModel).where(its).get();
-  if (version === undefined) return NO_MODEL;
+  const row = tx.select({ version: VERSION, mark: MARK }).from(readModel).where(its).get();
+  if (row === undefined) return NO_MODEL;
+  const { version, mark } = row;
   try {
-    const rest = tx.select({ readAt, fingerprint }).from(readModel).where(its).get();
-    return { ...NO_MODEL, ...rest, ...version };
+    const time = tx.select({ readAt }).from(readModel).where(its).get();
+    return toModel(version, time?.readAt ?? null, mark);
   } catch (error) {
-    return { ...NO_MODEL, ...version, damage: { ref: undefined, place: placeOf(error) } };
+    const damage = { ref: undefined, place: placeOf(error) };
+    return { ...toModel(version, null, mark), damage };
   }
 }
 
@@ -212,6 +233,15 @@ function requestsOf(
   return eachRow(() => from(its).all(), read, {
     rows: () => requestIds(tx, its),
     one: (rowid) => from(isRow(rowid)).all(),
+    saved: (rowid) => {
+      const { requestRef, sentAt, log, checksum } = DETAILS;
+      const [row] = tx
+        .select({ requestRef, sentAt, log, checksum })
+        .from(requestView)
+        .where(isRow(rowid))
+        .all();
+      return row === undefined ? undefined : savedIn(row);
+    },
   });
 }
 
@@ -257,6 +287,8 @@ interface OneByOne<Row> {
     readonly sentAt: unknown;
   }[];
   readonly one: (rowid: number) => readonly Row[];
+  /** What an older copy is told by, if that is not damaged. Fails when it cannot be read. */
+  readonly saved?: (rowid: number) => ReturnType<typeof savedIn>;
 }
 
 const requestIds = (tx: Transaction, its: SQL | undefined): ReturnType<OneByOne<never>['rows']> =>
@@ -278,7 +310,7 @@ const requestIds = (tx: Transaction, its: SQL | undefined): ReturnType<OneByOne<
 function eachRow<Row, Item>(
   all: () => readonly Row[],
   read: (row: Row) => Read<Item>,
-  { rows, one }: OneByOne<Row>,
+  { rows, one, saved: savedOf = () => undefined }: OneByOne<Row>,
 ): readonly Read<Item>[] {
   try {
     return all().map(read);
@@ -291,9 +323,20 @@ function eachRow<Row, Item>(
     } catch (error) {
       const place = placeOf(error);
       const damage = { ref: typeof ref === 'string' ? asRequestRef(ref) : undefined, place };
-      return [{ damage, went: sentAt !== null }];
+      const saved = orUndefined(() => savedOf(rowid));
+      return [{ damage, went: sentAt !== null, ...(saved === undefined ? {} : { saved }) }];
     }
   });
+}
+
+/** Undefined when the values are damaged. */
+function orUndefined<Value>(read: () => Value): Value | undefined {
+  try {
+    return read();
+  } catch (error) {
+    placeOf(error);
+    return undefined;
+  }
 }
 
 /**

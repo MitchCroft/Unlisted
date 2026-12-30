@@ -14,7 +14,6 @@ import { requireRecord } from './decisions-upstream.js';
 import { MailStop, readingFailure } from './failures.js';
 import type { PersonJob } from './job.js';
 import { beginWithMail, confirm, isToldToStop, MailLog } from './mail-job.js';
-import { readRecord } from './read-record.js';
 import { newLines } from './send-outcome.js';
 
 const TOOL = 'fdb_check_inbox';
@@ -41,7 +40,7 @@ export async function readReplies(
   hold: JobHold,
 ): Promise<ReadRepliesResult> {
   const log = new MailLog(job.logger, 'Reading the mailbox stopped');
-  /** The record as it was right before upstream opened the mailbox. */
+  /** The record as it was right before upstream opened the mailbox. None when it was not called for that. */
   const begun: { record?: UpstreamRecord } = {};
   let answer: Answer | undefined;
   let stopped: ReadRepliesResult['stopped'];
@@ -49,11 +48,12 @@ export async function readReplies(
     answer = await job.runWithMail(mailbox, async (upstream) => {
       await requireRecord(job);
       await beginWithMail(upstream, hold);
-      const record = await readRecord(job.folder);
-      await job.checkMailSettings();
+      const record = job.leftRecord();
       await confirm(hold);
-      begun.record = record;
-      const result = await upstream.callTool(TOOL, {}, { timeoutMs: TIME_LIMIT_MS });
+      const onStart = (): void => {
+        begun.record = record;
+      };
+      const result = await upstream.callTool(TOOL, {}, { timeoutMs: TIME_LIMIT_MS, onStart });
       if (!result.ok) throw new MailStop(readingFailure(result.reason));
       return toAnswer(result.value);
     });
@@ -67,7 +67,7 @@ export async function readReplies(
   let changes: Changes = { replies: [], takenAsSent: [], mailRead: 0 };
   if (begun.record !== undefined) {
     try {
-      changes = changesBetween(begun.record, await readRecord(job.folder));
+      changes = changesBetween(begun.record, job.leftRecord());
     } catch (error) {
       log.add(error);
       stopped ??= 'interrupted';

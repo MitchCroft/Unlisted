@@ -139,12 +139,19 @@ export async function addToOlder(
     select ${ann}, 1, 1, id, created_at, 'self', 'I agreed before' from account where id = ${owner.accountId}`);
 }
 
-/** All of that is there after the upgrade, nobody may do more than before, and it can be taken back. */
+/**
+ * All of that is there after the upgrade, nobody may do more than before, nobody else is written to, and
+ * the consent can be taken back.
+ */
 export async function expectUpgraded(database: AppDatabase, version: number): Promise<void> {
   const repository = createPersonRepository(database);
   const hadConsent = version >= WITH_CONSENTS;
   const before = await repository.find(ann);
   expect(before?.consent?.wording).toBe(hadConsent ? 'I agreed before' : undefined);
+  // Nobody was asked about sellers of work contacts, so nothing is sent to them.
+  expect(before?.workContacts).toBe(false);
+  expect(await repository.changeSettings(ann, { workContacts: true })).toBe(true);
+  expect(await repository.find(ann)).toEqual({ ...before, workContacts: true });
   expect(await database.accessRepository.findGrant(ann, helper)).toEqual({
     right: 'manage',
     permissions: [],

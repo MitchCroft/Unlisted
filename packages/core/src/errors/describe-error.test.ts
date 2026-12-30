@@ -5,6 +5,7 @@ import { PersonFolderError } from '../ports/person-folders.js';
 import { UnreadablePersonError } from '../ports/person-repository.js';
 import { UnreadableRequestError } from '../ports/request-repository.js';
 import { UpstreamError } from '../ports/upstream.js';
+import { RecordReplacedError } from '../record-check/run-records.js';
 import { describeError } from './describe-error.js';
 
 /** Stands for anything private: a stored value, SQL, a path or a secret. */
@@ -60,6 +61,16 @@ describe('[logging] what the log may know about an error', () => {
       'takes the words of the app about upstream',
       new UpstreamError('unreadable-record', 'The record is damaged'),
       { error: 'UpstreamError', failure: 'unreadable-record', reason: 'The record is damaged' },
+    ],
+    [
+      'takes the words of the app about a call that was not made',
+      new RecordReplacedError(),
+      {
+        error: 'RecordReplacedError',
+        reason:
+          "Upstream was not called: the record in the person's folder is another one than the app " +
+          'expects there',
+      },
     ],
     // Postgres sends such fields with its errors, and a library can put anything there.
     [

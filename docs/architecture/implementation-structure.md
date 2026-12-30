@@ -38,7 +38,7 @@ core ──► nothing
 - `packages/core` is pure. It may not import Node built-ins, Fastify, React or the database. A rule in `eslint.config.js` fails the build if it does. Anything that touches the outside world is a **port** (an interface in `core/src/ports`) with an implementation elsewhere.
 - Only `packages/upstream-adapter` may start subprocesses or mention upstream's commands, environment variables or `state.json` shape. Tests elsewhere may start this repository's own code as a separate process, but no other program.
 - Every process that runs upstream starts through `src/sandbox/launcher.py`, which limits what it can do ([decision 0009](decisions/0009-job-sandbox.md)). So in the adapter, too, only a short list of files in `eslint.config.js` may start a process: `mcp/json-rpc-process.ts` for jobs, `sandbox/run-to-end.ts` for everything else, and a few tests and helpers.
-- `packages/db` does not depend on `packages/jobs`. Only its tests import from there, by path: the runner, for a queue that several runners share, and the folders, for people on a real disk. In the same way its tests read the recorded upstream states with the reader of `packages/upstream-adapter`.
+- `packages/db` does not depend on `packages/jobs`. Only its tests import from there, by path: the runner, for a queue that several runners share, and the folders, for people on a real disk. In the same way its tests read the recorded upstream states with the reader of `packages/upstream-adapter`, and one test of `packages/jobs` uses the gateway from there.
 - Only `apps/server/src/compose.ts` (and `main.ts`) may choose concrete implementations. See [dependency-injection.md](dependency-injection.md).
 
 ## Ports (interfaces in `packages/core/src/ports`)
@@ -53,6 +53,8 @@ core ──► nothing
 | `CredentialRepository` | Mailboxes, and the sealed secrets of mailboxes and channels | `SqliteCredentialRepository`, `PostgresCredentialRepository` (db) | `FakeCredentialRepository`  |
 | `JobRepository`        | The job queue, with one running job per person              | `SqliteJobRepository`, `PostgresJobRepository` (db)               | `FakeJobRepository`         |
 | `RequestRepository`    | Requests and letters that the app shows of each person      | `SqliteRequestRepository`, `PostgresRequestRepository` (db)       | `FakeRequestRepository`     |
+| `OpenJobs`             | Whether a job of a person waits or runs                     | `createOpenJobs` (db)                                             | `FakeOpenJobs`              |
+| `UpstreamRuns`         | Told of each call of upstream, and can refuse it            | `RunRecords` (core)                                               | `RecordingRuns`             |
 | `Timers`               | Waits that do not depend on the time of day                 | `NodeTimers` (jobs)                                               | `FakeTimers`                |
 | `PersonFolders`        | Make and open a person's upstream folder                    | `DiskPersonFolders` (jobs)                                        | `FakePersonFolders`         |
 | `KnownPeople`          | Whose folder was made: asked and recorded by person folders | `SqliteKnownPeople`, `PostgresKnownPeople` (db)                   | `FakeKnownPeople`           |
@@ -73,6 +75,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories.
 - `core/src/people`: `checkProfile` (the details that letters state), `People`, which every request about a person goes through and which asks `AccessService` first, and `NewPersonFolders`, which makes the folders that were missing when the app stopped. Nothing uses them yet: #171 adds the routes and #170 the start.
 - `core/src/requests`: `RequestReadModel`, which copies upstream's record into the database, and `statusOf`, which gives the status of a stored request at this moment ([decision 0011](decisions/0011-stored-requests.md)). Nothing uses them yet: #175 rebuilds after each job, and #179 adds the routes.
+- `core/src/record-check`: `RecordCheck`, which goes around the handlers of the jobs and the queue, and lets no job start on another copy of a person's folder. The gateway tells its `RunRecords` what each call of upstream left there ([decision 0012](decisions/0012-no-job-on-another-copy.md)). Nothing uses it yet: #170 puts it around the handlers, and #354 adds "use what is there" for admins.
 - `core/src/errors`: `describeError`, which says what the log may know about something that was thrown. The server and the job runner use it too.
 - `core/src/jobs`: what a job is, what its handler must do (`JobHandler`), and `checkJobArguments`, which keeps text out of job records.
 - `jobs`: `DiskPersonFolders` (isolation rule 1), `JobQueue` for requests that start a job, and `JobRunner`, which runs the jobs (isolation rule 4). Nothing uses them yet: the server starts the runner once there is a real handler (#170).

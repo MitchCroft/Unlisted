@@ -2,7 +2,7 @@
 
 When Unlisted meets a problem that you can do something about, it gives a short code, such as `START-07`. Search this page for the code. Each entry says what it means, how to check and how to fix it.
 
-There is no released version yet, so this page grows with the app. So far it covers what stops the start of the server, one problem with the list of brokers, jobs that cannot start, and saved passwords that do not open. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
+There is no released version yet. This page grows with the app, and not every problem has an entry so far. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
 
 ## Find the code
 
@@ -44,7 +44,7 @@ Some of the fixes below end with a backup. Before you restore one:
 - Stop the app, and make a copy of what is there now. For SQLite, copy the whole folder: the last changes can be in the files beside `unlisted.db`. For Postgres, use `pg_dump`.
 - Take the database and the folders of the people from the same backup.
 - The app then does not know what it has done since the backup, so it can write to a broker a second time.
-- A consent that somebody took back since the backup counts again too, so look at each person before letters go out.
+- A consent that somebody took back since the backup counts again too, and the choice of brokers is the one from then, which can be more companies than now. So look at each person before letters go out.
 
 Never delete the database to make a message go away.
 
@@ -54,9 +54,96 @@ Never delete the database to make a message go away.
 
 **What it means.** Nobody has foreseen this problem, or it has no code yet. It can also be a mistake in Unlisted.
 
-**How to check.** `message` in the same entry says what failed, and `error` what kind of error it was. Look at the entries just before it too. If it began after you changed something, look at that first.
+A page that anybody can open, such as the one to sign in, shows `APP-01` for every problem with the server, so that strangers do not learn what is wrong.
+
+**How to check.** If you saw the code on a page, look in the log for the entry from the same moment. `docker compose logs --timestamps` puts the time in front of each entry. A `Z` at its end means UTC, which can be some hours away from your clock. If your log shows no times, begin with the newest entries. If `problemCode` is another one there, look that one up. Otherwise `message` in that entry says what failed, and `error` what kind of error it was. Look at the entries just before it too. If it began after you changed something, look at that first.
 
 **How to fix it.** If nothing explains it, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new. Give the entry from the log and what happened before it. Leave out names, addresses and passwords.
+
+## The copies of the database
+
+These are for SQLite only. Before an upgrade changes the database, the app makes a copy of it in the folder `backups` beside the database. The name of a copy says which version of the database it holds, and when it was made: `unlisted.db.v6.2026-12-27T09-55-53-000Z.before-migration` holds version 6 and is from 27 December 2026. After a start that has worked, the app removes the copies that are no longer needed.
+
+### BACKUP-01: Old copies of the database are not removed
+
+**What it means.** There are copies that are no longer needed, and something keeps the app from removing them. The app works as usual, and nothing is lost. But the copies take up room, and they can still hold the details of people who were deleted since. `message` says what is in the way:
+
+- `"backups" beside it is not a real folder`: mostly it is a link to another place. The app makes its copies there, but it removes nothing, because the files in that place could belong to something else. It can also be a file. Then the next upgrade cannot make its copy, and stops.
+- `the clock is earlier than an upgrade`: the clock of the computer is wrong now, or it was ahead during an upgrade. The app cannot tell how old the copies are, so it removes none before the time in `until`.
+- `the recorded time of an upgrade is damaged`: here too, the app cannot tell which copies are old.
+- `Could not remove an old or unfinished copy`: mostly another program is using the file, such as a backup program or a virus scanner.
+
+**How to check.** The first command shows a line that begins with `d` for a real folder, with `l` for a link, and with `-` for a file. After the arrow it says where a link leads. The second one shows the time in the same way as `until`, so that you can compare them:
+
+```sh
+sudo ls -ld /path/to/the/folder/backups
+date -u +%Y-%m-%dT%H:%M:%SZ
+```
+
+**How to fix it.** It depends on what is in the way:
+
+- **A link.** Stop the app, remove the link, and move the folder to its place. Without a slash at the end, `rm` removes only the link. If there are other things in that folder, make a new one instead, and move only the files whose names end with `.before-migration`.
+
+  ```sh
+  sudo rm /path/to/the/folder/backups
+  sudo mv /other/disk/copies /path/to/the/folder/backups
+  ```
+
+  If the copies have to be on another disk, mount a folder of that disk in place of the link. In a compose file, that is one more line under `volumes:`, such as `- /other/disk/copies:/data/backups`.
+
+- **A file.** Give it another name, as here. The next upgrade makes the folder.
+
+  ```sh
+  sudo mv /path/to/the/folder/backups /path/to/the/folder/backups.old
+  ```
+
+- **A clock that is wrong.** Correct it, and start the app again. A container has the clock of its computer. If the clock is right now, wait until the time in `until`, or delete the copies by hand.
+- **A damaged time.** Delete the copies by hand. Do not change anything in the database for this.
+- **Another program.** Close it, and start the app again. It tries at each start.
+
+If you delete copies by hand, list them first:
+
+```sh
+sudo ls -l /path/to/the/folder/backups/
+```
+
+Look at each of them with the command in BACKUP-02. Of the good ones, keep the newest, and also the newest of the highest version among the good ones. You need them if an upgrade goes wrong. Keep a copy too if the command cannot say whether it is good. Then delete the others one by one, each with its full name:
+
+```sh
+sudo rm /path/to/the/folder/backups/unlisted.db.v4.2026-08-03T10-20-11-000Z.before-migration
+```
+
+### BACKUP-02: A copy of the database is damaged or cannot be read
+
+**What it means.** If you ever have to go back to the copy that the entry names, it may be of no use. The database that the app works with is another file, and this says nothing about it. `version` and `takenAt` say which copy it is, in the same way as its name. `code` says what the app saw:
+
+| `code`                            | What it usually means                                          |
+| --------------------------------- | -------------------------------------------------------------- |
+| `SQLITE_BUSY`                     | Another program was using the copy. It can still be good.      |
+| `WRONG_SIZE`                      | A part of the copy is missing, or something was added to it.   |
+| `NO_TABLES`                       | The copy is empty.                                             |
+| `SQLITE_NOTADB`, `SQLITE_CORRUPT` | The copy is damaged, or the file is something else altogether. |
+
+With any other code, the app could not read the copy, and it can still be good. The app reads only the beginning of each copy, so it does not notice every damage.
+
+**How to check.** The program `sqlite3` looks through all of a copy, and changes nothing in it. On Debian and Ubuntu, `sudo apt install sqlite3` installs it. Put in the folder and the name of your copy:
+
+```sh
+sudo sqlite3 -readonly /path/to/the/folder/backups/unlisted.db.v6.2026-12-27T09-55-53-000Z.before-migration "PRAGMA integrity_check"
+```
+
+- `ok` means that the copy is good. Only with `NO_TABLES` it is not: an empty copy is `ok` too, but there is nothing in it.
+- `file is not a database`, `database disk image is malformed` or a list of faults means that the copy is damaged.
+- `unable to open database file` says nothing about the copy. There is a mistake in the name or the folder, or `sudo` is missing.
+- `database is locked` means that another program is still using it.
+- `disk I/O error` is about the disk, and not about the copy. DISK-01 says what to do.
+- With any other answer, such as `malformed database schema`, keep the copy, but do not count on it.
+
+**How to fix it.** Delete a copy only if it is certain that it is damaged. It depends on what you found:
+
+- If the copy is good, there is nothing to do. If another program was using it, close that program, and the next start does not name the copy any more. With `WRONG_SIZE`, something was added at the end of a good copy. Each start then names it until the app removes it as an old one.
+- A damaged copy cannot be repaired. If you have a backup of the whole folder from an earlier day, the copy may still be good there. If not, stop the app and make a copy of the whole folder as it is now, because you cannot go back to this one. Then delete the damaged one, with the last command of BACKUP-01, and the warning is gone.
+- If it happens again, or to several copies, the disk itself may have a fault. DISK-01 says how to check it.
 
 ## The list of brokers
 
@@ -81,6 +168,63 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 20 https://cppa.ca.gov/
 
 - Let the computer that runs Unlisted reach `cppa.ca.gov` with HTTPS, on port 443. Look in the firewall of that computer and in your router.
 - If you do not want Unlisted to ask there, set the firewall to refuse the connection (`REJECT`) and not to drop it (`DROP`). Unlisted then goes on at once with the list that came with it.
+
+## The database
+
+### DATABASE-01: Postgres does not let Unlisted set the isolation level
+
+**What it means.** The isolation level says how Postgres treats changes that come at the same moment. Unlisted asks for `read committed` on each connection, and something refused that. Postgres itself allows it to everybody, so it is most likely a pooler or a proxy between the two. The app goes on with the level that Postgres gives it. Nearly always that is `read committed` too, and then nothing is wrong. With another level, a change can fail with `40001` in the log. Nothing of it is saved, and it works when you try again.
+
+**How to check.** Ask for the level, with the same address as the app but without the password:
+
+```sh
+psql "postgres://user@127.0.0.1:5432/unlisted" -c "show default_transaction_isolation"
+```
+
+**How to fix it.** If the answer is not `read committed`, set it for the database. The owner of the database can do that:
+
+```sql
+ALTER DATABASE unlisted SET default_transaction_isolation = 'read committed';
+```
+
+If the answer is still another one, it is set for the user, which counts more. Then do the same with `ALTER ROLE` and the name of the user. Start the app again afterwards. The entry in the log keeps coming, once for each start, for as long as something refuses.
+
+## The disk with your data
+
+### DISK-01: The disk with the data is full or read-only, or refuses the app
+
+**What it means.** The app wanted to read, save or remove something in the folder with its data, and the computer did not let it, or could not do it. `message` says what it was. `code` says why:
+
+| `code`                               | What it usually means                                                                                                                                               |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EACCES`, `EPERM`                    | The user that the app runs as may not use a file or a folder. Often another user has made it, such as `root` with `sudo`.                                           |
+| `EROFS`                              | The disk can only be read. Linux also sets a disk to that by itself when it finds a fault.                                                                          |
+| `ENOSPC`, `SQLITE_FULL`              | The disk is full.                                                                                                                                                   |
+| `EIO`, `SQLITE_IOERR_READ` and so on | The disk cannot read or save something. It may be wearing out, or the connection to it is broken. With a code that begins with `SQLITE_IOERR`, it can also be full. |
+| No code                              | The app's user has used up the room that it may have (its quota), although the disk is not full.                                                                    |
+
+If the entry is about copies of the database, the app works as usual. If it could not read a copy, that copy can still be good.
+
+**How to check.** On Linux, the first command shows the number of the user who owns each file, and what that user may do. The second one shows how much room is left. The third one shows `rw` if the disk can be changed, and `ro` if it can only be read. If the entry is about copies of the database, look at the folder `backups` in it in the same way:
+
+```sh
+sudo ls -ln /path/to/the/folder
+df -h /path/to/the/folder
+findmnt -T /path/to/the/folder
+```
+
+**How to fix it.** Stop the app first, whatever it is. Correct what is wrong, and start the app again:
+
+- `EACCES` or `EPERM`: make the app's user the owner of the folder and of all that is in it, and let that user read and change it. Replace `1000` with the number of that user. START-02 says how to find it.
+
+  ```sh
+  sudo chown -R 1000 /path/to/the/folder
+  sudo chmod -R u+rwX /path/to/the/folder
+  ```
+
+- `EROFS`: in a compose file, take `:ro` off the end of the line under `volumes:`. If it is not there, the disk may have a fault.
+- `ENOSPC`, `SQLITE_FULL`, or no code: make room on the disk, or let the user have more of it. In the folder with the data, delete nothing but old copies of the database. The end of BACKUP-01 says which ones to keep, and how to delete the others.
+- `EIO`, or a code that begins with `SQLITE_IOERR`: look first whether the disk is full. If it is not, copy the whole folder to another disk, while it can still be read. The app must not run while you do that: a copy that is made while it saves something can be of no use. Then look at the cable or the network, and replace the disk if it happens again.
 
 ## Jobs
 
@@ -304,7 +448,8 @@ networks:
 | `SQLITE_CORRUPT`                   | SQLite: the file is damaged.                                                      |
 | `SQLITE_FULL`                      | SQLite: the disk is full.                                                         |
 | `ECONNREFUSED`                     | Postgres: nothing answers there. It is not running, or the host or port is wrong. |
-| `no connection to Postgres within` | Postgres: the host is wrong, or a firewall is in between.                         |
+| `no connection to Postgres within` | Postgres: wrong host, a firewall in between, or no free place at a pooler.        |
+| `was lost while it was being made` | Postgres, or a pooler in front of it, ended the connection. Its log says why.     |
 | `not as Postgres does`             | Postgres: another program answers on that port, or Postgres is just starting.     |
 | `ENOTFOUND`                        | Postgres: there is no computer with that name.                                    |
 | `57P03`                            | Postgres: it is still starting.                                                   |
@@ -315,7 +460,7 @@ networks:
 | `42501`                            | Postgres: the user lacks a right, mostly the one to connect to this database.     |
 | `DATABASE_URL asks for TLS`        | Postgres: the address asks for an encrypted connection, and the server has none.  |
 
-For any other code, search the web for it together with "SQLite" or "Postgres". If `reason` has no code and none of these words, do what APP-01 says.
+DISK-01 says what `SQLITE_FULL`, `ENOSPC`, `EPERM`, `EROFS`, `EIO` and the codes that begin with `SQLITE_IOERR` mean, and how to fix them. For any other code, search the web for it together with "SQLite" or "Postgres". If `reason` has no code and none of these words, do what APP-01 says.
 
 **How to check.** For SQLite, look at who owns the folder of the file. The app has to be allowed to write to the folder too, not only to the file. The second command shows how much room the disk has:
 
@@ -365,7 +510,7 @@ The tables of Unlisted have names such as `account`, `person` and `database_vers
   CREATE DATABASE unlisted OWNER unlisted;
   ```
 
-- If only Unlisted uses it, [go back to your latest backup](#before-you-go-back-to-a-backup). A consent that somebody took back since that copy counts again too, so look at each person before letters go out.
+- If only Unlisted uses it, [go back to your latest backup](#before-you-go-back-to-a-backup). A consent that somebody took back since that copy counts again too, and the choice of brokers is the one from then. So look at each person before letters go out.
 
 ### START-11: Another program uses the port in PORT
 

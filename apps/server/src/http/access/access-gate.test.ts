@@ -261,6 +261,7 @@ describe('[isolation-rule-2] a failed check is logged without what was thrown', 
     statusCode: 500,
     error: 'Internal Server Error',
     message: 'Something went wrong',
+    problemCode: 'APP-01',
   };
 
   class MadeUpLookupError extends Error {}
@@ -305,6 +306,7 @@ describe('[isolation-rule-2] a failed check is logged without what was thrown', 
           route: '/people/:personId',
           error: 'MadeUpLookupError',
           code: '23505',
+          problemCode: 'APP-01',
         },
       },
     ]);
@@ -341,6 +343,66 @@ describe('[isolation-rule-2] a failed check is logged without what was thrown', 
 
   it('and refused all the same when the logger fails', async () => {
     await refusalFor(new Error(MARKER), true);
+  });
+});
+
+describe('[error-codes] a check that fails', () => {
+  const MARKER = 'made-up-private-value';
+  const problem = () => new ProblemError('START-07', MARKER);
+  const usual = {
+    statusCode: 500,
+    error: 'Internal Server Error',
+    message: 'Something went wrong',
+  };
+
+  /** Asks for a person when one of the two things that the check needs has failed. */
+  async function ask(fails: 'who asks' | 'their right', schema?: object) {
+    const { config, adapters, repository, logger } = setup();
+    const actorFor = () =>
+      fails === 'who asks' ? Promise.reject(problem()) : Promise.resolve(stranger);
+    if (fails === 'their right') vi.spyOn(repository, 'findGrant').mockRejectedValue(problem());
+    const app = buildApp(compose(config, { ...adapters, actorSource: { actorFor } }));
+    const handler = vi.fn(() => 'x');
+    app.get(
+      '/people/:personId',
+      { config: { access: { person: 'view' } }, ...(schema && { schema }) },
+      handler,
+    );
+    const response = await app.inject(`/people/${PERSON}`);
+    expect(handler).not.toHaveBeenCalled();
+    expect(response.statusCode).toBe(500);
+    expect(response.headers['content-type']).toBe('application/json; charset=utf-8');
+    expect(response.body).not.toContain(MARKER);
+    expect(logger.contains(MARKER)).toBe(false);
+    return { answer: response.json<unknown>(), entries: logger.entries };
+  }
+  const entry = {
+    level: 'error',
+    message: 'Access check failed, request refused',
+    fields: {
+      method: 'GET',
+      route: '/people/:personId',
+      error: 'ProblemError',
+      problemCode: 'START-07',
+    },
+  };
+
+  it('has the same code in the answer and in the log for somebody who is signed in', async () => {
+    const { answer, entries } = await ask('their right');
+    expect(answer).toEqual({ ...usual, problemCode: 'START-07' });
+    expect(entries).toEqual([entry]);
+  });
+
+  it('has its own code only in the log while nobody knows who asks', async () => {
+    const { answer, entries } = await ask('who asks');
+    expect(answer).toEqual({ ...usual, problemCode: 'APP-01' });
+    expect(entries).toEqual([entry]);
+  });
+
+  it('has its code whatever the route says about its own answers', async () => {
+    const response = { '5xx': { type: 'object', properties: { message: { type: 'string' } } } };
+    const { answer } = await ask('their right', { response });
+    expect(answer).toEqual({ ...usual, problemCode: 'START-07' });
   });
 });
 

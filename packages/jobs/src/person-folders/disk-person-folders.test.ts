@@ -327,7 +327,11 @@ describe('[isolation-rule-1] the path given to a job', () => {
   });
 });
 
-describe('[isolation-rule-1] opening a person folder', () => {
+describe.each([
+  ['opening', {}],
+  // Without the question to the database, all of this is still looked at.
+  ['opening again', { again: true }],
+])('[isolation-rule-1] %s a person folder', (_what, how) => {
   beforeEach(async () => {
     await folders.create(alice);
     await folders.create(bob);
@@ -337,7 +341,7 @@ describe('[isolation-rule-1] opening a person folder', () => {
   it("refuses a link, also one to another person's folder", async () => {
     await rm(hers, { recursive: true });
     await symlink(join(everybody, bob), hers);
-    const error = await refused(folders.open(alice), 'unsafe');
+    const error = await refused(folders.open(alice, how), 'unsafe');
     expect(error.message).toContain('is a link or a file');
     await expect(folders.open(bob)).resolves.toBe(join(everybody, bob));
   });
@@ -345,7 +349,7 @@ describe('[isolation-rule-1] opening a person folder', () => {
   it('refuses a link that leads nowhere, and does not make what it leads to', async () => {
     await rm(hers, { recursive: true });
     await symlink(join(disk.outside, 'nowhere'), hers);
-    await refused(folders.open(alice), 'unsafe');
+    await refused(folders.open(alice, how), 'unsafe');
     expect(await readdir(disk.outside)).toEqual(['data']);
   });
 
@@ -355,7 +359,7 @@ describe('[isolation-rule-1] opening a person folder', () => {
     await mkdir(join(moved, alice), { mode: 0o700 });
     await rm(everybody, { recursive: true });
     await symlink(moved, everybody);
-    await refused(folders.open(alice), 'unsafe');
+    await refused(folders.open(alice, how), 'unsafe');
     people.add(carol);
     await refused(folders.create(carol), 'unsafe');
     await refused(folders.setUp(), 'unsafe');
@@ -365,7 +369,7 @@ describe('[isolation-rule-1] opening a person folder', () => {
   it('refuses a file', async () => {
     await rm(hers, { recursive: true });
     await writeFile(hers, '');
-    await refused(folders.open(alice), 'unsafe');
+    await refused(folders.open(alice, how), 'unsafe');
   });
 
   describe.each([
@@ -378,21 +382,21 @@ describe('[isolation-rule-1] opening a person folder', () => {
       ['everybody', 0o702],
     ])('refuses one that %s can change', async (_who, loose) => {
       await chmod(path(), loose);
-      const error = await refused(folders.open(alice), 'unsafe');
+      const error = await refused(folders.open(alice, how), 'unsafe');
       expect(error.affects).toBe(affects);
       expect(await mode(path())).toBe(loose);
     });
 
     it('refuses one that belongs to another user', async () => {
       pretend({ [path()]: { uid: somebodyElse } });
-      await refused(folders.open(alice), 'unsafe');
+      await refused(folders.open(alice, how), 'unsafe');
     });
 
     it('does not take a failure to look for a missing folder', async () => {
       vi.mocked(lstat).mockImplementation((asked) =>
         asked === path() ? Promise.reject(systemError('EIO', path())) : realLstat(asked),
       );
-      const error = await refused(folders.open(alice), 'disk');
+      const error = await refused(folders.open(alice, how), 'disk');
       expect(error.message).toContain('EIO');
       expect(error.affects).toBe(affects);
     });
@@ -400,7 +404,7 @@ describe('[isolation-rule-1] opening a person folder', () => {
 
   it('asks for the folder to be restored when it is gone', async () => {
     await rm(hers, { recursive: true });
-    const error = await refused(folders.open(alice), 'missing');
+    const error = await refused(folders.open(alice, how), 'missing');
     expect(error.message).toContain('restore the folder from a backup');
     expect(error.message).toContain('Do not make an empty one');
   });
@@ -408,7 +412,7 @@ describe('[isolation-rule-1] opening a person folder', () => {
   it('refuses a DATA_ROOT that cannot be found because its links go in a circle', async () => {
     const circle = join(disk.outside, 'circle');
     await symlink(circle, circle);
-    const error = await refused(openedAs({ dataRoot: circle }).open(alice), 'disk');
+    const error = await refused(openedAs({ dataRoot: circle }).open(alice, how), 'disk');
     expect(error.message).toContain('ELOOP');
     expect(error.affects).toBe('everybody');
   });
@@ -419,20 +423,20 @@ describe('[isolation-rule-1] opening a person folder', () => {
     const mine = { uid: somebodyElse };
     pretend({ [dataRoot]: { uid: 0 }, [everybody]: mine, [hers]: mine });
     const notRoot = openedAs({ userId: somebodyElse });
-    await expect(notRoot.open(alice)).resolves.toBe(hers);
+    await expect(notRoot.open(alice, how)).resolves.toBe(hers);
     expect(await mode(dataRoot)).toBe(before);
   });
 
   it('accepts nothing below DATA_ROOT that belongs to root', async () => {
     pretend({ [dataRoot]: { uid: 0 }, [everybody]: { uid: 0 }, [hers]: { uid: 0 } });
     const notRoot = openedAs({ userId: somebodyElse });
-    await refused(notRoot.open(alice), 'unsafe');
+    await refused(notRoot.open(alice, how), 'unsafe');
   });
 
   it('takes away what others can read, for example after a restore', async () => {
     await chmod(everybody, 0o755);
     await chmod(hers, 0o755);
-    await expect(folders.open(alice)).resolves.toBe(hers);
+    await expect(folders.open(alice, how)).resolves.toBe(hers);
     expect(await mode(everybody)).toBe(0o700);
     expect(await mode(hers)).toBe(0o700);
   });
@@ -440,13 +444,13 @@ describe('[isolation-rule-1] opening a person folder', () => {
   it('refuses one that others can still read afterwards', async () => {
     await chmod(hers, 0o755);
     vi.mocked(chmod).mockResolvedValue(undefined);
-    await refused(folders.open(alice), 'unsafe');
+    await refused(folders.open(alice, how), 'unsafe');
   });
 
   it('refuses one that cannot be made private', async () => {
     await chmod(hers, 0o755);
     vi.mocked(chmod).mockRejectedValueOnce(systemError('EPERM', hers));
-    const error = await refused(folders.open(alice), 'disk');
+    const error = await refused(folders.open(alice, how), 'disk');
     expect(error.message).toContain('EPERM');
   });
 
@@ -456,7 +460,7 @@ describe('[isolation-rule-1] opening a person folder', () => {
         ? realAccess(path, wanted)
         : Promise.reject(systemError('EROFS', hers)),
     );
-    const error = await refused(folders.open(alice), 'disk');
+    const error = await refused(folders.open(alice, how), 'disk');
     expect(error.message).toContain('EROFS');
   });
 
@@ -466,6 +470,6 @@ describe('[isolation-rule-1] opening a person folder', () => {
     expect(error.message).toContain('Windows');
     people.add(carol);
     await refused(onWindows.create(carol), 'unsafe');
-    await refused(onWindows.open(alice), 'unsafe');
+    await refused(onWindows.open(alice, how), 'unsafe');
   });
 });

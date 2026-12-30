@@ -1,0 +1,1 @@
+ALTER TABLE "person" ADD COLUMN "work_contacts" boolean DEFAULT false NOT NULL;

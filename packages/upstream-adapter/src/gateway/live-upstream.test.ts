@@ -21,6 +21,7 @@ import {
   FakeKnownPeople,
   FakePersonFolders,
   RecordingLogger,
+  RecordingRuns,
   NEVER_STOPS,
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -137,6 +138,7 @@ describe
               ),
           },
           inherited: { PATH: '/usr/bin:/bin' },
+          runs: new RecordingRuns(),
           logger: new RecordingLogger(),
           mailCertificates,
         });

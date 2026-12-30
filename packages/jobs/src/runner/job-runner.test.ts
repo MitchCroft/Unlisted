@@ -1431,9 +1431,9 @@ describe('[job-cycle] a database that does not answer for long', () => {
     expect(counter.most).toBeLessThanOrEqual(3);
     expect(world.handler.of('job-1').stop.aborted).toBe(true);
     expect(await world.state('job-3')).toBe('queued');
-    // Both jobs have ended, and only that cannot be saved. So there is nothing to wait for.
+    // Both jobs have ended, and only that cannot be saved. A start before it is would lose it.
     const [standsStill] = world.logger.entries.filter(({ level }) => level === 'error');
-    expect(standsStill?.message).toContain('If the rest of the app works, start the app again');
+    expect(standsStill?.message).toContain('Do not start the app again before the database works');
     release();
     await world.pass(MINUTE);
     expect(await world.state('job-1')).toBe('failed');
@@ -1485,6 +1485,26 @@ describe('[job-cycle] a database that does not answer for long', () => {
         fields: { during: 'starting jobs' },
       },
     ]);
+  });
+
+  it('does not say that a job has ended which was told to stop and goes on', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const app = world.startApp();
+    await world.pass(MINUTE);
+    const { interference, release } = holdUpChanges();
+    app.interference = interference;
+    await world.pass(10 * MINUTE);
+    expect(world.handler.of('job-1').stop.aborted).toBe(true);
+    const [, standsStill, ...more] = world.logger.entries.filter(({ level }) => level === 'error');
+    expect(standsStill?.message).toMatch(/^For 5 minutes .* If the rest of the app works, start/);
+    expect(more).toEqual([]);
+
+    // The job had not done its work, so nothing is lost when the app starts again.
+    release();
+    world.handler.of('job-1').end({ outcome: 'failed' });
+    await world.pass(MINUTE);
+    expect(await world.state('job-1')).toBe('failed');
   });
 
   it('goes back to normal as soon as a job has started after an outage', async () => {

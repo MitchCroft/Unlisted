@@ -130,6 +130,7 @@ export const person = sqliteTable(
     jurisdiction: text('jurisdiction'),
     profileVersion: integer('profile_version').notNull().default(0),
     startingSet: text('starting_set').$type<StartingSet>().notNull().default('people-search'),
+    workContacts: flag('work_contacts').notNull().default(false),
     reviewMode: text('review_mode').notNull(),
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),
@@ -434,7 +435,10 @@ export const readModel = sqliteTable('read_model', {
   version: integer('version').notNull(),
   /** When upstream's record was read. Null while only letters were written. */
   readAt: time('read_at'),
-  /** Tells that record from any other. Null when upstream had none for the person yet. */
+  /**
+   * What the person's last job left: a fingerprint, or the job itself while it runs (`markText`). Null when
+   * no job has left a record yet.
+   */
   fingerprint: text('fingerprint'),
 });
 

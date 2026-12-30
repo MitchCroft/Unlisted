@@ -19,13 +19,13 @@
 | `busy`        | Other rebuilds of the same person were faster five times                                                       |
 
 - `older` works without a stored copy of the record, because upstream never does any of this itself. A test on the pinned release checks that ([upstream findings](../../research/upstream-findings.md), section 3). It has to be looked at again with each new release.
-- It cannot see an older copy that differs only in letters that never went, or in what waits. Nothing is lost then that a broker knows of. #239 is about stopping the jobs of such a person, and can compare the stored `fingerprint`.
+- It cannot see an older copy that differs only in letters that never went, in what waits, in who is left out or in the person's details. No job starts on such a copy all the same: [decision 0012](0012-no-job-on-another-copy.md) compares the whole record.
 - Nobody has to have done anything wrong for `older`. These are the ways to get there:
   - An older copy of the folder was put back, by mistake or on purpose.
   - The person's record was damaged, and `state.bak` was put in its place, as upstream itself advises. It is one save older.
   - The power failed right after a job. Upstream does not wait until its record is on the disk (read), and the database does. So the folder can come back one save older than the rows. This was not reproduced.
   - The database is damaged in a way that the next rebuild cannot mend, for example a row that belongs to another person now. Other damage is repaired, see below.
-- Whatever the cause, an operator has to be able to say "use what is there". `rebuild` takes that as `acceptOlder`, and #239 adds the way to say it. Until then, only the newest copy ends this state. So #239 should be there before #175 uses this for real people, or soon after.
+- Whatever the cause, an admin can say "use what is there" (`useWhatIsThere`, decision 0012). `rebuild` takes that as `acceptOlder`.
 
 **Two rebuilds at once.** `read_model.version` changes with each save. A rebuild first notes the version, then reads the record, and its save is refused if the version is another one by then. It starts again from the beginning. So a rebuild that was slow cannot put older rows in place of newer ones, and each change is in the result of exactly one rebuild. On Postgres the saves for one person take turns on the row of the person. A change of the person's own details waits for them too. The person cannot be deleted in the middle, either.
 
@@ -39,7 +39,7 @@
 
 A damaged value can also look right: another reference, another time, another letter in a line of the history. Compared with the record, that would look the same as an older copy, and the list would stand still although the folder is fine. So each row has a checksum of these three values. If it does not fit, the row is damaged and is written again like the others.
 
-Damaged rows still count when the record is checked. If a request that went has a damaged row and is not in the record, the record is older, and if there is no record at all, it is lost. The one exception is a damaged reference: the record then has a request that went and that the app does not know, and it takes the place of the row. What a damaged row says about its history is not compared, so an older copy is not noticed if that row alone would show it.
+Damaged rows still count when the record is checked. If a request that went has a damaged row and is not in the record, the record is older, and if there is no record at all, it is lost. If the checksum still fits, so that the damage is in another column, the row is compared like a whole one, with its time and its history. If it does not fit, only the reference is compared, and an older copy is not noticed if that row alone would show it. There is one exception: when the reference itself is damaged, the record has a request that went and that the app does not know, and it takes the place of the row.
 
 Only a rebuild looks at the checksum. A page shows such a value until the next one.
 
@@ -69,4 +69,4 @@ A list takes 6 ms on SQLite and 7 ms on Postgres, one request with its letters 1
 - **Replacing all rows of the person each time.** It is simpler. Even without the letters that went, it held SQLite for about 60 ms after every job instead of 2 or 3, and Postgres for about 160 ms instead of 10.
 - **One table for waiting letters and one for those that went.** They have the same columns, and the review and the sent log show the same things.
 - **Telling damage from an older copy without a checksum,** by how the two differ. An older copy that upstream has worked on since has other lines in the same places, just as a damaged row has. It is the most dangerous kind, because letters can go twice.
-- **Refusing a record by its fingerprint alone.** Every change gives another fingerprint, so it cannot tell a newer record from an older one.
+- **Refusing a record by its fingerprint alone.** Every change gives another fingerprint, so after a job it cannot tell a newer record from an older one. Before a job nothing may have changed, so there the fingerprint is what counts (decision 0012).
