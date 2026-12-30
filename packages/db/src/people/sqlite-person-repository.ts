@@ -1,6 +1,5 @@
 import type {
   AccountId,
-  Consent,
   ListedPeople,
   NewConsent,
   NewPerson,
@@ -11,6 +10,8 @@ import type {
   PersonSettings,
   ProfileChange,
   ProfileSaved,
+  RecordedConsent,
+  TakenBack,
 } from '@unlisted/core';
 import { UnreadablePersonError, asPersonId } from '@unlisted/core';
 import { and, eq, gt, isNotNull, isNull, or, sql } from 'drizzle-orm';
@@ -20,18 +21,21 @@ import { damagedPlace } from '../sqlite-errors.js';
 import {
   addedConsent,
   addedPerson,
+  addedTakenBack,
   changedProfile,
   changedSettings,
+  isTakenBack,
   lastConsent,
   nextAfter,
+  numberThatCounts,
   replacedPerson,
   sameAsAnother,
-  toConsent,
   toListed,
   toPerson,
+  toRecorded,
 } from './person-row.js';
 
-const { consent, person, personAccess } = schema;
+const { consent, consentTakenBack, person, personAccess } = schema;
 
 /** Only what `toPerson` needs, so that nothing else can make a person unreadable. */
 const READ = {
@@ -171,16 +175,44 @@ export class SqlitePersonRepository implements PersonRepository {
     });
   }
 
-  listConsents(personId: PersonId): Promise<readonly Consent[]> {
+  takeBackConsent(personId: PersonId, takenBack: TakenBack): Promise<boolean> {
+    return this.alone((tx) => {
+      const found = findRow(tx, personId);
+      const number = found === undefined ? undefined : numberThatCounts(found);
+      if (found === undefined || number === undefined) return false;
+      tx.insert(consentTakenBack)
+        .values(addedTakenBack(personId, number, takenBack))
+        .run();
+      const profileVersion = nextAfter([
+        found.person.profileVersion,
+        ...ofConsents(tx, personId, consent.profileVersion),
+      ]);
+      tx.update(person).set({ profileVersion }).where(eq(person.id, personId)).run();
+      return true;
+    });
+  }
+
+  listConsents(personId: PersonId): Promise<readonly RecordedConsent[]> {
     return answered(() =>
-      namingDamage(personId, () =>
-        this.db
-          .select()
-          .from(consent)
-          .where(eq(consent.personId, personId))
-          .orderBy(consent.number)
-          .all(),
-      ).map(toConsent),
+      toRecorded(
+        personId,
+        namingDamage(personId, () =>
+          this.db
+            .select({ consent, takenBack: consentTakenBack })
+            .from(consent)
+            // Also what says that one was taken back that is not there, because then one is wrong.
+            .fullJoin(
+              consentTakenBack,
+              and(
+                eq(consentTakenBack.personId, consent.personId),
+                eq(consentTakenBack.number, consent.number),
+              ),
+            )
+            .where(or(eq(consent.personId, personId), eq(consentTakenBack.personId, personId)))
+            .orderBy(consent.number)
+            .all(),
+        ),
+      ),
     );
   }
 
@@ -219,9 +251,16 @@ const answered = <Result>(work: () => Result): Promise<Result> =>
   });
 
 function findPerson(db: Pick<Database, 'select'>, personId: PersonId): Person | undefined {
-  const row = namingDamage(personId, () =>
+  const found = findRow(db, personId);
+  return found === undefined ? undefined : toPerson(found);
+}
+
+type FoundRow = Parameters<typeof toPerson>[0];
+
+function findRow(db: Pick<Database, 'select'>, personId: PersonId): FoundRow | undefined {
+  return namingDamage(personId, () =>
     db
-      .select({ person: READ, consent })
+      .select({ person: READ, consent, isTakenBack })
       .from(person)
       .leftJoin(
         consent,
@@ -234,7 +273,6 @@ function findPerson(db: Pick<Database, 'select'>, personId: PersonId): Person | 
       .where(eq(person.id, personId))
       .get(),
   );
-  return row === undefined ? undefined : toPerson(row.person, row.consent);
 }
 
 /** Tells a damaged value from a database that does not answer. */
@@ -278,7 +316,16 @@ function addIfGiven(
   given: NewConsent | undefined,
 ): void {
   if (given === undefined) return;
-  const number = nextAfter(ofConsents(tx, personId, consent.number));
+  // Also none that a record of one that was taken back names, so that this one never does.
+  const ended = tx
+    .select({ number: sql<unknown>`${consentTakenBack.number}` })
+    .from(consentTakenBack)
+    .where(eq(consentTakenBack.personId, personId))
+    .all();
+  const number = nextAfter([
+    ...ofConsents(tx, personId, consent.number),
+    ...ended.map((row) => row.number),
+  ]);
   tx.insert(consent)
     .values(addedConsent(personId, number, profileVersion, given))
     .run();

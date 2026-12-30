@@ -3,7 +3,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { connect, createServer, Server, type AddressInfo, type Socket } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { asAccountId, asPersonId, problemCodeOf, type AccountId } from '@unlisted/core';
+import {
+  ProblemError,
+  asAccountId,
+  asPersonId,
+  problemCodeOf,
+  type AccountId,
+} from '@unlisted/core';
 import { openDatabase } from '@unlisted/db';
 import {
   FakeAccessRepository,
@@ -203,7 +209,7 @@ describe('[deployment] the server and its database', () => {
           }),
         ),
       );
-      expect(error).toMatchObject({ code: 'EADDRINUSE' });
+      expect(error).toMatchObject({ origin: { error: 'Error', code: 'EADDRINUSE' } });
       expect(closed).toBe(1);
     } finally {
       await new Promise((resolve) => other.close(resolve));
@@ -320,7 +326,12 @@ describe('[deployment] a server that cannot listen says what to check', () => {
     refuseToListen(code);
     const error = await failedStart(configFor('sqlite::memory:', 3000, '192.0.2.10'));
     expect(error.message).toBe(message);
-    expect(error).toMatchObject({ code: /^\w+$/.test(code) ? code : undefined, problemCode });
+    expect(error).toMatchObject({ problemCode });
+    // What the log knows about the system's own error.
+    expect(error).toHaveProperty(
+      'origin',
+      code === 'made-up code' ? { error: 'Error' } : { error: 'Error', code },
+    );
     expect(everythingSaid(error)).not.toMatch(/made-up|192\.0\.2/);
     expect(logger.entries.map((entry) => entry.message)).not.toContain('Unlisted server started');
   });
@@ -453,6 +464,8 @@ describe('[deployment] a database that cannot be opened stops the start', () => 
     ['a Windows path', new Error('The backup C:\\made-up\\x.db already exists')],
     ['the address', new Error('Cannot use sqlite:made-up.db')],
     ['a value in a query', new (class QueryError extends Error {})('Failed query: made-up')],
+    // It could be of a library, however much it looks like the app's own.
+    ['words that nobody marked as the app’s own', new Error('This database is made-up')],
   ])('does not repeat a message that holds %s', async (_what, thrown) => {
     const error = await failedStart(
       configFor('sqlite:made-up.db'),
@@ -466,7 +479,7 @@ describe('[deployment] a database that cannot be opened stops the start', () => 
     const error = await failedStart(
       configFor('postgres://user@127.0.0.1:1/x?sslnegotiation=made-up'),
     );
-    expect(error.message).toMatch(/^The database cannot be opened\. Check DATABASE_URL/);
+    expect(error.message).toMatch(/^The database cannot be opened: DATABASE_URL begins as it/);
     expect(everythingSaid(error)).not.toContain('made-up');
   });
 
@@ -478,6 +491,21 @@ describe('[deployment] a database that cannot be opened stops the start', () => 
     );
     expect(everythingSaid(error)).not.toContain('made-up');
   });
+});
+
+describe('[logging] a start that fails on an error that is not the app’s own', () => {
+  it.each([
+    ['a system', Object.assign(new Error('made-up'), { code: 'EACCES' }), 'Error', 'EACCES'],
+    ['a mistake in the code', new TypeError('made-up'), 'TypeError', undefined],
+    ['something that is no error', 'made-up' as unknown as Error, 'string', undefined],
+  ])('keeps the class and the code of an error of %s', async (_what, thrown, error, code) => {
+    const failure = await failedStart(
+      configFor('sqlite::memory:'),
+      parts(() => Promise.reject(thrown)),
+    );
+    expect(failure).toHaveProperty('origin', code === undefined ? { error } : { error, code });
+    expect(everythingSaid(failure)).not.toContain('made-up');
+  });
 
   it('finds the code of an error that another one wraps', async () => {
     const cause = Object.assign(new Error('made-up'), { code: '28P01' });
@@ -487,6 +515,7 @@ describe('[deployment] a database that cannot be opened stops the start', () => 
       parts(() => Promise.reject(new QueryError('made-up', { cause }))),
     );
     expect(error.message).toContain('The database cannot be opened (28P01)');
+    expect(error).toHaveProperty('origin', { error: 'QueryError', code: '28P01' });
     expect(everythingSaid(error)).not.toContain('made-up');
   });
 });
@@ -502,16 +531,21 @@ describe('[error-codes] a database that stops the start', () => {
 
   it.each([
     ['a reason of the system', Object.assign(new Error('x'), { code: 'EACCES' })],
-    ['words of the driver that quote something', new Error('invalid "x"')],
-    ['no connection in time', new Error('no connection to Postgres within 30 seconds')],
-    ['no answer in time', new Error('no answer within 60 seconds')],
-    ['a failure of TLS', new Error('There was an error establishing an SSL connection')],
+    ['words of a library', new Error('made-up words')],
+    ['no connection in time', new ProblemError('START-09', 'no connection to Postgres')],
   ])('is one that cannot be opened, for %s', async (_what, thrown) => {
     expect(await codeWhenOpeningGives(thrown)).toBe('START-09');
   });
 
-  it('is one that cannot be used as it is, when the app itself refuses it', async () => {
-    expect(await codeWhenOpeningGives(new Error('This database is version 9'))).toBe('START-10');
+  it('has the code and the words that the app itself gives the reason, and what is behind it', async () => {
+    const origin = { error: 'SqliteError', code: 'SQLITE_BUSY' };
+    const error = await failedStart(
+      configFor('sqlite::memory:'),
+      parts(() => Promise.reject(new ProblemError('START-17', 'Try again', origin))),
+    );
+    expect(error).toEqual(
+      new ProblemError('START-17', 'The database cannot be opened: Try again', origin),
+    );
   });
 
   it.each([
@@ -561,6 +595,21 @@ describe('[error-codes] a database that stops the start', () => {
       await closed;
     });
 
+    /** Not a word of the driver: they are the words of a library, which can change or quote things. */
+    async function reasonOf(databaseUrl: string): Promise<string> {
+      const error = await failedStart(configFor(databaseUrl));
+      expect(problemCodeOf(error)).toBe('START-09');
+      expect(everythingSaid(error)).not.toMatch(/SASL|SSL|terminated|127\.0\.0\.1/);
+      return error.message;
+    }
+    const NOT_LIKE_POSTGRES =
+      'The database cannot be opened: Something answers at the address in DATABASE_URL, but not as ' +
+      'Postgres does. Another program may use that port, such as a web server, or Postgres may ' +
+      'not be ready yet';
+    const NO_PASSWORD =
+      'The database cannot be opened: Postgres asks for a password, but DATABASE_URL has none, or ' +
+      'an empty one';
+
     /** Asks for a password (`R`), as step 10 or 11 of SCRAM. */
     const askForPassword = (step: number, text: string): Buffer => {
       const message = Buffer.alloc(9 + text.length);
@@ -573,17 +622,42 @@ describe('[error-codes] a database that stops the start', () => {
 
     it('is one that cannot be opened: something else answers', async () => {
       answers = ['hang up'];
-      expect(await codeOf(url)).toBe('START-09');
+      expect(await reasonOf(url)).toBe(NOT_LIKE_POSTGRES);
+    });
+
+    it('is one that cannot be opened: something else answers when asked for TLS', async () => {
+      answers = [Buffer.from('HTTP/1.1 400 Bad Request\r\n\r\n')];
+      expect(await reasonOf(`${url}?sslmode=verify-full`)).toBe(NOT_LIKE_POSTGRES);
     });
 
     it('is one that cannot be opened: the server has no TLS', async () => {
       answers = [Buffer.from('N')];
-      expect(await codeOf(`${url}?sslmode=require`)).toBe('START-09');
+      expect(await reasonOf(`${url}?sslmode=require`)).toBe(
+        'The database cannot be opened: DATABASE_URL asks for TLS, but the Postgres server does ' +
+          'not offer it',
+      );
     });
 
-    it('is one that cannot be opened: the address has no password', async () => {
+    // If the server has TLS, the driver would throw where nothing can catch it.
+    it.each([
+      ['has TLS', 'S'],
+      ['has no TLS', 'N'],
+    ])('is not asked for TLS with a word that is wrong, when it %s', async (_what, tls) => {
+      answers = [Buffer.from(tls)];
+      const error = await failedStart(configFor(`${url}?ssl=require`));
+      expect(problemCodeOf(error)).toBe('START-15');
+      expect(everythingSaid(error)).not.toMatch(/require|127\.0\.0\.1/);
+      expect(sockets).toHaveLength(0);
+    });
+
+    it.each([
+      ['no password', undefined],
+      ['an empty password', ''],
+    ])('is one that cannot be opened: the address has %s', async (_what, password) => {
+      // The address itself cannot tell an empty password from none.
+      vi.stubEnv('PGPASSWORD', password);
       answers = [askForPassword(10, 'SCRAM-SHA-256\0\0'), askForPassword(11, 'r=x,s=eA==,i=4096')];
-      expect(await codeOf(url)).toBe('START-09');
+      expect(await reasonOf(url)).toBe(NO_PASSWORD);
     });
   });
 });
