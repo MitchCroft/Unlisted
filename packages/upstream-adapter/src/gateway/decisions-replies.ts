@@ -1,10 +1,11 @@
-import type {
-  AddReplyResult,
-  BrokerReply,
-  PastedReply,
-  RequestRef,
-  UpstreamRecord,
-  UpstreamRequest,
+import {
+  asRequestRef,
+  type AddReplyResult,
+  type BrokerReply,
+  type PastedReply,
+  type RequestRef,
+  type UpstreamRecord,
+  type UpstreamRequest,
 } from '@unlisted/core';
 import type { McpSession } from '../mcp/index.js';
 import { isRecord, isString, own, type JsonRecord } from '../state/json.js';
@@ -31,7 +32,9 @@ export async function addReply(
     }
     // Upstream would take the reply as proof that this went, and would never send it.
     if (stillWaits(record, request)) return { recorded: false, because: 'still-waits', ref };
-    return { recorded: true, reply: toReply(ref, await ask(upstream, TOOL, { ref, text })) };
+    const reply = toReply(await ask(upstream, TOOL, { ref, text }));
+    if (reply?.ref !== ref) throw unexpected(TOOL);
+    return { recorded: true, reply };
   });
 }
 
@@ -60,15 +63,18 @@ async function whichRequest(
   return { recorded: false, because: 'which-request', mayAnswer: refsIn(list, record) };
 }
 
-function toReply(ref: RequestRef, value: JsonRecord): BrokerReply {
-  const [kind, answer] = [own(value, 'kind'), own(value, 'answer') ?? undefined];
-  if (own(value, 'ref') !== ref || !isString(kind)) throw unexpected(TOOL);
+/** One reply as upstream says that it read it. Undefined when that is not as expected. */
+export function toReply(value: JsonRecord): BrokerReply | undefined {
+  const [name, kind] = [own(value, 'ref'), own(value, 'kind')];
+  const answer = own(value, 'answer') ?? undefined;
+  if (!isString(name) || !isString(kind)) return undefined;
+  const ref = asRequestRef(name);
   if (answer === undefined) return { ref, kind };
-  if (!isRecord(answer)) throw unexpected(TOOL);
+  if (!isRecord(answer)) return undefined;
   // One with an address waits, and the record has it.
   if (own(answer, 'to') !== '') return { ref, kind };
   const [subject, text] = [own(answer, 'subject'), own(answer, 'body')];
-  if (!isString(subject) || !isString(text)) throw unexpected(TOOL);
+  if (!isString(subject) || !isString(text)) return undefined;
   return { ref, kind, unsendableAnswer: { subject, text } };
 }
 

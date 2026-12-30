@@ -34,6 +34,7 @@ const KNOWN = [
   'START-18: The Postgres user of Unlisted lacks a right, or does not see the tables',
   'START-19: The Postgres database needs a backup before it can be upgraded',
   'START-20: Data in the database belongs to something that is gone',
+  'KEY-01: A saved password or token does not open with this SECRET_KEY',
 ];
 
 describe('[error-codes] the list of codes', () => {
