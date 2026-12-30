@@ -4,12 +4,14 @@ import {
   type JobHold,
   type LetterId,
   type MailboxLogin,
+  type MailCheckAnswer,
   type SendOptions,
   type SendResult,
   type UpstreamRecord,
   type WaitingLetter,
 } from '@unlisted/core';
 import { isRecord, own, type JsonRecord } from '../state/json.js';
+import { readSender } from '../state/index.js';
 import { codeOf } from '../state/state-file.js';
 import { refused } from './decisions-refusal.js';
 import { requireRecord } from './decisions-upstream.js';
@@ -66,7 +68,7 @@ export async function sendQueued(
   if (limit !== Infinity && !(Number.isInteger(limit) && limit >= 1)) {
     throw refused('the number of first letters to send has to be 1 or more');
   }
-  const sending = new Sending(job, { ...options, limit }, hold);
+  const sending = new Sending(job, mailbox, { ...options, limit }, hold);
   try {
     await job.runWithMail(mailbox, (upstream) => sending.run(upstream));
   } catch (error) {
@@ -93,6 +95,9 @@ class Sending {
   private readonly gone = new Set<string>();
   /** The names of the letters that a call did not come to, because it ended after three refusals in a row. */
   private readonly passedOver = new Set<string>();
+  private hasAsked = false;
+  /** The letters whose address the mail server refused when it was asked. */
+  private refusedWhenAsked: readonly LetterId[] = [];
   private hasCalled = false;
   /** Set from the call until it is known what became of its letters. A refused call does not set it. */
   private underway: Batch | undefined;
@@ -102,6 +107,7 @@ class Sending {
 
   constructor(
     private readonly job: PersonJob,
+    private readonly mailbox: MailboxLogin,
     private readonly options: SendOptions & { readonly limit: number },
     private readonly hold: JobHold,
   ) {
@@ -123,9 +129,43 @@ class Sending {
       }
       await this.checkRoom();
       await confirm(this.hold);
+      if (!this.hasAsked && !this.options.sendAllTheSame) {
+        await this.askMailServer(record.waiting.filter(isSentByUpstream));
+        // That can take minutes.
+        await confirm(this.hold);
+      }
       if (!(await this.send(upstream, batch))) break;
     }
     if (this.isAnyPassedOver()) throw new MailStop(REFUSED_IN_A_ROW);
+  }
+
+  /**
+   * Asks the mail server once, before the first letter, whether it takes letters from this person. Upstream
+   * would take a "no" for missing addresses, and never try those letters again.
+   */
+  private async askMailServer(waiting: readonly WaitingLetter[]): Promise<void> {
+    this.hasAsked = true;
+    const { logger, folder } = this.job;
+    const from = await readSender(folder.home);
+    const answer: MailCheckAnswer =
+      from === undefined
+        ? { outcome: 'not-asked', reason: 'each company gets a letter from another address' }
+        : await this.job.askMailServer(this.mailbox, { from, to: waiting.map(({ to }) => to) });
+    if (answer.outcome === 'not-asked') {
+      logger.info('The mail server was not asked before sending', { reason: answer.reason });
+      return;
+    }
+    if (answer.leftOut > 0) {
+      logger.info('The mail server was not asked about every address before sending', {
+        leftOut: answer.leftOut,
+        reason: 'not every mail server takes their characters',
+      });
+    }
+    if (answer.outcome === 'taken') return;
+    const refused = new Set(answer.refused.map((to) => to.toLowerCase()));
+    this.refusedWhenAsked = waiting.filter(({ to }) => refused.has(to.toLowerCase())).map(idOf);
+    const { problem: stopped, reason, code } = answer;
+    throw new MailStop({ stopped, reason, ...(code === undefined ? {} : { code }) });
   }
 
   /** Gives whether any letter was tried that was not before. */
@@ -268,6 +308,7 @@ class Sending {
       doubtfulBounces: doubtful,
       refused,
       heldForConsent: this.heldForConsent,
+      ...(this.refusedWhenAsked.length === 0 ? {} : { refusedWhenAsked: this.refusedWhenAsked }),
       ...this.end,
     };
   }
