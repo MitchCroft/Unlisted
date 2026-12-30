@@ -1,6 +1,6 @@
 import { ProblemError, describeError } from '@unlisted/core';
 import pg from 'pg';
-import { isConnectionTimeout } from './postgres-errors.js';
+import { isNeverConnected } from './postgres-errors.js';
 
 /**
  * Refuses an address that the driver cannot use. The driver reads it only when it connects, and what
@@ -57,7 +57,7 @@ const MEANINGS: ReadonlyMap<string, string> = new Map([
  */
 export function explainNotReached(error: unknown): unknown {
   if (!(error instanceof Error)) return error;
-  if (isConnectionTimeout(error)) return new ProblemError('START-09', error.message);
+  if (isNeverConnected(error)) return new ProblemError('START-09', error.message);
   const meaning = MEANINGS.get(error.message);
   if (meaning !== undefined) return new ProblemError('START-09', meaning);
   const origin = describeError(error);

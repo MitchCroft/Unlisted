@@ -29,6 +29,7 @@ import {
 } from './migrations.js';
 import { warnIfChangesCanBeLost } from './postgres-durability.js';
 import { PostgresQueryError, connectionTimeout, keepValuesOutOfErrors } from './postgres-errors.js';
+import { clientWithOwnLevel } from './postgres-isolation.js';
 import { checkAddress, explainNotReached } from './postgres-not-reached.js';
 import { QueryLimit } from './postgres-query-limit.js';
 import * as schema from './schema/postgres.js';
@@ -104,12 +105,14 @@ class LimitedPool extends pg.Pool {
   constructor(
     connectionString: string,
     private readonly limitMs: number,
+    logger: Logger,
   ) {
     super({
       connectionString,
       connectionTimeoutMillis: limitMs,
       keepAlive: true,
       keepAliveInitialDelayMillis: KEEP_ALIVE_AFTER_MS,
+      Client: clientWithOwnLevel(logger),
     });
   }
 
@@ -148,7 +151,7 @@ export function connectPostgres(
   queryLimitMs = QUERY_LIMIT_MS,
 ): PostgresConnection {
   checkAddress(connectionString);
-  const pool = new LimitedPool(connectionString, connectionLimitMs);
+  const pool = new LimitedPool(connectionString, connectionLimitMs, logger);
   const queryLimit = new QueryLimit(queryLimitMs, logger);
   // Losing a connection that has no listener would stop the whole process. The pool only listens while
   // a connection is idle, so each one gets a listener for as long as it lives.
