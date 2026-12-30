@@ -155,7 +155,7 @@ export class JsonRpcProcess {
     clearTimeout(timer);
     if (ending === undefined || this.toldACall || this.saidThatItGoesOn) return;
     this.options.logger.warn(
-      'Upstream did not end properly after its last answer. Its answers still count',
+      'Upstream did not end properly after its last answer. All its answers had come',
       { ...ending },
     );
   }
@@ -166,15 +166,14 @@ export class JsonRpcProcess {
       ...(signal === null ? { exitCode } : { signal }),
       ...(this.refused !== undefined && { refused: this.refused }),
     };
-    if (this.stoppedFor === 'protocol' || this.partialLength > 0) {
-      return { ending: 'unasked-output', ...end };
-    }
-    if (this.stoppedFor === undefined) {
-      return exitCode === 0 ? undefined : { ending: 'failed', ...end };
-    }
-    if (signal === 'SIGKILL') return { ending: 'killed', ...end };
+    const { stoppedFor } = this;
+    if (stoppedFor === 'protocol') return { ending: 'unasked-output', ...end };
+    // That it hung says more than half a line that it left.
+    if (stoppedFor !== undefined && signal === 'SIGKILL') return { ending: 'killed', ...end };
+    if (stoppedFor === 'too slow') return { ending: 'interrupted', ...end };
+    if (this.partialLength > 0) return { ending: 'unasked-output', ...end };
     // If the app itself was in a hurry, an interrupt is no fault of upstream.
-    return this.stoppedFor === 'too slow' ? { ending: 'interrupted', ...end } : undefined;
+    return stoppedFor !== undefined || exitCode === 0 ? undefined : { ending: 'failed', ...end };
   }
 
   /**
