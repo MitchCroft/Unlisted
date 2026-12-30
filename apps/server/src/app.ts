@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import { installVisitorAddress } from './app-visitor-address.js';
 import type { Container } from './compose.js';
 import { installAccessGate } from './http/access/access-gate.js';
 import { errorReplies } from './http/errors.js';
@@ -12,8 +13,10 @@ export function buildApp(container: Container): FastifyInstance {
     ajv: { customOptions: { removeAdditional: false } },
     frameworkErrors: errors.beforeRouting,
     logController: errors.afterSending,
+    // `trustProxy` stays off, also behind a proxy: see app-visitor-address.ts.
   });
   errors.install(app);
+  installVisitorAddress(app, container);
 
   // Before any route: every route must declare who may use it, or the server does not start.
   installAccessGate(app, container);

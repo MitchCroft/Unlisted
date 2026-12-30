@@ -49,13 +49,26 @@ const nameTaken = (name: string): Error =>
       `an index or a table spelled with capitals. Another program may have made it. ${OWN_DATABASE}`,
   );
 
-/** For a database without a history in which something has the names of the app's tables. */
-export const tableNamesTaken = (names: readonly string[]): Error =>
-  new Error(
-    'Unlisted has to make its tables, but their names are already used in this database: ' +
-      `${names.join(', ')}. If they are the tables of Unlisted, its migration history is gone. ` +
-      `${RESTORE} If another program made them, use a database of its own for Unlisted.`,
+/** For a database in which something has names that the plan needs. */
+export function namesTaken({ version }: MigrationPlan, taken: readonly NewName[]): Error {
+  const list = (names: readonly NewName[]): string =>
+    names
+      .map(({ name }) => name)
+      .sort()
+      .join(', ');
+  const tables = taken.filter(({ table }) => table === undefined);
+  if (version === 0 && tables.length > 0) {
+    return new Error(
+      'Unlisted has to make its tables, but their names are already used in this database: ' +
+        `${list(tables)}. If they are the tables of Unlisted, its migration history is gone. ` +
+        `${RESTORE} If another program made them, use a database of its own for Unlisted.`,
+    );
+  }
+  return new Error(
+    'Unlisted has to make tables or indexes whose names are already used in this database: ' +
+      `${list(taken)}. Another program may have made them. ${OWN_DATABASE}`,
   );
+}
 
 /** What has a name in the database. Only a `table` can be read and added to. */
 export type Holder = 'nothing' | 'table' | 'something-else';
@@ -91,10 +104,18 @@ export interface MigrationStep {
   readonly writtenAt: number;
 }
 
+/** Something that the waiting steps make, whose name nothing may have yet. */
+export interface NewName {
+  readonly name: string;
+  /** The table that an index is for. Absent for a table. */
+  readonly table?: string;
+}
+
 export interface MigrationPlan {
   /** The version the database is now. 0 when no migration has run. */
   readonly version: number;
   readonly pending: readonly MigrationStep[];
+  readonly newNames: readonly NewName[];
 }
 
 export interface VersionRow {
@@ -182,14 +203,49 @@ export function planMigrations(
         `could not be recorded in it. ${RESTORE}`,
     );
   }
-  return {
-    version,
-    pending: known.slice(version).map((migration) => ({
-      statements: migration.sql,
-      hash: migration.hash,
-      writtenAt: migration.folderMillis,
-    })),
-  };
+  const steps = known.map((migration) => ({
+    statements: migration.sql,
+    hash: migration.hash,
+    writtenAt: migration.folderMillis,
+  }));
+  const pending = steps.slice(version);
+  return { version, pending, newNames: newNames(steps.slice(0, version), pending) };
+}
+
+/**
+ * Leaves out names that may be free by the time they are needed, because an upgrade that would work
+ * must not be refused: those the app has had before, also by a rename, and those that an earlier
+ * waiting step drops. An index goes with its table, whoever made it, so none is looked for after that.
+ */
+function newNames(applied: readonly MigrationStep[], pending: readonly MigrationStep[]): NewName[] {
+  const namesAfter = (words: string, statement: string): string[] =>
+    [
+      ...statement.matchAll(
+        new RegExp(`\\b(?:${words})\\s+(?:IF (?:NOT )?EXISTS\\s+)?["\`]?(\\w+)`, 'gi'),
+      ),
+    ].flatMap((match) => match[1] ?? []);
+  const statementsOf = (steps: readonly MigrationStep[]): string[] =>
+    steps.flatMap(({ statements }) => statements);
+  const mayBeFree = new Set(
+    statementsOf(applied).flatMap((one) => namesAfter('TABLE|INDEX|CONSTRAINT|TO', one)),
+  );
+  // Not with IF NOT EXISTS, which accepts what is there.
+  const making = /^\s*CREATE (?:TABLE ["`](\w+)|(?:UNIQUE )?INDEX ["`](\w+)["`] ON ["`](\w+))/;
+  const dropped = new Set<string>();
+  const found: NewName[] = [];
+  for (const statement of statementsOf(pending)) {
+    const [, newTable, index, table] = making.exec(statement) ?? [];
+    const name = newTable ?? index;
+    if (name !== undefined && !mayBeFree.has(name) && !dropped.has(table ?? '')) {
+      found.push(table === undefined ? { name } : { name, table });
+      mayBeFree.add(name);
+    }
+    for (const gone of namesAfter('DROP (?:TABLE|INDEX)', statement)) {
+      mayBeFree.add(gone);
+      dropped.add(gone);
+    }
+  }
+  return found;
 }
 
 /** The rows to add to `database_version` in the transaction that runs the plan. */
