@@ -1,12 +1,29 @@
+import { isIPv6 } from 'node:net';
 import { ProblemError, describeError } from '@unlisted/core';
 import pg from 'pg';
 import { isNeverConnected } from './postgres-errors.js';
 
 /**
- * Refuses an address that the driver cannot use. The driver reads it only when it connects, and what
- * it throws then can hold the whole address, with the password.
+ * `%` comes first, because the others bring new ones. With a plain space in the address, the driver reads
+ * some of the others wrongly.
+ */
+const HOW_TO_WRITE =
+  '. In the user and the password, write % as %25 first, and then a space as %20, @ as %40, / as %2F, ' +
+  '? as %3F, # as %23 and : as %3A. Leave the : and the @ between the parts as they are';
+
+/**
+ * Refuses an address that the driver cannot use, or would read in another way than it is meant. The
+ * driver reads it only when it connects, and what it throws then can hold the whole address, with the
+ * password.
  */
 export function checkAddress(connectionString: string): void {
+  if (hidesTheServer(connectionString)) {
+    throw new ProblemError(
+      'START-15',
+      'DATABASE_URL has an @ after the first /, ? or # behind postgres://, so a part of the password ' +
+        `could be taken for the name of the server${HOW_TO_WRITE}`,
+    );
+  }
   let client: pg.Client;
   try {
     // Reads the address and the files that it names, and connects to nothing.
@@ -20,6 +37,16 @@ export function checkAddress(connectionString: string): void {
       origin,
     );
   }
+  const { host, port } = client;
+  // Only an IPv6 address has one of these. Mostly the : and the @ between the parts are written as %3A
+  // and %40 too, so that the driver takes the login for a part of the name. It takes only one server.
+  if (/[@:%]/.test(host) && !isIPv6(host) && !isSocket(host)) {
+    throw new ProblemError(
+      'START-15',
+      'DATABASE_URL has an @, a : or a % in the name of the server, so a part of the password may be ' +
+        `in that name${HOW_TO_WRITE}`,
+    );
+  }
   // The driver keeps a word that it does not know, such as "require" or "false", and takes it as a wish
   // for TLS. If the server has TLS, it then throws where nothing can catch it.
   const ssl: unknown = client.ssl;
@@ -30,6 +57,34 @@ export function checkAddress(connectionString: string): void {
         'connection without TLS, or sslmode=verify-full for one with TLS',
     );
   }
+  // The driver throws for such a port, and its time limit for the connection does so again later, where
+  // nothing can catch it. For a socket, the port is only a part of the name of a file.
+  if (!isSocket(host) && !(port >= 1 && port <= 65_535)) {
+    throw new ProblemError(
+      'START-15',
+      'DATABASE_URL has a port that is out of range. It has to be a number from 1 to 65535',
+    );
+  }
+}
+
+/** The driver takes such a name for a folder on this machine. */
+const isSocket = (host: string): boolean => host.startsWith('/');
+
+/** The options of the driver whose value can have an `@`. */
+const MAY_HAVE_AT =
+  /^(?:user|password|host|options|(?:fallback_)?application_name|ssl(?:cert|key|rootcert))=[^#]*$/;
+
+/**
+ * Whether an `@` comes after what the driver takes for the server, which ends at the first `/`, `?` or
+ * `#`. That may be the `@` before the real server. Then what the driver would ask a name server for is
+ * a part of the password, or the user.
+ */
+function hidesTheServer(address: string): boolean {
+  const [, server, rest = ''] = /^\w+:\/\/([^/?#]*)(.*)$/s.exec(address) ?? [];
+  // With nothing before it, no part of the address is taken for the server.
+  if (server === '') return false;
+  const [path = '', ...options] = rest.split(/[?&]/);
+  return path.includes('@') || options.some((one) => one.includes('@') && !MAY_HAVE_AT.test(one));
 }
 
 const NOT_LIKE_POSTGRES =
@@ -59,14 +114,5 @@ export function explainNotReached(error: unknown): unknown {
   if (!(error instanceof Error)) return error;
   if (isNeverConnected(error)) return new ProblemError('START-09', error.message);
   const meaning = MEANINGS.get(error.message);
-  if (meaning !== undefined) return new ProblemError('START-09', meaning);
-  const origin = describeError(error);
-  if (origin.code === 'ERR_SOCKET_BAD_PORT') {
-    return new ProblemError(
-      'START-15',
-      `DATABASE_URL has a port that is out of range (${origin.code})`,
-      origin,
-    );
-  }
-  return error;
+  return meaning === undefined ? error : new ProblemError('START-09', meaning);
 }
