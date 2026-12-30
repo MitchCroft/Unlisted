@@ -13,6 +13,7 @@ const sentences = Object.values(PROBLEM_CODES);
  */
 const KNOWN = [
   'APP-01: Something went wrong that has no code of its own',
+  'APP-02: Unlisted did not stop cleanly',
   'BACKUP-01: Old copies of the database are not removed',
   'BACKUP-02: A copy of the database is damaged or cannot be read',
   'BROKERS-01: The newest list of data brokers cannot be fetched',

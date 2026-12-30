@@ -14,6 +14,8 @@ import type { ErrorFields } from '../errors/describe-error.js';
 export const PROBLEM_CODES = {
   // Anything without a code of its own. The log entry says where it happened.
   'APP-01': 'Something went wrong that has no code of its own',
+  // The end of the server.
+  'APP-02': 'Unlisted did not stop cleanly',
 
   // The copies of a SQLite database that the app makes before an upgrade.
   'BACKUP-01': 'Old copies of the database are not removed',

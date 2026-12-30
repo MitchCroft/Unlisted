@@ -4,6 +4,7 @@ import {
   type AccessRepository,
   type ErrorFields,
   type Logger,
+  type ProblemCode,
 } from '@unlisted/core';
 import type { DatabaseOptions } from '@unlisted/db';
 import type { FastifyInstance } from 'fastify';
@@ -11,6 +12,7 @@ import { buildApp } from './app.js';
 import { compose, type Adapters, type Container } from './compose.js';
 import { parseAddress } from './config-addresses.js';
 import type { AppConfig } from './config.js';
+import { whatWentWrong } from './what-went-wrong.js';
 
 /** The parts of an open database that the server uses. */
 export interface OpenDatabase {
@@ -80,14 +82,21 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       stop: async () => {
         try {
           await closeApp(app, stopLimits, logger);
-        } finally {
-          await closeDatabase(database, stopLimits);
+        } catch (error) {
+          await closeDatabase(database, stopLimits).catch((second: unknown) => {
+            // Only one of the two can be passed on.
+            const message = 'Could not close the database when the server stopped';
+            logger.error(message, whatWentWrong(second));
+          });
+          throw error;
         }
+        await closeDatabase(database, stopLimits);
       },
     };
   } catch (error) {
-    await database.close().catch(() => {
-      logger.warn('Could not close the database after a failed start');
+    await database.close().catch((second: unknown) => {
+      const message = 'Could not close the database after a failed start';
+      logger.warn(message, { ...describeError(second), problemCode: 'APP-02' });
     });
     throw error;
   }
@@ -147,17 +156,32 @@ async function closeApp(
   { requestsMs, closeMs }: StopLimits,
   logger: Logger,
 ): Promise<void> {
-  const closing = app.close();
+  const closing = app.close().catch((error: unknown) => {
+    throw notClosed('The server could not finish its requests and close', error);
+  });
   if (await settlesWithin(requestsMs, closing)) return;
-  logger.warn('Cut the connections that were still open when the server had to stop');
+  const problemCode: ProblemCode = 'APP-02';
+  logger.warn('Cut the connections that were still open when the server had to stop', {
+    problemCode,
+  });
   app.server.closeAllConnections();
-  await settlesWithin(closeMs, closing);
+  if (await settlesWithin(closeMs, closing)) return;
+  logger.warn('The server did not close in time, although its connections were cut', {
+    problemCode,
+  });
 }
 
 async function closeDatabase(database: OpenDatabase, { closeMs }: StopLimits): Promise<void> {
-  if (!(await settlesWithin(closeMs, database.close()))) {
-    throw new Error('The database did not close in time');
-  }
+  const closing = database.close().catch((error: unknown) => {
+    throw notClosed('The database could not be closed', error);
+  });
+  if (await settlesWithin(closeMs, closing)) return;
+  throw new ProblemError('APP-02', 'The database did not close in time');
+}
+
+/** The error itself is not kept, because printing this one would show it. */
+function notClosed(message: string, error: unknown): ProblemError {
+  return new ProblemError('APP-02', message, describeError(error));
 }
 
 /** False when the time runs out first. A failure of the work is passed on. */
