@@ -86,7 +86,8 @@ describe('[postgres-durability] a start on Postgres', () => {
     expect(entries[0]?.message).toContain('Set it to on there, let Postgres read its settings');
     // It can be off on purpose, and then the operator should not or cannot change it.
     expect(entries[0]?.message).toContain('Some providers');
-    expect(entries[0]?.message).toContain('ZFS does not need full_page_writes');
+    expect(entries[0]?.message).toContain('ZFS needs fsync, but not full_page_writes');
+    expect(entries[0]?.message).toContain('Leave off only what yours does not need');
   });
 
   it('says for each setting where it is off', async () => {
