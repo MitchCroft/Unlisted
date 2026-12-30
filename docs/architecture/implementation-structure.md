@@ -9,7 +9,7 @@ apps/
   server/            Fastify HTTP API, worker loop, composition root (src/compose.ts, src/main.ts)
   web/               React (Vite) single-page app
 packages/
-  core/              Pure domain: ids, ports (interfaces), access check, status mapping, events, mail settings and presets. No I/O.
+  core/              Pure domain: ids, ports (interfaces), access check, status mapping, events, mail settings and presets, codes for problems. No I/O.
   upstream-adapter/  The ONLY code that knows upstream: environment, subprocess, MCP calls, state.json reading
   db/                Database: Drizzle schema and migrations for SQLite and Postgres, backup before migrating, repositories
   jobs/              Upstream jobs: the folder of each person, the queue and the runner
