@@ -83,13 +83,15 @@ const ONLY_BY_DAMAGE = TOO_HIGH / 2;
 /**
  * Whether that consent was taken back, or a later one: whoever takes one back ends all that came before
  * it. The version of the person is another one since then, so in a healthy database it never is. A
- * number that counting cannot reach says nothing about what came later, and would stop every new consent.
+ * number that counting cannot reach, or that is not whole, says nothing about what came later, and would
+ * stop every new consent: `nextAfter` does not go above it.
  */
 export const isTakenBack = sql<unknown>`exists (
   select 1 from consent_taken_back as ended
   where ended.person_id = person.id and (
     ended.number = ${lastConsent}
-    or (ended.number > ${lastConsent} and ended.number < ${ONLY_BY_DAMAGE})
+    or (ended.number > ${lastConsent} and ended.number < ${ONLY_BY_DAMAGE}
+      and ended.number = cast(ended.number as integer))
   )
 )`;
 
