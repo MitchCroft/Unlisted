@@ -12,23 +12,26 @@ const PLACES: Readonly<Record<string, string>> = {
   client: 'the connection, in the options of DATABASE_URL or in PGOPTIONS',
 };
 
-/** For the server's own setting, which Postgres does not look at again by itself. */
-const WHOLE_SERVER = {
-  place: 'the whole server',
-  thenDo: 'let Postgres read its settings again or restart it, ',
-};
+/** Everything else is set for the server. The other two settings can only be set there. */
+const WHOLE_SERVER = 'the whole server';
 
 /** A server that has just done the upgrade answers at once. The start must not wait for one that is gone. */
 const LIMIT_MS = 5_000;
 
+interface Setting {
+  readonly name: string;
+  readonly value: unknown;
+  readonly source: string;
+}
+
 type Answer =
-  | { readonly value: unknown; readonly source: string }
+  | { readonly settings: readonly Setting[] }
   | { readonly failure: Readonly<Record<string, unknown>> };
 
 /**
  * Warns when Postgres may lose changes that it has confirmed. A lost change can be the start of a
- * job, which then runs again. The app starts all the same, also when the setting cannot be read.
- * Every connection of the app gets the same setting, unless somebody changes it while the app runs.
+ * job, which then runs again. The app starts all the same, also when the settings cannot be read.
+ * Every connection of the app gets the same settings, unless somebody changes them while the app runs.
  *
  * After the time limit the question may still be waiting. Close the connection of `db` afterwards.
  */
@@ -41,36 +44,59 @@ export async function warnIfChangesCanBeLost<Schema extends Record<string, unkno
   const timeUp = new Promise<Answer>((resolve) => {
     timer = setTimeout(resolve, limitMs, { failure: { error: 'no answer in time', limitMs } });
   });
-  const answer = await Promise.race([readSetting(db), timeUp]);
+  const answer = await Promise.race([readSettings(db), timeUp]);
   clearTimeout(timer);
   if ('failure' in answer) {
     logger.warn(
-      'The Postgres setting synchronous_commit could not be read. Check that synchronous_commit is ' +
-        'not off for the connection of Unlisted, or Postgres may lose its last changes when it ' +
-        'crashes, and a job can run a second time',
+      'The Postgres settings synchronous_commit, fsync and full_page_writes could not be read. ' +
+        'Check that none of them is off for the connection of Unlisted, or Postgres may lose its ' +
+        'last changes when it crashes, and a job can run a second time',
       answer.failure,
     );
-  } else if (answer.value === 'off') {
-    const place = PLACES[answer.source];
-    logger.warn(
-      'Postgres may lose its last changes when it crashes, because synchronous_commit is off. ' +
-        'If the start of a job is lost, the job can run a second time, and brokers can be ' +
-        `written to twice. It is off for ${place ?? WHOLE_SERVER.place}. Set it to on there, ` +
-        `${place === undefined ? WHOLE_SERVER.thenDo : ''}and start the app again`,
-    );
+    return;
   }
+  const off = answer.settings.filter(({ value }) => value === 'off');
+  if (off.length > 0) logger.warn(warningFor(off));
+}
+
+function warningFor(off: readonly Setting[]): string {
+  const places = new Map<string, string[]>();
+  for (const { name, source } of off) {
+    const place = PLACES[source] ?? WHOLE_SERVER;
+    places.set(place, [...(places.get(place) ?? []), name]);
+  }
+  const where = [...places].map(
+    ([place, names]) =>
+      `${names.join(' and ')} ${names.length === 1 ? 'is' : 'are'} off for ${place}`,
+  );
+  const canDamage = off.some(({ name }) => name !== 'synchronous_commit');
+  return (
+    (canDamage
+      ? 'Postgres may lose changes or damage the whole database when its machine crashes'
+      : 'Postgres may lose its last changes when it crashes') +
+    `, because ${where.join(', and ')}. If the start of a job is lost, the job can run a second ` +
+    `time, and brokers can be written to twice. Set ${off.length === 1 ? 'it' : 'them'} to on there, ` +
+    // Postgres does not look at the settings of the server again by itself.
+    (places.has(WHOLE_SERVER) ? 'let Postgres read its settings again or restart it, ' : '') +
+    'and start the app again' +
+    (canDamage
+      ? '. Some providers turn fsync or full_page_writes off because their storage does not need ' +
+        'them. Ask yours if you cannot change them'
+      : '')
+  );
 }
 
 /** Never fails, so that an answer after the time limit goes unnoticed, whatever it is. */
-async function readSetting<Schema extends Record<string, unknown>>(
+async function readSettings<Schema extends Record<string, unknown>>(
   db: PgDatabase<PgQueryResultHKT, Schema>,
 ): Promise<Answer> {
   try {
-    const [found] = await db
-      .select({ value: sql`setting`, source: sql<string>`source` })
+    const settings = await db
+      .select({ name: sql<string>`name`, value: sql`setting`, source: sql<string>`source` })
       .from(sql`pg_catalog.pg_settings`)
-      .where(sql`name = 'synchronous_commit'`);
-    return found ?? { failure: {} };
+      .where(sql`name in ('synchronous_commit', 'fsync', 'full_page_writes')`)
+      .orderBy(sql`name = 'synchronous_commit' desc`, sql`name`);
+    return settings.length === 3 ? { settings } : { failure: {} };
   } catch (error) {
     const isClean = error instanceof PostgresQueryError;
     return {

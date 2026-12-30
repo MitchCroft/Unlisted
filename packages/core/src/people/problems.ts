@@ -51,5 +51,8 @@ export function checkLine(
     problems.add(field, 'hiddenCharacter');
     return undefined;
   }
-  return text.replace(/\s+/g, ' ').trim() || undefined;
+  return tidySpaces(text) || undefined;
 }
+
+/** Without the spaces around it, and with single ones inside. */
+export const tidySpaces = (text: string): string => text.replace(/\s+/g, ' ').trim();

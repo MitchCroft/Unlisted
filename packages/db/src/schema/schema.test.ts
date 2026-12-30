@@ -34,11 +34,13 @@ const ENTITIES = [
   'event',
   'identity',
   'job',
+  'letter',
   'mail_connection',
   'notification',
   'notification_channel',
   'person',
   'person_access',
+  'read_model',
   'reply',
   'request_view',
 ];
@@ -176,6 +178,16 @@ describe.each([
     await db
       .insert(schema.requestView)
       .values({ personId, requestRef: 'req-1', brokerName: 'Synthetic Broker', state: 'sent' });
+    await db.insert(schema.letter).values({
+      personId,
+      status: 'sent',
+      number: 1,
+      requestRef: 'req-1',
+      kind: 'first-letter',
+      brokerName: 'Synthetic Broker',
+      text: 'Synthetic letter',
+    });
+    await db.insert(schema.readModel).values({ personId, version: 1 });
     await db.insert(schema.reply).values({
       id: 'reply-1',
       personId,
@@ -204,6 +216,8 @@ describe.each([
       schema.event,
       schema.notification,
       schema.requestView,
+      schema.letter,
+      schema.readModel,
       schema.reply,
     ]) {
       expect(await db.select().from(table)).toEqual([]);

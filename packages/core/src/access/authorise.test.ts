@@ -53,6 +53,7 @@ describe('[isolation-rule-2] AccessService.authorise', () => {
   it('lets a manage delegate view and manage', async () => {
     const { access, repo } = service();
     repo.grant(person, bob.accountId, 'manage');
+    expect(await access.authorise(bob, person, 'view')).toEqual({ allowed: true, via: 'grant' });
     expect(await access.authorise(bob, person, 'manage')).toEqual({ allowed: true, via: 'grant' });
   });
 
@@ -80,6 +81,50 @@ describe('[isolation-rule-2] AccessService.authorise', () => {
     expect(await access.authorise(alice, person, 'manage')).toEqual({
       allowed: true,
       via: 'owner',
+    });
+  });
+});
+
+/** Not one of the rights that the app knows, whatever the types promise about a stored one. */
+const UNKNOWN_RIGHTS: readonly (readonly [string, unknown])[] = [
+  ['another word', 'owner'],
+  ['other capitals', 'Manage'],
+  ['a space behind it', 'manage '],
+  ['no text', ''],
+  ['the name of something that every object has', 'constructor'],
+  ['a number', 1],
+  ['bytes', Uint8Array.of(109)],
+  ['a list', ['manage']],
+  ['null', null],
+];
+
+describe('[isolation-rule-2] AccessService.authorise with a right that the app does not know', () => {
+  it.each(UNKNOWN_RIGHTS)(
+    'allows neither looking nor changing, as for a stranger: %s',
+    async (_what, right) => {
+      const { access, repo } = service();
+      repo.grant(person, bob.accountId, right as PersonRight);
+      const refused = { allowed: false, reason: 'no_access' };
+      expect(await access.authorise(bob, person, 'view')).toEqual(refused);
+      expect(await access.authorise(bob, person, 'manage')).toEqual(refused);
+    },
+  );
+
+  it.each(UNKNOWN_RIGHTS)('takes nothing from the owner: %s', async (_what, right) => {
+    const { access, repo } = service();
+    repo.grant(person, alice.accountId, right as PersonRight);
+    expect(await access.authorise(alice, person, 'manage')).toEqual({
+      allowed: true,
+      via: 'owner',
+    });
+  });
+
+  it('is not given to somebody who may manage, when a caller asks for it', async () => {
+    const { access, repo } = service();
+    repo.grant(person, bob.accountId, 'manage');
+    expect(await access.authorise(bob, person, 'send' as PersonRight)).toEqual({
+      allowed: false,
+      reason: 'insufficient_right',
     });
   });
 });
