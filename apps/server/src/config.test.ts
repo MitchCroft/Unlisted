@@ -1,3 +1,4 @@
+import { ProblemError } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from './config.js';
 
@@ -96,7 +97,9 @@ describe('[configuration] loadConfig', () => {
       } catch (caught) {
         error = caught;
       }
-      expect(error).toEqual(new Error(`The file named by ${name}_FILE cannot be read (ENOENT)`));
+      expect(error).toEqual(
+        new ProblemError('START-02', `The file named by ${name}_FILE cannot be read (ENOENT)`),
+      );
       expect((error as Error).cause).toBeUndefined();
     },
   );
@@ -364,5 +367,35 @@ describe('[abuse-limits] TRUSTED_PROXIES', () => {
       'TRUSTED_PROXIES covers every address that a visitor can have over IPv4 or over IPv6, so ' +
         'anybody could pretend to be somebody else. Name only the reverse proxy',
     );
+  });
+});
+
+describe('[error-codes] a start with a wrong setting names its code', () => {
+  const noFile = () => {
+    throw new Error('made-up');
+  };
+
+  it.each([
+    ['START-01', 'no BASE_URL', { BASE_URL: '' }],
+    ['START-01', 'no DATA_ROOT', { DATA_ROOT: '' }],
+    ['START-01', 'no key', { SECRET_KEY: '' }],
+    ['START-02', 'a file for the key that is not there', { SECRET_KEY: '', SECRET_KEY_FILE: '/x' }],
+    ['START-02', 'a file for the database that is not there', { DATABASE_URL_FILE: '/x' }],
+    ['START-03', 'a key that is too short', { SECRET_KEY: 'c2hvcnQ=' }],
+    ['START-04', 'an unknown level', { LOG_LEVEL: 'loud' }],
+    ['START-05', 'an address with a path', { BASE_URL: 'https://unlisted.example.org/app' }],
+    ['START-06', 'a name to listen on', { LISTEN_ADDRESS: 'localhost' }],
+    ['START-07', 'a port that is no number', { PORT: 'http' }],
+    ['START-08', 'a proxy by its name', { TRUSTED_PROXIES: 'proxy' }],
+    ['START-08', 'a range from the middle', { TRUSTED_PROXIES: '10.0.0.1/8' }],
+    ['START-08', 'a range that is everybody', { TRUSTED_PROXIES: '0.0.0.0/0' }],
+  ])('%s for %s', (problemCode, _what, env) => {
+    let thrown: unknown;
+    try {
+      loadConfig({ ...base, SECRET_KEY: key, ...env }, noFile);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({ problemCode });
   });
 });

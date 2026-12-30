@@ -9,7 +9,7 @@ apps/
   server/            Fastify HTTP API, worker loop, composition root (src/compose.ts, src/main.ts)
   web/               React (Vite) single-page app
 packages/
-  core/              Pure domain: ids, ports (interfaces), access check, status mapping, events, mail settings and presets. No I/O.
+  core/              Pure domain: ids, ports (interfaces), access check, status mapping, events, mail settings and presets, codes for problems. No I/O.
   upstream-adapter/  The ONLY code that knows upstream: environment, subprocess, MCP calls, state.json reading
   db/                Database: Drizzle schema and migrations for SQLite and Postgres, backup before migrating, repositories
   jobs/              Upstream jobs: the folder of each person, the queue and the runner
@@ -72,6 +72,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories.
 - `core/src/people`: `checkProfile` (the details that letters state), `People`, which every request about a person goes through and which asks `AccessService` first, and `NewPersonFolders`, which makes the folders that were missing when the app stopped. Nothing uses them yet: #171 adds the routes and #170 the start.
 - `core/src/requests`: `RequestReadModel`, which copies upstream's record into the database, and `statusOf`, which gives the status of a stored request at this moment ([decision 0011](decisions/0011-stored-requests.md)). Nothing uses them yet: #175 rebuilds after each job, and #179 adds the routes.
+- `core/src/errors`: `describeError`, which says what the log may know about something that was thrown. The server and the job runner use it too.
 - `core/src/jobs`: what a job is, what its handler must do (`JobHandler`), and `checkJobArguments`, which keeps text out of job records.
 - `jobs`: `DiskPersonFolders` (isolation rule 1), `JobQueue` for requests that start a job, and `JobRunner`, which runs the jobs (isolation rule 4). Nothing uses them yet: the server starts the runner once there is a real handler (#170).
 - `testing`: fakes for each existing port, and local SMTP and IMAP servers (`FakeSmtpServer`, `FakeImapServer`) for testing mail without a real mailbox, and the guard that keeps tests from reaching other machines (`src/egress`).

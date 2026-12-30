@@ -1,4 +1,4 @@
-import type { AccessRepository, Logger } from '@unlisted/core';
+import { ProblemError, type AccessRepository, type Logger, type ProblemCode } from '@unlisted/core';
 import type { DatabaseOptions } from '@unlisted/db';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
@@ -54,7 +54,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     logger,
   }).catch((error: unknown) => {
     // Without the original as its `cause`, so that printing this error cannot show it.
-    throw new Error(whyUnavailable(error, config.databaseUrl));
+    throw whyUnavailable(error, config.databaseUrl);
   });
   try {
     const container = compose(config, { ...adapters, accessRepository: database.accessRepository });
@@ -99,32 +99,36 @@ function describeInterface(listenAddress: string): string {
 function whyNotListening(error: unknown): unknown {
   if (!(error instanceof Error && 'syscall' in error && error.syscall === 'listen')) return error;
   const code = findCode(error);
-  return Object.assign(new Error(explainListenCode(code)), { code });
+  return Object.assign(explainListenCode(code), { code });
 }
 
-function explainListenCode(code: string | undefined): string {
+function explainListenCode(code: string | undefined): ProblemError {
   switch (code) {
     case 'EADDRINUSE':
-      return (
+      return new ProblemError(
+        'START-11',
         'The server cannot listen on the port in PORT (EADDRINUSE), because another program uses ' +
-        'it. Stop that program, or choose another port'
+          'it. Stop that program, or choose another port',
       );
     case 'EACCES':
-      return (
+      return new ProblemError(
+        'START-12',
         'The server is not allowed to listen on the port in PORT (EACCES). Ports below 1024 often ' +
-        'need special rights: choose a higher one, such as 3000'
+          'need special rights: choose a higher one, such as 3000',
       );
     case 'EADDRNOTAVAIL':
     case 'EAFNOSUPPORT': // An IPv6 address where IPv6 is turned off.
-      return (
+      return new ProblemError(
+        'START-13',
         `The server cannot listen on the address in LISTEN_ADDRESS (${code}), because this machine ` +
-        'does not have it. Inside a container, use an address of the container, or 0.0.0.0 for ' +
-        'all of them'
+          'does not have it. Inside a container, use an address of the container, or 0.0.0.0 for ' +
+          'all of them',
       );
     default:
-      return (
+      return new ProblemError(
+        'START-14',
         `The server cannot listen${code === undefined ? '' : ` (${code})`}. ` +
-        'Check LISTEN_ADDRESS and PORT'
+          'Check LISTEN_ADDRESS and PORT',
       );
   }
 }
@@ -165,13 +169,28 @@ async function settlesWithin(limitMs: number, work: Promise<unknown>): Promise<b
  * The database layer's own errors are written for the operator and are repeated. Errors from the
  * system, a driver or a query can hold the address, a path or a stored value, so only their code is.
  */
-function whyUnavailable(error: unknown, url: string): string {
-  if (isWrittenForTheOperator(error, url)) return `The database cannot be opened: ${error.message}`;
+function whyUnavailable(error: unknown, url: string): ProblemError {
+  if (error instanceof ProblemError || isWrittenForTheOperator(error, url)) {
+    return new ProblemError(problemOf(error), `The database cannot be opened: ${error.message}`);
+  }
   const code = findCode(error);
-  return (
+  return new ProblemError(
+    code === 'ERR_INVALID_URL' ? 'START-15' : 'START-09',
     `The database cannot be opened${code === undefined ? '' : ` (${code})`}. ` +
-    'Check DATABASE_URL, and that the user the server runs as can reach and change the database.'
+      'Check DATABASE_URL, and that the user the server runs as can reach and change the database.',
   );
+}
+
+/**
+ * What the driver says, and what the database layer says after a wait, when the app never got to the
+ * database. They are plain errors, and so are the ones about what is in the database.
+ */
+const NOT_REACHED =
+  /^(?:SASL: |Connection terminated|The server does not support SSL|There was an error establishing an SSL|no connection to Postgres|no answer)/;
+
+function problemOf(error: Error): ProblemCode {
+  if (error instanceof ProblemError) return error.problemCode;
+  return NOT_REACHED.test(error.message) ? 'START-09' : 'START-10';
 }
 
 /** Matches the start of an absolute or relative path, but not `sqlite:<path>` in an explanation. */

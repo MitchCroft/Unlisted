@@ -1,9 +1,9 @@
 import type { PersonId } from '../ids.js';
-import { describeError } from '../people/person-folder.js';
+import { describeError } from '../errors/describe-error.js';
 import type { Clock } from '../ports/clock.js';
 import type { Logger } from '../ports/logger.js';
 import type { Damage, RequestRepository, StoredRequests } from '../ports/request-repository.js';
-import { UpstreamError, type UpstreamGateway, type UpstreamRecord } from '../ports/upstream.js';
+import type { UpstreamGateway, UpstreamRecord } from '../ports/upstream.js';
 import { changesFrom, whyNotNewest } from './changes.js';
 import { fromRecord } from './from-record.js';
 
@@ -119,10 +119,7 @@ export class RequestReadModel {
   }
 
   private failed(personId: PersonId, problem: RebuildProblem, error?: unknown): RebuildResult {
-    const fields = {
-      ...(error === undefined ? {} : describeError(error)),
-      ...(error instanceof UpstreamError ? { failure: error.problem, reason: error.message } : {}),
-    };
+    const fields = error === undefined ? {} : describeError(error);
     const entry = JSON.stringify([problem, fields]);
     if (this.problems.get(personId) !== entry) {
       this.problems.set(personId, entry);

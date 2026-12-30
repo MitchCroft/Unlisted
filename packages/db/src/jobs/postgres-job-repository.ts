@@ -14,7 +14,7 @@ import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { PostgresQueryError } from '../postgres-errors.js';
 import type { PostgresDatabase } from '../postgres.js';
 import * as schema from '../schema/postgres.js';
-import { counted, ended, fromRow, nextInTurn, queued, started } from './job-row.js';
+import { counted, ended, fromRow, nextInTurn, queued, started, unchanged } from './job-row.js';
 
 const { job } = schema;
 
@@ -47,6 +47,16 @@ export class PostgresJobRepository implements JobRepository {
       if (startsSecondJob(error)) return undefined;
       throw error;
     }
+  }
+
+  async tryToSave(except: JobClaim['except']): Promise<boolean> {
+    // One that another process is claiming is skipped here too, so nothing is written to a running job.
+    const saved = await this.db
+      .update(job)
+      .set(unchanged)
+      .where(eq(job.id, nextInTurn(except, sql`for update of waiting skip locked`)))
+      .returning({ id: job.id });
+    return saved.length > 0;
   }
 
   async listRunning(): Promise<readonly RunningJob[]> {

@@ -97,6 +97,38 @@ describe.skipIf(serverUrl === undefined)('[isolation-rule-4] real Postgres serve
     });
   });
 
+  it('tries whether changes are saved only with a job that no other process is claiming', async () => {
+    await withThreeProcesses(async (one, two) => {
+      const repository = createJobRepository(two);
+      await repository.add(waitingJob('job-ann', ann));
+      await repository.add(waitingJob('job-ben', ben));
+      await one.db.transaction(async (transaction) => {
+        const other = createJobRepository({ ...one, db: transaction });
+        await other.claimNext(claimAs('mark'));
+        // It answers at once. The next job is written, and then there is none left to write.
+        expect(await repository.tryToSave([])).toBe(true);
+        expect(await repository.tryToSave([ben])).toBe(false);
+      });
+      expect(await repository.listRunning()).toEqual([{ id: 'job-ann', mark: 'mark', beat: 0 }]);
+    });
+  });
+
+  it('holds up no claim for others while a try is not finished', async () => {
+    await withThreeProcesses(async (one, two) => {
+      const repository = createJobRepository(two);
+      await repository.add(waitingJob('job-ann', ann));
+      await repository.add(waitingJob('job-ann-later', ann));
+      await repository.add(waitingJob('job-ben', ben));
+      await one.db.transaction(async (transaction) => {
+        const other = createJobRepository({ ...one, db: transaction });
+        expect(await other.tryToSave([])).toBe(true);
+        expect((await repository.claimNext(claimAs('mark')))?.id).toBe('job-ben');
+        expect(await repository.claimNext(claimAs('mark'))).toBeUndefined();
+      });
+      expect((await repository.claimNext(claimAs('mark')))?.id).toBe('job-ann');
+    });
+  });
+
   it('starts nothing when two jobs of a person were queued at the same moment and both look first', async () => {
     await withThreeProcesses(async (one, two) => {
       const repository = createJobRepository(two);
