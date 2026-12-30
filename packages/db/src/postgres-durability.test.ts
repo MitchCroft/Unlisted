@@ -12,6 +12,10 @@ async function logOfAStart(client: PGlite): Promise<readonly LogEntry[]> {
   await expect(preparePostgres(connectPglite(client), options)).resolves.toMatchObject({
     dialect: 'postgres',
   });
+  // Every warning here is about the same problem, with the same way to fix it.
+  for (const { fields } of logger.entries) {
+    expect(fields).toHaveProperty('problemCode', 'DATABASE-03');
+  }
   return logger.entries;
 }
 
@@ -47,7 +51,7 @@ const withFsync = (client: PGlite): PGlite =>
     return { ...answer, rows };
   });
 
-describe('[postgres-durability] a start on Postgres', () => {
+describe('[postgres-durability] [error-codes] a start on Postgres', () => {
   it('warns once, with what can happen and what helps, when Postgres may lose its last changes', async () => {
     const client = await emptyPostgres();
     await client.exec('SET synchronous_commit = off');
@@ -132,7 +136,7 @@ describe('[postgres-durability] a start on Postgres', () => {
       const expected = {
         level: 'warn',
         message: expect.stringContaining('could not be read') as string,
-        fields: { error: 'no answer in time', limitMs: 50 },
+        fields: { problemCode: 'DATABASE-03', error: 'no answer in time', limitMs: 50 },
       };
       expect(entries).toEqual([expected]);
       answerLate();
@@ -176,6 +180,6 @@ describe('[postgres-durability] a start on Postgres', () => {
     const entries = await logOfAStart(client);
     expect(entries).toHaveLength(1);
     expect(entries[0]?.message).toContain('could not be read');
-    expect(entries[0]?.fields).toEqual({});
+    expect(entries[0]?.fields).toEqual({ problemCode: 'DATABASE-03' });
   });
 });
