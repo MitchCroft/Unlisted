@@ -23,6 +23,7 @@ import {
 } from './migrations.js';
 import { warnIfChangesCanBeLost } from './postgres-durability.js';
 import { PostgresQueryError, connectionTimeout, keepValuesOutOfErrors } from './postgres-errors.js';
+import { QueryLimit } from './postgres-query-limit.js';
 import * as schema from './schema/postgres.js';
 
 export type PostgresDatabase = PgDatabase<PgQueryResultHKT, typeof schema>;
@@ -77,6 +78,12 @@ const START_LOCK = 7_112_026;
 const CONNECTION_LIMIT_MS = 30_000;
 
 /**
+ * How long to wait for the answer to one query. Migrations, everything before them and the wait for
+ * another start have no limit, because they can take long.
+ */
+const QUERY_LIMIT_MS = 60_000;
+
+/**
  * How long a connection may be quiet before the system checks whether the other side still answers,
  * so that a query does not wait for a server that is gone. It does not limit a slow query: a server
  * that is still working answers the check.
@@ -126,16 +133,19 @@ class LimitedPool extends pg.Pool {
   }
 }
 
-/** Tests pass a shorter limit. */
+/** Tests pass shorter limits. */
 export function connectPostgres(
   connectionString: string,
   logger: Logger,
   connectionLimitMs = CONNECTION_LIMIT_MS,
+  queryLimitMs = QUERY_LIMIT_MS,
 ): PostgresConnection {
   const pool = new LimitedPool(connectionString, connectionLimitMs);
+  const queryLimit = new QueryLimit(queryLimitMs, logger);
   // Losing a connection that has no listener would stop the whole process. The pool only listens while
   // a connection is idle, so each one gets a listener for as long as it lives.
   pool.on('connect', (client) => {
+    queryLimit.apply(client);
     let reported = false;
     client.on('error', () => {
       // One loss can show twice: as the server's last message, and as the end of the connection.
@@ -164,6 +174,7 @@ export function connectPostgres(
     db,
     exclusively: async (work) => {
       const client = await pool.connect();
+      queryLimit.lift(client);
       try {
         const session = drizzle(client, { schema });
         keepValuesOutOfErrors(session);

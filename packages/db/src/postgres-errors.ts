@@ -47,6 +47,7 @@ export class PostgresQueryError extends Error {
 }
 
 const connectionTimeouts = new WeakSet<Error>();
+const unanswered = new WeakSet<Error>();
 
 /**
  * For work that was never sent, because it got no connection in time. It is a plain error without a
@@ -55,6 +56,13 @@ const connectionTimeouts = new WeakSet<Error>();
 export function connectionTimeout(what: string, limitMs: number): Error {
   const error = new Error(`${what} within ${String(limitMs / 1000)} seconds`);
   connectionTimeouts.add(error);
+  return error;
+}
+
+/** For a query that was sent and got no answer in time. A change can have been saved all the same. */
+export function noAnswer(limitMs: number): Error {
+  const error = new Error(`no answer within ${String(limitMs / 1000)} seconds`);
+  unanswered.add(error);
   return error;
 }
 
@@ -82,15 +90,16 @@ function withoutValues(error: unknown, canSave: boolean, query?: string): Postgr
   const severity = text('severity');
   // Only the server names these. On any other error they can be anything.
   const name = (property: string) => (severity === undefined ? undefined : text(property));
-  const timeout = reason instanceof Error && connectionTimeouts.has(reason) ? reason : undefined;
+  const wasNeverSent = reason instanceof Error && connectionTimeouts.has(reason);
+  const isOwn = wasNeverSent || (reason instanceof Error && unanswered.has(reason));
   return new PostgresQueryError(
     fromDrizzle ? error.query : query,
     code,
     name('table'),
     name('column'),
     name('constraint'),
-    canSave && timeout === undefined && !refused(code, severity),
-    timeout?.message,
+    canSave && !wasNeverSent && !refused(code, severity),
+    isOwn ? reason.message : undefined,
   );
 }
 

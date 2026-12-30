@@ -20,10 +20,10 @@
 
 **A database that does not answer.** The case to prepare for is a database that answers what only reads and holds up every change. So does Postgres while the standby server that it has to wait for is away.
 
-- Every call gets 10 seconds. After that the log says so once, and the process goes on. The call cannot be taken back, and keeps its connection until it is answered.
+- Every call gets 10 seconds. After that the log says so once, and the process goes on. The call keeps its connection until it is answered, or until the limit of 60 seconds for each Postgres query closes that connection ([0006](0006-database-drizzle.md), #270). A change that was cut off in this way may have been saved.
 - The queue never has more than three calls without an answer. The app has ten connections to Postgres, so the rest of it goes on. When three are out, the next call waits up to 10 seconds for its turn, and is then not sent. A claim that is still waiting when the app stops is not sent either, so its job stays in the queue.
 - A claim that got no answer keeps one of the two places for running jobs. When the answer comes, the job starts, however late that is: before each start the process asks whether the job is still its own. It does not start beside an earlier job of the same person that still goes on in this process.
-- After a claim without an answer, the next one waits 10 seconds, then twice as long each time, up to 5 minutes. Before it, the process checks with a call that only reads whether the database answers at all. Where every change is answered, but always too late, each claim costs a job that fails without having run.
+- After a claim without an answer, the next one waits 10 seconds, then twice as long each time, up to 5 minutes. Before it, the process checks with a call that only reads whether the database answers at all. Where every change is answered too late, or is cut off by the limit, each claim costs a job that fails without having run: up to 6 in the first 10 minutes, and then about 12 an hour (#342).
 - The check of the right to manage the person asks two questions, so it gets 20 seconds. If that is not enough, it is tried once more, and then the job fails. It is not tried for longer, because each try without an answer keeps one of the three calls, and a job that runs needs one for its signs of life.
 - After 5 minutes in which some of the queue's work has failed each time, the log says so as an error, and names that work. It advises to start the app again only when no job is running, because that would cut the job off.
 
@@ -46,7 +46,8 @@
   In the last two cases the job shows as running until then. Other people's jobs start at once.
 
 - A job is claimed once and never goes back to the queue. So a job whose claim was cut off, or whose start the database does not confirm within a minute, fails without having run, and the person has to start it again.
-- Two claims whose answers never come, on connections that stay open, stop new starts until the app is started again. Three such calls of any kind stop the whole queue: no job can then give a sign of life, so the running ones are told to stop after a minute. The log says so after 5 minutes. A time limit for each query would end that (#270).
+- Two claims whose answers never come stop new starts, and three such calls of any kind stop the whole queue, until the limit for each query cuts them off after 60 seconds. Then the queue goes on by itself. A job that was running may have been told to stop by then, because it had no confirmed sign of life for a minute.
+- What the limit cuts off does no harm. A sign of life that was saved without the app knowing only makes other processes wait a little longer. An end is saved again until the database answers. A claim is taken for abandoned after 2 minutes, and its job counts as failed.
 - A handler that takes no notice of being told to stop keeps its person locked for as long as it runs. It gives up its place, so other people's jobs go on, and the log says so. Only starting the app again ends that.
 - All processes on one database have to use the same interval.
 
