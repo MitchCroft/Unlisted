@@ -157,6 +157,66 @@ describe.skipIf(serverUrl === undefined)(
       });
     });
 
+    it('[consent] has none after it was taken back, whatever else happens at the same moment', async () => {
+      await withProcesses(async (...databases) => {
+        const [one, two, three] = databases.map(createPersonRepository) as Three<PersonRepository>;
+        const { profile } = newPerson(ann);
+        const agreed = consentBy(owner.accountId);
+        await one.add(newPerson(ann, { owner: owner.accountId, consent: agreed }));
+        let ends = 0;
+        for (let round = 1; round <= ROUNDS; round += 1) {
+          const { profileVersion = 0 } = (await one.find(ann)) ?? {};
+          const ended = { by: owner.accountId, at: APP.clock.now() };
+          const answers = await Promise.all([
+            one.takeBackConsent(ann, ended),
+            two.addConsent(ann, profileVersion, consentBy(owner.accountId, { wording: 'Late' })),
+            three.takeBackConsent(ann, ended),
+            two.changeProfile(ann, profileVersion, {
+              profile: { ...profile, city: `City ${String(round)}` },
+              consent: consentBy(owner.accountId, { wording: 'Late' }),
+            }),
+            three.changeSettings(ann, { displayName: `Name ${String(round)}` }),
+          ]);
+          const now = await one.find(ann);
+          expect(now?.consent).toBeUndefined();
+          expect(now?.displayName).toBe(`Name ${String(round)}`);
+          ends += [answers[0], answers[2]].filter(Boolean).length;
+          expect(ends).toBeGreaterThanOrEqual(round);
+          expect(await two.addConsent(ann, now?.profileVersion ?? 0, agreed)).toBe(true);
+          expect((await three.find(ann))?.consent).toMatchObject({ wording: agreed.wording });
+        }
+        const history = await one.listConsents(ann);
+        expect(history.filter(({ takenBack }) => takenBack !== undefined)).toHaveLength(ends);
+      });
+    });
+
+    it('[consent] shows a history that fits together while it changes', async () => {
+      await withProcesses(async (...databases) => {
+        const [one, two, three] = databases.map(createPersonRepository) as Three<PersonRepository>;
+        const agreed = consentBy(owner.accountId);
+        await one.add(newPerson(ann, { owner: owner.accountId, consent: agreed }));
+        let isOver = false;
+        const changes = async (): Promise<void> => {
+          for (let round = 1; round <= ROUNDS; round += 1) {
+            await one.takeBackConsent(ann, { by: owner.accountId, at: APP.clock.now() });
+            await one.addConsent(ann, round + 1, agreed);
+          }
+          isOver = true;
+        };
+        const reads = async (repository: PersonRepository): Promise<void> => {
+          while (!isOver) {
+            const history = await repository.listConsents(ann);
+            // Each was taken back before the next one was given.
+            const open = history.filter(({ takenBack }) => takenBack === undefined);
+            expect(open.length).toBeLessThanOrEqual(1);
+            expect((await repository.find(ann))?.profile).toBeDefined();
+          }
+        };
+        await Promise.all([changes(), reads(two), reads(three)]);
+        expect(await one.listConsents(ann)).toHaveLength(ROUNDS + 1);
+      });
+    });
+
     it('[isolation-rule-1] never takes a person back whose folder is recorded at the same moment', async () => {
       await withProcesses(async (one, two) => {
         const repository = createPersonRepository(one);
