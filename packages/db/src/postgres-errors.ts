@@ -115,15 +115,16 @@ function withoutValues(error: unknown, canSave: boolean, query?: string): Postgr
 /** These only come while connecting, so the query was never sent. 57P03 is a server still starting. */
 const NEVER_CONNECTED = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', '57P03'];
 
+/** Whether the query was never sent, or was turned down, so that nothing of it was saved. */
+const refused = (code: string | undefined, severity: string | undefined): boolean =>
+  (code !== undefined && NEVER_CONNECTED.includes(code)) || wasTurnedDown(code, severity);
+
 /**
- * Whether the query was never sent, or the server itself turned it down and carried on, so nothing of
- * it was saved. Only the server gives a severity. The two kinds of code in the last line are for a
- * connection that failed or was ended.
+ * Whether the server itself turned the query down and carried on. Only the server gives a severity.
+ * The two kinds of code in the last line are for a connection that failed or was ended.
  */
-function refused(code: string | undefined, severity: string | undefined): boolean {
-  if (code === undefined) return false;
-  if (NEVER_CONNECTED.includes(code)) return true;
-  if (severity === undefined) return false;
+export function wasTurnedDown(code: string | undefined, severity: string | undefined): boolean {
+  if (code === undefined || severity === undefined) return false;
   return !['FATAL', 'PANIC'].includes(severity) && !/^(08|57P)/.test(code);
 }
 

@@ -13,6 +13,9 @@ export const PROBLEM_CODES = {
   // Anything without a code of its own. The log entry says where it happened.
   'APP-01': 'Something went wrong that has no code of its own',
 
+  // The database while the app runs.
+  'DATABASE-01': 'Postgres does not let Unlisted set the isolation level',
+
   // The start of the server: its settings, the database, and where it listens.
   'START-01': 'A setting that Unlisted needs is missing',
   'START-02': 'A file that a setting names cannot be read',

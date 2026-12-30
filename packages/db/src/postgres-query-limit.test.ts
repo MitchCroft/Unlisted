@@ -93,6 +93,11 @@ describe('[query-limit] a Postgres server that takes queries and never answers',
       socket.on('data', (data: Buffer) => {
         const text = data.toString('latin1');
         if (text.startsWith('X')) return;
+        // What the app asks on each new connection is not what these tests are about.
+        if (text.includes('default_transaction_isolation')) {
+          socket.write(DONE);
+          return;
+        }
         queries.push(text);
         if (!unanswered.some((part) => text.includes(part))) socket.write(DONE);
       });

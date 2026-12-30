@@ -23,6 +23,7 @@ import {
 } from './migrations.js';
 import { warnIfChangesCanBeLost } from './postgres-durability.js';
 import { PostgresQueryError, connectionTimeout, keepValuesOutOfErrors } from './postgres-errors.js';
+import { IsolationLevel, NO_ANSWER } from './postgres-isolation.js';
 import { QueryLimit } from './postgres-query-limit.js';
 import * as schema from './schema/postgres.js';
 
@@ -97,12 +98,19 @@ class LimitedPool extends pg.Pool {
   constructor(
     connectionString: string,
     private readonly limitMs: number,
+    isolation: IsolationLevel,
   ) {
     super({
       connectionString,
       connectionTimeoutMillis: limitMs,
       keepAlive: true,
       keepAliveInitialDelayMillis: KEEP_ALIVE_AFTER_MS,
+      // Each new connection gets through this before anybody gets the connection.
+      verify: (client, done) => {
+        isolation.setOn(client).then(() => {
+          done();
+        }, done);
+      },
     });
   }
 
@@ -123,7 +131,7 @@ class LimitedPool extends pg.Pool {
   /** The driver tells its time limits apart from other failures only by their messages. */
   private explain<Failure>(error: Failure): Failure | Error {
     const message = error instanceof Error ? error.message : undefined;
-    if (message === 'Connection terminated due to connection timeout') {
+    if (message === 'Connection terminated due to connection timeout' || message === NO_ANSWER) {
       return connectionTimeout('no connection to Postgres', this.limitMs);
     }
     if (message === 'timeout exceeded when trying to connect') {
@@ -140,7 +148,8 @@ export function connectPostgres(
   connectionLimitMs = CONNECTION_LIMIT_MS,
   queryLimitMs = QUERY_LIMIT_MS,
 ): PostgresConnection {
-  const pool = new LimitedPool(connectionString, connectionLimitMs);
+  const isolation = new IsolationLevel(connectionLimitMs, logger);
+  const pool = new LimitedPool(connectionString, connectionLimitMs, isolation);
   const queryLimit = new QueryLimit(queryLimitMs, logger);
   // Losing a connection that has no listener would stop the whole process. The pool only listens while
   // a connection is idle, so each one gets a listener for as long as it lives.

@@ -26,7 +26,9 @@ const refusal = (severity: string, code: string): Buffer =>
 /** What the level does needs a real server: see `postgres-server.test.ts`. */
 describe('[database-version] a server or a pooler that is asked for the isolation level', () => {
   const sockets = new Set<Socket>();
-  /** What was sent on each connection, in order. */
+  /** What the app sent to log in, for each connection. */
+  let logins: string[] = [];
+  /** What was sent on each connection after that, in order. */
   let sent: string[][] = [];
   let answerToSet = (socket: Socket): void => void socket.write(DONE);
   const server = createServer((socket) => {
@@ -34,7 +36,8 @@ describe('[database-version] a server or a pooler that is asked for the isolatio
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
     socket.on('error', () => undefined);
-    socket.once('data', () => {
+    socket.once('data', (login) => {
+      logins.push(login.toString('latin1'));
       sent.push(own);
       socket.write(LOGGED_IN);
       socket.on('data', (data) => {
@@ -51,6 +54,7 @@ describe('[database-version] a server or a pooler that is asked for the isolatio
   let url = '';
 
   beforeEach(async () => {
+    logins = [];
     sent = [];
     answerToSet = (socket) => void socket.write(DONE);
     logger = new RecordingLogger();
@@ -97,6 +101,8 @@ describe('[database-version] a server or a pooler that is asked for the isolatio
       await exclusively(({ db: session }) => session.execute('third'));
       await db.transaction((transaction) => transaction.execute('fourth'));
     });
+    // Not as an option of the login, because PgBouncer refuses the whole connection then.
+    for (const login of logins) expect(login).not.toMatch(/options|isolation/);
     expect(sent.map(([first]) => first)).toEqual([SET, SET]);
     expect(sent.flat().filter((query) => query === SET)).toHaveLength(2);
     expect(sent[0]?.slice(1, 3)).toEqual(['first', 'second']);
@@ -130,11 +136,11 @@ describe('[database-version] a server or a pooler that is asked for the isolatio
       expect(start.message).toBe('no connection to Postgres within 0.3 seconds');
 
       keepValuesOutOfErrors(db);
-      for (const work of [
+      const work = [
         db.execute('first'),
         db.transaction((transaction) => transaction.execute('first')),
-      ]) {
-        const error = await failureOf(work);
+      ];
+      for (const error of await Promise.all(work.map(failureOf))) {
         expect(error).toBeInstanceOf(PostgresQueryError);
         expect(error).toMatchObject({ outcomeUnknown: false });
         expect(error.message).toContain('failed (no connection to Postgres within 0.3 seconds)');
@@ -150,21 +156,23 @@ describe('[database-version] a server or a pooler that is asked for the isolatio
 
   it.each([
     // What PgBouncer says when it cannot get to the server behind it.
-    ['is ended by the other side', (socket: Socket) => void socket.end(refusal('FATAL', '08P01'))],
-    ['is ended for a restart', (socket: Socket) => void socket.end(refusal('FATAL', '57P01'))],
-    ['is lost', (socket: Socket) => void socket.destroy()],
-  ])('sends no work on a connection that %s, and makes a new one', async (_case, lose) => {
+    ['is ended by a pooler', '08P01', (one: Socket) => one.end(refusal('FATAL', '08P01'))],
+    ['is ended for a restart', '57P01', (one: Socket) => one.end(refusal('FATAL', '57P01'))],
+    ['is lost', undefined, (one: Socket) => one.destroy()],
+  ])('sends no work on a connection that %s, and makes a new one', async (_case, code, lose) => {
     answerToSet = lose;
     await withConnection(async ({ db }) => {
       keepValuesOutOfErrors(db);
-      expect(await failureOf(db.execute('first'))).toBeInstanceOf(PostgresQueryError);
+      const error = await failureOf(db.execute('first'));
+      expect(error).toBeInstanceOf(PostgresQueryError);
+      expect(error).toMatchObject({ code });
       expect(sent).toEqual([[SET]]);
       answerToSet = (socket) => void socket.write(DONE);
       await db.execute('second');
       expect(sent).toEqual([[SET], [SET, 'second']]);
     });
-    expect(logger.entries).toEqual([
-      { level: 'warn', message: 'Lost a Postgres connection', fields: {} },
-    ]);
+    // With a code, the failed work says enough.
+    const loss = { level: 'warn', message: 'Lost a Postgres connection', fields: {} };
+    expect(logger.entries).toEqual(code === undefined ? [loss] : []);
   });
 });

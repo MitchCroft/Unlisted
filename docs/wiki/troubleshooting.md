@@ -2,7 +2,7 @@
 
 When Unlisted meets a problem that you can do something about, it gives a short code, such as `START-07`. Search this page for the code. Each entry says what it means, how to check and how to fix it.
 
-There is no released version yet, so this page grows with the app. So far it covers what stops the start of the server. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
+There is no released version yet, so this page grows with the app. So far it covers what stops the start of the server, and one problem with Postgres. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
 
 ## Find the code
 
@@ -44,6 +44,26 @@ After a change, run `docker compose up -d`. A plain restart does not read the fi
 **How to check.** `message` in the same entry says what failed. Look at the entries just before it too. If it began after you changed something, look at that first.
 
 **How to fix it.** If nothing explains it, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new. Give the entry from the log and what happened before it. Leave out names, addresses and passwords.
+
+## The database
+
+### DATABASE-01: Postgres does not let Unlisted set the isolation level
+
+**What it means.** The isolation level says how Postgres treats changes that come at the same moment. Unlisted asks for `read committed` on each connection, and something refused that. Postgres itself allows it to everybody, so it is most likely a pooler or a proxy between the two. The app goes on with the level that Postgres gives it. Nearly always that is `read committed` too, and then nothing is wrong. With another level, a change can fail with `40001` in the log. Nothing of it is saved, and it works when you try again.
+
+**How to check.** Ask for the level, with the same address as the app but without the password:
+
+```sh
+psql "postgres://user@127.0.0.1:5432/unlisted" -c "show default_transaction_isolation"
+```
+
+**How to fix it.** If the answer is not `read committed`, set it for the database. The owner of the database can do that:
+
+```sql
+ALTER DATABASE unlisted SET default_transaction_isolation = 'read committed';
+```
+
+If the answer is still another one, it is set for the user, which counts more. Then do the same with `ALTER ROLE` and the name of the user. Start the app again afterwards. The entry in the log keeps coming, once for each start, for as long as something refuses.
 
 ## Starting the server
 

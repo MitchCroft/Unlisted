@@ -936,6 +936,11 @@ class BreakableNetwork {
     };
     let loseTheAnswer = false;
     app.on('data', (data) => {
+      // What the app asks on each new connection is passed on. It holds the word `commit` too.
+      if (data.includes('default_transaction_isolation')) {
+        server.write(data);
+        return;
+      }
       if (this.withoutAnswer !== undefined && data.includes(this.withoutAnswer)) return;
       if (this.loseAt === undefined || !data.includes(this.loseAt.sql)) server.write(data);
       else if (this.loseAt.when === 'before') lose();
@@ -1589,9 +1594,10 @@ describe.skipIf(serverUrl === undefined)('[database-version] a server with anoth
         expect(new Set(all.flat().map((each) => each.process)).size).toBe(10);
         expect(new Set(all.flat().map((each) => each.level))).toEqual(new Set(['read committed']));
 
-        await db.execute(sql`select pg_terminate_backend(pid) from pg_stat_activity
-          where datname = current_database() and pid <> pg_backend_pid()`);
-        await expect(db.execute('select pg_terminate_backend(pg_backend_pid())')).rejects.toThrow();
+        // Each of them ends its own connection, so none is left.
+        const ends = all.map(() => db.execute('select pg_terminate_backend(pg_backend_pid())'));
+        const ended = await Promise.allSettled(ends);
+        expect(new Set(ended.map(({ status }) => status))).toEqual(new Set(['rejected']));
         const [later] = await db.select({ level, process }).from(nothing);
         expect(later?.level).toBe('read committed');
         expect(all.flat().map((each) => each.process)).not.toContain(later?.process);
