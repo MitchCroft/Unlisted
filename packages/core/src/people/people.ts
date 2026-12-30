@@ -22,7 +22,7 @@ import type {
   StartingSet,
 } from './person.js';
 import { Problems, checkLine, type PersonProblem } from './problems.js';
-import { checkProfile, isSameProfile, seen } from './profile.js';
+import { checkProfile, isSameProfile } from './profile.js';
 
 export interface PeopleParts {
   readonly repository: PersonRepository;
@@ -426,7 +426,7 @@ function checkSettings(given: Partial<PersonSettings>): SettingsCheck {
   const problems = new Problems();
   const { displayName, startingSet, reviewMode } = given;
   const name = checkLine(displayName, 'displayName', problems);
-  if (displayName !== undefined && seen(name ?? '') === '' && problems.list.length === 0) {
+  if (displayName !== undefined && name === undefined && problems.list.length === 0) {
     problems.add('displayName', 'emptyName');
   }
   if (startingSet !== undefined && !STARTING_SETS.includes(startingSet)) {

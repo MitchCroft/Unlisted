@@ -29,7 +29,7 @@ const MAX_LENGTH = 200;
 /**
  * One line of text, without the spaces around it and with single ones inside. The invisible marks for
  * the direction of writing come along when an address is copied, and upstream takes them out as well.
- * Undefined when it is empty, or refused.
+ * Undefined when there is nothing to read in it, or when it is refused.
  */
 export function checkLine(
   value: unknown,
@@ -51,8 +51,18 @@ export function checkLine(
     problems.add(field, 'hiddenCharacter');
     return undefined;
   }
-  return tidySpaces(text) || undefined;
+  return isBlank(text) ? undefined : tidySpaces(text);
 }
 
+/**
+ * What somebody can see of a line of text. Left out are the characters that only format a text, and those
+ * that Unicode says to show as nothing (`DI`), some of which are letters and marks. A name keeps them,
+ * because some languages need them.
+ */
+export const seen = (text: string): string => tidySpaces(text.replace(/[\p{Cf}\p{DI}]/gu, ''));
+
+/** The empty braille pattern shows as a gap too, but Unicode counts it as something to see. */
+const isBlank = (text: string): boolean => seen(text.replace(/\u2800/g, '')) === '';
+
 /** Without the spaces around it, and with single ones inside. */
-export const tidySpaces = (text: string): string => text.replace(/\s+/g, ' ').trim();
+const tidySpaces = (text: string): string => text.replace(/\s+/g, ' ').trim();
