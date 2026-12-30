@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { connect, createServer, type AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { connect, createServer, Server, type AddressInfo } from 'node:net';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asAccountId, asPersonId, type AccountId } from '@unlisted/core';
 import { openDatabase } from '@unlisted/db';
@@ -12,7 +12,7 @@ import {
   RecordingLogger,
   SequentialIdGenerator,
 } from '@unlisted/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadConfig, type AppConfig } from './config.js';
 import { startServer, type RunningServer, type ServerParts } from './start-server.js';
 
@@ -33,18 +33,21 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const server of running) await server.stop();
   await rm(folder, { recursive: true, force: true });
 });
 
-function configFor(databaseUrl: string, port = 0): AppConfig {
-  return loadConfig({
+/** Port 0 is any free port. Only tests can ask for that: the setting does not take it. */
+function configFor(databaseUrl: string, port = 0, listenAddress?: string): AppConfig {
+  const config = loadConfig({
     BASE_URL: 'http://localhost:3000',
     DATA_ROOT: folder,
     SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
     DATABASE_URL: databaseUrl,
-    PORT: String(port),
+    LISTEN_ADDRESS: listenAddress,
   });
+  return { ...config, port };
 }
 
 function parts(open: ServerParts['openDatabase'] = openDatabase): ServerParts {
@@ -205,6 +208,146 @@ describe('[deployment] the server and its database', () => {
     } finally {
       await new Promise((resolve) => other.close(resolve));
     }
+  });
+});
+
+describe('[network-exposure] the server listens where LISTEN_ADDRESS says', () => {
+  const answers = (host: string, server: RunningServer): Promise<unknown> =>
+    fetch(`http://${host}:${new URL(server.address).port}/healthz`).then(
+      (response) => response.status,
+      (error: unknown) => ((error as Error).cause as NodeJS.ErrnoException).code,
+    );
+
+  // On Linux every address that starts with 127 is this machine, so one can stand for another
+  // interface. Elsewhere only 127.0.0.1 is.
+  it.skipIf(process.platform !== 'linux')('on that address and on no other', async () => {
+    const one = await start(configFor('sqlite::memory:', 0, '127.0.0.1'));
+    expect(await answers('127.0.0.1', one)).toBe(200);
+    expect(await answers('127.0.0.2', one)).toBe('ECONNREFUSED');
+
+    const every = await start(configFor('sqlite::memory:'));
+    expect(await answers('127.0.0.1', every)).toBe(200);
+    expect(await answers('127.0.0.2', every)).toBe(200);
+  });
+
+  const hasIpv6 = Object.values(networkInterfaces())
+    .flat()
+    .some((found) => found?.address === '::1');
+
+  it.skipIf(!hasIpv6)('also on an IPv6 address', async () => {
+    const one = await start(configFor('sqlite::memory:', 0, '::1'));
+    expect(await answers('[::1]', one)).toBe(200);
+    expect(await answers('127.0.0.1', one)).toBe('ECONNREFUSED');
+
+    const every = await start(configFor('sqlite::memory:', 0, '::'));
+    expect(await answers('[::1]', every)).toBe(200);
+    expect(await answers('127.0.0.1', every)).toBe(200);
+  });
+
+  it.each([
+    [undefined, 'every interface'],
+    ['0.0.0.0', 'every interface'],
+    ['127.0.0.1', 'this machine only'],
+  ])('and says so without the address when it is %s', async (address, listensOn) => {
+    await start(configFor('sqlite::memory:', 0, address));
+    expect(logger.entries.at(-1)).toEqual({
+      level: 'info',
+      message: 'Unlisted server started',
+      fields: { port: 0, listensOn },
+    });
+  });
+
+  it.each([
+    ['192.0.2.10', 'the interface in LISTEN_ADDRESS'],
+    ['2001:db8::10', 'the interface in LISTEN_ADDRESS'],
+    ['fe80::10%eth0', 'the interface in LISTEN_ADDRESS'],
+    ['::ffff:192.0.2.10', 'the interface in LISTEN_ADDRESS'],
+    ['::', 'every interface'],
+    ['0:0:0:0:0:0:0:0', 'every interface'],
+    ['::ffff:0.0.0.0', 'every interface'],
+    ['127.0.0.2', 'this machine only'],
+    ['::1', 'this machine only'],
+    ['::ffff:127.0.0.1', 'this machine only'],
+  ])('and says the same for %s, which not every machine has', async (address, listensOn) => {
+    // Listens on this machine instead, so that the start succeeds.
+    const listen = Reflect.get(Server.prototype, 'listen') as (options: object) => Server;
+    vi.spyOn(Server.prototype, 'listen').mockImplementation(function (this: Server, options) {
+      expect(options).toMatchObject({ host: address });
+      return listen.call(this, { port: 0, host: '127.0.0.1' });
+    });
+    await start(configFor('sqlite::memory:', 0, address));
+    expect(logger.entries.at(-1)?.fields).toEqual({ port: 0, listensOn });
+    expect(logger.contains(address)).toBe(false);
+  });
+});
+
+describe('[deployment] a server that cannot listen says what to check', () => {
+  /** What the system answers. Its own error repeats the address. */
+  function refuseToListen(code: string): void {
+    vi.spyOn(Server.prototype, 'listen').mockImplementation(function (this: Server) {
+      const error = new Error(`listen ${code}: made-up text 192.0.2.10:3000`);
+      const details = { code, syscall: 'listen', address: '192.0.2.10', port: 3000 };
+      process.nextTick(() => this.emit('error', Object.assign(error, details)));
+      return this;
+    });
+  }
+
+  const ADDRESS =
+    'The server cannot listen on the address in LISTEN_ADDRESS (CODE), because this machine does ' +
+    'not have it. Inside a container, use an address of the container, or 0.0.0.0 for all of them';
+
+  it.each([
+    [
+      'EADDRINUSE',
+      'The server cannot listen on the port in PORT (EADDRINUSE), because another program uses ' +
+        'it. Stop that program, or choose another port',
+    ],
+    [
+      'EACCES',
+      'The server is not allowed to listen on the port in PORT (EACCES). Ports below 1024 often ' +
+        'need special rights: choose a higher one, such as 3000',
+    ],
+    ['EADDRNOTAVAIL', ADDRESS.replace('CODE', 'EADDRNOTAVAIL')],
+    // IPv6 is turned off.
+    ['EAFNOSUPPORT', ADDRESS.replace('CODE', 'EAFNOSUPPORT')],
+    // An address that starts with fe80, without the name of its interface.
+    ['EINVAL', 'The server cannot listen (EINVAL). Check LISTEN_ADDRESS and PORT'],
+    ['EMFILE', 'The server cannot listen (EMFILE). Check LISTEN_ADDRESS and PORT'],
+    ['made-up code', 'The server cannot listen. Check LISTEN_ADDRESS and PORT'],
+  ])('for %s, without the address', async (code, message) => {
+    refuseToListen(code);
+    const error = await failedStart(configFor('sqlite::memory:', 3000, '192.0.2.10'));
+    expect(error.message).toBe(message);
+    expect(everythingSaid(error)).not.toMatch(/made-up|192\.0\.2/);
+    expect(logger.entries.map((entry) => entry.message)).not.toContain('Unlisted server started');
+  });
+
+  it('for a port that another program really uses', async () => {
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    const { port } = other.address() as AddressInfo;
+    try {
+      const error = await failedStart(configFor('sqlite::memory:', port, '127.0.0.1'));
+      expect(error.message).toContain('port in PORT (EADDRINUSE)');
+      expect(everythingSaid(error)).not.toMatch(new RegExp(`127\\.0|${String(port)}`));
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
+  });
+
+  it('for an address that this machine really does not have', async () => {
+    const error = await failedStart(configFor('sqlite::memory:', 0, '203.0.113.77'));
+    expect(error.message).toContain('address in LISTEN_ADDRESS (EADDRNOTAVAIL)');
+    expect(everythingSaid(error)).not.toContain('203.0');
+  });
+
+  it('but does not blame the settings for a problem that has nothing to do with them', async () => {
+    const other = new Error('another problem');
+    vi.spyOn(Server.prototype, 'listen').mockImplementation(function (this: Server) {
+      process.nextTick(() => this.emit('error', other));
+      return this;
+    });
+    expect(await failedStart(configFor('sqlite::memory:'))).toBe(other);
   });
 });
 
