@@ -1,9 +1,12 @@
 import { once } from 'node:events';
+import fs from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, Server, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import type * as Core from '@unlisted/core';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import type { ServerParts } from './start-server.js';
 
 /** All data is synthetic. */
 const SECRET_KEY = Buffer.alloc(32, 7).toString('base64');
@@ -37,6 +40,7 @@ afterEach(() => {
 interface Run {
   readonly exitCode: unknown;
   readonly output: string;
+  /** Without their times, which `run` has checked. */
   readonly lines: readonly unknown[];
 }
 
@@ -49,11 +53,23 @@ async function run(env: Readonly<Record<string, string>>): Promise<Run> {
       written.push(parts.join(' '));
     });
   }
-  // Kept from the test's own process, which must neither end nor keep the signal handlers.
+  for (const stream of [process.stdout, process.stderr]) {
+    vi.spyOn(stream, 'write').mockImplementation((text) => written.push(String(text).trim()) > 0);
+    vi.spyOn(stream, 'on').mockReturnThis();
+  }
+  // The last entry before the process ends goes straight to the system.
+  const { writeSync } = fs;
+  vi.spyOn(fs, 'writeSync').mockImplementation(((fd: number, data: Uint8Array) => {
+    if (fd !== 1 && fd !== 2) return writeSync(fd, data);
+    written.push(Buffer.from(data).toString().trim());
+    return data.length;
+  }) as typeof writeSync);
+  // Kept from the test's own process, which must neither end nor keep the handlers.
   const on = vi.spyOn(process, 'on').mockReturnValue(process);
   const exit = vi.spyOn(process, 'exit').mockReturnValue(undefined as never);
 
   vi.resetModules();
+  const from = Date.now();
   await import('./main.js');
   let asked = false;
   await vi.waitFor(
@@ -71,7 +87,13 @@ async function run(env: Readonly<Record<string, string>>): Promise<Run> {
   return {
     exitCode: exit.mock.calls[0]?.[0],
     output: written.join('\n'),
-    lines: written.map((line) => JSON.parse(line) as unknown),
+    lines: written.map((line) => {
+      const { time, ...rest } = JSON.parse(line) as Record<string, unknown>;
+      expect(new Date(String(time)).toISOString()).toBe(time);
+      expect(Date.parse(String(time))).toBeGreaterThanOrEqual(from);
+      expect(Date.parse(String(time))).toBeLessThanOrEqual(Date.now());
+      return rest;
+    }),
   };
 }
 
@@ -204,6 +226,59 @@ describe('[logging] a start that failed', { timeout: 30_000 }, () => {
         message: 'Unlisted server did not start',
         error: 'RangeError',
         ...code,
+        problemCode: 'APP-01',
+      },
+    ]);
+    expect(output).not.toContain(MARKER);
+  });
+});
+
+describe('[logging] a server that does not stop cleanly', { timeout: 30_000 }, () => {
+  const MARKER = 'made-up-marker';
+
+  /** Stands in for a server that starts, and fails to stop with this error. */
+  function failToStopWith(make: (core: typeof Core) => Error): void {
+    vi.doMock('./start-server.js', () => ({
+      startServer: async (_config: unknown, { logger }: ServerParts) => {
+        const error = make(await import('@unlisted/core'));
+        logger.info('Unlisted server started');
+        return { stop: () => Promise.reject(error) };
+      },
+    }));
+    onTestFinished(() => {
+      vi.doUnmock('./start-server.js');
+    });
+  }
+
+  it('says why, in the app’s own words, and ends with an error', async () => {
+    failToStopWith(({ ProblemError }) => {
+      return new ProblemError('APP-02', 'made-up words', { error: 'RangeError', code: 'EMADEUP' });
+    });
+    const { exitCode, lines } = await run({});
+    expect(exitCode).toBe(1);
+    expect(lines.slice(1)).toEqual([
+      {
+        level: 'error',
+        message: 'Unlisted server did not stop cleanly',
+        error: 'RangeError',
+        code: 'EMADEUP',
+        reason: 'made-up words',
+        problemCode: 'APP-02',
+      },
+    ]);
+  });
+
+  it('gives only the kind of an error that nobody thought of', async () => {
+    failToStopWith(() =>
+      Object.assign(new RangeError(MARKER, { cause: new Error(MARKER) }), { reason: MARKER }),
+    );
+    const { exitCode, output, lines } = await run({});
+    expect(exitCode).toBe(1);
+    expect(lines.slice(1)).toEqual([
+      {
+        level: 'error',
+        message: 'Unlisted server did not stop cleanly',
+        error: 'RangeError',
         problemCode: 'APP-01',
       },
     ]);

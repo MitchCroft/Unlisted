@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { Server as HttpServer } from 'node:http';
 import { connect, createServer, Server, type AddressInfo, type Socket } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +20,7 @@ import {
   SequentialIdGenerator,
 } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as App from './app.js';
 import { loadConfig, type AppConfig } from './config.js';
 import { startServer, type RunningServer, type ServerParts } from './start-server.js';
 
@@ -401,17 +403,155 @@ describe('[deployment] a stop finishes within a fixed time', () => {
   });
 
   it('gives up on a database that does not close, and says so', async () => {
-    const accessRepository = new FakeAccessRepository();
     const close = (): Promise<void> => new Promise(() => undefined);
     const server = await startServer(configFor('sqlite::memory:'), {
-      ...parts(() => Promise.resolve({ accessRepository, close })),
+      ...withDatabase(close),
       stopLimits,
     });
-    const outcome = server.stop().catch((error: unknown) => String(error));
+    const outcome = server.stop().catch((error: unknown) => error);
     expect(await finishes(outcome)).toBe(true);
-    expect(await outcome).toContain('did not close in time');
+    expect(await outcome).toMatchObject({
+      message: 'The database did not close in time',
+      problemCode: 'APP-02',
+    });
   });
 });
+
+/** A server with a database that closes in this way. */
+function withDatabase(close: () => Promise<void>): ServerParts {
+  const accessRepository = new FakeAccessRepository();
+  return parts(() => Promise.resolve({ accessRepository, close }));
+}
+
+describe('[logging] a server that does not end cleanly', () => {
+  const MARKER = 'made-up-marker';
+  const stopLimits = { requestsMs: 100, closeMs: 100 };
+  const broken = (code: string): Error =>
+    Object.assign(new RangeError(MARKER, { cause: new Error(MARKER) }), { code, path: MARKER });
+  const failsToClose = (): Promise<void> => Promise.reject(broken('EMADEUP'));
+
+  async function failedStop(server: RunningServer): Promise<Error> {
+    const outcome: unknown = await server.stop().catch((error: unknown) => error);
+    if (!(outcome instanceof Error)) throw new Error('expected the stop to fail');
+    return outcome;
+  }
+
+  it('says which part did not close, and the kind of error, when the database fails', async () => {
+    const server = await startServer(configFor('sqlite::memory:'), withDatabase(failsToClose));
+    const error = await failedStop(server);
+    expect(error).toMatchObject({
+      message: 'The database could not be closed',
+      problemCode: 'APP-02',
+      origin: { error: 'RangeError', code: 'EMADEUP' },
+    });
+    expect(everythingSaid(error)).not.toContain(MARKER);
+  });
+
+  it('says so when the server fails to close, and closes the database all the same', async () => {
+    let closed = false;
+    const close = (): Promise<void> => {
+      closed = true;
+      return Promise.resolve();
+    };
+    const server = await startWithFailingHook(broken('EMADEUP'), withDatabase(close));
+    const error = await failedStop(server);
+    expect(error).toMatchObject({
+      message: 'The server could not finish its requests and close',
+      problemCode: 'APP-02',
+      origin: { error: 'RangeError', code: 'EMADEUP' },
+    });
+    expect(closed).toBe(true);
+    expect(everythingSaid(error)).not.toContain(MARKER);
+  });
+
+  it('loses neither of the two when both fail', async () => {
+    const server = await startWithFailingHook(broken('EOTHER'), withDatabase(failsToClose));
+    logger.entries.length = 0;
+    const error = await failedStop(server);
+    expect(error).toMatchObject({ origin: { code: 'EOTHER' } });
+    expect(logger.entries).toEqual([
+      {
+        level: 'error',
+        message: 'Could not close the database when the server stopped',
+        fields: {
+          error: 'RangeError',
+          code: 'EMADEUP',
+          reason: 'The database could not be closed',
+          problemCode: 'APP-02',
+        },
+      },
+    ]);
+    expect(everythingSaid(error)).not.toContain(MARKER);
+  });
+
+  const cut = 'Cut the connections that were still open when the server had to stop';
+  const stillOpen = 'The server did not close in time, although its connections were cut';
+  it.each([
+    ['only once when that was enough', true, [cut]],
+    ['and again when the server is still open', false, [cut, stillOpen]],
+  ])('warns about connections that it had to cut, %s', async (_when, isEnough, messages) => {
+    const cutAll = vi.spyOn(HttpServer.prototype, 'closeAllConnections');
+    if (!isEnough) cutAll.mockReturnValue(undefined);
+    const server = await startServer(configFor('sqlite::memory:'), {
+      ...withDatabase(() => Promise.resolve()),
+      stopLimits,
+    });
+    const socket = connect(Number(new URL(server.address).port), '127.0.0.1');
+    socket.on('error', () => undefined);
+    try {
+      await new Promise<void>((resolve) => socket.once('connect', resolve));
+      socket.write('POST /healthz HTTP/1.1\r\nHost: localhost\r\nContent-Le');
+      await fetch(`${server.address}/healthz`);
+      logger.entries.length = 0;
+      expect(await finishes(server.stop())).toBe(true);
+      expect(logger.entries).toEqual(
+        messages.map((message) => ({
+          level: 'warn',
+          message,
+          fields: { problemCode: 'APP-02' },
+        })),
+      );
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  it('gives the kind of error when a failed start cannot close the database either', async () => {
+    const taken = await start(configFor('sqlite::memory:'));
+    const port = Number(new URL(taken.address).port);
+    logger.entries.length = 0;
+    const error = await failedStart(configFor('sqlite::memory:', port), withDatabase(failsToClose));
+    expect(error).toMatchObject({ problemCode: 'START-11' });
+    expect(logger.entries.filter(({ level }) => level !== 'info')).toEqual([
+      {
+        level: 'warn',
+        message: 'Could not close the database after a failed start',
+        fields: { error: 'RangeError', code: 'EMADEUP', problemCode: 'APP-02' },
+      },
+    ]);
+    expect(everythingSaid(error)).not.toContain(MARKER);
+  });
+});
+
+/** A server with a hook of the web framework that fails with this error when the server stops. */
+async function startWithFailingHook(error: Error, using: ServerParts): Promise<RunningServer> {
+  vi.doMock('./app.js', async (original) => {
+    const real = await original<typeof App>();
+    const buildApp: typeof real.buildApp = (container) => {
+      const app = real.buildApp(container);
+      app.addHook('onClose', () => Promise.reject(error));
+      return app;
+    };
+    return { ...real, buildApp };
+  });
+  vi.resetModules();
+  try {
+    const { startServer: startOther } = await import('./start-server.js');
+    return await startOther(configFor('sqlite::memory:'), using);
+  } finally {
+    vi.doUnmock('./app.js');
+  }
+}
 
 describe('[deployment] a start that may have to wait', () => {
   it('says so before it opens the database, without the address', async () => {
