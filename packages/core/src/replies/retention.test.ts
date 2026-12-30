@@ -73,6 +73,26 @@ describe('[retention] how long content is kept', () => {
     );
   });
 
+  it('begins again when it was stored by a clock from before there were letters', () => {
+    const [first, right] = [new Date('1970-01-01T00:00:00Z'), after(1)];
+    for (const notedAt of [undefined, first]) {
+      expect(retentionStep({ storedAt: first, notedAt }, lookAt(right, 365))).toBe('start-again');
+    }
+    // Not by that clock itself, which would begin again each time.
+    const later = (days: number): Date => new Date(first.getTime() + days * 24 * 60 * 60 * 1000);
+    expect(retentionStep({ storedAt: first, notedAt: undefined }, lookAt(later(9), 365))).toBe(
+      'leave',
+    );
+    expect(retentionStep({ storedAt: first, notedAt: later(360) }, lookAt(later(366), 365))).toBe(
+      'delete',
+    );
+  });
+
+  it('can end at most 8 days too early by one look with a wrong clock', () => {
+    expect(goesOn([...every(1)].slice(0, 358).concat(4_000))).toBeUndefined();
+    expect(goesOn([...every(1)].slice(0, 359).concat(4_000))).toBe(4_000);
+  });
+
   it.each([7, 365, 36_500])('can be set to %d days', (days) => {
     expect(isKeptFor(days)).toBe(true);
   });

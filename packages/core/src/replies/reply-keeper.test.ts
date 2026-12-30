@@ -122,6 +122,15 @@ describe('[reply-text] what a look into the mailbox stores', () => {
   });
 });
 
+describe('[reply-text] a reply whose text nobody fetched, because the switch is off', () => {
+  it('says that the switch is why', async () => {
+    const { keeper, repository, first } = world();
+    await repository.stopKeeping(ann, 0);
+    await keeper.save(ann, [mail('<1@example.org>', { content: undefined })]);
+    expect((await first())?.content).toBe('switched-off');
+  });
+});
+
 describe('[untrusted-content] a mail that is odd', () => {
   it('is cut where it is very long, and says so', async () => {
     const { keeper, first } = world();
@@ -199,6 +208,21 @@ describe('[untrusted-content] a mail that is odd', () => {
 });
 
 describe('[retention] replies that are too old', () => {
+  it('have 12 months from the first look with the right clock, if it was at 1970 before', async () => {
+    const { keeper, clock, first } = world();
+    const wrongBy = START.getTime();
+    clock.advanceMs(-wrongBy);
+    await keeper.save(ann, [mail('<1@example.org>')]);
+    clock.advanceMs(wrongBy);
+    for (let day = 0; day <= 365; day += 1) {
+      await keeper.removeOld();
+      clock.advanceMs(DAY_MS);
+    }
+    expect((await first())?.content).toEqual(content());
+    await keeper.removeOld();
+    expect((await first())?.content).toBe('too-old');
+  });
+
   it('lose their text at the first look after 12 months', async () => {
     const { keeper, clock, first, logger } = world();
     await keeper.save(ann, [mail('<1@example.org>')]);

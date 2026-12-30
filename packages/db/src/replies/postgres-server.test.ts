@@ -6,7 +6,7 @@ import {
   type SeenMail,
 } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
-import { eq } from 'drizzle-orm';
+import { eq, sql, type SQL } from 'drizzle-orm';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
@@ -54,6 +54,40 @@ async function withProcesses(
   } finally {
     await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
     await admin.end();
+  }
+}
+
+/** Holds a row, as a change does that is not finished, until it is told to let go. */
+async function holdRow(
+  { database }: App,
+  row: SQL,
+): Promise<{ readonly letGo: () => void; readonly gone: Promise<void> }> {
+  const [isHeld, isDone] = [signal(), signal()];
+  const gone = database.db.transaction(async (tx) => {
+    await tx.execute(sql`${row} for no key update`);
+    isHeld.give();
+    await isDone.given;
+  });
+  await Promise.race([isHeld.given, gone]);
+  return { letGo: isDone.give, gone };
+}
+
+function signal(): { readonly given: Promise<void>; readonly give: () => void } {
+  let give = (): void => undefined;
+  const given = new Promise<void>((resolve) => {
+    give = resolve;
+  });
+  return { given, give };
+}
+
+/** Until so many connections to the database wait for a row that somebody else holds. */
+async function untilWaiting({ database }: App, howMany: number): Promise<void> {
+  const waiting = sql`select count(*)::int as waiting from pg_stat_activity
+    where datname = current_database() and wait_event_type = 'Lock'`;
+  for (;;) {
+    const { rows } = (await database.db.execute(waiting)) as pg.QueryResult<{ waiting: number }>;
+    if ((rows[0]?.waiting ?? 0) >= howMany) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
 
@@ -139,6 +173,41 @@ describe.skipIf(serverUrl === undefined)(
           expect(await contentsOf(two, ann)).not.toContain('kept');
           await one.replies.startKeeping(ann);
         }
+      });
+    });
+
+    it('asks again when one more reply comes while the switch goes off', async () => {
+      await withProcesses(async (one, two) => {
+        await one.replies.add(ann, mailsOf('first', 'a', 1));
+        const holder = await holdRow(one, sql`select from person where id = ${ann}`);
+        // Both wait for their turn, so the new reply is not there yet when the switch goes off.
+        const added = two.replies.add(ann, mailsOf('second', 'b', 1));
+        await untilWaiting(one, 1);
+        const stopped = one.replies.stopKeeping(ann, 1);
+        await untilWaiting(one, 2);
+        holder.letGo();
+        expect(await added).toHaveLength(1);
+        expect(await stopped).toEqual({ stopped: false, replies: 2 });
+        expect(await contentsOf(one, ann)).toEqual(['kept', 'kept']);
+        expect(await one.replies.stopKeeping(ann, 2)).toEqual({ stopped: true });
+      });
+    });
+
+    it('[retention] deletes what is too old without waiting for what somebody else holds', async () => {
+      await withProcesses(async (one, two) => {
+        const [first, later] = [lookAt(daysLater(95), 100), lookAt(daysLater(101), 100)];
+        await one.replies.add(ann, mailsOf('old', 'a', 3));
+        await one.replies.removeOld(first);
+        const holder = await holdRow(one, sql`select from reply where id = 'a-old-1'`);
+        try {
+          const removed = two.replies.removeOld(later);
+          const waited = untilWaiting(one, 1).then(() => 'waits');
+          expect(await Promise.race([removed, waited])).toBe(2);
+        } finally {
+          holder.letGo();
+        }
+        await holder.gone;
+        expect(await two.replies.removeOld(later)).toBe(1);
       });
     });
 

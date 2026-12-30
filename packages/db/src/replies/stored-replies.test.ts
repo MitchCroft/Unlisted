@@ -89,14 +89,22 @@ async function everythingStored({ db, schema }: SqliteAppDatabase): Promise<stri
 describe.each(databases)('[reply-text] replies stored in %s', (_name, open) => {
   it('leave nothing of what the company wrote when that is deleted, or not wanted', async () => {
     await withPeople(open, async (repository, database) => {
-      await repository.add(ann, [mail(reply('r1', 'alpha', { content: marked }))]);
-      await repository.add(ben, [mail(reply('r2', 'alpha', { content: marked }))]);
+      const all = { ...marked, isCut: true, hasAttachments: true };
+      await repository.add(ann, [mail(reply('r1', 'alpha', { content: all }))]);
+      await repository.add(ben, [mail(reply('r2', 'alpha', { content: all }))]);
       expect(await everythingStored(database)).toContain(MARKER);
       await repository.stopKeeping(ann, 1);
-      await repository.add(ann, [mail(reply('r3', 'alpha', { content: marked }))]);
+      await repository.add(ann, [mail(reply('r3', 'alpha', { content: all }))]);
       await repository.removeOld(lookAt(daysLater(95), 100));
       await repository.removeOld(lookAt(daysLater(101), 100));
       expect(await everythingStored(database)).not.toContain(MARKER);
+      const { sender, subject, text, isCut, hasAttachments, oldNotedAt } = database.schema.reply;
+      const rows = await database.db
+        .select({ sender, subject, text, isCut, hasAttachments, oldNotedAt })
+        .from(database.schema.reply);
+      const nothing = { sender: null, subject: null, text: null, oldNotedAt: null };
+      const none = { ...nothing, isCut: false, hasAttachments: false };
+      expect(rows).toEqual([none, none, none]);
     });
   });
 
@@ -309,6 +317,9 @@ describe('[reply-text] SQLite rows with a value of another type', () => {
         // Nothing of it is known either, so the next look brings it again.
         expect((await repository.list(ann)).replies).toHaveLength(1);
         expect(await repository.notLookedAt(ann, ['<r2@example.org>'])).toHaveLength(1);
+        // Nobody can tell either why a reply has no text.
+        const without = [mail(reply('r2', 'alpha', { content: undefined }))];
+        await expect(repository.add(ann, without)).rejects.toMatchObject({ personId: ann });
         // This needs no answer to the question.
         expect(await repository.add(ann, [mail(undefined, '<3@example.org>')])).toEqual([]);
 
@@ -508,8 +519,11 @@ describe.each([
           content: { ...text, isCut: false, hasAttachments: false },
         });
         expect(await repository.keepsContent(ann)).toBe(true);
-        expect(await repository.add(ann, [mail(reply('r2'))])).toEqual(['r2']);
         // Its time began when it came.
+        const { storedAt } = database.schema.reply;
+        const [its] = await database.db.select({ storedAt }).from(database.schema.reply);
+        expect(its?.storedAt).toEqual(START);
+        expect(await repository.add(ann, [mail(reply('r2'))])).toEqual(['r2']);
         expect(await repository.removeOld(lookAt(daysLater(95), 100))).toBe(0);
         expect(await repository.removeOld(lookAt(daysLater(101), 100))).toBe(2);
         expect(await repository.stopKeeping(ann, 0)).toEqual({ stopped: true });

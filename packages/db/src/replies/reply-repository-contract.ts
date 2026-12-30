@@ -165,6 +165,28 @@ export function describeReplyRepositoryContract(
         expect(await idsOf(ann)).toEqual(['r1', 'r2']);
       });
 
+      it('are one when a mail is in two folders, which can give it two dates', async () => {
+        const copy = reply('copy', 'alpha', { receivedAt: daysLater(-1) });
+        const mails = [mail(reply('r1')), mail(copy, '<r1@example.org>')];
+        expect(await repository.add(ann, mails)).toEqual(['r1']);
+      });
+
+      it.each<[string, NewReply]>([
+        ['sender', reply('r2', 'alpha', { content: content({ sender: 'other@example.org' }) })],
+        ['subject', reply('r2', 'alpha', { content: content({ subject: 'Another one' }) })],
+        ['text', reply('r2', 'alpha', { content: content({ text: 'Deleted.' }) })],
+        ['attachment', reply('r2', 'alpha', { content: content({ hasAttachments: true }) })],
+        ['request', reply('r2', 'bravo')],
+        ['meaning', reply('r2', 'alpha', { kind: 'done' })],
+      ])('are two when two mails have the same id and another %s', async (_what, other) => {
+        const [one, two] = [mail(reply('r1')), mail(other, '<r1@example.org>')];
+        const nothing = mail(undefined, '<r1@example.org>');
+        expect(await repository.add(ann, [nothing, one, two, one, two])).toEqual(['r1', 'r2']);
+        expect(await repository.find(ann, id('r2'))).toStrictEqual(stored(other));
+        // Nobody asks for a mail with this id any more, so a later save is one that came too late.
+        expect(await repository.add(ann, [one, two])).toEqual([]);
+      });
+
       it('are stored each time when they are in no mailbox', async () => {
         const pasted = (its: string): SeenMail => ({ mailId: undefined, reply: reply(its) });
         expect(await repository.add(ann, [pasted('r1'), pasted('r2')])).toEqual(['r1', 'r2']);
@@ -246,15 +268,16 @@ export function describeReplyRepositoryContract(
         expect([await idsOf(ann), await idsOf(ben)]).toEqual([['r1'], ['r2']]);
       });
 
-      it.each(['a wrong id', '', "r1' or '1'='1", 'R1', 'r1 ', '%'])(
-        'are not found with %j',
-        async (wrong) => {
-          await repository.add(ann, [mail(reply('r1'))]);
-          expect(await repository.find(ann, id(wrong))).toBeUndefined();
-          expect(await repository.markRead(ann, id(wrong), START)).toBe(false);
-          expect(await repository.find(ann, id('r1'))).toStrictEqual(stored(reply('r1')));
-        },
-      );
+      it.each([
+        ...['a wrong id', '', "r1' or '1'='1", 'R1', 'r1 ', '%'],
+        ...['\u0000', 'r1\u0000', '\ud800', 'r'.repeat(100_000)],
+      ])('are not found with a wrong id (%#)', async (wrong) => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        expect(await repository.find(ann, id(wrong))).toBeUndefined();
+        expect(await repository.markRead(ann, id(wrong), START)).toBe(false);
+        expect(await repository.list(ann, ref(wrong))).toEqual({ replies: [], damaged: [] });
+        expect(await repository.find(ann, id('r1'))).toStrictEqual(stored(reply('r1')));
+      });
 
       it('go with the person', async () => {
         await repository.add(ann, [mail(reply('r1'))]);
@@ -333,6 +356,18 @@ export function describeReplyRepositoryContract(
         expect(await repository.add(ann, [mail(reply('r1'))])).toEqual([]);
       });
 
+      it('is why there is no content while it is off, also when nobody fetched any', async () => {
+        await repository.stopKeeping(ann, 0);
+        await repository.add(ann, [mail(reply('r1', 'alpha', { content: undefined }))]);
+        expect(await contentOf('r1')).toBe('switched-off');
+        await repository.startKeeping(ann);
+        await repository.add(ann, [mail(reply('r2', 'alpha', { content: undefined }))]);
+        expect([await contentOf('r1'), await contentOf('r2')]).toEqual([
+          'switched-off',
+          'not-fetched',
+        ]);
+      });
+
       it('keeps the content of new replies when it is on again, and brings none back', async () => {
         await repository.add(ann, [mail(reply('r1'))]);
         await repository.stopKeeping(ann, 1);
@@ -382,6 +417,25 @@ export function describeReplyRepositoryContract(
         await repository.removeOld(lookOn(4_000));
         expect(await repository.removeOld(lookOn(101))).toBe(0);
         expect(await repository.removeOld(lookOn(104))).toBe(1);
+      });
+
+      it('has its time again when it was stored while the clock was at its first day', async () => {
+        const storedAt = new Date('1970-01-01T00:00:07Z');
+        await repository.add(ann, [mail(reply('r1', 'alpha', { storedAt })), mail(reply('r2'))]);
+        for (const day of [1, 5, 50]) expect(await repository.removeOld(lookOn(day))).toBe(0);
+        expect(await repository.removeOld(lookOn(98))).toBe(0);
+        expect(await repository.removeOld(lookOn(101))).toBe(1);
+        expect(await contentOf('r1')).toEqual(content());
+        expect(await repository.removeOld(lookOn(102))).toBe(1);
+      });
+
+      it('has its time again also when content is kept for longer than there are letters', async () => {
+        const storedAt = new Date('1970-01-01T00:00:07Z');
+        await repository.add(ann, [mail(reply('r1', 'alpha', { storedAt }))]);
+        await repository.removeOld(lookOn(1, 36_500));
+        await repository.removeOld(lookOn(95));
+        expect(await repository.removeOld(lookOn(101))).toBe(0);
+        expect(await repository.removeOld(lookOn(102))).toBe(1);
       });
 
       it('says why the content is not there, also when the switch goes off later', async () => {
