@@ -12,7 +12,7 @@ const MOST_PAUSES = 50;
 /**
  * Where the lines of the log go. A line that the standard output does not take, because its disk is full
  * or whoever read it has gone, goes to the standard error. If that fails too, the line is lost: the log
- * never ends the app, and nothing here throws.
+ * never ends the app, and nothing here throws. When nobody reads, the lines wait and the app goes on.
  */
 export class StandardOutput {
   private isFinishing = false;
@@ -25,8 +25,11 @@ export class StandardOutput {
   readonly write = (line: string): void => {
     if (this.isFinishing) writeNow(line);
     else {
+      doNotBlock(process.stdout);
       process.stdout.write(`${line}\n`, (error) => {
-        if (error) process.stderr.write(`${line}\n`);
+        if (!error) return;
+        doNotBlock(process.stderr);
+        process.stderr.write(`${line}\n`);
       });
     }
   };
@@ -45,14 +48,19 @@ export class StandardOutput {
 
 /**
  * Another program with the same output can have switched it to blocking, such as the one that `tsx` starts.
- * A write would then wait for ever when the output is full and nobody reads. Node has no other way to
- * switch it back. A file has no handle, and never waits.
+ * A write would then hold up the whole process for as long as the output is full and nobody reads. That
+ * can happen at any time, so call it before each write. Node has no other way to switch it back. A file
+ * has no handle, and never waits.
  */
 function doNotBlock(stream: NodeJS.WriteStream): void {
-  const { _handle: handle } = stream as {
-    _handle?: { setBlocking?: (on: boolean) => void } | null;
-  };
-  handle?.setBlocking?.(false);
+  try {
+    const { _handle: handle } = stream as {
+      _handle?: { setBlocking?: (on: boolean) => void } | null;
+    };
+    handle?.setBlocking?.(false);
+  } catch {
+    // Another version of Node may not allow it. The line can still be written.
+  }
 }
 
 function writeNow(line: string): void {
