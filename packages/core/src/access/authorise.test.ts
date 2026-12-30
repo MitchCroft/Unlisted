@@ -53,6 +53,7 @@ describe('[isolation-rule-2] AccessService.authorise', () => {
   it('lets a manage delegate view and manage', async () => {
     const { access, repo } = service();
     repo.grant(person, bob.accountId, 'manage');
+    expect(await access.authorise(bob, person, 'view')).toEqual({ allowed: true, via: 'grant' });
     expect(await access.authorise(bob, person, 'manage')).toEqual({ allowed: true, via: 'grant' });
   });
 
