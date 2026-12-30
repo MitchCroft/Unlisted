@@ -23,7 +23,7 @@ async function world(): Promise<World> {
   const folders = new FakePersonFolders(repository);
   const logger = new RecordingLogger();
   await folders.setUp();
-  const settings = { startingSet: 'all', reviewMode: 'every_batch' } as const;
+  const settings = { startingSet: 'all', workContacts: true, reviewMode: 'every_batch' } as const;
   for (const [id, profile] of [
     [zoe, ZOE],
     [ben, BEN],

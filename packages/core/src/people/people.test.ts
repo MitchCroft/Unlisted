@@ -11,7 +11,13 @@ import type { AccountRole } from '../ports/access-repository.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import { PersonFolderError } from '../ports/person-folders.js';
 import { UnreadablePersonError } from '../ports/person-repository.js';
-import { People, type AgreedTo, type PersonResult } from './people.js';
+import {
+  People,
+  type AgreedTo,
+  type NewPersonInput,
+  type PersonResult,
+  type SettingsInput,
+} from './people.js';
 import type { Person } from './person.js';
 import { BEN, PLACES, SequentialUuids, ZOE } from './test-support.js';
 
@@ -78,6 +84,7 @@ describe('[isolation-rule-1] adding a person', () => {
       id: '0c6d3b1e-5f0a-4b7e-9d53-000000000001',
       displayName: 'Zoë Example',
       startingSet: 'people-search',
+      workContacts: false,
       reviewMode: 'every_batch',
       profile: ZOE,
       profileVersion: 1,
@@ -292,6 +299,10 @@ describe('[isolation-rule-2] who may see and change a person', () => {
       'changeSettings',
       (people, who, id) => people.changeSettings(who, id, { displayName: 'Marker' }),
     ],
+    [
+      'changeSettings to more companies',
+      (people, who, id) => people.changeSettings(who, id, { workContacts: true }),
+    ],
     ['giveConsent', (people, who, id) => people.giveConsent(who, id, { basedOn: 1, ...SELF })],
     [
       'giveConsent for other details',
@@ -479,7 +490,7 @@ describe('[consent] who agreed, to what and for whom', () => {
     const { people, zoe } = await worldWithZoe();
     const same = { basedOn: 1, profile: { ...ZOE, name: ' Zoë  Example ' } };
     expect(personOf(await people.changeProfile(owner, zoe.id, same))).toEqual(zoe);
-    const settings = { displayName: 'Zoë', startingSet: 'all' } as const;
+    const settings = { displayName: 'Zoë', reviewMode: 'every_batch' } as const;
     const changed = personOf(await people.changeSettings(owner, zoe.id, settings));
     expect(changed).toEqual({ ...zoe, ...settings });
   });
@@ -684,8 +695,8 @@ describe('[consent] taken back', () => {
 
   it('is not needed to change the person', async () => {
     const { people, zoe } = await zoeTakenBack();
-    const settings = await people.changeSettings(manager, zoe.id, { startingSet: 'all' });
-    expect(personOf(settings)).toMatchObject({ startingSet: 'all', consent: undefined });
+    const settings = await people.changeSettings(manager, zoe.id, { displayName: 'Zoë' });
+    expect(personOf(settings)).toMatchObject({ displayName: 'Zoë', consent: undefined });
     const change = { basedOn: 2, profile: { ...ZOE, city: 'Perth' } };
     const changed = personOf(await people.changeProfile(manager, zoe.id, change));
     expect(changed).toMatchObject({ profileVersion: 3, consent: undefined });
@@ -711,6 +722,182 @@ describe('[consent] taken back', () => {
   });
 });
 
+describe('[consent] more companies that get the name and address', () => {
+  const yes = { companies: 31, basedOn: 1 };
+  const MORE = [
+    ['all brokers', { startingSet: 'all' }, ['startingSet']],
+    ['sellers of work contact details', { workContacts: true }, ['workContacts']],
+    ['both', { startingSet: 'all', workContacts: true }, ['startingSet', 'workContacts']],
+  ] as const;
+
+  /** Zoë, with a yes to all of them. */
+  async function zoeWithAll(): ReturnType<typeof worldWithZoe> {
+    const made = await worldWithZoe();
+    const input = { ...MORE[2][1], moreCompaniesConfirmed: yes };
+    const zoe = personOf(await made.people.changeSettings(owner, made.zoe.id, input));
+    return { ...made, zoe };
+  }
+
+  it.each(MORE)(
+    'are written to only after a yes to their number, and the consent still counts: %s',
+    async (_what, wanted, settings) => {
+      const { people, repository, zoe } = await worldWithZoe();
+      const input = { ...wanted, displayName: 'Zoë' };
+      const asks = { ok: false, reason: 'confirm-more-companies', settings };
+      expect(await people.changeSettings(owner, zoe.id, input)).toEqual(asks);
+      expect(await repository.find(zoe.id)).toEqual(zoe);
+
+      const confirmed = { ...input, moreCompaniesConfirmed: yes };
+      const changed = personOf(await people.changeSettings(owner, zoe.id, confirmed));
+      expect(changed).toEqual({ ...zoe, ...input });
+      expect(changed.consent).toBeDefined();
+      expect(await repository.find(zoe.id)).toEqual(changed);
+      expect(await repository.listConsents(zoe.id)).toHaveLength(1);
+    },
+  );
+
+  it.each(MORE)('are asked about for a new person too: %s', async (_what, wanted, settings) => {
+    const { people, repository } = await world();
+    const input = { profile: ZOE, consent: SELF, ...wanted };
+    const asks = { ok: false, reason: 'confirm-more-companies', settings };
+    expect(await people.add(owner, input)).toEqual(asks);
+    expect(await repository.listFor(owner.accountId)).toEqual({ ids: [], leftOut: [] });
+
+    const confirmed = { ...input, moreCompaniesConfirmed: { companies: 31 } };
+    const added = personOf(await people.add(owner, confirmed));
+    expect(added).toMatchObject({ ...wanted, consent: { profileVersion: 1 } });
+    expect(await repository.find(added.id)).toEqual(added);
+  });
+
+  it('are asked about after the place, which decides how many they are', async () => {
+    const { people } = await world();
+    const profile = { ...ZOE, place: 'other', country: 'Atlantis' };
+    const input = { profile, workContacts: true };
+    expect(await people.add(owner, input)).toMatchObject({ reason: 'confirm-place' });
+    expect(await people.add(owner, { ...input, placeConfirmed: true })).toMatchObject({
+      reason: 'confirm-more-companies',
+    });
+  });
+
+  it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '31', undefined, null])(
+    'are not confirmed by something that is no number of companies: %s',
+    async (companies) => {
+      const { people, repository, zoe } = await worldWithZoe();
+      const wrong = { workContacts: true, moreCompaniesConfirmed: { companies, basedOn: 1 } };
+      const asks = { reason: 'confirm-more-companies' };
+      expect(await people.changeSettings(owner, zoe.id, wrong as SettingsInput)).toMatchObject(
+        asks,
+      );
+      const adding = { ...wrong, profile: BEN } as NewPersonInput;
+      expect(await people.add(owner, adding)).toMatchObject(asks);
+      expect(await repository.find(zoe.id)).toEqual(zoe);
+    },
+  );
+
+  it('can be none for now, and are asked about all the same', async () => {
+    const { people, zoe } = await worldWithZoe();
+    const none = { workContacts: true, moreCompaniesConfirmed: { companies: 0, basedOn: 1 } };
+    expect(personOf(await people.changeSettings(owner, zoe.id, none)).workContacts).toBe(true);
+  });
+
+  it.each(MORE)('need the yes of the owner, and not of a helper: %s', async (_what, wanted) => {
+    const { people, repository, zoe } = await worldWithZoe();
+    const refused = { ok: false, reason: 'only-owner-adds-companies' };
+    for (const input of [wanted, { ...wanted, moreCompaniesConfirmed: yes }]) {
+      expect(await people.changeSettings(manager, zoe.id, input)).toEqual(refused);
+    }
+    expect(await repository.find(zoe.id)).toEqual(zoe);
+  });
+
+  it.each([
+    ['the owner', owner],
+    ['a helper', manager],
+  ])('can be left out again without a question, one by one, by %s', async (_who, who) => {
+    const { people, zoe } = await zoeWithAll();
+    const fewer = personOf(await people.changeSettings(who, zoe.id, { workContacts: false }));
+    expect(fewer).toEqual({ ...zoe, workContacts: false });
+    const fewest = { startingSet: 'people-search' } as const;
+    expect(personOf(await people.changeSettings(who, zoe.id, fewest))).toEqual({
+      ...fewer,
+      ...fewest,
+    });
+  });
+
+  it('are asked about only when they are more than before', async () => {
+    const { people, repository, zoe } = await worldWithZoe();
+    const all = { startingSet: 'all', moreCompaniesConfirmed: yes } as const;
+    await people.changeSettings(owner, zoe.id, all);
+    // The same choice once more, with another one, as a screen that sends all of them does.
+    const same = { startingSet: 'all', workContacts: false, displayName: 'Zoë' } as const;
+    const saved = personOf(await people.changeSettings(manager, zoe.id, same));
+    expect(saved).toEqual({ ...zoe, ...same });
+    // Only what is new is named.
+    expect(await people.changeSettings(owner, zoe.id, { ...same, workContacts: true })).toEqual({
+      ok: false,
+      reason: 'confirm-more-companies',
+      settings: ['workContacts'],
+    });
+    expect(await repository.find(zoe.id)).toEqual(saved);
+  });
+
+  it('do not come back when somebody else goes back to fewer at the same moment', async () => {
+    const { people, repository, zoe } = await zoeWithAll();
+    const changeSettings = repository.changeSettings.bind(repository);
+    repository.changeSettings = async (personId, ...change) => {
+      const fewer = { startingSet: 'people-search', workContacts: false } as const;
+      await changeSettings(personId, fewer);
+      return changeSettings(personId, ...change);
+    };
+    const { startingSet, workContacts } = zoe;
+    const input = { displayName: 'Zoë', startingSet, workContacts };
+    expect(personOf(await people.changeSettings(manager, zoe.id, input))).toMatchObject({
+      displayName: 'Zoë',
+      startingSet: 'people-search',
+      workContacts: false,
+    });
+  });
+
+  it('need another yes when the details are other ones than on the screen', async () => {
+    const { people, repository, zoe } = await worldWithZoe();
+    await people.changeProfile(manager, zoe.id, { basedOn: 1, profile: { ...ZOE, city: 'Perth' } });
+    const now = await repository.find(zoe.id);
+    const input = { workContacts: true, moreCompaniesConfirmed: yes };
+    expect(await people.changeSettings(owner, zoe.id, input)).toEqual({
+      ok: false,
+      reason: 'changed-since',
+      person: now,
+    });
+    expect(await repository.find(zoe.id)).toEqual(now);
+  });
+
+  it('need another yes when the details change between the look and the save', async () => {
+    const { people, repository, zoe } = await worldWithZoe();
+    const changeSettings = repository.changeSettings.bind(repository);
+    repository.changeSettings = async (personId, ...change) => {
+      await repository.changeProfile(personId, 1, { profile: BEN });
+      return changeSettings(personId, ...change);
+    };
+    const input = { workContacts: true, moreCompaniesConfirmed: yes };
+    expect(await people.changeSettings(owner, zoe.id, input)).toMatchObject({
+      reason: 'changed-since',
+      person: { profile: BEN, workContacts: false },
+    });
+    expect(await repository.find(zoe.id)).toMatchObject({ profile: BEN, workContacts: false });
+  });
+
+  it('are fewer after a move: the number of sellers of work contacts was that of the old place', async () => {
+    const { people, zoe } = await zoeWithAll();
+    const inTown = { basedOn: 1, profile: { ...ZOE, city: 'Perth' }, consent: SELF };
+    const same = personOf(await people.changeProfile(owner, zoe.id, inTown));
+    expect(same).toMatchObject({ startingSet: 'all', workContacts: true });
+    const profile = { ...ZOE, city: 'Leeds', region: 'Yorkshire', country: 'UK', place: 'uk' };
+    const abroad = { basedOn: 2, profile, consent: SELF };
+    const moved = personOf(await people.changeProfile(owner, zoe.id, abroad));
+    expect(moved).toMatchObject({ startingSet: 'all', workContacts: false });
+    expect(moved.consent).toBeDefined();
+  });
+});
+
 describe('[people] what is asked before anything is saved', () => {
   it('asks whether an unclear place is right, and saves it after a yes', async () => {
     const { people, repository, zoe } = await worldWithZoe();
@@ -733,6 +920,7 @@ describe('[people] what is asked before anything is saved', () => {
       ['displayName', 'marker\n'],
       ['displayName', 'marker'.repeat(100)],
       ['startingSet', 'marker'],
+      ['workContacts', 'marker'],
       ['reviewMode', 'marker'],
     ] as const) {
       const wrong = { [field]: value };
@@ -951,6 +1139,7 @@ describe('[people] a person whose record cannot be read', () => {
       id: zoe.id,
       displayName: ZOE.name,
       startingSet: 'people-search',
+      workContacts: false,
       reviewMode: 'every_batch',
       profile,
       profileVersion: 2,

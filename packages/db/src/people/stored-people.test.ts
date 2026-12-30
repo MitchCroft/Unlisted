@@ -333,6 +333,7 @@ describe('[people] a damaged value in SQLite, which stores any text in any colum
   it.each([
     ['person.other_emails', inPerson('other_emails')],
     ['person.reply_only', inPerson('reply_only')],
+    ['person.work_contacts', inPerson('work_contacts')],
     ['person.profile_version', inPerson('profile_version')],
     ['consent.given_at', consentWith(sql`1, 'account-owner', 'marker'`)],
   ])(
@@ -748,6 +749,7 @@ describe.each([
           id: old,
           displayName: 'Old Example',
           startingSet: 'people-search',
+          workContacts: false,
           reviewMode: 'every_batch',
           profile: undefined,
           profileVersion: 0,

@@ -68,6 +68,7 @@ export function newPerson(id: PersonId, more: Partial<NewPerson> = {}): NewPerso
     owner,
     displayName: 'Mum',
     startingSet: 'people-search',
+    workContacts: false,
     reviewMode: 'every_batch',
     profile: id === ben ? BEN : ANN,
     consent: undefined,
@@ -102,11 +103,12 @@ export function describePersonRepositoryContract(
     describe('adding a person', () => {
       it('returns the person as they were added, with their consent', async () => {
         const consent = consentBy(owner, { givenFor: 'guardian' });
-        expect(await people.add(newPerson(ann, { startingSet: 'all', consent }))).toBe(ann);
+        const settings = { startingSet: 'all', workContacts: true } as const;
+        expect(await people.add(newPerson(ann, { ...settings, consent }))).toBe(ann);
         expect(await people.find(ann)).toEqual({
           id: ann,
           displayName: 'Mum',
-          startingSet: 'all',
+          ...settings,
           reviewMode: 'every_batch',
           profile: ANN,
           profileVersion: 1,
@@ -221,7 +223,8 @@ export function describePersonRepositoryContract(
           profile: { ...ANN, city: 'Perth' },
           consent: consentBy(helper),
         });
-        await people.changeSettings(ann, { displayName: 'Ann', startingSet: 'all' });
+        const settings = { displayName: 'Ann', startingSet: 'all', workContacts: true } as const;
+        await people.changeSettings(ann, settings);
         await people.addConsent(ann, 2, consentBy(helper, { wording: 'Again' }));
         await people.takeBackConsent(ann, { by: helper, at: at(3) });
         expect(await people.find(ben)).toEqual(before);
@@ -313,6 +316,7 @@ export function describePersonRepositoryContract(
         expect(await people.changeProfile(cleo, 0, { profile: ANN })).toBe('not-current');
         expect(await people.changeSettings(cleo, { displayName: 'Cleo' })).toBe(false);
         expect(await people.changeSettings(cleo, {})).toBe(false);
+        expect(await people.changeSettings(cleo, { workContacts: true }, 0)).toBe(false);
         expect(await people.addConsent(cleo, 1, consentBy(owner))).toBe(false);
         expect(await people.takeBackConsent(cleo, { by: owner, at: at(3) })).toBe(false);
         expect(await people.find(cleo)).toBeUndefined();
@@ -370,6 +374,62 @@ export function describePersonRepositoryContract(
         expect(await people.changeSettings(ann, {})).toBe(true);
         const after = { ...before, startingSet: 'all', displayName: 'Ann' };
         expect(await people.find(ann)).toEqual(after);
+      });
+
+      it('[onboarding] keeps whether sellers of work contacts are written to, and changes nothing else', async () => {
+        await harness.known.recordFolder(ann);
+        const before = await found(ann);
+        expect(before).toMatchObject({ workContacts: false, consent: { profileVersion: 1 } });
+        expect(await people.changeSettings(ann, { workContacts: true })).toBe(true);
+        expect(await people.find(ann)).toEqual({ ...before, workContacts: true });
+        expect(await people.changeSettings(ann, { displayName: 'Ann' })).toBe(true);
+        expect(await people.find(ann)).toEqual({
+          ...before,
+          displayName: 'Ann',
+          workContacts: true,
+        });
+        expect(await people.changeSettings(ann, { workContacts: false })).toBe(true);
+        expect(await people.find(ann)).toEqual({ ...before, displayName: 'Ann' });
+        expect(await people.listConsents(ann)).toHaveLength(1);
+        expect(await harness.known.folderStatus(ann)).toBe('made');
+      });
+
+      it('[consent] changes a setting only for the version of the details that is given', async () => {
+        const wider = { startingSet: 'all', workContacts: true } as const;
+        const before = await found(ann);
+        for (const other of [0, 2]) {
+          expect(await people.changeSettings(ann, wider, other)).toBe(false);
+        }
+        expect(await people.find(ann)).toEqual(before);
+        expect(await people.changeSettings(ann, wider, 1)).toBe(true);
+        expect(await people.find(ann)).toEqual({ ...before, ...wider });
+        // It takes a new one after a consent was taken back, as it does after a change.
+        await people.takeBackConsent(ann, { by: owner, at: at(3) });
+        expect(await people.changeSettings(ann, { displayName: 'Ann' }, 1)).toBe(false);
+        expect(await people.changeSettings(ann, { displayName: 'Ann' }, 2)).toBe(true);
+      });
+
+      it('[consent] writes to no sellers of work contacts after a move, until somebody asks again', async () => {
+        const wider = { startingSet: 'all', workContacts: true } as const;
+        await people.changeSettings(ann, wider);
+        const inTown = { ...ANN, city: 'Perth', region: 'Western Australia' };
+        expect(await people.changeProfile(ann, 1, { profile: inTown })).toBe('saved');
+        expect(await found(ann)).toMatchObject({ profile: inTown, ...wider });
+        const abroad = { ...BEN, name: ANN.name };
+        expect(await people.changeProfile(ann, 2, { profile: abroad })).toBe('saved');
+        const moved = { startingSet: 'all', workContacts: false };
+        expect(await found(ann)).toMatchObject({ profile: abroad, ...moved });
+        expect(await people.changeProfile(ann, 3, { profile: ANN })).toBe('saved');
+        expect(await found(ann)).toMatchObject({ profile: ANN, ...moved });
+      });
+
+      it('[consent] never keeps a choice for a place that changes at the same moment', async () => {
+        const abroad = { ...BEN, name: ANN.name };
+        await Promise.all([
+          people.changeSettings(ann, { workContacts: true }, 1),
+          people.changeProfile(ann, 1, { profile: abroad }),
+        ]);
+        expect(await found(ann)).toMatchObject({ profile: abroad, workContacts: false });
       });
 
       it('[consent] counts the one that was added last, whatever the clock said, and keeps all', async () => {
@@ -597,7 +657,7 @@ export function describePersonRepositoryContract(
 
       describe('one of whom cannot be read', () => {
         beforeEach(async () => {
-          await people.changeSettings(ann, { startingSet: 'all' });
+          await people.changeSettings(ann, { startingSet: 'all', workContacts: true });
           await people.changeProfile(ann, 1, { profile: { ...ANN, city: 'Perth' } });
           await people.addConsent(ann, 2, consentBy(helper));
           await harness.damage(ann);
@@ -621,6 +681,7 @@ export function describePersonRepositoryContract(
             displayName: 'Ann Example',
             // As for a new person, because nobody could see what it was.
             startingSet: 'people-search',
+            workContacts: false,
             reviewMode: 'every_batch',
             profile: ANN,
             profileVersion: 3,
