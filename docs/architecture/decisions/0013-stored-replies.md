@@ -5,13 +5,23 @@
 **Decision.** `reply` has one row for each answer of a company, with two parts:
 
 - **The fact:** to which request, when the mail came, what upstream took it to mean, and when somebody first said that it is read. It stays for as long as the person does.
-- **The content:** the sender, the subject and the text, whether the text is cut, and whether there was an attachment. It goes when the person switches the storing off (after a question, by the owner's decision on #172), and after 12 months. It is also missing when the mail could not be fetched. The row says which of the three it was.
+- **The content:** the sender, the subject and the text, whether the text is cut, and whether there was an attachment. It goes when the person switches the storing off (after a question, by the owner's decision on #172), and after 12 months. It is also missing when the mail could not be fetched. The row says which of the three it was. While the switch is off, that is always the reason, also when nobody tried to fetch the mail.
 
 **Why the fact stays.** The timeline of a company would have gaps without it, and an answer that upstream did not understand would no longer be shown as waiting although nobody had read it. Upstream's record keeps the same line in its history, so to remove it here would hide it and not delete it.
+
+**What else stays.** "Deleted" is about the content in `reply`. These are kept as well, until the person is deleted:
+
+- a mark for each mail that was looked at (`seen_mail`, see below);
+- the app's copy of the request's history, in `request_view`: the day and the meaning of each answer in `log` and `last_event`, and the reference number that the company gave, in `their_ref` and in `log`. The app copies them from upstream's record, which keeps them too, after each job;
+- the letters that went to the company, also those that answer what it wrote.
+
+So the day and the meaning would still be there if the row went. Only the row has the exact time and whether somebody has read the answer.
 
 **Each mail once.** `seen_mail` has a mark for each mail that the app has looked at, also for those that are no reply. Upstream never forgets a mail that it has read, so the marks stay as well when the content is deleted. Otherwise the next look would take the same mail for a new one and store its text again. The marks belong to a person, because two people can use one mailbox. A mark is a hash of the mail's id: an id can have 100,000 characters, which no index takes, and the sender chooses it.
 
 A look asks which mails have no mark (`notLookedAt`), fetches those, and saves replies and marks in one step (`add`). If it is cut off before that, the next look does the same work again. If two looks bring the same mail at once, the second one stores nothing. Each reply is in the answer of exactly one `add`, so nobody is told twice. A look that is cut off right after `add` has told nobody yet: #183 has to make up for that.
+
+**Two mails with the same id.** The sender chooses the id, so two different mails can have the same one. If one look brings both, both replies are stored. They count as the same mail only if the request, the class, the sender, the subject, the text and the attachment are the same. The date is not compared, because a mail that is in two folders can have two. If the second one comes later, `notLookedAt` says that its id is known, so nobody fetches it, and the app does not notice. Whoever reads the mailbox can see it (#169, #183).
 
 **The switch.** `person.keeps_replies` is read in the same step in which a reply is saved, and on Postgres a save and a change of the switch take turns. So no text can be left behind by a look that began before the switch went off. The question names how many replies lose their text, and the answer counts only for that many. If one more has come since, the app asks again.
 
@@ -27,14 +37,19 @@ A look asks which mails have no mark (`notLookedAt`), fetches those, and saves r
 
 Deleting cannot be undone, and the clock of a computer can be wrong by years. So one look alone deletes nothing. From 8 days before the end, a look notes that the time is nearly over. Only a look at least 3 days later, and after the end, deletes the content. A look that finds such a note too early takes it back, because the clock was wrong before.
 
-| The app looks                                                  | The content goes                    |
-| -------------------------------------------------------------- | ----------------------------------- |
-| At least once a week                                           | At the first look after 12 months   |
-| Not for a long time, or the operator has chosen a shorter time | 3 days or more after the first look |
-| While the clock is wrong for less than 3 days                  | Not because of that                 |
-| While the clock is wrong for longer                            | Too early, or too late              |
+| What happens                                                                                   | When the content goes                                                                           |
+| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| The app looks at least once a week                                                             | At the first look after 12 months                                                               |
+| It does not look for a long time, or the operator has chosen a shorter time                    | 3 days or more after the first look                                                             |
+| One look comes while the clock is far ahead                                                    | Not because of that. In the last 8 days, when the note is there already, it can go at once      |
+| Looks come for 3 days or more while the clock is far ahead                                     | Too early                                                                                       |
+| A reply is stored while the clock is ahead                                                     | Later, by as much as the clock was ahead                                                        |
+| A reply is stored while the clock is at a time before 2026, as after a start without a battery | 12 months after the first look with the right clock                                             |
+| A reply is stored while the clock is behind, but not that far                                  | Earlier, by as much as the clock was behind, but at least 3 days after the clock is right again |
 
-**Damaged rows.** As in decision 0011, one damaged row hides no other. The list names it, and the reply itself is refused. The error has the table and the column, and never the value. Its content can still be deleted. If nobody can tell whether the person wants content to be kept, no reply with content is saved until somebody sets the switch again. If the time of storing is damaged, the 12 months begin again.
+The last two differ because nobody wrote a letter with upstream before 2026, so an earlier time is certainly wrong. Any other time could be right. To take a time back whenever it is before one that the database knows would be wrong the other way round: a clock that was ahead once would then keep every text for years.
+
+**Damaged rows.** As in decision 0011, one damaged row hides no other. The list names it, and the reply itself is refused. The error has the table and the column, and never the value. Its content can still be deleted. If nobody can tell whether the person wants content to be kept, no reply is saved until somebody sets the switch again. The next look then brings what was left out. If the time of storing is damaged, the 12 months begin again.
 
 **Consequences.**
 
