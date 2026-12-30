@@ -16,7 +16,7 @@ import { UnreadablePersonError, asPersonId } from '@unlisted/core';
 import { and, eq, gt, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
-import { SqliteQueryError } from '../sqlite-errors.js';
+import { damagedPlace } from '../sqlite-errors.js';
 import {
   addedConsent,
   addedPerson,
@@ -237,15 +237,14 @@ function findPerson(db: Pick<Database, 'select'>, personId: PersonId): Person | 
   return row === undefined ? undefined : toPerson(row.person, row.consent);
 }
 
-/** Tells a damaged value from a database that does not answer: only the first has a column and no code. */
+/** Tells a damaged value from a database that does not answer. */
 function namingDamage<Result>(personId: PersonId, read: () => Result): Result {
   try {
     return read();
   } catch (cause) {
-    if (!(cause instanceof SqliteQueryError)) throw cause;
-    const { code, table, column } = cause;
-    if (code !== undefined || table === undefined || column === undefined) throw cause;
-    throw new UnreadablePersonError(personId, `${table}.${column}`, { cause });
+    const place = damagedPlace(cause);
+    if (place === undefined) throw cause;
+    throw new UnreadablePersonError(personId, place, { cause });
   }
 }
 

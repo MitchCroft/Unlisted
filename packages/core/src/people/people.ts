@@ -1,4 +1,5 @@
 import type { AccessDecision, AccessService, Actor } from '../access/authorise.js';
+import { describeError } from '../errors/describe-error.js';
 import { asPersonId, type PersonId } from '../ids.js';
 import type { PlaceList } from '../places/places.js';
 import type { Clock } from '../ports/clock.js';
@@ -12,7 +13,7 @@ import {
   type PersonRepository,
   type ProfileSaved,
 } from '../ports/person-repository.js';
-import { describeError, makeFolderOnce } from './person-folder.js';
+import { makeFolderOnce } from './person-folder.js';
 import type {
   Consent,
   ConsentFor,
