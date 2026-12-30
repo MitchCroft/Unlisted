@@ -10,7 +10,7 @@ import {
 } from '@unlisted/core';
 import { FakePersonFolders, RecordingLogger } from '@unlisted/testing';
 import { eq, sql, type SQL } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from '../migrations.js';
 import { preparePostgres, type PostgresDatabase } from '../postgres.js';
 import { openSqlite } from '../sqlite.js';
@@ -244,14 +244,22 @@ const NUMBERS = HISTORIES.flatMap((steps) =>
 );
 
 /** What a number can become: another one that is likely or far away, and what is no number. */
-const IN_BOTH: readonly SQL[] = [
+const IN_BOTH: readonly string[] = [
   ...[-1, 0, 1, 2, 3, 4, 5, 1_999_999_998, 1_999_999_999, 2_000_000_000, 2_147_483_647],
   // Not whole, and above the next ones. SQLite keeps them, and Postgres makes them whole.
   ...[12.25, 5000.5],
-].map((value) => sql.raw(String(value)));
-const ONLY_IN_SQLITE = ['9007199254740991', '9223372036854775807', '1.5', '9e999', '-9e999']
-  .concat(["'marker'", "x'31'"])
-  .map((value) => sql.raw(value));
+].map(String);
+const ONLY_IN_SQLITE: readonly string[] = [
+  ...['9007199254740991', '9223372036854775807', '1.5', '9e999', '-9e999'],
+  ...["'marker'", "x'31'"],
+];
+
+/** Every case with every value, each as a test of its own. */
+const withEach = <Case extends object>(
+  cases: readonly Case[],
+  values: readonly string[],
+): readonly (Case & { readonly value: string })[] =>
+  cases.flatMap((given) => values.map((value) => ({ ...given, value })));
 
 const run = ({ dialect, db }: TestDatabase, statement: SQL): Promise<unknown> =>
   attempt(() =>
@@ -261,29 +269,61 @@ const run = ({ dialect, db }: TestDatabase, statement: SQL): Promise<unknown> =>
   );
 
 /** The databases refuse the damage of these tests, so their triggers and references are off here. */
+async function openWithoutProtection(open: () => Promise<TestDatabase>): Promise<TestDatabase> {
+  const database = await open();
+  await database.db.insert(database.schema.account).values(seedAccounts([owner, helper]));
+  if ((database.dialect as string) === 'sqlite') {
+    const triggers = database.db.all<{ name: string }>(
+      sql`select name from sqlite_master where type = 'trigger'`,
+    );
+    for (const { name } of triggers) {
+      await run(database, sql`drop trigger ${sql.identifier(name)}`);
+    }
+    await run(database, sql`pragma foreign_keys = off`);
+  } else await run(database, sql`set session_replication_role = replica`);
+  return database;
+}
+
+async function closeWithoutProtection(database: TestDatabase): Promise<void> {
+  // The next test has the same session.
+  if ((database.dialect as string) !== 'sqlite') {
+    await run(database, sql`set session_replication_role = origin`);
+  }
+  await database.close();
+}
+
 async function withoutProtection(
   open: () => Promise<TestDatabase>,
   work: (database: TestDatabase) => Promise<void>,
 ): Promise<void> {
-  const database = await open();
-  const isSqlite = (database.dialect as string) === 'sqlite';
+  const database = await openWithoutProtection(open);
   try {
-    await database.db.insert(database.schema.account).values(seedAccounts([owner, helper]));
-    if (isSqlite) {
-      const triggers = database.db.all<{ name: string }>(
-        sql`select name from sqlite_master where type = 'trigger'`,
-      );
-      for (const { name } of triggers) {
-        await run(database, sql`drop trigger ${sql.identifier(name)}`);
-      }
-      await run(database, sql`pragma foreign_keys = off`);
-    } else await run(database, sql`set session_replication_role = replica`);
     await work(database);
   } finally {
-    // The next test has the same session.
-    if (!isSqlite) await run(database, sql`set session_replication_role = origin`);
-    await database.close();
+    await closeWithoutProtection(database);
   }
+}
+
+/**
+ * One such database for all tests of the calling `describe`, because opening one takes longer than
+ * most of them. The tests stay apart because each has a person of its own. No other test may be in
+ * that `describe`: on Postgres, opening another database empties this one.
+ */
+function sharedWithoutProtection(
+  open: () => Promise<TestDatabase>,
+): () => { readonly database: TestDatabase; readonly id: PersonId } {
+  let database: TestDatabase | undefined;
+  let people = 0;
+  beforeAll(async () => {
+    database = await openWithoutProtection(open);
+  });
+  afterAll(async () => {
+    if (database !== undefined) await closeWithoutProtection(database);
+  });
+  return () => {
+    if (database === undefined) throw new Error('The database has not been opened');
+    return { database, id: asPersonId(`person-${String((people += 1))}`) };
+  };
 }
 
 /** What `People` would get, or that nobody can read it. Nothing is sent in either case. */
@@ -327,33 +367,32 @@ describe.each([
 ] as const)(
   '[consent] one damaged value after a consent was taken back, on %s',
   (name, open, values) => {
-    it.each(NUMBERS)(
-      'never lets one count that was given before, and a new one can be given: $history: $what',
-      async ({ steps, damage }) => {
-        await withoutProtection(open, async (database) => {
+    describe('with any number', () => {
+      const next = sharedWithoutProtection(open);
+
+      it.each(withEach(NUMBERS, values))(
+        'never lets one count that was given before, and a new one can be given: $history: $what becomes $value',
+        async ({ steps, damage, value }) => {
+          const { database, id } = next();
           const repository = createPersonRepository(database);
-          for (const [index, value] of values.entries()) {
-            const id = asPersonId(`person-${String(index)}`);
-            const which = `value ${String(index)}`;
-            await live(database, id, steps);
-            expect(await wordingThatCounts(database, id), which).toBe(stillGiven(steps)[0]);
-            await run(database, damage(id, value));
-            const now = await wordingThatCounts(database, id);
-            if (now !== undefined) expect(stillGiven(steps), which).toContain(now);
-            // Nobody gets stuck, however often they agree and take it back. Of two to the same details, an
-            // earlier one can be the last when a number is as high as it can be.
-            for (const round of ['A', 'B', 'C']) {
-              await agreeAgain(database, id, round);
-              const given = round === 'A' ? [round, ...stillGiven(steps)] : [round];
-              expect(given, which).toContain(await wordingThatCounts(database, id));
-              expect(await repository.takeBackConsent(id, takenBack), which).toBe(true);
-              // The person can still be read: the stop has a version that no consent has.
-              expect(await read(database, id), which).toMatchObject({ consent: undefined });
-            }
+          await live(database, id, steps);
+          expect(await wordingThatCounts(database, id)).toBe(stillGiven(steps)[0]);
+          await run(database, damage(id, sql.raw(value)));
+          const now = await wordingThatCounts(database, id);
+          if (now !== undefined) expect(stillGiven(steps)).toContain(now);
+          // Nobody gets stuck, however often they agree and take it back. Of two to the same details, an
+          // earlier one can be the last when a number is as high as it can be.
+          for (const round of ['A', 'B', 'C']) {
+            await agreeAgain(database, id, round);
+            const given = round === 'A' ? [round, ...stillGiven(steps)] : [round];
+            expect(given).toContain(await wordingThatCounts(database, id));
+            expect(await repository.takeBackConsent(id, takenBack)).toBe(true);
+            // The person can still be read: the stop has a version that no consent has.
+            expect(await read(database, id)).toMatchObject({ consent: undefined });
           }
-        });
-      },
-    );
+        },
+      );
+    });
 
     const inRecord =
       (column: string, value: SQL): Damage =>
@@ -377,39 +416,47 @@ describe.each([
           ] satisfies [string, Damage][])),
     ];
 
-    it.each(ROWS)('never lets one count that was given before: %s', async (_what, damage) => {
-      await withoutProtection(open, async (database) => {
-        for (const [index, steps] of HISTORIES.entries()) {
-          const id = asPersonId(`person-${String(index)}`);
+    describe('with a row that is wrong or gone', () => {
+      const next = sharedWithoutProtection(open);
+      const cases = ROWS.flatMap(([what, damage]) =>
+        HISTORIES.map((steps) => ({ history: steps.join(', '), what, steps, damage })),
+      );
+
+      it.each(cases)(
+        'never lets one count that was given before: $history: $what',
+        async ({ steps, damage }) => {
+          const { database, id } = next();
           await live(database, id, steps);
           await run(database, damage(id, sql`null`));
           const now = await wordingThatCounts(database, id);
           if (now !== undefined) expect(stillGiven(steps)).toContain(now);
           await agreeAgain(database, id, 'again');
           expect(await wordingThatCounts(database, id)).toBe('again');
-        }
-      });
+        },
+      );
     });
 
-    it.each([
-      ['the version of the details', versionOfDetails],
-      ...numbersAfter(['agree', 'stop']),
-    ] as const)('does not let an old screen bring it back: %s', async (_what, damage) => {
-      await withoutProtection(open, async (database) => {
-        const repository = createPersonRepository(database);
-        const known = createKnownPeople(database, APP.clock);
-        const people = peopleWith({
-          database,
-          repository,
-          folders: new FakePersonFolders(known),
-          logger: new RecordingLogger(),
-        });
-        const actor = { accountId: owner, role: 'user' } as const;
-        const consent = { givenFor: 'self', wording: 'Late' } as const;
-        for (const [index, value] of values.entries()) {
-          const id = asPersonId(`person-${String(index)}`);
-          await live(database, id, ['agree', 'stop']);
-          await run(database, damage(id, value));
+    describe('with any number, and an old screen', () => {
+      const next = sharedWithoutProtection(open);
+      const steps = ['agree', 'stop'] as const;
+      const places = NUMBERS.filter(({ history }) => history === steps.join(', '));
+
+      it.each(withEach(places, values))(
+        'does not let the old screen bring it back: $what becomes $value',
+        async ({ damage, value }) => {
+          const { database, id } = next();
+          const repository = createPersonRepository(database);
+          const known = createKnownPeople(database, APP.clock);
+          const people = peopleWith({
+            database,
+            repository,
+            folders: new FakePersonFolders(known),
+            logger: new RecordingLogger(),
+          });
+          const actor = { accountId: owner, role: 'user' } as const;
+          const consent = { givenFor: 'self', wording: 'Late' } as const;
+          await live(database, id, steps);
+          await run(database, damage(id, sql.raw(value)));
           const profile = {
             name: `Example of ${id}`,
             email: 'requests@example.org',
@@ -421,9 +468,9 @@ describe.each([
           for (const basedOn of [1, 0]) {
             await people.changeProfile(actor, id, { basedOn, profile, consent });
           }
-          expect(await wordingThatCounts(database, id), `value ${String(index)}`).toBeUndefined();
-        }
-      });
+          expect(await wordingThatCounts(database, id)).toBeUndefined();
+        },
+      );
     });
 
     it.each([
@@ -529,6 +576,17 @@ describe.each([
   ['sqlite', sqliteIn],
   ['postgres', postgresIn],
 ] as const)('[migrations] an upgrade of %s', (dialect, databaseIn) => {
+  /** What a new database has. It is the same for every older version, so it is made once. */
+  let structureOfNew: unknown;
+  beforeAll(async () => {
+    await withTempFolder(async (folder) => {
+      const { open, structure } = await databaseIn(folder);
+      const empty = await open();
+      structureOfNew = await structure(empty);
+      await empty.close();
+    });
+  });
+
   it.each(OLDER_VERSIONS)(
     'from version %i keeps a consent and a share, and gives nobody more than before',
     async (migrations) => {
@@ -545,14 +603,9 @@ describe.each([
         await expectUpgraded(database, migrations);
         const upgraded = await structure(database);
         await database.close();
-        await withTempFolder(async (another) => {
-          const fresh = await databaseIn(another);
-          const empty = await fresh.open();
-          expect(await fresh.structure(empty)).toEqual(upgraded);
-          const triggers = ['consent_taken_back_not_changed', 'consent_taken_back_not_deleted'];
-          for (const trigger of triggers) expect(JSON.stringify(upgraded)).toContain(trigger);
-          await empty.close();
-        });
+        expect(structureOfNew).toEqual(upgraded);
+        const triggers = ['consent_taken_back_not_changed', 'consent_taken_back_not_deleted'];
+        for (const trigger of triggers) expect(JSON.stringify(upgraded)).toContain(trigger);
       });
     },
   );
