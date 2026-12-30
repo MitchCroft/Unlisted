@@ -469,9 +469,9 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
       const problem = (what: string) =>
         new RegExp(`installation: ${path.replaceAll('.', '\\.')} ${what}\\. `);
 
-      // The same length and, for the first of them, still the right version.
+      // The same length and, in `__init__.py`, still the right version.
       const changed = Buffer.from(content);
-      changed[changed.length - 2] = 'x'.charCodeAt(0);
+      changed[1] = 'x'.charCodeAt(0);
       writeFileSync(listed, changed);
       await expectRefused(problem('is not the file that was installed'));
       for (const other of [Buffer.concat([content, content]), Buffer.from(`${String(content)}#`)]) {
@@ -576,6 +576,11 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
       await expectRefused(/RECORD, is damaged/);
     });
 
+    it('refuses the job when only the size in the list is another one', async () => {
+      writeList(listLines().map((line) => line.replace(/(replies\.py,.*),\d+$/, '$1,1')));
+      await expectRefused(/replies\.py is not the file that was installed/);
+    });
+
     it('refuses the job when the list was cut off between two lines', async () => {
       writeList(listLines().filter((line) => !line.startsWith('fuck_data_brokers/replies.py')));
       await expectRefused(/fuck_data_brokers\/replies\.py was not installed with it/);
@@ -593,6 +598,8 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
       ['by a way back into the code', () => 'fuck_data_brokers/../fuck_data_brokers/__init__.py'],
       ['with an empty part', () => 'fuck_data_brokers//__init__.py'],
       ['with a dot', () => './fuck_data_brokers/__init__.py'],
+      ['with a dot in the middle', () => 'fuck_data_brokers/./__init__.py'],
+      ['by the name of a folder', () => 'fuck_data_brokers'],
       ['in another package', () => 'other/__init__.py'],
       ['at the top', () => 'elsewhere'],
       ['by a start script that is none', () => '../../bin/../elsewhere'],
