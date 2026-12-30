@@ -2,7 +2,7 @@
 
 When Unlisted meets a problem that you can do something about, it gives a short code, such as `START-07`. Search this page for the code. Each entry says what it means, how to check and how to fix it.
 
-There is no released version yet, so this page grows with the app. So far it covers problems at the start of the server.
+There is no released version yet, so this page grows with the app. So far it covers what stops the start of the server. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
 
 ## Find the code
 
@@ -73,12 +73,18 @@ After a change, run `docker compose up -d`. A plain restart does not read the fi
 ls -ln unlisted_key.txt
 ```
 
-**How to fix it.** Correct the path. For `EACCES`, make the user that the app runs as the owner of the file, and let nobody else read it. Replace `1000` with the number of that user:
+**How to fix it.** It depends on the code:
 
-```sh
-sudo chown 1000 unlisted_key.txt
-sudo chmod 400 unlisted_key.txt
-```
+- `ENOENT`: correct the path, or put the file there.
+- `EISDIR`: remove the empty folder and put the file in its place. `rmdir unlisted_key.txt` removes a folder only if it is empty.
+- `EACCES`: make the user that the app runs as the owner of the file, and let nobody else read it. Replace `1000` with the number of that user:
+
+  ```sh
+  sudo chown 1000 unlisted_key.txt
+  sudo chmod 400 unlisted_key.txt
+  ```
+
+If you start the app yourself, `id -u` shows the number of its user. In a container, it is the number after `user:` in the compose file. Without that line the image decides, and `docker compose run --rm --entrypoint id unlisted` shows it. Here `unlisted` is the name of the service.
 
 ### START-03: SECRET_KEY is not a valid key
 
@@ -90,13 +96,15 @@ sudo chmod 400 unlisted_key.txt
 base64 -d unlisted_key.txt | wc -c
 ```
 
-**How to fix it.** If this app has never started before, make a new key:
+**How to fix it.** If the app has run before, find the key that you used then, for example in a backup. With another key the app cannot read the saved passwords of the mailboxes, and everybody has to connect their mailbox again.
+
+If it has never run, make a new key:
 
 ```sh
-openssl rand -base64 32 > unlisted_key.txt
+(umask 077; set -C; openssl rand -base64 32 > unlisted_key.txt)
 ```
 
-If it has, find the key that you used before, for example in a backup. With another key the app cannot read the saved passwords of the mailboxes, and everybody has to connect their mailbox again. Keep a copy of the key, apart from the backups of the data.
+Only you can read the new file. If the app runs as another user, START-02 says how to let it read the file. The command stops if there is a file with that name already. Then give the old one another name, and do not delete it. Keep a copy of the key, apart from the backups of the data.
 
 ### START-04: LOG_LEVEL is not a level that Unlisted knows
 
@@ -113,11 +121,14 @@ If it has, find the key that you used before, for example in a backup. With anot
 **How to check.** Compare your value with these:
 
 - `https://unlisted.example.org` works.
-- `http://192.168.1.20:3000` works.
+- `http://localhost:3000` works, for trying the app on the same computer.
+- `http://192.168.1.20:3000` is an address in a home network. The app starts with it, but signing in will need `https://`, or `localhost` on the same computer.
 - `unlisted.example.org` does not work, because `https://` is missing.
 - `https://example.org/unlisted` does not work, because something comes after the name.
 
-**How to fix it.** Correct the value. If the app is in a folder of another website now, give it a name of its own in your reverse proxy, such as `unlisted.example.org`.
+<!-- Check the sentence about signing in again when that is built (#74). -->
+
+**How to fix it.** Correct the value. For anything but trying it out, use an `https://` address, with a reverse proxy in front of the app. Without `https`, others in the network can read the passwords on their way. If the app is in a folder of another website now, give it a name of its own in your reverse proxy, such as `unlisted.example.org`.
 
 ### START-06: LISTEN_ADDRESS is not an IP address
 
@@ -153,7 +164,7 @@ ports:
 - `172.20.0.2/24` does not work, because it can mean one address or 256.
 - `0.0.0.0/0` does not work, because it trusts everybody. Anybody could then pretend to be somebody else.
 
-**How to fix it.** Name only your own proxy, by its IP address. If you have none, leave the setting out. Docker can give a container another address after a restart, so give your proxy a fixed one:
+**How to fix it.** Name only your own proxy, by its IP address. If you have none, leave the setting out. Docker can give a container another address after a restart, so give your proxy a fixed one. The app has to be in the same network, or the proxy no longer reaches it:
 
 ```yaml
 services:
@@ -161,6 +172,8 @@ services:
     networks:
       web:
         ipv4_address: 172.20.0.2
+  unlisted:
+    networks: [default, web]
 networks:
   web:
     ipam:
@@ -170,22 +183,31 @@ networks:
 
 ### START-09: The database cannot be opened
 
-**What it means.** The app cannot reach the database that `DATABASE_URL` names, or may not use it. Often `reason` has a code of the system or of the database in brackets, which says more:
+**What it means.** The app cannot reach the database that `DATABASE_URL` names, or may not use it. `reason` often has a code in brackets, or a sentence of the program that talks to Postgres:
 
-| In brackets     | What it usually means                                                              |
-| --------------- | ---------------------------------------------------------------------------------- |
-| `EACCES`        | SQLite: the user that the app runs as may not use the file or its folder.          |
-| `EISDIR`        | SQLite: the address names a folder. It has to name a file.                         |
-| `SQLITE_NOTADB` | SQLite: the file is not a database.                                                |
-| `ECONNREFUSED`  | Postgres: nothing answers there. It is not running, or the host or port is wrong.  |
-| `ENOTFOUND`     | Postgres: there is no computer with that name, or the password breaks the address. |
-| `28P01`         | Postgres: the user name or the password is wrong.                                  |
-| `3D000`         | Postgres: there is no database with that name.                                     |
+| In `reason`                                   | What it usually means                                                             |
+| --------------------------------------------- | --------------------------------------------------------------------------------- |
+| `EACCES`                                      | SQLite: the user that the app runs as may not use the file or its folder.         |
+| `EISDIR`                                      | SQLite: the address names a folder. It has to name a file.                        |
+| `SQLITE_NOTADB`                               | SQLite: the file is not a database.                                               |
+| `SQLITE_CORRUPT`                              | SQLite: the file is damaged.                                                      |
+| `SQLITE_FULL`                                 | SQLite: the disk is full.                                                         |
+| `ECONNREFUSED`                                | Postgres: nothing answers there. It is not running, or the host or port is wrong. |
+| `no connection to Postgres within`            | Postgres: the host is wrong, or a firewall is in between.                         |
+| `Connection terminated unexpectedly`          | Postgres: another program answers on that port, such as a web server.             |
+| `ENOTFOUND`                                   | Postgres: there is no computer with that name.                                    |
+| `57P03`                                       | Postgres: it is still starting.                                                   |
+| `28P01`                                       | Postgres: the user name or the password is wrong.                                 |
+| `SASL` … `client password must be`            | Postgres: the address has no password, or an empty one.                           |
+| `28000`                                       | Postgres: the user may not sign in from the app's address.                        |
+| `3D000`                                       | Postgres: there is no database with that name.                                    |
+| `The server does not support SSL connections` | Postgres: the address asks for TLS, but the server has none.                      |
 
-**How to check.** For SQLite, look at who owns the folder of the file. The app has to be allowed to write to the folder too, not only to the file:
+**How to check.** For SQLite, look at who owns the folder of the file. The app has to be allowed to write to the folder too, not only to the file. The second command shows how much room the disk has:
 
 ```sh
 ls -ln /path/to/the/folder
+df -h /path/to/the/folder
 ```
 
 For Postgres, ask whether it answers, and then try the same address as the app, but without the password:
@@ -197,32 +219,39 @@ psql "postgres://user@127.0.0.1:5432/unlisted" -c "select 1"
 
 The second command asks for the password.
 
-**How to fix it.** Correct `DATABASE_URL`, the owner of the folder, or the user and password in Postgres. Two mistakes are common:
+**How to fix it.** Correct `DATABASE_URL`, the owner of the folder, or the user and the password in Postgres. These need something else:
 
 - In a container, `127.0.0.1` and `localhost` are the container itself. If Postgres is in the same compose file, use the name of its service as the host.
-- In the address, some characters of a password have to be written in another way: `%40` for `@`, `%2F` for `/`, `%23` for `#`, `%3A` for `:` and `%25` for `%`.
+- The password can be missing because the address takes it from a variable that has no value. `docker compose config` shows that.
+- A special character in the password, such as `/` or `%`, can lead to `ENOTFOUND` or `28P01`. START-15 says how to write it.
+- `57P03`: wait a moment, and start the app again.
+- `28000`: the file `pg_hba.conf` of Postgres says who may sign in from where.
+- `The server does not support SSL connections`: take `sslmode` out of the address, if Postgres is on the same computer. Otherwise turn on TLS in Postgres.
+- `SQLITE_CORRUPT`: do not delete the file. Stop the app, copy the whole folder to a safe place, and restore your latest backup. START-10 says what to know before you do.
 
 ### START-10: Unlisted cannot use the database as it is
 
-**What it means.** The app has read the address or the database, and something about it is not right. To protect your data, it leaves the database as it was and stops. `reason` says what is wrong and what to do.
+**What it means.** The app has reached the database, and something in it or about it is not right. To protect your data, it leaves the database as it was and stops. `reason` says what is wrong.
 
 **How to check.** Read what `reason` says after `The database cannot be opened:`. These are common:
 
-- `DATABASE_URL must be sqlite:<path> or postgres://<host>/<database>`: the address is empty, or begins with something else.
 - `This database is version 5; this app supports up to version 4`: a newer version of Unlisted has used this database. That happens when you go back to an older version.
 - `Another process is still starting on the same database`: two copies of the app are starting at once.
-- `The Postgres user that Unlisted connects as may not do what this upgrade needs`: the user may not make tables.
+- `The Postgres user that Unlisted connects as may not do what this upgrade needs`: the user may not make tables. It also says which rights are missing.
+- `The Postgres database must be backed up before it is migrated, and no backup step is configured`: this version of Unlisted cannot upgrade a Postgres database yet.
 
-**How to fix it.** Make a copy of the database before you change anything in it, and never delete it to make the message go away. Then, for the same four:
+**How to fix it.** Never delete the database to make the message go away. Before you change anything in it, stop the app and make a copy. For SQLite, copy the whole folder: the last changes can be in the files beside `unlisted.db`. For Postgres, use `pg_dump`. Then, for the same four:
 
-- Use an address such as `sqlite:/data/unlisted.db` or `postgres://user:password@host/unlisted`.
-- Run the newer version again. A backup from before the upgrade works too, but it lacks what was saved since, and jobs that were waiting then can run a second time.
+- Run the newer version again. Go back to an older copy only if that is not possible. The app then does not know what it has done since, so brokers can be written to twice. Take the database and the folders of the people from the same backup.
 - Stop the other copy, wait a few minutes and start again.
-- Make the user the owner of the database. If both are called `unlisted`, an administrator of Postgres runs:
+- Make the user the owner of the database. If both are called `unlisted`, an administrator of Postgres runs the first line. The second is needed only if the right `CREATE on the schema public` is still missing after that. Run it in the database of Unlisted:
 
   ```sql
   ALTER DATABASE unlisted OWNER TO unlisted;
+  GRANT CREATE ON SCHEMA public TO unlisted;
   ```
+
+- Run the version that you used before. The database still fits it.
 
 ### START-11: Another program uses the port in PORT
 
@@ -256,12 +285,28 @@ If Docker itself says that a port is already allocated, the app was not started 
 ip -brief address
 ```
 
+It shows an address as `192.168.1.20/24`. In `LISTEN_ADDRESS`, leave out the part from the slash on.
+
 **How to fix it.** In a container, leave `LISTEN_ADDRESS` out. To let only one address of your computer answer, put it under `ports:` instead, as in `'192.168.1.20:3000:3000'`. Without a container, use one of the addresses in the list. The address of a VPN is there only while the VPN is connected, so start the app after it.
 
 ### START-14: Unlisted cannot listen, for another reason
 
 **What it means.** The system did not let the app answer on the address and port in `LISTEN_ADDRESS` and `PORT`, for a reason without an entry of its own. If there is a code in brackets, it is the system's.
 
-**How to check.** Start the app without `LISTEN_ADDRESS` and `PORT`. If that works, one of the two is the cause.
+**How to check.** Start the app without `PORT`, and with `127.0.0.1` as `LISTEN_ADDRESS`. Then only the machine itself can reach it. If the app starts, one of the two values was the cause.
 
-**How to fix it.** Leave them out if you do not need them. `EINVAL` can mean that an address that begins with `fe80` lacks the name of its network card, as in `fe80::10%eth0`. For any other code, search the web for the code together with "listen".
+**How to fix it.** In a container, leave both out. Without one, change the value that was the cause. `EINVAL` can mean that an address that begins with `fe80` lacks the name of its network card, as in `fe80::10%eth0`. For any other code, search the web for the code together with "listen".
+
+### START-15: DATABASE_URL is not an address that Unlisted can use
+
+**What it means.** `DATABASE_URL` says where the database is. It has to be `sqlite:` and the path of a file, or an address that begins with `postgres://`. `ERR_INVALID_URL` in `reason` means that it begins like that, but the rest cannot be read.
+
+**How to check.** Compare your value with these. If it is in a file, look in the file that `DATABASE_URL_FILE` names:
+
+- `sqlite:/data/unlisted.db` works.
+- `postgres://unlisted:password@postgres:5432/unlisted` works: the user, the password, the host, the port and the name of the database.
+- `/data/unlisted.db` does not work, because `sqlite:` is missing.
+- `mysql://…` does not work. Unlisted uses SQLite or Postgres.
+- An empty value does not work. The app does not take the default then, so that it never begins with a new, empty database by mistake.
+
+**How to fix it.** Correct the address. Some characters in a password have to be written in another way: `%40` for `@`, `%2F` for `/`, `%23` for `#`, `%3F` for `?`, `%3A` for `:` and `%25` for `%`. If you have used the app before, do not take the setting out: without it, the app makes a new SQLite file in the folder `data`.

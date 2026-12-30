@@ -28,6 +28,7 @@ export const PROBLEM_CODES = {
   'START-12': 'Unlisted is not allowed to use the port in PORT',
   'START-13': 'This machine does not have the address in LISTEN_ADDRESS',
   'START-14': 'Unlisted cannot listen, for another reason',
+  'START-15': 'DATABASE_URL is not an address that Unlisted can use',
 } as const;
 
 export type ProblemCode = keyof typeof PROBLEM_CODES;

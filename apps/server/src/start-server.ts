@@ -1,4 +1,4 @@
-import { ProblemError, type AccessRepository, type Logger } from '@unlisted/core';
+import { ProblemError, type AccessRepository, type Logger, type ProblemCode } from '@unlisted/core';
 import type { DatabaseOptions } from '@unlisted/db';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
@@ -170,15 +170,27 @@ async function settlesWithin(limitMs: number, work: Promise<unknown>): Promise<b
  * system, a driver or a query can hold the address, a path or a stored value, so only their code is.
  */
 function whyUnavailable(error: unknown, url: string): ProblemError {
-  if (isWrittenForTheOperator(error, url)) {
-    return new ProblemError('START-10', `The database cannot be opened: ${error.message}`);
+  if (error instanceof ProblemError || isWrittenForTheOperator(error, url)) {
+    return new ProblemError(problemOf(error), `The database cannot be opened: ${error.message}`);
   }
   const code = findCode(error);
   return new ProblemError(
-    'START-09',
+    code === 'ERR_INVALID_URL' ? 'START-15' : 'START-09',
     `The database cannot be opened${code === undefined ? '' : ` (${code})`}. ` +
       'Check DATABASE_URL, and that the user the server runs as can reach and change the database.',
   );
+}
+
+/**
+ * What the driver says, and what the database layer says after a wait, when the app never got to the
+ * database. They are plain errors, and so are the ones about what is in the database.
+ */
+const NOT_REACHED =
+  /^(?:SASL: |Connection terminated|The server does not support SSL|There was an error establishing an SSL|no connection to Postgres|no answer)/;
+
+function problemOf(error: Error): ProblemCode {
+  if (error instanceof ProblemError) return error.problemCode;
+  return NOT_REACHED.test(error.message) ? 'START-09' : 'START-10';
 }
 
 /** Matches the start of an absolute or relative path, but not `sqlite:<path>` in an explanation. */
