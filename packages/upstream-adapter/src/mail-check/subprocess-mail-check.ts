@@ -76,7 +76,7 @@ export class SubprocessMailCheck implements MailCheck {
     const { to, leftOut } = whomToAskAbout(all);
     const answer =
       // As the job would get it: without a space around it, and in small letters.
-      mail?.FDB_SMTP_HOST === OUTLOOK
+      mail.FDB_SMTP_HOST === OUTLOOK
         ? TAKES_NO_PASSWORDS
         : await this.talk(mail, { from, to }, stop);
     return { ...answer, leftOut };

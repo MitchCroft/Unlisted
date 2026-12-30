@@ -276,8 +276,12 @@ describe.skipIf(!machine?.landlock)(
   '[mail-connection] a mail server that the check does not get through to',
   { timeout: 60_000 },
   () => {
-    it.each([535, 530, 550] as const)('refuses the login with %i', async (code) => {
-      const server = await serverWith({ loginAnswer: `${code} 5.7.8 marker: not accepted` });
+    it.each([
+      ['535 5.7.8 marker: not accepted', 535],
+      ['530 5.7.0 marker: sign in first', 530],
+      ['550 5.7.1 marker: account closed', 550],
+    ] as const)('refuses the login with "%s"', async (loginAnswer, code) => {
+      const server = await serverWith({ loginAnswer });
       const answer = await ask(server, [FROM]);
       expect(answer).toMatchObject({ problem: 'wrong-password', code });
       expect(talkOf(server).filter((line) => line.startsWith('MAIL'))).toEqual([]);
