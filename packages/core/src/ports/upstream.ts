@@ -376,13 +376,18 @@ export interface SendResult {
    * upstream also counts the follow-ups of its request as sent that the mail server refused before. The
    * letter in `stoppedAt` is not among them. When it failed and could not name that letter, it can be one
    * of these.
+   *
+   * They go last from then on, answers before first letters, and three refusals in a row end a call. So
+   * one that would go now is never tried again behind three answers that are refused each time. It goes
+   * once the person sets those aside or marks them as sent.
    */
   readonly refused: readonly LetterId[];
   /** First letters that wait for the person to accept the warning. If there are any, nothing went. */
   readonly heldForConsent: number;
   /**
-   * Why it stopped early. Left out when everything was tried, except with `addresses-refused`: that is
-   * also there when no letter is left.
+   * Why it stopped early. Left out when everything was tried that `limit` lets go, except with
+   * `addresses-refused`: that is also there when no letter is left. It says nothing about letters
+   * that upstream keeps back by its rules by region, because the record does not show them.
    */
   readonly stopped?: MailProblem;
   /**
@@ -482,7 +487,8 @@ export type MailProblem =
   | 'mailbox-not-read'
   /**
    * Any other reason, or it was cut off. This is also the reason when the mail server refused three letters
-   * in a row for their text. They are in `refused`, and go last from then on, so the next send gets further.
+   * in a row for their text and others did not have their turn. The next send gets to those that were never
+   * refused. For the rest, see `refused`.
    */
   | 'interrupted';
 
