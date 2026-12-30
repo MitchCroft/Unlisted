@@ -25,7 +25,7 @@ describe('[failure-contract] an address that a mail server can be asked about', 
     ['a domain without a dot', 'a@localhost'],
     ['no domain', 'a@'],
     ['two dots in a row', 'a..b@example.org'],
-    ['a dash at the end of a name', 'a@example-.org'],
+    ['a dash at the end of a name', 'a@b-.example.org'],
     ['too many letters before the @', `${'a'.repeat(65)}@example.org`],
     [
       'too many letters',
