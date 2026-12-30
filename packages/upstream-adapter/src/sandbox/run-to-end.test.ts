@@ -42,6 +42,37 @@ describe('[subprocess-only-in-adapter] a command that is run to its end', () => 
     }
   });
 
+  // To kill a program does not end those that it has started, and they have the same outputs.
+  describe('when it has started another program', () => {
+    const shell = (code: string, more: Partial<RunOptions>): Promise<Ended> =>
+      runToEnd(anyCommand('/bin/sh', ['-c', code]), {
+        folder: tmpdir(),
+        environment: {},
+        timeoutMs: 20_000,
+        ...more,
+      });
+
+    it.each(['1', '2'])('reads no more than the limit from that one, at output %s', async (to) => {
+      // It ends after 50 MB, so that a failure of this test does not fill the memory.
+      const writes = `yes marker | head -c 50000000 >&${to} & exec sleep 60`;
+      const { output, problem, killedFor } = await shell(writes, { mostOutput: 1_000 });
+      expect(killedFor).toBe('output');
+      expect(output.length + problem.length).toBeLessThan(1_000_000);
+    });
+
+    it.each(['time', 'stop'] as const)(
+      'does not wait for that one when it is killed for "%s"',
+      { timeout: 30_000 },
+      async (why) => {
+        const began = performance.now();
+        const more = why === 'time' ? { timeoutMs: 500 } : { stop: AbortSignal.timeout(500) };
+        const ended = await shell('sleep 20 & exec sleep 60', more);
+        expect(ended).toMatchObject({ signal: 'SIGKILL', killedFor: why });
+        expect(performance.now() - began).toBeLessThan(15_000);
+      },
+    );
+  });
+
   it('waits for nothing once the command has ended', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     onTestFinished(() => {
