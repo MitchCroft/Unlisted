@@ -13,6 +13,14 @@ import {
   type PersonRepository,
   type ProfileSaved,
 } from '../ports/person-repository.js';
+import {
+  FEWEST_COMPANIES,
+  addsCompanies,
+  isConfirmed,
+  withoutRepeats,
+  type AddsCompanies,
+  type MoreCompanies,
+} from './more-companies.js';
 import { makeFolderOnce } from './person-folder.js';
 import type {
   ConsentFor,
@@ -55,11 +63,19 @@ export interface ProfileInput {
   readonly consent?: AgreedTo;
 }
 
-export interface NewPersonInput extends ProfileInput, Partial<PersonSettings> {}
+export interface NewPersonInput extends ProfileInput, Partial<PersonSettings> {
+  /** Needed for each setting that lets more companies get the name and address than it does at first. */
+  readonly moreCompaniesConfirmed?: MoreCompanies;
+}
 
 interface BasedOn {
   /** `Person.profileVersion` of the details that were on the screen. 0 when there were none. */
   readonly basedOn: number;
+}
+
+export interface SettingsInput extends Partial<PersonSettings> {
+  /** Needed for each setting that lets more companies get the name and address than it does now. */
+  readonly moreCompaniesConfirmed?: MoreCompanies & BasedOn;
 }
 
 export interface Refused {
@@ -91,6 +107,17 @@ export type PersonResult =
       readonly unclear: 'country' | 'region';
     }
   /**
+   * Nothing was saved: with these settings more companies get the name and address. Say how many more, and
+   * send the same again with `moreCompaniesConfirmed` after a yes. The consent still counts.
+   */
+  | {
+      readonly ok: false;
+      readonly reason: 'confirm-more-companies';
+      readonly settings: readonly AddsCompanies[];
+    }
+  /** Nothing was saved. Only the account that owns a person can say that yes. */
+  | { readonly ok: false; readonly reason: 'only-owner-adds-companies' }
+  /**
    * Nothing was saved: the details are other ones by now, or a consent was taken back since. Show them,
    * and ask again.
    */
@@ -111,6 +138,7 @@ export interface PeopleList {
 
 const NO_SUCH_PERSON: Refused = { ok: false, reason: 'no_such_person' };
 const ONLY_OWNER_CONSENTS = { ok: false, reason: 'only-owner-consents' } as const;
+const ONLY_OWNER_ADDS_COMPANIES = { ok: false, reason: 'only-owner-adds-companies' } as const;
 const FOLDER_FAILED = { ok: false, reason: 'folder-failed' } as const;
 
 /**
@@ -141,6 +169,10 @@ export class People {
     if (details.unclear !== undefined && input.placeConfirmed !== true) {
       return { ok: false, reason: 'confirm-place', unclear: details.unclear };
     }
+    const adds = addsCompanies(FEWEST_COMPANIES, settings.settings);
+    if (adds.length > 0 && !isConfirmed(adds, input.moreCompaniesConfirmed)) {
+      return confirmMoreCompanies(adds);
+    }
 
     const { profile } = details;
     const id = asPersonId(ids.newId());
@@ -148,7 +180,7 @@ export class People {
       id,
       owner: actor.accountId,
       displayName: profile.name,
-      startingSet: 'people-search',
+      ...FEWEST_COMPANIES,
       reviewMode: 'every_batch',
       ...settings.settings,
       profile,
@@ -195,7 +227,8 @@ export class People {
 
   /**
    * Replaces the details that letters state. Any change of them ends the consent, unless a new one comes
-   * with it. Details that are the same as before change nothing.
+   * with it. Details that are the same as before change nothing. After a move to another place, sellers
+   * of work contact details are not written to any more until the owner asks for it again.
    *
    * For a person whose record is damaged this enters them anew, with the settings of a new person. No
    * earlier consent counts after that, even if the details are the same: nobody can tell what it was
@@ -244,21 +277,34 @@ export class People {
     );
   }
 
-  /** Changes what is given and leaves the rest. */
+  /**
+   * Changes what is given and leaves the rest. The consent still counts. Whoever may change the person
+   * can go back to fewer companies. Only the owner can let more of them get the name and address, after a
+   * yes to how many more they are, and for the details that were on the screen then: another place has
+   * another number.
+   */
   async changeSettings(
     actor: Actor,
     personId: PersonId,
-    settings: Partial<PersonSettings>,
+    input: SettingsInput,
   ): Promise<PersonResult> {
     const { access, repository } = this.parts;
     const decision = await access.authorise(actor, personId, 'manage');
     if (!decision.allowed) return refused(decision);
-    const checked = checkSettings(settings);
+    const checked = checkSettings(input);
     if (!checked.ok) return invalid(checked);
     const current = await this.read(personId);
     if (!current.ok) return current;
-    await repository.changeSettings(personId, checked.settings);
-    return this.read(personId);
+    const settings = withoutRepeats(current.person, checked.settings);
+    const adds = addsCompanies(current.person, settings);
+    if (adds.length === 0) {
+      await repository.changeSettings(personId, settings);
+      return this.read(personId);
+    }
+    if (decision.via !== 'owner') return ONLY_OWNER_ADDS_COMPANIES;
+    const yes = input.moreCompaniesConfirmed;
+    if (!isConfirmed(adds, yes)) return confirmMoreCompanies(adds);
+    return this.answer(personId, await repository.changeSettings(personId, settings, yes.basedOn));
   }
 
   /**
@@ -447,13 +493,16 @@ type SettingsCheck =
 /** Returns only the settings that were given, and nothing else that came with them. */
 function checkSettings(given: Partial<PersonSettings>): SettingsCheck {
   const problems = new Problems();
-  const { displayName, startingSet, reviewMode } = given;
+  const { displayName, startingSet, workContacts, reviewMode } = given;
   const name = checkLine(displayName, 'displayName', problems);
   if (displayName !== undefined && name === undefined && problems.list.length === 0) {
     problems.add('displayName', 'emptyName');
   }
   if (startingSet !== undefined && !STARTING_SETS.includes(startingSet)) {
     problems.add('startingSet', 'startingSet');
+  }
+  if (workContacts !== undefined && typeof workContacts !== 'boolean') {
+    problems.add('workContacts', 'notYesOrNo');
   }
   if (reviewMode !== undefined && !REVIEW_MODES.includes(reviewMode)) {
     problems.add('reviewMode', 'reviewMode');
@@ -464,6 +513,7 @@ function checkSettings(given: Partial<PersonSettings>): SettingsCheck {
     settings: {
       ...(name === undefined ? {} : { displayName: name }),
       ...(startingSet === undefined ? {} : { startingSet }),
+      ...(workContacts === undefined ? {} : { workContacts }),
       ...(reviewMode === undefined ? {} : { reviewMode }),
     },
   };
@@ -480,6 +530,12 @@ function invalid(
   const problems = checks.flatMap((check) => (check.ok ? [] : check.problems));
   return { ok: false, reason: 'invalid', problems };
 }
+
+const confirmMoreCompanies = (settings: readonly AddsCompanies[]): PersonResult => ({
+  ok: false,
+  reason: 'confirm-more-companies',
+  settings,
+});
 
 const found = (person: Person | undefined): PersonResult =>
   person === undefined ? NO_SUCH_PERSON : { ok: true, person };

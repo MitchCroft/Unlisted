@@ -1,6 +1,6 @@
 # 0010. A person is saved, then gets a folder, and a consent stands for the details it was given for
 
-**Status:** accepted, 29 Dec 2026 (#167), and what it says about damage and hidden characters completed on 30 Dec (#317). Taking a consent back was added on 30 Dec, as the owner decided it (#295). The points under "For the owner" are decided for now only, until the owner says otherwise, except the second, which is decided.
+**Status:** accepted, 29 Dec 2026 (#167), and what it says about damage and hidden characters completed on 30 Dec (#317). Taking a consent back (#295) and the yes to more companies (#296) were added on 30 Dec, as the owner decided them. The points under "For the owner" are decided for now only, until the owner says otherwise, except the second and the fourth, which are decided.
 
 **Decision.** `People` in `packages/core` is the only way for a request to see or change a person. It asks `AccessService` first: `view` to look, `manage` to change anything. Only the account that owns the person can give a consent. The person and their consent are saved in one transaction. Then the person gets a folder. Consents are rows of their own, which are only added.
 
@@ -22,9 +22,19 @@ Only the account's own people are compared, and only when the owner makes the ch
 - Triggers in both databases refuse to change or replace a consent, and to delete one while the person is there. `drizzle-kit` knows no triggers, so they are written by hand in the migration. A later migration that rebuilds the table has to make them again; a test fails if it does not.
 - A later migration that rebuilds `person` on SQLite has to drop the trigger `consent_not_deleted` first and make it again at the end. The trigger names `person`, so SQLite refuses to give the new table that name while it is there. The migration then fails and is undone.
 
-**What a changed profile means for it.** Every change of what letters state gives them the next `profile_version` that no consent names, and a consent holds the version it was given for. It counts only while that is the current one. So after a change nothing may be sent until the owner agrees again, which can be done in the same step. The old consent stays as it was. The name in the app, the starting set and the review mode are in no letter, so they can change without it. Saving the same details again changes nothing.
+**What a changed profile means for it.** Every change of what letters state gives them the next `profile_version` that no consent names, and a consent holds the version it was given for. It counts only while that is the current one. So after a change nothing may be sent until the owner agrees again, which can be done in the same step. The old consent stays as it was. The name in the app, the starting set, the switch for sellers of work contact details and the review mode are in no letter, so they can change without it. Two of them need a yes of their own (below). Saving the same details again changes nothing.
 
 A change or a consent also names the version that was on the screen. If somebody else has changed the details since, nothing is saved, and the person sees the new ones first.
+
+**More companies need a yes, and no new consent.** Two settings decide how many companies get the name and address: the starting set (people-search sites, or all brokers) and `work_contacts`, whether those are written to as well that sell the contact details of people at work. Everybody starts with the fewest, also a person from before there was the switch.
+
+- _What is asked._ Whoever chooses more gets the answer `confirm-more-companies`, and nothing is saved. The screen says how many more companies that is. After a yes, the same is sent again with that number and the settings it was for. Adding a person with more than the fewest works the same way. The consent still counts, because the letters say the same.
+- _Whose number._ The server counts, and the browser only names the number that it showed. If the two differ, nobody said yes to the right one, and the screen asks again. The routes do that (#171). `People` knows no numbers.
+- _Who._ Only the account that owns the person. A helper with `manage` gets `only-owner-adds-companies` (#309), and it is no permission that can be given (#356).
+- _Going back._ Fewer companies need no yes, and a helper with `manage` can choose them too. A helper's old screen cannot undo that: a choice for the most companies that was there already is not saved again, so it does not come back when somebody else goes back to fewer at the same moment.
+- _For which details._ The yes names the version of the details that was on the screen, as a consent does. If they are other ones by then, nothing is saved, because another place has another number.
+- _After a move._ When the place changes, `work_contacts` goes off, whoever makes the change. Upstream does that itself for China, Hong Kong, Macao and Taiwan, and keeps the choice everywhere else. The app does it for every place, because the yes was to a number for the old one. The starting set stays: it is the same list for the most part, and the owner has to agree to the new details anyway before anything is sent.
+- _What is kept of the yes._ Only the setting. That somebody said yes, when and to which number is for the audit trail, which nothing writes to yet (#171).
 
 **Taking it back.** From then on nothing may be sent in the person's name, neither letters nor reminders nor answers, until somebody agrees again. Replies are still read. The owner of this project decided that (#295), because a letter that is out cannot be called back, and its answer may still matter.
 
@@ -60,9 +70,9 @@ Entering the details again repairs the record. It gets a new version that no con
 **For the owner.** What the app does, and why:
 
 1. **Every change of the details needs a new consent,** also a small one such as another town. For now, because it is the safe side: no letter says anything that nobody agreed to. The price is one more question after a correction.
-2. **Only the account that owns the person can consent,** also as a parent or guardian. Somebody with the right `manage` can change the details, which ends the consent, and then the owner has to agree. The owner of this project decided on 29 and 30 December that it stays so when sharing is built (#309, #295). It is the safe side: nobody can agree to letters in the name of somebody whom they only help. A helper is often neither the person nor their guardian, so the two answers that a consent can hold would not be true for them. One thing from #309 is still to be built, and it is about choice 4: a helper with `manage` can switch the person to all brokers, and the owner's consent still counts.
+2. **Only the account that owns the person can consent,** also as a parent or guardian. Somebody with the right `manage` can change the details, which ends the consent, and then the owner has to agree. The owner of this project decided on 29 and 30 December that it stays so when sharing is built (#309, #295). It is the safe side: nobody can agree to letters in the name of somebody whom they only help. A helper is often neither the person nor their guardian, so the two answers that a consent can hold would not be true for them. The same goes for the yes to more companies.
 3. **One account cannot have the same person twice, even on purpose,** with the exception above. For now, because two folders mean two letters to each broker. It is not a question of safety alone: two people who really have the same name and address cannot both be added by one account.
-4. **Going from people-search sites to all brokers needs no new consent.** This is not the safe side. It is so for now because the letters say the same and somebody looks at each batch before it goes, but about 700 companies instead of 40 then get the name and address. A middle way is in #296: the screen says how many more companies that is, and asks for a yes.
+4. **Going from people-search sites to all brokers needs a yes to the number of companies, and no new consent.** About 700 companies instead of 40 then get the name and address, and the letters say the same. The owner of this project decided that on 29 December (#296), also for sellers of work contact details. A whole new consent would be stricter. It would also ask again about everything that did not change.
 
 **Alternatives considered.**
 
@@ -71,5 +81,6 @@ Entering the details again repairs the record. It gets a new version that no con
 - **The folder first, then the person.** A crash would leave folders that nobody owns, and the rule is that a folder is made only for a person the database knows.
 - **Columns in `consent` that say that it was taken back.** The rows would then have to change, and that nothing in them ever changes is what makes them a record.
 - **Only the row in `consent_taken_back`, with the same version of the details.** One damaged number would bring the consent back, and every screen and approval from before would still fit.
+- **Keeping the yes to more companies in a table of its own, as a consent.** The consent already says that letters go in the person's name, and the number says nothing any more once the list of brokers has changed. The audit trail is enough for it.
 - **A column for each permission.** Each new one would need a migration on both databases.
 - **Keeping every version of the details.** It would show what somebody agreed to. It would also keep names and addresses that were corrected, for as long as the person is there.

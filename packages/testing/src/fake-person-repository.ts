@@ -49,11 +49,9 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
 
   /** A person from before the app kept details. `add` always has some. */
   addWithoutProfile(id: PersonId, owner: AccountId): this {
-    const settings = { startingSet: 'people-search', reviewMode: 'every_batch' } as const;
-    const person = { id, displayName: 'Synthetic', ...settings };
     this.people.set(id, {
       owner,
-      person: { ...person, profile: undefined, profileVersion: 0 },
+      person: { id, ...newSettings('Synthetic'), profile: undefined, profileVersion: 0 },
       consents: [],
       hasFolder: false,
     });
@@ -110,6 +108,7 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
         person: {
           ...person,
           displayName: wasName ? profile.name : person.displayName,
+          workContacts: person.workContacts && person.profile?.place === profile.place,
           profile: structuredClone(profile),
           profileVersion,
         },
@@ -133,9 +132,7 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
         isDamaged: false,
         person: {
           id: person.id,
-          displayName: profile.name,
-          startingSet: 'people-search',
-          reviewMode: 'every_batch',
+          ...newSettings(profile.name),
           profile: structuredClone(profile),
           profileVersion,
         },
@@ -145,8 +142,12 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     return 'saved';
   }
 
-  changeSettings(personId: PersonId, settings: Partial<PersonSettings>): Promise<boolean> {
-    return this.change(personId, undefined, (known) => ({
+  changeSettings(
+    personId: PersonId,
+    settings: Partial<PersonSettings>,
+    basedOn?: number,
+  ): Promise<boolean> {
+    return this.change(personId, basedOn, (known) => ({
       ...known,
       person: { ...known.person, ...settings },
     }));
@@ -243,6 +244,14 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     return Promise.resolve(true);
   }
 }
+
+/** Those of a person for whom nobody chose anything. */
+const newSettings = (displayName: string): PersonSettings => ({
+  displayName,
+  startingSet: 'people-search',
+  workContacts: false,
+  reviewMode: 'every_batch',
+});
 
 const damaged = (personId: PersonId): UnreadablePersonError =>
   new UnreadablePersonError(personId, 'person.other_emails');

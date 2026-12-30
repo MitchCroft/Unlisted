@@ -14,6 +14,7 @@ export const FIELD_NAMES: Readonly<Record<PersonField, string>> = {
   place: 'Where the person lives',
   displayName: 'Name in this app',
   startingSet: 'Brokers to start with',
+  workContacts: 'Sellers of work contact details',
   reviewMode: 'Checking letters',
   consent: 'Consent',
 };

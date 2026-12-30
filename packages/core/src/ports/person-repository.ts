@@ -90,9 +90,9 @@ export interface PersonRepository {
   /**
    * Replaces the profile that has the version `basedOn`, and saves the consent to the new one. Earlier
    * consents stay as they are and none of them counts, also when `basedOn` is lower than what one of them
-   * is for. A display name that was the name in the old profile
-   * becomes the new name. `not-current` when there is no such person or their profile has another
-   * version by now.
+   * is for. A display name that was the name in the old profile becomes the new name. When the place is
+   * another one, `workContacts` is off: the yes to it was to the number of companies for the old place.
+   * `not-current` when there is no such person or their profile has another version by now.
    */
   changeProfile(personId: PersonId, basedOn: number, change: ProfileChange): Promise<ProfileSaved>;
   /**
@@ -102,8 +102,15 @@ export interface PersonRepository {
    * such person or they can be read by now.
    */
   replaceUnreadable(personId: PersonId, change: ProfileChange): Promise<ProfileSaved>;
-  /** Changes what is given and leaves the rest. False when there is no such person. */
-  changeSettings(personId: PersonId, settings: Partial<PersonSettings>): Promise<boolean>;
+  /**
+   * Changes what is given and leaves the rest. False, with nothing changed, when there is no such person,
+   * or when `basedOn` is given and their profile has another version by now.
+   */
+  changeSettings(
+    personId: PersonId,
+    settings: Partial<PersonSettings>,
+    basedOn?: number,
+  ): Promise<boolean>;
   /**
    * Adds a consent to the profile that has the version `basedOn`. False, with nothing saved, when there
    * is no such person or their profile has another version by now.

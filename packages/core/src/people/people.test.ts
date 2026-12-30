@@ -11,6 +11,7 @@ import type { AccountRole } from '../ports/access-repository.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import { PersonFolderError } from '../ports/person-folders.js';
 import { UnreadablePersonError } from '../ports/person-repository.js';
+import type { AddsCompanies, MoreCompanies } from './more-companies.js';
 import {
   People,
   type AgreedTo,
@@ -723,7 +724,11 @@ describe('[consent] taken back', () => {
 });
 
 describe('[consent] more companies that get the name and address', () => {
-  const yes = { companies: 31, basedOn: 1 };
+  const yesTo = (...settings: readonly AddsCompanies[]): MoreCompanies & { basedOn: number } => ({
+    companies: 31,
+    settings,
+    basedOn: 1,
+  });
   const MORE = [
     ['all brokers', { startingSet: 'all' }, ['startingSet']],
     ['sellers of work contact details', { workContacts: true }, ['workContacts']],
@@ -733,7 +738,7 @@ describe('[consent] more companies that get the name and address', () => {
   /** Zoë, with a yes to all of them. */
   async function zoeWithAll(): ReturnType<typeof worldWithZoe> {
     const made = await worldWithZoe();
-    const input = { ...MORE[2][1], moreCompaniesConfirmed: yes };
+    const input = { ...MORE[2][1], moreCompaniesConfirmed: yesTo(...MORE[2][2]) };
     const zoe = personOf(await made.people.changeSettings(owner, made.zoe.id, input));
     return { ...made, zoe };
   }
@@ -747,7 +752,7 @@ describe('[consent] more companies that get the name and address', () => {
       expect(await people.changeSettings(owner, zoe.id, input)).toEqual(asks);
       expect(await repository.find(zoe.id)).toEqual(zoe);
 
-      const confirmed = { ...input, moreCompaniesConfirmed: yes };
+      const confirmed = { ...input, moreCompaniesConfirmed: yesTo(...settings) };
       const changed = personOf(await people.changeSettings(owner, zoe.id, confirmed));
       expect(changed).toEqual({ ...zoe, ...input });
       expect(changed.consent).toBeDefined();
@@ -763,7 +768,7 @@ describe('[consent] more companies that get the name and address', () => {
     expect(await people.add(owner, input)).toEqual(asks);
     expect(await repository.listFor(owner.accountId)).toEqual({ ids: [], leftOut: [] });
 
-    const confirmed = { ...input, moreCompaniesConfirmed: { companies: 31 } };
+    const confirmed = { ...input, moreCompaniesConfirmed: { companies: 31, settings } };
     const added = personOf(await people.add(owner, confirmed));
     expect(added).toMatchObject({ ...wanted, consent: { profileVersion: 1 } });
     expect(await repository.find(added.id)).toEqual(added);
@@ -783,7 +788,8 @@ describe('[consent] more companies that get the name and address', () => {
     'are not confirmed by something that is no number of companies: %s',
     async (companies) => {
       const { people, repository, zoe } = await worldWithZoe();
-      const wrong = { workContacts: true, moreCompaniesConfirmed: { companies, basedOn: 1 } };
+      const confirmed = { ...yesTo('workContacts'), companies };
+      const wrong = { workContacts: true, moreCompaniesConfirmed: confirmed };
       const asks = { reason: 'confirm-more-companies' };
       expect(await people.changeSettings(owner, zoe.id, wrong as SettingsInput)).toMatchObject(
         asks,
@@ -794,20 +800,40 @@ describe('[consent] more companies that get the name and address', () => {
     },
   );
 
-  it('can be none for now, and are asked about all the same', async () => {
-    const { people, zoe } = await worldWithZoe();
-    const none = { workContacts: true, moreCompaniesConfirmed: { companies: 0, basedOn: 1 } };
-    expect(personOf(await people.changeSettings(owner, zoe.id, none)).workContacts).toBe(true);
-  });
-
-  it.each(MORE)('need the yes of the owner, and not of a helper: %s', async (_what, wanted) => {
+  it('are not confirmed by a yes to other ones', async () => {
     const { people, repository, zoe } = await worldWithZoe();
-    const refused = { ok: false, reason: 'only-owner-adds-companies' };
-    for (const input of [wanted, { ...wanted, moreCompaniesConfirmed: yes }]) {
-      expect(await people.changeSettings(manager, zoe.id, input)).toEqual(refused);
+    const both = { startingSet: 'all', workContacts: true } as const;
+    for (const settings of [['workContacts'], ['startingSet'], []] as const) {
+      const input = { ...both, moreCompaniesConfirmed: yesTo(...settings) };
+      const asks = {
+        ok: false,
+        reason: 'confirm-more-companies',
+        settings: ['startingSet', 'workContacts'],
+      };
+      expect(await people.changeSettings(owner, zoe.id, input)).toEqual(asks);
+      expect(await people.add(owner, { ...input, profile: BEN })).toEqual(asks);
     }
     expect(await repository.find(zoe.id)).toEqual(zoe);
   });
+
+  it('can be none for now, and are asked about all the same', async () => {
+    const { people, zoe } = await worldWithZoe();
+    const confirmed = { ...yesTo('workContacts'), companies: 0 };
+    const none = { workContacts: true, moreCompaniesConfirmed: confirmed };
+    expect(personOf(await people.changeSettings(owner, zoe.id, none)).workContacts).toBe(true);
+  });
+
+  it.each(MORE)(
+    'need the yes of the owner, and not of a helper: %s',
+    async (_what, wanted, settings) => {
+      const { people, repository, zoe } = await worldWithZoe();
+      const refused = { ok: false, reason: 'only-owner-adds-companies' };
+      for (const input of [wanted, { ...wanted, moreCompaniesConfirmed: yesTo(...settings) }]) {
+        expect(await people.changeSettings(manager, zoe.id, input)).toEqual(refused);
+      }
+      expect(await repository.find(zoe.id)).toEqual(zoe);
+    },
+  );
 
   it.each([
     ['the owner', owner],
@@ -825,7 +851,7 @@ describe('[consent] more companies that get the name and address', () => {
 
   it('are asked about only when they are more than before', async () => {
     const { people, repository, zoe } = await worldWithZoe();
-    const all = { startingSet: 'all', moreCompaniesConfirmed: yes } as const;
+    const all = { startingSet: 'all', moreCompaniesConfirmed: yesTo('startingSet') } as const;
     await people.changeSettings(owner, zoe.id, all);
     // The same choice once more, with another one, as a screen that sends all of them does.
     const same = { startingSet: 'all', workContacts: false, displayName: 'Zoë' } as const;
@@ -861,7 +887,7 @@ describe('[consent] more companies that get the name and address', () => {
     const { people, repository, zoe } = await worldWithZoe();
     await people.changeProfile(manager, zoe.id, { basedOn: 1, profile: { ...ZOE, city: 'Perth' } });
     const now = await repository.find(zoe.id);
-    const input = { workContacts: true, moreCompaniesConfirmed: yes };
+    const input = { workContacts: true, moreCompaniesConfirmed: yesTo('workContacts') };
     expect(await people.changeSettings(owner, zoe.id, input)).toEqual({
       ok: false,
       reason: 'changed-since',
@@ -877,7 +903,7 @@ describe('[consent] more companies that get the name and address', () => {
       await repository.changeProfile(personId, 1, { profile: BEN });
       return changeSettings(personId, ...change);
     };
-    const input = { workContacts: true, moreCompaniesConfirmed: yes };
+    const input = { workContacts: true, moreCompaniesConfirmed: yesTo('workContacts') };
     expect(await people.changeSettings(owner, zoe.id, input)).toMatchObject({
       reason: 'changed-since',
       person: { profile: BEN, workContacts: false },
