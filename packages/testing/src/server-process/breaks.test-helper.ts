@@ -85,8 +85,15 @@ const breaks: Readonly<Record<string, () => void>> = {
   'fill the output': () => {
     fill(process.stdout);
   },
+  'fill the standard error': () => {
+    fill(process.stderr);
+  },
   'fill both outputs': () => {
     fill(process.stdout, process.stderr);
+  },
+  'say whether entries wait': () => {
+    const waiting = process.stdout.writableLength + process.stderr.writableLength;
+    process.send?.(waiting > 0 ? 'they wait' : 'none');
   },
   'write a lot and throw': () => {
     writeMany();

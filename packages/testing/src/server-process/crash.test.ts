@@ -62,12 +62,23 @@ class ServerProcess {
   ) {}
 
   static async start(
-    options: { env?: Readonly<Record<string, string>>; stdout?: 'pipe' | number } = {},
+    options: {
+      env?: Readonly<Record<string, string>>;
+      stdout?: 'pipe' | number;
+      /** The standard error goes where the output goes. */
+      isOnePipe?: boolean;
+    } = {},
   ): Promise<ServerProcess> {
     const port = await freePort();
     const stdio: StdioOptions = ['ignore', options.stdout ?? 'pipe', 'pipe', 'ipc'];
+    const execArgv = ['--import', 'tsx', '--import', BREAKS.href];
     const child = fork(SERVER, {
-      execArgv: ['--import', 'tsx', '--import', BREAKS.href],
+      execArgv,
+      // Only a shell can do that. The server then takes its place, in the same process.
+      ...(options.isOnePipe === true && {
+        execPath: 'sh',
+        execArgv: ['-c', 'exec "$0" "$@" 2>&1', process.execPath, ...execArgv],
+      }),
       stdio,
       env: {
         PATH: process.env['PATH'],
@@ -94,7 +105,7 @@ class ServerProcess {
     const server = await ServerProcess.start(options);
     const answered = vi.waitFor(
       async () => {
-        expect((await fetch(`http://127.0.0.1:${String(server.port)}/healthz`)).status).toBe(200);
+        expect(await server.health()).toBe(200);
       },
       { timeout: 30_000, interval: 50 },
     );
@@ -110,6 +121,11 @@ class ServerProcess {
     return server;
   }
 
+  /** The status that it answers with. */
+  async health(headers: Readonly<Record<string, string>> = {}): Promise<number> {
+    return (await fetch(`http://127.0.0.1:${String(this.port)}/healthz`, { headers })).status;
+  }
+
   /** Half of a request, so that a stop has to wait for the rest. */
   async keepBusy(): Promise<void> {
     const socket = connect(this.port, '127.0.0.1');
@@ -118,7 +134,7 @@ class ServerProcess {
     await once(socket, 'connect');
     socket.write('POST /healthz HTTP/1.1\r\nHost: localhost\r\nContent-Le');
     // An answer on a second connection shows that the server has this one.
-    await fetch(`http://127.0.0.1:${String(this.port)}/healthz`);
+    await this.health();
   }
 
   async ended(): Promise<{ exitCode: unknown; signal: unknown }> {
@@ -126,12 +142,17 @@ class ServerProcess {
     return { exitCode, signal };
   }
 
+  /** Has something done in it that does not end it, and gives its answer. */
+  async ask(what: string): Promise<unknown> {
+    const answer = once(this.child, 'message');
+    this.child.send(what);
+    return ((await answer) as unknown[])[0];
+  }
+
   /** No longer reads these, and lets the server fill them until nothing more goes in. */
   async leaveUnread(fill: string, names: readonly ('stdout' | 'stderr')[]): Promise<void> {
     const isFull = async (): Promise<void> => {
-      const answer = once(this.child, 'message');
-      this.child.send(fill);
-      expect(await answer).toEqual(['full', undefined]);
+      expect(await this.ask(fill)).toBe('full');
     };
     for (const name of names) this.child[name]?.pause();
     // This process still takes a part, up to a limit of its own. After that, all of it stays there.
@@ -295,7 +316,7 @@ describe('[logging] an error that nothing catches', options, () => {
     await server.keepBusy();
     server.child.kill('SIGTERM');
     await vi.waitFor(async () => {
-      await expect(fetch(`http://127.0.0.1:${String(server.port)}/healthz`)).rejects.toThrow();
+      await expect(server.health()).rejects.toThrow();
     });
     expect(await server.breakBy('reject')).toEqual({ exitCode: 1, signal: null });
     expect(entriesIn(server.written.stdout)).toEqual([opening, started, broken]);
@@ -387,6 +408,35 @@ describe('[logging] a log that cannot be written', options, () => {
     server.child.send('throw');
     expect(await exited).toEqual([1, null]);
     expect(performance.now() - from).toBeLessThan(10_000);
+  });
+
+  it.each([
+    [
+      'the standard error, and the output is closed',
+      async () => {
+        const server = await ServerProcess.started();
+        await server.close('stdout');
+        await server.leaveUnread('fill the standard error', ['stderr']);
+        return server;
+      },
+    ],
+    [
+      'the one pipe that is both',
+      async () => {
+        const server = await ServerProcess.started({ isOnePipe: true });
+        await server.leaveUnread('fill the output', ['stdout']);
+        return server;
+      },
+    ],
+  ])('does not hold up a server that goes on when nobody reads %s', async (_what, start) => {
+    const server = await start();
+    // Makes the server log a warning, because the header is not from a proxy that it trusts.
+    expect(await server.health({ 'X-Forwarded-For': '192.0.2.1' })).toBe(200);
+    expect(await server.ask('say whether entries wait')).toBe('they wait');
+    expect(await server.health()).toBe(200);
+    const exited = once(server.child, 'exit');
+    server.child.kill('SIGTERM');
+    expect(await exited).toEqual([0, null]);
   });
 });
 

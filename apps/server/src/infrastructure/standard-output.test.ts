@@ -50,6 +50,56 @@ describe('[logging] a log that cannot be written', () => {
   });
 });
 
+describe('[logging] an output that another program has switched to blocking', () => {
+  /** Stands in for the two streams of Node. The first one takes nothing. Gives all calls, in order. */
+  function streams(setBlocking: (on: boolean) => void = () => undefined): string[] {
+    const calls: string[] = [];
+    for (const name of ['stdout', 'stderr'] as const) {
+      const stream = {
+        on: () => stream,
+        write: (text: string, done?: (error?: Error) => void) => {
+          calls.push(`${name} takes ${text.trimEnd()}`);
+          done?.(name === 'stdout' ? new Error('made-up failure') : undefined);
+        },
+        _handle: {
+          setBlocking: (on: boolean) => {
+            calls.push(`${name} blocks: ${String(on)}`);
+            setBlocking(on);
+          },
+        },
+      };
+      vi.spyOn(process, name, 'get').mockReturnValue(stream as unknown as typeof process.stdout);
+    }
+    return calls;
+  }
+
+  it('is switched back before each line, because that can happen at any time', () => {
+    const calls = streams();
+    const output = new StandardOutput();
+    output.write('one');
+    output.write('two');
+    expect(calls).toEqual(
+      ['one', 'two'].flatMap((line) => [
+        'stdout blocks: false',
+        `stdout takes ${line}`,
+        'stderr blocks: false',
+        `stderr takes ${line}`,
+      ]),
+    );
+  });
+
+  it('still takes the lines, and the last one, when Node cannot switch it back', () => {
+    const calls = streams(() => expect.fail('made-up failure'));
+    const last = vi.spyOn(fs, 'writeSync').mockReturnValue(1_000);
+    const output = new StandardOutput();
+    output.write('one');
+    expect(calls).toEqual(expect.arrayContaining(['stdout takes one', 'stderr takes one']));
+    output.finish();
+    output.write('the last one');
+    expect(last.mock.calls).toEqual([[OUTPUT, Buffer.from('the last one\n')]]);
+  });
+});
+
 describe('[logging] the last line before the process ends', () => {
   /** Stands in for the system. Each answer is for one attempt; the last one is for all that follow. */
   function system(answers: Readonly<Record<number, readonly (number | string)[]>>): string[] {
