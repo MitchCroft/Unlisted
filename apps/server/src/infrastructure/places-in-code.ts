@@ -18,15 +18,21 @@ const MOST_PLACES = 10;
  * The file and line of each step in the app's own code on the way to an error, as in
  * `apps/server/src/main.ts:12`, beginning where it was made. It is for the log, and never throws.
  *
- * The stack of an error begins with its message, which can hold anything, also a line that looks like a
- * step. So a place is only given for a file of the app that is really there.
+ * The stack of an error begins with its name and message, which can hold anything, also a line that looks
+ * like a step. So they are left out. That needs the message of the error to be the one in the stack. If it
+ * was changed after somebody had looked at the stack, there are no places. Only if the new message fits
+ * there by chance can a line of the old one count, and then only as a file of the app that is really there.
  */
 export function placesInCode(error: unknown): readonly string[] {
   try {
-    const stack: unknown = error instanceof Error ? error.stack : undefined;
+    if (!(error instanceof Error)) return [];
+    const { stack, message } = error;
     if (typeof stack !== 'string') return [];
-    // The real steps come after the message, so they are the last ones.
-    return stack.split('\n').flatMap(placeOf).slice(-MOST_PLACES);
+    // The first step stands right after the message.
+    const start = stack.indexOf(`${message}\n    at `);
+    if (start === -1) return [];
+    const steps = stack.slice(start + message.length);
+    return steps.split('\n').flatMap(placeOf).slice(-MOST_PLACES);
   } catch {
     return [];
   }

@@ -2,9 +2,12 @@ import fs from 'node:fs';
 
 const [OUTPUT, ERRORS] = [1, 2];
 
-/** Together one second. A server that is told to stop has two left after its own limits. */
+/**
+ * Half a second for each output, so one second for both together. A server that is told to stop has two
+ * left after its own limits, before Docker ends it by force.
+ */
 const PAUSE_MS = 10;
-const MOST_PAUSES = 100;
+const MOST_PAUSES = 50;
 
 /**
  * Where the lines of the log go. A line that the standard output does not take, because its disk is full
@@ -36,7 +39,20 @@ export class StandardOutput {
    */
   finish(): void {
     this.isFinishing = true;
+    for (const stream of [process.stdout, process.stderr]) doNotBlock(stream);
   }
+}
+
+/**
+ * Another program with the same output can have switched it to blocking, such as the one that `tsx` starts.
+ * A write would then wait for ever when the output is full and nobody reads. Node has no other way to
+ * switch it back. A file has no handle, and never waits.
+ */
+function doNotBlock(stream: NodeJS.WriteStream): void {
+  const { _handle: handle } = stream as {
+    _handle?: { setBlocking?: (on: boolean) => void } | null;
+  };
+  handle?.setBlocking?.(false);
 }
 
 function writeNow(line: string): void {

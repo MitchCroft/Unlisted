@@ -84,8 +84,8 @@ function end(exitCode: number, writeLastEntry: () => void): void {
   } catch {
     // There is nowhere left to say so, and the exit code still does.
   }
-  // Not `process.exitCode`: after some refused logins the Postgres driver leaves its connection open, and
-  // the process would stay until the server gives up on it.
+  // Not `process.exitCode`, which would only wait for the end. After a crash the server still listens, and
+  // after a stop that took too long something is still open. Nothing may go on after the last entry.
   process.exit(exitCode);
 }
 
