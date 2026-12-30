@@ -2,7 +2,7 @@
 
 When Unlisted meets a problem that you can do something about, it gives a short code, such as `START-07`. Search this page for the code. Each entry says what it means, how to check and how to fix it.
 
-There is no released version yet, so this page grows with the app. So far it covers what stops the start of the server, and one problem with the list of brokers. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
+There is no released version yet, so this page grows with the app. So far it covers what stops the start of the server, one problem with the list of brokers, and saved passwords that do not open. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
 
 ## Find the code
 
@@ -431,3 +431,38 @@ If `reason` names an `ownership` that is missing, or says that the user may not 
 - `The database has broken references`: there was no upgrade to do.
 
 **How to fix it.** In the first case, run the version of Unlisted that you used before, and [report the problem](https://github.com/MitchCroft/Unlisted/issues), without names or addresses. In the other two, [go back to a backup](#before-you-go-back-to-a-backup) from before the entries were lost. The copy that the app made for this upgrade has the same fault.
+
+## Saved passwords
+
+### KEY-01: A saved password or token does not open with this SECRET_KEY
+
+**What it means.** Unlisted keeps the passwords of mailboxes and the tokens of notification channels encrypted with your `SECRET_KEY`. One of them does not open. Either the key is another one than when it was saved, or what was saved is damaged. The app cannot tell which. It deletes nothing, but it cannot use that mailbox or channel, and asks the person to connect it again.
+
+`belongsTo` in the entry says whether it is a mailbox or a notification channel, and `id` which one. Each has one entry, when the app needs it for the first time. A new entry comes only if it has opened in between, or after a new start of the app.
+
+**How to check.** This shows each mailbox and channel with such an entry once, however many entries it has:
+
+```sh
+docker compose logs | grep KEY-01 | grep -o '"belongsTo".*' | sort -u
+```
+
+- If there are several, it is almost certainly the key. This happens after a restore, a move to another computer, or a new key file.
+- If there is only one, and others work, that one is probably damaged. But after a change of the key it looks the same when everybody else has connected again already.
+
+To be sure, compare the key with an older copy of it, for example from a backup:
+
+```sh
+sudo diff -qsb unlisted_key.txt /path/to/the/backup/unlisted_key.txt
+```
+
+- `are identical` means that it is the same key.
+- `differ` means that the key was changed.
+- Anything else, such as `Permission denied` or `No such file or directory`, says nothing about the keys: a file could not be read.
+
+The command does not show the keys. If the key is in `SECRET_KEY` itself and not in a file, compare the two values by eye.
+
+**How to fix it.** Look for the old key before anybody enters a password again.
+
+- You have the old key: keep the present one under another name, and put the old one in its place. Give it the same owner and rights as the present one, or the app cannot read it: START-02 says how. Then make the app read it, with `docker compose up -d --force-recreate`. Everything that was saved with the old key works again, and nothing is lost. Only a password that somebody has entered since the change was saved with the other key. That one has to be entered once more.
+- The old key is gone: nobody can open what was saved with it. Everybody connects their mailbox again, and enters the tokens of their notification channels again. The requests and their history stay.
+- Only one is damaged: leave the key as it is. The person enters that password or token again.
