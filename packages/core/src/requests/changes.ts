@@ -1,5 +1,5 @@
 import type { RequestRef } from '../ids.js';
-import type { RequestChanges, StoredRequests } from '../ports/request-repository.js';
+import type { RequestChanges, StoredMark, StoredRequests } from '../ports/request-repository.js';
 import type { UpstreamRecord } from '../ports/upstream.js';
 import type { ReadRequests } from './from-record.js';
 import type { KeptLetter, KnownRequest } from './request.js';
@@ -16,21 +16,26 @@ export function whyNotNewest(
 ): 'lost' | 'older' | undefined {
   const known = [...stored.requests, ...stored.damaged.requests];
   if (fingerprint === undefined) {
-    return stored.fingerprint !== undefined || known.length > 0 ? 'lost' : undefined;
+    return hadRecord(stored.mark) || known.length > 0 ? 'lost' : undefined;
   }
   const now = new Map(requests.map((request) => [request.ref, request]));
-  const isOlder = stored.requests.some(
-    ({ ref, sentAt, log }) => sentAt !== undefined && !goesOn(now.get(ref), sentAt, log),
-  );
-  // Of a damaged row, only the reference is compared. If that is the damaged part, the record has the
-  // request under a reference that the app does not know. An older copy has nothing new that went.
+  const isOlder = (ref: RequestRef | undefined, { sentAt, log }: Compared): boolean =>
+    sentAt !== undefined && !(ref !== undefined && goesOn(now.get(ref), sentAt, log));
+  if (stored.requests.some((request) => isOlder(request.ref, request))) return 'older';
+  const { requests: damaged } = stored.damaged;
+  if (damaged.some(({ ref, saved }) => saved !== undefined && isOlder(ref, saved))) return 'older';
+  // Of the other damaged rows, only the reference is compared. If that is the damaged part, the record
+  // has the request under a reference that the app does not know. An older copy has nothing new that went.
+  const missing = damaged.filter(({ ref, went }) => went && (ref === undefined || !now.has(ref)));
   const refs = new Set(known.map(({ ref }) => ref));
-  const missing = stored.damaged.requests.filter(
-    ({ ref, went }) => went && (ref === undefined || !now.has(ref)),
-  );
   const unknown = requests.filter(({ ref, sentAt }) => sentAt !== undefined && !refs.has(ref));
-  return isOlder || missing.length > unknown.length ? 'older' : undefined;
+  return missing.length > unknown.length ? 'older' : undefined;
 }
+
+const hadRecord = (mark: StoredMark): boolean =>
+  mark.kind === 'left' || (mark.kind === 'job' && mark.before !== undefined);
+
+type Compared = Pick<KnownRequest, 'sentAt' | 'log'>;
 
 const goesOn = (request: KnownRequest | undefined, sentAt: Date, log: readonly string[]): boolean =>
   request?.sentAt?.getTime() === sentAt.getTime() &&

@@ -1,22 +1,35 @@
+import { randomUUID } from 'node:crypto';
 import {
+  AccessService,
+  RecordCheck,
+  RequestReadModel,
+  RunRecords,
   asRequestRef,
   type AccountId,
   type PersonId,
+  type RequestRepository,
   type UpstreamRecord,
   type UpstreamRequest,
 } from '@unlisted/core';
-// By path, not by name: this package does not depend on the other one, only these tests do.
+import { FakeClock, RecordingLogger, asUpstream } from '@unlisted/testing';
+// By path, not by name: this package does not depend on these two, only these tests do.
+import { JobRunner, NodeTimers, type JobLimits } from '../../../jobs/src/index.js';
 import { readUpstreamRecord } from '../../../upstream-adapter/src/state/index.js';
+import { createJobRepository } from '../jobs/index.js';
+import { stateOf, waitingJob } from '../jobs/test-support.js';
+import type { AppDatabase, SqliteAppDatabase } from '../open-database.js';
+import { createOpenJobs } from '../open-jobs/index.js';
 import { preparePostgres } from '../postgres.js';
 import {
   APP,
+  START,
   connectPglite,
   openTestSqlite,
   seedAccounts,
   seedPerson,
   sharedPostgres,
 } from '../test-support.js';
-import type { AppDatabase, SqliteAppDatabase } from '../open-database.js';
+import { createRequestRepository } from './index.js';
 
 /** Helpers for the tests of stored requests. All data is synthetic. */
 
@@ -43,10 +56,94 @@ export async function seedPeople(
   await db.insert(schema.person).values(people.map(([id, owner]) => seedPerson(id, owner)));
 }
 
+const NOTHING: UpstreamRecord = {
+  fingerprint: undefined,
+  requests: [],
+  waiting: [],
+  mailRead: [],
+};
+
 /** Reads the record in this folder as the gateway does. */
 export async function readFolder(home: string): Promise<UpstreamRecord> {
-  const nothing = { fingerprint: undefined, requests: [], waiting: [], mailRead: [] };
-  return (await readUpstreamRecord(home)) ?? nothing;
+  return (await readUpstreamRecord(home)) ?? NOTHING;
+}
+
+export interface GuardedJobs {
+  readonly folders: Map<PersonId, UpstreamRecord>;
+  /** What upstream leaves in the folder in each of the next jobs. After that it changes nothing. */
+  readonly next: UpstreamRecord[];
+  readonly repository: RequestRepository;
+  readonly readModel: RequestReadModel;
+  readonly check: RecordCheck;
+  readonly logger: RecordingLogger;
+  readonly start: () => JobRunner;
+  readonly add: (id: string, person: PersonId) => Promise<void>;
+  readonly stateOf: (id: string, person: PersonId) => Promise<string | undefined>;
+}
+
+/**
+ * Guarded jobs on this database, for people whose folders are in memory. Each calls upstream once and then
+ * `afterUpstream`.
+ */
+export function guardedJobs(
+  database: AppDatabase,
+  limits: Partial<JobLimits>,
+  afterUpstream: (person: PersonId) => unknown = () => undefined,
+): GuardedJobs {
+  const [folders, next] = [new Map<PersonId, UpstreamRecord>(), [] as UpstreamRecord[]];
+  const gateway = {
+    readRecord: (person: PersonId) => Promise.resolve(folders.get(person) ?? NOTHING),
+  };
+  const [repository, queue] = [createRequestRepository(database), createJobRepository(database)];
+  const [runs, logger] = [new RunRecords(), new RecordingLogger()];
+  const clock = new FakeClock(START);
+  const readModel = new RequestReadModel({ gateway, repository, clock, logger });
+  const jobs = createOpenJobs(database);
+  const check = new RecordCheck({ gateway, repository, readModel, jobs, runs, logger });
+  const { handlers, repository: guarded } = check.guard(
+    {
+      prepare: {
+        run: async ({ personId }) => {
+          await asUpstream(
+            runs,
+            personId,
+            () => gateway.readRecord(personId),
+            () => {
+              const left = next.shift();
+              if (left !== undefined) folders.set(personId, left);
+            },
+          );
+          await afterUpstream(personId);
+          return { outcome: 'done' };
+        },
+      },
+    },
+    queue,
+  );
+  return {
+    folders,
+    next,
+    repository,
+    readModel,
+    check,
+    logger,
+    start: () => {
+      const runner = new JobRunner({
+        handlers,
+        repository: guarded,
+        access: new AccessService(database.accessRepository),
+        clock,
+        timers: new NodeTimers(),
+        ids: { newId: randomUUID },
+        logger,
+        limits,
+      });
+      runner.start();
+      return runner;
+    },
+    add: (id, person) => queue.add(waitingJob(id, person)),
+    stateOf: (id, person) => stateOf(queue, person, id),
+  };
 }
 
 /**
