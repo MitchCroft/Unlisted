@@ -50,8 +50,8 @@ function extension(oid: string, critical: boolean, value: Buffer): Buffer {
  * For tests only: never use this for a server that anything but a test connects to.
  *
  * A new certificate for `localhost` and 127.0.0.1 that is its own certificate authority, so a client
- * trusts the server by being given this one certificate. The dates are fixed (2020 to 2049) so that
- * it is valid whatever the clock says.
+ * trusts the server by being given this one certificate. The file it is given can hold those of other
+ * servers too. The dates are fixed (2020 to 2049) so that it is valid whatever the clock says.
  */
 export function createSelfSignedCertificate(): SelfSignedCertificate {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -61,12 +61,12 @@ export function createSelfSignedCertificate(): SelfSignedCertificate {
   const serialNumber = Buffer.concat([Buffer.from([0x01]), keyId.subarray(0, 15)]);
 
   const algorithm = der(TAG.sequence, objectId(OID.ecdsaWithSha256));
+  // Another one for each certificate. OpenSSL finds the issuer of a certificate by its name, so of two
+  // with the same name it can take the wrong one. Clients compare the server with the names below.
+  const commonName = Buffer.from(`localhost ${keyId.toString('hex', 0, 8)}`);
   const name = der(
     TAG.sequence,
-    der(
-      TAG.set,
-      der(TAG.sequence, objectId(OID.commonName), der(TAG.utf8String, Buffer.from('localhost'))),
-    ),
+    der(TAG.set, der(TAG.sequence, objectId(OID.commonName), der(TAG.utf8String, commonName))),
   );
   const extensions = der(
     TAG.sequence,
