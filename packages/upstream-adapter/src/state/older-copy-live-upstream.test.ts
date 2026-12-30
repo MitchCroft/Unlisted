@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import {
   RecordCheck,
   RequestReadModel,
+  RunRecords,
   asAccountId,
   asJobId,
   asPersonId,
@@ -13,15 +14,18 @@ import {
 } from '@unlisted/core';
 import {
   FakeClock,
+  FakeJobRepository,
   FakeOpenJobs,
   FakeRequestRepository,
-  FakeTimers,
   NEVER_STOPS,
   RecordingLogger,
+  asUpstream,
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { UpstreamMcpClient, upstreamMcpCommand } from '../mcp/index.js';
 import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
+import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { readUpstreamRecord } from './index.js';
 
 // The app takes a record for an older copy when a request that a letter went for is not in it, went at
@@ -147,7 +151,14 @@ describe.skipIf(upstreamDirectory === undefined)(
         brokers: [ALPHA, BRAVO],
       });
       const [repository, logger] = [new FakeRequestRepository(), new RecordingLogger()];
-      const gateway = { readRecord: () => readRecordOf(zoe) };
+      const runs = new RunRecords();
+      const command = upstreamMcpCommand(upstream.python);
+      const gateway = new SubprocessUpstreamGateway({
+        folders: { open: () => Promise.resolve(zoe.home) },
+        client: new UpstreamMcpClient({ command, logger }),
+        inherited: { PATH: '/usr/bin:/bin' },
+        runs,
+      });
       const readModel = new RequestReadModel({
         gateway,
         repository,
@@ -159,21 +170,24 @@ describe.skipIf(upstreamDirectory === undefined)(
         repository,
         readModel,
         jobs: new FakeOpenJobs(),
-        timers: new FakeTimers(),
+        runs,
         logger,
       });
       let number = 0;
       const run = async (work: () => Promise<unknown>): Promise<string | undefined> => {
         number += 1;
-        const { act } = check.guard({
-          act: {
-            run: async () => {
-              await work();
-              await readModel.rebuild(person);
-              return { outcome: 'done' };
+        const { handlers, repository: queue } = check.guard(
+          {
+            act: {
+              run: async () => {
+                await work();
+                await readModel.rebuild(person);
+                return { outcome: 'done' };
+              },
             },
           },
-        });
+          new FakeJobRepository(),
+        );
         const job = {
           id: asJobId(`job-${String(number)}`),
           personId: person,
@@ -187,8 +201,15 @@ describe.skipIf(upstreamDirectory === undefined)(
           exitCode: undefined,
         } as const;
         const hold = { stop: NEVER_STOPS, confirm: () => Promise.resolve(true) };
-        return (await act?.run(job, hold))?.outcome;
+        const result = await handlers.act?.run(job, hold);
+        const end = { state: 'done', exitCode: undefined, finishedAt: new Date() } as const;
+        await queue.finish({ id: job.id, mark: 'mark' }, end);
+        return result?.outcome;
       };
+      /** What the gateway cannot ask for: letters to these two only, and to leave one out. */
+      const call = (work: () => Promise<unknown>) => () =>
+        asUpstream(runs, person, () => readRecordOf(zoe), work);
+      const writeLetters = call(() => zoe.writeLetters());
       const admin = { accountId: asAccountId('account-admin'), role: 'admin' } as const;
       const useWhatIsThere = async (): Promise<unknown> => {
         const seen = await check.look(admin, person);
@@ -197,26 +218,27 @@ describe.skipIf(upstreamDirectory === undefined)(
       };
 
       // Upstream wrote this record before the app knew of any job.
-      expect(await run(() => zoe.writeLetters())).toBe('failed');
+      expect(await run(writeLetters)).toBe('failed');
       expect(await useWhatIsThere()).toEqual({ ok: true });
 
       const names = async (): Promise<string[]> =>
         (await readRecordOf(zoe)).waiting.map(({ brokerName }) => brokerName);
       const copies: string[] = [];
       for (const work of [
-        () => zoe.writeLetters(),
+        writeLetters,
         async () => {
           const { waiting } = await readRecordOf(zoe);
           const letter = waiting.find(({ brokerName }) => brokerName === ALPHA.name);
-          return zoe.call('fdb_mark_sent', { refs: String(letter?.ref) });
+          if (letter === undefined) throw new Error('Expected a letter');
+          await gateway.markSent(person, letter, NEVER_STOPS);
         },
-        () => zoe.call('fdb_skip_brokers', { text: BRAVO.name }),
+        call(() => zoe.call('fdb_skip_brokers', { text: BRAVO.name })),
         () =>
-          zoe.call('fdb_setup', {
-            name: 'Zoë Newname',
-            email: 'zoe@example.net',
-            place: 'australia',
-          }),
+          gateway.setProfile(
+            person,
+            { name: 'Zoë Newname', email: 'zoe@example.net', place: 'australia' },
+            NEVER_STOPS,
+          ),
       ]) {
         expect(await run(work)).toBe('done');
         copies.push(join(zoe.home, '..', `copy-${String(copies.length)}`));
@@ -250,9 +272,19 @@ describe.skipIf(upstreamDirectory === undefined)(
       putBack(copies[1] ?? '');
       expect(await run(() => Promise.resolve())).toBe('failed');
       expect(await useWhatIsThere()).toEqual({ ok: true });
-      expect(await run(() => zoe.writeLetters())).toBe('done');
+      expect(await run(writeLetters)).toBe('done');
       // That is why nobody but an operator decides this: the company that was left out is back.
       expect(await names()).toEqual([BRAVO.name]);
+
+      // Upstream leaves the record alone before its first call, between two and after the last one.
+      for (const work of [
+        () => gateway.prepare(person, { brokers: 'all', letters: 3, forms: 2 }, NEVER_STOPS),
+        () => gateway.listForms(person, NEVER_STOPS),
+        () => Promise.resolve(),
+      ]) {
+        expect(await run(work)).toBe('done');
+      }
+      expect(await names()).toHaveLength(4);
       expect(logger.contains('Zoë')).toBe(false);
     });
   },

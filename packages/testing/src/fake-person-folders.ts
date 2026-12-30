@@ -2,6 +2,7 @@ import {
   PersonFolderError,
   type FolderStatus,
   type KnownPeople,
+  type OpenFolderOptions,
   type PersonFolders,
   type PersonId,
 } from '@unlisted/core';
@@ -50,6 +51,7 @@ export class FakePersonFolders implements PersonFolders {
   mounted = true;
   private readonly disk: Place = { isSetUp: false, folders: new Map() };
   private readonly mountPoint: Place = { isSetUp: false, folders: new Map() };
+  private readonly made = new Set<PersonId>();
 
   constructor(private readonly people: KnownPeople) {}
 
@@ -83,8 +85,9 @@ export class FakePersonFolders implements PersonFolders {
     await this.people.recordFolder(personId);
   }
 
-  async open(personId: PersonId): Promise<string> {
-    if ((await this.statusOf(personId)) === 'never-made') {
+  async open(personId: PersonId, { again = false }: OpenFolderOptions = {}): Promise<string> {
+    const isKnown = again && this.made.has(personId);
+    if (!isKnown && (await this.statusOf(personId)) === 'never-made') {
       throw new PersonFolderError('never-made', 'The person has no folder yet', 'this-person');
     }
     if (!this.place.isSetUp) throw noData();
@@ -102,6 +105,8 @@ export class FakePersonFolders implements PersonFolders {
     const status = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(personId)
       ? await this.people.folderStatus(personId)
       : 'unknown-person';
+    if (status === 'made') this.made.add(personId);
+    else this.made.delete(personId);
     if (status === 'unknown-person') {
       throw new PersonFolderError('unknown-person', 'There is no such person', 'this-person');
     }

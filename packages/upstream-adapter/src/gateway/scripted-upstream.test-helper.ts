@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asPersonId } from '@unlisted/core';
+import { RecordingRuns } from '@unlisted/testing';
 import type { CallOptions, ToolArguments, ToolResult } from '../mcp/index.js';
 import { fixtureText } from '../state/fixtures.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
@@ -55,6 +56,7 @@ export class ScriptedUpstream {
         },
       },
       inherited: {},
+      runs: new RecordingRuns(),
     });
   }
 

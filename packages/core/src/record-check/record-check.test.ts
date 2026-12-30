@@ -1,20 +1,24 @@
 import {
   FakeClock,
+  FakeJobRepository,
   FakeOpenJobs,
   FakeRequestRepository,
   FakeTimers,
   RecordingLogger,
+  asUpstream,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { asAccountId, asJobId, asPersonId, type PersonId } from '../ids.js';
 import type { JobHandler, JobHold, JobResult } from '../jobs/job-handler.js';
 import type { Job } from '../jobs/job.js';
-import { PersonFolderError, type KnownPeople } from '../ports/person-folders.js';
+import type { JobRepository } from '../ports/job-repository.js';
+import { PersonFolderError } from '../ports/person-folders.js';
 import type { RecordMark, RequestRepository, StoredMark } from '../ports/request-repository.js';
 import { UpstreamError, type UpstreamRecord } from '../ports/upstream.js';
 import { RequestReadModel } from '../requests/read-model.js';
 import { draft, record, ref, sent, waits } from '../requests/test-support.js';
 import { RecordCheck } from './record-check.js';
+import { RecordReplacedError, RunRecords } from './run-records.js';
 
 const ann = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-000000000001');
 const ben = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-000000000002');
@@ -35,6 +39,11 @@ const damaged = new UpstreamError('unreadable-record', 'The record is damaged');
 const missing = new PersonFolderError('missing', `gone: ${MARKER}`, 'this-person');
 const noAnswer = Object.assign(new Error(MARKER), { code: 'ECONNREFUSED' });
 
+/** Calls upstream once in a job, which then does this in the folder. */
+type CallUpstream = (work: () => unknown) => Promise<unknown>;
+
+type DatabaseCall = 'load' | 'replaceMark' | 'folderStatus' | 'finish';
+
 /** Two people with folders. What one process of the app remembers is in `app`, and `restart` ends it. */
 function world() {
   const repository = new FakeRequestRepository();
@@ -42,48 +51,90 @@ function world() {
   const jobs = new FakeOpenJobs();
   const folders = new Map<PersonId, UpstreamRecord | Error>();
   /** Takes the place of what the database does when it is called. */
-  const database: Partial<
-    Pick<RequestRepository, 'load' | 'replaceMark'> & Pick<KnownPeople, 'folderStatus'>
-  > = {};
+  const database: Partial<Pick<RequestRepository, 'load' | 'replaceMark'>> = {};
+  /** The calls that the database refuses now. */
+  const away = new Set<DatabaseCall>();
+  const answers = (call: DatabaseCall): Promise<void> =>
+    away.has(call) ? Promise.reject(noAnswer) : Promise.resolve();
   let reads = 0;
+  /** Without the database, as right before and after each call of upstream. */
+  const readFolder = async (personId: PersonId): Promise<UpstreamRecord> => {
+    await Promise.resolve();
+    const found = folders.get(personId) ?? EMPTY;
+    if (found instanceof Error) throw found;
+    return found;
+  };
   const gateway = {
     readRecord: async (personId: PersonId): Promise<UpstreamRecord> => {
       reads += 1;
-      await database.folderStatus?.(personId);
-      const found = folders.get(personId) ?? EMPTY;
-      if (found instanceof Error) throw found;
-      return found;
+      await answers('folderStatus');
+      return readFolder(personId);
     },
   };
+  /** The jobs that the queue took for ended. */
+  const finished: string[] = [];
+  const queue = {
+    finish: async (...given: Parameters<JobRepository['finish']>): Promise<boolean> => {
+      await answers('finish');
+      finished.push(given[0].id);
+      return true;
+    },
+  } as JobRepository;
   const start = () => {
     const connection: Pick<RequestRepository, 'load' | 'save' | 'replaceMark'> = {
-      load: (...given) => (database.load ?? repository.load.bind(repository))(...given),
+      load: async (...given) => {
+        await answers('load');
+        return (database.load ?? repository.load.bind(repository))(...given);
+      },
       save: (...given) => repository.save(...given),
-      replaceMark: (...given) =>
-        (database.replaceMark ?? repository.replaceMark.bind(repository))(...given),
+      replaceMark: async (...given) => {
+        await answers('replaceMark');
+        return (database.replaceMark ?? repository.replaceMark.bind(repository))(...given);
+      },
     };
     const readModel = new RequestReadModel({ gateway, repository: connection, clock, logger });
-    const parts = { gateway, repository: connection, readModel, jobs, timers, logger };
-    return { readModel, check: new RecordCheck(parts) };
+    const runs = new RunRecords();
+    const parts = { gateway, repository: connection, readModel, jobs, runs, logger };
+    return { readModel, runs, check: new RecordCheck(parts) };
   };
 
   let app = start();
   let number = 0;
   const started: string[] = [];
-  /** Runs one job, which does this in the folder. It is done, unless `work` has another result. */
-  const run = (work: () => unknown, personId = ann): Promise<JobResult> => {
+  /** Runs one job as the runner does, until its end is saved. */
+  const runJob = async (
+    work: (upstream: CallUpstream) => Promise<JobResult>,
+    personId = ann,
+  ): Promise<JobResult> => {
     number += 1;
     const job = jobOf(`job-${String(number)}`, personId);
+    const { check, runs } = app;
     const inner: JobHandler = {
-      run: async (given) => {
+      run: (given) => {
         started.push(given.id);
-        return ((await work()) as JobResult | undefined) ?? { outcome: 'done' };
+        return work((does) => asUpstream(runs, personId, () => readFolder(personId), does));
       },
     };
-    const guarded = app.check.guard({ prepare: inner }).prepare;
-    if (guarded === undefined) throw new Error('Expected a handler');
-    return guarded.run(job, HOLD);
+    const { handlers, repository: guarded } = check.guard({ prepare: inner }, queue);
+    if (handlers.prepare === undefined) throw new Error('Expected a handler');
+    try {
+      return await handlers.prepare.run(job, HOLD);
+    } finally {
+      const end = { state: 'done', exitCode: undefined, finishedAt: new Date(0) } as const;
+      const finish = () => guarded.finish({ id: job.id, mark: 'mark' }, end);
+      while (!(await finish().catch(() => false))) {
+        await new Promise<void>((resolve) => {
+          timers.after(2_000, resolve);
+        });
+      }
+    }
   };
+  /** Runs one job, in which upstream does this. It is done, unless `work` has another result. */
+  const run = (work: () => unknown, personId = ann): Promise<JobResult> =>
+    runJob(
+      async (upstream) => ((await upstream(work)) as JobResult | undefined) ?? { outcome: 'done' },
+      personId,
+    );
   const put = (folder: UpstreamRecord | Error, personId = ann): void => {
     folders.set(personId, folder);
   };
@@ -93,9 +144,12 @@ function world() {
     logger,
     jobs,
     database,
+    away,
     started,
+    finished,
     put,
     run,
+    runJob,
     /** A job that leaves the folder like this. */
     leave: (folder: UpstreamRecord | Error, personId = ann) =>
       run(() => {
@@ -165,7 +219,7 @@ describe('[isolation-rule-7] a job for a person whose folder is as the last job 
   });
 
   it('gets the job, and what the runner gives it, unchanged', async () => {
-    const { app } = world();
+    const { app, repository } = world();
     const given: unknown[] = [];
     const handler: JobHandler = {
       run: (...all) => {
@@ -173,20 +227,45 @@ describe('[isolation-rule-7] a job for a person whose folder is as the last job 
         return Promise.resolve({ outcome: 'done', exitCode: 0 });
       },
     };
-    const guarded = app().check.guard({ prepare: handler, act: handler });
-    expect(Object.keys(guarded)).toEqual(['prepare', 'act']);
+    const queue = new FakeJobRepository();
+    const { handlers } = app().check.guard({ prepare: handler, act: handler }, queue);
+    expect(Object.keys(handlers)).toEqual(['prepare', 'act']);
     const job = jobOf('job-1', ann);
-    expect(await guarded.act?.run(job, HOLD)).toEqual({ outcome: 'done', exitCode: 0 });
+    expect(await handlers.act?.run(job, HOLD)).toEqual({ outcome: 'done', exitCode: 0 });
     expect(given[0]).toBe(job);
     expect(given[1]).toBe(HOLD);
+    expect((await repository.load(ann))?.mark).toMatchObject({ kind: 'job' });
+  });
+
+  it('is in the same queue as before, which gets every call and gives every answer', async () => {
+    const calls: unknown[] = [];
+    const queue = new Proxy({} as JobRepository, {
+      get:
+        (_target, name) =>
+        (...given: unknown[]) => {
+          calls.push([name, ...given]);
+          return Promise.resolve(`answer to ${String(name)}`);
+        },
+    });
+    const { repository } = world().app().check.guard({}, queue);
+    const methods = repository as unknown as Record<string, (...given: unknown[]) => unknown>;
+    const expected: unknown[] = [];
+    for (const [name, call] of Object.entries(methods)) {
+      const given = [{ id: `first of ${name}` }, `second of ${name}`].slice(0, call.length);
+      expect(await call(...given)).toBe(`answer to ${name}`);
+      expected.push([name, ...given]);
+    }
+    expect(calls).toEqual(expected);
   });
 
   it('runs after the read model was rebuilt, inside a job or between two', async () => {
     const it = world();
-    await it.run(async () => {
-      it.put(HALF);
+    await it.runJob(async (upstream) => {
+      await upstream(() => {
+        it.put(HALF);
+      });
       await it.app().readModel.rebuild(ann);
-      return undefined;
+      return { outcome: 'done' };
     });
     await it.app().readModel.rebuild(ann);
     expect(await it.starts()).toBe(true);
@@ -289,6 +368,185 @@ describe('[isolation-rule-7] a job for a person whose folder is another one', ()
       'damaged',
       'gone',
     ]);
+  });
+});
+
+/**
+ * A letter goes, and then somebody puts the copy from before it into the folder. These are the steps in
+ * the table of decision 0012.
+ */
+describe('[isolation-rule-7] an older copy that is put there while a job is not done', () => {
+  const sendAll =
+    (it: ReturnType<typeof world>) =>
+    (upstream: CallUpstream): Promise<unknown> =>
+      upstream(() => {
+        it.put(ALL_SENT);
+      });
+  const putBack = (it: ReturnType<typeof world>): void => {
+    it.put(DRAFTS);
+  };
+  const DONE: JobResult = { outcome: 'done' };
+  /** Each gets a person whose record is `DRAFTS`, and ends with that copy in the folder. */
+  const cases: readonly (readonly [string, (it: ReturnType<typeof world>) => Promise<unknown>])[] =
+    [
+      [
+        'after the job',
+        async (it) => {
+          await it.runJob(async (upstream) => (await sendAll(it)(upstream), DONE));
+          putBack(it);
+        },
+      ],
+      [
+        'while the job still works, after upstream has ended',
+        (it) =>
+          it.runJob(async (upstream) => {
+            await sendAll(it)(upstream);
+            putBack(it);
+            await it.app().readModel.rebuild(ann);
+            return DONE;
+          }),
+      ],
+      [
+        'between two calls of upstream, and the second one is not made',
+        async (it) => {
+          let calls = 0;
+          const running = it.runJob(async (upstream) => {
+            await sendAll(it)(upstream);
+            putBack(it);
+            await upstream(() => (calls += 1));
+            return DONE;
+          });
+          await expect(running).rejects.toThrow(RecordReplacedError);
+          expect(calls).toBe(0);
+        },
+      ],
+      ...(['folderStatus', 'replaceMark', 'finish'] as const).map(
+        (call) =>
+          [
+            `while the database is away at the end of the job, and refuses ${call}`,
+            async (it: ReturnType<typeof world>) => {
+              const running = it.runJob(async (upstream) => {
+                await sendAll(it)(upstream);
+                it.away.add(call);
+                return DONE;
+              });
+              await it.timers.advance(10_000);
+              putBack(it);
+              await it.timers.advance(10_000);
+              it.away.clear();
+              await it.timers.advance(10_000);
+              expect(await running).toEqual(DONE);
+            },
+          ] as const,
+      ),
+      [
+        'before the app starts again, which stopped while the database was away',
+        async (it) => {
+          void it.runJob(async (upstream) => {
+            await sendAll(it)(upstream);
+            it.away.add('replaceMark');
+            return DONE;
+          });
+          await it.timers.advance(10_000);
+          putBack(it);
+          it.restart();
+          it.away.clear();
+        },
+      ],
+      [
+        'before the app starts again, which stopped while upstream was at work',
+        async (it) => {
+          void it.run(() => {
+            it.put(ALL_SENT);
+            return cutOff();
+          });
+          await it.timers.advance(0);
+          putBack(it);
+          it.restart();
+        },
+      ],
+    ];
+
+  it.each(cases)('%s, stops the person', async (_name, happens) => {
+    const it = world();
+    await it.leave(DRAFTS);
+    await it.app().readModel.rebuild(ann);
+    await happens(it);
+    const { length } = it.started;
+    expect(await it.starts()).toBe(false);
+    expect(await it.starts()).toBe(false);
+    expect(it.started).toHaveLength(length);
+    expect(it.logger.entries.filter(({ level }) => level === 'error')).toMatchObject([
+      { message: expect.stringMatching(/^No job starts for a person/) as string },
+    ]);
+    // Whoever put it there takes it back, or an admin decides.
+    expect(await it.app().check.useWhatIsThere(admin, ann, 'drafts')).toMatchObject({ ok: true });
+    expect(await it.starts()).toBe(true);
+  });
+
+  it('before upstream is called for the first time, stops the person and upstream is not called', async () => {
+    const it = world();
+    await it.leave(DRAFTS);
+    await it.leave(ALL_SENT);
+    let calls = 0;
+    const running = it.runJob(async (upstream) => {
+      putBack(it);
+      await upstream(() => (calls += 1));
+      return DONE;
+    });
+    await expect(running).rejects.toThrow(RecordReplacedError);
+    expect(calls).toBe(0);
+    expect(await it.starts()).toBe(false);
+    it.put(ALL_SENT);
+    expect(await it.starts()).toBe(true);
+  });
+});
+
+describe('[isolation-rule-7] a job that did what it had to when the app stops', () => {
+  it('does not stop the person when only its end was not saved', async () => {
+    const it = world();
+    void it.run(() => {
+      it.put(HALF);
+      it.away.add('finish');
+    });
+    await it.timers.advance(10_000);
+    it.restart();
+    it.away.clear();
+    expect(await it.starts()).toBe(true);
+    expect(it.logger.entries.filter(({ level }) => level === 'error')).toEqual([]);
+  });
+
+  it('stops the person for another process only until this one has saved how it left the folder', async () => {
+    const it = world();
+    const running = it.run(() => {
+      it.put(HALF);
+      it.database.replaceMark = (person, was, now) =>
+        now.kind === 'left'
+          ? Promise.reject(noAnswer)
+          : it.repository.replaceMark(person, was, now);
+    });
+    await it.timers.advance(10_000);
+    // The other one has no other memory than the database. It has taken the job for abandoned.
+    it.restart();
+    expect(await it.starts()).toBe(false);
+    delete it.database.replaceMark;
+    await it.timers.advance(2_000);
+    await running;
+    expect(await it.starts()).toBe(true);
+  });
+
+  it('stops the person when the app cannot save how it left the folder', async () => {
+    const it = world();
+    await it.leave(DRAFTS);
+    void it.run(() => {
+      it.put(HALF);
+      it.away.add('replaceMark');
+    });
+    await it.timers.advance(10_000);
+    it.restart();
+    it.away.clear();
+    expect(await it.starts()).toBe(false);
+    expect(it.logger.entries.at(-1)?.message).toContain('was cut off');
   });
 });
 
@@ -399,9 +657,9 @@ describe('[failure-contract] the check of the record when something fails', () =
   it('starts no job while the database does not answer', async () => {
     const it = world();
     await it.leave(HALF);
-    it.database.load = () => Promise.reject(new Error('The database is gone'));
-    await expect(it.starts()).rejects.toThrow('The database is gone');
-    delete it.database.load;
+    it.away.add('load');
+    await expect(it.starts()).rejects.toBe(noAnswer);
+    it.away.clear();
     expect(await it.starts()).toBe(true);
   });
 
@@ -424,122 +682,131 @@ describe('[failure-contract] the check of the record when something fails', () =
     }
   });
 
-  it.each([
-    ['is asked for the folder', ['folderStatus']],
-    ['has to save it', ['replaceMark']],
-    ['is asked for anything', ['folderStatus', 'replaceMark']],
-  ] as const)(
-    'tries until the database takes what a job left when it is away and %s, and says so once',
-    async (_name, calls) => {
-      const it = world();
-      await it.leave(DRAFTS);
-      const away = new Set<string>(calls);
-      let tries = 0;
-      const refuse = () => {
-        tries += 1;
-        return Promise.reject(noAnswer);
-      };
-      let hasEnded = false;
-      const running = it
-        .run(() => {
-          it.put(HALF);
-          it.database.folderStatus = () =>
-            away.has('folderStatus') ? refuse() : Promise.resolve('made');
-          it.database.replaceMark = (...given) =>
-            away.has('replaceMark') ? refuse() : it.repository.replaceMark(...given);
-          return Promise.resolve({ outcome: 'done', exitCode: 0 });
-        })
-        .finally(() => {
-          hasEnded = true;
+  it('tries until the database takes what a job left, keeps its result, and says so once', async () => {
+    const it = world();
+    await it.leave(DRAFTS);
+    let tries = 0;
+    let hasEnded = false;
+    const running = it
+      .run(() => {
+        it.put(HALF);
+        it.database.replaceMark = () => {
+          tries += 1;
+          return Promise.reject(noAnswer);
+        };
+        return Promise.resolve({ outcome: 'done', exitCode: 0 });
+      })
+      .finally(() => {
+        hasEnded = true;
+      });
+    await it.timers.advance(10 * 60_000);
+    expect(tries).toBeGreaterThan(200);
+    expect(hasEnded).toBe(false);
+    expect(await it.markOf()).toMatchObject({ kind: 'job' });
+    expect(it.finished).toEqual(['job-1']);
+
+    delete it.database.replaceMark;
+    await it.timers.advance(2_000);
+    expect(await running).toEqual({ outcome: 'done', exitCode: 0 });
+    expect(it.finished).toEqual(['job-1', 'job-2']);
+    // The runner logs what the database threw.
+    expect(it.logger.entries).toEqual([
+      {
+        level: 'warn',
+        message: expect.stringMatching(/^The database .* until it does/) as string,
+        fields: { personId: ann },
+      },
+    ]);
+    expect(await it.starts()).toBe(true);
+  });
+
+  it('says so also when the database does not even refuse', async () => {
+    const it = world();
+    const { handlers, repository } = it
+      .app()
+      .check.guard(
+        { prepare: { run: () => Promise.resolve({ outcome: 'done' }) } },
+        new FakeJobRepository(),
+      );
+    const start = { id: asJobId('job-1'), mark: 'mark' };
+    const end = { state: 'done', exitCode: undefined, finishedAt: new Date(0) } as const;
+    await handlers.prepare?.run(jobOf('job-1', ann), HOLD);
+    it.database.replaceMark = () => new Promise(() => undefined);
+    void repository.finish(start, end);
+    await it.timers.advance(0);
+    expect(it.logger.entries).toEqual([]);
+    // The runner has waited long enough.
+    for (let again = 0; again < 3; again += 1) void repository.finish(start, end);
+    await it.timers.advance(0);
+    expect(it.logger.entries).toMatchObject([{ level: 'warn', fields: { personId: ann } }]);
+  });
+
+  it('ends a job only once, when an earlier try is answered after a later one', async () => {
+    const it = world();
+    await it.leave(DRAFTS);
+    let answer: () => void = () => undefined;
+    const running = it.run(() => {
+      it.put(HALF);
+      it.database.replaceMark = async (...given) => {
+        delete it.database.replaceMark;
+        const isSaved = await it.repository.replaceMark(...given);
+        await new Promise<void>((resolve) => {
+          answer = resolve;
         });
-      // One after the other comes back, so that each has failed once.
-      for (const call of calls) {
-        tries = 0;
-        await it.timers.advance(60_000);
-        expect(tries).toBeGreaterThan(10);
-        expect(tries).toBeLessThan(100);
-        expect(hasEnded).toBe(false);
-        expect(await it.markOf()).toMatchObject({ kind: 'job' });
-        away.delete(call);
-      }
-      await it.timers.advance(10_000);
-      expect(await running).toEqual({ outcome: 'done', exitCode: 0 });
-      expect(it.timers.count).toBe(0);
-      expect(it.logger.entries).toEqual([
-        {
-          level: 'warn',
-          message: expect.stringMatching(/^The database /) as string,
-          fields: { personId: ann, error: 'Error', code: 'ECONNREFUSED' },
-        },
-      ]);
-      expect(it.logger.contains(MARKER)).toBe(false);
-      expect(await it.starts()).toBe(true);
-    },
-  );
+        return isSaved;
+      };
+    });
+    await it.timers.advance(0);
+    expect(await it.markOf()).toEqual({ kind: 'left', fingerprint: 'half' });
+    expect(it.finished).toEqual(['job-1']);
+    answer();
+    await running;
+    expect(it.finished).toEqual(['job-1', 'job-2']);
+    expect(await it.starts()).toBe(true);
+  });
 
   it.each([
     ['damaged', damaged, 'cannot be read after a job'],
     ['gone', EMPTY, 'is gone from'],
   ])(
-    'stops the person when the record turns out to be %s after the database is back',
+    'stops the person when the record is %s after a job, also when the database was away then',
     async (_name, folder, words) => {
       const it = world();
       await it.leave(HALF);
       const running = it.run(() => {
         it.put(folder);
-        it.database.folderStatus = () => Promise.reject(noAnswer);
+        it.away.add('load');
       });
       await it.timers.advance(10_000);
-      delete it.database.folderStatus;
+      it.put(HALF);
+      it.away.clear();
       await it.timers.advance(10_000);
       expect(await running).toEqual({ outcome: 'done' });
-      expect(it.timers.count).toBe(0);
       expect(it.logger.entries).toMatchObject([
         { level: 'warn' },
         { level: 'error', message: expect.stringContaining(words) as string },
       ]);
-      it.put(HALF);
       expect(await it.starts()).toBe(false);
     },
   );
 
-  it('keeps what it read after a job, also when another copy is put there before it is saved', async () => {
-    const it = world();
-    await it.leave(DRAFTS);
-    const running = it.run(() => {
-      it.put(HALF);
-      it.database.replaceMark = () => Promise.reject(noAnswer);
-    });
-    await it.timers.advance(10_000);
-    it.put(DRAFTS);
-    delete it.database.replaceMark;
-    await it.timers.advance(10_000);
-    await running;
-    expect(await it.markOf()).toEqual({ kind: 'left', fingerprint: 'half' });
-    expect(await it.starts()).toBe(false);
-  });
-
   it('ends a job only when it is saved how it left the folder', async () => {
     const it = world();
     let save: () => void = () => undefined;
-    let hasEnded = false;
-    const running = it
-      .run(() => {
-        it.put(HALF);
-        it.database.replaceMark = async (...given) => {
-          await new Promise<void>((resolve) => {
-            save = resolve;
-          });
-          return it.repository.replaceMark(...given);
-        };
-      })
-      .finally(() => {
-        hasEnded = true;
-      });
+    const running = it.run(() => {
+      it.put(HALF);
+      it.database.replaceMark = async (...given) => {
+        await new Promise<void>((resolve) => {
+          save = resolve;
+        });
+        return it.repository.replaceMark(...given);
+      };
+    });
     await it.timers.advance(1_000);
-    expect(hasEnded).toBe(false);
+    expect(it.finished).toEqual([]);
     save();
     expect(await running).toEqual({ outcome: 'done' });
+    expect(it.finished).toEqual(['job-1']);
     expect(await it.markOf()).toEqual({ kind: 'left', fingerprint: 'half' });
   });
 
@@ -571,12 +838,15 @@ describe('[failure-contract] the check of the record when something fails', () =
     expect(it.logger.entries).toMatchObject([{ level: 'warn', fields: { personId: ann } }]);
   });
 
-  it('has nothing to say about somebody who is not there any more', async () => {
+  it.each([
+    ['folder', missing],
+    ['record', EMPTY],
+  ])('has nothing to say about somebody who was deleted with their %s', async (_name, folder) => {
     const it = world();
     await it.leave(DRAFTS);
     const deleted = await it.run(() => {
       it.repository.deletePerson(ann);
-      it.put(new PersonFolderError('unknown-person', MARKER, 'this-person'));
+      it.put(folder);
     });
     expect(deleted).toEqual({ outcome: 'done' });
     expect(await it.starts()).toBe(false);
@@ -699,7 +969,7 @@ describe('[isolation-rule-7] "use what is there"', () => {
   it('throws what the database throws, and does not blame the folder for it', async () => {
     const it = await withOlderCopy();
     const { length } = it.logger.entries;
-    it.database.folderStatus = () => Promise.reject(noAnswer);
+    it.away.add('folderStatus');
     await expect(it.check.look(admin, ann)).rejects.toBe(noAnswer);
     await expect(it.check.useWhatIsThere(admin, ann, 'half')).rejects.toBe(noAnswer);
     expect(it.logger.entries).toHaveLength(length);

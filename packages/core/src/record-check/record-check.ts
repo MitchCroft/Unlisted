@@ -1,8 +1,9 @@
 import type { Actor } from '../access/authorise.js';
-import type { PersonId } from '../ids.js';
+import type { JobId, PersonId } from '../ids.js';
 import type { JobHandler, JobHandlers, JobHold, JobResult } from '../jobs/job-handler.js';
 import type { Job } from '../jobs/job.js';
 import { describeError } from '../people/person-folder.js';
+import type { JobRepository } from '../ports/job-repository.js';
 import type { Logger } from '../ports/logger.js';
 import type { OpenJobs } from '../ports/open-jobs.js';
 import { PersonFolderError } from '../ports/person-folders.js';
@@ -12,18 +13,19 @@ import type {
   StoredMark,
   StoredRequests,
 } from '../ports/request-repository.js';
-import type { Timers } from '../ports/timers.js';
 import { UpstreamError, type UpstreamGateway, type UpstreamRecord } from '../ports/upstream.js';
 import { whyNotNewest } from '../requests/changes.js';
 import { fromRecord } from '../requests/from-record.js';
 import type { RebuildProblem, RequestReadModel } from '../requests/read-model.js';
+import { isAsLeft, markOf, type LeftRecord, type RunRecords } from './run-records.js';
 
 export interface RecordCheckParts {
   readonly gateway: Pick<UpstreamGateway, 'readRecord'>;
   readonly repository: Pick<RequestRepository, 'load' | 'replaceMark'>;
   readonly readModel: Pick<RequestReadModel, 'rebuild'>;
   readonly jobs: OpenJobs;
-  readonly timers: Timers;
+  /** The one that the gateway tells of each call of upstream. */
+  readonly runs: RunRecords;
   readonly logger: Logger;
 }
 
@@ -111,9 +113,15 @@ interface Found {
   readonly problem: RecordProblem | undefined;
 }
 type JobMark = Extract<RecordMark, { readonly kind: 'job' }>;
+/** A job that has done its work, and how it left the record. The database does not know it yet. */
+interface Unsaved {
+  readonly personId: PersonId;
+  readonly own: JobMark;
+  readonly left: LeftRecord;
+  tries: number;
+}
 
 const FAILED: JobResult = { outcome: 'failed' };
-const TRY_AGAIN_MS = 2_000;
 
 /**
  * Lets a job start only when the person's folder has the record that their last job left there
@@ -131,20 +139,43 @@ const TRY_AGAIN_MS = 2_000;
  */
 export class RecordCheck {
   private readonly reported = new Map<PersonId, string>();
+  private readonly unsaved = new Map<JobId, Unsaved>();
 
   constructor(private readonly parts: RecordCheckParts) {}
 
   /**
-   * The same handlers, with this check around each. Whatever else belongs to a job and reads or changes
-   * the person's folder or their stored requests, such as `RequestReadModel.rebuild`, has to be inside.
+   * The same handlers and the same queue with this check around them, both for one `JobRunner`. Whatever
+   * else belongs to a job and reads or changes the person's folder or their stored requests, such as
+   * `RequestReadModel.rebuild`, has to be inside its handler.
+   *
+   * How a job left the record is saved right before the end of the job. The runner tries that until the
+   * database answers. It has counted the job as ended by then, so however long this takes, the job is not
+   * told to stop and keeps its result, and no other job of the person starts.
    */
-  guard(handlers: JobHandlers): JobHandlers {
-    return Object.fromEntries(
-      Object.entries(handlers).map(([kind, handler]) => [
-        kind,
-        { run: (job, hold) => this.run(handler, job, hold) } satisfies JobHandler,
-      ]),
-    );
+  guard(
+    handlers: JobHandlers,
+    queue: JobRepository,
+  ): { readonly handlers: JobHandlers; readonly repository: JobRepository } {
+    return {
+      handlers: Object.fromEntries(
+        Object.entries(handlers).map(([kind, handler]) => [
+          kind,
+          { run: (job, hold) => this.run(handler, job, hold) } satisfies JobHandler,
+        ]),
+      ),
+      repository: {
+        add: (job) => queue.add(job),
+        find: (personId, jobId) => queue.find(personId, jobId),
+        claimNext: (claim) => queue.claimNext(claim),
+        listRunning: () => queue.listRunning(),
+        beat: (start) => queue.beat(start),
+        finish: async (start, end) => {
+          await this.saveLeft(start.id);
+          return queue.finish(start, end);
+        },
+        failAbandoned: (job, finishedAt) => queue.failAbandoned(job, finishedAt),
+      },
+    };
   }
 
   /** Whether the person's jobs are stopped, and why, for the page of an admin. */
@@ -193,7 +224,7 @@ export class RecordCheck {
   }
 
   private async run(handler: JobHandler, job: Job, hold: JobHold): Promise<JobResult> {
-    const { logger, repository } = this.parts;
+    const { logger, repository, runs } = this.parts;
     const { id: jobId, personId } = job;
     // What this throws goes to the runner, which logs it.
     const found = await this.find(personId);
@@ -214,7 +245,10 @@ export class RecordCheck {
     let isMarked = true;
     try {
       isMarked = await repository.replaceMark(personId, mark, own);
-      if (isMarked) return await handler.run(job, hold);
+      if (isMarked) {
+        runs.begin(personId, fingerprint);
+        return await handler.run(job, hold);
+      }
       logger.warn(
         'A job did not start: something else changed what the app remembers of the folder of the ' +
           'person at the same time',
@@ -222,70 +256,52 @@ export class RecordCheck {
       );
       return FAILED;
     } finally {
-      if (isMarked) await this.noteEnd(personId, own);
-    }
-  }
-
-  /**
-   * Notes how the job left the record, also when it failed. Never fails itself: what came of the job
-   * stays what it is. When it cannot be noted, the mark of the job stays and the person's jobs stop.
-   *
-   * Tries until the database answers, as the runner does with the end of the job right after this. Until
-   * then no other job of the person starts. If the app ends before, that is a job that was cut off.
-   */
-  private async noteEnd(personId: PersonId, own: JobMark): Promise<void> {
-    const { logger, repository, timers } = this.parts;
-    let left: RecordMark | undefined;
-    for (let isLogged = false; ; isLogged = true) {
-      try {
-        // Once it is read it stays. A copy that somebody puts there meanwhile is not what the job left.
-        left ??= await this.readEnd(personId, own);
-        // False when the person is gone, or when the database has lost the mark of the job. Then the
-        // next job finds another record than the one that is remembered.
-        if (left !== undefined) await repository.replaceMark(personId, own, left);
-        return;
-      } catch (error) {
-        if (!isLogged) {
-          logger.warn(
-            'The database did not let the app note how a job left the folder of a person. Trying again ' +
-              'until it does. No other job starts for them before that. If the app stops first, an ' +
-              'admin has to say "use what is there"',
-            { personId, ...describeError(error) },
-          );
-        }
+      if (isMarked) {
+        const left = runs.end(personId) ?? markOf(fingerprint);
+        this.unsaved.set(jobId, { personId, own, left, tries: 0 });
       }
-      await new Promise<void>((resolve) => {
-        timers.after(TRY_AGAIN_MS, resolve);
-      });
     }
   }
 
   /**
-   * How the job left the record. Undefined when the person's jobs stop, and the log says why, or when
-   * there is no such person any more. Throws when the database fails, which knows about the folder.
+   * Saves how the job left the record, also when it failed. When upstream left none, or one that cannot
+   * be read, the mark of the job stays, and the person's jobs stop.
+   *
+   * Throws what the database throws, and can then be called again. If the app stops before that, it is as
+   * for a job that was cut off.
    */
-  private async readEnd(personId: PersonId, own: JobMark): Promise<RecordMark | undefined> {
-    let fingerprint: string | undefined;
-    try {
-      ({ fingerprint } = await this.parts.gateway.readRecord(personId));
-    } catch (error) {
-      if (!isAboutFolder(error)) throw error;
-      const isDeleted = error instanceof PersonFolderError && error.problem === 'unknown-person';
-      // The person was deleted during the job. Nothing is left to look after.
-      if (isDeleted) return undefined;
-      this.report(
-        personId,
-        'The record in the folder of a person cannot be read after a job. No job starts for them until ' +
-          'it can be read and an admin has said "use what is there"',
-        error,
+  private async saveLeft(jobId: JobId): Promise<void> {
+    const job = this.unsaved.get(jobId);
+    if (job === undefined) return;
+    const { logger, repository } = this.parts;
+    const { personId, own, left } = job;
+    job.tries += 1;
+    // Why is in the log already: the runner logs what the first try threw, or that it took too long.
+    if (job.tries === 2) {
+      logger.warn(
+        'The database did not let the app note how a job left the folder of a person. Trying again ' +
+          'until it does. No other job starts for them before that. If the app stops first, an ' +
+          'admin has to say "use what is there"',
+        { personId },
       );
-      return undefined;
     }
-    if (fingerprint === undefined && own.before !== undefined) {
-      this.report(personId, MESSAGES.lost);
-      return undefined;
+    if (left.kind === 'none' || left.kind === 'left') {
+      // False when the person is gone, or when the database has lost the mark of the job. Then the next
+      // job finds another record than the one that is remembered.
+      await repository.replaceMark(personId, own, left);
+    } else if ((await repository.load(personId)) !== undefined) {
+      // Otherwise the person was deleted during the job. Nothing is left to look after.
+      if (left.kind === 'lost') this.report(personId, MESSAGES.lost);
+      else {
+        this.report(
+          personId,
+          'The record in the folder of a person cannot be read after a job. No job starts for them ' +
+            'until it can be read and an admin has said "use what is there"',
+          left.error,
+        );
+      }
     }
-    return markOf(fingerprint);
+    this.unsaved.delete(jobId);
   }
 
   private async findFor(actor: Actor, personId: PersonId): Promise<Found | Refused> {
@@ -328,9 +344,6 @@ const CHANGED_SINCE = { ok: false, reason: 'changed-since' } as const;
 const isAboutFolder = (error: unknown): boolean =>
   error instanceof PersonFolderError || error instanceof UpstreamError;
 
-const markOf = (fingerprint: string | undefined): RecordMark =>
-  fingerprint === undefined ? { kind: 'none' } : { kind: 'left', fingerprint };
-
 const WITHOUT_RULE: Readonly<Record<StoredMark['kind'], RecordProblem>> = {
   none: 'unknown',
   left: 'other',
@@ -341,12 +354,8 @@ const WITHOUT_RULE: Readonly<Record<StoredMark['kind'], RecordProblem>> = {
 function compare(stored: StoredRequests, record: UpstreamRecord): Found {
   const { mark } = stored;
   const { fingerprint } = record;
-  // Only this decides. What the app knows about the requests says why, as far as it can.
-  const isAsLeft =
-    mark.kind === 'none'
-      ? fingerprint === undefined
-      : mark.kind === 'left' && mark.fingerprint === fingerprint;
-  const problem = isAsLeft
+  // Only the fingerprint decides. What the app knows about the requests says why, as far as it can.
+  const problem = isAsLeft(mark, fingerprint)
     ? undefined
     : (whyNotNewest(stored, record, fromRecord(record)) ?? WITHOUT_RULE[mark.kind]);
   return { mark, fingerprint, problem };

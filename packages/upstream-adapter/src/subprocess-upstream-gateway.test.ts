@@ -5,12 +5,13 @@ import {
   asPersonId,
   PersonFolderError,
   UpstreamError,
+  type OpenFolderOptions,
   type PersonProfile,
   type StopSignal,
 } from '@unlisted/core';
-import { NEVER_STOPS } from '@unlisted/testing';
+import { NEVER_STOPS, RecordingRuns } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { EVERY_METHOD } from './gateway/every-method.test-helper.js';
+import { EVERY_JOB, EVERY_METHOD } from './gateway/every-method.test-helper.js';
 import { stubUpstreamGateway } from './gateway/stub.js';
 import type { JobEnvironmentInput } from './job-environment.js';
 import { UpstreamMcpError, type ToolArguments, type ToolResult } from './mcp/index.js';
@@ -23,20 +24,28 @@ const gone = (): PersonFolderError => new PersonFolderError('missing', 'It is go
 
 let home: string;
 let opened: number;
+/** How each of them was asked for. */
+let asked: (OpenFolderOptions | undefined)[];
+let runs: RecordingRuns;
 let jobs: JobEnvironmentInput[];
 let signals: StopSignal[];
 let calls: { tool: string; args: ToolArguments | undefined }[];
 let answer: () => Promise<ToolResult>;
 let open: () => Promise<string>;
+/** The process of upstream ends. */
+let whenEnded: () => void;
 
 beforeEach(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-gateway-')));
   opened = 0;
+  asked = [];
+  runs = new RecordingRuns();
   jobs = [];
   signals = [];
   calls = [];
   answer = () => Promise.resolve({ ok: true, value: {} });
   open = () => Promise.resolve(home);
+  whenEnded = () => undefined;
 });
 afterEach(() => {
   rmSync(home, { recursive: true, force: true });
@@ -45,26 +54,32 @@ afterEach(() => {
 const gateway = (): SubprocessUpstreamGateway =>
   new SubprocessUpstreamGateway({
     folders: {
-      open: (personId) => {
+      open: (personId, options) => {
         expect(personId).toBe(person);
         opened += 1;
+        asked.push(options);
         return open();
       },
     },
     client: {
-      withSession: (job, work, stop) => {
+      withSession: async (job, work, stop) => {
         jobs.push(job);
         signals.push(stop);
-        return work({
-          listTools: () => Promise.resolve([]),
-          callTool: (tool, args) => {
-            calls.push({ tool, args });
-            return answer();
-          },
-        });
+        try {
+          return await work({
+            listTools: () => Promise.resolve([]),
+            callTool: (tool, args) => {
+              calls.push({ tool, args });
+              return answer();
+            },
+          });
+        } finally {
+          whenEnded();
+        }
       },
     },
     inherited: { PATH: '/usr/bin' },
+    runs,
   });
 
 async function failureOf(work: Promise<unknown>): Promise<unknown> {
@@ -225,6 +240,105 @@ describe('[upstream-contract] setProfile starts one job', () => {
   it('passes on an error that is not about upstream', async () => {
     answer = () => Promise.reject(new TypeError('A mistake in the app'));
     await expect(gateway().setProfile(person, PROFILE, NEVER_STOPS)).rejects.toThrow(TypeError);
+  });
+});
+
+describe('[isolation-rule-7] each call of upstream', () => {
+  const file = (): string => join(home, 'state.json');
+  const fingerprint = async (): Promise<string | undefined> =>
+    (await gateway().readRecord(person)).fingerprint;
+
+  it.each(EVERY_JOB)(
+    'that %s makes is told with the record before and after it',
+    async (_method, call) => {
+      writeFileSync(file(), fixtureText('v1228'));
+      let on = await fingerprint();
+      const expected: unknown[] = [];
+      answer = async () => {
+        expect(runs.events).toEqual([...expected, { starts: person, on }]);
+        writeFileSync(file(), `${fixtureText('v1228')}${' '.repeat(calls.length)}`);
+        const left = await fingerprint();
+        expect(left).not.toBe(on);
+        expected.push({ starts: person, on }, { ended: person, fingerprint: left });
+        on = left;
+        return { ok: true, value: {} };
+      };
+      await failureOf(call(gateway(), person));
+      expect(runs.events).toEqual(expected);
+      expect(expected).toHaveLength(2 * calls.length);
+    },
+  );
+
+  it('is told also when upstream refuses, and for a new person', async () => {
+    answer = () => Promise.resolve({ ok: false, reason: 'No' });
+    await expect(gateway().setProfile(person, PROFILE, NEVER_STOPS)).rejects.toThrow();
+    expect(runs.events).toEqual([
+      { starts: person, on: undefined },
+      { ended: person, fingerprint: undefined },
+    ]);
+  });
+
+  it('is not made when that is refused, and nothing is told of it', async () => {
+    const refusal = new Error('Not on this record');
+    runs.starts = () => {
+      throw refusal;
+    };
+    await expect(gateway().setProfile(person, PROFILE, NEVER_STOPS)).rejects.toBe(refusal);
+    expect(calls).toEqual([]);
+    expect(runs.events).toEqual([]);
+  });
+
+  it('that is cut off is told once the process has ended, which can write until then', async () => {
+    writeFileSync(file(), fixtureText('v1228'));
+    const on = await fingerprint();
+    answer = () => Promise.reject(new UpstreamMcpError('cancelled', 'cut off'));
+    whenEnded = () => {
+      expect(runs.events).toEqual([{ starts: person, on }]);
+      writeFileSync(file(), `${fixtureText('v1228')} `);
+    };
+    await expect(gateway().setProfile(person, PROFILE, NEVER_STOPS)).rejects.toThrow('cut off');
+    const left = await fingerprint();
+    expect(left).not.toBe(on);
+    expect(runs.events).toEqual([
+      { starts: person, on },
+      { ended: person, fingerprint: left },
+    ]);
+  });
+
+  it('gives its result also when the record cannot be read after it', async () => {
+    writeFileSync(file(), fixtureText('v1228'));
+    answer = () => {
+      writeFileSync(file(), '{');
+      return Promise.resolve({ ok: true, value: {} });
+    };
+    await gateway().setProfile(person, PROFILE, NEVER_STOPS);
+    expect(runs.events).toMatchObject([
+      { starts: person },
+      { ended: person, error: { problem: 'unreadable-record' } },
+    ]);
+  });
+
+  it('asks the database for the folder only before the first one', async () => {
+    writeFileSync(file(), fixtureText('v1228'));
+    await gateway().setProfile(person, PROFILE, NEVER_STOPS);
+    expect(asked.length).toBeGreaterThan(2);
+    expect(asked).toEqual([undefined, ...asked.slice(1).map(() => ({ again: true }))]);
+  });
+
+  it('looks at the folder too, and is not made when that is no longer safe', async () => {
+    const unsafe = new PersonFolderError('unsafe', 'It is a link', 'this-person');
+    open = () => (opened === 1 ? Promise.resolve(home) : Promise.reject(unsafe));
+    writeFileSync(file(), fixtureText('v1228'));
+    await expect(gateway().setProfile(person, PROFILE, NEVER_STOPS)).rejects.toBe(unsafe);
+    expect(calls).toEqual([]);
+  });
+
+  it('does not take what is in an unsafe folder for what upstream left', async () => {
+    const unsafe = new PersonFolderError('unsafe', 'It is a link', 'this-person');
+    open = () => (calls.length === 0 ? Promise.resolve(home) : Promise.reject(unsafe));
+    writeFileSync(file(), fixtureText('v1228'));
+    await failureOf(gateway().setProfile(person, PROFILE, NEVER_STOPS));
+    expect(runs.events.at(-1)).toEqual({ ended: person, error: unsafe });
   });
 });
 

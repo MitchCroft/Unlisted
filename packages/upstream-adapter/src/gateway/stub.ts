@@ -9,5 +9,6 @@ export function stubUpstreamGateway(): UpstreamGateway {
     folders: { open: refuse },
     client: { withSession: refuse },
     inherited: {},
+    runs: { starts: () => undefined, ended: () => undefined },
   });
 }

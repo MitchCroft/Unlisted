@@ -1,17 +1,15 @@
-import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   AccessService,
   RecordCheck,
   RequestReadModel,
+  RunRecords,
   asAccountId,
   asPersonId,
   type JobHandler,
   type JobId,
   type PersonId,
-  type Timers,
-  type UpstreamRecord,
 } from '@unlisted/core';
 import {
   FakeAccessRepository,
@@ -20,10 +18,14 @@ import {
   FakeKnownPeople,
   FakeOpenJobs,
   FakeRequestRepository,
+  FakeTimers,
   RecordingLogger,
   SequentialIdGenerator,
 } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
+// By path, not by name: this package does not depend on the other one, only this test does.
+import { SubprocessUpstreamGateway } from '../../../upstream-adapter/src/index.js';
+import { fixtureText } from '../../../upstream-adapter/src/state/fixtures.test-helper.js';
 import { createDiskHarness } from '../person-folders/test-support.js';
 import { JobQueue } from '../queue/job-queue.js';
 import { JobRunner } from '../runner/job-runner.js';
@@ -34,16 +36,24 @@ const ben = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a02');
 const owner = { accountId: asAccountId('account-owner'), role: 'user' } as const;
 const admin = { accountId: asAccountId('account-admin'), role: 'admin' } as const;
 
+const PROFILE = { name: 'Zoë', email: 'zoe@example.org', place: 'australia' } as const;
+const DATABASE_CALLS = ['folderStatus', 'load', 'replaceMark', 'beat', 'finish'] as const;
+type DatabaseCall = (typeof DATABASE_CALLS)[number];
+const noAnswer = Object.assign(new Error('No answer'), { code: 'ECONNREFUSED' });
+
 /**
- * Two people with real folders, and a runner whose jobs are guarded. Each job adds a line to the record,
- * as upstream does when a letter goes. One that is asked to fails after that.
+ * Two people with real folders, the real gateway, and a runner whose jobs are guarded. In place of
+ * upstream, each job adds a line to the record, as upstream does when a letter goes. One that is asked to
+ * fails after that. With `time`, that passes only when a test says so, and everything else is quick.
  */
-async function world() {
+async function world(time?: FakeTimers) {
   const known = new FakeKnownPeople().add(ann, ben);
   const disk = await createDiskHarness(known);
-  const [rights, clock, timers] = [new FakeAccessRepository(), new FakeClock(), new NodeTimers()];
-  /** Waits 5 ms where the check waits 2 s. */
-  const quick: Timers = { now: () => timers.now(), after: (_ms, then) => timers.after(5, then) };
+  const [rights, clock, timers] = [
+    new FakeAccessRepository(),
+    new FakeClock(),
+    time ?? new NodeTimers(),
+  ];
   const logger = new RecordingLogger();
   const [repository, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
   const access = new AccessService(rights);
@@ -54,51 +64,74 @@ async function world() {
     await disk.folders.create(person);
   }
 
+  /** The calls that the database refuses now. */
+  const away = new Set<DatabaseCall>();
+  const canBeAway = <Name extends DatabaseCall>(
+    target: Record<Name, (...given: never[]) => Promise<unknown>>,
+    name: Name,
+  ): void => {
+    const call = target[name].bind(target);
+    target[name] = (...given) => (away.has(name) ? Promise.reject(noAnswer) : call(...given));
+  };
+  canBeAway(known, 'folderStatus');
+  canBeAway(requests, 'load');
+  canBeAway(requests, 'replaceMark');
+  canBeAway(repository, 'beat');
+  canBeAway(repository, 'finish');
+
   const people = join(disk.dataRoot, 'people');
   const fileOf = (person: PersonId): string => join(people, person, 'state.json');
   const readFileOf = (person: PersonId): Promise<string | undefined> =>
     readFile(fileOf(person), 'utf8').catch(() => undefined);
-  const gateway = {
-    readRecord: async (person: PersonId): Promise<UpstreamRecord> => {
-      await disk.folders.open(person);
-      const text = await readFileOf(person);
-      const fingerprint =
-        text === undefined ? undefined : createHash('sha256').update(text).digest('hex');
-      return { fingerprint, requests: [], waiting: [], mailRead: [] };
+  const runs = new RunRecords();
+  const gateway = new SubprocessUpstreamGateway({
+    folders: disk.folders,
+    client: {
+      withSession: async ({ home }, work) =>
+        work({
+          listTools: () => Promise.resolve([]),
+          callTool: async () => {
+            const file = join(home, 'state.json');
+            const text = await readFile(file, 'utf8').catch(() => fixtureText('v1228').trimEnd());
+            await writeFile(file, `${text}\n`);
+            return { ok: true, value: {} };
+          },
+        }),
     },
-  };
+    inherited: {},
+    runs,
+  });
   const readModel = new RequestReadModel({ gateway, repository: requests, clock, logger });
   const check = new RecordCheck({
     gateway,
     repository: requests,
     readModel,
     jobs: new FakeOpenJobs(),
-    timers: quick,
+    runs,
     logger,
   });
-  let atEnd: () => void = () => undefined;
+  let atEnd: () => unknown = () => undefined;
   const writer: JobHandler = {
-    run: async ({ id, kind, personId }) => {
-      const folder = await disk.folders.open(personId);
-      const text = (await readFileOf(personId)) ?? '';
-      await writeFile(join(folder, 'state.json'), `${text}written by ${id}\n`);
-      atEnd();
+    run: async ({ kind, personId }, { stop }) => {
+      await gateway.setProfile(personId, PROFILE, stop);
+      await atEnd();
       return { outcome: kind === 'chase' ? 'failed' : 'done' };
     },
   };
   const runner = new JobRunner({
-    repository,
+    ...check.guard({ prepare: writer, chase: writer }, repository),
     access,
-    handlers: check.guard({ prepare: writer, chase: writer }),
     clock,
     timers,
     ids: new SequentialIdGenerator(),
     logger,
-    limits: { pollEveryMs: 2 },
+    ...(time === undefined ? { limits: { pollEveryMs: 2 } } : {}),
   });
   runner.start();
   onTestFinished(async () => {
-    expect(await runner.stop()).toBe(true);
+    const stopped = runner.stop();
+    await time?.advance(1);
+    expect(await stopped).toBe(true);
     await disk.close();
   });
 
@@ -107,13 +140,19 @@ async function world() {
   return {
     disk,
     people,
-    known,
+    away,
     logger,
     check,
     readFileOf,
-    /** Is called when a job has done its work, and before the check looks at the folder again. */
-    atEnd: (does: () => void) => {
-      atEnd = does;
+    /** How many jobs have worked on the record that is there. */
+    linesFor: async (person: PersonId): Promise<number | undefined> =>
+      /\n*$/.exec((await readFileOf(person)) ?? '')?.[0].length,
+    /** Is called once, when a job has done its work and has not ended yet. */
+    atEnd: (does: () => unknown) => {
+      atEnd = () => {
+        atEnd = () => undefined;
+        return does();
+      };
     },
     /** Runs a job for each of these people, and says how each ended. */
     run: async (kind: 'prepare' | 'chase', ...who: PersonId[]) => {
@@ -159,7 +198,7 @@ describe('[isolation-rule-7] a person whose folder is an older copy, on a real d
     expect(await it.run('prepare', ann, ben)).toEqual(['failed', 'done']);
     expect(await it.run('prepare', ann, ben)).toEqual(['failed', 'done']);
     expect(await everythingIn(folder)).toEqual(before);
-    expect((await it.readFileOf(ben))?.split('\n')).toHaveLength(5);
+    expect(await it.linesFor(ben)).toBe(4);
 
     const stops = it.logger.entries.filter(({ level }) => level === 'error');
     expect(stops).toMatchObject([{ fields: { personId: ann } }]);
@@ -192,26 +231,45 @@ describe('[isolation-rule-7] a person whose folder is an older copy, on a real d
       const state = kind === 'chase' ? 'failed' : 'done';
       expect(await it.run(kind, ann, ben)).toEqual([state, state]);
     }
-    expect((await it.readFileOf(ann))?.split('\n')).toHaveLength(7);
+    expect(await it.linesFor(ann)).toBe(6);
     expect(it.logger.entries.filter(({ level }) => level === 'error')).toEqual([]);
   });
 
-  it('is not stopped when the database is away for a moment as a job ends', async () => {
+  it('gets no job when the older copy was put there while the database was away as a job ended', async () => {
     const it = await world();
-    const folderStatus = it.known.folderStatus.bind(it.known);
-    let left = 0;
-    it.known.folderStatus = (person) => {
-      if (left === 0) return folderStatus(person);
-      left -= 1;
-      return Promise.reject(Object.assign(new Error('No answer'), { code: 'ECONNREFUSED' }));
-    };
+    await it.run('prepare', ann);
+    const older = (await it.readFileOf(ann)) ?? '';
     it.atEnd(() => {
-      left = 3;
+      for (const call of DATABASE_CALLS) it.away.add(call);
     });
+    const running = it.run('prepare', ann);
+    // It has been tried more than once by then.
+    await expect
+      .poll(() => it.logger.entries.map(({ message }) => message))
+      .toContainEqual(expect.stringContaining('note how a job left the folder'));
+    const newest = await it.readFileOf(ann);
+    expect(newest).toBe(`${older}\n`);
+    await it.disk.writeLetters(ann, older);
+    it.away.clear();
+    expect(await running).toEqual(['done']);
+
+    expect(await it.run('prepare', ann, ben)).toEqual(['failed', 'done']);
+    expect(await it.readFileOf(ann)).toBe(older);
+    expect(it.logger.entries.filter(({ level }) => level === 'error')).toMatchObject([
+      { message: expect.stringContaining('another one than') as string, fields: { personId: ann } },
+    ]);
+    await it.disk.writeLetters(ann, newest ?? '');
     expect(await it.run('prepare', ann)).toEqual(['done']);
-    expect(left).toBe(0);
+  });
+
+  it('gets no job when it was put there while the job still did something else', async () => {
+    const it = await world();
+    await it.run('prepare', ann);
+    const older = (await it.readFileOf(ann)) ?? '';
+    it.atEnd(() => it.disk.writeLetters(ann, older));
     expect(await it.run('prepare', ann)).toEqual(['done']);
-    expect(it.logger.entries.map(({ level }) => level)).toEqual(['warn', 'warn']);
+    expect(await it.run('prepare', ann)).toEqual(['failed']);
+    expect(await it.readFileOf(ann)).toBe(older);
   });
 
   it('gets no job when the disk is gone, also when empty folders are on the mount point', async () => {
@@ -224,5 +282,43 @@ describe('[isolation-rule-7] a person whose folder is an older copy, on a real d
     expect(await readdir(join(it.people, ann))).toEqual([]);
     await it.disk.mount();
     expect(await it.run('prepare', ann)).toEqual(['done']);
+  });
+});
+
+/** Lets the time pass until this has settled. In small steps, because the disk does not wait for it. */
+async function passUntil<T>(time: FakeTimers, work: Promise<T>): Promise<T> {
+  const state = { isSettled: false };
+  const settled = work.finally(() => {
+    state.isSettled = true;
+  });
+  while (!state.isSettled) await time.advance(10);
+  return settled;
+}
+
+describe('[failure-contract] a job that has done its work when the database goes away', () => {
+  it('is done as soon as that can be saved, and nobody is told to start the app again', async () => {
+    const time = new FakeTimers();
+    const it = await world(time);
+    const hasWorked = new Promise<void>((resolve) => {
+      it.atEnd(() => {
+        for (const call of DATABASE_CALLS) it.away.add(call);
+        resolve();
+      });
+    });
+    const running = it.run('prepare', ann);
+    await passUntil(time, hasWorked);
+    await time.advance(4 * 60_000);
+    it.away.clear();
+    await time.advance(2_000);
+    expect(await running).toEqual(['done']);
+    expect(it.logger.entries.filter(({ level }) => level === 'error')).toEqual([]);
+    expect(it.logger.entries.filter(({ message }) => message.includes('stop'))).toEqual([
+      {
+        level: 'warn',
+        message: expect.stringContaining('If the app stops first') as string,
+        fields: { personId: ann },
+      },
+    ]);
+    expect(await passUntil(time, it.run('prepare', ann))).toEqual(['done']);
   });
 });

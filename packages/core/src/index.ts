@@ -21,6 +21,7 @@ export type * from './ports/credential-repository.js';
 export type * from './ports/notify-channel.js';
 export type * from './ports/auth-provider.js';
 export * from './ports/upstream.js';
+export type * from './ports/upstream-runs.js';
 export * from './ports/person-folders.js';
 export * from './ports/person-repository.js';
 export * from './ports/job-repository.js';

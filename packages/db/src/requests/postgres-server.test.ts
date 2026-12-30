@@ -1,3 +1,4 @@
+import { connect as connectSocket, createServer, type AddressInfo, type Socket } from 'node:net';
 import {
   asJobId,
   asRequestRef,
@@ -22,7 +23,7 @@ import {
   storedOf,
   went,
 } from './request-repository-contract.js';
-import { seedPeople } from './test-support.js';
+import { guardedJobs, recordOf, seedPeople } from './test-support.js';
 
 /**
  * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
@@ -30,9 +31,9 @@ import { seedPeople } from './test-support.js';
  */
 const serverUrl = process.env['UNLISTED_TEST_POSTGRES_URL'];
 
-/** A new database with two processes on it, each with connections of its own. */
-async function withProcesses(
-  run: (one: PostgresAppDatabase, two: PostgresAppDatabase) => Promise<void>,
+/** A new database, which is gone afterwards. */
+async function withDatabase(
+  run: (url: URL) => Promise<void>,
   isolation = 'read committed',
 ): Promise<void> {
   const admin = new pg.Client({ connectionString: serverUrl });
@@ -42,16 +43,75 @@ async function withProcesses(
   await admin.query(`ALTER DATABASE ${name} SET default_transaction_isolation = '${isolation}'`);
   const url = new URL(serverUrl ?? '');
   url.pathname = name;
-  const open = (): Promise<PostgresAppDatabase> =>
-    preparePostgres(connectPostgres(url.href, new RecordingLogger()), APP);
-  const databases = [await open(), await open()] as const;
   try {
-    await seedPeople(databases[0], CONTRACT_PEOPLE);
-    await run(...databases);
+    await run(url);
   } finally {
-    await Promise.all(databases.map((database) => database.close()));
     await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
     await admin.end();
+  }
+}
+
+const open = (url: URL): Promise<PostgresAppDatabase> =>
+  preparePostgres(connectPostgres(url.href, new RecordingLogger()), APP);
+
+/** A new database with two processes on it, each with connections of its own. */
+async function withProcesses(
+  run: (one: PostgresAppDatabase, two: PostgresAppDatabase) => Promise<void>,
+  isolation?: string,
+): Promise<void> {
+  await withDatabase(async (url) => {
+    const databases = [await open(url), await open(url)] as const;
+    try {
+      await seedPeople(databases[0], CONTRACT_PEOPLE);
+      await run(...databases);
+    } finally {
+      await Promise.all(databases.map((database) => database.close()));
+    }
+  }, isolation);
+}
+
+/** What lies between the app and the server, so that a test can take the database away. */
+class Line {
+  /** What happens to new connections, and to what is sent on those that are open. */
+  state: 'works' | 'refuses' | 'silent' = 'works';
+  private readonly sockets = new Set<Socket>();
+  private readonly server = createServer((app) => {
+    this.keep(app);
+    if (this.state === 'refuses') app.destroy();
+    if (this.state !== 'works') return;
+    const server = connectSocket(Number(this.target.port || 5432), this.target.hostname);
+    this.keep(server);
+    app.on('data', (data) => this.state === 'silent' || server.write(data));
+    server.on('data', (data) => this.state === 'silent' || app.write(data));
+    app.on('close', () => server.destroy());
+    server.on('close', () => app.destroy());
+  });
+
+  constructor(private readonly target: URL) {}
+
+  async start(): Promise<URL> {
+    await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
+    const url = new URL(this.target);
+    url.hostname = '127.0.0.1';
+    url.port = String((this.server.address() as AddressInfo).port);
+    return url;
+  }
+
+  become(state: Line['state']): void {
+    this.state = state;
+    if (state !== 'silent') for (const socket of this.sockets) socket.destroy();
+  }
+
+  async stop(): Promise<void> {
+    const stopped = new Promise((resolve) => this.server.close(resolve));
+    for (const socket of this.sockets) socket.destroy();
+    await stopped;
+  }
+
+  private keep(socket: Socket): void {
+    this.sockets.add(socket);
+    socket.on('error', () => undefined);
+    socket.on('close', () => this.sockets.delete(socket));
   }
 }
 
@@ -174,6 +234,70 @@ describe.skipIf(serverUrl === undefined)(
         }
       });
     });
+
+    it.each(['refuses', 'silent'] as const)(
+      '[isolation-rule-7] keeps apart what a job left and a copy that is put there while it is away (%s)',
+      async (state) => {
+        await withDatabase(async (url) => {
+          const line = new Line(url);
+          const [direct, database] = [await open(url), await open(await line.start())];
+          await seedPeople(direct, CONTRACT_PEOPLE);
+          let goesAway = false;
+          // A job that hears nothing from the database for 800 ms is told to stop.
+          const limits = { pollEveryMs: 20, beatEveryMs: 200, answerWithinMs: 100 };
+          const it = guardedJobs(database, limits, () => {
+            if (goesAway) line.become(state);
+          });
+          const { add, folders, logger, next } = it;
+          // Not through the line, so that a test can look while the app cannot.
+          const seen = guardedJobs(direct, limits);
+          const endOf = async (id: string): Promise<string | undefined> => {
+            await expect
+              .poll(() => seen.stateOf(id, ann), { timeout: 20_000 })
+              .toMatch(/done|failed/);
+            return seen.stateOf(id, ann);
+          };
+          const runner = it.start();
+          try {
+            const [older, newest] = ['older', 'newest'].map((fingerprint) => ({
+              ...recordOf(['alpha', 'bravo']),
+              fingerprint,
+            }));
+            if (older === undefined || newest === undefined)
+              throw new Error('Expected two records');
+            next.push(older, newest);
+            await add('job-1', ann);
+            expect(await endOf('job-1')).toBe('done');
+            goesAway = true;
+            await add('job-2', ann);
+            await expect.poll(() => folders.get(ann)).toBe(newest);
+            await new Promise((resolve) => setTimeout(resolve, 2_000));
+            expect(await seen.stateOf('job-2', ann)).toBe('running');
+            folders.set(ann, older);
+            goesAway = false;
+            line.become('works');
+            expect(await endOf('job-2')).toBe('done');
+            expect((await seen.repository.load(ann))?.mark).toEqual({
+              kind: 'left',
+              fingerprint: 'newest',
+            });
+
+            await add('job-3', ann);
+            expect(await endOf('job-3')).toBe('failed');
+            expect(logger.entries.filter(({ level }) => level === 'error')).toMatchObject([
+              { message: expect.stringContaining('another one than') as string },
+            ]);
+            folders.set(ann, newest);
+            await add('job-4', ann);
+            expect(await endOf('job-4')).toBe('done');
+          } finally {
+            await runner.stop();
+            await Promise.all([database.close(), direct.close()]);
+            await line.stop();
+          }
+        });
+      },
+    );
 
     it('[sent-log] keeps every letter of several that are written down at once, once each', async () => {
       await withProcesses(async (...databases) => {
