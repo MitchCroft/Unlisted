@@ -487,8 +487,8 @@ export type MailProblem =
   | 'mailbox-not-read'
   /**
    * Any other reason, or it was cut off. This is also the reason when the mail server refused three letters
-   * in a row for their text and others did not have their turn. The next send gets to those that were never
-   * refused. For the rest, see `refused`.
+   * in a row for their text and others did not have their turn. Those that were never refused get theirs
+   * with the next send, or after a few more. For the rest, see `refused`.
    */
   | 'interrupted';
 
