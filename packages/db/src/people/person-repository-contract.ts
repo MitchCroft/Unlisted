@@ -492,6 +492,14 @@ export function describePersonRepositoryContract(
           expect(await people.addConsent(ann, 3, consentBy(owner))).toBe(true);
         });
 
+        it('gets a version that the details never had, also when nobody agreed to the last ones', async () => {
+          await people.changeProfile(ben, 1, { profile: { ...BEN, city: 'Banff' } });
+          await people.changeProfile(ben, 2, { profile: { ...BEN, city: 'Calgary' } });
+          await harness.damage(ben);
+          expect(await people.replaceUnreadable(ben, { profile: BEN })).toBe('saved');
+          expect((await found(ben)).profileVersion).toBe(4);
+        });
+
         it('[consent] saves the consent that comes with it, for the new details', async () => {
           const consent = consentBy(owner, { givenAt: at(9) });
           expect(await people.replaceUnreadable(ann, { profile: ANN, consent })).toBe('saved');

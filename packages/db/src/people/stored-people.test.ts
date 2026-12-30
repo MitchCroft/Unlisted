@@ -461,6 +461,19 @@ describe('[people] a damaged value in SQLite, which stores any text in any colum
     },
   );
 
+  it('[consent] in both numbers of a consent is not in the way of the next ones', async () => {
+    const both = sql`insert into consent (person_id, number, profile_version, given_by, given_at, given_for, wording) values (${ann}, 'marker', 'marker', 'account-owner', 1, 'self', 'x')`;
+    await withDamaged(both, async (database) => {
+      const repository = createPersonRepository(database);
+      expect(await repository.find(ann)).toMatchObject({ consent: { profileVersion: 1 } });
+      for (const wording of ['First', 'Second']) {
+        const consent = consentBy(owner, { wording });
+        expect(await repository.addConsent(ann, 1, consent)).toBe(true);
+        expect((await repository.find(ann))?.consent).toEqual({ ...consent, profileVersion: 1 });
+      }
+    });
+  });
+
   it('[consent] is named when only an earlier consent has it', async () => {
     const earlier = consentWith(sql`1, 'account-owner', 'marker'`);
     await withDamaged(earlier, async (database) => {

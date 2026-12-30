@@ -719,14 +719,18 @@ describe('[people] a person whose record cannot be read', () => {
       [[], []],
       [['person.id'], [entry(1, 'person.id')]],
       [['person.id'], []],
+      [['person.id', 'person.id'], [entry(2, 'person.id')]],
       [
         ['person_access.rights', 'person.id', 'person.id'],
         [entry(3, 'person.id, person_access.rights')],
       ],
       [['person.id', 'person.id', 'person_access.rights'], []],
       [[], []],
-      // Once it was fine again, the next damage is another failure.
-      [['person.id'], [entry(1, 'person.id')]],
+      // Once it was fine again, the next damage is another failure, also when it is the same.
+      [
+        ['person.id', 'person.id', 'person_access.rights'],
+        [entry(3, 'person.id, person_access.rights')],
+      ],
     ] as const) {
       leftOut = columns;
       for (let times = 0; times < 2; times += 1) {
