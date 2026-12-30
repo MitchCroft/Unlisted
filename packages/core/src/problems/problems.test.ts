@@ -118,6 +118,25 @@ describe('[error-codes] an error with a code', () => {
       expect(problemCodeOf(thrown)).toBe('APP-01');
     }
   });
+
+  const withField = (field: PropertyDescriptor): ProblemError =>
+    Object.defineProperty(new ProblemError('START-09', 'x'), 'problemCode', field);
+
+  // The types allow none of these. The last one is no JSON, so with it the log would lose the entry.
+  it.each([
+    ['a text that is not in the list', 'made-up-marker'],
+    ['a name that every object has', 'toString'],
+    ['a list with a code in it', ['START-07']],
+    ['nothing', undefined],
+    ['a very large number', 1n],
+  ])('passes on only a code from the list: %s becomes the general one', (_what, value) => {
+    expect(problemCodeOf(withField({ value }))).toBe('APP-01');
+  });
+
+  it('asks the error only once, so that what it gives is what it has checked', () => {
+    const answers = ['START-07', 'made-up-marker', 'made-up-marker'];
+    expect(problemCodeOf(withField({ get: () => answers.shift() }))).toBe('START-07');
+  });
 });
 
 describe('[error-codes] the page docs/wiki/troubleshooting.md', () => {
