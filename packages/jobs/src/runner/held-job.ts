@@ -31,6 +31,8 @@ export interface HeldJobParts {
   readonly logger: Logger;
   readonly limits: JobLimits;
   readonly answers: AnswerLimit;
+  /** Called when the database has confirmed no sign of life for so long that the job has to stop. */
+  readonly onNoContact: () => void;
 }
 
 /**
@@ -155,6 +157,7 @@ export class HeldJob implements JobHold {
     if (this.hasEnded) return;
     const at = this.confirmedAt + GIVE_UP_AFTER_BEATS * limits.beatEveryMs;
     this.cancelDeadline = timers.after(Math.max(0, at - timers.now()), () => {
+      this.parts.onNoContact();
       this.tellToStop('no-contact');
     });
   }

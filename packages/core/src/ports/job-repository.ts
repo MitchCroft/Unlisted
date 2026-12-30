@@ -61,9 +61,9 @@ export class UnreadableJobError extends Error {
  * The job queue, shared by every process that uses the database. A person never has two running jobs:
  * the database itself refuses the second (docs/design.md, isolation rule 4).
  *
- * A call that fails may still have been saved, if only its answer was lost. Repeating `beat`, `finish`
- * or `failAbandoned` is harmless. A job whose claim got no answer is running with nobody to run it,
- * and is found by its missing signs of life.
+ * A call that fails may still have been saved, if only its answer was lost. Repeating `tryToSave`,
+ * `beat`, `finish` or `failAbandoned` is harmless. A job whose claim got no answer is running with
+ * nobody to run it, and is found by its missing signs of life.
  *
  * Errors never repeat a stored value.
  */
@@ -83,6 +83,13 @@ export interface JobRepository {
    * marked as running and its record cannot be read.
    */
   claimNext(claim: JobClaim): Promise<Job | undefined>;
+  /**
+   * Saves the job that `claimNext` would return now once more as it is, and leaves it in the queue. An
+   * answer shows that the database saves changes. A call that only reads does not: a database that
+   * holds up every change can go on answering those. False when nothing can start now, or when
+   * another call is just changing that job. Then nothing was saved, and the answer shows nothing.
+   */
+  tryToSave(except: JobClaim['except']): Promise<boolean>;
   listRunning(): Promise<readonly RunningJob[]>;
   /**
    * Gives a sign of life. False when this start of the job is not running any more: it was ended,
