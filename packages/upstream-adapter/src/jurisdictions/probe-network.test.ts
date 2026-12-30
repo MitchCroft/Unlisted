@@ -23,6 +23,8 @@ function writeStandIn(directory: string, attempts: string): void {
     'errors.py': 'class Oops(Exception):\n    pass\n',
     'storage.py': "def load():\n    return {'brokers': {}}\n",
     'telecom.py': "PREFIX = 'tel-'\n",
+    'kinds.py': '',
+    'tracker.py': '',
     'regions.py': 'PLACES = {}\n',
     'coverage.py': [
       'from . import errors',
