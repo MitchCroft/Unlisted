@@ -1,6 +1,7 @@
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -457,7 +458,9 @@ describe('[mcp-client] when the server misbehaves', () => {
   });
 });
 
-describe('[mcp-client] a server that ends badly after its last answer', () => {
+describe('[mcp-client] a server that ends badly after its last answer', { timeout: 30_000 }, () => {
+  /** Long enough for a server that ends by itself, also on a busy machine. */
+  const PATIENT = { stopGraceMs: 10_000 };
   const warnings = () => logger.entries.filter(({ level }) => level === 'warn');
 
   /** One warning, in which nothing is that the server printed. */
@@ -465,7 +468,7 @@ describe('[mcp-client] a server that ends badly after its last answer', () => {
     expect(warnings()).toEqual([
       {
         level: 'warn',
-        message: 'Upstream did not end properly after its last answer. Its answers still count',
+        message: 'Upstream did not end properly after its last answer. All its answers had come',
         fields,
       },
     ]);
@@ -481,17 +484,33 @@ describe('[mcp-client] a server that ends badly after its last answer', () => {
     [
       'prints more and stays',
       'talkon',
-      { end: '\n', busy: 'yes' },
+      { end: '\n', busy: 'stubborn' },
       { ending: 'unasked-output', signal: 'SIGKILL' },
     ],
+    // That it hung says more than the half line.
+    [
+      'prints half a line more and has to be interrupted',
+      'talkon',
+      { busy: 'yes' },
+      { ending: 'interrupted', signal: 'SIGINT' },
+    ],
+    [
+      'prints half a line more and has to be killed',
+      'talkon',
+      { busy: 'stubborn' },
+      { ending: 'killed', signal: 'SIGKILL' },
+    ],
   ])('gives one warning when it %s, and its answers count', async (_, tool, args, fields) => {
-    const result = await client().withSession(job, (session) => session.callTool(tool, args));
+    // The server has to print and to end within that time, also on a busy machine.
+    const result = await client({ stopGraceMs: 1_000 }).withSession(job, (session) =>
+      session.callTool(tool, args),
+    );
     expect(result).toMatchObject({ ok: true });
     expectOneWarning(fields);
   });
 
   it('says it also when the caller could not use the answers', async () => {
-    const work = client().withSession(job, async (session) => {
+    const work = client(PATIENT).withSession(job, async (session) => {
       await session.callTool('endbadly', { code: '5' });
       throw new Error('the work failed');
     });
@@ -502,7 +521,7 @@ describe('[mcp-client] a server that ends badly after its last answer', () => {
   it.each(['look', 'refuse', 'chatty'])(
     'says nothing when it ends as it should (%s)',
     async (tool) => {
-      await client().withSession(job, (session) => session.callTool(tool));
+      await client(PATIENT).withSession(job, (session) => session.callTool(tool));
       expect(warnings()).toEqual([]);
     },
   );
@@ -520,7 +539,7 @@ describe('[mcp-client] a server that ends badly after its last answer', () => {
         process.kill(pid, 'SIGKILL');
         await vi.waitFor(() => {
           expect(isRunning(pid)).toBe(false);
-        });
+        }, 10_000);
         return session.callTool('look');
       }),
     );
@@ -552,39 +571,47 @@ describe('[mcp-client] a server that ends badly after its last answer', () => {
   );
 
   it('says nothing more later on, once it was killed', async () => {
-    await client({ stopGraceMs: 50 }).withSession(job, (session) =>
-      session.callTool('lingerstubborn'),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    const stopGraceMs = 500;
+    await client({ stopGraceMs }).withSession(job, (session) => session.callTool('lingerstubborn'));
+    await new Promise((resolve) => setTimeout(resolve, stopGraceMs + 200));
     expectOneWarning({ ending: 'killed', signal: 'SIGKILL' });
   });
 
   it('says what the system said when it refused to stop it, and it ended by itself soon after', async () => {
     refuseSignals();
-    await client({ stopGraceMs: 500 }).withSession(job, (session) =>
-      session.callTool('endlate', { after: '750' }),
+    await client({ stopGraceMs: 1_000 }).withSession(job, (session) =>
+      session.callTool('endlate', { after: '1500' }),
     );
     expectOneWarning({ ending: 'interrupted', exitCode: 0, refused: 'EPERM' });
   });
 
-  it('waits for it, says so once and goes on when the system refuses to stop it', async () => {
+  // If its job ended, the next one would use the folder at the same time, and could write to a company twice.
+  it('says once that it goes on when the system refuses to stop it, and its job ends only after it', async () => {
     const signals = refuseSignals();
+    const order: string[] = [];
     let pid = 0;
     const work = client().withSession(job, async (session) => {
       const answer = await session.callTool('linger');
       pid = (answer as unknown as { value: number }).value;
       return answer;
     });
+    const ended = work.finally(() => order.push('its job has ended'));
+    const other = { ...job, home: join(job.home, 'other') };
+    mkdirSync(other.home);
     try {
       await vi.waitFor(() => {
         expect(warnings()).toHaveLength(1);
-      });
+      }, 10_000);
+      expect(signals).toEqual(['SIGINT', 'SIGKILL']);
+      // Gives its job the time that a whole other one takes on this machine.
+      await client(PATIENT).withSession(other, (session) => session.callTool('look'));
+      order.push('another job has ended');
       expect(isRunning(pid)).toBe(true);
     } finally {
       if (pid > 0) process.kill(pid, 'SIGKILL');
     }
-    expect(await work).toMatchObject({ ok: true });
-    expect(signals).toEqual(['SIGINT', 'SIGKILL']);
+    expect(await ended).toMatchObject({ ok: true });
+    expect(order).toEqual(['another job has ended', 'its job has ended']);
     expect(warnings()).toEqual([
       {
         level: 'warn',

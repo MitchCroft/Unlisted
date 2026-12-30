@@ -60,7 +60,7 @@ const tools = {
   },
   talkon: (id, args) => {
     process.stdin.once('end', () => process.stdout.write(process.env.FDB_SMTP_PASS + (args.end ?? '')));
-    if (args.busy) tools.lingerstubborn(id);
+    if (args.busy) tools[args.busy === 'stubborn' ? 'lingerstubborn' : 'linger'](id);
     else say(id, 'done');
   },
   deaf: (id) => {
