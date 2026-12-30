@@ -47,6 +47,17 @@ export class UnreadablePersonError extends Error {
   }
 }
 
+/** Whom an account owns or was given a right to. */
+export interface ListedPeople {
+  /** Those whom the access check can tell about, in the order of their ids. */
+  readonly ids: readonly PersonId[];
+  /**
+   * For each of the others the column that is damaged, with its table: `person.owner_account_id`. Nobody
+   * can tell whether the account may see them.
+   */
+  readonly leftOut: readonly string[];
+}
+
 /**
  * The people in the database, with their consents. It does not check who may see or change a person:
  * `People` does that for requests, and the job runner for jobs. Use nothing else to get here.
@@ -64,11 +75,11 @@ export interface PersonRepository {
   add(person: NewPerson): Promise<PersonId>;
   /** Fails with an `UnreadablePersonError` when what is stored is damaged. */
   find(personId: PersonId): Promise<Person | undefined>;
-  /** Everybody whom the account owns or was given a right to, in the order of their ids. */
-  listFor(accountId: AccountId): Promise<readonly PersonId[]>;
+  listFor(accountId: AccountId): Promise<ListedPeople>;
   /**
    * Replaces the profile that has the version `basedOn`, and saves the consent to the new one. Earlier
-   * consents stay as they are and no longer count. A display name that was the name in the old profile
+   * consents stay as they are and none of them counts, also when `basedOn` is lower than what one of them
+   * is for. A display name that was the name in the old profile
    * becomes the new name. `not-current` when there is no such person or their profile has another
    * version by now.
    */
@@ -93,7 +104,10 @@ export interface PersonRepository {
    */
   listConsents(personId: PersonId): Promise<readonly Consent[]>;
 
-  /** Everybody whose folder has not been recorded, in the order of their ids. */
+  /**
+   * Everybody whose folder has not been recorded, in the order of their ids. Without those whose id is
+   * damaged: nobody can open them, and `listFor` says so.
+   */
   listWithoutFolder(): Promise<readonly PersonId[]>;
   /**
    * Takes back a person whose folder was not recorded. True when the person is not there any more.

@@ -34,7 +34,7 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
   if (masterKey.length !== 32) {
     throw new Error('SECRET_KEY must be 32 bytes, base64 encoded');
   }
-  const level = env['LOG_LEVEL'] ?? 'info';
+  const level = optional(env, 'LOG_LEVEL') ?? 'info';
   if (level !== 'debug' && level !== 'info' && level !== 'warn' && level !== 'error') {
     throw new Error('LOG_LEVEL must be debug, info, warn or error');
   }
