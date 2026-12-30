@@ -7,9 +7,10 @@ import { isConnectionTimeout } from './postgres-errors.js';
  * it throws then can hold the whole address, with the password.
  */
 export function checkAddress(connectionString: string): void {
+  let client: pg.Client;
   try {
     // Reads the address and the files that it names, and connects to nothing.
-    new pg.Client({ connectionString });
+    client = new pg.Client({ connectionString });
   } catch (error) {
     const origin = describeError(error);
     throw new ProblemError(
@@ -17,6 +18,16 @@ export function checkAddress(connectionString: string): void {
       'DATABASE_URL begins as it should, but the rest cannot be used' +
         (origin.code === undefined ? '' : ` (${origin.code})`),
       origin,
+    );
+  }
+  // The driver keeps a word that it does not know, such as "require" or "false", and takes it as a wish
+  // for TLS. If the server has TLS, it then throws where nothing can catch it.
+  const ssl: unknown = client.ssl;
+  if (typeof ssl === 'string') {
+    throw new ProblemError(
+      'START-15',
+      'DATABASE_URL has a value for ssl that cannot be used. Write sslmode=disable instead for a ' +
+        'connection without TLS, or sslmode=verify-full for one with TLS',
     );
   }
 }

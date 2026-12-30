@@ -213,6 +213,7 @@ networks:
 | `Postgres asks for a password`     | Postgres: the address has no password, or an empty one.                           |
 | `28000`                            | Postgres: the user may not sign in from the app's address.                        |
 | `3D000`                            | Postgres: there is no database with that name.                                    |
+| `42501`                            | Postgres: the user lacks a right, mostly the one to connect to this database.     |
 | `DATABASE_URL asks for TLS`        | Postgres: the address asks for an encrypted connection, and the server has none.  |
 
 For any other code, search the web for it together with "SQLite" or "Postgres". If `reason` has no code and none of these words, do what APP-01 says.
@@ -241,7 +242,8 @@ The second command asks for the password.
 - `57P03`: wait a moment, and start the app again.
 - `28000`: the file `pg_hba.conf` of Postgres says who may sign in from where.
 - `not as Postgres does`: look at the port in the address. If it is the one of Postgres, wait a moment, and start the app again.
-- `DATABASE_URL asks for TLS`: take `sslmode` out of the address, if Postgres is on the same computer. Otherwise turn on TLS in Postgres.
+- `42501`: START-18 says how to give the user what it needs.
+- `DATABASE_URL asks for TLS`: take the options that begin with `ssl` out of the address, if Postgres is on the same computer. Otherwise turn on TLS in Postgres.
 - `SQLITE_CORRUPT`: do not delete the file. [Go back to your latest backup](#before-you-go-back-to-a-backup).
 
 ### START-10: Unlisted cannot use the database as it is
@@ -316,7 +318,7 @@ It shows an address as `192.168.1.20/24`. In `LISTEN_ADDRESS`, leave out the par
 
 - `ERR_INVALID_URL`: the app cannot tell the parts of the address apart. Mostly there is a special character in the password, or the port is not a number up to 65535.
 - `ENOENT` or `EACCES`: the address names a file with a certificate, and the app does not find it or may not read it.
-- No code: an option after the `?` is wrong, or one that belongs to it is missing.
+- No code: the password has a `%` that is not written as `%25`, or an option after the `?` is wrong or lacks another one that belongs to it.
 
 **How to check.** Compare your value with these. If it is in a file, look in the file that `DATABASE_URL_FILE` names:
 
@@ -326,7 +328,9 @@ It shows an address as `192.168.1.20/24`. In `LISTEN_ADDRESS`, leave out the par
 - `mysql://…` does not work. Unlisted uses SQLite or Postgres.
 - An empty value does not work. The app does not take the default then, so that it never begins with a new, empty database by mistake.
 
-**How to fix it.** Correct the address. Some characters in a password have to be written in another way: `%40` for `@`, `%2F` for `/`, `%23` for `#`, `%3F` for `?`, `%3A` for `:` and `%25` for `%`. If you have used the app before, do not take the setting out: without it, the app makes a new SQLite file in the folder `data`.
+**How to fix it.** Correct the address. Some characters in a password have to be written in another way: `%40` for `@`, `%2F` for `/`, `%23` for `#`, `%3F` for `?`, `%3A` for `:` and `%25` for `%`. For Postgres with TLS, put `?sslmode=verify-full` after the name of the database. If you made its certificate yourself, add `&sslrootcert=` and the path of the file with the certificate that signed it.
+
+If you have used the app before, do not take the setting out: without it, the app makes a new SQLite file in the folder `data`.
 
 ### START-16: Another version of Unlisted has upgraded the database
 
@@ -352,7 +356,7 @@ docker ps
 
 **What it means.** The app has reached the database, but the user in `DATABASE_URL` may not do there what it has to, or Postgres looks for the tables in the wrong place. A database can have several places for tables, called schemas. The list in which Postgres looks is the search path. The tables of Unlisted belong in the schema `public`.
 
-**How to check.** `reason` names the missing rights after `It lacks:`, or says that a table is not found or would be made elsewhere. This shows the search path. The second command shows which schemas there are, and who owns them:
+**How to check.** If START-09 with `42501` has sent you here, the user may not even connect: go on to the first point below. Otherwise `reason` names the missing rights after `It lacks:`, or says that a table is not found or would be made elsewhere. This shows the search path. The second command shows which schemas there are, and who owns them:
 
 ```sh
 psql "postgres://unlisted@127.0.0.1:5432/unlisted" -c "show search_path"
