@@ -16,6 +16,7 @@ import { NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
 import type { JobEnvironmentInput } from '../job-environment.js';
 import { anyCommand } from '../sandbox/any-command.test-helper.js';
 import type { SandboxCommand, SandboxedUpstream } from '../sandbox/index.js';
+import { refuseSignals } from '../sandbox/sandbox-runs.test-helper.js';
 import {
   STOP_GRACE_MS,
   UpstreamMcpClient,
@@ -49,6 +50,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   rmSync(job.home, { recursive: true });
 });
 
@@ -217,16 +219,21 @@ describe('[isolation-rule-5] the environment of the MCP server', () => {
     expect(result).toMatchObject({ ok: true, value: { cwd: job.home } });
   });
 
-  it.each(['missing', 'a file'])(
-    "says that the person's folder is the problem, without its path (%s)",
-    async (kind) => {
+  it.each([
+    ['missing', 'ENOENT'],
+    ['a file', 'ENOTDIR'],
+  ])(
+    "says that the person's folder is the problem and what the system says, without its path (%s)",
+    async (kind, code) => {
       const home = join(job.home, 'not-a-folder');
       if (kind === 'a file') writeFileSync(home, '');
       const error = await failureOf(
         client().withSession({ ...job, home }, (session) => session.listTools()),
       );
       expect(error.failure).toBe('folder');
-      expect(error.message).toMatch(/person's folder/);
+      expect(error.message).toBe(
+        `Upstream was not started: the person's folder is missing or cannot be opened (${code})`,
+      );
       expect(logger.entries).toEqual([
         {
           level: 'warn',
@@ -253,7 +260,10 @@ describe('[isolation-rule-5] the environment of the MCP server', () => {
       chmodSync(job.home, 0o600);
       try {
         const error = await failureOf(client().withSession(job, (session) => session.listTools()));
-        expect(error.failure).toBe('folder');
+        expect(error).toMatchObject({
+          failure: 'folder',
+          message: expect.stringMatching(/ cannot be opened \(EACCES\)$/) as string,
+        });
       } finally {
         chmodSync(job.home, 0o700);
       }
@@ -444,6 +454,130 @@ describe('[mcp-client] when the server misbehaves', () => {
     ).rejects.toThrow('the work failed');
     expect(pid).toBeGreaterThan(0);
     expect(isRunning(pid)).toBe(false);
+  });
+});
+
+describe('[mcp-client] a server that ends badly after its last answer', () => {
+  const warnings = () => logger.entries.filter(({ level }) => level === 'warn');
+
+  /** One warning, in which nothing is that the server printed. */
+  function expectOneWarning(fields: Readonly<Record<string, unknown>>): void {
+    expect(warnings()).toEqual([
+      {
+        level: 'warn',
+        message: 'Upstream did not end properly after its last answer. Its answers still count',
+        fields,
+      },
+    ]);
+    expect(logger.contains(PASSWORD)).toBe(false);
+  }
+
+  it.each<[string, string, Record<string, string>, Record<string, unknown>]>([
+    ['has to be interrupted', 'linger', {}, { ending: 'interrupted', signal: 'SIGINT' }],
+    ['has to be killed', 'lingerstubborn', {}, { ending: 'killed', signal: 'SIGKILL' }],
+    ['has an exit code', 'endbadly', { code: '5' }, { ending: 'failed', exitCode: 5 }],
+    ['gets a signal', 'endbadly', { signal: 'SIGTERM' }, { ending: 'failed', signal: 'SIGTERM' }],
+    ['prints half a line more', 'talkon', {}, { ending: 'unasked-output', exitCode: 0 }],
+    [
+      'prints more and stays',
+      'talkon',
+      { end: '\n', busy: 'yes' },
+      { ending: 'unasked-output', signal: 'SIGKILL' },
+    ],
+  ])('gives one warning when it %s, and its answers count', async (_, tool, args, fields) => {
+    const result = await client().withSession(job, (session) => session.callTool(tool, args));
+    expect(result).toMatchObject({ ok: true });
+    expectOneWarning(fields);
+  });
+
+  it('says it also when the caller could not use the answers', async () => {
+    const work = client().withSession(job, async (session) => {
+      await session.callTool('endbadly', { code: '5' });
+      throw new Error('the work failed');
+    });
+    await expect(work).rejects.toThrow('the work failed');
+    expectOneWarning({ ending: 'failed', exitCode: 5 });
+  });
+
+  it.each(['look', 'refuse', 'chatty'])(
+    'says nothing when it ends as it should (%s)',
+    async (tool) => {
+      await client().withSession(job, (session) => session.callTool(tool));
+      expect(warnings()).toEqual([]);
+    },
+  );
+
+  it('says nothing of what a call has said already', async () => {
+    await client().withSession(job, async (session) => {
+      await failureOf(session.callTool('stubborn', {}, { timeoutMs: 100 }));
+    });
+    expect(warnings()).toEqual([]);
+
+    // The process ends between two calls, so only the second one can say it.
+    const error = await failureOf(
+      client().withSession(job, async (session) => {
+        const pid = await pidOf(session);
+        process.kill(pid, 'SIGKILL');
+        await vi.waitFor(() => {
+          expect(isRunning(pid)).toBe(false);
+        });
+        return session.callTool('look');
+      }),
+    );
+    expect(error.failure).toBe('stopped');
+    expect(warnings()).toMatchObject([
+      { message: 'Upstream job failed', fields: { failure: 'stopped' } },
+    ]);
+  });
+
+  it.each([
+    ['linger', []],
+    ['lingerstubborn', [{ fields: { ending: 'killed', signal: 'SIGKILL' } }]],
+  ])(
+    'does not blame it for the interrupt that the app wanted, only for ignoring it (%s)',
+    async (tool, expected) => {
+      const controller = new AbortController();
+      const work = client({ stopGraceMs: 1_000 }).withSession(
+        job,
+        async (session) => {
+          const answer = await session.callTool(tool);
+          controller.abort();
+          return answer;
+        },
+        controller.signal,
+      );
+      expect(await work).toMatchObject({ ok: true });
+      expect(warnings()).toMatchObject(expected);
+    },
+  );
+
+  it('waits for it, says so once and goes on when the system refuses to stop it', async () => {
+    const signals = refuseSignals();
+    let pid = 0;
+    const work = client().withSession(job, async (session) => {
+      const answer = await session.callTool('linger');
+      pid = (answer as unknown as { value: number }).value;
+      return answer;
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(warnings()).toHaveLength(1);
+      });
+      expect(isRunning(pid)).toBe(true);
+    } finally {
+      if (pid > 0) process.kill(pid, 'SIGKILL');
+    }
+    expect(await work).toMatchObject({ ok: true });
+    expect(signals).toEqual(['SIGINT', 'SIGKILL']);
+    expect(warnings()).toEqual([
+      {
+        level: 'warn',
+        message:
+          'Upstream goes on although it was killed. Its job, and all others in that folder, wait until it has ended',
+        fields: { refused: 'EPERM' },
+      },
+    ]);
+    expect(logger.contains(PASSWORD)).toBe(false);
   });
 });
 
