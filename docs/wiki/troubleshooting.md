@@ -415,7 +415,7 @@ A job still cannot start another program, and it is given the password of only o
 - It can get at the app's own secrets: `SECRET_KEY`, which opens those passwords, and `DATABASE_URL` with the password of Postgres. **They are not protected from a job.** The app looks at every start whether a job could simply read them. If so, the message says `It can also read SECRET_KEY`. If it does not say that, it is only harder, not impossible. With the same means, a job could take over the running app.
 - It can send what it has read to any computer.
 
-**So a bad release of the other program could take the passwords of all mailboxes and send them away.** We know of none that does. Before Unlisted uses a release in which the program has changed, a person reads the change. A release that changes only the lists of companies goes in without that, after automatic tests. The limits are there for the day when something is missed.
+So **a bad release of the other program could take the passwords of all mailboxes and send them away.** We know of none that does. Before Unlisted uses a release in which the program has changed, a person reads the change. A release that changes only the lists of companies goes in without that, after automatic tests. The limits are there for the day when something is missed.
 
 So weaker protection is reasonable for a household in which everybody trusts each other. It is not if you run Unlisted for others who trust you with their mailbox.
 
@@ -908,7 +908,7 @@ This does not depend on the system. The app also stops where it could limit jobs
 2. Look whether the whole key is there. This has to answer `1`, and does not show the key:
 
    ```sh
-   grep -c '^SECRET_KEY=.\{44\}$' .env
+   grep -c '^SECRET_KEY=.\{43,44\}$' .env
    ```
 
    If it answers anything else, go no further. Take every line with `SECRET_KEY` out of `.env` and do step 1 again. If that said `Permission denied`, write `sudo cat` in the place of `cat`.
