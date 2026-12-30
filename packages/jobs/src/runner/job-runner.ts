@@ -73,8 +73,9 @@ export class JobRunner {
   /** Claims without an answer, also those that were given up. Each keeps a place for its job. */
   private readonly claims = new Set<Promise<boolean>>();
   /**
-   * Above 0 after a claim that was not answered in time, until a job has been claimed again. As long as
-   * that is so, each claim comes only after the database has saved a change that costs no job.
+   * Above 0 after a claim that was not answered in time, or when a job had to stop because its signs of
+   * life were not answered, until a job has been claimed again. As long as that is so, each claim comes
+   * only after the database has saved a change that costs no job.
    */
   private claimWaitMs = 0;
   /**
@@ -246,7 +247,17 @@ export class JobRunner {
     const { repository, timers, logger } = this.parts;
     // It was free when the claim was sent. That can be long ago when the answer is late.
     const isBusy = [...this.held.values()].some((other) => other.job.personId === job.personId);
-    const parts = { repository, timers, logger, limits: this.limits, answers: this.answers };
+    const parts = {
+      repository,
+      timers,
+      logger,
+      limits: this.limits,
+      answers: this.answers,
+      // The job gives up its place now, and a claim for it would be lost as well.
+      onNoContact: () => {
+        this.claimWaitMs = Math.max(this.claimWaitMs, this.limits.answerWithinMs);
+      },
+    };
     const held = new HeldJob(parts, job, { id: job.id, mark });
     this.held.set(mark, held);
     this.run(async () => {

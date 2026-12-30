@@ -7,7 +7,7 @@ import {
 } from '@unlisted/core';
 import type { Job, JobArguments, JobHandler, JobKind, JobResult } from '@unlisted/core';
 import { FakeAccessRepository } from '@unlisted/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   World,
   ann,
@@ -1154,12 +1154,149 @@ describe('[job-cycle] a database that does not answer for long', () => {
     for (const id of ['job-1', 'job-2', 'job-3']) expect(await world.state(id)).toBe('done');
   });
 
+  const changes: readonly Method[] = ['claimNext', 'tryToSave', 'beat', 'finish', 'failAbandoned'];
+
   /** Without its standby server, Postgres saves a change and does not say so. The app then gives it up. */
+  const givingUpChanges =
+    (world: World, isSaved = true): Interference =>
+    async (method, call) => {
+      if (!changes.includes(method)) return call();
+      const undo = world.repository.remember();
+      const answer = await call();
+      // A change that finds nothing to change is a query that only reads.
+      if (answer === undefined || answer === false) return answer;
+      if (!isSaved) undo();
+      await wait(world, MINUTE);
+      throw new Error('no answer in time');
+    };
+
+  /** Those that do not wait any more, although they never ran. */
+  const lostOf = async (world: World, all: readonly string[]): Promise<string[]> => {
+    const states = await Promise.all(all.map((id) => world.state(id)));
+    const started: readonly string[] = world.handler.started;
+    return all.filter((id, i) => states[i] !== 'queued' && !started.includes(id));
+  };
+
+  it('loses only the 2 jobs that it has claimed when an outage begins before they are confirmed', async () => {
+    const world = new World();
+    const all = Array.from({ length: 12 }, (_, i) => `job-${String(i + 1)}`);
+    for (const [i, id] of all.entries()) await world.queue(id, [ann, ben, cleo][i % 3] ?? ann);
+    let isOut = false;
+    const app = world.startApp({
+      prepare: (one) => {
+        const outage = givingUpChanges(world);
+        one.interference = (method, call) => {
+          isOut ||= method === 'beat';
+          return isOut ? outage(method, call) : call();
+        };
+      },
+    });
+    await world.pass(HOUR);
+    expect(await lostOf(world, all)).toEqual(['job-1', 'job-2']);
+    expect(world.handler.started).toEqual([]);
+    app.interference = passOn;
+    await world.pass(MINUTE + 5 * SECOND);
+    expect(world.handler.started).toHaveLength(2);
+  });
+
+  it.each([
+    [1, 'saved', 5 * SECOND],
+    [1, 'saved', HOUR],
+    [1, 'not saved', 5 * SECOND],
+    [2, 'saved', 5 * SECOND],
+    [2, 'saved', HOUR],
+    [2, 'not saved', 5 * SECOND],
+  ] as const)(
+    'loses 2 waiting jobs at most in each of %d app(s), whenever the outage begins (changes %s, jobs of %d ms)',
+    async (apps, what, takes) => {
+      const all = Array.from({ length: 16 }, (_, i) => `job-${String(i + 1)}`);
+      for (let beginsAt = 1; beginsAt <= 14; beginsAt += 1) {
+        const world = new World();
+        for (const [i, id] of all.entries()) await world.queue(id, [ann, ben, cleo][i % 3] ?? ann);
+        const outage = givingUpChanges(world, what === 'saved');
+        let count = 0;
+        let isOver = false;
+        const interference: Interference = (method, call) => {
+          if (changes.includes(method)) count += 1;
+          return isOver || count < beginsAt ? call() : outage(method, call);
+        };
+        const run: JobHandler['run'] = async (job, hold) => {
+          const stopped = new Promise<void>((resolve) => {
+            hold.stop.addEventListener('abort', () => {
+              resolve();
+            });
+          });
+          await Promise.race([world.handler.run(job, hold), wait(world, takes), stopped]);
+          world.handler.of(job.id).end();
+          return { outcome: 'done' };
+        };
+        for (let app = 0; app < apps; app += 1) {
+          world.startApp({
+            handlers: { prepare: { run } },
+            prepare: (one) => (one.interference = interference),
+          });
+        }
+        await world.pass(HOUR);
+        const lost = await lostOf(world, all);
+        expect(lost.length, `begins at change ${String(beginsAt)}`).toBeLessThanOrEqual(2 * apps);
+        isOver = true;
+        await world.pass(takes === HOUR ? 5 * MINUTE : 10 * MINUTE);
+        const { started } = world.handler;
+        expect(new Set(started).size).toBe(started.length);
+        expect(await lostOf(world, all)).toEqual(lost);
+        if (takes < HOUR) expect(started.length + lost.length).toBe(all.length);
+      }
+    },
+  );
+
+  it('goes on trying first when a claim finds no job after a lost answer', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    await world.queue('job-2', ben);
+    const calls: Method[] = [];
+    world.startApp({
+      prepare: (app) => {
+        app.interference = async <T>(method: Method, call: () => Promise<T>): Promise<T> => {
+          if (method !== 'claimNext' && method !== 'tryToSave') return call();
+          calls.push(method);
+          const claims = calls.filter((one) => one === 'claimNext').length;
+          if (method === 'claimNext' && claims === 1) return new Promise(() => undefined);
+          // Another process was faster. That needs no change, so it says nothing about the database.
+          if (method === 'claimNext' && claims === 2) return undefined as T;
+          return call();
+        };
+      },
+    });
+    await world.pass(25 * SECOND);
+    expect(calls.slice(0, 5)).toEqual([
+      'claimNext',
+      'tryToSave',
+      'claimNext',
+      'tryToSave',
+      'claimNext',
+    ]);
+    expect(world.handler.started).toEqual(['job-1']);
+  });
+
+  it('does not try with a job of somebody it still works for', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const app = world.startApp({ limits: { jobsAtOnce: 3 } });
+    await world.pass(SECOND);
+    app.interference = (method, call) =>
+      method === 'claimNext' ? new Promise(() => undefined) : call();
+    const tries = vi.spyOn(world.repository, 'tryToSave');
+    await world.queue('job-2', ben);
+    await world.pass(MINUTE);
+    expect(tries).toHaveBeenCalled();
+    expect(new Set(tries.mock.calls.flat(2))).toEqual(new Set([ann]));
+  });
+
   it.each([
     ['are saved', true],
     ['are not saved', false],
   ])(
-    'loses 2 waiting jobs at most in an hour in which changes %s but not answered',
+    'loses no waiting job in an hour in which changes %s but not answered, when jobs run already',
     async (_what, isSaved) => {
       const world = new World();
       const people = [ann, ben, cleo];
@@ -1186,35 +1323,14 @@ describe('[job-cycle] a database that does not answer for long', () => {
       expect(world.handler.started).toHaveLength(2);
 
       const counter = new Counter();
-      const changes: readonly Method[] = [
-        'claimNext',
-        'tryToSave',
-        'beat',
-        'finish',
-        'failAbandoned',
-      ];
-      app.interference = counter.counting(async (method, call) => {
-        if (!changes.includes(method)) return call();
-        const undo = world.repository.remember();
-        const answer = await call();
-        // A change that finds nothing to change is a query that only reads.
-        if (answer === undefined || answer === false) return answer;
-        if (!isSaved) undo();
-        await wait(world, MINUTE);
-        throw new Error('no answer in time');
-      });
+      app.interference = counter.counting(givingUpChanges(world, isSaved));
       await world.pass(HOUR / 2);
       // The queue gets shorter and longer meanwhile.
       await queue(30, 40);
       await world.pass(HOUR / 2);
       expect(world.handler.started).toHaveLength(2);
       expect(counter.most).toBeLessThanOrEqual(3);
-      const lost = async (): Promise<string[]> => {
-        const states = await Promise.all(all.map((id) => world.state(id)));
-        const started: readonly string[] = world.handler.started;
-        return all.filter((id, i) => states[i] !== 'queued' && !started.includes(id));
-      };
-      expect((await lost()).length).toBeLessThanOrEqual(isSaved ? 2 : 0);
+      expect(await lostOf(world, all)).toEqual([]);
 
       app.interference = passOn;
       // What is out has to come back first.
@@ -1228,7 +1344,7 @@ describe('[job-cycle] a database that does not answer for long', () => {
       await world.pass(5 * MINUTE);
       const { started } = world.handler;
       expect(new Set(started).size).toBe(started.length);
-      expect(started.length + (await lost()).length).toBe(all.length);
+      expect(started).toHaveLength(all.length);
     },
   );
 
@@ -1236,14 +1352,7 @@ describe('[job-cycle] a database that does not answer for long', () => {
     const world = new World();
     await world.queue('job-1', ann);
     const app = world.startApp({
-      prepare: (one) => {
-        one.interference = async (method, call) => {
-          const answer = await call();
-          if (method === 'listRunning' || answer === undefined || answer === false) return answer;
-          await wait(world, MINUTE);
-          throw new Error('no answer in time');
-        };
-      },
+      prepare: (one) => (one.interference = givingUpChanges(world)),
     });
     await world.pass(5 * MINUTE);
     expect(await world.state('job-1')).toBe('failed');
