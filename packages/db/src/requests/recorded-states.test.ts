@@ -1,6 +1,11 @@
 import { cp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { RequestReadModel, asRequestRef, type RequestRepository } from '@unlisted/core';
+import {
+  RequestReadModel,
+  asRequestRef,
+  type RequestChanges,
+  type RequestRepository,
+} from '@unlisted/core';
 import { FakeClock, RecordingLogger } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import {
@@ -20,6 +25,8 @@ interface Rebuilding {
   readonly repository: RequestRepository;
   readonly logger: RecordingLogger;
   readonly model: RequestReadModel;
+  /** What each rebuild has written. */
+  readonly written: RequestChanges[];
   /** The file that upstream keeps the record in. */
   readonly file: string;
   /** Changes the record as upstream does: all of it at once. */
@@ -47,10 +54,17 @@ describe.each(databases)('[read-model] recorded states in %s', (_name, open) => 
         await cp(fixtureHome(fixture), home, { recursive: true });
         const file = join(home, 'state.json');
         const repository = createRequestRepository(database);
+        const written: RequestChanges[] = [];
         const logger = new RecordingLogger();
         const model = new RequestReadModel({
           gateway: { readRecord: () => readFolder(home) },
-          repository,
+          repository: {
+            load: (person) => repository.load(person),
+            save: (person, basedOn, changes) => {
+              written.push(changes);
+              return repository.save(person, basedOn, changes);
+            },
+          },
           clock: new FakeClock(START),
           logger,
         });
@@ -59,7 +73,7 @@ describe.each(databases)('[read-model] recorded states in %s', (_name, open) => 
           change(state);
           await writeFile(file, JSON.stringify(state));
         };
-        await run({ repository, logger, model, file, edit }, database);
+        await run({ repository, logger, model, written, file, edit }, database);
       });
     } finally {
       await database.close();
@@ -67,7 +81,7 @@ describe.each(databases)('[read-model] recorded states in %s', (_name, open) => 
   }
 
   it.each(fixtureNames())('match %s, and a second rebuild changes nothing', async (fixture) => {
-    await withRecord(fixture, async ({ repository, model, logger }) => {
+    await withRecord(fixture, async ({ repository, model, logger, written }) => {
       const { requests, mail, brokers } = rawFixture(fixture);
       expect(await model.rebuild(ann)).toMatchObject({ ok: true, before: undefined });
 
@@ -113,6 +127,7 @@ describe.each(databases)('[read-model] recorded states in %s', (_name, open) => 
 
       expect(await model.rebuild(ann)).toMatchObject({ ok: true });
       expect({ ...(await repository.load(ann)), version: stored.version }).toEqual(stored);
+      expect(written[1]).toMatchObject({ changed: [], removed: [], waiting: undefined, sent: [] });
       expect(logger.entries).toEqual([]);
     });
   });

@@ -9,7 +9,7 @@ import { fromRecord } from './from-record.js';
 
 export interface RequestReadModelParts {
   readonly gateway: Pick<UpstreamGateway, 'readRecord'>;
-  readonly repository: RequestRepository;
+  readonly repository: Pick<RequestRepository, 'load' | 'save'>;
   readonly clock: Clock;
   readonly logger: Logger;
 }

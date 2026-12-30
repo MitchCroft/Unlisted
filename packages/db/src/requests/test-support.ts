@@ -1,4 +1,10 @@
-import type { AccountId, PersonId, UpstreamRecord } from '@unlisted/core';
+import {
+  asRequestRef,
+  type AccountId,
+  type PersonId,
+  type UpstreamRecord,
+  type UpstreamRequest,
+} from '@unlisted/core';
 // By path, not by name: this package does not depend on the other one, only these tests do.
 import { readUpstreamRecord } from '../../../upstream-adapter/src/state/index.js';
 import { preparePostgres } from '../postgres.js';
@@ -41,4 +47,43 @@ export async function seedPeople(
 export async function readFolder(home: string): Promise<UpstreamRecord> {
   const nothing = { fingerprint: undefined, requests: [], waiting: [], mailRead: [] };
   return (await readUpstreamRecord(home)) ?? nothing;
+}
+
+/**
+ * A record with these requests and the same text in all that is free text. The letter of the first one
+ * went, unless all are drafts, and the others wait.
+ */
+export function recordOf(
+  refs: readonly string[],
+  text = 'Please delete my data.',
+  first: 'sent' | 'draft' = 'sent',
+): UpstreamRecord {
+  const requests = refs.map((ref, index): UpstreamRequest => {
+    const isSent = first === 'sent' && index === 0;
+    return {
+      ref: asRequestRef(ref),
+      brokerKey: `broker-${ref}`,
+      brokerName: text,
+      ownPhoneCompany: false,
+      state: isSent ? 'sent' : 'draft',
+      via: 'email',
+      answer: 'not_sent',
+      reminder: 'none',
+      ...(isSent ? { sentAt: new Date(0), sentLetter: { subject: text, text } } : {}),
+      log: ['Letter written.', text],
+      sendRefused: false,
+    };
+  });
+  const waiting = requests
+    .filter(({ state }) => state === 'draft')
+    .map(({ ref, brokerName }) => ({
+      ref,
+      kind: 'first-letter' as const,
+      brokerName,
+      to: 'privacy@broker.example.org',
+      subject: text,
+      text,
+      byHandOnly: false,
+    }));
+  return { fingerprint: 'fingerprint-1', requests, waiting, mailRead: [] };
 }

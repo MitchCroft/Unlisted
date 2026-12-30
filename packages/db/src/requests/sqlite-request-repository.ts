@@ -40,9 +40,8 @@ const { personId: _sentFor, number: _number, ...LETTER } = getTableColumns(lette
 
 /** Whatever is stored there, also when it is no number. */
 const VERSION = sql<string>`quote(${readModel.version})`;
-const NEXT_VERSION = sql<number>`case
-  when typeof(${readModel.version}) = 'integer' then ${readModel.version} + 1 else 1
-end`;
+/** SQLite takes anything that is no number for 0 here. */
+const NEXT_VERSION = sql<number>`${readModel.version} + 1`;
 
 export class SqliteRequestRepository implements RequestRepository {
   constructor(private readonly db: Database) {}
