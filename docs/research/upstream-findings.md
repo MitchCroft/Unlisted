@@ -147,7 +147,7 @@ Tested in `decisions-live-upstream.test.ts` in `packages/upstream-adapter/src/ga
 - **A refused connection ends the wait at once** (tried by hand), and so does a name that cannot be looked up.
 - **Nothing is saved until then.** When the call is stopped before, the record is as it was, and a new process with the same list writes letters, forms and reminders without asking.
 - **A list from before an update makes any tool ask first,** with the same wait. `fdb_status` is enough to bring it up to date, also from the shipped list. After that no other tool asks.
-- **`fdb_setup` waits too** when it is the first call after an update.
+- **`fdb_setup` waits too** when it is the first call after an update, and takes in the new list in the same call. So the app gives that call the longer limit and makes no `fdb_status` first: for a person without a record, `fdb_status` saves an empty one, and that stays when `fdb_setup` then refuses the details (tried by hand).
 - What the app does then is in the design, under "Network and reverse proxy".
 
 ## 6. Sending address (`alias_domain`)
