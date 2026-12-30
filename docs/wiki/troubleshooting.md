@@ -101,7 +101,17 @@ date -u +%Y-%m-%dT%H:%M:%SZ
 - **A damaged time.** Delete the copies by hand. Do not change anything in the database for this.
 - **Another program.** Close it, and start the app again. It tries at each start.
 
-If you delete copies by hand, keep the newest good one, and also the newest good one of the highest version. You need them if an upgrade goes wrong. A copy can be damaged although it is the newest, so look at the ones that you keep with the command in BACKUP-02 before you delete any other.
+If you delete copies by hand, list them first:
+
+```sh
+sudo ls -l /path/to/the/folder/backups/
+```
+
+Look at each of them with the command in BACKUP-02. Of the good ones, keep the newest, and also the newest of the highest version among the good ones. You need them if an upgrade goes wrong. Keep a copy too if the command cannot say whether it is good. Then delete the others one by one, each with its full name:
+
+```sh
+sudo rm /path/to/the/folder/backups/unlisted.db.v4.2026-08-03T10-20-11-000Z.before-migration
+```
 
 ### BACKUP-02: A copy of the database is damaged or cannot be read
 
@@ -127,11 +137,12 @@ sudo sqlite3 -readonly /path/to/the/folder/backups/unlisted.db.v6.2026-12-27T09-
 - `unable to open database file` says nothing about the copy. There is a mistake in the name or the folder, or `sudo` is missing.
 - `database is locked` means that another program is still using it.
 - `disk I/O error` is about the disk, and not about the copy. DISK-01 says what to do.
+- With any other answer, such as `malformed database schema`, keep the copy, but do not count on it.
 
 **How to fix it.** Delete a copy only if it is certain that it is damaged. It depends on what you found:
 
 - If the copy is good, there is nothing to do. If another program was using it, close that program, and the next start does not name the copy any more. With `WRONG_SIZE`, something was added at the end of a good copy. Each start then names it until the app removes it as an old one.
-- A damaged copy cannot be repaired. If you have a backup of the whole folder from an earlier day, the copy may still be good there. If not, stop the app and make a copy of the whole folder as it is now, because you cannot go back to this one. Then delete the damaged one, and the warning is gone.
+- A damaged copy cannot be repaired. If you have a backup of the whole folder from an earlier day, the copy may still be good there. If not, stop the app and make a copy of the whole folder as it is now, because you cannot go back to this one. Then delete the damaged one, with the last command of BACKUP-01, and the warning is gone.
 - If it happens again, or to several copies, the disk itself may have a fault. DISK-01 says how to check it.
 
 ## The list of brokers
@@ -212,7 +223,7 @@ findmnt -T /path/to/the/folder
   ```
 
 - `EROFS`: in a compose file, take `:ro` off the end of the line under `volumes:`. If it is not there, the disk may have a fault.
-- `ENOSPC`, `SQLITE_FULL`, or no code: make room on the disk, or let the user have more of it. In the folder with the data, delete nothing but old copies of the database. BACKUP-01 says which ones to keep, and how to see that those are good.
+- `ENOSPC`, `SQLITE_FULL`, or no code: make room on the disk, or let the user have more of it. In the folder with the data, delete nothing but old copies of the database. The end of BACKUP-01 says which ones to keep, and how to delete the others.
 - `EIO`, or a code that begins with `SQLITE_IOERR`: look first whether the disk is full. If it is not, copy the whole folder to another disk, while it can still be read. The app must not run while you do that: a copy that is made while it saves something can be of no use. Then look at the cable or the network, and replace the disk if it happens again.
 
 ## Starting the server
