@@ -44,18 +44,16 @@ describe('[subprocess-only-in-adapter] a command that is run to its end', () => 
 
   // To kill a program does not end those that it has started, and they have the same outputs.
   describe('when it has started another program', () => {
-    const shell = (code: string, more: Partial<RunOptions>): Promise<Ended> =>
-      runToEnd(anyCommand('/bin/sh', ['-c', code]), {
-        folder: tmpdir(),
-        environment: {},
-        timeoutMs: 20_000,
-        ...more,
+    const starting = (program: string, args: string[], to: number[]): string =>
+      `require('node:child_process').spawn('${program}', ${JSON.stringify(args)}, {
+        stdio: ['ignore', ${to.join(', ')}],
       });
+      setInterval(() => 0, 1_000);`;
 
-    it.each(['1', '2'])('reads no more than the limit from that one, at output %s', async (to) => {
+    it.each([1, 2])('reads no more than the limit from that one, at output %i', async (to) => {
       // It ends after 50 MB, so that a failure of this test does not fill the memory.
-      const writes = `yes marker | head -c 50000000 >&${to} & exec sleep 60`;
-      const { output, problem, killedFor } = await shell(writes, { mostOutput: 1_000 });
+      const writes = starting('head', ['-c', '50000000', '/dev/zero'], [to, to]);
+      const { output, problem, killedFor } = await run(writes, { mostOutput: 1_000 });
       expect(killedFor).toBe('output');
       expect(output.length + problem.length).toBeLessThan(1_000_000);
     });
@@ -66,7 +64,7 @@ describe('[subprocess-only-in-adapter] a command that is run to its end', () => 
       async (why) => {
         const began = performance.now();
         const more = why === 'time' ? { timeoutMs: 500 } : { stop: AbortSignal.timeout(500) };
-        const ended = await shell('sleep 20 & exec sleep 60', more);
+        const ended = await run(starting('sleep', ['20'], [1, 2]), more);
         expect(ended).toMatchObject({ signal: 'SIGKILL', killedFor: why });
         expect(performance.now() - began).toBeLessThan(15_000);
       },
