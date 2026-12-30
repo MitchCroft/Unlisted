@@ -300,9 +300,15 @@ describe('[no-secrets-in-logs] the most detailed level', { timeout: 30_000 }, ()
     }
   });
 
-  it('shows no part of the database address when the start fails', async () => {
-    const { output } = await run({ DATABASE_URL: refusedAddress, LOG_LEVEL: 'debug' });
+  it.each([
+    refusedAddress,
+    'postgres://made-up:made-up@made-up/made-up@db.example.org/x',
+    'postgres://made-up%3Amade-up%40db.example.org/x',
+    'postgres://made-up:made-up@db.example.org/x?port=99999',
+  ])('shows no part of the database address %s when the start fails', async (address) => {
+    const { output } = await run({ DATABASE_URL: address, LOG_LEVEL: 'debug' });
     expect(output).toContain('did not start');
-    expect(output).not.toMatch(/made-up|example\.org/);
+    expect(output).toContain('START-15');
+    expect(output).not.toMatch(/made-up|example\.org|99999/);
   });
 });
