@@ -1,0 +1,153 @@
+import { readFileSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
+import { asPersonId, type MailboxLogin, type UpstreamGateway } from '@unlisted/core';
+import { HELD, RecordingLogger, RecordingRuns } from '@unlisted/testing';
+import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
+import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { UpstreamMcpClient } from '../mcp/index.js';
+import { installUpstream, Person, type Installation } from '../person.test-helper.js';
+import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
+
+// The check has to ask a mail server what the pinned release will ask it, and to read the answer as that
+// does. When a test here fails for a new release, see docs/upstream/versioning.md.
+const upstreamDirectory = liveUpstreamDirectory('the test of the check of a mail server', {
+  environment: process.env,
+  networkInterfaces: networkInterfaces(),
+  warn: console.warn,
+});
+
+const person = asPersonId('11111111-1111-4111-8111-111111111111');
+const ALPHA = { name: 'Alpha Synthetic', email: 'privacy@alpha.example.org' };
+const SCRIPT = readFileSync(new URL('./check_sender.py', import.meta.url), 'utf8');
+
+describe
+  .skipIf(upstreamDirectory === undefined)
+  .concurrent(
+    '[contract-tests] the check of a mail server and the pinned release (skipped unless UNLISTED_UPSTREAM_DIR is set)',
+    { timeout: 120_000 },
+    () => {
+      let upstream: Installation;
+      beforeAll(() => {
+        upstream = installUpstream(upstreamDirectory ?? '');
+      });
+      afterAll(() => {
+        upstream.remove();
+      });
+
+      async function personWith({ onTestFinished }: TestContext): Promise<{
+        readonly zoe: Person;
+        readonly gateway: UpstreamGateway;
+      }> {
+        const zoe = await Person.create(upstream, onTestFinished, { brokers: [ALPHA] });
+        await zoe.writeLetters();
+        const logger = new RecordingLogger();
+        const gateway = new SubprocessUpstreamGateway({
+          folders: { open: () => Promise.resolve(zoe.home) },
+          client: new UpstreamMcpClient({ command: upstream.mcp, logger }),
+          inherited: { PATH: '/usr/bin:/bin' },
+          runs: new RecordingRuns(),
+          logger,
+          mailCertificates: zoe.certificates,
+          mailCheck: upstream.mailCheck(zoe.certificates),
+        });
+        return { zoe, gateway };
+      }
+
+      const sendAll = async (gateway: UpstreamGateway, mailbox: MailboxLogin): Promise<unknown> => {
+        const { waiting: approved } = await gateway.readRecord(person);
+        const options = { approved, acceptFirstLetterWarning: true };
+        return gateway.sendQueued(person, mailbox, options, HELD);
+      };
+
+      it.for(['starttls', 'ssl'] as const)(
+        'say the same to it until it has answered about the first address, with %s',
+        async (security, test) => {
+          const { zoe, gateway } = await personWith(test);
+          await zoe.replaceSmtp({ security });
+          const { mailbox } = zoe;
+          const sending = { ...mailbox.settings.sending, security };
+          const settings = { ...mailbox.settings, sending };
+          expect(await sendAll(gateway, { ...mailbox, settings })).toMatchObject({ sent: [{}] });
+
+          const { talk } = zoe.smtp;
+          const second = talk.lastIndexOf('(connected)');
+          const [check, letter] = [talk.slice(0, second), talk.slice(second)];
+          const untilFirstAnswer = (lines: readonly string[]): readonly string[] =>
+            lines.slice(0, lines.findIndex((line) => /^rcpt/i.test(line)) + 1);
+          expect(untilFirstAnswer(check).length).toBeGreaterThan(4);
+          expect(untilFirstAnswer(check)).toEqual(untilFirstAnswer(letter));
+          // After that only upstream says what a letter is.
+          const rest = check.slice(untilFirstAnswer(check).length);
+          expect(rest.map((line) => line.toUpperCase())).toEqual(['RSET', 'QUIT', '(LEFT)']);
+          expect(letter.map((line) => line.toUpperCase())).toContain('DATA');
+        },
+      );
+
+      it('take the same answers for a limit and for a full mailbox', async () => {
+        const words = [
+          '5.7.1 marker',
+          '4.7.0 marker',
+          'Der Versand ist auf 50 E-Mails pro Stunde begrenzt',
+          '5.4.5 Daily sending limit reached',
+          '5.7.1 Quota reached',
+          '4.7.28 unusual rate of mail',
+          '5.7.1 separate',
+          '5.7.1 Too many recipients',
+          '5.7.1 size exceeds',
+          '4.7.1 please try again later',
+          '5.7.0 temporary problem',
+          'throttled',
+          '5.2.2 mailbox full',
+          '4.2.2 over quota',
+          '5.2.2 Submission quota exceeded',
+          '5.2.2 sending quota',
+          '5.2.2 at this rate',
+          '15.2.2 marker',
+          'marker\n  5.2.2 marker',
+          `${'marker '.repeat(60)}5.2.2`,
+          `${'marker '.repeat(60)}limit`,
+          'd\u00e9passement: LIMIT',
+          '',
+        ];
+        const answers = [250, 251, 354, 421, 450, 499, 500, 550, 552, 600].flatMap((code) =>
+          words.map((text) => [code, text] as const),
+        );
+        const told = await upstream.ask(`
+import json, types
+from fuck_data_brokers import outbound
+check = types.ModuleType('check')
+exec(${JSON.stringify(SCRIPT)}, check.__dict__)
+differ, seen = [], set()
+for code, text in json.loads(${JSON.stringify(JSON.stringify(answers))}):
+    answer = (code, text.encode())
+    ours = check.in_numbers(*answer)
+    full, limit = outbound.mailbox_full(answer), outbound.sending_limit(answer)
+    seen.add((full, limit))
+    if (ours['full'], ours['limit']) != (full, limit):
+        differ.append([code, text])
+print(json.dumps({'differ': differ, 'seen': len(seen)}))
+`);
+        expect(told).toEqual({ differ: [], seen: 3 });
+      });
+
+      it('both refuse the server that takes no passwords, without a connection', async (test) => {
+        const { zoe, gateway } = await personWith(test);
+        const { settings, password } = zoe.mailbox;
+        const outlook = await upstream.ask(`
+import json
+from fuck_data_brokers import mailsettings
+print(json.dumps(mailsettings.FREE_MAIL['outlook.com']))
+`);
+        const sending = { ...settings.sending, host: String(outlook) };
+        const mailbox = { settings: { ...settings, sending }, password };
+        const refused = { sent: [], stopped: 'server-unreachable', mayHaveGone: 'none' };
+        const reasons: unknown[] = [];
+        for (const sendAllTheSame of [false, true]) {
+          const { waiting: approved } = await gateway.readRecord(person);
+          const options = { approved, acceptFirstLetterWarning: true, sendAllTheSame };
+          reasons.push(await gateway.sendQueued(person, mailbox, options, HELD));
+        }
+        expect(reasons).toMatchObject([refused, refused]);
+      });
+    },
+  );

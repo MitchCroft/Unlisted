@@ -1,12 +1,68 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { StopSignal } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import { anyCommand } from './any-command.test-helper.js';
-import { runToEnd } from './run-to-end.js';
+import { runToEnd, type Ended, type RunOptions } from './run-to-end.js';
 
 // Through run-script.test.ts, the rest of it is tried with the launcher.
 describe('[subprocess-only-in-adapter] a command that is run to its end', () => {
+  const run = (code: string, more: Partial<RunOptions> = {}): Promise<Ended> =>
+    runToEnd(anyCommand(process.execPath, ['-e', code]), {
+      folder: tmpdir(),
+      environment: {},
+      timeoutMs: 20_000,
+      ...more,
+    });
+
+  it.each([
+    ['takes too long', 'time', 'setInterval(() => 0, 1_000)', { timeoutMs: 500 }],
+    ['prints too much', 'output', "setInterval(() => console.log('x'), 0)", { mostOutput: 100 }],
+    [
+      'writes too many errors',
+      'output',
+      "setInterval(() => console.error('x'), 0)",
+      { mostOutput: 100 },
+    ],
+  ] as const)('is killed when it %s, and says so', async (_, killedFor, code, more) => {
+    expect(await run(code, more)).toMatchObject({ code: null, signal: 'SIGKILL', killedFor });
+  });
+
+  it('is killed when it is told to stop, also when that was before it began', async () => {
+    const late = new AbortController();
+    setTimeout(() => {
+      late.abort();
+    }, 500);
+    for (const { signal: stop } of [late, late]) {
+      expect(await run('setInterval(() => 0, 1_000)', { stop })).toMatchObject({
+        signal: 'SIGKILL',
+        killedFor: 'stop',
+      });
+    }
+  });
+
+  it('says of no other end that it was killed, and listens to nothing afterwards', async () => {
+    let listeners = 0;
+    const stop: StopSignal = {
+      aborted: false,
+      addEventListener: () => (listeners += 1),
+      removeEventListener: () => (listeners -= 1),
+    };
+    const ended = await run("console.log('x'.repeat(100))", { stop, mostOutput: 101 });
+    expect(ended).toMatchObject({ code: 0, output: `${'x'.repeat(100)}\n` });
+    expect(ended).not.toHaveProperty('killedFor');
+    await expect(
+      runToEnd(anyCommand('/nowhere/program', []), {
+        folder: tmpdir(),
+        environment: {},
+        timeoutMs: 20_000,
+        stop,
+      }),
+    ).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(listeners).toBe(0);
+  });
+
   it('starts in the folder that it is given, and gets no other variables', async (test) => {
     const folder = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-run-')));
     test.onTestFinished(() => {

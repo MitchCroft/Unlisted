@@ -225,23 +225,29 @@ describe('[consent-send-queue] sending in batches', () => {
     }
   });
 
-  it('asks before each call whether the job is still its own, and makes none after a no', async () => {
-    for (const yes of [0, 1, 2, 3]) {
+  it('asks before each call and before the mail server is asked whether the job is still its own, and does nothing after a no', async () => {
+    const steps = ['fdb_status', 'the mail server', 'fdb_send', 'fdb_send'];
+    for (const yes of [0, 1, 2, 3, 4]) {
       const scripted = withFirstLetters(25);
-      const madeBefore: number[] = [];
+      const done = (): string[] => {
+        const [first, ...sends] = scripted.calls.map(([tool]) => tool);
+        const asked = scripted.mailCheck.asked.map(() => 'the mail server');
+        return [...(first === undefined ? [] : [first]), ...asked, ...sends];
+      };
+      const doneBefore: string[][] = [];
       const hold = {
         stop: NEVER_STOPS,
         confirm: () => {
-          madeBefore.push(scripted.calls.length);
-          return Promise.resolve(madeBefore.length <= yes);
+          doneBefore.push(done());
+          return Promise.resolve(doneBefore.length <= yes);
         },
       };
       const result = await send(scripted, {}, hold);
-      expect(scripted.calls).toHaveLength(yes);
-      expect(madeBefore).toEqual(Array.from({ length: yes + 1 }, (_, at) => at));
+      expect(done()).toEqual(steps.slice(0, yes));
+      expect(doneBefore).toEqual(Array.from({ length: yes + 1 }, (_, at) => steps.slice(0, at)));
       expect(result).toMatchObject({ stopped: 'interrupted', mayHaveGone: 'none' });
       expect(result).not.toHaveProperty('stoppedAt');
-      expect(result.sent).toHaveLength([0, 0, 4, 14][yes] ?? -1);
+      expect(result.sent).toHaveLength([0, 0, 0, 4, 14][yes] ?? -1);
       expect(problems(scripted)).toHaveLength(1);
     }
   });
@@ -993,7 +999,7 @@ describe('[failure-contract] a mail server that refuses the address of one lette
       {
         level: 'warn',
         message: 'Sending mail stopped',
-        fields: { failure: 'addresses-refused', reason: REASON },
+        fields: { failure: 'addresses-refused', reason: REASON, problemCode: 'MAILBOX-07' },
       },
       {
         level: 'warn',
@@ -1128,7 +1134,7 @@ describe('[failure-contract] a mail server that refuses the address of one lette
       expect(problems(scripted)).toContainEqual({
         level: 'warn',
         message: 'Sending mail stopped',
-        fields: { failure: 'addresses-refused', reason: REASON },
+        fields: { failure: 'addresses-refused', reason: REASON, problemCode: 'MAILBOX-07' },
       });
     }
   });
