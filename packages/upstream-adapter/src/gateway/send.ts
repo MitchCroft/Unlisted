@@ -128,8 +128,9 @@ class Sending {
         return;
       }
       if (!this.hasAsked && !this.options.sendAllTheSame) {
+        await this.checkRoom();
         await confirm(this.hold);
-        // This can take minutes, so the rest is looked at after it.
+        // This can take minutes, so both are looked at again after it.
         await this.askMailServer(record.waiting.filter(isSentByUpstream));
       }
       await this.checkRoom();
