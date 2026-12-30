@@ -13,7 +13,7 @@ import type {
 import { and, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
-import { SqliteQueryError } from '../sqlite-errors.js';
+import { damagedPlace } from '../sqlite-errors.js';
 import {
   HIGHEST_VERSION,
   NO_MODEL,
@@ -297,17 +297,13 @@ function eachRow<Row, Item>(
 }
 
 /**
- * The table and column of a damaged value. Throws the error again when the database did not answer: only
- * damage has a column and no code.
+ * The table and column of a damaged value. Throws the error again when something else went wrong, such as
+ * a database that does not answer.
  */
 function placeOf(error: unknown): string {
-  if (error instanceof SqliteQueryError) {
-    const { code, table, column } = error;
-    if (code === undefined && table !== undefined && column !== undefined) {
-      return `${table}.${column}`;
-    }
-  }
-  throw error;
+  const place = damagedPlace(error);
+  if (place === undefined) throw error;
+  return place;
 }
 
 function keep(tx: Transaction, personId: PersonId, letters: readonly KeptLetter[]): void {

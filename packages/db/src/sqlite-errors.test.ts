@@ -93,8 +93,10 @@ describe('[logging] stored values stay out of SQLite errors', () => {
       expect(printed(error)).not.toContain(MARKER);
       expect(error).toMatchObject({
         name: 'SqliteQueryError',
+        code: 'UNREADABLE_VALUE',
         table: 'auth_provider',
         column: 'config',
+        place: 'auth_provider.config',
       });
       expect(String(error)).toContain('cannot read auth_provider.config');
       expect(String(error)).toContain('"auth_provider"');
@@ -180,7 +182,8 @@ describe('[logging] stored values stay out of SQLite errors', () => {
     for (const [work, expected] of cases) {
       const error = await failureOf(work);
       expect(printed(error)).not.toContain(MARKER);
-      expect(error).toMatchObject({ name: 'SqliteQueryError', ...expected });
+      // SQLite gives these names in a text, so they are not for the log.
+      expect(error).toMatchObject({ name: 'SqliteQueryError', place: undefined, ...expected });
       expect(String(error)).toContain(expected.code);
       expect(String(error)).toContain('insert into');
     }
@@ -420,8 +423,10 @@ describe('[logging] a damaged value in a SQLite database is reported, not read a
         expect(printed(error)).not.toContain(MARKER_BYTES);
         expect(error).toMatchObject({
           name: 'SqliteQueryError',
+          code: 'UNREADABLE_VALUE',
           table: tableName,
           column: columnName,
+          place: name,
         });
         expect(String(error)).toContain(`cannot read ${name}`);
         expect(db.values(sql`select ${column} from ${table}`)).toEqual([[stored]]);
@@ -547,6 +552,7 @@ describe('[logging] a damaged value in a SQLite database is reported, not read a
       const error = await failureOf(read);
       expect(printed(error)).not.toContain(MARKER);
       expect(error).toMatchObject({ name: 'SqliteQueryError', table, column });
+      expect(error).toMatchObject({ code: 'UNREADABLE_VALUE', place: `${table}.${column}` });
     }
     // The last of these saved the row before it could not read it back; a transaction undoes that.
     const state = sql`select job.log_ref, person.status from job, person`;
@@ -704,6 +710,7 @@ function expectCannotWrite(error: unknown, name: string): void {
   const [table, column] = name.split('.');
   expect(printed(error)).not.toContain(MARKER);
   expect(error).toMatchObject({ name: 'SqliteQueryError', table, column });
+  expect(error).toMatchObject({ code: 'UNWRITABLE_VALUE', place: name });
   expect(String(error)).toContain(`cannot write ${name}`);
   expect(error).not.toHaveProperty('cause');
 }
