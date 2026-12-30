@@ -14,7 +14,7 @@ import {
 import { HELD, heldUntil, NEVER_STOPS, RecordingLogger, RecordingRuns } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, vi, type TestContext } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
-import { UpstreamMcpClient, upstreamMcpCommand } from '../mcp/index.js';
+import { UpstreamMcpClient } from '../mcp/index.js';
 import {
   diskFullAfter,
   installUpstream,
@@ -124,14 +124,14 @@ describe
       async function personWith(
         { onTestFinished }: TestContext,
         brokers: readonly Broker[],
-        { python } = upstream,
+        installation = upstream,
       ): Promise<Zoe> {
-        const zoe = await Person.create(upstream.python, onTestFinished, { brokers });
+        const zoe = await Person.create(upstream, onTestFinished, { brokers });
         const letters = await zoe.writeLetters();
         const logger = new RecordingLogger();
         const gateway = new SubprocessUpstreamGateway({
           folders: { open: () => Promise.resolve(zoe.home) },
-          client: new UpstreamMcpClient({ command: upstreamMcpCommand(python), logger }),
+          client: new UpstreamMcpClient({ command: installation.mcp, logger }),
           inherited: { PATH: '/usr/bin:/bin' },
           runs: new RecordingRuns(),
           logger,
@@ -843,7 +843,7 @@ describe
       it('[failure-contract] says when it does not trust the mail server, and gives it no password', async (test) => {
         const { zoe, gateway, send } = await personWith(test, [ALPHA]);
         // The certificates of others.
-        const { certificates } = await Person.create(upstream.python, test.onTestFinished);
+        const { certificates } = await Person.create(upstream, test.onTestFinished);
         writeFileSync(zoe.certificates, readFileSync(certificates));
         expect(await send()).toEqual({
           ...NOTHING_WENT,

@@ -67,19 +67,22 @@ async function look({ platform, findPython, check }: SandboxForTestsInput): Prom
   return { usable };
 }
 
+/** The Python of this machine, by the path under which it knows itself, or undefined without one. */
+export function pythonOnThisMachine(): string | undefined {
+  try {
+    const print = 'import sys; print(sys.executable)';
+    return execFileSync('python3', ['-I', '-S', '-c', print], { encoding: 'utf8' }).trim();
+  } catch {
+    return undefined;
+  }
+}
+
 /** Looks at this machine. Call it while the tests are collected. */
 export function sandboxOnThisMachine(): Promise<SandboxForTests | undefined> {
   return sandboxForTests({
     environment: process.env,
     platform: process.platform,
-    findPython: () => {
-      try {
-        const print = 'import sys; print(sys.executable)';
-        return execFileSync('python3', ['-I', '-S', '-c', print], { encoding: 'utf8' }).trim();
-      } catch {
-        return undefined;
-      }
-    },
+    findPython: pythonOnThisMachine,
     check: async (python) => {
       const found = await checkSandbox({ python, acceptWeaker: false });
       // Asked for only here, so that a launcher which gives less than it could is not skipped.

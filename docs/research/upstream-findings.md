@@ -47,6 +47,7 @@ CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`,
 ## 3. State and files
 
 - `FDB_HOME/state.json` is the main file. Beside it: `state.bak` (previous save), `state.lock` (flock, 10 second wait, then exit 1), `mail.json` and `outbox/`.
+- **It closes `outbox/` itself** (mode 0700) when others can look into it, as after a restore without permissions, and stops when it cannot. A job may not do that in the sandbox, so the launcher does it before (tested: `mcp/live-upstream.test.ts`). It looks at no other mode except that of `FDB_HOME`, which has to be closed for writing by others.
 - Keys include: `profile`, `brokers`, `requests`, `mail`, `lists`, `letters_warning_accepted`, `skip`, `to_read`, `business`, `simplelogin`, `registered`, `avoid_apps`.
 - **There is no schema version.** Nothing is migrated on upgrade; new keys are added (`lists` was the only new key between 3 Dec and 28 Dec).
 - **Keys that this version does not know are kept when it saves**, at the top level and in a request. So a state that a later version wrote does not lose them, but whether a later version changes the meaning of a known key can only be seen when it exists.
@@ -281,6 +282,8 @@ With outside network blocked and logged:
 - `checkform` reads broker form pages: `https` only, on the broker's own domain or one of a few privacy form services, and never an address on a private network. **It refuses to work through an HTTPS proxy** (read), so it cannot be used if outgoing traffic is limited with one.
 - `status`, `list`, `letters`, `reply` and `send` (apart from mail) make no outside connection.
 - A strict egress allow-list is practical: the user's mail hosts and `cppa.ca.gov`.
+
+**In the sandbox.** The live tests run the pinned release from its unpacked folder, with the system's own Python and without `site`, and end it when it tries something that a job may not do ([decision 0009](../architecture/decisions/0009-job-sandbox.md)). It tries nothing of that kind: it starts no program, needs no file outside its package, the folder of the person and those of the system that are listed there, and opens no other sockets than those to the registry and the mail servers. The same goes for the commands that the tests run. `checkform` and `update` were not tried.
 
 ## 9. Mail transports and credentials
 

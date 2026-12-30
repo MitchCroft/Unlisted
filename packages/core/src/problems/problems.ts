@@ -32,6 +32,13 @@ export const PROBLEM_CODES = {
   // Whatever the app does with its files while it runs. A start that fails for this has a START code.
   'DISK-01': 'The disk with the data is full or read-only, or refuses the app',
 
+  // The jobs that write, send and read mail, and the limits that each of them runs in.
+  'JOB-01': 'This system cannot limit what a job can do',
+  'JOB-02': 'A job cannot be started with its limits',
+
+  // The mailbox that a person has connected.
+  'MAILBOX-01': 'The port of a mail server is one that Unlisted or its database uses',
+
   // The start of the server: its settings, the database, and where it listens.
   'START-01': 'A setting that Unlisted needs is missing',
   'START-02': 'A file that a setting names cannot be read',

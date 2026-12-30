@@ -39,7 +39,27 @@ const hostGlobals = [
   'setImmediate',
 ];
 
-const subprocessMessage = 'Only packages/upstream-adapter may start subprocesses.';
+const subprocessMessage =
+  'Only the files listed in eslint.config.js may start a process, so that upstream always runs in its sandbox.';
+
+/**
+ * The files of the upstream adapter that may start a process. What upstream runs in goes through
+ * sandbox/launcher.py, and only these could go past it. Try not to add one: `runToEnd` and the MCP client
+ * take nothing else than a command of the launcher. A test keeps a second copy of this list, and one of the
+ * tests that may give them something else.
+ */
+const mayStartProcesses = [
+  'mcp/json-rpc-process.ts',
+  'sandbox/run-to-end.ts',
+  'person.test-helper.ts',
+  'sandbox/sandbox-for-tests.test-helper.ts',
+  'sandbox/sandbox-runs.test-helper.ts',
+  // These start something else than upstream.
+  'install/installed-version.test.ts',
+  'jurisdictions/probe-network.test.ts',
+  'state/state-file.test.ts',
+  'without-network.test.ts',
+].map((name) => `packages/upstream-adapter/src/${name}`);
 
 /** An esquery test for the names of the subprocess module, with and without the `node:` prefix. */
 const isSubprocessModule = '/^(node:)?child_process$/';
@@ -47,7 +67,7 @@ const isSubprocessModule = '/^(node:)?child_process$/';
 /** The names of the functions that load any module by name, so that lint cannot follow them. */
 const isModuleLoader = '/^(createRequire|getBuiltinModule)$/';
 
-/** The rules that keep the subprocess module out of everything but the upstream adapter. */
+/** The rules that keep the subprocess module out of everything that may not start a process. */
 const noSubprocesses = {
   'no-restricted-imports': [
     'error',
@@ -192,9 +212,10 @@ export default tseslint.config(
     ...tseslint.configs.disableTypeChecked,
   },
   // Only the adapter may know about upstream's command line, environment and state shape. In the
-  // apps this covers test files too. In the packages, tests may start this repository's own code as
-  // separate processes: only `*.test.ts` is exempt, because Vitest runs no other name there. These
-  // entries come before the core ones, which replace them with stricter settings for the same rules.
+  // apps this covers test files too, and in the adapter as well, because a test could start upstream
+  // without its sandbox. In the other packages, tests may start this repository's own code as separate
+  // processes: only `*.test.ts` is exempt, because Vitest runs no other name there. These entries come
+  // before the core ones, which replace them with stricter settings for the same rules.
   {
     files: ['apps/**/src/**/*.{ts,tsx,mts,cts}'],
     rules: noSubprocesses,
@@ -202,6 +223,11 @@ export default tseslint.config(
   {
     files: ['packages/**/src/**/*.{ts,tsx,mts,cts}'],
     ignores: ['packages/upstream-adapter/**', '**/*.test.ts'],
+    rules: noSubprocesses,
+  },
+  {
+    files: ['packages/upstream-adapter/src/**/*.{ts,tsx,mts,cts}'],
+    ignores: mayStartProcesses,
     rules: noSubprocesses,
   },
   // Architecture boundary: the core package is pure. It may not depend on frameworks, the

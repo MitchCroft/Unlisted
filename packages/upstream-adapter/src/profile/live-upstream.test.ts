@@ -32,7 +32,7 @@ describe
 
       /** The first letter upstream writes for a person with this profile. Nothing is sent. */
       async function letterFor(test: TestContext, profile: ToolArguments): Promise<unknown> {
-        const person = await Person.create(upstream.python, test.onTestFinished, {
+        const person = await Person.create(upstream, test.onTestFinished, {
           brokers: [ALPHA],
           profile,
         });
@@ -56,7 +56,7 @@ describe
       });
 
       it('refuses Hong Kong as the country if another place is chosen', async (test) => {
-        const person = await Person.create(upstream.python, test.onTestFinished);
+        const person = await Person.create(upstream, test.onTestFinished);
         const refusal = await person.refusal('fdb_setup', {
           name: 'Zoë Example',
           email: 'zoe@example.org',

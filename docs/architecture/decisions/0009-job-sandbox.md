@@ -1,14 +1,16 @@
 # 0009. Each job of the upstream tool runs in a sandbox
 
-**Status:** proposed with #246. Merging it accepts it. Plan: [#237](https://github.com/MitchCroft/Unlisted/issues/237#issuecomment-8184254496).
+**Status:** accepted with #246, and in use since #248. Plan: [#237](https://github.com/MitchCroft/Unlisted/issues/237#issuecomment-8184254496).
 
 **Decision.** Every process that runs upstream starts through one launcher, `packages/upstream-adapter/src/sandbox/launcher.py`. The launcher limits its own process, tries whether the limits hold, and only then loads upstream in that same process. If a step fails, it ends with an exit code of its own and nothing of upstream has run.
 
 **Why.** Upstream publishes a new release on most days, and a job reads mail that strangers wrote. The sandbox limits how far a bad release, or a mistake in handling a reply, can reach. It comes on top of reading and pinning each release, not in place of it.
 
-This record is about the launcher. Jobs do not use it until #248, and the operator's setting comes with #249.
+Everything that runs upstream goes through it since #248: the jobs, the live tests, and the scripts that ask upstream something for our research. The operator's setting, and a check when the app starts, come with #249.
 
 ## What a job can use
+
+This is the full protection. What an older or another system leaves out is under "When the system cannot do it".
 
 | What            | How much                                                                                                                                  |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -20,9 +22,25 @@ This record is about the launcher. Jobs do not use it until #248, and the operat
 
 An attempt at anything else gets an ordinary error, and the job goes on.
 
-In tests there is also a strict form, where such an attempt ends the job. It shows when a new release needs more than it gets, even if the release copes with the error. A refused system call always ends the job there. A refused file, port or kind of socket ends it when Python reports the error. What the C library or OpenSSL tries by itself, and does without, is not noticed.
+In tests there is also a strict form, where such an attempt ends the job. It shows when a new release needs more than it gets, even if the release copes with the error. The live tests run upstream in it. A refused system call always ends the job there. A refused file, port or kind of socket ends it when Python raises the error as an exception. So it does not notice:
+
+- a call that is newer than the reviewed list, because "not implemented" is what an older kernel says too;
+- a refusal that Python reports in another way than with an exception of its own for files and sockets. `connect_ex` gives a number, `os.access` gives "no", and `sqlite3` has errors of its own;
+- what the C library or OpenSSL tries by itself and does without.
 
 Temporary files go into the job's own folder, because the usual places are refused.
+
+**Permissions.** A job cannot change any, also not in its own folder. Upstream wants to do that in one case: it closes its `outbox` folder if others can look into it, as after a backup was put back without permissions. So before the limits hold, the launcher closes each folder directly in the job's folder that is not closed exactly as upstream wants it (mode 0700). It changes nothing else: no file, no folder further down, and nothing behind a link.
+
+If `outbox` belongs to another user or cannot be closed, the job does not start. Any other folder like that is left as it is, and the log says so once, because upstream uses no other one: backup programs and storage devices make such folders by themselves. This gives nobody more access, as the job's folder itself has to be closed to others.
+
+The one way in which this reaches further: a folder that an administrator has mounted there from elsewhere is closed too, and so also at its own place.
+
+**What each job is given** comes from its own environment, in `upstreamCommand`:
+
+- **To read:** the folder that upstream is installed in, and the file with the certificates for mail servers if the job gets a mailbox. Python loads modules from the folder, after those of its standard library. A `.pth` file in it, which Python would run at each start in an ordinary folder for packages, is never looked at.
+- **Ports:** those for sending and reading in its mail settings, 443 for the lists that upstream asks a public registry for, and 53. A mail server without a port is refused, because upstream would then choose one that is not allowed.
+- **Never a port of the app or of its database.** The sandbox limits ports and not machines, so a mailbox "on port 5432" would let the job reach the database on this computer. Such a job does not start (`MAILBOX-01`).
 
 ## How
 
@@ -60,22 +78,31 @@ The kernel ends a job as soon as the app ends, even if the app is killed. Withou
 
 Alpine Linux is the usual example of another C library. The filter fits how glibc works; with Alpine's musl, a job could not look up a name.
 
+Up to Linux 5.18, a job also cannot move a file from one folder to another inside its own folder. Landlock refuses that there and has no way to allow it. Upstream does not need it: it writes a new file next to the old one and renames it.
+
 Weaker protection is used only where Landlock is missing. Where the system has it, a job gets every limit, and a limit that fails to work there stops the job.
 
 `checkSandbox` starts a job that does nothing and says which limits hold, or what is missing.
 
-The launcher's exit codes explain why a job did not start. They do not prove that nothing ran, because a job could end with the same ones.
+**A job that cannot be limited is a failure of its own**, `no-sandbox`. It is never reported as a problem of upstream or of the mailbox. The log has the reason and a code: `JOB-01` if the system lacks something, `JOB-02` for anything else.
+
+The launcher's exit codes and its message explain why a job did not start. They do not prove that nothing ran, because a job could end with the same code and print the same words. So the app:
+
+- takes them as the explanation only while the job has answered nothing. After that it is a job that was cut off, like any other;
+- never concludes from them that no letter went. That comes from the person's record alone;
+- passes on only sentences that the launcher has (`refusal.ts`). Other words could hold what a job knows about a person.
 
 ## What it does not do
 
 - A job still has its own person's records and the mailbox that it was started for. Pinning and reading each release stay necessary.
-- It limits ports, not addresses. A job can reach any machine at its ports.
+- It limits ports, not addresses. A job can reach any machine at its ports, this one included. If the app itself listens on port 443, a job can connect to it there, because upstream needs that port.
 - UDP is limited to the job's ports only from version 10 of Landlock on, which few systems have yet.
 - It does not limit how much memory, processor time or disk space a job uses.
 - A job can find out whether a file exists whose path it knows, and its size and times. It cannot read or change what is in it.
 - A name server with a link-local IPv6 address that names its interface (`fe80::1%eth0`) does not work in a job, because looking up the interface needs a local socket.
+- A job finds a computer through the file `hosts` and through name servers. A name that only another program on this computer knows, such as `mail.local` with Avahi or a name from a directory service, is not found, because asking that program needs a local socket. Nobody has tried this with a real network.
 - If the file with the name servers is replaced while a job runs, that job can look up no more names. The next one can.
-- The system's log does not show what a job was refused. The launcher asks the kernel for that, because an entry would name the path of a person's folder.
+- The system's log does not show what a job was refused. The launcher asks the kernel for that, because an entry would name the path of a person's folder. The app does not notice it either: upstream gets an ordinary error and may cope with it.
 
 ## Alternatives considered
 

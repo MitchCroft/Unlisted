@@ -43,11 +43,22 @@ export const SANDBOX_EXIT_CODES = {
   notSafe: 101,
 } as const;
 
-/** A program and its arguments. Holds no secret: other users can list running commands. */
-export interface SandboxCommand {
-  readonly program: string;
-  readonly args: readonly string[];
+/** Starts one program. It holds no secret, because other users can list running commands. */
+class LauncherCommand {
+  /** An object with the same fields does not count as one of these, also not a changed copy of one. */
+  declare protected readonly isLauncher: true;
+
+  constructor(
+    readonly program: string,
+    readonly args: readonly string[],
+  ) {}
 }
+
+/**
+ * The launcher with a job. Only `sandboxedCommand` makes one, and `runToEnd` and the MCP client start
+ * nothing else. So no new file can start a program without limits by their help.
+ */
+export type SandboxCommand = LauncherCommand;
 
 /**
  * The command that runs a job in the sandbox. Its environment comes from `buildJobEnvironment`, where
@@ -62,8 +73,6 @@ export function sandboxedCommand({ python, strict = false, ...job }: SandboxedJo
     throw new Error('The path to Python must be an absolute path');
   }
   // -I and -S leave only the standard library to load from, and -B writes no compiled files.
-  return {
-    program: python,
-    args: ['-I', '-S', '-B', LAUNCHER, JSON.stringify({ ...job, strict, startedBy: process.pid })],
-  };
+  const description = JSON.stringify({ ...job, strict, startedBy: process.pid });
+  return new LauncherCommand(python, ['-I', '-S', '-B', LAUNCHER, description]);
 }

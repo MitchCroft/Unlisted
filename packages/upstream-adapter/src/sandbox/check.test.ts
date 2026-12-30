@@ -1,6 +1,7 @@
 import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { anyCommand } from './any-command.test-helper.js';
 import { checkSandbox } from './check.js';
 import { sandboxOnThisMachine } from './sandbox-for-tests.test-helper.js';
 import { onOtherKernel, Workplace, type OtherKernel } from './sandbox-runs.test-helper.js';
@@ -24,7 +25,7 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] the check of the sand
 
   /** A program that starts Python on what looks like another kernel. */
   function pythonOn(kernel: OtherKernel): string {
-    const { program, args } = onOtherKernel(python, kernel, { program: python, args: [] });
+    const { program, args } = onOtherKernel(python, kernel, anyCommand(python, []));
     return standIn(
       `os.execv(${JSON.stringify(program)}, ${JSON.stringify([program, ...args])} + sys.argv[1:])`,
     );
@@ -89,6 +90,11 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] the check of the sand
     ['gives an answer of another shape', `print('{"files": 1}')`, 'an unexpected answer'],
     ['ends without a reason', 'os._exit(100)', 'ended without saying why'],
     ['is stopped', 'os.kill(os.getpid(), 9)', 'ended without saying why'],
+    [
+      'cannot open the launcher',
+      `print("python3: can't open file '/app/launcher.py': [Errno 2] No such file or directory", file=sys.stderr); sys.exit(2)`,
+      'Python could not open the launcher, which is a part of Unlisted',
+    ],
   ])('fails when Python %s', async (_, line, reason) => {
     const found = await checkSandbox({ python: standIn(line), acceptWeaker: true });
     expect(found).toHaveProperty('outcome', 'failed');
