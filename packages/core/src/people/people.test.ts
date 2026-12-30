@@ -549,6 +549,7 @@ describe('[people] what is asked before anything is saved', () => {
     for (const [field, value] of [
       ['displayName', ' '],
       ['displayName', ' \u3164\u200b'],
+      ['displayName', '\u2800'],
       ['displayName', 'marker\n'],
       ['displayName', 'marker'.repeat(100)],
       ['startingSet', 'marker'],
