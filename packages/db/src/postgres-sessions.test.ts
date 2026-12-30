@@ -29,6 +29,16 @@ const tooFew = (opened: number, why: Record<string, unknown>): unknown => ({
   fields: { opened, ...why },
 });
 
+/** A whole start, with a limit for a connection that is not the usual one. */
+async function start(url: string, logger: RecordingLogger, limitMs?: number): Promise<void> {
+  const connection = connectPostgres(url, logger, limitMs);
+  try {
+    await preparePostgres(connection, APP);
+  } finally {
+    await connection.close();
+  }
+}
+
 /** With several sessions on a real server: see `postgres-server.test.ts`. */
 describe('[migrations] a pooler with one session of the server', () => {
   it('stops the start before it takes its lock or changes anything, if it shares the session', async () => {
@@ -36,8 +46,9 @@ describe('[migrations] a pooler with one session of the server', () => {
     const before = await wholeDatabase(client);
     const options = { mode: 'transaction', next: 'last used' } as const;
     await withPoolers([[pgliteSession(client)]], options, async (url) => {
-      const start = openDatabase({ url, ...APP, logger: new RecordingLogger() });
-      await expect(start).rejects.toEqual(REFUSAL);
+      await expect(openDatabase({ url, ...APP, logger: new RecordingLogger() })).rejects.toEqual(
+        REFUSAL,
+      );
     });
     expect(await wholeDatabase(client)).toEqual(before);
     const locks = await client.query(`SELECT * FROM pg_locks WHERE locktype = 'advisory'`);
@@ -48,13 +59,8 @@ describe('[migrations] a pooler with one session of the server', () => {
     const options = { mode: 'session', next: 'last used' } as const;
     const logger = new RecordingLogger();
     await withPoolers([[pgliteSession(await emptyPostgres())]], options, async (url) => {
-      const start = async (): Promise<void> => {
-        const connection = connectPostgres(url, logger, 6_000);
-        await preparePostgres(connection, APP);
-        await connection.close();
-      };
       // One after another, because there is only one session.
-      await Promise.all([start(), start(), start()]);
+      await Promise.all(Array.from({ length: 3 }, () => start(url, logger, 6_000)));
     });
     const waited = tooFew(1, { reason: 'no connection to Postgres within 1 seconds' });
     expect(logger.entries).toEqual([waited, waited, waited]);
@@ -67,22 +73,18 @@ describe('[migrations] a pooler with one session of the server', () => {
     it('lets several starts at once go on, one after another', async () => {
       const logger = new RecordingLogger();
       await withPoolers([[pgliteSession(await emptyPostgres())]], options, async (url) => {
-        const start = async (): Promise<void> => {
-          await (await openDatabase({ url, ...APP, logger })).close();
-        };
-        await Promise.all([start(), start()]);
+        await Promise.all([start(url, logger), start(url, logger)]);
       });
       expect(logger.entries).toEqual([refused, refused]);
     }, 20_000);
 
-    it('lets a start go on when its place comes free after a second', async () => {
+    it('lets a start wait for its place for longer than another start can keep it', async () => {
       const logger = new RecordingLogger();
       await withPoolers([[pgliteSession(await emptyPostgres())]], options, async (url) => {
         const holder = new pg.Client(url);
         await holder.connect();
-        const start = openDatabase({ url, ...APP, logger });
-        await Promise.all([start, wait(1_000).then(() => holder.end())]);
-        await (await start).close();
+        // Another start would wait for 2 seconds for the connections that it only compares.
+        await Promise.all([start(url, logger, 12_000), wait(3_000).then(() => holder.end())]);
       });
       expect(logger.entries).toEqual([refused]);
     }, 20_000);
