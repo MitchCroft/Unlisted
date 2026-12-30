@@ -379,8 +379,9 @@ export interface SendResult {
    * of these.
    *
    * They go last from then on, answers before first letters, and three refusals in a row end a call. So
-   * one that would go now is never tried again behind three answers that are refused each time. It goes
-   * once the person sets those aside or marks them as sent.
+   * one that would go now is never tried again behind three letters that are refused each time, answers or
+   * first letters. It goes once the person sets aside those that are named here each time, or marks them
+   * as sent. A letter that is set aside never goes: see `setAside`.
    */
   readonly refused: readonly LetterId[];
   /** First letters that wait for the person to accept the warning. If there are any, nothing went. */

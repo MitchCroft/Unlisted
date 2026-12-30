@@ -578,6 +578,38 @@ describe
         expect(await send()).toEqual({ ...NOTHING_WENT, sent: [last], mayHaveGone: 'none' });
       });
 
+      it('[failure-contract] never comes to it either behind three first letters that are always refused, until those are set aside', async (test) => {
+        const { zoe, letters, send, gateway } = await personWith(test, [
+          ALPHA,
+          BRAVO,
+          CHARLIE,
+          broker('Delta'),
+        ]);
+        let asked = 0;
+        await zoe.replaceSmtp({
+          recipientAnswer: (address) => {
+            const isLast = address.includes('delta');
+            if (isLast) asked += 1;
+            return isLast && asked > 1 ? undefined : '552 5.2.2 marker: mailbox full';
+          },
+        });
+        const ids = letters.map(({ ref }) => ({ ref }));
+        const [three, last] = [ids.slice(0, 3), ids.slice(3)];
+        const refused = { ...NOTHING_WENT, mayHaveGone: 'none' };
+        // Each has its turn the first time.
+        expect(await send()).toEqual({ ...refused, refused: ids });
+        for (let press = 2; press < 6; press += 1) {
+          expect(await send()).toEqual({ ...refused, refused: three, stopped: 'interrupted' });
+        }
+        expect(asked).toBe(1);
+
+        for (const letter of (await gateway.readRecord(person)).waiting.slice(0, 3)) {
+          await gateway.setAside(person, letter, NEVER_STOPS);
+        }
+        expect(await send()).toEqual({ ...NOTHING_WENT, sent: last, mayHaveGone: 'none' });
+        expect((await gateway.readRecord(person)).waiting).toEqual([]);
+      });
+
       it('[failure-contract] never sends an answer again that may have gone when it was tried once more after a refusal', async (test) => {
         const { zoe, letters, send } = await personWith(test, [ALPHA, BRAVO, CHARLIE]);
         const [alpha] = letters;

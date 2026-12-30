@@ -522,6 +522,30 @@ describe('[failure-contract] three letters in a row that the mail server refuses
     });
   });
 
+  it('are the reason too when a later call comes to one of the letters that had no turn, and not to the other', async () => {
+    let calls = 0;
+    const server = sending(({ ref, followUp }) =>
+      calls === 2 && ref === taken?.ref && followUp === taken.followUp ? 'taken' : 'not now',
+    );
+    const scripted = await withFourAnswers(1, (args, self) => {
+      calls += 1;
+      return server(args, self);
+    });
+    const { waiting } = await recordOf(scripted);
+    const [taken, , , fourth] = waiting;
+    refusedBefore(
+      scripted,
+      waiting.map(({ ref }) => ref),
+    );
+    // The first call ends before the fourth answer and the first letter, the second one after that answer.
+    const result = await send(scripted);
+    expect(result).toMatchObject({ stopped: 'interrupted', mayHaveGone: 'none' });
+    expect(result.sent).toEqual([taken].map((letter) => letter && idOf(letter)));
+    expect(result.refused).toContainEqual(fourth && idOf(fourth));
+    expect(result.refused).toHaveLength(3);
+    expect((await recordOf(scripted)).waiting).toHaveLength(4);
+  });
+
   it('are the reason too when as many first letters went as may go, and an answer did not have its turn', async () => {
     const scripted = await withFourAnswers(3, answersRefused);
     const { waiting } = await recordOf(scripted);
@@ -775,6 +799,27 @@ describe('[failure-contract] a letter that was refused for its text, and then an
     expect(result.sent).toHaveLength(3);
     const { waiting } = await recordOf(scripted);
     expect(waiting).toEqual([]);
+  });
+
+  it('puts no address in doubt when nothing else went, because the mail server took the one of the first', async () => {
+    const scripted = withFirstLetters(1, {
+      fdb_send: sending(({ followUp }) =>
+        followUp === 'reminder' ? 'no such address' : 'not now',
+      ),
+    });
+    scripted.edit((state) => {
+      delete state.requests['req-c6348835'];
+      const [mail] = state.mail;
+      state.mail = [answer, reminder].map(({ followUp: label }) => ({ ...mail, ref, label }));
+    });
+    expect(await send(scripted)).toEqual({
+      sent: [],
+      bounced: [answer, reminder],
+      doubtfulBounces: [],
+      refused: [],
+      heldForConsent: 0,
+      mayHaveGone: 'none',
+    });
   });
 });
 
