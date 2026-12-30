@@ -170,7 +170,8 @@ describe('[upstream-contract] setProfile starts one job', () => {
     expect(error).not.toHaveProperty('cause');
   });
 
-  it.each(['folder', 'start', 'timeout', 'stopped', 'protocol', 'cancelled'] as const)(
+  // `set-profile.test.ts` has the one that is left out, `timeout`.
+  it.each(['folder', 'start', 'stopped', 'protocol', 'cancelled'] as const)(
     'gives not-finished when the process fails (%s)',
     async (failure) => {
       answer = () => Promise.reject(new UpstreamMcpError(failure, 'What went wrong'));
