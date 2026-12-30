@@ -614,9 +614,11 @@ If `reason` names an `ownership` that is missing, or says that the user may not 
 psql "postgres://admin@127.0.0.1:6432/pgbouncer" -c "show pools"
 ```
 
+If several poolers share one address, look at each of them. When there are four or more, or only some are in the wrong mode, Unlisted often does not notice. Then there is no code, and a later start can wait for ever: the log stops at `Opening the database`.
+
 **How to fix it.** Do one of these:
 
-- **Set the mode for the database of Unlisted.** Other databases can keep theirs. In `pgbouncer.ini`, under `[databases]`, add `pool_mode=session` to its line:
+- **Set the mode for the database of Unlisted.** Other databases can keep theirs. If several poolers share one address, do this for every one of them. In `pgbouncer.ini`, under `[databases]`, add `pool_mode=session` to its line:
 
   ```ini
   [databases]
