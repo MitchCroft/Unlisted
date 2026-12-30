@@ -159,7 +159,6 @@ describe.each([
   it.each([
     [-2_147_483_648, 'can be read'],
     [0, 'can be read'],
-    [1_999_999_998, 'can be read'],
     [1_999_999_999, 'can be read'],
     [2_000_000_000, 'is damaged'],
     [2_147_483_646, 'is damaged'],
@@ -184,6 +183,33 @@ describe.each([
         expect(await repository.addConsent(ann, 2, consent)).toBe(true);
         expect((await repository.find(ann))?.consent).toEqual({ ...consent, profileVersion: 2 });
       }
+    });
+  });
+
+  it('with a number that leaves room for one more still lets every later one count', async () => {
+    await withAnn(async (database) => {
+      const { db, schema } = database;
+      const number = 1_999_999_998;
+      const given = { ...consentBy(owner), personId: ann, number, profileVersion: 1 };
+      await db.insert(schema.consent).values(given);
+      const repository = createPersonRepository(database);
+      const { profile } = newPerson(ann);
+      for (const [version, city] of [
+        [1, 'Hobart'],
+        [2, 'Perth'],
+        [3, 'Darwin'],
+      ] as const) {
+        const change = { profile: { ...profile, city } };
+        if (version > 1)
+          expect(await repository.changeProfile(ann, version - 1, change)).toBe('saved');
+        for (const wording of ['First', 'Second', 'Third']) {
+          expect(await repository.addConsent(ann, version, consentBy(owner, { wording }))).toBe(
+            true,
+          );
+          expect((await repository.find(ann))?.consent).toMatchObject({ profileVersion: version });
+        }
+      }
+      expect(await repository.listConsents(ann)).toHaveLength(2 + 9);
     });
   });
 

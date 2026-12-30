@@ -33,7 +33,12 @@ export class SqliteKnownPeople implements KnownPeople {
   async hasAnyFolder(): Promise<boolean> {
     const { person } = sqliteSchema;
     const made = isNotNull(person.folderMadeAt);
-    const rows = await this.db.select({ id: person.id }).from(person).where(made).limit(1);
+    // Reads nothing of the person, so that no damage gets in the way.
+    const rows = await this.db
+      .select({ made: sql`1` })
+      .from(person)
+      .where(made)
+      .limit(1);
     return rows.length > 0;
   }
 }

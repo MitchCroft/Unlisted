@@ -341,7 +341,7 @@ describe('[isolation-rule-2] who may see and change a person', () => {
 
   it('lets the access check decide about each person on the list', async () => {
     const { people, repository, zoe } = await worldWithZoe();
-    repository.listFor = () => Promise.resolve([zoe.id, nobody]);
+    repository.listFor = () => Promise.resolve({ ids: [zoe.id, nobody], leftOut: [] });
     expect(await people.list(stranger)).toEqual(NOBODY);
     expect(await people.list(owner)).toEqual({ people: [zoe], unreadable: [] });
   });
