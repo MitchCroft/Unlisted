@@ -9,8 +9,9 @@ import {
   type FastifyRequest,
   type FastifySchema,
   type RouteHandlerMethod,
+  type RouteShorthandOptions,
 } from 'fastify';
-import { asAccountId } from '@unlisted/core';
+import { ProblemError, asAccountId } from '@unlisted/core';
 import {
   FakeAccessRepository,
   FakeClock,
@@ -67,6 +68,7 @@ const wentWrong = {
   statusCode: 500,
   error: 'Internal Server Error',
   message: 'Something went wrong',
+  problemCode: 'APP-01',
 };
 
 class MadeUpQueryError extends Error {}
@@ -91,7 +93,13 @@ describe('[error-replies] an unexpected error', () => {
       {
         level: 'error',
         message: 'A request failed',
-        fields: { method: 'GET', route: '/thing/:id', error: 'MadeUpQueryError', code: '23505' },
+        fields: {
+          method: 'GET',
+          route: '/thing/:id',
+          error: 'MadeUpQueryError',
+          code: '23505',
+          problemCode: 'APP-01',
+        },
       },
     ]);
   });
@@ -206,7 +214,13 @@ describe('[error-replies] the description of an error for the log', () => {
     ['a proxy that was revoked', revoked.proxy, 'object'],
   ])('can be made of %s', (_name, thrown, error, code) => {
     const description = describeError(thrown, request);
-    expect(description).toEqual({ method: 'GET', route: '/thing/:id', error, code });
+    expect(description).toEqual({
+      method: 'GET',
+      route: '/thing/:id',
+      error,
+      code,
+      problemCode: 'APP-01',
+    });
     expect(JSON.stringify(description)).not.toContain(MARKER);
   });
 });
@@ -263,6 +277,7 @@ describe('[error-replies] an error that carries a status code', () => {
       statusCode: 503,
       error: 'Service Unavailable',
       message: 'Something went wrong',
+      problemCode: 'APP-01',
     });
     expect(logger.entries).toHaveLength(1);
   });
@@ -628,6 +643,7 @@ describe('[error-replies] a failure once the answer is on its way', () => {
       route: '/thing/:id',
       error: 'MadeUpQueryError',
       code: '23505',
+      problemCode: 'APP-01',
       ...fields,
     },
   });
@@ -1611,7 +1627,7 @@ describe('[error-replies] a failure once the answer is on its way', () => {
     ['rejects', () => Promise.reject(queryError())],
     ['throws', throwsQueryError],
   ])('is logged once, by its kind only, when an onListen hook %s', async (_name, onListen) => {
-    const fields = { error: 'MadeUpQueryError', code: '23505' };
+    const fields = { error: 'MadeUpQueryError', code: '23505', problemCode: 'APP-01' };
     const message = 'A hook for the start of the server failed';
     expect(await listenWith(onListen)).toEqual([{ level: 'error', message, fields }]);
   });
@@ -1856,19 +1872,122 @@ describe('[error-replies] the refusals of the access check', () => {
   const broken: ActorSource = { actorFor: () => Promise.reject(queryError()) };
   const person = '/people/00000000-0000-4000-8000-000000000000';
 
-  it.each([
+  it.each<[string, ActorSource, string, number, string, string, object?]>([
     ['not signed in', nobodySignedIn, '/mine', 401, 'Unauthorized', 'Sign in first'],
     ['not allowed', user, '/admin', 403, 'Forbidden', 'You may not do this'],
     ['no such person', user, person, 404, 'Not Found', 'Not found'],
     ['undeclared', user, '/mine?a=1', 400, 'Bad Request', 'This address takes no query fields'],
-    ['failed', broken, '/mine', 500, 'Internal Server Error', 'Something went wrong'],
-  ])('are as they were: %s', async (_name, source, url, statusCode, error, message) => {
+    ['failed', broken, '/mine', 500, 'Internal Server Error', 'Something went wrong', wentWrong],
+  ])('are as they were: %s', async (_name, source, url, statusCode, error, message, more) => {
     const { app } = setup(source);
     app.get('/mine', { config: { access: 'signed-in' } }, () => 'x');
     app.get('/admin', { config: { access: 'admin' } }, () => 'x');
     app.get('/people/:personId', { config: { access: { person: 'view' } } }, () => 'x');
     const response = await app.inject(url);
     expect(response.statusCode).toBe(statusCode);
-    expect(response.json()).toEqual({ statusCode, error, message });
+    expect(response.json()).toEqual({ ...more, statusCode, error, message });
+  });
+});
+
+describe('[error-codes] a failure while the server answers', () => {
+  /** Has a code of its own. Its message is for the log of a start, not for an answer. */
+  const problem = (statusCode?: number) =>
+    Object.assign(new ProblemError('START-07', MARKER), { statusCode });
+  const someone: ActorSource = {
+    actorFor: () => Promise.resolve({ accountId: asAccountId('someone'), role: 'user' }),
+  };
+  const signedIn = { config: { access: 'signed-in' } } as const;
+
+  /** What the person and the log get to know. The status and the other words never change. */
+  async function codesOf(
+    source: ActorSource,
+    route: RouteShorthandOptions,
+    handler: RouteHandlerMethod,
+  ) {
+    const { app, logger } = setup(source);
+    app.get('/thing', route, handler);
+    const response = await app.inject('/thing');
+    expect(everythingIn(response)).not.toContain(MARKER);
+    expect(logger.contains(MARKER)).toBe(false);
+    const { problemCode, ...rest } = response.json<Record<string, unknown>>();
+    return {
+      status: response.statusCode,
+      rest,
+      answer: problemCode,
+      log: logger.entries.map(({ fields }) => fields['problemCode']),
+    };
+  }
+  const { problemCode: _, ...usual } = wentWrong;
+
+  it('has the same code in the answer and in the log for somebody who is signed in', async () => {
+    const seen = await codesOf(someone, signedIn, throws(problem()));
+    expect(seen).toEqual({ status: 500, rest: usual, answer: 'START-07', log: ['START-07'] });
+  });
+
+  it('has the general code when nobody foresaw it', async () => {
+    const seen = await codesOf(someone, signedIn, throws(queryError()));
+    expect(seen).toEqual({ status: 500, rest: usual, answer: 'APP-01', log: ['APP-01'] });
+  });
+
+  it.each([
+    ['is not signed in', nobodySignedIn],
+    // The app does not look up who asks for a public address.
+    ['may be signed in, at an address that is open to anybody', someone],
+  ])('has its own code only in the log for somebody who %s', async (_who, source) => {
+    const seen = await codesOf(source, open, throws(problem()));
+    expect(seen).toEqual({ status: 500, rest: usual, answer: 'APP-01', log: ['START-07'] });
+  });
+
+  it('has a code also with another status that says that the server failed', async () => {
+    const seen = await codesOf(someone, signedIn, throws(problem(503)));
+    expect(seen).toMatchObject({ status: 503, answer: 'START-07', log: ['START-07'] });
+  });
+
+  it.each([400, 401, 403, 404, 409, 413, 429, 499])(
+    'has none when the answer is about the request, as with %i',
+    async (status) => {
+      const seen = await codesOf(someone, signedIn, throws(problem(status)));
+      expect(seen).toMatchObject({ status, answer: undefined, log: [] });
+      expect(Object.keys(seen.rest)).toEqual(['statusCode', 'error', 'message']);
+    },
+  );
+
+  it.each([
+    ['somebody who is signed in', someone, signedIn, 'START-07'],
+    ['anybody else', nobodySignedIn, open, 'APP-01'],
+  ])(
+    'has a code also when every answer fails, the error reply included, for %s',
+    async (_who, source, route, answer) => {
+      for (const statusCode of [undefined, 400]) {
+        const onSend = () => Promise.reject(problem(statusCode));
+        const seen = await codesOf(source, { ...route, onSend }, () => 'x');
+        expect(seen).toMatchObject({ status: 500, rest: usual, answer });
+        expect(seen.log.at(-1)).toBe('START-07');
+      }
+    },
+  );
+
+  it('has its code in the log when it is too late for an answer', async () => {
+    const seen = async (handler: RouteHandlerMethod) => {
+      const { app, logger } = setup(someone);
+      app.get('/thing', signedIn, handler);
+      await app.inject('/thing');
+      return logger.entries.map(({ message, fields }) => [message, fields['problemCode']]);
+    };
+    const rejects: RouteHandlerMethod = async (_request, reply) => {
+      await reply.send('done');
+      throw problem();
+    };
+    expect(await seen(rejects)).toEqual([['A request failed after it was answered', 'START-07']]);
+  });
+
+  it('has its code in the log when it belongs to no request', async () => {
+    const { app, logger } = setup();
+    app.addHook('onListen', () => Promise.reject(problem()));
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    await app.close();
+    expect(logger.entries).toMatchObject([
+      { message: 'A hook for the start of the server failed', fields: { problemCode: 'START-07' } },
+    ]);
   });
 });
