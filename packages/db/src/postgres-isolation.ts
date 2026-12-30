@@ -1,6 +1,6 @@
 import type { Logger, ProblemCode } from '@unlisted/core';
 import pg from 'pg';
-import { neverConnected, wasTurnedDown } from './postgres-errors.js';
+import { markNotConnected, neverConnected, wasTurnedDown } from './postgres-errors.js';
 
 const REFUSED: ProblemCode = 'DATABASE-01';
 
@@ -47,6 +47,10 @@ export function clientWithOwnLevel(logger: Logger): new (address?: string) => pg
             }, reject);
           }
         });
+      }).catch((error: unknown) => {
+        // The pool forgets a connection that was not made, and the other side can leave it open.
+        void this.end();
+        throw markNotConnected(error);
       });
       if (callback === undefined) return connected;
       connected.then(() => {
