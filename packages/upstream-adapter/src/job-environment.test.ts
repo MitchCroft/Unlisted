@@ -274,15 +274,13 @@ describe('[isolation-rule-5] the ports and security modes', () => {
   });
 
   it('does not compile with a setting that is not on the list, or an unencrypted mode', () => {
-    // @ts-expect-error A separate login for reading mail is not supported (#124).
-    const user: MailEnvironment = { FDB_IMAP_USER: 'zoe' };
-    // @ts-expect-error Nor is a second password.
+    // @ts-expect-error A separate password for reading mail is not supported (#124).
     const password: MailEnvironment = { FDB_IMAP_PASS: 'synthetic-password' };
     // @ts-expect-error Upstream has no such mode, and the app must not offer one.
     const reading: MailEnvironment = { FDB_IMAP_SECURITY: 'none' };
     // @ts-expect-error Nor for sending.
     const sending: MailEnvironment = { FDB_SMTP_SECURITY: 'none' };
-    expect([user, password, reading, sending]).toHaveLength(4);
+    expect([password, reading, sending]).toHaveLength(3);
   });
 });
 
@@ -297,6 +295,7 @@ describe('[isolation-rule-5] every mail setting', () => {
     FDB_IMAP_HOST: 'imap.example.org:993',
     FDB_IMAP_PORT: '993',
     FDB_IMAP_SECURITY: 'ssl',
+    FDB_IMAP_USER: 'zoe@example.org',
     FDB_IMAP_FOLDERS: 'INBOX, [Gmail]/Spam, Entw\u00fcrfe',
     FDB_MAIL_CA_FILE: '/etc/ssl/mail server.pem',
   };
@@ -346,18 +345,14 @@ describe('[isolation-rule-5] every mail setting', () => {
     },
   );
 
-  it.each([
-    'FDB_HOME',
-    'FDB_IMAP_USER',
-    'FDB_IMAP_PASS',
-    'FDB_IMAP_SSL',
-    'FDB_SMTP_SSL',
-    'FDB_GMAIL_ACCESS_TOKEN',
-  ])('refuses %s, which is not on the list', (name) => {
-    const error = errorOf(buildUnchecked(name, PARTS[0]));
-    expect(error.message).toBe(`${name} is not a mail setting that a job may get`);
-    expectNothingRepeated(error);
-  });
+  it.each(['FDB_HOME', 'FDB_IMAP_PASS', 'FDB_IMAP_SSL', 'FDB_SMTP_SSL', 'FDB_GMAIL_ACCESS_TOKEN'])(
+    'refuses %s, which is not on the list',
+    (name) => {
+      const error = errorOf(buildUnchecked(name, PARTS[0]));
+      expect(error.message).toBe(`${name} is not a mail setting that a job may get`);
+      expectNothingRepeated(error);
+    },
+  );
 
   it.each([
     'PATH',

@@ -1,6 +1,7 @@
 import type {
   AddReplyResult,
   FormProblem,
+  JobHold,
   MailboxLogin,
   PastedReply,
   PersonId,
@@ -97,19 +98,19 @@ export class VersionCheckedGateway implements UpstreamGateway {
     personId: PersonId,
     mailbox: MailboxLogin,
     what: SendOptions,
-    stop: StopSignal,
+    hold: JobHold,
   ): Promise<SendResult> {
-    await this.requireSupportedVersion(stop);
-    return this.inner.sendQueued(personId, mailbox, what, stop);
+    await this.requireSupportedVersion(hold.stop);
+    return this.inner.sendQueued(personId, mailbox, what, hold);
   }
 
   async readReplies(
     personId: PersonId,
     mailbox: MailboxLogin,
-    stop: StopSignal,
+    hold: JobHold,
   ): Promise<ReadRepliesResult> {
-    await this.requireSupportedVersion(stop);
-    return this.inner.readReplies(personId, mailbox, stop);
+    await this.requireSupportedVersion(hold.stop);
+    return this.inner.readReplies(personId, mailbox, hold);
   }
 
   readRecord(personId: PersonId): Promise<UpstreamRecord> {

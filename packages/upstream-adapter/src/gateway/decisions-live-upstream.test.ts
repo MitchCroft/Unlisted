@@ -49,6 +49,8 @@ const ALPHA: Broker = {
 const BRAVO: Broker = { name: 'Bravo Synthetic', email: 'privacy@bravo.example.org' };
 
 const DECISIONS = ['setAside', 'markSent'] as const;
+/** What a person can change their details to. */
+const NEW_DETAILS = { name: 'Zoë Newname', email: 'zoe@example.org', place: 'australia' };
 /** What a person types for the same decision. */
 const COMMANDS = { setAside: 'skip', markSent: 'sent' } as const;
 
@@ -199,6 +201,8 @@ describe
               ),
           },
           inherited: { PATH: '/usr/bin:/bin' },
+          logger,
+          mailCertificates: '/etc/ssl/certs/ca-certificates.crt',
         });
       }
 
@@ -236,15 +240,6 @@ describe
 
       it('[upstream-contract] nothing here asks a mail server or the site of a broker, only the public registry', async (test) => {
         const zoe = await Person.create(upstream.python, test.onTestFinished, { brokers: [ALPHA] });
-        // Settings that a person could have made with upstream's own menu.
-        const server = { server: 'mail.example.org', security: 'ssl' };
-        const settings = {
-          email: 'zoe@example.org',
-          transport: 'smtp',
-          SMTP: server,
-          IMAP: server,
-        };
-        writeFileSync(join(zoe.home, 'mail.json'), JSON.stringify(settings));
         const gateway = gatewayFor(zoe, watched);
         const all = { brokers: 'all', letters: 3, forms: 2 } as const;
         await gateway.prepare(person, all, NEVER_STOPS);
@@ -412,7 +407,7 @@ describe
         },
       );
 
-      it.for([...DECISIONS, 'prepare'] as const)(
+      it.for([...DECISIONS, 'prepare', 'setProfile'] as const)(
         '%s says so when the public registry does not answer, and changes nothing',
         async (method, test) => {
           const zoe = await Person.create(upstream.python, test.onTestFinished, {
@@ -425,10 +420,13 @@ describe
           );
           const [letter] = (await gatewayFor(zoe).readRecord(person)).waiting;
           if (letter === undefined) throw new Error('Expected a letter');
-          const act = (gateway: UpstreamGateway): Promise<unknown> =>
-            method === 'prepare'
+          const act = (gateway: UpstreamGateway): Promise<unknown> => {
+            if (method === 'setProfile')
+              return gateway.setProfile(person, NEW_DETAILS, NEVER_STOPS);
+            return method === 'prepare'
               ? gateway.prepare(person, { brokers: 'all', letters: 1, forms: 0 }, NEVER_STOPS)
               : gateway[method](person, letter, NEVER_STOPS);
+          };
           outdate(zoe);
           const before = zoe.savedState;
 
@@ -438,6 +436,7 @@ describe
             name: 'UpstreamError',
             problem: 'not-finished',
             message: expect.stringContaining('cppa.ca.gov') as string,
+            problemCode: 'BROKERS-01',
           });
           expect(zoe.savedState).toBe(before);
           // It works once the registry answers, or says that it cannot be reached.
@@ -457,9 +456,10 @@ describe
         /** Upstream needs 7 seconds for the registry, where the gateway gives it 5 or 15. */
         const silentFor = (
           zoe: Person,
+          others: CallOptions = {},
         ): readonly [gateway: UpstreamGateway, logger: RecordingLogger] => {
           const logger = new RecordingLogger();
-          const limits = { logger, minutesAsSeconds: true };
+          const limits = { ...others, logger, minutesAsSeconds: true };
           return [gatewayFor(zoe, silentAddresses, undefined, limits), logger];
         };
         /** The one entry about a job that went on with the list that was there. */
@@ -539,14 +539,26 @@ describe
           expect(problemsIn(logger)).toEqual([WENT_ON]);
         });
 
-        it('[upstream-contract] a change of details waits for it too, as the first job after an update', async (test) => {
+        it('a change of details is done as the first job after an update, and the letter that waits has them', async (test) => {
           const zoe = await Person.create(upstream.python, test.onTestFinished);
-          await zoe.call('fdb_import_brokers');
+          await gatewayFor(zoe).prepare(person, ONE_LETTER, NEVER_STOPS);
+          const lists = listsOf(zoe);
           outdate(zoe);
-          const started = performance.now();
-          const profile = { name: 'Zoë Example', email: 'zoe@example.org', place: 'australia' };
-          await silentFor(zoe)[0].setProfile(person, profile, NEVER_STOPS);
-          expect(performance.now() - started).toBeGreaterThan(6_500);
+          // The client gives any other call two minutes.
+          const [silent, logger] = silentFor(zoe, { timeoutMs: 2_000 });
+          const [before] = (await silent.readRecord(person)).waiting;
+          if (before === undefined) throw new Error('Expected a letter');
+          await silent.setProfile(person, NEW_DETAILS, NEVER_STOPS);
+          const [after, ...more] = (await silent.readRecord(person)).waiting;
+          expect(more).toEqual([]);
+          expect(before.text).toContain('Full legal name: Zoë Example\n');
+          const renamed = (text: string): string =>
+            text.replaceAll('Zoë Example', NEW_DETAILS.name);
+          const { subject, text } = before;
+          expect(after).toEqual({ ...before, subject: renamed(subject), text: renamed(text) });
+          expect(listsOf(zoe)).toBe(lists);
+          expect(toolsIn(logger)).toEqual(['fdb_setup']);
+          expect(problemsIn(logger)).toEqual([]);
         });
       });
 

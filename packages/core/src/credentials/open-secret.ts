@@ -10,6 +10,10 @@ export type SecretState = 'none' | 'stored' | 'reconnect';
 export type OpenedSecret =
   { readonly state: 'stored'; readonly secret: Secret } | { readonly state: 'none' | 'reconnect' };
 
+/**
+ * It does not log a secret that cannot be opened. `CredentialReader` does, when a job or a notification
+ * needs one. `CredentialStore` only shows the state each time somebody looks at their settings.
+ */
 export function openSecret(
   box: SecretBox,
   sealed: string | undefined,

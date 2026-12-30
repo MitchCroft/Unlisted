@@ -14,7 +14,7 @@
 
 **Two sides.** `CredentialStore` is for requests: it saves secrets and says `none`, `stored` or `reconnect`, never the secret. `CredentialReader` is for the worker and is the only way to get a secret back. A secret in plaintext travels as a `Secret`, which prints as `[secret]` in logs, JSON and test snapshots.
 
-**When a stored secret does not open** (another key, or a changed value), the connection says `reconnect` and the stored value stays as it is until the person connects again. Putting the right key back makes it work again.
+**When a stored secret does not open** (another key, or a changed value), the connection says `reconnect` and the stored value stays as it is until the person connects again. Putting the right key back makes it work again. When a job or a notification needs such a secret, the log has one warning for it, with the code `KEY-01`. It comes again only when, in between, the secret has opened, a job or a notification found that it was taken away, or the app was started again (issue #300). Looking at the settings logs nothing.
 
 **Consequences.**
 
