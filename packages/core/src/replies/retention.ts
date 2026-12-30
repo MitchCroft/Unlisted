@@ -68,6 +68,9 @@ export function retentionStep(
   if (storedAt === undefined) return 'start-again';
   // Not while the clock is still there: the time would begin again at each look, and never end.
   if (storedAt < FIRST_LETTERS && now >= FIRST_LETTERS) return 'start-again';
+  // This look cannot tell how old it is. Some computers start with such a clock each time: if that took the
+  // note back, there would never be 3 days between a note and a later look, and nothing would ever go.
+  if (storedAt > now) return 'leave';
   if (storedAt >= oldSoonBefore) return notedAt === undefined ? 'leave' : 'forget-note';
   if (notedAt === undefined || notedAt > now) return 'note';
   return storedAt < oldBefore && notedAt <= notedUntil ? 'delete' : 'leave';

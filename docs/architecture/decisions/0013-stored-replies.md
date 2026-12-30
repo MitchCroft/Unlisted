@@ -12,8 +12,9 @@
 **What else stays.** "Deleted" is about the content in `reply`. These are kept as well, until the person is deleted:
 
 - a mark for each mail that was looked at (`seen_mail`, see below);
-- the app's copy of the request's history, in `request_view`: the day and the meaning of each answer in `log` and `last_event`, and the reference number that the company gave, in `their_ref` and in `log`. The app copies them from upstream's record, which keeps them too, after each job;
-- the letters that went to the company, also those that answer what it wrote.
+- the app's copy of the request, in `request_view`: its state, such as "refused", the day and the meaning of each answer in `log` and `last_event`, and the reference number that the company gave, in `their_ref` and in `log`. The app copies them from upstream's record after each job;
+- the letters to the company, also those that answer what it wrote;
+- upstream's own record in the person's folder, which only upstream writes. It has the same about the request, the whole id of each mail that upstream has read, and a new address or the link of a form if the company named one. It goes with the folder.
 
 So the day and the meaning would still be there if the row went. Only the row has the exact time and whether somebody has read the answer.
 
@@ -35,17 +36,19 @@ A look asks which mails have no mark (`notLookedAt`), fetches those, and saves r
 
 **When 12 months are over.** They count from the moment the app stored the reply, not from the date in the mail, which the sender chooses. The app looks after each reading of a mailbox and at each start (`removeOld`).
 
-Deleting cannot be undone, and the clock of a computer can be wrong by years. So one look alone deletes nothing. From 8 days before the end, a look notes that the time is nearly over. Only a look at least 3 days later, and after the end, deletes the content. A look that finds such a note too early takes it back, because the clock was wrong before.
+Deleting cannot be undone, and the clock of a computer can be wrong by years. So one look alone deletes nothing. From 8 days before the end, a look notes that the time is nearly over. Only a look at least 3 days later, and after the end, deletes the content. A look that finds such a note too early takes it back, because the clock was wrong before. A look whose clock is before the time of storing leaves everything as it is: it cannot tell how old the reply is.
 
-| What happens                                                                                   | When the content goes                                                                           |
-| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| The app looks at least once a week                                                             | At the first look after 12 months                                                               |
-| It does not look for a long time, or the operator has chosen a shorter time                    | 3 days or more after the first look                                                             |
-| One look comes while the clock is far ahead                                                    | Not because of that. In the last 8 days, when the note is there already, it can go at once      |
-| Looks come for 3 days or more while the clock is far ahead                                     | Too early                                                                                       |
-| A reply is stored while the clock is ahead                                                     | Later, by as much as the clock was ahead                                                        |
-| A reply is stored while the clock is at a time before 2026, as after a start without a battery | 12 months after the first look with the right clock                                             |
-| A reply is stored while the clock is behind, but not that far                                  | Earlier, by as much as the clock was behind, but at least 3 days after the clock is right again |
+| What happens                                                                                   | When the content goes                                                                                        |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| The app looks at least once a week                                                             | At the first look after 12 months                                                                            |
+| It does not look for a long time, or the operator has chosen a shorter time                    | 3 days or more after the first look                                                                          |
+| One look comes while the clock is far ahead                                                    | Not because of that. In the last 8 days, when the note is there already, it can go at once                   |
+| Each start has a clock from before the reply was stored, until the time comes from the network | At the first look after 12 months, if the app also looks with the right clock                                |
+| Each start has a clock that falls back to a day after the reply was stored                     | Not until that ends, if there are never 3 days without such a start: each of these looks takes the note back |
+| Looks come for 3 days or more while the clock is far ahead                                     | Too early                                                                                                    |
+| A reply is stored while the clock is ahead                                                     | Later, by as much as the clock was ahead                                                                     |
+| A reply is stored while the clock is at a time before 2026, as after a start without a battery | 12 months after the first look with the right clock                                                          |
+| A reply is stored while the clock is behind, but not that far                                  | Earlier, by as much as the clock was behind, but at least 3 days after the clock is right again              |
 
 The last two differ because nobody wrote a letter with upstream before 2026, so an earlier time is certainly wrong. Any other time could be right. To take a time back whenever it is before one that the database knows would be wrong the other way round: a clock that was ahead once would then keep every text for years.
 
