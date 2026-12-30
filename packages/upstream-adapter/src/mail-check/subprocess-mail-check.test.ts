@@ -10,6 +10,7 @@ import {
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Secret, type MailboxLogin, type MailCheckAnswer } from '@unlisted/core';
 import {
   createSelfSignedCertificate,
@@ -18,6 +19,10 @@ import {
   type SmtpTestServerOptions,
 } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { mailVariables } from '../gateway/mail-variables.js';
+import { buildJobEnvironment } from '../job-environment.js';
+import { upstreamCommand } from '../sandbox/index.js';
+import { runToEnd } from '../sandbox/run-to-end.js';
 import { sandboxOnThisMachine } from '../sandbox/sandbox-for-tests.test-helper.js';
 import { SubprocessMailCheck, type MailCheckParts } from './subprocess-mail-check.js';
 
@@ -40,7 +45,7 @@ let certificates: string;
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-check-test-')));
   temporary = join(root, 'temporary');
-  mkdirSync(temporary);
+  mkdirSync(temporary, { mode: 0o700 });
   mkdirSync(join(root, 'package'));
   certificates = join(root, 'certificates.pem');
   writeFileSync(certificates, OTHER_CERTIFICATE);
@@ -351,8 +356,10 @@ describe.skipIf(!machine?.landlock)(
       reason: 'the mail server takes too long to answer',
     };
 
-    it('ends at a server that says nothing', async () => {
+    it('ends by itself at a server that says nothing', async () => {
+      const began = performance.now();
       expect(await ask(await rawServer(() => undefined), TO, { limits })).toMatchObject(TOO_SLOW);
+      expect(performance.now() - began).toBeLessThan(limits.killMs);
       expect(running()).toEqual([]);
     });
 
@@ -452,6 +459,43 @@ describe.skipIf(!machine?.landlock)(
       controller.abort();
       await asked;
       expect(readdirSync(temporary)).toEqual([]);
+    });
+
+    it('is nothing in the words of the mail server, and no address, in what comes out of the process', async () => {
+      const upstream = {
+        python: machine?.python ?? '',
+        packageFolder: join(root, 'package'),
+        ownPorts: [],
+        acceptWeaker: false,
+      };
+      const words = '550 5.7.1 marker <zoe@example.org> limit';
+      for (const options of [
+        { loginAnswer: words },
+        { senderAnswer: words },
+        { recipientAnswer: () => words },
+      ] as const) {
+        const { port } = await serverWith(options);
+        const environment = buildJobEnvironment({
+          home: temporary,
+          inherited: {},
+          mail: await mailVariables(mailboxAt(port), certificates),
+        });
+        const script = fileURLToPath(new URL('./check_sender.py', import.meta.url));
+        const run = { kind: 'script', name: script, arguments: [] } as const;
+        const { code, output, problem } = await runToEnd(
+          upstreamCommand(upstream, run, environment),
+          {
+            folder: temporary,
+            environment,
+            input: JSON.stringify({ sender: FROM, addresses: TO, seconds: 20 }),
+            timeoutMs: 30_000,
+          },
+        );
+        expect({ code, problem }).toEqual({ code: 0, problem: '' });
+        expect(output).toContain('"code": 550');
+        expect(output).not.toMatch(/marker|example/);
+        expect(output).not.toContain(PASSWORD);
+      }
     });
 
     it('is no password in an error, also when nothing could start', async () => {

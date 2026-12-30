@@ -155,7 +155,7 @@ function whatCameOut(
   to: readonly string[],
 ): Meaning {
   // It prints its answer in one piece, and then has only to say goodbye.
-  if (output !== '' && killedFor !== 'output') return meaningOf(output, to);
+  if (output !== '') return meaningOf(output, to);
   if (killedFor === 'time') return TOO_SLOW;
   const refusal = sandboxRefusal(code, problem);
   if (refusal !== undefined) {

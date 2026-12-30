@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { StopSignal } from '@unlisted/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { anyCommand } from './any-command.test-helper.js';
 import { runToEnd, type Ended, type RunOptions } from './run-to-end.js';
 
@@ -40,6 +40,15 @@ describe('[subprocess-only-in-adapter] a command that is run to its end', () => 
         killedFor: 'stop',
       });
     }
+  });
+
+  it('waits for nothing once the command has ended', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    expect(await run('')).toMatchObject({ code: 0 });
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('says of no other end that it was killed, and listens to nothing afterwards', async () => {
