@@ -163,14 +163,14 @@ export function describePersonRepositoryContract(
       ])('adds somebody with %s as another person', async (_what, change) => {
         await people.add(newPerson(ann));
         expect(await people.add(newPerson(ben, { profile: { ...ANN, ...change } }))).toBe(ben);
-        expect(await people.listFor(owner)).toEqual([ann, ben]);
+        expect(await people.listFor(owner)).toEqual({ ids: [ann, ben], leftOut: [] });
       });
 
       it('says nothing of the same person in another account', async () => {
         await people.add(newPerson(ann));
         expect(await people.add(newPerson(ben, { owner: stranger, profile: ANN }))).toBe(ben);
-        expect(await people.listFor(stranger)).toEqual([ben]);
-        expect(await people.listFor(owner)).toEqual([ann]);
+        expect(await people.listFor(stranger)).toEqual({ ids: [ben], leftOut: [] });
+        expect(await people.listFor(owner)).toEqual({ ids: [ann], leftOut: [] });
       });
 
       it('adds two people at once', async () => {
@@ -186,7 +186,7 @@ export function describePersonRepositoryContract(
           people.add(newPerson(ben, { profile: ANN })),
         ]);
         expect(one).toBe(two);
-        expect(await people.listFor(owner)).toEqual([one]);
+        expect(await people.listFor(owner)).toEqual({ ids: [one], leftOut: [] });
       });
     });
 
@@ -201,15 +201,18 @@ export function describePersonRepositoryContract(
       it('[isolation-rule-2] lists whom the account owns or was given a right to, and nobody else', async () => {
         await people.add(newPerson(cleo, { owner: helper, profile: { ...BEN, name: 'Cleo' } }));
         await harness.grant(ben, helper, 'view');
-        expect(await people.listFor(owner)).toEqual([ann, ben]);
-        expect(await people.listFor(helper)).toEqual([ben, cleo]);
-        expect(await people.listFor(stranger)).toEqual([]);
-        expect(await people.listFor(asAccountId('account-unknown'))).toEqual([]);
+        expect(await people.listFor(owner)).toEqual({ ids: [ann, ben], leftOut: [] });
+        expect(await people.listFor(helper)).toEqual({ ids: [ben, cleo], leftOut: [] });
+        expect(await people.listFor(stranger)).toEqual({ ids: [], leftOut: [] });
+        expect(await people.listFor(asAccountId('account-unknown'))).toEqual({
+          ids: [],
+          leftOut: [],
+        });
       });
 
       it('lists a person once whose owner was also given a right', async () => {
         await harness.grant(ann, owner, 'manage');
-        expect(await people.listFor(owner)).toEqual([ann, ben]);
+        expect(await people.listFor(owner)).toEqual({ ids: [ann, ben], leftOut: [] });
       });
 
       it('[isolation-rule-2] never touches or shows another person', async () => {
@@ -312,7 +315,7 @@ export function describePersonRepositoryContract(
         expect(await people.addConsent(cleo, 1, consentBy(owner))).toBe(false);
         expect(await people.find(cleo)).toBeUndefined();
         expect(await people.listConsents(cleo)).toEqual([]);
-        expect(await people.listFor(owner)).toEqual([ann, ben]);
+        expect(await people.listFor(owner)).toEqual({ ids: [ann, ben], leftOut: [] });
       });
 
       it('gives a display name that was the old name the new one, and leaves any other alone', async () => {
@@ -450,7 +453,7 @@ export function describePersonRepositoryContract(
         expect(await people.listConsents(ann)).toEqual([]);
         // There is nobody to take back, which is what the caller wants.
         expect(await people.removeWithoutFolder(ann)).toBe(true);
-        expect(await people.listFor(owner)).toEqual([ben]);
+        expect(await people.listFor(owner)).toEqual({ ids: [ben], leftOut: [] });
       });
 
       describe('one of whom cannot be read', () => {
@@ -465,7 +468,7 @@ export function describePersonRepositoryContract(
           const failure = await people.find(ann).catch((error: unknown) => error);
           expect(failure).toBeInstanceOf(UnreadablePersonError);
           expect(failure).toMatchObject({ personId: ann, column: 'person.other_emails' });
-          expect(await people.listFor(owner)).toEqual([ann, ben]);
+          expect(await people.listFor(owner)).toEqual({ ids: [ann, ben], leftOut: [] });
           expect((await found(ben)).profile).toEqual(BEN);
           expect(await people.add(newPerson(cleo, { profile: { ...BEN, name: 'Cleo' } }))).toBe(
             cleo,
@@ -487,6 +490,14 @@ export function describePersonRepositoryContract(
           expect(await people.listConsents(ann)).toHaveLength(2);
           expect(await harness.access.findOwner(ann)).toBe(owner);
           expect(await people.addConsent(ann, 3, consentBy(owner))).toBe(true);
+        });
+
+        it('gets a version that the details never had, also when nobody agreed to the last ones', async () => {
+          await people.changeProfile(ben, 1, { profile: { ...BEN, city: 'Banff' } });
+          await people.changeProfile(ben, 2, { profile: { ...BEN, city: 'Calgary' } });
+          await harness.damage(ben);
+          expect(await people.replaceUnreadable(ben, { profile: BEN })).toBe('saved');
+          expect((await found(ben)).profileVersion).toBe(4);
         });
 
         it('[consent] saves the consent that comes with it, for the new details', async () => {

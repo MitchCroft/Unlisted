@@ -1,6 +1,6 @@
 import type { PersonProfile } from '../ports/upstream.js';
 import { checkPlace, type PlaceCheck, type PlaceList } from '../places/places.js';
-import { Problems, checkLine, type PersonProblem } from './problems.js';
+import { Problems, checkLine, tidySpaces, type PersonProblem } from './problems.js';
 import type { PROBLEMS } from './strings.js';
 
 export type ProfileCheck =
@@ -29,7 +29,7 @@ export function checkProfile(input: unknown, places: PlaceList): ProfileCheck {
   }
 
   const name = checkLine(fields['name'], 'name', problems);
-  if (!problems.has('name') && !/\p{L}/u.test(name ?? '')) problems.add('name', 'noName');
+  if (!problems.has('name') && !/\p{L}/u.test(seen(name ?? ''))) problems.add('name', 'noName');
   const email = checkEmail(fields['email'], 'email', problems);
   const otherEmails = checkOtherEmails(fields['otherEmails'], email, problems);
   const replyOnly = fields['replyOnly'] ?? false;
@@ -95,8 +95,9 @@ const ELSEWHERE: Readonly<
 
 const MAX_OTHER_EMAILS = 20;
 
-/** One address: no name around it, no comma, which upstream splits at, and nothing invisible. */
-const EMAIL = /^[^\s@,;<>()"\p{C}]+@(?:[^\s@,;<>()"\p{C}.]+\.)+[^\s@,;<>()"\p{C}.]+$/u;
+/** One address: no name around it, no comma, which upstream splits at, and nothing invisible (`DI`). */
+const EMAIL =
+  /^[^\s@,;<>()"\p{C}\p{DI}]+@(?:[^\s@,;<>()"\p{C}\p{DI}.]+\.)+[^\s@,;<>()"\p{C}\p{DI}.]+$/u;
 
 function checkEmail(
   value: unknown,
@@ -131,12 +132,15 @@ function checkOtherEmails(
   return [...found.values()];
 }
 
-/** The same for two spellings that look the same but for the capitals: some characters nobody sees. */
-const fold = (text: string): string =>
-  text
-    .replace(/\p{Cf}/gu, '')
-    .normalize('NFC')
-    .toLowerCase();
+/**
+ * What somebody can see of a line of text. Left out are the characters that only format a text, and those
+ * that Unicode says to show as nothing (`DI`), some of which are letters and marks. A name keeps them,
+ * because some languages need them.
+ */
+export const seen = (text: string): string => tidySpaces(text.replace(/[\p{Cf}\p{DI}]/gu, ''));
+
+/** The same for two spellings that look the same but for the capitals. */
+const fold = (text: string): string => seen(text).normalize('NFC').toLowerCase();
 
 /** Somebody with the same name and the same address for requests: adding them again is a mistake. */
 export function isSamePerson(

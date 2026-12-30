@@ -1,6 +1,7 @@
 import type {
   AccountId,
   Consent,
+  ListedPeople,
   NewConsent,
   NewPerson,
   Person,
@@ -12,7 +13,7 @@ import type {
   ProfileSaved,
 } from '@unlisted/core';
 import { UnreadablePersonError, asPersonId } from '@unlisted/core';
-import { and, eq, exists, gt, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import * as schema from '../schema/postgres.js';
 import {
@@ -21,9 +22,11 @@ import {
   changedProfile,
   changedSettings,
   lastConsent,
+  nextAfter,
   replacedPerson,
   sameAsAnother,
   toConsent,
+  toListed,
   toPerson,
 } from './person-row.js';
 
@@ -46,9 +49,15 @@ const READ = {
 };
 /** As they are stored, whatever that is. See `sameAsAnother`. */
 const NAMES = {
-  id: person.id,
+  id: sql<unknown>`${person.id}`,
   fullName: sql<unknown>`${person.fullName}`,
   email: sql<unknown>`${person.email}`,
+};
+/** As they are stored, too. See `toListed`. */
+const LISTED = {
+  id: sql<unknown>`${person.id}`,
+  owner: sql<unknown>`${person.ownerAccountId}`,
+  right: sql<unknown>`${personAccess.rights}`,
 };
 
 /**
@@ -75,17 +84,26 @@ export class PostgresPersonRepository implements PersonRepository {
     return findPerson(this.db, personId);
   }
 
-  async listFor(accountId: AccountId): Promise<readonly PersonId[]> {
-    const granted = this.db
-      .select()
-      .from(personAccess)
-      .where(and(eq(personAccess.personId, person.id), eq(personAccess.accountId, accountId)));
+  async listFor(accountId: AccountId): Promise<ListedPeople> {
+    // As text, so that bytes that spell the same are found, and can be left out with a word.
     const rows = await this.db
-      .select({ id: person.id })
+      .select(LISTED)
       .from(person)
-      .where(or(eq(person.ownerAccountId, accountId), exists(granted)))
+      .leftJoin(
+        personAccess,
+        and(
+          eq(personAccess.personId, sql`cast(${person.id} as text)`),
+          eq(personAccess.accountId, accountId),
+        ),
+      )
+      .where(
+        or(
+          eq(sql`cast(${person.ownerAccountId} as text)`, accountId),
+          isNotNull(personAccess.accountId),
+        ),
+      )
       .orderBy(person.id);
-    return rows.map(({ id }) => asPersonId(id));
+    return toListed(rows, accountId);
   }
 
   async changeProfile(
@@ -96,15 +114,13 @@ export class PostgresPersonRepository implements PersonRepository {
     return this.db.transaction(async (tx) => {
       const same = await sameOf(tx, owner, personId, profile);
       if (same !== undefined) return { sameAs: same };
-      const changed = changedProfile(basedOn, profile);
-      // Locks the person until the end, so consents of one person are numbered one after the other.
-      const updated = await tx
-        .update(person)
-        .set(changed)
-        .where(and(eq(person.id, personId), eq(person.profileVersion, basedOn)))
-        .returning({ id: person.id });
-      if (updated.length === 0) return 'not-current';
-      await addIfGiven(tx, personId, changed.profileVersion, given);
+      // The lock comes first, and lasts until the end. So nobody else adds a consent in between, and
+      // consents of one person are numbered one after the other.
+      if (!(await lockIfCurrent(tx, personId, basedOn))) return 'not-current';
+      const versions = await ofConsents(tx, personId, consent.profileVersion);
+      const version = nextAfter([basedOn, ...versions]);
+      await tx.update(person).set(changedProfile(version, profile)).where(eq(person.id, personId));
+      await addIfGiven(tx, personId, version, given);
       return 'saved';
     }, COMMITTED);
   }
@@ -117,19 +133,16 @@ export class PostgresPersonRepository implements PersonRepository {
       const same = await sameOf(tx, owner, personId, profile);
       if (same !== undefined) return { sameAs: same };
       // The lock comes first, so that the second of two sees what the first one entered.
-      const own = await tx
+      const [own] = await tx
         .select({ version: person.profileVersion })
         .from(person)
         .where(eq(person.id, personId))
         .for('no key update');
       if (await isReadable(tx, personId)) return 'not-current';
-      const consents = await tx
-        .select({ version: consent.profileVersion })
-        .from(consent)
-        .where(eq(consent.personId, personId));
-      const replaced = replacedPerson([...own, ...consents], profile);
-      await tx.update(person).set(replaced).where(eq(person.id, personId));
-      await addIfGiven(tx, personId, replaced.profileVersion, given);
+      const versions = await ofConsents(tx, personId, consent.profileVersion);
+      const version = nextAfter([own?.version, ...versions]);
+      await tx.update(person).set(replacedPerson(version, profile)).where(eq(person.id, personId));
+      await addIfGiven(tx, personId, version, given);
       return 'saved';
     }, COMMITTED);
   }
@@ -146,19 +159,8 @@ export class PostgresPersonRepository implements PersonRepository {
   async addConsent(personId: PersonId, basedOn: number, given: NewConsent): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       // The lock keeps the details as they are until the consent to them is saved.
-      const current = await tx
-        .select({ id: person.id })
-        .from(person)
-        .where(
-          and(
-            eq(person.id, personId),
-            eq(person.profileVersion, basedOn),
-            gt(person.profileVersion, 0),
-          ),
-        )
-        .for('no key update');
-      if (current.length === 0) return false;
-      await tx.insert(consent).values(addedConsent(personId, basedOn, given));
+      if (basedOn <= 0 || !(await lockIfCurrent(tx, personId, basedOn))) return false;
+      await addIfGiven(tx, personId, basedOn, given);
       return true;
     }, COMMITTED);
   }
@@ -249,5 +251,33 @@ async function addIfGiven(
   given: NewConsent | undefined,
 ): Promise<void> {
   if (given === undefined) return;
-  await tx.insert(consent).values(addedConsent(personId, profileVersion, given));
+  const number = nextAfter(await ofConsents(tx, personId, consent.number));
+  await tx.insert(consent).values(addedConsent(personId, number, profileVersion, given));
+}
+
+/** What a column holds in each consent of the person. */
+async function ofConsents(
+  tx: Transaction,
+  personId: PersonId,
+  column: typeof consent.number | typeof consent.profileVersion,
+): Promise<readonly number[]> {
+  const rows = await tx
+    .select({ stored: column })
+    .from(consent)
+    .where(eq(consent.personId, personId));
+  return rows.map(({ stored }) => stored);
+}
+
+/** Whether the details have this version. Then nobody else changes the person until the end. */
+async function lockIfCurrent(
+  tx: Transaction,
+  personId: PersonId,
+  profileVersion: number,
+): Promise<boolean> {
+  const current = await tx
+    .select({ id: person.id })
+    .from(person)
+    .where(and(eq(person.id, personId), eq(person.profileVersion, profileVersion)))
+    .for('no key update');
+  return current.length > 0;
 }

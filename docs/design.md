@@ -187,7 +187,9 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | `job` | person id, kind, state (`queued`, `running`, `done`, `failed`), arguments (references, fingerprints, counts and fixed words only), requested by, timestamps, exit code, log reference, attempt, place in the order, mark of the start, signs of life | A single upstream run |
 | `event` | person id, kind, severity, payload, timestamp | Something worth showing or notifying |
 | `notification` | account id, event id, read time | The in-app inbox |
-| `request_view` | person id, request ref, broker name, state, sent and due times, next action | Read model for the dashboard, rebuilt after each job |
+| `request_view` | person id, request ref, broker, upstream's state, form or email, law, dates, what became of the answer and the reminder, history lines | Read model for the dashboard, rebuilt after each job. It holds facts, not the status: that is worked out when somebody looks ([decision 0011](architecture/decisions/0011-stored-requests.md)) |
+| `letter` | person id, `waiting` or `sent`, number, request ref, follow-up, kind, broker name, recipient, subject, sent time, full text | The letters that wait, replaced after each job, and the ones that went, which are only added because upstream forgets some |
+| `read_model` | person id, version, when upstream's record was read, its fingerprint | Tells when the two tables above were last updated, and keeps a late update from replacing a newer one |
 | `reply` | person id, request ref, received time, class, sender, subject, text | Stored text of matched broker replies, never their attachments, with a per-person off switch and a retention period |
 
 ### Isolation rules
@@ -555,7 +557,7 @@ Upstream marks a reminder as made when it writes it, and a request as `answered`
 4. **Run history:** recent jobs per person with outcome, so a stalled person is obvious without reading logs.
 5. **Empty and error states** that explain what is happening and what to do. A paused person shows why and offers the fix.
 6. **Plain wording.** Upstream state names appear only in a details view.
-7. **Freshness.** The read model updates after every job, and the page shows when it was last updated.
+7. **Freshness.** The read model updates after every job, and the page shows when it was last updated. A record that is missing, damaged or older than what the app read before never empties or changes the list: the log says why, and the page keeps its earlier date.
 8. **Sent log:** for each person, every letter and notice actually sent, with recipient, date, subject and full text, taken from upstream's request records and the mail queue, so the user can see exactly what went out in their name.
 9. **Audit view:** the owner can see the audit trail for their people (logins, mailbox changes, approvals, sharing).
 
@@ -770,7 +772,7 @@ The default install is one container image and one compose file, with no require
   - **Name the proxy, not a network that people are in.** Anybody with an address in a trusted range can pretend to have another one. The proxy's own address is safer than the range of its Docker network. With a range, do not publish the app's port as well: Docker can show people from outside with the address of the network's gateway, which is in the range.
   - **Not accepted:** ranges that together hold every address that a visitor can have over IPv4 (below `224.0.0.0`) or over IPv6 (`2000::/3`), and a range whose address is not its first one. `172.20.0.2/16` could be meant as one address or as 65,536.
 - **One place gives the visitor's address:** `request.visitorAddress`, from `apps/server/src/app-visitor-address.ts`. Whatever needs the address uses that, such as the limit on failed sign-ins, and not Fastify's `request.ip`, which is the proxy. An address is always written in the same way, so that nobody counts as two people. It is personal data and is never logged.
-- **A wrong value stops the start.** The message names the setting and does not repeat the value. The same goes for an address that the machine does not have, a port that is in use and one that the app has no right to. An empty value is the same as none, except for `BASE_URL`, which is required. Quotes are not part of a value: in the list form of a compose file, `- PORT="3000"` passes them on, and the start stops.
+- **A wrong value stops the start.** The message names the setting and does not repeat the value. The same goes for an address that the machine does not have, a port that is in use and one that the app has no right to. An empty value is the same as none, for `LOG_LEVEL` too, but not for `BASE_URL`, which is required. Quotes are not part of a value: in the list form of a compose file, `- PORT="3000"` passes them on, and the start stops.
 - **In the log,** the start says the port and, in words, whether the app listens on every interface, on this machine only or on the one in `LISTEN_ADDRESS`. Three problems are logged once per start each, without an address:
   - Headers of a proxy come from an address that is not trusted. A proxy that is not in `TRUSTED_PROXIES` and sends no such headers is not noticed. Neither is it when two proxies are in a row, such as Cloudflare in front of your own, and only the inner one is named: then everybody counts as the outer one.
   - A trusted proxy sends a request without `X-Forwarded-For`, except to `/healthz`. A check that the proxy makes by itself, or a program on a machine that is trusted, looks the same, so the entry says that there may be nothing to do.
