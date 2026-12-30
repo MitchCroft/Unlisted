@@ -104,9 +104,9 @@ SYSTEM_FILES = (
 # - A call that needs special rights is not listed, because a job has none. Examples are loading a
 #   kernel module, changing the clock and raw network access. The mount calls are listed all the
 #   same, because a process could get those rights inside a namespace of its own.
-# - If upstream or a new version of Python needs a call from this list, the live tests fail. They
-#   should run in the strict form, where a refusal ends the job, so that one which is quietly put up
-#   with is seen too. Before a call is taken off the list, find out what else it would allow.
+# - If upstream or a new version of Python needs a call from this list, the live tests fail. They run
+#   in the strict form, where a refusal ends the job, so that one which is quietly put up with is seen
+#   too. Before a call is taken off the list, find out what else it would allow.
 # - The names are in launcher.test.ts as well, so that a call which gets lost here is noticed.
 FIRST_NOT_REVIEWED = 471
 

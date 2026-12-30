@@ -260,6 +260,8 @@ With outside network blocked and logged:
 - `status`, `list`, `letters`, `reply` and `send` (apart from mail) make no outside connection.
 - A strict egress allow-list is practical: the user's mail hosts and `cppa.ca.gov`.
 
+**In the sandbox.** The live tests run the pinned release from its unpacked folder, with the system's own Python and without `site`, and end it when it tries something that a job may not do ([decision 0009](../architecture/decisions/0009-job-sandbox.md)). It tries nothing of that kind: it starts no program, needs no file outside its package, the folder of the person and those of the system that are listed there, and opens no other sockets than those to the registry and the mail servers. The same goes for the commands that the tests run. `checkform` and `update` were not tried.
+
 ## 9. Mail transports and credentials
 
 - Mail settings can come from `FDB_SMTP_*` and `FDB_IMAP_*` environment variables. For the tests, `FDB_SMTP_HOST=localhost`, `FDB_SMTP_PORT=2587`, `FDB_SMTP_SECURITY=starttls` and `FDB_MAIL_CA_FILE` pointed at a self-signed certificate. The 3 Dec and 9 Dec versions lack `FDB_MAIL_CA_FILE`, so they could not send to the test server (certificate verify failed).

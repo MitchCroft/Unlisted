@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildJobEnvironment } from '../job-environment.js';
 import {
@@ -713,6 +714,7 @@ const REFUSED_CALLS = `
 `
   .trim()
   .split(/\s+/);
+const LAUNCHER = fileURLToPath(new URL('./launcher.py', import.meta.url));
 /** ARM does not have these. The C library uses newer ones there. */
 const ONLY_ON_INTEL = `
   fork vfork chmod chown lchown utime utimes futimesat link symlink mknod
@@ -737,8 +739,7 @@ def ask(number):
     return errno.errorcode[ctypes.get_errno()] if result == -1 else 'done'
 calls = {name: both for group in launcher['REFUSED'].values() for name, both in group.items()}
 print(json.dumps({name: ask(both[kernel.column]) for name, both in calls.items()}))`;
-    const launcher = new URL('./launcher.py', import.meta.url).pathname;
-    const command = { program: python, args: ['-I', '-S', '-B', '-c', script, launcher] };
+    const command = { program: python, args: ['-I', '-S', '-B', '-c', script, LAUNCHER] };
     const { output, problem } = await runToEnd(command, {});
     expect(problem).toBe('');
     const missing = (name: string) => process.arch !== 'x64' && ONLY_ON_INTEL.includes(name);
@@ -749,6 +750,37 @@ print(json.dumps({name: ask(both[kernel.column]) for name, both in calls.items()
     );
   });
 });
+
+/**
+ * A second copy of the launcher's list, on purpose. No machine has all of these, so the tests on one
+ * machine would not notice when a path is lost that another system needs. For example, OpenSSL on
+ * Fedora takes what it accepts as secure from `/usr/share/crypto-policies`.
+ */
+const SYSTEM_FILES = `
+  /lib /lib64 /usr/lib /usr/lib64 /usr/local/lib /etc/ld.so.cache
+  /etc/ssl/certs /etc/ssl/cert.pem /etc/ssl/openssl.cnf
+  /etc/pki/ca-trust/extracted /etc/pki/tls/cert.pem /etc/pki/tls/certs /etc/pki/tls/openssl.cnf
+  /etc/crypto-policies /usr/share/crypto-policies
+  /usr/share/ca-certificates /usr/local/share/ca-certificates
+  /etc/gai.conf /etc/host.conf /etc/hosts /etc/nsswitch.conf /etc/resolv.conf /etc/services
+  /etc/localtime /usr/share/zoneinfo /etc/mime.types /dev/urandom`
+  .trim()
+  .split(/\s+/);
+
+describe.skipIf(machine === undefined)(
+  '[isolation-rule-5] what a job may read of the system',
+  () => {
+    it('is what is listed here, no less and no more', async () => {
+      const source =
+        "import json, runpy, sys; print(json.dumps(runpy.run_path(sys.argv[1])['SYSTEM_FILES']))";
+      const { output } = await runToEnd(
+        { program: python, args: ['-I', '-S', '-B', '-c', source, LAUNCHER] },
+        {},
+      );
+      expect(JSON.parse(output)).toEqual(SYSTEM_FILES);
+    });
+  },
+);
 
 describe.skipIf(machine === undefined)('[isolation-rule-5] the numbers of the system calls', () => {
   // The kernel's own lists, which come with the headers for the C language. The second is for ARM and

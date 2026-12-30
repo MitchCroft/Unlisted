@@ -37,6 +37,7 @@ core ──► nothing
 
 - `packages/core` is pure. It may not import Node built-ins, Fastify, React or the database. A rule in `eslint.config.js` fails the build if it does. Anything that touches the outside world is a **port** (an interface in `core/src/ports`) with an implementation elsewhere.
 - Only `packages/upstream-adapter` may start subprocesses or mention upstream's commands, environment variables or `state.json` shape. Tests elsewhere may start this repository's own code as a separate process, but no other program.
+- Every process that runs upstream starts through `src/sandbox/launcher.py`, which limits what it can do ([decision 0009](decisions/0009-job-sandbox.md)). So in the adapter, too, only a short list of files in `eslint.config.js` may start a process: `mcp/json-rpc-process.ts` for jobs, `sandbox/run-to-end.ts` for everything else, and a few tests and helpers.
 - `packages/db` does not depend on `packages/jobs`. Only its tests import from there, by path: the runner, for a queue that several runners share, and the folders, for people on a real disk. In the same way its tests read the recorded upstream states with the reader of `packages/upstream-adapter`.
 - Only `apps/server/src/compose.ts` (and `main.ts`) may choose concrete implementations. See [dependency-injection.md](dependency-injection.md).
 
@@ -66,7 +67,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 
 - `core`: branded ids, ports, `AccessService.authorise` (isolation rule 2), `mapStatus` (the state-mapping table, with `unmapped` for a state nobody has placed yet), event kinds and severities.
 - `core/src/mail`: `checkMailSettings`, `checkMailPassword` (kept apart, because the password is), and the mail presets as plain data (`preset-data.ts`). They are in `core` because the browser needs them too.
-- `upstream-adapter`: `buildJobEnvironment` (isolation rule 5), the supported-version list, the read-only `state.json` reader (`src/state`), the client that runs upstream's MCP server for one job (`src/mcp`), and the gateway (`src/gateway`, one file per method). The server has a stub until #170.
+- `upstream-adapter`: `buildJobEnvironment` (isolation rule 5), the supported-version list, the read-only `state.json` reader (`src/state`), the client that runs upstream's MCP server for one job (`src/mcp`), the sandbox that each job runs in (`src/sandbox`), and the gateway (`src/gateway`, one file per method). The server has a stub until #170.
 - `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`, and `startServer`, which opens the database, listens and stops cleanly.
 - `web`: a placeholder shell that proves the shared types reach the browser.
 - `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories.
