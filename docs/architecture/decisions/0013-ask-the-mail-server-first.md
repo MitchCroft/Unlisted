@@ -24,7 +24,7 @@
 
 After a stop the person can send all the same. Then nothing is asked, and the rules for the time after the first letter hold as before.
 
-**The password.** One more program gets it: 1 script of about 200 lines, in the same sandbox as upstream, with an empty folder of its own and only the port for sending. The password is in the environment of that one process, and nowhere else. The words of the mail server stay in the process too. Only numbers, yes or no, and words from the script come out.
+**The password.** One more program gets it: a script of about 190 lines, in the same sandbox as upstream, with an empty folder of its own and only the port for sending. The password is in the environment of that one process, and nowhere else. The words of the mail server stay in the process too. Only numbers, yes or no, and words from the script come out.
 
 **Limits.** 120 seconds for the whole talk, 64 KB for all that the server says, and after 140 seconds the process is killed.
 
