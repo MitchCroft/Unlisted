@@ -164,6 +164,8 @@ What `business on` and `fdb_business` do. Covered by `packages/upstream-adapter/
 
   Going from people-search sites to all brokers adds 667 to 749. That number depends on the switch: in the UK it is 707, and 715 with the switch on. Of the 2,926 pairs of places, 225 have the same three numbers.
 
+- **The three numbers of each place are in `jurisdictions.generated.json`, under `companies`.** Upstream's own check for first letters (`tracker.eligible_first`) counts them, for a person who gives only the place. `jurisdictions/live-upstream.test.ts` compares them for nine places with the letters and forms that upstream really writes. On 30 December 2026 all 77 were equal (measured).
+- **With a full address they are a few off.** Upstream holds some brokers back until it knows the country or the state. Counted for 304 addresses, a choice reaches at most 6 companies more than the number of the place, or 1 fewer. A change of the choice adds at most 5 more than the difference, or 2 fewer. Only "Anywhere else", "Another US state" and the EU choice are affected (measured).
 - **The number that `fdb_business` gives is not that number.** Its `companies` counts the sellers of all places together, 29 to 32 of them, and most do not apply to the person. So the app cannot show it as "how many more".
 - **With people-search sites only, it adds nobody.** `fdb_write_letters` with `type` `people-search` leaves these companies out, whatever was chosen. The type `work-contacts` writes to them, and to more than 100 others as well (measured).
 - **Off again, their unsent first letters are thrown away** (measured). Letters that went stay, and their requests go on (read).

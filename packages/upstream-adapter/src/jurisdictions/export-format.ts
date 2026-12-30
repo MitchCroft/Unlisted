@@ -1,4 +1,4 @@
-import type { Country, Region } from '@unlisted/core';
+import type { CompanyCounts, Country, Region } from '@unlisted/core';
 
 /** One place upstream lets a person choose, with what upstream says about the law it uses there. */
 export interface Jurisdiction {
@@ -32,6 +32,8 @@ export interface Jurisdiction {
   /** Codes of the countries upstream accepts with this place, or `any` for "anywhere else". */
   readonly countries: readonly string[] | 'any';
   readonly localBrokers: LocalBrokers;
+  /** Letters and forms together, to brokers that upstream lists for every place too. */
+  readonly companies: CompanyCounts;
 }
 
 /**
@@ -84,6 +86,7 @@ export function parseJurisdictionExport(value: unknown): JurisdictionExport {
         letterChangesOn: fields.texts('letterChangesOn'),
         countries: fields.countries('countries'),
         localBrokers: parseLocalBrokers(fields.part('localBrokers')),
+        companies: parseCompanies(fields.part('companies')),
       };
     }),
     countries: header.list('countries').map((row, index) => {
@@ -111,6 +114,14 @@ function parseLocalBrokers(fields: Fields): LocalBrokers {
     email: fields.count('email'),
     form: fields.count('form'),
     workContacts: fields.count('workContacts'),
+  };
+}
+
+function parseCompanies(fields: Fields): CompanyCounts {
+  return {
+    peopleSearch: fields.count('peopleSearch'),
+    all: fields.count('all'),
+    allWithWorkContacts: fields.count('allWithWorkContacts'),
   };
 }
 

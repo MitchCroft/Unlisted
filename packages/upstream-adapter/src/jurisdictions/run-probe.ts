@@ -33,7 +33,7 @@ export async function runProbe(
   };
 }
 
-/** The first letters and forms that upstream really makes for local brokers, for each place. */
+/** The first letters and forms that upstream really makes for each place, counted in several ways. */
 export async function countWritten(
   upstreamDirectory: string,
   asOf: string,
