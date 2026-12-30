@@ -354,7 +354,9 @@ except launcher['NotSafe'] as problem:
       symlinkSync(other, join(place.own, 'link-to-file'));
       symlinkSync(join(place.outside, 'none'), join(place.own, 'link-to-nothing'));
       const before = [place.outside, folder, other].map((path) => lstatSync(path).ctimeMs);
-      expect(await start({ script: "print('the job ran')" })).toMatchObject({ code: 0 });
+      const ended = await start({ script: "print('the job ran')" });
+      // Without its note about a folder that it could not close.
+      expect(ended).toMatchObject({ code: 0, problem: '' });
       expect([file, folder, other].map(modeOf)).toEqual(['644', '755', '644']);
       // Any change of a file or folder moves this time, also one that is taken back.
       const after = [place.outside, folder, other].map((path) => lstatSync(path).ctimeMs);
