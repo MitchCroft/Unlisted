@@ -90,12 +90,6 @@ describe('[configuration] DATABASE_URL', () => {
       'TypeError',
       'ERR_INVALID_URL',
     ],
-    [
-      'a certificate that is not there',
-      'db.example.org/x?sslrootcert=/made-up.crt',
-      'Error',
-      'ENOENT',
-    ],
     // Without a certificate the driver refuses this pair, in many words of its own.
     [
       'options that do not go together',
@@ -117,5 +111,58 @@ describe('[configuration] DATABASE_URL', () => {
     expect(thrown).toHaveProperty('origin', code === undefined ? { error } : { error, code });
     if (code !== undefined) expect(String(thrown)).toContain(`(${code})`);
     expect(inspect(thrown, { depth: null, showHidden: true })).not.toMatch(/made|example|WARNING/);
+  });
+
+  it('refuses a certificate that is not there in the app’s own words', async () => {
+    await withTempFolder(async (folder) => {
+      const file = join(folder, 'made-up.crt');
+      const thrown: unknown = await open(
+        `postgres://made-up@db.example.org/x?sslrootcert=${file}`,
+      ).catch((reason: unknown) => reason);
+      expect(thrown).toMatchObject({
+        problemCode: 'START-15',
+        message: 'DATABASE_URL begins as it should, but the rest cannot be used (ENOENT)',
+        origin: { error: 'Error', code: 'ENOENT' },
+      });
+      const printed = inspect(thrown, { depth: null, showHidden: true });
+      expect(printed).not.toMatch(/made|example/);
+      expect(printed).not.toContain(folder);
+    });
+  });
+
+  // The driver takes any word that it does not know as a wish for TLS, also "false", and fails later.
+  it.each(['require', 'prefer', 'false', 'TRUE', 'made-up'])(
+    'refuses ssl=%s, and says what to write instead',
+    async (word) => {
+      const thrown: unknown = await open(
+        `postgres://user:synthetic-pass@127.0.0.1:1/x?ssl=${word}`,
+      ).catch((reason: unknown) => reason);
+      expect(thrown).toMatchObject({
+        problemCode: 'START-15',
+        message:
+          'DATABASE_URL has a value for ssl that cannot be used. Write sslmode=disable instead for a ' +
+          'connection without TLS, or sslmode=verify-full for one with TLS',
+      });
+      expect(inspect(thrown, { depth: null, showHidden: true })).not.toMatch(/synthetic|made-up/);
+    },
+  );
+
+  it.each([
+    'ssl=true',
+    'ssl=1',
+    'ssl=0',
+    'ssl=no-verify',
+    'ssl=',
+    'sslmode=disable',
+    'sslmode=require',
+    'sslmode=verify-full',
+    // With sslmode, the driver does not look at ssl.
+    'ssl=require&sslmode=disable',
+    'ssl=require&sslmode=verify-full',
+  ])('leaves an address with %s to the driver', async (options) => {
+    const thrown: unknown = await open(`postgres://user@127.0.0.1:1/x?${options}`).catch(
+      (reason: unknown) => reason,
+    );
+    expect(thrown).toHaveProperty('code', 'ECONNREFUSED');
   });
 });

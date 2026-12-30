@@ -638,6 +638,18 @@ describe('[error-codes] a database that stops the start', () => {
       );
     });
 
+    // If the server has TLS, the driver would throw where nothing can catch it.
+    it.each([
+      ['has TLS', 'S'],
+      ['has no TLS', 'N'],
+    ])('is not asked for TLS with a word that is wrong, when it %s', async (_what, tls) => {
+      answers = [Buffer.from(tls)];
+      const error = await failedStart(configFor(`${url}?ssl=require`));
+      expect(problemCodeOf(error)).toBe('START-15');
+      expect(everythingSaid(error)).not.toMatch(/require|127\.0\.0\.1/);
+      expect(sockets).toHaveLength(0);
+    });
+
     it.each([
       ['no password', undefined],
       ['an empty password', ''],

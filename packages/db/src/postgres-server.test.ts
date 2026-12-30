@@ -115,6 +115,23 @@ describe.skipIf(serverUrl === undefined)('[migrations] real Postgres server', ()
     });
   });
 
+  it('is not asked for TLS with a word that is wrong, whether it has TLS or not', async () => {
+    await withServerDatabase(async (_connect, url) => {
+      const start = async (option: string, value: string): Promise<void> => {
+        const address = new URL(url);
+        address.searchParams.set(option, value);
+        const logger = new RecordingLogger();
+        await (await openDatabase({ url: address.href, ...APP, logger })).close();
+      };
+      for (const word of ['require', 'prefer', 'false']) {
+        await expect(start('ssl', word)).rejects.toMatchObject(
+          ownWords('START-15', 'Write sslmode=disable instead'),
+        );
+      }
+      await start('sslmode', 'disable');
+    });
+  });
+
   it('leaves everything as it was when a migration fails at the commit', async () => {
     await withTempFolder(async (migrationsFolder) => {
       await withServerDatabase(async (connect) => {
