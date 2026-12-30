@@ -894,6 +894,8 @@ class BreakableNetwork {
   withoutAnswer: string | undefined;
   /** New connections are accepted, but nothing on them is passed on. */
   silent = false;
+  /** The question for the isolation level is only passed on after this. */
+  levelAfter: Promise<void> | undefined;
   /** How often `loseAt` has happened. */
   losses = 0;
   private readonly sockets = new Set<Socket>();
@@ -938,7 +940,7 @@ class BreakableNetwork {
     app.on('data', (data) => {
       // What the app asks on each new connection is passed on. It holds the word `commit` too.
       if (data.includes('default_transaction_isolation')) {
-        server.write(data);
+        void (this.levelAfter ?? Promise.resolve()).then(() => server.write(data));
         return;
       }
       if (this.withoutAnswer !== undefined && data.includes(this.withoutAnswer)) return;
@@ -1345,6 +1347,55 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
       expect(await db.$count(schema.account)).toBe(0);
     }, 500);
   });
+
+  it(
+    'saves nothing of work that stopped waiting while its connection was being made',
+    { timeout: 30_000 },
+    async () => {
+      await withBreakableNetwork(async ({ network, database: { db, schema } }) => {
+        const works = [
+          () => db.insert(schema.account).values(marked),
+          () => db.transaction((transaction) => transaction.insert(schema.account).values(marked)),
+        ];
+        // More often than there are connections, so that one that does not come back is missed.
+        for (let round = 0; round < 6; round += 1) {
+          let busy = 0;
+          let finish = (): void => undefined;
+          const finished = new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          // As many as the pool holds.
+          const holders = Array.from({ length: 10 }, (_, index) =>
+            db.transaction(async (transaction) => {
+              await transaction.execute('select 1');
+              busy += 1;
+              if (index >= works.length) await finished;
+              else {
+                // Then the pool closes this connection, and makes one for the work that waits.
+                await new Promise((resolve) => setTimeout(resolve, 300));
+                throw new Error('made-up failure');
+              }
+            }),
+          );
+          const ends = Promise.allSettled(holders);
+          await expect.poll(() => busy).toBe(10);
+          let answer = (): void => undefined;
+          network.levelAfter = new Promise((resolve) => {
+            answer = resolve;
+          });
+          for (const error of await Promise.all(works.map((work) => cleanFailureOf(work())))) {
+            expect(error.message).toContain('failed (no free connection to Postgres within');
+            expect(error.outcomeUnknown).toBe(false);
+          }
+          network.levelAfter = undefined;
+          answer();
+          finish();
+          await ends;
+        }
+        expect(await db.$count(schema.account)).toBe(0);
+      }, 500);
+    },
+  );
 
   it('does not cut off a query that takes longer than the limit for connecting', async () => {
     await withBreakableNetwork(async ({ database: { db } }) => {
