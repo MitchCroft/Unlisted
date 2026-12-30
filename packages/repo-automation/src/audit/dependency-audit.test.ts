@@ -1,14 +1,17 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  alsoInTheApp,
   auditDependencies,
   knownFindings,
   problemsWithNotes,
   runAudit,
   type KnownFinding,
+  type Reports,
 } from './dependency-audit.js';
 
 const TODAY = new Date('2026-12-30T17:41:00Z');
@@ -20,6 +23,8 @@ interface Weakness {
   readonly title?: string;
   readonly effects?: readonly string[];
   readonly fix?: unknown;
+  readonly isDirect?: boolean;
+  readonly nodes?: readonly string[];
 }
 
 const urlOf = (id: string): string => `https://github.com/advisories/${id}`;
@@ -33,16 +38,36 @@ function reportOf(weaknesses: readonly Weakness[], packages = 94): string {
     const entry = entries.get(name);
     if (entry !== undefined) entry.via.push(via);
     else {
-      const { effects = [], fix = false } = weakness;
-      entries.set(name, { name, severity, effects, fixAvailable: fix, via: [via] });
+      const { effects = [], fix = false, isDirect = false } = weakness;
+      const { nodes = [`node_modules/${name}`] } = weakness;
+      const more = { effects, isDirect, nodes, fixAvailable: fix };
+      entries.set(name, { name, severity, ...more, via: [via] });
     }
+  }
+  return reportWith(Object.fromEntries(entries), packages);
+}
+
+/** With npm's own count of the packages, by how serious the worst finding in each is. */
+function reportWith(vulnerabilities: Record<string, object>, packages = 94): string {
+  const counts: Record<string, number> = { info: 0, low: 0, moderate: 0, high: 0, critical: 0 };
+  for (const { severity } of Object.values(vulnerabilities) as { severity?: string }[]) {
+    if (severity !== undefined && severity in counts)
+      counts[severity] = (counts[severity] ?? 0) + 1;
   }
   return JSON.stringify({
     auditReportVersion: 2,
-    vulnerabilities: Object.fromEntries(entries),
-    metadata: { dependencies: { prod: packages, dev: 305, total: packages + 305 } },
+    vulnerabilities,
+    metadata: {
+      vulnerabilities: { ...counts, total: Object.keys(vulnerabilities).length },
+      dependencies: { prod: packages, dev: 305, total: packages + 305 },
+    },
   });
 }
+
+const reportsOf = (
+  runTime: readonly Weakness[],
+  development: readonly Weakness[] = [],
+): Reports => ({ runTime: reportOf(runTime), all: reportOf([...runTime, ...development]) });
 
 const note = (more: Partial<KnownFinding> = {}): KnownFinding => ({
   advisory: 'GHSA-lodash',
@@ -56,14 +81,15 @@ const audit = (
   runTime: readonly Weakness[],
   more: {
     readonly development?: readonly Weakness[];
-    readonly before?: readonly Weakness[];
+    readonly before?: Reports;
     readonly notes?: readonly KnownFinding[];
+    readonly reported?: string;
   } = {},
-): { failed: boolean; summary: string } =>
+): ReturnType<typeof auditDependencies> =>
   auditDependencies({
-    runTime: reportOf(runTime),
-    all: reportOf([...runTime, ...(more.development ?? [])]),
-    before: more.before === undefined ? undefined : reportOf(more.before),
+    now: reportsOf(runTime, more.development),
+    before: more.before,
+    reported: more.reported ?? '',
     notes: more.notes ?? [],
     today: TODAY,
   });
@@ -105,27 +131,74 @@ describe('[dependency-audit] packages that the app runs with', () => {
 
   it('names the packages that bring in the weak one, and the version that fixes it', () => {
     const { summary } = auditDependencies({
-      runTime: JSON.stringify({
-        auditReportVersion: 2,
-        vulnerabilities: {
+      now: {
+        runTime: reportWith({
           qs: {
+            severity: 'high',
             effects: ['body-parser', 'express'],
             fixAvailable: { name: 'express', version: '5.0.0', isSemVerMajor: true },
             via: [{ name: 'qs', title: 'Too slow', url: urlOf('GHSA-qs'), severity: 'high' }],
           },
           // Packages can depend on each other in a circle.
-          'body-parser': { effects: ['express', 'qs'], fixAvailable: true, via: ['qs'] },
-          express: { effects: [], fixAvailable: true, via: ['qs', 'body-parser'] },
-        },
-        metadata: { dependencies: { prod: 94, total: 399 } },
-      }),
-      all: reportOf([]),
+          'body-parser': { severity: 'high', effects: ['express', 'qs'], via: ['qs'] },
+          express: { severity: 'high', effects: [], via: ['qs', 'body-parser'] },
+        }),
+        all: reportOf([]),
+      },
       before: undefined,
+      reported: '',
       notes: [],
       today: TODAY,
     });
     expect(summary).toContain('Too slow | express | express 5.0.0 (a major change) |');
     expect(summary.match(/Too slow/g)).toHaveLength(1);
+  });
+
+  it('names a package that we use directly, and not what else depends on it', () => {
+    const { summary } = audit([{ name: 'pg', isDirect: true, effects: ['drizzle-orm'] }]);
+    expect(summary).toContain('| pg | none yet |');
+  });
+
+  it('counts what `npm start` runs as part of the app, although npm does not', () => {
+    const tsx = { name: 'tsx', severity: 'critical' };
+    const { failed, summary } = audit([], { development: [tsx] });
+    expect(failed).toBe(true);
+    expect(summary).toMatch(/### Has to be dealt with[^#]*\| tsx \| critical/);
+    expect(summary).not.toContain('Only used in development');
+  });
+
+  it('leaves another copy of such a package, which only a tool uses, with the tools', () => {
+    const nodes = ['node_modules/drizzle-kit/node_modules/esbuild'];
+    const copy = { name: 'esbuild', severity: 'critical', nodes };
+    expect(audit([], { development: [copy] }).failed).toBe(false);
+  });
+
+  it('knows everything that `npm start` runs, and nothing that npm counts itself', () => {
+    const { packages } = JSON.parse(
+      readFileSync(new URL('../../../../package-lock.json', import.meta.url), 'utf8'),
+    ) as {
+      packages: Record<
+        string,
+        {
+          dev?: boolean;
+          dependencies?: Record<string, string>;
+          optionalDependencies?: Record<string, string>;
+        }
+      >;
+    };
+    const needed = new Set(['node_modules/tsx']);
+    // A set can grow while it is read.
+    for (const path of needed) {
+      const { dependencies = {}, optionalDependencies = {} } = packages[path] ?? {};
+      for (const name of Object.keys({ ...dependencies, ...optionalDependencies })) {
+        needed.add(`node_modules/${name}`);
+      }
+    }
+    // When tsx moves to `dependencies`, npm counts it itself, and the list has to go.
+    expect([...needed].filter((path) => packages[path]?.dev !== true)).toEqual([]);
+    expect([...needed].filter((path) => !alsoInTheApp(path))).toEqual([]);
+    const other = Object.keys(packages).filter((path) => alsoInTheApp(path) && !needed.has(path));
+    expect(other).toEqual([]);
   });
 
   it('passes with nothing to say when nothing was found', () => {
@@ -141,12 +214,12 @@ describe('[dependency-audit] packages that are used only in development', () => 
     const { failed, summary } = audit([], {
       development: [
         { name: 'vitest', severity: 'critical' },
-        { name: 'esbuild', severity: 'moderate', effects: ['drizzle-kit'] },
+        { name: 'postcss', severity: 'moderate', effects: ['vite'] },
       ],
     });
     expect(failed).toBe(false);
     expect(summary).toMatch(/### Only used in development[^#]*\| vitest \| critical/);
-    expect(summary).toMatch(/### Only used in development[^#]*\| esbuild \| moderate/);
+    expect(summary).toMatch(/### Only used in development[^#]*\| postcss \| moderate/);
   });
 
   it('does not list a finding twice', () => {
@@ -160,6 +233,12 @@ describe('[dependency-audit] notes about known findings', () => {
     expect(failed).toBe(false);
     expect(summary).toContain('No fix yet, and the app never calls the weak function.');
     expect(summary).toContain('2027-01-31');
+  });
+
+  it('says that there was a note when it has ended', () => {
+    const { summary } = audit([{ name: 'lodash' }], { notes: [note({ until: '2026-12-29' })] });
+    expect(summary).toContain('until 2026-12-29');
+    expect(summary).toContain('No fix yet, and the app never calls the weak function.');
   });
 
   it.each([
@@ -207,21 +286,127 @@ describe('[dependency-audit] notes about known findings', () => {
 
 describe('[dependency-audit] a pull request', () => {
   it('does not fail because of what main has already, and says so', () => {
-    const { failed, summary } = audit([{ name: 'lodash' }], { before: [{ name: 'lodash' }] });
+    const { failed, summary } = audit([{ name: 'lodash' }], {
+      before: reportsOf([{ name: 'lodash' }]),
+    });
     expect(failed).toBe(false);
     expect(summary).toMatch(/### Already on the main branch[^#]*\| lodash \| high/);
   });
 
   it('fails because of what it adds', () => {
     const { failed, summary } = audit([{ name: 'lodash' }, { name: 'qs' }], {
-      before: [{ name: 'lodash' }],
+      before: reportsOf([{ name: 'lodash' }]),
     });
     expect(failed).toBe(true);
     expect(summary).toMatch(/### Has to be dealt with[^#]*\| qs \| high/);
   });
+
+  it('fails because of another finding in a package that has one already', () => {
+    const [old, added] = [
+      { name: 'lodash', id: 'GHSA-old' },
+      { name: 'lodash', id: 'GHSA-added' },
+    ];
+    const { failed, summary } = audit([old, added], { before: reportsOf([old]) });
+    expect(failed).toBe(true);
+    expect(summary).toMatch(/### Has to be dealt with[^#]*GHSA-added[^#]*### Already/);
+  });
+
+  it('fails when the app begins to use a weak package that was only used in development', () => {
+    const { failed } = audit([{ name: 'lodash' }], {
+      before: reportsOf([], [{ name: 'lodash' }]),
+    });
+    expect(failed).toBe(true);
+  });
+});
+
+describe('[dependency-audit] a finding that is open for longer', () => {
+  const [lodash, qs] = [{ name: 'lodash' }, { name: 'qs' }];
+  const listOf = (dates: Record<string, unknown>): string => JSON.stringify(dates);
+
+  it('fails on the first day, and hands on the date for the days after it', () => {
+    const { failed, reported } = audit([lodash]);
+    expect(failed).toBe(true);
+    expect(JSON.parse(reported)).toEqual({ 'GHSA-lodash lodash': '2026-12-30' });
+  });
+
+  it.each(['2026-12-30', '2026-12-29', '2026-12-24'])(
+    'passes when the audit failed because of it on %s, and shows it first',
+    (day) => {
+      const list = listOf({ 'GHSA-lodash lodash': day });
+      const { failed, summary, reported } = audit([lodash, { name: 'ws', severity: 'low' }], {
+        reported: list,
+      });
+      expect(failed).toBe(false);
+      expect(summary).toMatch(/passed, but[^#]*open\.\*\*\n\n### Still open[^#]*\| lodash \| high/);
+      expect(JSON.parse(reported)).toEqual(JSON.parse(list));
+    },
+  );
+
+  it('fails again after a week, and then starts a new one', () => {
+    const { failed, reported } = audit([lodash], {
+      reported: listOf({ 'GHSA-lodash lodash': '2026-12-23' }),
+    });
+    expect(failed).toBe(true);
+    expect(JSON.parse(reported)).toEqual({ 'GHSA-lodash lodash': '2026-12-30' });
+  });
+
+  it('fails because of a new one, and does not fail for the other one a few days later', () => {
+    const { failed, summary, reported } = audit([lodash, qs], {
+      reported: listOf({ 'GHSA-lodash lodash': '2026-12-25' }),
+    });
+    expect(failed).toBe(true);
+    expect(summary).toMatch(/### Has to be dealt with[^#]*\| qs[^#]*### Still open[^#]*\| lodash/);
+    expect(JSON.parse(reported)).toEqual({
+      'GHSA-lodash lodash': '2026-12-30',
+      'GHSA-qs qs': '2026-12-30',
+    });
+  });
+
+  it('forgets one that is gone, or that has a note, so that it counts as new when it comes back', () => {
+    const list = listOf({ 'GHSA-lodash lodash': '2026-12-29', 'GHSA-qs qs': '2026-12-29' });
+    const { reported } = audit([lodash], { reported: list, notes: [note()] });
+    expect(JSON.parse(reported)).toEqual({});
+  });
+
+  it.each([
+    ['nothing', ''],
+    ['no JSON', 'x'],
+    ['a list', '["GHSA-lodash lodash"]'],
+    ['null', 'null'],
+    ['a day to come', listOf({ 'GHSA-lodash lodash': '2026-12-31' })],
+    ['no date', listOf({ 'GHSA-lodash lodash': 'zzzz' })],
+    ['a date with more behind it', listOf({ 'GHSA-lodash lodash': '2026-12-29x' })],
+    ['a number', listOf({ 'GHSA-lodash lodash': 20261230 })],
+    ['another finding', listOf({ 'GHSA-other lodash': '2026-12-30' })],
+    ['another package', listOf({ 'GHSA-lodash qs': '2026-12-30' })],
+  ])('counts it as new when the list holds %s', (_what, reported) => {
+    const answer = audit([lodash], { reported });
+    expect(answer.failed).toBe(true);
+    expect(JSON.parse(answer.reported)).toEqual({ 'GHSA-lodash lodash': '2026-12-30' });
+  });
+
+  it('keeps the list when npm gives no usable answer', () => {
+    const list = { 'GHSA-lodash lodash': '2026-12-29' };
+    const { failed, reported } = auditDependencies({
+      now: { runTime: '', all: '' },
+      before: undefined,
+      reported: listOf({ ...list, 'GHSA-qs qs': 'x' }),
+      notes: [],
+      today: TODAY,
+    });
+    expect(failed).toBe(true);
+    expect(JSON.parse(reported)).toEqual(list);
+  });
 });
 
 describe('[dependency-audit] an answer that is of no use', () => {
+  const advisory = (severity: string): object => ({
+    name: 'qs',
+    title: 'Bad',
+    url: urlOf('GHSA-qs'),
+    severity,
+  });
+
   it.each([
     ['nothing', ''],
     ['no JSON', 'npm error'],
@@ -231,13 +416,37 @@ describe('[dependency-audit] an answer that is of no use', () => {
     ['another version', JSON.stringify({ auditReportVersion: 3, vulnerabilities: {} })],
     // npm says this when it cannot see the folders of the workspaces, and then it finds nothing.
     ['no packages', reportOf([], 1)],
-    ['an unreadable finding', reportOf([]).replace('{}', '{"lodash":{"via":[7]}}')],
+    ['an unreadable finding', reportWith({ lodash: { severity: 'low', via: [7] } })],
+    ['a finding with no cause', reportWith({ express: { severity: 'critical', via: [] } })],
+    ['a cause that is missing', reportWith({ express: { severity: 'critical', via: ['qs'] } })],
+    [
+      'a cause that is less serious',
+      reportWith({
+        express: { severity: 'critical', via: ['qs'] },
+        qs: { severity: 'low', via: [advisory('low')] },
+      }),
+    ],
+    [
+      'a cause that leads nowhere',
+      reportWith({
+        express: { severity: 'low', via: ['qs'] },
+        qs: { severity: 'low', via: ['express'] },
+      }),
+    ],
+    ['fewer than it counted', reportOf([]).replace('"critical":0', '"critical":3')],
+    ['fewer in total than it counted', reportOf([]).replace('"total":0', '"total":1')],
+    ['no count', reportOf([]).replace('"total":0', '"other":0')],
   ])('fails when npm says %s, and does not call that safe', (_what, answer) => {
-    for (const place of ['runTime', 'all', 'before'] as const) {
-      const reports = { runTime: reportOf([]), all: reportOf([]), before: reportOf([]) };
+    const good = reportsOf([]);
+    for (const reports of [
+      { now: { ...good, runTime: answer }, before: undefined },
+      { now: { ...good, all: answer }, before: undefined },
+      { now: good, before: { ...good, runTime: answer } },
+      { now: good, before: { ...good, all: answer } },
+    ]) {
       const { failed, summary } = auditDependencies({
         ...reports,
-        [place]: answer,
+        reported: '',
         notes: [],
         today: TODAY,
       });
@@ -276,33 +485,69 @@ describe('[dependency-audit] the command', () => {
     rmSync(folder, { recursive: true });
   });
 
-  const file = (name: string, text: string): string => {
+  /** A folder with the two reports, as the workflow leaves it. */
+  const folderWith = (name: string, weaknesses: readonly Weakness[]): string => {
     const path = join(folder, name);
-    writeFileSync(path, text);
+    mkdirSync(path, { recursive: true });
+    const { runTime, all } = reportsOf(weaknesses);
+    writeFileSync(join(path, 'run-time.json'), runTime);
+    writeFileSync(join(path, 'all.json'), all);
     return path;
   };
 
   it('reads the reports, adds to the job summary, and says how it ended', () => {
-    const summaryPath = file('summary.md', 'before\n');
+    const summaryPath = join(folder, 'summary.md');
+    writeFileSync(summaryPath, 'before\n');
     const printed: string[] = [];
-    const run = (weaknesses: readonly Weakness[], ...before: string[]): number =>
-      runAudit(
-        [file('run-time.json', reportOf(weaknesses)), file('all.json', reportOf([])), ...before],
-        { summaryPath, today: TODAY, notes: [], print: (text) => printed.push(text) },
-      );
+    const run = (now: readonly Weakness[], ...more: string[]): number =>
+      runAudit([folderWith('now', now), ...more], {
+        summaryPath,
+        today: TODAY,
+        notes: [],
+        print: (text) => printed.push(text),
+      });
+    const lodash = [{ name: 'lodash' }];
     expect(run([])).toBe(0);
-    expect(run([{ name: 'lodash' }])).toBe(1);
-    expect(run([{ name: 'lodash' }], file('before.json', reportOf([{ name: 'lodash' }])))).toBe(0);
-    expect(run([], join(folder, 'missing.json'))).toBe(1);
+    expect(run(lodash)).toBe(1);
+    expect(run(lodash, '--before', folderWith('main', lodash))).toBe(0);
+    expect(run([], '--before', join(folder, 'missing'))).toBe(1);
     const summary = readFileSync(summaryPath, 'utf8');
     expect(summary).toMatch(/^before\n/);
     expect(summary).toContain('lodash');
     expect(printed.join('')).toContain('lodash');
+
+    const list = join(folder, 'reported.json');
+    expect(run(lodash, '--reported', list)).toBe(1);
+    expect(run(lodash, '--reported', list)).toBe(0);
+    expect(run([], '--reported', list)).toBe(0);
+    expect(run(lodash, '--reported', list)).toBe(1);
   });
 
-  it('needs the two reports', () => {
+  it('needs the reports', () => {
     const options = { summaryPath: undefined, today: TODAY, notes: [], print: () => undefined };
-    expect(() => runAudit([], options)).toThrow('run-time');
+    expect(() => runAudit([], options)).toThrow('folder');
+  });
+
+  it.each([
+    [0, []],
+    [1, [{ name: 'lodash' }]],
+  ])('ends with the exit code %d when it is started as a program', async (code, weaknesses) => {
+    const { argv, exitCode } = process;
+    const path = fileURLToPath(new URL('./dependency-audit.ts', import.meta.url));
+    const print = vi.spyOn(console, 'log').mockReturnValue();
+    vi.stubEnv('GITHUB_STEP_SUMMARY', join(folder, 'summary.md'));
+    vi.resetModules();
+    try {
+      process.argv = ['node', path, folderWith('now', weaknesses)];
+      await import('./dependency-audit.js');
+      expect(process.exitCode).toBe(code);
+      expect(print).toHaveBeenCalledOnce();
+      expect(readFileSync(join(folder, 'summary.md'), 'utf8')).toContain('The audit');
+    } finally {
+      Object.assign(process, { argv, exitCode });
+      vi.unstubAllEnvs();
+      print.mockRestore();
+    }
   });
 
   /** So the workflow installs nothing, and runs no code of the packages that it checks. */
@@ -335,8 +580,33 @@ describe('[dependency-audit] the workflow', () => {
       new URL('../../../../.github/workflows/ci.yml', import.meta.url),
       'utf8',
     );
-    expect(actions(workflow)).toEqual(['actions/checkout@v7', 'actions/setup-node@v7']);
-    expect(actions(ci)).toEqual(expect.arrayContaining(actions(workflow)));
+    const own = ['actions/checkout@v7', 'actions/setup-node@v7'];
+    expect(actions(workflow)).toEqual([
+      ...own,
+      'actions/cache/restore@v6',
+      'actions/cache/save@v6',
+    ]);
+    expect(actions(ci)).toEqual(expect.arrayContaining(own));
+  });
+
+  it('reads and saves the list of reported findings only for the main branch', () => {
+    const steps = workflow.split(/^ {6}- /m).filter((step) => step.includes('actions/cache/'));
+    expect(steps).toHaveLength(2);
+    for (const step of steps) {
+      expect(step).toMatch(/if: .*github\.ref == 'refs\/heads\/main'/);
+      expect(step).toContain(
+        'key: dependency-audit-${{ github.run_id }}-${{ github.run_attempt }}',
+      );
+    }
+    // Also after the audit has failed. Otherwise it would fail again on the next day.
+    expect(steps[1]).toContain('!cancelled()');
+    expect(workflow).toMatch(/GITHUB_REF" = refs\/heads\/main \]; then .*--reported/);
+  });
+
+  it('asks every day, and hides no failure', () => {
+    expect(workflow).toMatch(/cron: '\d+ \d+ \* \* \*'/);
+    expect(workflow).not.toContain('continue-on-error');
+    expect(workflow.slice(workflow.indexOf('name: Report'))).not.toContain('||');
   });
 
   it('installs no package', () => {
