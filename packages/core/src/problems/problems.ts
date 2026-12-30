@@ -43,7 +43,7 @@ export const PROBLEM_CODES = {
   'MAILBOX-04': 'The certificate of the mail server cannot be verified',
   'MAILBOX-05': 'The mail server takes no more letters for now',
   'MAILBOX-06': 'The mail server does not let this person send',
-  'MAILBOX-07': 'The mail server refuses the addresses of the companies',
+  'MAILBOX-07': 'The mail server does not take the addresses of the companies',
   'MAILBOX-08': 'The mail server cannot use an address with special characters',
   'MAILBOX-09': 'Unlisted cannot tell whether the mail server takes letters from this person',
 

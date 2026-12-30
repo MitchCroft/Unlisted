@@ -17,7 +17,11 @@ export function meaningOf(output: string, asked: readonly string[]): Meaning {
   const told = read(output);
   if (told === undefined) return NOT_UNDERSTOOD;
   const { step, sender, addresses, failure } = told;
-  if (failure !== undefined) return ofFailure(step, failure);
+  if (failure !== undefined) {
+    // A server that hangs up after its answer has still given it. That is never a yes.
+    const answer = failure.kind === 'lost' ? ofAddresses(addresses, asked) : undefined;
+    return answer?.outcome === 'stopped' ? answer : ofFailure(step, failure);
+  }
   if (step !== 'ask' || sender === undefined) return NOT_UNDERSTOOD;
   if (sender.code !== 250) {
     if (sender.limit) return notForNow([sender]);
@@ -67,8 +71,8 @@ type Step = (typeof STEPS)[number];
 
 /** "Service not available, closing transmission channel" (RFC 5321). */
 const CLOSING = 421;
-/** What upstream takes for a wrong password: see `failures.ts`. */
-const WRONG_PASSWORD: readonly number[] = [530, 534, 535, 538];
+/** It does not know the command, or this way to sign in: RFC 5321 and 4954. That is not about the login. */
+const NOT_KNOWN: readonly number[] = [500, 501, 502, 503, 504];
 /** The mail server's rules, and not the address: RFC 3463, X.7.x, and what it says about the sender. */
 const BY_RULES = /^5\.(?:7\.\d+|1\.[78])$/;
 
@@ -90,9 +94,12 @@ function ofAddresses(replies: readonly Reply[], asked: readonly string[]): Meani
   if (inDanger.every(({ status }) => status !== undefined && BY_RULES.test(status))) {
     return { ...stop('sender-refused', MAIL_WORDS.sender, first), refused };
   }
-  const reason = inDanger.some(isRefusal)
-    ? 'the mail server refuses each address that it was asked about'
-    : 'the mail server took none of the addresses that it was asked about, without a clear refusal';
+  const clear = inDanger.filter(isRefusal).length;
+  const none = 'the mail server took none of the addresses that it was asked about';
+  const reason =
+    clear === inDanger.length
+      ? 'the mail server refuses each address that it was asked about'
+      : `${none}, ${clear === 0 ? 'without a clear refusal' : 'and did not refuse each clearly'}`;
   return { ...stop('addresses-refused', reason, first), refused };
 }
 
@@ -126,7 +133,9 @@ function ofRefusal(step: Step, reply: Reply): Meaning {
       ? stop('sending-limit', MAIL_WORDS.loginForNow, reply)
       : notForNow([reply]);
   }
-  return step === 'login' && WRONG_PASSWORD.includes(reply.code)
+  // Some give 550 for an account that is closed. During a send that is `interrupted`, because upstream's
+  // words do not say then that it was about the login.
+  return step === 'login' && isRefusal(reply) && !NOT_KNOWN.includes(reply.code)
     ? stop('wrong-password', MAIL_WORDS.login, reply)
     : stop('server-unreachable', MAIL_WORDS.goOn, reply);
 }

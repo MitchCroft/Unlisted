@@ -22,8 +22,14 @@ export interface SandboxedUpstream {
   readonly strict?: boolean;
 }
 
-/** Websites, for the broker lists that upstream asks a public registry for, and looking up names. */
-const ALWAYS = [443, 53];
+/** What a job needs beside the mail servers in its environment. */
+export interface JobNeeds {
+  /** Upstream asks a public registry for its broker lists. */
+  readonly websites: boolean;
+}
+
+const WEBSITES = 443;
+const NAMES = 53;
 
 const MAIL_PORTS = [
   { what: 'sending', host: 'FDB_SMTP_HOST', port: 'FDB_SMTP_PORT' },
@@ -40,6 +46,7 @@ export function upstreamCommand(
   { packageFolder, ownPorts, ...upstream }: SandboxedUpstream,
   run: SandboxedJob['run'],
   environment: Readonly<Record<string, string>>,
+  { websites }: JobNeeds = { websites: true },
 ): SandboxCommand {
   const mailPorts = MAIL_PORTS.flatMap(({ what, host, port }) => {
     const value = environment[port];
@@ -63,6 +70,6 @@ export function upstreamCommand(
     ...upstream,
     run,
     readable: [packageFolder, ...(certificates === '' ? [] : [certificates])],
-    ports: [...new Set([...mailPorts, ...ALWAYS])],
+    ports: [...new Set([...mailPorts, ...(websites ? [WEBSITES] : []), NAMES])],
   });
 }

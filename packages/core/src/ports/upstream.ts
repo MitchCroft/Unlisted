@@ -492,8 +492,8 @@ export type MailProblem =
    */
   | 'address-not-supported'
   /**
-   * The mail server refused the address of each letter that it got last, and took none after them. That
-   * can be a missing address. More often the mail server does not accept the person's own address, or
+   * The mail server refused the address of each letter that it got last, and took none after them, or its
+   * answer was no clear yes, which upstream takes for a refusal. That can be a missing address. More often the mail server does not accept the person's own address, or
    * refuses everyone. Those letters are in `doubtfulBounces`. The others still wait: every further try can
    * cost one more, so the person has to look into it first. When it was asked before anything went, all of
    * them still wait, and `refusedWhenAsked` names those that it was asked about.

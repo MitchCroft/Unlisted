@@ -75,13 +75,14 @@ export class SubprocessMailCheck implements MailCheck {
     }
     const { to, leftOut } = whomToAskAbout(all);
     const answer =
-      mailbox.settings.sending.host.toLowerCase() === OUTLOOK
+      // As the job would get it: without a space around it, and in small letters.
+      mail?.FDB_SMTP_HOST === OUTLOOK
         ? TAKES_NO_PASSWORDS
         : await this.talk(mail, { from, to }, stop);
     return { ...answer, leftOut };
   }
 
-  /** None for reading, so that the check can use no port but the one for sending. */
+  /** None for reading: the check may use the port for sending, and the one for looking up names. */
   private async settingsForSending(mailbox: MailboxLogin): Promise<JobEnvironmentInput['mail']> {
     const { FDB_SMTP_HOST, FDB_SMTP_PORT, FDB_SMTP_SECURITY, FDB_SMTP_USER, ...others } =
       await mailVariables(mailbox, this.parts.certificates);
@@ -108,7 +109,8 @@ export class SubprocessMailCheck implements MailCheck {
         inherited: this.parts.inherited,
       });
       const run = { kind: 'script', name: SCRIPT, arguments: [] } as const;
-      const command = upstreamCommand(this.parts.upstream, run, environment);
+      const needs = { websites: false };
+      const command = upstreamCommand(this.parts.upstream, run, environment, needs);
       const options = {
         folder,
         environment,

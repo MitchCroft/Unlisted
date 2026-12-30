@@ -1,6 +1,6 @@
 """Asks a person's mail server whether it takes letters from them. It sends nothing to anybody.
 
-It signs in as upstream does (outbound.py, `deliver`), names the sender and a few addresses, takes that
+It signs in as upstream does (outbound.py, `smtp_send`), names the sender and a few addresses, takes that
 back and leaves. A letter begins with the command DATA, and nothing here sends that. A live test compares
 what the two say to a server. See docs/upstream/versioning.md for what to look at in a new release.
 

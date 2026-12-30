@@ -478,7 +478,7 @@ describe.skipIf(!machine?.landlock)(
       // In place of Python: it notes what it is asked, and does not end by itself.
       const python = join(root, 'python');
       const heard = join(root, 'heard');
-      writeFileSync(python, `#!/bin/sh\ncat > '${heard}'\nexec sleep 600\n`, { mode: 0o700 });
+      writeFileSync(python, `#!/bin/sh\ncat > '${heard}'\nexec sleep 60\n`, { mode: 0o700 });
       const upstream = {
         python,
         packageFolder: join(root, 'package'),
@@ -489,16 +489,13 @@ describe.skipIf(!machine?.landlock)(
       onTestFinished(() => {
         vi.useRealTimers();
       });
-      let isOver = false;
-      const asked = ask(587, TO, { upstream }).finally(() => {
-        isOver = true;
-      });
+      const asked = ask(587, TO, { upstream });
       // It is asked right after the clock for it has begun.
       while (!readFileSync(heard, { encoding: 'utf8', flag: 'a+' }).endsWith('}')) await breathe();
       expect(JSON.parse(readFileSync(heard, 'utf8'))).toMatchObject({ seconds: 120 });
       vi.advanceTimersByTime(139_999);
-      await breathe();
-      expect(isOver).toBe(false);
+      // The clock that kills it still runs.
+      expect(vi.getTimerCount()).toBe(1);
       vi.advanceTimersByTime(1);
       expect(await asked).toMatchObject(TOO_SLOW);
     });
