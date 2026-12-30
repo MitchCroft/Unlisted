@@ -14,6 +14,9 @@ const sentences = Object.values(PROBLEM_CODES);
 const KNOWN = [
   'APP-01: Something went wrong that has no code of its own',
   'BROKERS-01: The newest list of data brokers cannot be fetched',
+  'JOB-01: This system cannot limit what a job can do',
+  'JOB-02: A job cannot be started with its limits',
+  'MAILBOX-01: The port of a mail server is one that Unlisted or its database uses',
   'START-01: A setting that Unlisted needs is missing',
   'START-02: A file that a setting names cannot be read',
   'START-03: SECRET_KEY is not a valid key',

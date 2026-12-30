@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint, Linter } from 'eslint';
 import { describe, expect, it } from 'vitest';
@@ -16,9 +18,6 @@ const testingFile = fileURLToPath(
 );
 const automationFile = fileURLToPath(new URL('./cli.ts', import.meta.url));
 const databaseTestFile = fileURLToPath(new URL('../../db/src/sqlite.test.ts', import.meta.url));
-const adapterFile = fileURLToPath(
-  new URL('../../upstream-adapter/src/jurisdictions/run-probe.ts', import.meta.url),
-);
 
 const importRules = [
   'no-restricted-imports',
@@ -226,16 +225,6 @@ describe('[subprocess-only-in-adapter] lint rule for child_process in every pack
     timeout,
   );
 
-  it(
-    'allows child_process in the upstream adapter',
-    async () => {
-      expect(await lintAsFile(staticImport, adapterFile)).toEqual([]);
-      expect(await lintAsFile(dynamicImport, adapterFile)).toEqual([]);
-      expect(await lintAsPath('packages/upstream-adapter/src/new.mts', staticImport)).toEqual([]);
-    },
-    timeout,
-  );
-
   // Tests may start this repository's own code as separate processes. Lint cannot tell what a test
   // starts, so review has to.
   it(
@@ -246,6 +235,93 @@ describe('[subprocess-only-in-adapter] lint rule for child_process in every pack
       expect(await lintAsPath('packages/not-written-yet/src/start.test.ts', staticImport)).toEqual(
         [],
       );
+    },
+    timeout,
+  );
+});
+
+/**
+ * A second copy of the list in eslint.config.js, on purpose. Whatever is in it could start upstream
+ * without the sandbox, so a file that is added needs a look by whoever reviews the change.
+ */
+const MAY_START_PROCESSES = [
+  // Starts the job, with the command that it is given.
+  'mcp/json-rpc-process.ts',
+  // Starts the check of the sandbox, and the scripts that ask upstream something for research.
+  'sandbox/run-to-end.ts',
+  // Starts upstream's own commands through the launcher, for tests.
+  'person.test-helper.ts',
+  // Start programs with and without the launcher, to compare what they can do.
+  'sandbox/sandbox-for-tests.test-helper.ts',
+  'sandbox/sandbox-runs.test-helper.ts',
+  'sandbox/launcher.test.ts',
+  // Start something else than upstream.
+  'install/installed-version.test.ts',
+  'jurisdictions/probe-network.test.ts',
+  'state/state-file.test.ts',
+  'without-network.test.ts',
+];
+
+describe('[subprocess-only-in-adapter] the files of the upstream adapter that may start a process', () => {
+  const folder = 'packages/upstream-adapter/src';
+  const files = readdirSync(join(repoRoot, folder), { recursive: true, encoding: 'utf8' }).filter(
+    (name) => /\.[mc]?tsx?$/.test(name),
+  );
+  const staticImport = "import * as s from 'node:child_process';\nvoid s;\n";
+  const dynamicImport = "export const s = import('node:child_process');\n";
+
+  it('are only those on the list, and all of them do', () => {
+    const those = files.filter((name) =>
+      readFileSync(join(repoRoot, folder, name), 'utf8').includes("'node:child_process'"),
+    );
+    // This one only writes a program for Node that does.
+    expect(those.filter((name) => name !== 'mcp/scripted-server.test-helper.ts').sort()).toEqual(
+      [...MAY_START_PROCESSES].sort(),
+    );
+  });
+
+  it.each(MAY_START_PROCESSES)(
+    'may be %s',
+    async (name) => {
+      expect(await lintAsPath(`${folder}/${name}`, staticImport)).toEqual([]);
+      expect(await lintAsPath(`${folder}/${name}`, dynamicImport)).toEqual([]);
+    },
+    timeout,
+  );
+
+  it(
+    'is no other file that is there',
+    async () => {
+      const others = files.filter((name) => !MAY_START_PROCESSES.includes(name));
+      expect(others.length).toBeGreaterThan(50);
+      const allowed: string[] = [];
+      for (const name of others) {
+        const found = await lintAsPath(`${folder}/${name}`, staticImport);
+        if (!found.includes('no-restricted-imports')) allowed.push(name);
+      }
+      expect(allowed).toEqual([]);
+    },
+    timeout,
+  );
+
+  it.each([
+    'new.ts',
+    'new.mts',
+    'new.test.ts',
+    'new.test-helper.ts',
+    'new/live-upstream.test.ts',
+    'new/person.test-helper.ts',
+    'new/deeper/run-to-end.ts',
+    'mcp/new/json-rpc-process.ts',
+  ])(
+    'is no new one: %s',
+    async (name) => {
+      expect(await lintAsPath(`${folder}/${name}`, staticImport)).toEqual([
+        'no-restricted-imports',
+      ]);
+      expect(await lintAsPath(`${folder}/${name}`, dynamicImport)).toEqual([
+        'no-restricted-syntax',
+      ]);
     },
     timeout,
   );

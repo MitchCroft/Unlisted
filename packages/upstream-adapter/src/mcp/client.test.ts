@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UpstreamError, type StopSignal } from '@unlisted/core';
 import { NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
 import type { JobEnvironmentInput } from '../job-environment.js';
+import type { SandboxedUpstream } from '../sandbox/index.js';
 import {
   STOP_GRACE_MS,
   UpstreamMcpClient,
@@ -26,6 +27,14 @@ import type { McpCommand } from './json-rpc-process.js';
 import { scriptedServer } from './scripted-server.test-helper.js';
 
 const PASSWORD = 'synthetic-mailbox-password';
+
+/** What these tests do not start, because upstream may not be installed. */
+const UPSTREAM: SandboxedUpstream = {
+  python: '/usr/bin/python3',
+  packageFolder: '/opt/upstream',
+  ownPorts: [5432],
+  acceptWeaker: false,
+};
 
 let job: JobEnvironmentInput;
 let logger: RecordingLogger;
@@ -48,7 +57,12 @@ function client(
   options: Partial<UpstreamMcpClientOptions> = {},
   command: McpCommand = scriptedServer(),
 ) {
-  const real = new UpstreamMcpClient({ command, logger, stopGraceMs: 200, ...options });
+  const real = new UpstreamMcpClient({
+    command: () => command,
+    logger,
+    stopGraceMs: 200,
+    ...options,
+  });
   return {
     withSession: <T>(
       input: JobEnvironmentInput,
@@ -84,11 +98,54 @@ async function pidOf(session: McpSession): Promise<number> {
 }
 
 describe('[mcp-client] calling upstream tools', () => {
-  it('starts upstream as an isolated module, so the current folder cannot replace it', () => {
-    expect(upstreamMcpCommand('/venv/bin/python')).toEqual({
-      program: '/venv/bin/python',
-      args: ['-I', '-m', 'fuck_data_brokers', 'mcp'],
+  it('starts upstream through the launcher, with what this job may use', () => {
+    const { program, args } = upstreamMcpCommand(UPSTREAM)({
+      FDB_HOME: job.home,
+      FDB_SMTP_PORT: '587',
     });
+    expect(program).toBe('/usr/bin/python3');
+    expect(args.slice(0, -1)).toEqual([
+      '-I',
+      '-S',
+      '-B',
+      expect.stringMatching(/\/launcher\.py$/) as string,
+    ]);
+    expect(JSON.parse(args.at(-1) ?? '')).toMatchObject({
+      run: { kind: 'module', name: 'fuck_data_brokers', arguments: ['mcp'] },
+      readable: ['/opt/upstream'],
+      ports: [587, 443, 53],
+    });
+  });
+
+  it('asks for the command of each job, because each may use something else', async () => {
+    const environments: unknown[] = [];
+    const command = (environment: unknown): McpCommand => {
+      environments.push(environment);
+      return scriptedServer();
+    };
+    await client({ command }).withSession(job, (session) => session.listTools());
+    expect(environments).toEqual([
+      { FDB_HOME: job.home, FDB_SMTP_PASS: PASSWORD, LANG: 'C.UTF-8' },
+    ]);
+  });
+
+  it('starts nothing when a job may not have what it asks for, and logs that with its code', async () => {
+    const refused = client({ command: upstreamMcpCommand(UPSTREAM) }).withSession(
+      { ...job, mail: { FDB_SMTP_HOST: 'localhost', FDB_SMTP_PORT: '5432' } },
+      (session) => session.listTools(),
+    );
+    await expect(refused).rejects.toMatchObject({ problem: 'refused', problemCode: 'MAILBOX-01' });
+    expect(logger.entries).toEqual([
+      {
+        level: 'warn',
+        message: 'Upstream job failed',
+        fields: {
+          failure: 'refused',
+          reason: 'Not done: the port for sending mail is one that Unlisted or its database uses',
+          problemCode: 'MAILBOX-01',
+        },
+      },
+    ]);
   });
 
   it('lists the tools with the arguments they need', async () => {
@@ -185,7 +242,7 @@ describe('[isolation-rule-5] the environment of the MCP server', () => {
   it.each(['python3', 'venv/bin/python', './python3', ''])(
     'refuses a path to Python that is not absolute (%j)',
     (python) => {
-      expect(() => upstreamMcpCommand(python)).toThrow(/absolute path/);
+      expect(() => upstreamMcpCommand({ ...UPSTREAM, python })({})).toThrow(/absolute path/);
     },
   );
 
@@ -294,7 +351,7 @@ describe('[mcp-client] when the server misbehaves', () => {
         session.listTools(),
       ),
     );
-    expect(error.failure).toBe('start');
+    expect(error).toMatchObject({ failure: 'start', problemCode: 'JOB-02' });
     expect(error.message).toContain('no-python');
   });
 
