@@ -116,6 +116,42 @@ describe('[job-cycle] looking for the next job on SQLite', () => {
   });
 });
 
+/** Postgres waits for its standby server only when there is something to write. */
+describe('[job-cycle] trying on Postgres whether changes are saved', () => {
+  it('really writes the waiting job again, and not the running one', async () => {
+    const client = await emptyPostgres();
+    const database = await preparePostgres(connectPglite(client), APP);
+    const { db, schema } = database;
+    await db.insert(schema.account).values(seedAccounts(CONTRACT_ACCOUNTS));
+    await db
+      .insert(schema.person)
+      .values(CONTRACT_PEOPLE.map(([id, owner]) => seedPerson(id, owner)));
+    const jobs = createJobRepository(database);
+    for (const [index, [personId]] of CONTRACT_PEOPLE.entries()) {
+      await jobs.add({
+        id: asJobId(`job-${String(index + 1)}`),
+        personId,
+        kind: 'prepare',
+        arguments: {},
+        requestedBy: asAccountId('account-owner'),
+        createdAt: START,
+      });
+    }
+    await jobs.claimNext({ mark: 'mark-1', startedAt: START, except: [] });
+    /** Another number for each version of a row that was written. */
+    const versions = async (): Promise<string[]> => {
+      const { rows } = await client.query<{ version: string }>(
+        'select xmin::text as version from job order by id',
+      );
+      return rows.map(({ version }) => version);
+    };
+    const before = await versions();
+    expect(await jobs.tryToSave([])).toBe(true);
+    const after = await versions();
+    expect(after.map((version, i) => version === before[i])).toEqual([true, false, true]);
+  });
+});
+
 /** SQLite keeps text in a column for numbers, so a damaged file can hold anything there. */
 describe('[job-cycle] a damaged row on SQLite costs at most that one job', () => {
   const ann = asPersonId('person-ann');

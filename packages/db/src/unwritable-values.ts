@@ -1,3 +1,4 @@
+import { UNREADABLE_VALUE, UNWRITABLE_VALUE } from '@unlisted/core';
 import { SQL, Table, getTableColumns, getTableName, is, type Column } from 'drizzle-orm';
 
 /**
@@ -9,6 +10,23 @@ import { SQL, Table, getTableColumns, getTableName, is, type Column } from 'driz
 
 /** Makes the error to throw. The names come from the schema, and it must hold nothing else. */
 export type Refuse = (reason: string, table?: string, column?: string) => Error;
+
+/**
+ * `DatabaseError.place` of a failed query. Only our own two codes stand for names from the schema: with
+ * the others, SQLite gives them in a text and Postgres in its answer.
+ */
+export function placeIn({
+  code,
+  table,
+  column,
+}: {
+  readonly code?: string | undefined;
+  readonly table?: string | undefined;
+  readonly column?: string | undefined;
+}): string | undefined {
+  const isOwn = code === UNREADABLE_VALUE || code === UNWRITABLE_VALUE;
+  return isOwn && table !== undefined && column !== undefined ? `${table}.${column}` : undefined;
+}
 
 const guarded = new WeakSet();
 

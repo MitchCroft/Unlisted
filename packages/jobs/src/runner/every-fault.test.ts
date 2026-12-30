@@ -9,6 +9,7 @@ const METHODS = [
   'listRunning',
   'failAbandoned',
 ] as const;
+type Tested = (typeof METHODS)[number] | 'tryToSave';
 
 interface Tried {
   readonly broken: string[];
@@ -18,9 +19,13 @@ interface Tried {
 }
 
 /** Tries each fault at the first calls of each method. */
-async function tryAll(what: Fault['what'], planFor: (fault: Fault) => Plan): Promise<Tried> {
+async function tryAll(
+  what: Fault['what'],
+  planFor: (fault: Fault) => Plan,
+  of: readonly Tested[] = METHODS,
+): Promise<Tried> {
   const tried: Tried = { broken: [], methods: new Set(), exceptions: new Set() };
-  for (const method of METHODS) {
+  for (const method of of) {
     for (let call = 1; call <= 10; call += 1) {
       const result = await runWithFaults(planFor({ what, method, call }));
       if (!result.reached) break;
@@ -77,6 +82,27 @@ describe('[isolation-rule-4] a database call that is', { timeout: 60_000 }, () =
     };
     expect([...exceptions].sort()).toEqual(expected[what] ?? []);
   });
+
+  // Only after such a claim the app tries whether the database saves changes.
+  it.each(FAULTS.flatMap((what) => ([1, 2] as const).map((apps) => [what, apps] as const)))(
+    '%s: after a claim that was answered late, with %d app(s) on one database',
+    async (what, apps) => {
+      const tried = await tryAll(
+        what,
+        (fault) => ({
+          apps,
+          faults: [{ what: 'saved, answered after a minute', method: 'claimNext', call: 1 }],
+          alsoInFirst: fault,
+        }),
+        ['tryToSave'],
+      );
+      expect([...new Set(tried.broken)]).toEqual([]);
+      expect([...tried.methods]).toEqual(['tryToSave']);
+      const expected: Expected =
+        apps === 1 ? {} : { [LOST]: [TWICE, OVERLAP], [LOST_AND_AGAIN]: [TWICE, OVERLAP] };
+      expect([...tried.exceptions].sort()).toEqual(expected[what] ?? []);
+    },
+  );
 
   it.each(FAULTS)('%s: in the app that comes after a crash', async (what) => {
     const crash = { what: 'crash before', method: 'beat', call: 4 } as const;

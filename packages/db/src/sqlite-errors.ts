@@ -1,3 +1,4 @@
+import { DatabaseError, UNREADABLE_VALUE, UNWRITABLE_VALUE } from '@unlisted/core';
 import Database from 'better-sqlite3';
 import { DrizzleError, is } from 'drizzle-orm';
 import { BetterSQLiteSession, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
@@ -10,14 +11,14 @@ import {
   type PreparedQueryConfig,
   type SQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
-import { guardColumns, guardSql, type Refuse } from './unwritable-values.js';
+import { guardColumns, guardSql, placeIn, type Refuse } from './unwritable-values.js';
 
 interface Details {
   readonly code?: string | undefined;
   readonly table?: string | undefined;
   readonly column?: string | undefined;
   readonly constraint?: string | undefined;
-  /** Text that is safe to show in place of the code. */
+  /** Text that is safe to show with the code, or in place of it. */
   readonly reason?: string | undefined;
 }
 
@@ -26,14 +27,18 @@ interface Details {
  * SQLite quotes values in some messages. So this holds only what is listed here, and has no `cause`:
  * anything a later version of either adds stays out. The Postgres one is `PostgresQueryError`.
  */
-export class SqliteQueryError extends Error {
+export class SqliteQueryError extends DatabaseError {
   override readonly name = 'SqliteQueryError';
-  /** SQLite's own code, such as `SQLITE_CONSTRAINT_UNIQUE`. Undefined when a value was at fault. */
+  /**
+   * SQLite's own code, such as `SQLITE_CONSTRAINT_UNIQUE`. `UNREADABLE_VALUE` for a damaged value, and
+   * `UNWRITABLE_VALUE` for one that a column cannot turn into what is stored.
+   */
   readonly code: string | undefined;
   readonly table: string | undefined;
   /** Several names, separated by commas, when a constraint covers several columns. */
   readonly column: string | undefined;
   readonly constraint: string | undefined;
+  readonly place: string | undefined;
 
   constructor(
     /** The SQL, with `?` where the values go. Undefined when it could not be put together. */
@@ -46,6 +51,7 @@ export class SqliteQueryError extends Error {
     this.table = details.table;
     this.column = details.column;
     this.constraint = details.constraint;
+    this.place = placeIn(details);
   }
 }
 
@@ -61,14 +67,22 @@ class UnreadableValue extends Error {
 
 /** For a value that could not be turned into what is stored, so that nothing was sent. */
 const refuse: Refuse = (reason, table, column) =>
-  new SqliteQueryError(undefined, { table, column, reason });
+  new SqliteQueryError(undefined, { code: column && UNWRITABLE_VALUE, table, column, reason });
+
+/** The table and column of a damaged value. Undefined when something else went wrong. */
+export function damagedPlace(error: unknown): string | undefined {
+  return error instanceof SqliteQueryError && error.code === UNREADABLE_VALUE
+    ? error.place
+    : undefined;
+}
 
 /** The error to throw in place of one that may hold values. */
 export function withoutValues(error: unknown, query?: string): SqliteQueryError {
   if (error instanceof SqliteQueryError) return error;
   if (error instanceof UnreadableValue) {
     const { table, column } = error;
-    return new SqliteQueryError(query, { table, column, reason: `cannot read ${table}.${column}` });
+    const reason = `cannot read ${table}.${column}`;
+    return new SqliteQueryError(query, { code: UNREADABLE_VALUE, table, column, reason });
   }
   if (!(error instanceof Database.SqliteError)) return new SqliteQueryError(query, {});
   const { code, message } = error;

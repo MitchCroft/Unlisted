@@ -1,0 +1,52 @@
+/**
+ * The code of each problem that a person or an operator can do something about, with a fixed sentence
+ * that says what the problem is. `docs/wiki/troubleshooting.md` has an entry for each, under the same
+ * sentence.
+ *
+ * - A code is for a problem with a way of its own to fix it, not for each message. Several messages
+ *   can share one.
+ * - A sentence holds no secret, address or personal detail, because it is the same for everybody.
+ * - A code never gets another meaning. One that is no longer used stays here, and its entry says so.
+ *   A new one takes the next number of its area. An area is a part of the app that a person knows.
+ */
+export const PROBLEM_CODES = {
+  // Anything without a code of its own. The log entry says where it happened.
+  'APP-01': 'Something went wrong that has no code of its own',
+
+  // The start of the server: its settings, the database, and where it listens.
+  'START-01': 'A setting that Unlisted needs is missing',
+  'START-02': 'A file that a setting names cannot be read',
+  'START-03': 'SECRET_KEY is not a valid key',
+  'START-04': 'LOG_LEVEL is not a level that Unlisted knows',
+  'START-05': 'BASE_URL is not an address that Unlisted can use',
+  'START-06': 'LISTEN_ADDRESS is not an IP address',
+  'START-07': 'PORT is not a port number',
+  'START-08': 'TRUSTED_PROXIES cannot be used as it is',
+  'START-09': 'The database cannot be opened',
+  'START-10': 'Unlisted cannot use the database as it is',
+  'START-11': 'Another program uses the port in PORT',
+  'START-12': 'Unlisted is not allowed to use the port in PORT',
+  'START-13': 'This machine does not have the address in LISTEN_ADDRESS',
+  'START-14': 'Unlisted cannot listen, for another reason',
+  'START-15': 'DATABASE_URL is not an address that Unlisted can use',
+} as const;
+
+export type ProblemCode = keyof typeof PROBLEM_CODES;
+
+/**
+ * An error whose message is written for the person who can fix it. The message must hold no secret,
+ * address or personal detail either.
+ */
+export class ProblemError extends Error {
+  constructor(
+    readonly problemCode: ProblemCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** The code to log or show for anything that was thrown, as the field `problemCode`. */
+export function problemCodeOf(error: unknown): ProblemCode {
+  return error instanceof ProblemError ? error.problemCode : 'APP-01';
+}

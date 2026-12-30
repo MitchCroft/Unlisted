@@ -14,7 +14,7 @@ import { and, eq, sql, type Column, type SQL } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
 import { SqliteQueryError } from '../sqlite-errors.js';
-import { counted, ended, fromRow, nextInTurn, queued, started } from './job-row.js';
+import { counted, ended, fromRow, nextInTurn, queued, started, unchanged } from './job-row.js';
 
 const { job } = schema;
 
@@ -49,6 +49,15 @@ export class SqliteJobRepository implements JobRepository {
       const column = cause instanceof SqliteQueryError ? cause.column : undefined;
       throw new UnreadableJobError(asJobId(claimed.id), column, { cause });
     }
+  }
+
+  async tryToSave(except: JobClaim['except']): Promise<boolean> {
+    const saved = await this.db
+      .update(job)
+      .set(unchanged)
+      .where(eq(job.id, nextInTurn(except)))
+      .returning({ found: sql`1` });
+    return saved.length > 0;
   }
 
   async listRunning(): Promise<readonly RunningJob[]> {

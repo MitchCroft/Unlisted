@@ -2,7 +2,8 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { JobHandler, JobHold, JobId } from '@unlisted/core';
+import type { JobHandler, JobHold, JobId, JobRepository } from '@unlisted/core';
+import { FakeTimers, RecordingLogger } from '@unlisted/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { preparePostgres } from '../postgres.js';
 import type { AppDatabase, SqliteAppDatabase } from '../open-database.js';
@@ -13,6 +14,7 @@ import {
   ann,
   ben,
   inOrder,
+  people,
   runTogether,
   runnerOn,
   seedPeople,
@@ -101,6 +103,79 @@ describe('[isolation-rule-4] two runners on one database', () => {
         expect(await second.stop()).toBe(true);
         expect(holds).toHaveLength(2);
       });
+    });
+  });
+});
+
+describe('[job-cycle] a database that answers what only reads, and holds up every change', () => {
+  const MINUTE = 60_000;
+
+  /**
+   * What the queue sees of a Postgres whose standby server is away: a change is saved, and given up
+   * after a minute. A call that finds nothing to change is answered at once.
+   */
+  function holdingUpChanges(
+    real: JobRepository,
+    timers: FakeTimers,
+  ): { readonly repository: JobRepository; release: () => void } {
+    let isHeldUp = true;
+    const held = async <T>(call: Promise<T>): Promise<T> => {
+      const answer = await call;
+      if (!isHeldUp || answer === undefined || answer === false) return answer;
+      await new Promise<void>((resolve) => timers.after(MINUTE, resolve));
+      throw new Error('no answer in time');
+    };
+    return {
+      repository: {
+        add: (job) => real.add(job),
+        find: (personId, id) => real.find(personId, id),
+        listRunning: () => real.listRunning(),
+        claimNext: (claim) => held(real.claimNext(claim)),
+        tryToSave: (except) => held(real.tryToSave(except)),
+        beat: (start) => held(real.beat(start)),
+        finish: (start, result) => held(real.finish(start, result)),
+        failAbandoned: (job, at) => held(real.failAbandoned(job, at)),
+      },
+      release: () => (isHeldUp = false),
+    };
+  }
+
+  it('costs 2 waiting jobs at most in an hour, and afterwards the others run once each', async () => {
+    await withTempFolder(async (folder) => {
+      const database = await openSqlite({ path: join(folder, 'unlisted.db'), ...APP });
+      await seedPeople(database);
+      const real = createJobRepository(database);
+      const jobs = Array.from({ length: 24 }, (_, i) =>
+        waitingJob(`job-${String(i + 1)}`, people[i % people.length] ?? ann),
+      );
+      for (const job of jobs) await real.add(job);
+      const inState = async (state: string): Promise<JobId[]> => {
+        const states = await Promise.all(jobs.map((job) => stateOf(real, job.personId, job.id)));
+        return jobs.filter((_, i) => states[i] === state).map(({ id }) => id);
+      };
+      const timers = new FakeTimers();
+      const { repository, release } = holdingUpChanges(real, timers);
+      const started: JobId[] = [];
+      const handler: JobHandler = {
+        run: ({ id }) => {
+          started.push(id);
+          return Promise.resolve({ outcome: 'done' });
+        },
+      };
+      const runner = runnerOn(database, handler, {}, new RecordingLogger(), { repository, timers });
+      runner.start();
+      await timers.advance(60 * MINUTE);
+      expect(started).toEqual([]);
+      const waiting = await inState('queued');
+      expect(waiting.length).toBeGreaterThanOrEqual(jobs.length - 2);
+
+      release();
+      await timers.advance(5 * MINUTE);
+      expect([...started].sort()).toEqual([...waiting].sort());
+      expect(await inState('done')).toEqual(waiting);
+      expect(await inState('failed')).toHaveLength(jobs.length - waiting.length);
+      expect(await runner.stop()).toBe(true);
+      await database.close();
     });
   });
 });

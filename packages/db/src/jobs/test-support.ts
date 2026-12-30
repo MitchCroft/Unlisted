@@ -3,7 +3,12 @@ import { AccessService, asAccountId, asJobId, asPersonId } from '@unlisted/core'
 import type { JobClaim, JobHandler, JobId, JobRepository, NewJob, PersonId } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 // By path, not by name: this package does not depend on the other one, only these tests do.
-import { JobRunner, NodeTimers, type JobLimits } from '../../../jobs/src/index.js';
+import {
+  JobRunner,
+  NodeTimers,
+  type JobLimits,
+  type JobRunnerParts,
+} from '../../../jobs/src/index.js';
 import type { AppDatabase, SqliteAppDatabase } from '../open-database.js';
 import { APP, START, seedAccounts, seedPerson } from '../test-support.js';
 import { createJobRepository } from './index.js';
@@ -37,6 +42,7 @@ export function runnerOn(
   handler: JobHandler,
   limits: Partial<JobLimits>,
   logger = new RecordingLogger(),
+  inPlaceOf: Partial<Pick<JobRunnerParts, 'repository' | 'timers'>> = {},
 ): JobRunner {
   return new JobRunner({
     repository: createJobRepository(database),
@@ -47,6 +53,7 @@ export function runnerOn(
     ids: { newId: randomUUID },
     logger,
     limits,
+    ...inPlaceOf,
   });
 }
 
