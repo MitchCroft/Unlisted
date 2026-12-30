@@ -1,0 +1,72 @@
+# 0011. The database keeps facts about requests, and the status is worked out when somebody looks
+
+**Status:** accepted, 30 Dec 2026 (#168).
+
+**Decision.** `RequestReadModel` in `packages/core` copies what the app shows of a person's requests and letters from upstream's record into the database: `request_view`, `letter`, and one row for each person in `read_model`. It reads the record once and saves what differs in one transaction. The rows hold facts, such as upstream's state and the date of the reminder. The dashboard bucket, the label and the note are not stored. `statusOf` works them out from a row and the time now.
+
+**Why no stored status.** A status goes out of date by itself. A request moves to "Needs escalation" when 14 days have passed since its reminder, and nothing in upstream's record changes that day. A stored status would be wrong until the next job, up to a week later. It would also be wrong after every change of the wording or of the mapping.
+
+**How the dashboard gets lists and filters.** `RequestRepository.list` reads one person's rows, by the start of the primary key, and only the columns that a list shows: no letters, no form texts and no history. That is about 1,000 small rows. The server calls `statusOf` for each, and then filters, sorts, searches and counts in memory. It never reads the rows of somebody whom it does not show. A page with several people asks once for each. Letters and history are read for one request, when somebody opens it (`find`), and all waiting letters for the review (`listWaiting`).
+
+**When the record is not the newest one.** The rows then stay as they are, the log says why, once, and the caller gets the reason. The page goes on showing when the record was read last.
+
+| Reason        | When                                                                                                           |
+| ------------- | -------------------------------------------------------------------------------------------------------------- |
+| `cannot-read` | The folder or the record cannot be read: missing, damaged, in use                                              |
+| `lost`        | There is no record, and there was one before                                                                   |
+| `older`       | A request that a letter went for is not in the record, went at another time, or has lost a line of its history |
+| `gone`        | There is no such person any more, for example because they were deleted during a job                           |
+| `busy`        | Other rebuilds of the same person were faster five times                                                       |
+
+- `older` works without a stored copy of the record, because upstream never does any of this itself. A test on the pinned release checks that ([upstream findings](../../research/upstream-findings.md), section 3). It has to be looked at again with each new release.
+- It cannot see an older copy that differs only in letters that never went, or in what waits. Nothing is lost then that a broker knows of. #239 is about stopping the jobs of such a person, and can compare the stored `fingerprint`.
+- Nobody has to have done anything wrong for `older`. These are the ways to get there:
+  - An older copy of the folder was put back, by mistake or on purpose.
+  - The person's record was damaged, and `state.bak` was put in its place, as upstream itself advises. It is one save older.
+  - The power failed right after a job. Upstream does not wait until its record is on the disk (read), and the database does. So the folder can come back one save older than the rows. This was not reproduced.
+  - The database is damaged in a way that the next rebuild cannot mend, for example a row that belongs to another person now. Other damage is repaired, see below.
+- Whatever the cause, an operator has to be able to say "use what is there". `rebuild` takes that as `acceptOlder`, and #239 adds the way to say it. Until then, only the newest copy ends this state. So #239 should be there before #175 uses this for real people, or soon after.
+
+**Two rebuilds at once.** `read_model.version` changes with each save. A rebuild first notes the version, then reads the record, and its save is refused if the version is another one by then. It starts again from the beginning. So a rebuild that was slow cannot put older rows in place of newer ones, and each change is in the result of exactly one rebuild. On Postgres the saves for one person take turns on the row of the person. A change of the person's own details waits for them too. The person cannot be deleted in the middle, either.
+
+**Letters.** One table holds both kinds. The ones that wait are replaced as a whole when any of them differs. The ones that went are only added and never changed. Upstream forgets the text of some of them, so these rows are then the only copy. This makes them more than a read model: a backup of the database has to include them.
+
+- A letter that upstream still has is kept once: the text tells whether it is there, and the subject if upstream still knows it.
+- Upstream records neither the address that a letter went to nor when the second letter of a request went, and no answers and reminders that went. `addSent` keeps those when the app sends them (#178). It has to come before the rebuild: in the other order the first letters are there twice. For letters from before that, the address is empty.
+- A letter that went and is damaged stays where it is. The page can say that there was one. If upstream still has the text, it is kept again.
+
+**Damaged rows.** As for people ([decision 0010](0010-people-and-consent.md)), one damaged row hides no other. The next rebuild writes damaged requests and waiting letters again, with a warning in the log that names the table and the column. A list of waiting letters that lacks one is refused, because nobody could approve what is not shown.
+
+A damaged value can also look right: another reference, another time, another letter in a line of the history. Compared with the record, that would look the same as an older copy, and the list would stand still although the folder is fine. So each row has a checksum of these three values. If it does not fit, the row is damaged and is written again like the others.
+
+Damaged rows still count when the record is checked. If a request that went has a damaged row and is not in the record, the record is older, and if there is no record at all, it is lost. The one exception is a damaged reference: the record then has a request that went and that the app does not know, and it takes the place of the row. What a damaged row says about its history is not compared, so an older copy is not noticed if that row alone would show it.
+
+Only a rebuild looks at the checksum. A page shows such a value until the next one.
+
+**Characters.** Postgres stores neither the character with the number 0 nor half of a pair of characters. Mails can put both into the record. They become the usual sign for an unreadable character, on both databases.
+
+**What it costs.** Measured with five people who have 1,000 requests each, 300 letters that wait and 700 that went, of 2.6 KB each, on a machine with 4 cores that was busy with other work. The time is the median, in milliseconds, for one person.
+
+| What changed since the last rebuild | SQLite: whole rebuild | database held | Postgres 16: whole rebuild | database held |
+| ----------------------------------- | --------------------- | ------------- | -------------------------- | ------------- |
+| Nothing                             | 47                    | 2             | 61                         | 7             |
+| 20 requests                         | 48                    | 3             | 59                         | 10            |
+| 20 requests and the waiting letters | 67                    | 21            | 84                         | 37            |
+| All requests that went              | 98                    | 53            | 188                        | 128           |
+| Everything, the first time          | 109                   | 95            | 222                        | 207           |
+
+A list takes 6 ms on SQLite and 7 ms on Postgres, one request with its letters 1 and 2 ms. While SQLite is held, nobody else can write. On Postgres only saves for the same person and changes of that person's details wait. The checksums came after this was measured. They take 2 or 3 ms for 1,000 requests, nearly all of it before the database is held. The database of the five people had 24 MB.
+
+**Consequences.**
+
+- `request_view.next_action` stays empty. A migration that has run cannot be taken back, and what comes next is part of the status.
+- `letter` and `read_model` point to `person` and not to `request_view`, whose rows come and go. All three go with the person.
+- A field that a later release of upstream adds changes nothing here until somebody adds a column for it.
+
+**Alternatives considered.**
+
+- **Storing the status too, and rebuilding once a day.** It is still wrong for up to a day, and the filter on a stored status saves nothing at this size.
+- **Replacing all rows of the person each time.** It is simpler. Even without the letters that went, it held SQLite for about 60 ms after every job instead of 2 or 3, and Postgres for about 160 ms instead of 10.
+- **One table for waiting letters and one for those that went.** They have the same columns, and the review and the sent log show the same things.
+- **Telling damage from an older copy without a checksum,** by how the two differ. An older copy that upstream has worked on since has other lines in the same places, just as a damaged row has. It is the most dangerous kind, because letters can go twice.
+- **Refusing a record by its fingerprint alone.** Every change gives another fingerprint, so it cannot tell a newer record from an older one.

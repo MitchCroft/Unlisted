@@ -187,7 +187,9 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | `job` | person id, kind, state (`queued`, `running`, `done`, `failed`), arguments (references, fingerprints, counts and fixed words only), requested by, timestamps, exit code, log reference, attempt, place in the order, mark of the start, signs of life | A single upstream run |
 | `event` | person id, kind, severity, payload, timestamp | Something worth showing or notifying |
 | `notification` | account id, event id, read time | The in-app inbox |
-| `request_view` | person id, request ref, broker name, state, sent and due times, next action | Read model for the dashboard, rebuilt after each job |
+| `request_view` | person id, request ref, broker, upstream's state, form or email, law, dates, what became of the answer and the reminder, history lines | Read model for the dashboard, rebuilt after each job. It holds facts, not the status: that is worked out when somebody looks ([decision 0011](architecture/decisions/0011-stored-requests.md)) |
+| `letter` | person id, `waiting` or `sent`, number, request ref, follow-up, kind, broker name, recipient, subject, sent time, full text | The letters that wait, replaced after each job, and the ones that went, which are only added because upstream forgets some |
+| `read_model` | person id, version, when upstream's record was read, its fingerprint | Tells when the two tables above were last updated, and keeps a late update from replacing a newer one |
 | `reply` | person id, request ref, received time, class, sender, subject, text | Stored text of matched broker replies, never their attachments, with a per-person off switch and a retention period |
 
 ### Isolation rules
@@ -547,7 +549,7 @@ Upstream marks a reminder as made when it writes it, and a request as `answered`
 4. **Run history:** recent jobs per person with outcome, so a stalled person is obvious without reading logs.
 5. **Empty and error states** that explain what is happening and what to do. A paused person shows why and offers the fix.
 6. **Plain wording.** Upstream state names appear only in a details view.
-7. **Freshness.** The read model updates after every job, and the page shows when it was last updated.
+7. **Freshness.** The read model updates after every job, and the page shows when it was last updated. A record that is missing, damaged or older than what the app read before never empties or changes the list: the log says why, and the page keeps its earlier date.
 8. **Sent log:** for each person, every letter and notice actually sent, with recipient, date, subject and full text, taken from upstream's request records and the mail queue, so the user can see exactly what went out in their name.
 9. **Audit view:** the owner can see the audit trail for their people (logins, mailbox changes, approvals, sharing).
 
