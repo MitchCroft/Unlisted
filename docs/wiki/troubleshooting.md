@@ -938,6 +938,7 @@ This does not depend on the system. The app also stops where it could limit jobs
    ```
 
    - If your lines under `environment:` begin with `-`, write `- SECRET_KEY=${UNLISTED_SECRET_KEY}`.
+   - If there is a line for `SECRET_KEY` without a value already, write the new one in its place. Docker refuses two of them.
    - If the file comes in through a line under `volumes:`, take out that line.
    - If something else is under `secrets:` or `volumes:`, leave it there. If nothing is left, take that word out as well, or Docker refuses the file.
 
