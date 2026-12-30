@@ -1,0 +1,59 @@
+name: Dependency audit
+
+# Asks npm whether the packages in package-lock.json have known weaknesses. It fails when a package that
+# the app runs with has one that is high or critical. Those used only in development are in the summary.
+# Keep it out of the required checks, so that a new finding never blocks work that has nothing to do with
+# it. What to do when it fails is in docs/agents/workflow.md.
+on:
+  schedule:
+    - cron: '41 17 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - package-lock.json
+      - .github/workflows/audit.yml
+      - packages/repo-automation/src/audit/**
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # For a pull request, the commit before is what the main branch has now.
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # Nothing is installed: npm needs only the lock file and the package.json files, and the last step
+      # needs only Node. So no code of the packages that are checked runs here.
+      - name: Ask npm about the packages
+        run: |
+          ask() {
+            for pause in 0 60 180; do
+              sleep "$pause"
+              # npm fails both when it finds something and when it gets no answer. The next step tells
+              # these apart, so only the second one is tried again.
+              npm audit --package-lock-only --json "${@:2}" > "$RUNNER_TEMP/$1.json" || true
+              if jq --exit-status 'has("vulnerabilities")' "$RUNNER_TEMP/$1.json" > /dev/null; then return; fi
+            done
+          }
+          ask run-time --omit=dev
+          ask all
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # npm needs the folders of the workspaces too. Without them it finds nothing at all.
+            git worktree add --detach "$RUNNER_TEMP/main" HEAD^1
+            cd "$RUNNER_TEMP/main"
+            ask before --omit=dev
+          fi
+      - name: Report
+        run: |
+          reports=("$RUNNER_TEMP/run-time.json" "$RUNNER_TEMP/all.json")
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then reports+=("$RUNNER_TEMP/before.json"); fi
+          node packages/repo-automation/src/audit/dependency-audit.ts "${reports[@]}"
