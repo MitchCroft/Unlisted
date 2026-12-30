@@ -1,0 +1,83 @@
+name: Dependency audit
+
+# Asks npm whether the packages in package-lock.json have known weaknesses. It fails when a package that
+# the app runs with has one that is high or critical. Those used only in development are in the summary.
+# Every day would be too many messages, so it fails when a finding is new, and then once a week.
+# Keep it out of the required checks, so that a new finding never blocks work that has nothing to do with
+# it. What to do when it fails is in docs/agents/workflow.md.
+on:
+  schedule:
+    - cron: '41 17 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - package-lock.json
+      - .github/workflows/audit.yml
+      - packages/repo-automation/src/audit/**
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # For a pull request, the commit before is what the main branch has now.
+          fetch-depth: 2
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # Nothing is installed: npm needs only the lock file and the package.json files, and the last step
+      # needs only Node. So no code of the packages that are checked runs here.
+      - name: Ask npm about the packages
+        run: |
+          ask() {
+            for pause in 0 60 180; do
+              sleep "$pause"
+              # npm fails both when it finds something and when it gets no answer. The next step tells
+              # these apart, so only the second one is tried again.
+              npm audit --package-lock-only --json --fetch-timeout=30000 "${@:2}" > "$1.json" || true
+              if jq --exit-status 'has("vulnerabilities")' "$1.json" > /dev/null; then return; fi
+            done
+            echo "npm gave no answer. The report says so."
+            exit 0
+          }
+          mkdir "$RUNNER_TEMP/now" "$RUNNER_TEMP/before"
+          ask "$RUNNER_TEMP/now/run-time" --omit=dev
+          ask "$RUNNER_TEMP/now/all"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # npm needs the folders of the workspaces too. Without them it finds nothing at all.
+            git worktree add --detach "$RUNNER_TEMP/main" HEAD^1
+            cd "$RUNNER_TEMP/main"
+            ask "$RUNNER_TEMP/before/run-time" --omit=dev
+            ask "$RUNNER_TEMP/before/all"
+          fi
+      # The findings because of which the audit has failed, and when. GitHub keeps the caches of each
+      # branch and of each pull request apart, and gives those of a pull request, also from a fork, to
+      # no run on main. So only main reads and saves this list.
+      - name: Get the list of reported findings
+        if: ${{ github.ref == 'refs/heads/main' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/reported.json
+          key: dependency-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: dependency-audit-
+      - name: Report
+        run: |
+          arguments=("$RUNNER_TEMP/now")
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then arguments+=(--before "$RUNNER_TEMP/before"); fi
+          if [ "$GITHUB_REF" = refs/heads/main ]; then arguments+=(--reported "$RUNNER_TEMP/reported.json"); fi
+          node packages/repo-automation/src/audit/dependency-audit.ts "${arguments[@]}"
+      # Also after a failure, because that is what has to be known tomorrow. A cache cannot be changed,
+      # so each run saves its own.
+      - name: Save the list of reported findings
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/reported.json
+          key: dependency-audit-${{ github.run_id }}-${{ github.run_attempt }}
