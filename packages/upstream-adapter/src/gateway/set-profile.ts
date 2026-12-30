@@ -1,6 +1,6 @@
 import { UpstreamError, type PersonProfile } from '@unlisted/core';
+import { askFirst } from './decisions-upstream.js';
 import type { PersonJob } from './job.js';
-import { accepted } from './refusal.js';
 
 /** Upstream also rewrites what has not gone in the same call (`tracker.redraft`). */
 export async function setProfile(job: PersonJob, profile: PersonProfile): Promise<void> {
@@ -20,5 +20,7 @@ export async function setProfile(job: PersonJob, profile: PersonProfile): Promis
     country: profile.country ?? '',
     place,
   };
-  await job.run(async (upstream) => accepted(await upstream.callTool('fdb_setup', details)));
+  // After an update this call also takes in the new broker list. `fdb_status` before it would do that
+  // too, but it leaves an empty record for a new person whose details are then refused.
+  await job.run((upstream) => askFirst(upstream, 'fdb_setup', details));
 }

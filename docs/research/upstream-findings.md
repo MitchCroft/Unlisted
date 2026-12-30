@@ -146,7 +146,18 @@ What the app has to know before it changes one letter. Covered by the contract s
 - **`fdb_forms` cannot only list:** each call also writes new form sheets, at least one. It writes none when `match` fits no name, and lists all forms that wait all the same. The app uses a control character, which a name cannot have.
 - **`fdb_import_brokers` makes a record for somebody without details,** with `profile: null` and the whole list. The other tools then refuse with "Tell me who you are first".
 - **Each of these tools saves once, at its end.** A job that was stopped at any moment left the record as it was before the call or as it is after it, and never in between.
-- **Only `cppa.ca.gov` is asked.** Writing letters, forms and reminders, both decisions, form reports and pasted replies looked up no other server, also with mail settings of upstream itself in the folder. It waits up to 60 seconds for each address of that server (read), and only then goes on with the list that it came with. `fdb_import_brokers` asks every time, and the other tools only when the list is older than the release. The app stops the call after 5 minutes. Then nothing is saved, and the job fails with a reason that names the registry.
+- **Only `cppa.ca.gov` is asked.** Writing letters, forms and reminders, both decisions, form reports and pasted replies looked up no other server, also with mail settings of upstream itself in the folder. `fdb_import_brokers` asks every time, and the other tools only when the list is older than the release.
+
+### A registry that does not answer
+
+Tested in `decisions-live-upstream.test.ts` in `packages/upstream-adapter/src/gateway`, with a stand-in that has seven addresses and drops every connection, as a firewall does. In the test a minute is a second.
+
+- **Upstream waits 60 seconds for each address of `cppa.ca.gov`, one after the other,** and then goes on with the list that it came with. That works for a new person too. The 60 seconds are read, and the number of addresses that the server has is not known: nobody has looked, because our tests never contact it.
+- **A refused connection ends the wait at once** (tried by hand), and so does a name that cannot be looked up.
+- **Nothing is saved until then.** When the call is stopped before, the record is as it was, and a new process with the same list writes letters, forms and reminders without asking.
+- **A list from before an update makes any tool ask first,** with the same wait. `fdb_status` is enough to bring it up to date, also from the shipped list. After that no other tool asks.
+- **`fdb_setup` waits too** when it is the first call after an update, and takes in the new list in the same call. So the app gives that call the longer limit and makes no `fdb_status` first: for a person without a record, `fdb_status` saves an empty one, and that stays when `fdb_setup` then refuses the details (tried by hand).
+- What the app does then is in the design, under "Network and reverse proxy".
 
 ## 6. Sending address (`alias_domain`)
 

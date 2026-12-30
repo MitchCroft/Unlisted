@@ -1,5 +1,8 @@
 import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, Server, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /** All data is synthetic. */
@@ -109,13 +112,102 @@ describe('[error-codes] a start that failed', { timeout: 30_000 }, () => {
   });
 
   it('names the general code for a problem that nobody thought of', async () => {
-    vi.spyOn(Server.prototype, 'listen').mockImplementation(function (this: Server) {
-      process.nextTick(() => this.emit('error', new Error('another problem')));
-      return this;
-    });
+    failToListenWith(new Error('another problem'));
     const { exitCode, lines } = await run({});
     expect(exitCode).toBe(1);
-    expect(lines).toEqual([opening, notStarted('', 'APP-01')]);
+    expect(lines).toEqual([opening, expect.objectContaining({ problemCode: 'APP-01' })]);
+  });
+});
+
+/** What the port gives instead of an answer. The text and the fields stand for an address or a value. */
+function failToListenWith(error: Error): void {
+  vi.spyOn(Server.prototype, 'listen').mockImplementation(function (this: Server) {
+    process.nextTick(() => this.emit('error', error));
+    return this;
+  });
+}
+
+describe('[logging] a start that failed', { timeout: 30_000 }, () => {
+  const MARKER = 'made-up-marker';
+
+  it.each([
+    ['of the settings', { PORT: '0' }, 'PORT must be a whole number from 1 to 65535', 'START-07'],
+    ['of the database', { DATABASE_URL: refusedAddress }, 'DATABASE_URL must be', 'START-15'],
+  ])('gives the app’s own words %s, and nothing else', async (_what, env, reason, code) => {
+    const { lines } = await run({ ...env, LOG_LEVEL: 'error' });
+    expect(lines).toEqual([notStarted(reason, code)]);
+  });
+
+  it('gives the class and the code of an error from the database, without its words', async () => {
+    const folder = await mkdtemp(join(tmpdir(), MARKER));
+    try {
+      const { exitCode, output, lines } = await run({ DATABASE_URL: `sqlite:${folder}` });
+      expect(exitCode).toBe(1);
+      expect(lines).toEqual([
+        opening,
+        {
+          level: 'error',
+          message: 'Unlisted server did not start',
+          error: 'Error',
+          code: 'EISDIR',
+          reason:
+            'The database cannot be opened (EISDIR). Check DATABASE_URL, and that the user the ' +
+            'server runs as can reach and change the database.',
+          problemCode: 'START-09',
+        },
+      ]);
+      expect(output).not.toContain(MARKER);
+    } finally {
+      await rm(folder, { recursive: true });
+    }
+  });
+
+  it('gives the class and the code of an error from the port, without its words', async () => {
+    failToListenWith(
+      Object.assign(new Error(`listen EMFILE ${MARKER}`), {
+        code: 'EMFILE',
+        syscall: 'listen',
+        address: MARKER,
+      }),
+    );
+    const { exitCode, output, lines } = await run({});
+    expect(exitCode).toBe(1);
+    expect(lines).toEqual([
+      opening,
+      {
+        level: 'error',
+        message: 'Unlisted server did not start',
+        error: 'Error',
+        code: 'EMFILE',
+        reason: 'The server cannot listen (EMFILE). Check LISTEN_ADDRESS and PORT',
+        problemCode: 'START-14',
+      },
+    ]);
+    expect(output).not.toContain(MARKER);
+  });
+
+  it.each([
+    [
+      'with a code',
+      Object.assign(new RangeError(MARKER), { code: 'EMADEUP' }),
+      { code: 'EMADEUP' },
+    ],
+    ['without a code', new RangeError(MARKER, { cause: new Error(MARKER) }), {}],
+  ])('gives only the kind of an error that nobody thought of, %s', async (_what, thrown, code) => {
+    failToListenWith(Object.assign(thrown, { reason: MARKER, name: MARKER }));
+    const { exitCode, output, lines } = await run({});
+    expect(exitCode).toBe(1);
+    expect(lines).toEqual([
+      opening,
+      {
+        level: 'error',
+        message: 'Unlisted server did not start',
+        error: 'RangeError',
+        ...code,
+        problemCode: 'APP-01',
+      },
+    ]);
+    expect(output).not.toContain(MARKER);
   });
 });
 

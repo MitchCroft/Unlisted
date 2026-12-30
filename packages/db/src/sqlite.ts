@@ -1,5 +1,11 @@
 import { chmodSync, realpathSync, statSync } from 'node:fs';
-import type { AccessRepository, Clock, Logger } from '@unlisted/core';
+import {
+  ProblemError,
+  describeError,
+  type AccessRepository,
+  type Clock,
+  type Logger,
+} from '@unlisted/core';
 import Database from 'better-sqlite3';
 import { sql } from 'drizzle-orm';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
@@ -112,9 +118,11 @@ function lockStart(path: string, timeout: number): () => void {
   } catch (error) {
     lock.close();
     if (!(error instanceof Database.SqliteError) || error.code !== 'SQLITE_BUSY') throw error;
-    throw new Error('Another process is still starting on the same database. Try again later.', {
-      cause: error,
-    });
+    throw new ProblemError(
+      'START-17',
+      'Another process is still starting on the same database. Try again later.',
+      describeError(error),
+    );
   }
   return () => {
     lock.close();
@@ -182,7 +190,8 @@ function migrateSafely(
     // Checked at every start, so that the app never runs on data that something else has broken.
     const broken = brokenReferences(client);
     if (broken.length > 0) {
-      throw new Error(
+      throw new ProblemError(
+        'START-20',
         `The database has broken references in: ${broken.join(', ')}. ` +
           'Restore the backup taken before the last upgrade.',
       );
@@ -229,17 +238,17 @@ function applyMigrations(
     // references, so they are no reason to stop before it.
     const brokenBefore = brokenReferences(client);
     if (brokenBefore.length === 0) {
-      throw new Error(
+      throw new ProblemError(
+        'START-20',
         `The upgrade would leave broken references in: ${broken.join(', ')}. It was undone, so ` +
           'the database is as it was. Run the version of Unlisted that you used before.',
-        { cause: error },
       );
     }
-    throw new Error(
+    throw new ProblemError(
+      'START-20',
       `The database already had broken references in: ${brokenBefore.join(', ')}. The upgrade was ` +
         'undone, so the database is as it was, but earlier versions of Unlisted refuse it too. ' +
         'Restore a backup from before the references broke; the copy made for this upgrade has them.',
-      { cause: error },
     );
   }
 }

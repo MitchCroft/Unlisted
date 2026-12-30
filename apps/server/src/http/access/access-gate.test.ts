@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FastifyContextConfig, FastifyInstance } from 'fastify';
-import { AccessService, asAccountId, asPersonId, type Actor } from '@unlisted/core';
+import { AccessService, ProblemError, asAccountId, asPersonId, type Actor } from '@unlisted/core';
 import {
   FakeAccessRepository,
   FakeClock,
@@ -625,6 +625,43 @@ describe('[isolation-rule-2] a route added too late is never served', () => {
       }
     }
     expect([...statuses].sort()).toEqual([401, 404]);
+  });
+});
+
+describe('[logging] a route that stops the start', () => {
+  const problemWith = async (add: (app: FastifyInstance) => void): Promise<unknown> => {
+    const { app } = setup();
+    try {
+      add(app);
+      await app.ready();
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  };
+
+  // The log shows no message that is not marked so. Whoever adds a route has to read these.
+  it.each<[string, (app: FastifyInstance) => void, string]>([
+    ['is not declared', (app) => app.get('/made-up', () => 'x'), 'GET /made-up'],
+    [
+      'is there already',
+      (app) => app.get('/healthz', { config: { access: 'public' } }, () => 'x'),
+      'GET /healthz was already added',
+    ],
+    [
+      'comes too late',
+      (app) => {
+        app.addHook('onReady', () => {
+          app.get('/late', { config: { access: 'public' } }, () => 'x');
+          return Promise.resolve();
+        });
+      },
+      '/late was added after the start-up check of routes',
+    ],
+  ])('says so in the app’s own words: it %s', async (_what, add, words) => {
+    const error = await problemWith(add);
+    expect(error).toBeInstanceOf(ProblemError);
+    expect(String(error)).toContain(words);
   });
 });
 

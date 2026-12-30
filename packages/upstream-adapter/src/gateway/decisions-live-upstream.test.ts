@@ -49,6 +49,8 @@ const ALPHA: Broker = {
 const BRAVO: Broker = { name: 'Bravo Synthetic', email: 'privacy@bravo.example.org' };
 
 const DECISIONS = ['setAside', 'markSent'] as const;
+/** What a person can change their details to. */
+const NEW_DETAILS = { name: 'Zoë Newname', email: 'zoe@example.org', place: 'australia' };
 /** What a person types for the same decision. */
 const COMMANDS = { setAside: 'skip', markSent: 'sent' } as const;
 
@@ -86,6 +88,41 @@ import time, urllib.request
 urllib.request.urlopen = lambda *_, **__: time.sleep(600)
 `;
 
+/**
+ * The registry has seven addresses, and none answers. Upstream waits a second for each instead of a
+ * minute. The queue of each is full, so the system drops whoever comes next, as a firewall does.
+ */
+const SILENT_ADDRESSES = `
+import socket, urllib.request
+
+waiting, addresses = [], []
+for _ in range(7):
+    server = socket.create_server(('127.0.0.1', 0), backlog=0)
+    waiting += [server, socket.create_connection(server.getsockname())]
+    addresses.append((socket.AF_INET, socket.SOCK_STREAM, 6, '', server.getsockname()))
+
+look_up, ask = socket.getaddrinfo, urllib.request.urlopen
+socket.getaddrinfo = lambda host, *rest, **more: (
+    addresses if host == 'cppa.ca.gov' else look_up(host, *rest, **more))
+urllib.request.urlopen = lambda *what, timeout: ask(*what, timeout=timeout / 60)
+`;
+
+/** The registry answers with a list of its own. */
+const ANSWERING_REGISTRY = `
+import io, urllib.request
+
+class Answer(io.BytesIO):
+    headers = {}
+
+lines = ['Broker ID,Data broker name,Primary contact email,Data broker primary website,'
+         'How consumers can exercise their rights']
+for number in range(9000, 9200):
+    site = f'registry-{number}.example.org'
+    lines.append(f'{number},Synthetic {number},privacy@{site},https://{site},')
+urllib.request.urlopen = lambda *_, **__: Answer('\\n'.join(lines).encode())
+`;
+const FROM_THE_REGISTRY = 'ca-9000';
+
 /** The person's record with the folder and the times left out, which are never the same twice. */
 function comparable({ home, savedState }: Person): unknown {
   return JSON.parse(savedState.replaceAll(home, 'HOME'), (_key, value: unknown) =>
@@ -102,6 +139,8 @@ describe
       let upstream: Installation;
       let onFullDisk: Installation;
       let withoutRegistry: Installation;
+      let silentAddresses: Installation;
+      let withRegistry: Installation;
       let watched: Installation;
       let logs: string;
 
@@ -111,20 +150,34 @@ describe
         upstream = installUpstream(directory);
         onFullDisk = installUpstream(directory, DISK_FULL);
         withoutRegistry = installUpstream(directory, SILENT_REGISTRY);
+        silentAddresses = installUpstream(directory, SILENT_ADDRESSES);
+        withRegistry = installUpstream(directory, ANSWERING_REGISTRY);
         watched = installUpstream(directory, watching(join(logs, 'asked')));
       });
       afterAll(() => {
-        for (const { remove } of [upstream, onFullDisk, withoutRegistry, watched]) remove();
+        const others = [onFullDisk, withoutRegistry, silentAddresses, withRegistry, watched];
+        for (const { remove } of [upstream, ...others]) remove();
         rmSync(logs, { recursive: true });
       });
 
-      /** `onCall` is told about each call to upstream just after it began, and can end it earlier. */
+      /**
+       * `onCall` is told about each call to upstream just after it began, and can end it earlier. With
+       * `minutesAsSeconds`, a limit that the gateway sets itself is a sixtieth.
+       */
       function gatewayFor(
         { home }: Person,
         { python } = upstream,
         onCall: (tool: string) => void = () => undefined,
-        { logger = new RecordingLogger(), ...limit }: CallOptions & { logger?: Logger } = {},
+        {
+          logger = new RecordingLogger(),
+          minutesAsSeconds = false,
+          ...limit
+        }: CallOptions & { logger?: Logger; minutesAsSeconds?: boolean } = {},
       ): UpstreamGateway {
+        const limited = (options: CallOptions = {}): CallOptions =>
+          minutesAsSeconds && options.timeoutMs !== undefined
+            ? { timeoutMs: options.timeoutMs / 60 }
+            : { ...options, ...limit };
         const client = new UpstreamMcpClient({
           command: upstreamMcpCommand(python),
           logger,
@@ -139,7 +192,7 @@ describe
                   work({
                     listTools: () => session.listTools(),
                     callTool: (tool, args, options) => {
-                      const answer = session.callTool(tool, args, { ...options, ...limit });
+                      const answer = session.callTool(tool, args, limited(options));
                       onCall(tool);
                       return answer;
                     },
@@ -157,6 +210,9 @@ describe
       const outdate = (zoe: Person): void => {
         zoe.editState((state) => Object.assign(state, { lists: 'of an older version' }));
       };
+
+      /** Which release the person's list is from. */
+      const listsOf = (zoe: Person): unknown => (zoe.rawState() as { lists?: unknown }).lists;
 
       /** The person's list is from before anybody knew that these addresses are not read. */
       function useDeadAddresses(zoe: Person): void {
@@ -351,7 +407,7 @@ describe
         },
       );
 
-      it.for([...DECISIONS, 'prepare'] as const)(
+      it.for([...DECISIONS, 'prepare', 'setProfile'] as const)(
         '%s says so when the public registry does not answer, and changes nothing',
         async (method, test) => {
           const zoe = await Person.create(upstream.python, test.onTestFinished, {
@@ -364,10 +420,13 @@ describe
           );
           const [letter] = (await gatewayFor(zoe).readRecord(person)).waiting;
           if (letter === undefined) throw new Error('Expected a letter');
-          const act = (gateway: UpstreamGateway): Promise<unknown> =>
-            method === 'prepare'
+          const act = (gateway: UpstreamGateway): Promise<unknown> => {
+            if (method === 'setProfile')
+              return gateway.setProfile(person, NEW_DETAILS, NEVER_STOPS);
+            return method === 'prepare'
               ? gateway.prepare(person, { brokers: 'all', letters: 1, forms: 0 }, NEVER_STOPS)
               : gateway[method](person, letter, NEVER_STOPS);
+          };
           outdate(zoe);
           const before = zoe.savedState;
 
@@ -377,11 +436,151 @@ describe
             name: 'UpstreamError',
             problem: 'not-finished',
             message: expect.stringContaining('cppa.ca.gov') as string,
+            problemCode: 'BROKERS-01',
           });
           expect(zoe.savedState).toBe(before);
           // It works once the registry answers, or says that it cannot be reached.
           await act(gatewayFor(zoe));
           expect(zoe.savedState).not.toBe(before);
+        },
+      );
+
+      const toolsIn = ({ entries }: RecordingLogger): unknown[] =>
+        entries.filter(({ level }) => level === 'info').map(({ fields }) => fields['tool']);
+      const problemsIn = ({ entries }: RecordingLogger): unknown[] =>
+        entries.filter(({ level }) => level !== 'info');
+      const ONE_LETTER = { brokers: 'all', letters: 1, forms: 0 } as const;
+      const WROTE_ONE = { letters: 1, forms: 0, reminders: 0 };
+
+      describe.concurrent('[contract-tests] when the public registry never answers', () => {
+        /** Upstream needs 7 seconds for the registry, where the gateway gives it 5 or 15. */
+        const silentFor = (
+          zoe: Person,
+          others: CallOptions = {},
+        ): readonly [gateway: UpstreamGateway, logger: RecordingLogger] => {
+          const logger = new RecordingLogger();
+          const limits = { ...others, logger, minutesAsSeconds: true };
+          return [gatewayFor(zoe, silentAddresses, undefined, limits), logger];
+        };
+        /** The one entry about a job that went on with the list that was there. */
+        const WENT_ON = {
+          level: 'warn',
+          message: 'Upstream job failed',
+          fields: {
+            failure: 'not-finished',
+            reason: expect.stringMatching(
+              /5 minutes in fdb_import_brokers.*cppa\.ca\.gov.*goes on with the list that is there/,
+            ) as string,
+            problemCode: 'BROKERS-01',
+          },
+        };
+
+        it('[logging] a person who has a list gets letters, forms and reminders all the same, and the log says so once', async (test) => {
+          const zoe = await Person.create(upstream.python, test.onTestFinished, {
+            profile: { name: 'Marker Person', email: 'marker@example.org' },
+          });
+          await gatewayFor(zoe).prepare(person, ONE_LETTER, NEVER_STOPS);
+          const [late] = (await gatewayFor(zoe).readRecord(person)).waiting;
+          if (late === undefined) throw new Error('Expected a letter');
+          await gatewayFor(zoe).markSent(person, late, NEVER_STOPS);
+          zoe.editState(({ requests }) => {
+            Object.assign(requests[late.ref] ?? {}, { sent_at: 1, due_at: 2 });
+          });
+
+          const [silent, logger] = silentFor(zoe);
+          expect(
+            await silent.prepare(person, { brokers: 'all', letters: 2, forms: 1 }, NEVER_STOPS),
+          ).toEqual({ letters: 2, forms: 1, reminders: 1 });
+
+          const { requests, waiting } = await silent.readRecord(person);
+          expect(requests.map(({ state }) => state)).toEqual(['sent', 'draft', 'draft', 'draft']);
+          expect(waiting.map(({ kind }) => kind)).toEqual([
+            'reminder',
+            'first-letter',
+            'first-letter',
+          ]);
+          expect(problemsIn(logger)).toEqual([WENT_ON]);
+          const text = JSON.stringify(logger.entries);
+          expect(text).not.toMatch(/marker/i);
+          for (const personal of [zoe.home, person, ...requests.map(({ ref }) => ref)]) {
+            expect(text).not.toContain(personal);
+          }
+        });
+
+        it('a new person gets letters, because upstream has a minute for each address of the registry', async (test) => {
+          const zoe = await Person.create(upstream.python, test.onTestFinished);
+          const [silent, logger] = silentFor(zoe);
+          expect(await silent.prepare(person, ONE_LETTER, NEVER_STOPS)).toEqual(WROTE_ONE);
+          expect(problemsIn(logger)).toEqual([]);
+        });
+
+        it.for(DECISIONS)('%s is done as the first job after an update', async (decide, test) => {
+          const zoe = await Person.create(upstream.python, test.onTestFinished);
+          await gatewayFor(zoe).prepare(person, ONE_LETTER, NEVER_STOPS);
+          const lists = listsOf(zoe);
+          outdate(zoe);
+          const [silent, logger] = silentFor(zoe);
+          const [letter] = (await silent.readRecord(person)).waiting;
+          if (letter === undefined) throw new Error('Expected a letter');
+          await silent[decide](person, letter, NEVER_STOPS);
+          expect((await silent.readRecord(person)).waiting).toEqual([]);
+          expect(listsOf(zoe)).toBe(lists);
+          expect(problemsIn(logger)).toEqual([]);
+        });
+
+        it('letters are written in the first job after an update, from the new list', async (test) => {
+          const zoe = await Person.create(upstream.python, test.onTestFinished);
+          await gatewayFor(zoe).prepare(person, ONE_LETTER, NEVER_STOPS);
+          const lists = listsOf(zoe);
+          outdate(zoe);
+          const [silent, logger] = silentFor(zoe);
+          expect(await silent.prepare(person, ONE_LETTER, NEVER_STOPS)).toEqual(WROTE_ONE);
+          expect(listsOf(zoe)).toBe(lists);
+          expect(problemsIn(logger)).toEqual([WENT_ON]);
+        });
+
+        it('a change of details is done as the first job after an update, and the letter that waits has them', async (test) => {
+          const zoe = await Person.create(upstream.python, test.onTestFinished);
+          await gatewayFor(zoe).prepare(person, ONE_LETTER, NEVER_STOPS);
+          const lists = listsOf(zoe);
+          outdate(zoe);
+          // The client gives any other call two minutes.
+          const [silent, logger] = silentFor(zoe, { timeoutMs: 2_000 });
+          const [before] = (await silent.readRecord(person)).waiting;
+          if (before === undefined) throw new Error('Expected a letter');
+          await silent.setProfile(person, NEW_DETAILS, NEVER_STOPS);
+          const [after, ...more] = (await silent.readRecord(person)).waiting;
+          expect(more).toEqual([]);
+          expect(before.text).toContain('Full legal name: Zoë Example\n');
+          const renamed = (text: string): string =>
+            text.replaceAll('Zoë Example', NEW_DETAILS.name);
+          const { subject, text } = before;
+          expect(after).toEqual({ ...before, subject: renamed(subject), text: renamed(text) });
+          expect(listsOf(zoe)).toBe(lists);
+          expect(toolsIn(logger)).toEqual(['fdb_setup']);
+          expect(problemsIn(logger)).toEqual([]);
+        });
+      });
+
+      it.for(['refuses', 'answers'] as const)(
+        '[contract-tests] a registry that %s is asked once, in one process, and leaves no warning',
+        async (does, test) => {
+          const zoe = await Person.create(upstream.python, test.onTestFinished);
+          const installation = does === 'answers' ? withRegistry : upstream;
+          // A new person, somebody with a list, and the first job after an update.
+          for (const change of [undefined, undefined, outdate]) {
+            change?.(zoe);
+            const logger = new RecordingLogger();
+            const gateway = gatewayFor(zoe, installation, undefined, { logger });
+            expect(await gateway.prepare(person, ONE_LETTER, NEVER_STOPS)).toEqual(WROTE_ONE);
+            expect(problemsIn(logger)).toEqual([]);
+            expect(toolsIn(logger)).toEqual([
+              'fdb_import_brokers',
+              'fdb_write_letters',
+              'fdb_chase',
+            ]);
+          }
+          expect(FROM_THE_REGISTRY in zoe.rawState().brokers).toBe(does === 'answers');
         },
       );
 
