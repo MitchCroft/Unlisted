@@ -29,6 +29,7 @@ A change or a consent also names the version that was on the screen. If somebody
 **What the record cannot show.**
 
 - The old details are not kept. The record says that somebody agreed to version 1 and when, and not what version 1 said. What letters said is in the person's folder.
+- So the app cannot notice one kind of damage: a wrong version that makes an old consent fit the details as they are now, when nobody has agreed to later ones. That is so when the version of the details went back to the one that was agreed to, or when the version of a consent became the current one. The old consent then counts, although nobody agreed to these details.
 - Once an account is deleted, "who" is only its random id. Nothing says any more whose account that was.
 - Deleting a person deletes their consents too. After that, nobody can show that there was one.
 

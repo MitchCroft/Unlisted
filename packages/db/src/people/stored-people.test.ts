@@ -137,7 +137,7 @@ describe.each([
     });
   });
 
-  it('never counts for other details when nothing but the version of the details went back', async () => {
+  it('never counts for other details when only the version of the details went back and there is a consent to the later ones', async () => {
     await withAnn(async (database) => {
       const repository = createPersonRepository(database);
       const { profile } = newPerson(ann);
@@ -572,9 +572,10 @@ describe('[isolation-rule-2] damage in who may see a person', () => {
     ['the id', BYTES_IN_ID, 'person.id', [owner, helper, viewer]],
     ['the owner', BYTES_IN_OWNER, 'person.owner_account_id', [owner, helper, viewer]],
     ['the right', rightOf(helper, BYTES), 'person_access.rights', [helper]],
+    ['an unknown right', rightOf(helper, sql`'owner'`), 'person_access.rights', [helper]],
     [
-      'a right that the app does not know',
-      rightOf(helper, sql`'owner'`),
+      'a right with the name of something that every object has',
+      rightOf(helper, sql`'constructor'`),
       'person_access.rights',
       [helper],
     ],
