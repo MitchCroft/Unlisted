@@ -11,7 +11,7 @@ const runClassifier = (directory: string, texts: readonly string[]) =>
 
 // A made-up package with upstream's name and shape stands in for the real one, which
 // live-upstream.test.ts runs.
-describe.skipIf(machine === undefined)(
+describe.skipIf(!machine?.landlock)(
   '[reply-corpus] runClassifier (skipped without the sandbox)',
   () => {
     let directory: string;

@@ -179,7 +179,7 @@ describe.skipIf(landlock === 0)('[isolation-rule-5] two jobs at the same time', 
   });
 });
 
-describe.skipIf(machine === undefined)('[isolation-rule-5] the folder of the package', SLOW, () => {
+describe.skipIf(landlock === 0)('[isolation-rule-5] the folder of the package', SLOW, () => {
   /** Python runs such a file by itself at each start, when the folder is one that it installs into. */
   const ON_EACH_START = "import os; open(os.path.join(os.environ['FDB_HOME'], 'ran'), 'w').close()";
   const FILES = "sorted(os.listdir('.'))";
@@ -213,7 +213,7 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] the folder of the pac
   });
 });
 
-describe.skipIf(machine === undefined)('[failure-contract] a job without limits', SLOW, () => {
+describe.skipIf(landlock === 0)('[failure-contract] a job without limits', SLOW, () => {
   it('does not start when its folder is open to others, and the log says why and names nobody', async () => {
     chmodSync(homeOf('zoe'), 0o755);
     const error = await failureOf(jobFor('zoe', (session) => session.listTools()));
