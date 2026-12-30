@@ -15,11 +15,18 @@ import {
   START,
   addMigration,
   openTestSqlite,
+  ownWords,
   readJournal,
   seedAccounts,
   seedPerson,
   withTempFolder,
 } from './test-support.js';
+
+const BROKEN = ownWords('START-20', 'broken references in: person_access');
+const STILL_STARTING = {
+  ...ownWords('START-17', 'Another process is still starting'),
+  origin: { error: 'SqliteError', code: 'SQLITE_BUSY' },
+};
 
 const alice = asAccountId('account-alice');
 const bob = asAccountId('account-bob');
@@ -190,8 +197,8 @@ describe('[migrations] SQLite start-up', () => {
       await createWithData(setup);
       await addMigration(setup.migrationsFolder, '0001_orphans', ['DELETE FROM person']);
 
-      await expect(setup.open()).rejects.toThrow('broken references in: person_access');
-      await expect(setup.open()).rejects.toThrow('broken references in: person_access');
+      await expect(setup.open()).rejects.toMatchObject(BROKEN);
+      await expect(setup.open()).rejects.toMatchObject(BROKEN);
     });
   });
 
@@ -206,7 +213,9 @@ describe('[migrations] SQLite start-up', () => {
         await openSqlite({ path: setup.path, clock, appVersion, migrationsFolder: newer })
       ).close();
 
-      await expect(setup.open()).rejects.toThrow('newer or different version of Unlisted');
+      await expect(setup.open()).rejects.toMatchObject(
+        ownWords('START-16', 'newer or different version of Unlisted'),
+      );
     });
   });
 });
@@ -372,7 +381,7 @@ describe('[migrations] SQLite with several processes starting at once', () => {
       const clock = new FakeClock(START);
       await expect(
         openSqlite({ path, migrationsFolder, clock, appVersion, lockTimeoutMs: 50 }),
-      ).rejects.toThrow('Another process is still starting');
+      ).rejects.toMatchObject(STILL_STARTING);
       holder.close();
       await (await setup.open()).close();
     });
@@ -401,9 +410,9 @@ describe('[migrations] SQLite with several processes starting at once', () => {
           },
           { timeout: 20_000 },
         );
-        await expect(openSqlite({ path: setup.path, ...APP, lockTimeoutMs: 50 })).rejects.toThrow(
-          'Another process is still starting',
-        );
+        await expect(
+          openSqlite({ path: setup.path, ...APP, lockTimeoutMs: 50 }),
+        ).rejects.toMatchObject(STILL_STARTING);
         const exit = once(child, 'exit');
         child.kill('SIGKILL');
         await exit;

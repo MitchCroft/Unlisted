@@ -4,7 +4,7 @@ import { inspect } from 'node:util';
 import { RecordingLogger } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { openDatabase, parseDatabaseUrl, type AppDatabase } from './open-database.js';
-import { APP, withTempFolder } from './test-support.js';
+import { APP, ownWords, withTempFolder } from './test-support.js';
 
 const open = (url: string): Promise<AppDatabase> =>
   openDatabase({ url, ...APP, logger: new RecordingLogger() });
@@ -30,14 +30,14 @@ describe('[configuration] DATABASE_URL', () => {
   it.each(['', 'sqlite:', 'sqlite://data/unlisted.db', 'mysql://user:synthetic-pass@db/x'])(
     'refuses %j without repeating it, because it may hold a password',
     (url) => {
-      let message = '';
+      let thrown: unknown;
       try {
         parseDatabaseUrl(url);
       } catch (error) {
-        message = String(error);
+        thrown = error;
       }
-      expect(message).toContain('DATABASE_URL must be');
-      expect(message).not.toContain('synthetic-pass');
+      expect(thrown).toMatchObject(ownWords('START-15', 'DATABASE_URL must be'));
+      expect(String(thrown)).not.toContain('synthetic-pass');
     },
   );
 
@@ -77,6 +77,45 @@ describe('[configuration] DATABASE_URL', () => {
       (reason: unknown) => reason,
     );
     const waited = new Promise((resolve) => setTimeout(resolve, 2_000, 'still waiting'));
-    expect(await Promise.race([outcome, waited])).toMatchObject({ code: 'ERR_SOCKET_BAD_PORT' });
+    expect(await Promise.race([outcome, waited])).toMatchObject({
+      ...ownWords('START-15', 'DATABASE_URL has a port that is out of range'),
+      origin: { code: 'ERR_SOCKET_BAD_PORT' },
+    });
+  });
+
+  it.each([
+    [
+      'a part that is not written for an address',
+      'made-up:made/up@db.example.org/x',
+      'TypeError',
+      'ERR_INVALID_URL',
+    ],
+    [
+      'a certificate that is not there',
+      'db.example.org/x?sslrootcert=/made-up.crt',
+      'Error',
+      'ENOENT',
+    ],
+    // Without a certificate the driver refuses this pair, in many words of its own.
+    [
+      'options that do not go together',
+      'db.example.org/x?uselibpqcompat=true&sslmode=verify-ca',
+      'Error',
+      undefined,
+    ],
+    [
+      'an option that the driver does not know',
+      'db.example.org/x?sslnegotiation=made-up',
+      'Error',
+      undefined,
+    ],
+  ])('refuses %s in the app’s own words', async (_what, rest, error, code) => {
+    const thrown: unknown = await open(`postgres://${rest}`).catch((reason: unknown) => reason);
+    expect(thrown).toMatchObject(
+      ownWords('START-15', 'DATABASE_URL begins as it should, but the rest cannot be used'),
+    );
+    expect(thrown).toHaveProperty('origin', code === undefined ? { error } : { error, code });
+    if (code !== undefined) expect(String(thrown)).toContain(`(${code})`);
+    expect(inspect(thrown, { depth: null, showHidden: true })).not.toMatch(/made|example|WARNING/);
   });
 });
