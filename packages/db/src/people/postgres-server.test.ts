@@ -226,7 +226,7 @@ describe.skipIf(serverUrl === undefined)(
           const wider = { startingSet: 'all', workContacts: true } as const;
           for (let round = 1; round <= ROUNDS; round += 1) {
             const moved = places[round % 2] ?? profile;
-            const [isSaved, isMoved, isNamed] = await Promise.all([
+            const [, isMoved, isNamed] = await Promise.all([
               two.changeSettings(ann, wider, round),
               one.changeProfile(ann, round, { profile: moved }),
               three.changeSettings(ann, { displayName: `Name ${String(round)}` }),
@@ -235,12 +235,11 @@ describe.skipIf(serverUrl === undefined)(
             expect(await three.find(ann)).toEqual({
               ...newPerson(ann, { profile: moved, displayName: `Name ${String(round)}` }),
               owner: undefined,
-              // It was saved before the move, or not at all.
-              startingSet: isSaved ? 'all' : 'people-search',
+              // They were saved before the move, or not at all.
+              startingSet: 'people-search',
               workContacts: false,
               profileVersion: round + 1,
             });
-            await one.changeSettings(ann, { startingSet: 'people-search' });
           }
         }, isolation);
       },

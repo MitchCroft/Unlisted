@@ -54,6 +54,8 @@ const BEN: PersonProfile = {
   place: 'canada_other',
 };
 
+const FEWEST = { startingSet: 'people-search', workContacts: false } as const;
+
 export const consentBy = (givenBy: AccountId, more: Partial<NewConsent> = {}): NewConsent => ({
   givenBy,
   givenAt: at(1),
@@ -409,27 +411,43 @@ export function describePersonRepositoryContract(
         expect(await people.changeSettings(ann, { displayName: 'Ann' }, 2)).toBe(true);
       });
 
-      it('[consent] writes to no sellers of work contacts after a move, until somebody asks again', async () => {
-        const wider = { startingSet: 'all', workContacts: true } as const;
-        await people.changeSettings(ann, wider);
-        const inTown = { ...ANN, city: 'Perth', region: 'Western Australia' };
-        expect(await people.changeProfile(ann, 1, { profile: inTown })).toBe('saved');
-        expect(await found(ann)).toMatchObject({ profile: inTown, ...wider });
-        const abroad = { ...BEN, name: ANN.name };
-        expect(await people.changeProfile(ann, 2, { profile: abroad })).toBe('saved');
-        const moved = { startingSet: 'all', workContacts: false };
-        expect(await found(ann)).toMatchObject({ profile: abroad, ...moved });
-        expect(await people.changeProfile(ann, 3, { profile: ANN })).toBe('saved');
-        expect(await found(ann)).toMatchObject({ profile: ANN, ...moved });
-      });
+      it.each([
+        ['all brokers', { startingSet: 'all', workContacts: false }],
+        ['sellers of work contacts', { startingSet: 'people-search', workContacts: true }],
+        ['both', { startingSet: 'all', workContacts: true }],
+      ] as const)(
+        '[consent] goes back to the fewest companies after a move, and only then: %s',
+        async (_what, wider) => {
+          await people.changeSettings(ann, { ...wider, displayName: 'Mum' });
+          const before = await found(ann);
+          const inTown = { ...ANN, city: 'Perth', region: 'Western Australia' };
+          expect(await people.changeProfile(ann, 1, { profile: inTown })).toBe('saved');
+          const kept = { ...before, profile: inTown, profileVersion: 2, consent: undefined };
+          expect(await found(ann)).toEqual(kept);
+          const abroad = { ...BEN, name: ANN.name };
+          const consent = consentBy(owner);
+          expect(await people.changeProfile(ann, 2, { profile: abroad, consent })).toBe('saved');
+          const moved = {
+            ...kept,
+            ...FEWEST,
+            profile: abroad,
+            profileVersion: 3,
+            consent: { ...consent, profileVersion: 3 },
+          };
+          expect(await found(ann)).toEqual(moved);
+          // The yes was to a number, and that may be another one by now.
+          expect(await people.changeProfile(ann, 3, { profile: ANN })).toBe('saved');
+          expect(await found(ann)).toMatchObject({ profile: ANN, ...FEWEST });
+        },
+      );
 
       it('[consent] never keeps a choice for a place that changes at the same moment', async () => {
         const abroad = { ...BEN, name: ANN.name };
         await Promise.all([
-          people.changeSettings(ann, { workContacts: true }, 1),
+          people.changeSettings(ann, { startingSet: 'all', workContacts: true }, 1),
           people.changeProfile(ann, 1, { profile: abroad }),
         ]);
-        expect(await found(ann)).toMatchObject({ profile: abroad, workContacts: false });
+        expect(await found(ann)).toMatchObject({ profile: abroad, ...FEWEST });
       });
 
       it('[consent] counts the one that was added last, whatever the clock said, and keeps all', async () => {

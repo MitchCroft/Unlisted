@@ -766,11 +766,17 @@ describe.each([
         // Nobody can agree before there is something to agree to.
         expect(await repository.addConsent(old, 0, consentBy(owner))).toBe(false);
         const { profile } = newPerson(ann);
+        // The place of the row is in no details, so nobody was told a number of companies for it.
+        expect(profile.place).toBe(row?.jurisdiction);
+        const wider = { startingSet: 'all', workContacts: true } as const;
+        expect(await repository.changeSettings(old, wider, 0)).toBe(true);
         expect(await repository.changeProfile(old, 0, { profile, consent: consentBy(owner) })).toBe(
           'saved',
         );
         expect(await repository.find(old)).toMatchObject({
           displayName: 'Old Example',
+          startingSet: 'people-search',
+          workContacts: false,
           profile,
           profileVersion: 1,
           consent: { profileVersion: 1 },
