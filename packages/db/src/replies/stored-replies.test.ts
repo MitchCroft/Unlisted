@@ -254,14 +254,36 @@ describe.each(databases)('[reply-text] a damaged row in %s', (name, open) => {
     '[retention] loses its text at some point when nobody can tell how old it is (%#)',
     async (value) => {
       await withPeople(open, async (repository, database) => {
-        await repository.add(ann, [mail(reply('r1'))]);
-        await run(database, sql`update reply set stored_at = ${value}, old_noted_at = ${value}`);
+        await repository.add(ann, [mail(reply('r1')), mail(reply('r2'))]);
+        await run(database, sql`update reply set stored_at = ${value}`);
+        await run(database, sql`update reply set old_noted_at = ${value} where id = 'r2'`);
         expect((await repository.find(ann, id('r1')))?.content).toEqual(content());
-        const days: number[] = [];
+        const removed: [day: number, replies: number][] = [];
         for (let day = 1; day <= 200; day += 1) {
-          if ((await repository.removeOld(lookAt(daysLater(day), 100))) > 0) days.push(day);
+          const replies = await repository.removeOld(lookAt(daysLater(day), 100));
+          if (replies > 0) removed.push([day, replies]);
         }
-        expect(days).toEqual([102]);
+        expect(removed).toEqual([[102, 2]]);
+      });
+    },
+  );
+
+  it.each(
+    name === 'SQLite'
+      ? [words, sql.raw('9e15'), sql.raw('-5'), sql.raw('1.5')]
+      : [sql.raw('2147483647'), sql.raw('-5')],
+  )(
+    'does not keep new replies out, or out of order, when its number is wrong (%#)',
+    async (value) => {
+      await withPeople(open, async (repository, database) => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        await run(database, sql`update reply set number = ${value}`);
+        await repository.add(ann, [mail(reply('r9')), mail(reply('r8'))]);
+        await repository.add(ann, [mail(reply('r7'))]);
+        const { replies } = await repository.list(ann);
+        const ids = replies.map((each) => each.id);
+        expect(ids.filter((each) => each !== id('r1'))).toEqual(['r9', 'r8', 'r7']);
+        expect(ids).toHaveLength(4);
       });
     },
   );
@@ -307,22 +329,6 @@ describe('[reply-text] SQLite rows with a value of another type', () => {
       expect(await repository.add(ann, [mail(reply('r3'), mails[0])])).toEqual(['r3']);
     });
   });
-
-  it.each([words, sql.raw('9e15'), sql.raw('-5'), sql.raw('1.5')])(
-    'do not keep new replies out when it is the number of one (%#)',
-    async (value) => {
-      await withPeople(openTestSqlite, async (repository, database) => {
-        await repository.add(ann, [mail(reply('r1'))]);
-        await run(database, sql`update reply set number = ${value}`);
-        await repository.add(ann, [mail(reply('r2')), mail(reply('r3'))]);
-        await repository.add(ann, [mail(reply('r4'))]);
-        const { replies } = await repository.list(ann);
-        const ids = replies.map((each) => each.id);
-        expect(ids.filter((each) => each !== id('r1'))).toEqual(['r2', 'r3', 'r4']);
-        expect(ids).toHaveLength(4);
-      });
-    },
-  );
 
   it('does not take a disk that fails for damage', async () => {
     await withPeople(openTestSqlite, async (repository, database) => {
@@ -374,6 +380,40 @@ describe('[reply-text] two processes of the app on one SQLite file', () => {
           expect(new Set(others)).toEqual(new Set(['SQLITE_BUSY']));
         },
       );
+    });
+  });
+});
+
+describe('[reply-text] a Postgres connection with a stricter isolation level', () => {
+  // The app sets the level for each connection, but a pooler can refuse that (`postgres-isolation.ts`).
+  // A change that had to wait for its turn would then not see what was saved meanwhile.
+  it('does not change how replies are saved', async () => {
+    const postgres = databases.find(([name]) => name === 'Postgres');
+    if (postgres === undefined) throw new Error('Expected a test database');
+    await withPeople(postgres[1], async (repository, database) => {
+      await run(database, sql`set default_transaction_isolation = 'serializable'`);
+      await run(database, sql`create table level (name text primary key)`);
+      await run(
+        database,
+        sql`create function note_level() returns trigger language plpgsql as $$ begin
+          insert into level values (current_setting('transaction_isolation')) on conflict do nothing;
+          return new; end $$`,
+      );
+      for (const table of ['seen_mail', 'reply', 'person']) {
+        const change = sql.raw(`before insert or update on ${table}`);
+        await run(
+          database,
+          sql`create trigger note_level ${change} for each row execute function note_level()`,
+        );
+      }
+      await repository.add(ann, [mail(reply('r1'))]);
+      await repository.markRead(ann, id('r1'), START);
+      await repository.removeOld(lookAt(daysLater(95), 100));
+      await repository.startKeeping(ann);
+      await repository.stopKeeping(ann, 1);
+      const { db } = database as unknown as { readonly db: PostgresDatabase };
+      const levels = await db.execute(sql`select name from level`);
+      expect(levels).toMatchObject({ rows: [{ name: 'read committed' }] });
     });
   });
 });

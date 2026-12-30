@@ -11,7 +11,7 @@
 
 **Each mail once.** `seen_mail` has a mark for each mail that the app has looked at, also for those that are no reply. Upstream never forgets a mail that it has read, so the marks stay as well when the content is deleted. Otherwise the next look would take the same mail for a new one and store its text again. The marks belong to a person, because two people can use one mailbox. A mark is a hash of the mail's id: an id can have 100,000 characters, which no index takes, and the sender chooses it.
 
-A look asks which mails have no mark (`notLookedAt`), fetches those, and saves replies and marks in one step (`add`). If it is cut off before that, the next look does the same work again. If two looks bring the same mail at once, the second one stores nothing. Each reply is in the answer of exactly one `add`, so one event is raised for it.
+A look asks which mails have no mark (`notLookedAt`), fetches those, and saves replies and marks in one step (`add`). If it is cut off before that, the next look does the same work again. If two looks bring the same mail at once, the second one stores nothing. Each reply is in the answer of exactly one `add`, so nobody is told twice. A look that is cut off right after `add` has told nobody yet: #183 has to make up for that.
 
 **The switch.** `person.keeps_replies` is read in the same step in which a reply is saved, and on Postgres a save and a change of the switch take turns. So no text can be left behind by a look that began before the switch went off. The question names how many replies lose their text, and the answer counts only for that many. If one more has come since, the app asks again.
 
@@ -39,6 +39,7 @@ Deleting cannot be undone, and the clock of a computer can be wrong by years. So
 **Consequences.**
 
 - A reply does not point to `request_view`, whose rows come and go. Both go with the person.
+- "Deleted" means that the app cannot show it any more. The database overwrites the place on the disk only later, and older copies and backups still have the text (#384).
 - An older backup brings back what was deleted since: the text, and the switch as it was. The guide to restoring has to say so (#26).
 - A text that could not be fetched stays missing. To fetch it later, the mark would have to lead to the reply. A column can be added for that.
 

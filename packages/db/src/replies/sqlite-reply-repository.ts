@@ -97,16 +97,11 @@ export class SqliteReplyRepository implements ReplyRepository {
           .returning({ mail: seenMail.mail })
           .all(),
       );
-      const { number } = reply;
       const last = tx
-        .select({ number: sql<number | null>`max(${number})` })
+        .select({ number: sql<number | null>`max(${reply.number})` })
         .from(reply)
-        .where(
-          and(
-            eq(reply.personId, personId),
-            sql`typeof(${number}) = 'integer' and ${number} < ${HIGHEST_NUMBER}`,
-          ),
-        )
+        // A text in its place counts as higher than any number, so it is left out as well.
+        .where(and(eq(reply.personId, personId), lt(reply.number, HIGHEST_NUMBER)))
         .get();
       const rows = replyRows(
         personId,

@@ -75,8 +75,8 @@ describe.skipIf(serverUrl === undefined)(
   '[reply-text] real Postgres server',
   { timeout: 60_000 },
   () => {
-    // The second setting is one an operator can choose. A save would then not see what was saved while
-    // it waited for its turn.
+    // An operator can choose a stricter level. A save would then not see what was saved while it waited
+    // for its turn, so the app asks for this one itself.
     it.each(['read committed', 'repeatable read', 'serializable'])(
       'stores a mail once that two processes read at the same moment (%s)',
       async (isolation) => {
