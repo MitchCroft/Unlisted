@@ -47,12 +47,13 @@ describe('[isolation-rule-6] whether a job without limits on files could read th
   });
 
   // A program chooses its own name.
-  it.each(['a) S 9 (b', ') S 0', 'two\nlines'])('is found with the name %j on the way', (name) => {
+  it.each(['a) S 9 (b', ') S 0', 'two\nlines'])('finds the way past the name %j', (name) => {
     const files = processes({
       7: { startedBy: 3, isOpen: false, name },
-      3: { startedBy: 0, isOpen: true },
+      3: { startedBy: 0, isOpen: false },
     });
-    expect(isKeyOpen(7, files)).toBe(true);
+    expect(isKeyOpen(7, files)).toBe(false);
+    expect(files.opened).toEqual(['/proc/7/environ', '/proc/3/environ']);
   });
 
   it('is taken to be so when the way up cannot be followed', () => {

@@ -33,6 +33,8 @@ export const PROBLEM_CODES = {
   // The jobs that write, send and read mail, and the limits that each of them runs in.
   'JOB-01': 'This system cannot limit what a job can do',
   'JOB-02': 'A job cannot be started with its limits',
+  'JOB-03': 'Jobs run with weaker protection',
+  'JOB-04': 'This system cannot limit which ports a job connects to',
 
   // The mailbox that a person has connected.
   'MAILBOX-01': 'The port of a mail server is one that Unlisted or its database uses',
@@ -59,6 +61,8 @@ export const PROBLEM_CODES = {
   'START-19': 'The Postgres database needs a backup before it can be upgraded',
   'START-20': 'Data in the database belongs to something that is gone',
   'START-21': 'A pooler shares the connections to Postgres in a way that Unlisted cannot work with',
+  'START-22': 'JOB_ISOLATION is neither required nor weaker',
+  'START-23': 'With weaker protection, a job could read a file that holds a secret',
 
   // The saved passwords and tokens, and the key that protects them.
   'KEY-01': 'A saved password or token does not open with this SECRET_KEY',

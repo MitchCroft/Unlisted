@@ -19,7 +19,14 @@ export interface AppConfig {
    * everything else takes the visitor's address from the request.
    */
   readonly trustedProxies: readonly AddressRange[];
+  readonly jobIsolation: JobIsolation;
 }
+
+/**
+ * Whether the operator has accepted weaker protection. `weaker` changes nothing where the system can limit
+ * jobs, and there is no word that switches the limits off.
+ */
+export type JobIsolation = 'required' | 'weaker';
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 export type FileReader = (path: string) => string;
@@ -30,7 +37,9 @@ export type FileReader = (path: string) => string;
  * need no real files.
  */
 export function loadConfig(env: Environment, readFile: FileReader = defaultReader): AppConfig {
-  const keyText = secret(env, 'SECRET_KEY', readFile);
+  const jobIsolation = readJobIsolation(env);
+  const sources: Sources = { env, readFile, jobIsolation };
+  const keyText = secret(sources, 'SECRET_KEY');
   const masterKey = Buffer.from(keyText.trim(), 'base64');
   if (masterKey.length !== 32) {
     throw new ProblemError('START-03', 'SECRET_KEY must be 32 bytes, base64 encoded');
@@ -45,14 +54,30 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
     masterKey,
     // Set but empty stays empty, so the start fails instead of quietly using a new, empty database.
     databaseUrl:
-      optionalSecret(env, 'DATABASE_URL', readFile)?.trim() ??
+      optionalSecret(sources, 'DATABASE_URL')?.trim() ??
       env['DATABASE_URL'] ??
       'sqlite:./data/unlisted.db',
     logLevel: level,
     listenAddress: parseListenAddress(optional(env, 'LISTEN_ADDRESS') ?? '0.0.0.0'),
     port: parsePort(optional(env, 'PORT') ?? '3000'),
     trustedProxies: parseTrustedProxies(optional(env, 'TRUSTED_PROXIES')),
+    jobIsolation,
   };
+}
+
+/**
+ * Only the exact word counts, so that nobody gets weaker protection by a slip. Unlike elsewhere, an empty
+ * value is refused too: whoever has left the setting there without a word may think that it says something.
+ */
+export function readJobIsolation(env: Environment): JobIsolation {
+  const value = env['JOB_ISOLATION'];
+  if (value === undefined) return 'required';
+  if (value === 'required' || value === 'weaker') return value;
+  throw new ProblemError(
+    'START-22',
+    'JOB_ISOLATION must be exactly required or weaker, in small letters, without spaces or ' +
+      'quotes. Leave the whole setting out for required: it may not be empty',
+  );
 }
 
 /** Whether it is `https` or `localhost` is for the sign-in to check (#74). */
@@ -137,20 +162,57 @@ function required(env: Environment, name: string): string {
   return value;
 }
 
-function secret(env: Environment, name: string, readFile: FileReader): string {
-  const value = optionalSecret(env, name, readFile);
+/** The settings that hold a secret, in words for a message. */
+const SECRETS = { SECRET_KEY: 'the key', DATABASE_URL: 'the address of the database' } as const;
+type SecretName = keyof typeof SECRETS;
+
+interface Sources {
+  readonly env: Environment;
+  readonly readFile: FileReader;
+  readonly jobIsolation: JobIsolation;
+}
+
+function secret(sources: Sources, name: SecretName): string {
+  const value = optionalSecret(sources, name);
   if (value === undefined) {
     throw new ProblemError('START-01', `${name} or ${name}_FILE is required`);
   }
   return value;
 }
 
-/** The variable itself wins when both are set. */
-function optionalSecret(env: Environment, name: string, readFile: FileReader): string | undefined {
-  const direct = env[name];
-  if (direct !== undefined && direct !== '') return direct;
-  const file = env[`${name}_FILE`];
-  if (file === undefined || file === '') return undefined;
+/**
+ * The variable itself wins when both are set.
+ *
+ * With weaker protection a job could read the file, so it is refused then, also beside the variable. This
+ * does not depend on what the system can do, so the answer is the same at every start.
+ */
+function optionalSecret(
+  { env, readFile, jobIsolation }: Sources,
+  name: SecretName,
+): string | undefined {
+  const file = unlessEmpty(env[`${name}_FILE`]);
+  const canJobsRead = file !== undefined && jobIsolation === 'weaker';
+  // Only the address itself shows whether it is one of Postgres. That of a SQLite file holds no secret.
+  if (canJobsRead && name !== 'DATABASE_URL') throw readableByJobs(name);
+  const value =
+    unlessEmpty(env[name]) ??
+    (file === undefined ? undefined : readSecretFile(name, file, readFile));
+  if (canJobsRead && /^\s*postgres(ql)?:/i.test(value ?? '')) throw readableByJobs(name);
+  return value;
+}
+
+const unlessEmpty = (value: string | undefined) => (value === '' ? undefined : value);
+
+function readableByJobs(name: SecretName): ProblemError {
+  return new ProblemError(
+    'START-23',
+    `JOB_ISOLATION is weaker, so a job could read the file with ${SECRETS[name]}. Put it into the ` +
+      `variable ${name} itself, without ${name}_FILE, and take the file away. Whoever manages Docker ` +
+      'on this computer can then see it',
+  );
+}
+
+function readSecretFile(name: SecretName, file: string, readFile: FileReader): string {
   let code: string;
   try {
     return readFile(file);

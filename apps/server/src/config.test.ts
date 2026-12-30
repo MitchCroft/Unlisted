@@ -472,6 +472,14 @@ describe('[isolation-rule-6] with weaker protection, a job could read a file wit
     expect(JSON.stringify([refused, refused.message, refused.stack])).not.toContain('marker');
   });
 
+  it.each(['postgresql://app@db.example.org/x', ' \nPostgres://app@db.example.org/x'])(
+    'takes %j for an address of Postgres',
+    (address) => {
+      const env = { ...weaker, ...databaseFile, SECRET_KEY: key };
+      expect(failure(env, () => address)).toMatchObject({ problemCode: 'START-23' });
+    },
+  );
+
   it('says so also when the file cannot be read, and does not open the one with the key', () => {
     const refused = failure({ ...weaker, ...keyFile }, () => {
       throw new Error('opened a file');
