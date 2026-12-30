@@ -1,4 +1,4 @@
-# 0013. The mail server is asked before the first letter
+# 0014. The mail server is asked before the first letter
 
 **Status:** accepted, 30 Dec 2026 (#350). The owner chose a small Python script over a mail library for Node, and asked to keep an eye on how upstream sends.
 
@@ -12,23 +12,35 @@
 
 **What it says.** Its answer is a result of the send like any other, with nothing gone and nothing lost.
 
-| The mail server                                                      | The send                                                    |
-| -------------------------------------------------------------------- | ----------------------------------------------------------- |
-| takes one of the companies                                           | goes on                                                     |
-| refuses the sender, or all companies because of its rules            | stops with `sender-refused`                                 |
-| refuses all companies in another way                                 | stops with `addresses-refused`                              |
-| takes nothing for now                                                | stops with `sending-limit` or `refused-for-now`             |
-| refuses the login, has a bad certificate, or cannot be reached       | stops with the reason that upstream would have given        |
-| gives an odd answer, or the script fails                             | stops with `sender-not-checked`, which is no refusal        |
-| cannot be asked, because the person's address has special characters | goes on as it did before this decision, and the log says so |
+| The mail server                                                      | The send                                                               |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| takes one of the companies                                           | goes on                                                                |
+| refuses the sender, or all companies because of its rules            | stops with `sender-refused`                                            |
+| refuses all companies in another way                                 | stops with `addresses-refused`                                         |
+| takes nothing for now                                                | stops with `sending-limit` or `refused-for-now`                        |
+| refuses the login, has a bad certificate, or cannot be reached       | stops with `wrong-password`, `bad-certificate` or `server-unreachable` |
+| gives an odd answer, or the script fails                             | stops with `sender-not-checked`, which is no refusal                   |
+| cannot be asked, because the person's address has special characters | goes on as it did before this decision, and the log says so            |
 
 After a stop the person can send all the same. Then nothing is asked, and the rules for the time after the first letter hold as before.
 
-**The password.** One more program gets it: a script of about 190 lines, in the same sandbox as upstream, with an empty folder of its own and only the port for sending. The password is in the environment of that one process, and nowhere else. The words of the mail server stay in the process too. Only numbers, yes or no, and words from the script come out.
+### What companies that are gone cost
+
+The mail server says yes as soon as it takes one company. The careful rule from #328 stays beside that: **until the mail server has taken a letter, a send ends at the first address that it refuses.** So a person whose first few companies are really gone has to send several times. Measured with the pinned release of the tool, with first letters only, and held by a test (`gateway/send-contract.ts`):
+
+| Companies that are gone, before those that are there | Presses of "send", with "send all the same" where it is offered | Presses when the letters that the result names are set aside |
+| ---------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------ |
+| 4, before 3                                          | 5                                                               | 5, because the result names none                             |
+| 5, before 3                                          | 7: one that asks, one all the same, and then five more          | 2                                                            |
+| 6, before 2                                          | 9                                                               | 3                                                            |
+
+Each press that sends takes one letter to a company that is gone off the list, and no other. Nobody is stuck for good. When the mail server says yes at the second to fifth company, the check knows which ones before it were refused, but the result does not name them. Naming them would make the short way work for four too. The screen should offer to set aside all named letters in one step (#178, #184). That has a price of its own: a company whose letter is set aside is left out from then on, while upstream keeps the page of a company, if it has one, for a letter that was refused.
+
+**The password.** One more program gets it: a script of about 190 lines, in the same sandbox as upstream, with an empty folder of its own. The sandbox allows it two ports: the one for sending, and 53 for looking up the name of the server. Port 443, which every job of upstream gets, is not for it. The password is in the environment of that one process, and nowhere else. The words of the mail server stay in the process too. Only numbers, yes or no, and words from the script come out.
 
 **Limits.** 120 seconds for the whole talk, 64 KB for all that the server says, and after 140 seconds the process is killed.
 
-**What it costs.** One more login for each send. A yes is no promise: a server can refuse the letter itself, or begin to refuse later ([#364](https://github.com/MitchCroft/Unlisted/issues/364)). If the few companies that wait are really gone, the send stops until the person sends all the same or leaves them out.
+**What it costs.** One more login for each send. A yes is no promise: a server can refuse the letter itself, or begin to refuse later ([#364](https://github.com/MitchCroft/Unlisted/issues/364)). If companies that come first are really gone, the person has to send several times, as the table above says.
 
 **Not chosen.**
 

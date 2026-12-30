@@ -399,9 +399,9 @@ Other folders in there stop nothing. If one belongs to another user, the log has
 
 ### MAILBOX-02: The mail server does not accept the username and password
 
-**What it means.** The mail server said no to the sign-in, so nothing went and nothing was read at that moment. If it gave a number, such as 535, it is in `code`. Many providers do not take the password of their website here. They want an app password, which is a long one that they make for one program. App passwords can end when the normal password changes.
+**What it means.** The mail server said no to the sign-in, so nothing went and nothing was read at that moment. If it gave a number, such as 535, it is in `code`. Many providers do not take the password of their website here. They want an app password, which is a long one that they make for one program. App passwords can end when the normal password changes. Another number, such as 550, often means that the provider has closed the account, or has not opened it for programs like Unlisted.
 
-**How to check.** Sign in to the website of the mail provider as usual. If that works, the account is fine, and only the password for programs is wrong or missing. Search the help pages of the provider for "app password".
+**How to check.** Sign in to the website of the mail provider as usual. If that works, most often only the password for programs is wrong or missing. With a number such as 550, look also for a message from the provider about the account. Search the help pages of the provider for "app password".
 
 **How to fix it.** Make a new app password there, and save it in the settings of the mailbox. If the username is wrong, correct that too: most providers want the whole address. Do not try the same password again and again. Some providers lock an account after a few wrong ones.
 
@@ -445,15 +445,15 @@ openssl s_client -starttls smtp -verify_hostname smtp.example.org -connect smtp.
 
 **How to fix it.** Use the address of the mailbox in the person's details. If it has to be another address, add it at the provider first. Many call that an alias, or "send mail as". If the account itself cannot send, ask the provider.
 
-### MAILBOX-07: The mail server refuses the addresses of the companies
+### MAILBOX-07: The mail server does not take the addresses of the companies
 
-**What it means.** The mail server took none of the last addresses that it was asked about. It can be that these companies have given up their addresses. When it is about several of them, the mail server more often refuses everybody, for example because it does not accept the person's own address.
+**What it means.** The mail server took none of the last addresses that it was asked about. Most often it refused them. It can also have given an answer that is neither a clear yes nor a clear no, and `reason` says so then. Unlisted does not send after such an answer, because the letter would be lost. It can be that these companies have given up their addresses. When it is about several of them, the mail server more often refuses everybody, for example because it does not accept the person's own address.
 
 `reason` tells how far it got. If it is about addresses that the server "was asked about", that was before the first letter. Then nothing went and nothing is lost. Otherwise, letters were already going out. Each one that was refused then is off the list and does not go again, and Unlisted names those whose address may well be right.
 
 **How to check.** Write a mail with the website of the provider to somebody you know. If that does not go, it is not about the companies: see MAILBOX-06. If it does go, search the website of one of the companies for its address.
 
-**How to fix it.** If the account is the problem, fix that first and then send again. If only these few addresses are gone, leave out those letters and send the rest. You can also send all the same, without asking the mail server first. Do that only when you know that the account can send. If it cannot, one letter to a company and every reminder and answer that waits can be lost.
+**How to fix it.** If the account is the problem, fix that first and then send again. If only these few addresses are gone, leave out those letters and send the rest. That can take several tries, because Unlisted stops at the first address that is refused until the mail server has taken a letter. Each try takes one of them off the list, and the other letters keep waiting. You can also send all the same, without asking the mail server first. Do that only when you know that the account can send. If it cannot, one letter to a company and every reminder and answer that waits can be lost.
 
 ### MAILBOX-08: The mail server cannot use an address with special characters
 
