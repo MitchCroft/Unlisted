@@ -47,6 +47,8 @@ export function connectPglite(client: PGlite): PostgresConnection {
   let last: Promise<unknown> = Promise.resolve();
   return {
     db,
+    // There is nothing to share.
+    checkSessions: () => Promise.resolve(),
     exclusively: (work) => {
       const run = (): ReturnType<typeof work> => work({ db });
       const result = last.then(run, run);

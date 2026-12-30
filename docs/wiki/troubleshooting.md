@@ -604,6 +604,37 @@ If `reason` names an `ownership` that is missing, or says that the user may not 
 
 **How to fix it.** In the first case, run the version of Unlisted that you used before, and [report the problem](https://github.com/MitchCroft/Unlisted/issues), without names or addresses. In the other two, [go back to a backup](#before-you-go-back-to-a-backup) from before the entries were lost. The copy that the app made for this upgrade has the same fault.
 
+### START-21: A pooler shares the connections to Postgres in a way that Unlisted cannot work with
+
+**What it means.** For Postgres only. A pooler, such as PgBouncer, is a program between apps and Postgres that shares a few connections between many. Unlisted needs one for itself as long as it is connected (`pool_mode = session`). Your pooler gives it to somebody else after each transaction (`pool_mode = transaction` or `statement`). Two starts of the app could then not keep out of each other's way, and one of them would wait for ever. The app has stopped before it changed anything in the database.
+
+**How to check.** For PgBouncer, ask its own console, with a user from its setting `admin_users`. Look at `pool_mode`, at the end of the line with the database and the user of Unlisted:
+
+```sh
+psql "postgres://admin@127.0.0.1:6432/pgbouncer" -c "show pools"
+```
+
+If several poolers share one address, look at each of them. When there are four or more, or only some are in the wrong mode, Unlisted often does not notice. Then there is no code, and a later start can wait for ever: the log stops at `Opening the database`.
+
+**How to fix it.** Do one of these:
+
+- **Set the mode for the database of Unlisted.** Other databases can keep theirs. If several poolers share one address, do this for every one of them. In `pgbouncer.ini`, under `[databases]`, add `pool_mode=session` to its line:
+
+  ```ini
+  [databases]
+  unlisted = host=127.0.0.1 port=5432 dbname=unlisted pool_mode=session
+  ```
+
+  Then let PgBouncer read the file again, and start Unlisted:
+
+  ```sh
+  psql "postgres://admin@127.0.0.1:6432/pgbouncer" -c "reload"
+  ```
+
+  Unlisted has up to 10 connections open at the same time, so `default_pool_size` should be well above that. By itself, it is 20.
+
+- **Connect without the pooler.** Write the host and the port of Postgres itself in `DATABASE_URL`. If you rent the database, your provider may have two addresses: take the one for direct connections, or for the mode session.
+
 ## Saved passwords
 
 ### KEY-01: A saved password or token does not open with this SECRET_KEY
