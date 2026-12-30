@@ -45,6 +45,11 @@ const tools = {
     process.on('SIGINT', () => {});
     tools.linger(id);
   },
+  endlate: (id, args) => {
+    stayBusy();
+    process.stdin.once('end', () => setTimeout(() => process.exit(0), Number(args.after)));
+    say(id, 'done');
+  },
   endbadly: (id, args) => {
     process.stderr.write('Traceback ' + process.env.FDB_SMTP_PASS);
     process.stdin.once('end', () => {

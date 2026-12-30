@@ -10,7 +10,7 @@ const MOST_ERRORS_KEPT = 4_096;
 /** In characters. The largest real answer seen, 500 letters written at once, is 174 thousand. */
 const LARGEST_ANSWER = 16 * 1024 * 1024;
 
-export interface JsonRpcProcessOptions {
+interface JsonRpcProcessOptions {
   /** How long the process gets to end by itself, and again after it was interrupted. */
   readonly stopGraceMs: number;
   /** For what no call can say: how the process ended after the last answer. */
@@ -40,8 +40,6 @@ interface PendingRequest {
  */
 export class JsonRpcProcess {
   private readonly child: ChildProcessWithoutNullStreams;
-  private readonly stopGraceMs: number;
-  private readonly logger: Logger;
   private readonly ended: Promise<BadEnding | undefined>;
   private pending: PendingRequest | undefined;
   private failure: UpstreamMcpError | undefined;
@@ -64,10 +62,8 @@ export class JsonRpcProcess {
     command: SandboxCommand,
     environment: Readonly<Record<string, string>>,
     workingDirectory: string,
-    { stopGraceMs, logger }: JsonRpcProcessOptions,
+    private readonly options: JsonRpcProcessOptions,
   ) {
-    this.stopGraceMs = stopGraceMs;
-    this.logger = logger;
     try {
       this.child = spawn(command.program, command.args, {
         cwd: workingDirectory,
@@ -84,7 +80,7 @@ export class JsonRpcProcess {
         this.fail(this.withoutSandbox(code) ?? stopped(code, signal));
         resolve(ending);
       });
-      // Not only the first: each refused signal is another one, and one that nobody listens for ends the app.
+      // For every error, because Node ends the app when nothing listens. Each refused signal is one.
       this.child.on('error', (error: NodeJS.ErrnoException) => {
         const code = error.code ?? 'unknown error';
         if (this.child.pid !== undefined) {
@@ -96,9 +92,7 @@ export class JsonRpcProcess {
       });
     });
     // When upstream stops early its exit says why; the broken pipe does not.
-    for (const pipe of [this.child.stdin, this.child.stdout, this.child.stderr]) {
-      pipe.on('error', () => undefined);
-    }
+    this.child.stdin.on('error', () => undefined);
     // All of it is read, so a full pipe never blocks upstream. It can hold personal details, so nothing
     // is kept after the first answer, and nothing but the launcher's own words goes on from here.
     this.child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
@@ -156,11 +150,11 @@ export class JsonRpcProcess {
     this.child.stdin.end();
     const timer = setTimeout(() => {
       this.stop('too slow');
-    }, this.stopGraceMs);
+    }, this.options.stopGraceMs);
     const ending = await this.ended;
     clearTimeout(timer);
     if (ending === undefined || this.toldACall || this.saidThatItGoesOn) return;
-    this.logger.warn(
+    this.options.logger.warn(
       'Upstream did not end properly after its last answer. Its answers still count',
       { ...ending },
     );
@@ -282,8 +276,8 @@ export class JsonRpcProcess {
       this.child.stderr.destroy();
       timer = setTimeout(() => {
         this.sayThatItGoesOn();
-      }, this.stopGraceMs);
-    }, this.stopGraceMs);
+      }, this.options.stopGraceMs);
+    }, this.options.stopGraceMs);
     void this.ended.then(() => {
       clearTimeout(timer);
     });
@@ -296,7 +290,7 @@ export class JsonRpcProcess {
    */
   private sayThatItGoesOn(): void {
     this.saidThatItGoesOn = true;
-    this.logger.warn(
+    this.options.logger.warn(
       'Upstream goes on although the app tried to kill it. Its job, and all others in that folder, wait until it has ended',
       this.refused === undefined ? {} : { refused: this.refused },
     );

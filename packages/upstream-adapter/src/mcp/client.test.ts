@@ -551,6 +551,22 @@ describe('[mcp-client] a server that ends badly after its last answer', () => {
     },
   );
 
+  it('says nothing more later on, once it was killed', async () => {
+    await client({ stopGraceMs: 50 }).withSession(job, (session) =>
+      session.callTool('lingerstubborn'),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expectOneWarning({ ending: 'killed', signal: 'SIGKILL' });
+  });
+
+  it('says what the system said when it refused to stop it, and it ended by itself soon after', async () => {
+    refuseSignals();
+    await client({ stopGraceMs: 500 }).withSession(job, (session) =>
+      session.callTool('endlate', { after: '750' }),
+    );
+    expectOneWarning({ ending: 'interrupted', exitCode: 0, refused: 'EPERM' });
+  });
+
   it('waits for it, says so once and goes on when the system refuses to stop it', async () => {
     const signals = refuseSignals();
     let pid = 0;
