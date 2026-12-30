@@ -1,4 +1,5 @@
 import { fork, type ChildProcess, type StdioOptions } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import { closeSync, constants, existsSync, openSync, readFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
@@ -35,10 +36,18 @@ async function listen(port = 0): Promise<{ port: number; stop: () => Promise<voi
   };
 }
 
+/**
+ * One that nobody else takes before the server does, which needs seconds to start. Other tests let the
+ * system choose their ports, and it chooses from 32,768 up.
+ */
 async function freePort(): Promise<number> {
-  const { port, stop } = await listen();
-  await stop();
-  return port;
+  for (;;) {
+    const port = randomInt(20_000, 32_000);
+    const taken = await listen(port).catch(() => undefined);
+    if (taken === undefined) continue;
+    await taken.stop();
+    return port;
+  }
 }
 
 type Entry = Readonly<Record<string, unknown>>;
@@ -83,12 +92,21 @@ class ServerProcess {
     options: Parameters<typeof ServerProcess.start>[0] = {},
   ): Promise<ServerProcess> {
     const server = await ServerProcess.start(options);
-    await vi.waitFor(
+    const answered = vi.waitFor(
       async () => {
         expect((await fetch(`http://127.0.0.1:${String(server.port)}/healthz`)).status).toBe(200);
       },
       { timeout: 30_000, interval: 50 },
     );
+    const ended = server.ended().then((end) => {
+      throw new Error(`It ended with ${JSON.stringify(end)}`);
+    });
+    try {
+      await Promise.race([answered, ended]);
+    } catch (error) {
+      const wrote = JSON.stringify(server.written);
+      throw new Error(`The server did not start. It wrote ${wrote}`, { cause: error });
+    }
     return server;
   }
 
