@@ -11,6 +11,9 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # Without this, GitHub stops a run that hangs only after 6 hours. A run takes 6 to 12 minutes. The last
+    # step may take 30 by itself before its script ends it, and the steps before it take about 4.
+    timeout-minutes: 45
     services:
       postgres-16:
         # The digests decide which images run; the versions are for readers. Dependabot does not update them.
