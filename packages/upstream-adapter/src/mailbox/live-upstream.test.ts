@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
@@ -75,7 +74,7 @@ describe
 
       // Tests that run side by side have to use their own onTestFinished, not the global one.
       const create = (test: TestContext, options?: PersonOptions): Promise<Person> =>
-        Person.create(upstream.python, test.onTestFinished, options);
+        Person.create(upstream, test.onTestFinished, options);
 
       /** A person who has written to Alpha. */
       async function writtenToAlpha(
@@ -369,20 +368,21 @@ describe
           [{ FDB_IMAP_PORT: ' 993' }, PORT],
           [{ FDB_IMAP_PORT: '993\n' }, PORT],
           // The odd spellings of 127.0.0.1 pass as names. The app refuses them.
+          [{ FDB_IMAP_HOST: 'imap.example.org:1993' }, { port: 1993, implicit: true }],
           [{ FDB_IMAP_HOST: '127.1' }, { host: '127.1' }],
           [{ FDB_IMAP_HOST: '0177.0.0.1' }, { host: '0177.0.0.1' }],
           [{ FDB_IMAP_HOST: ' LOCALHOST\n' }, { host: 'localhost' }],
           [{ FDB_IMAP_HOST: '[0:0:0:0:0:0:0:1]' }, { host: '::1' }],
           [{ FDB_IMAP_HOST: '::1' }, HOST],
           [{ FDB_IMAP_HOST: 'localhost.' }, HOST],
-        ])('upstream itself reads %j as %j', ([settings, expected]) => {
+        ])('upstream itself reads %j as %j', async ([settings, expected]) => {
           // The app refuses most of these before upstream sees them, so upstream is asked directly.
-          const answer = execFileSync(upstream.python, ['-I', '-c', READ_ENDPOINT], {
-            env: { FDB_IMAP_HOST: 'imap.example.org', ...settings },
-            encoding: 'utf8',
+          const answer = await upstream.ask(READ_ENDPOINT, {
+            FDB_IMAP_HOST: 'imap.example.org',
+            ...settings,
           });
-          if (typeof expected === 'string') expect(JSON.parse(answer)).toContain(expected);
-          else expect(JSON.parse(answer)).toMatchObject(expected);
+          if (typeof expected === 'string') expect(answer).toContain(expected);
+          else expect(answer).toMatchObject(expected);
         });
       });
 
@@ -426,7 +426,7 @@ describe
           ['a wrong password', { FDB_SMTP_PASS: 'wrong' }, '535', '[AUTHENTICATIONFAILED]'],
           [
             'a server that is down',
-            { FDB_SMTP_PORT: CLOSED, FDB_IMAP_HOST: `localhost:${CLOSED}` },
+            { FDB_SMTP_PORT: CLOSED, FDB_IMAP_PORT: CLOSED },
             'Connection refused',
             'Connection refused',
           ],
@@ -485,7 +485,7 @@ describe
           writeFileSync(certificates, smtp.certificatePem + imap.certificatePem);
           const settings: MailEnvironment = {
             FDB_SMTP_PORT: String(smtp.port),
-            FDB_IMAP_HOST: `localhost:${String(imap.port)}`,
+            FDB_IMAP_PORT: String(imap.port),
             FDB_MAIL_CA_FILE: certificates,
           };
 
@@ -547,7 +547,7 @@ describe
             relay.close();
           });
           const { port } = relay.address() as AddressInfo;
-          person.settings = { FDB_IMAP_HOST: `localhost:${String(port)}` };
+          person.settings = { FDB_IMAP_PORT: String(port) };
           return {
             person,
             letters,
@@ -597,7 +597,7 @@ describe
         it('a job that stops after the save and before the answer has recorded a reply that is never reported', async (test) => {
           const stopping = installUpstream(upstreamDirectory ?? '', STOP_BEFORE_THE_ANSWER);
           test.onTestFinished(stopping.remove);
-          const person = await Person.create(stopping.python, test.onTestFinished, {
+          const person = await Person.create(stopping, test.onTestFinished, {
             brokers: [ALPHA],
           });
           const letters = await person.recordLetters();

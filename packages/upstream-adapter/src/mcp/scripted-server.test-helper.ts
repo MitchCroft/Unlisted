@@ -1,4 +1,5 @@
-import type { McpCommand } from './json-rpc-process.js';
+import { anyCommand } from '../sandbox/any-command.test-helper.js';
+import type { SandboxCommand } from '../sandbox/index.js';
 
 /**
  * A stand-in for upstream's MCP server: a Node script that answers like it, one JSON line per
@@ -97,7 +98,5 @@ process.stdin.setEncoding('latin1').on('data', (chunk) => {
 });
 `;
 
-export const scriptedServer = (mode: 'normal' | 'mute' = 'normal'): McpCommand => ({
-  program: process.execPath,
-  args: ['-e', SCRIPT, mode],
-});
+export const scriptedServer = (mode: 'normal' | 'mute' = 'normal'): SandboxCommand =>
+  anyCommand(process.execPath, ['-e', SCRIPT, mode]);

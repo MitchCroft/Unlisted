@@ -518,6 +518,12 @@ export type UpstreamProblem =
    */
   | 'disk'
   /**
+   * The app could not limit what the job can do, so it did not start upstream. Upstream and the mailbox
+   * have nothing to do with it, and the next job most likely fails for the same reason. The code says
+   * what the operator can do. Like any other problem, it is no proof that upstream did nothing.
+   */
+  | 'no-sandbox'
+  /**
    * Upstream did not start, failed, was cut off or was told to stop. Its work may be saved all the
    * same.
    */

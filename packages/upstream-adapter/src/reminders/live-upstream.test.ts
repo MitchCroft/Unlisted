@@ -52,7 +52,7 @@ describe
 
       /** A person whose one letter was sent and is a day past upstream's waiting time. */
       async function overdue(test: TestContext, place = 'australia'): Promise<[Person, Letter]> {
-        const person = await Person.create(upstream.python, test.onTestFinished, {
+        const person = await Person.create(upstream, test.onTestFinished, {
           brokers: [ALPHA],
           profile: { place },
         });
@@ -187,7 +187,7 @@ describe
           `import time\ntime.time = lambda: ${String(now)}.0\n`,
         );
         test.onTestFinished(still.remove);
-        const person = await Person.create(still.python, test.onTestFinished, { brokers: [ALPHA] });
+        const person = await Person.create(still, test.onTestFinished, { brokers: [ALPHA] });
         const [letter] = await person.recordLetters();
         if (letter === undefined) throw new Error('Expected a letter');
 
@@ -233,7 +233,7 @@ describe
           'import time\ntime.time = lambda: 1798545600.0\n',
         );
         test.onTestFinished(late.remove);
-        const person = await Person.create(late.python, test.onTestFinished, {
+        const person = await Person.create(late, test.onTestFinished, {
           brokers: [ALPHA],
           profile: { place: 'new_zealand' },
         });

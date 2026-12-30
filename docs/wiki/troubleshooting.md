@@ -10,6 +10,7 @@ The code is in the log, under `problemCode`. With Docker Compose, `docker compos
 
 ```json
 {
+  "time": "2026-12-30T08:15:42.120Z",
   "level": "error",
   "message": "Unlisted server did not start",
   "reason": "PORT must be a whole number from 1 to 65535, without quotes",
@@ -17,7 +18,7 @@ The code is in the log, under `problemCode`. With Docker Compose, `docker compos
 }
 ```
 
-In the log it is on one line. `reason` says what is wrong this time, and names the setting. It never repeats the value, so you can show the entry to somebody who helps you.
+In the log it is on one line. `time` is when it was written. The `Z` at its end means UTC, which can be some hours away from your clock. `reason` says what is wrong this time, and names the setting. It never repeats the value, so you can show the entry to somebody who helps you.
 
 When the system or another program such as Postgres has refused something, the entry can also have `error`, the kind of error, and `code`, the name that the other program has for it. The words of the other program are not in the log, because they can repeat a password, an address or a path.
 
@@ -56,9 +57,24 @@ Never delete the database to make a message go away.
 
 A page that anybody can open, such as the one to sign in, shows `APP-01` for every problem with the server, so that strangers do not learn what is wrong.
 
-**How to check.** If you saw the code on a page, look in the log for the entry from the same moment. `docker compose logs --timestamps` puts the time in front of each entry. A `Z` at its end means UTC, which can be some hours away from your clock. If your log shows no times, begin with the newest entries. If `problemCode` is another one there, look that one up. Otherwise `message` in that entry says what failed, and `error` what kind of error it was. Look at the entries just before it too. If it began after you changed something, look at that first.
+If `message` is `Unlisted server crashed, because nothing caught an error`, the whole app has ended, and not only what it was doing at that moment. What somebody was saving then can be missing. Docker starts the app again if the compose file says `restart: unless-stopped`. Otherwise, start it yourself.
+
+**How to check.** If you saw the code on a page, look in the log for the entry from the same moment. `time` in each entry says when it was written, in UTC, which can be some hours away from your clock. If `problemCode` is another one there, look that one up. Otherwise `message` in that entry says what failed, and `error` what kind of error it was. `places`, if it is there, names the files and lines of Unlisted's own code where it happened. Look at the entries just before it too. If it began after you changed something, look at that first.
 
 **How to fix it.** If nothing explains it, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new. Give the entry from the log and what happened before it. Leave out names, addresses and passwords.
+
+### APP-02: Unlisted did not stop cleanly
+
+**What it means.** When Unlisted is told to stop, it finishes the requests that it is working on, and then closes the database. It takes at most 8 seconds for that, because Docker ends a container by force after 10. This time something took longer, or failed. The database is not damaged: it undoes a change that was not finished. But what somebody was saving at that moment can be missing.
+
+**How to check.** `message` says what it was:
+
+- `Cut the connections that were still open when the server had to stop`: a request was not finished after 5 seconds. The database can be slow, or somebody's connection. If `Unlisted server stopped` comes after it, the rest went as it should.
+- `The server did not close in time, although its connections were cut`: this should not happen, and nobody has seen it yet.
+- `Unlisted server did not stop cleanly` or `Could not close the database when the server stopped`: `reason` says which part did not close. `error` and `code`, if they are there, say what kind of error it was.
+- `Could not close the database after a failed start`: the entry after it says why the server did not start. Look up its code, because that is the real problem.
+
+**How to fix it.** Start the app again. If it starts, there is nothing more to do, and whoever was saving something looks whether it is there. With SQLite, leave the files beside `unlisted.db` where they are: the last changes can still be in them. If it happens each time that you stop the app, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new.
 
 ## The copies of the database
 
@@ -225,6 +241,90 @@ findmnt -T /path/to/the/folder
 - `EROFS`: in a compose file, take `:ro` off the end of the line under `volumes:`. If it is not there, the disk may have a fault.
 - `ENOSPC`, `SQLITE_FULL`, or no code: make room on the disk, or let the user have more of it. In the folder with the data, delete nothing but old copies of the database. The end of BACKUP-01 says which ones to keep, and how to delete the others.
 - `EIO`, or a code that begins with `SQLITE_IOERR`: look first whether the disk is full. If it is not, copy the whole folder to another disk, while it can still be read. The app must not run while you do that: a copy that is made while it saves something can be of no use. Then look at the cable or the network, and replace the disk if it happens again.
+
+## Jobs
+
+Unlisted writes letters, sends them and reads replies with another program, and starts it anew for each piece of work. That is a job. Each job gets limits: it can use the folder of one person and the ports of their mail servers, and nothing else on this computer. So a mistake or bad code in that program does not reach the other people, the app or its database. A job that cannot be limited does not start.
+
+### JOB-01: This system cannot limit what a job can do
+
+**What it means.** The system lacks something that the limits need. No job can start, so no letters are written or sent and no replies are read. Nothing is lost. `reason` in the same entry says what is missing:
+
+- `Landlock, which limits files, is not part of this kernel`: Landlock is the part of Linux that limits files. It came with Linux 5.13, and some newer kernels are built without it, such as those of Raspberry Pi OS.
+- `Landlock, which limits files, is too old in this kernel`: it is there, but cannot do what the limits need.
+- `Landlock, which limits files, is switched off on this system`: the kernel has it, but it was not switched on when the computer started.
+- `jobs run only on 64-bit Linux, on an Intel, AMD or ARM processor`: this is another system.
+- `jobs need glibc, and this system has another C library`: this happens on Alpine Linux, or in an image that is made from it.
+- `this kernel cannot filter system calls`: the kernel was built without another part that the limits need.
+
+**How to check.** `reason` is what the kernel itself answered, so it counts more than anything below. To see it for yourself, run this on the computer that runs Unlisted, not in the container, because a container uses the kernel of that computer:
+
+```sh
+uname -srm
+grep LANDLOCK= /boot/config-"$(uname -r)"
+cat /sys/kernel/security/lsm
+```
+
+- The first line shows the version of Linux and the processor.
+- The second one tells whether the kernel was built with Landlock. `CONFIG_SECURITY_LANDLOCK=y` means yes, and nothing at all means no. If the file does not exist, try `zcat /proc/config.gz | grep LANDLOCK=`. Some systems have neither.
+- The third one lists what is switched on, and `landlock` has to be in it. If the file does not exist, that says nothing about Landlock: some systems do not show it. Then go by `reason`.
+
+**How to fix it.** It depends on `reason`:
+
+- Not part of this kernel, or too old: if Linux is older than 5.13, update the system. If it is newer, the kernel was built without Landlock, and no setting adds it. You need another kernel that has it, or another system. On a Raspberry Pi, for example, Ubuntu has it with all its updates. From Linux 6.7 on, the limits also cover network ports.
+- Not part of this kernel, although the second command shows `=y`: something between the app and the kernel can refuse it, such as an old version of Docker. Update that.
+- Switched off: add it to the setting `lsm=` that the kernel starts with. Take the list that the third command has shown, put `landlock,` in front of it, and start the computer again. How to change that setting depends on your system. This helps only here.
+- Another C library, or a system that is not Linux: run Unlisted on a system that has what is needed, or in a virtual machine with one.
+
+### JOB-02: A job cannot be started with its limits
+
+**What it means.** The system has what the limits need, but this job could not be started with them. Most often a file is missing, or a folder has the wrong owner. `reason` in the same entry says what is wrong:
+
+- `Could not start`, with a path: Python is not there, or cannot be run. The name after the path is the system's own, such as `ENOENT` for a missing file.
+- `this Python lacks a module that the launcher needs`: only a part of Python is installed, as with the package `python3-minimal` of Debian and Ubuntu.
+- `Python could not open the launcher, which is a part of Unlisted`: a file of the app is missing, or the user that the app runs as may not read it.
+- `something that the job has to read is missing`: the folder with the other program, or the file with the certificates for mail servers, is not where the settings say.
+- `the job's folder must belong to its user and be closed to all others`: the folder of a person belongs to another user than the one that the app runs as, or others may open it. This can happen after a backup was restored or files were copied.
+- `a folder in the job's folder belongs to another user`: the same, for the folder `outbox` inside the folder of a person.
+- `could not close the folders in the job's folder`: the app may not open or change that `outbox`. One reason is a disk that can only be read. `EUCLEAN` means that the disk has to be repaired.
+- `the job's folder and what the job may read must lie apart`: one of the paths above lies inside the folder of a person, or the other way round.
+- `could not`, with another step and a name such as `EPERM`, or `the limits do not hold`: the system refused to set a limit, or said that it did and does not keep to it.
+- Anything else is probably a mistake in Unlisted.
+
+**How to check.** For a folder with the wrong owner, look at the folders of the people. They are in `people`, in the folder that `DATA_ROOT` names:
+
+```sh
+sudo ls -ln /path/to/the/data/people
+```
+
+Each line has to begin with `drwx------`, and the third thing in it has to be the number of the user that the app runs as. The names of these folders are not the names of people, but do not show them to anybody all the same.
+
+For a missing file, look whether it is at the path that the setting has. In a container, that is a path inside the container.
+
+Other folders in there stop nothing. If one belongs to another user, the log has a warning without a code, "The app may not change a folder inside a person's folder", and the jobs go on. Some backup programs and storage devices make such folders by themselves, and you can leave them.
+
+**How to fix it.** It depends on `reason`:
+
+- A missing file: correct the path, or put the file there. If it is a part of Unlisted, install the app again.
+- Only a part of Python: install all of it. On Debian and Ubuntu, that is the package `python3`.
+- The wrong owner or rights: give the folders back to the user that the app runs as, and close them to others. Replace `1000` with the number of that user:
+
+  ```sh
+  sudo chown -R 1000 /path/to/the/data/people
+  sudo chmod -R u+rwX,go= /path/to/the/data/people
+  ```
+
+- A limit that the system refuses or does not keep to: some hosts run containers on a kernel of their own that does not know these limits, or forbid them in their settings. Try Unlisted on an ordinary Linux. If that is what you have, [report it](https://github.com/MitchCroft/Unlisted/issues) with the entry from the log.
+
+## Mailboxes
+
+### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses
+
+**What it means.** Somebody has saved a mailbox whose server for sending or for reading has the same port as Unlisted itself, or as its database. A job may connect only to the ports of its mailbox, and it can do that on any computer, also on this one. With such a port it could reach the app or the database, so it does not start. `reason` says whether it is the port for sending or for reading mail.
+
+**How to check.** Compare the port in the settings of that mailbox with `PORT`, and with the port in `DATABASE_URL`. Without a number there, Unlisted uses 3000 and Postgres 5432.
+
+**How to fix it.** Most often the port is a typing mistake. The page of your mail provider says which one is right. Usual ones are 465 or 587 for sending, and 993 for reading. If the mail server really listens on that port, give Unlisted or the database another one.
 
 ## Starting the server
 
@@ -523,7 +623,7 @@ You can also do it by hand, in this order. `%` comes first, because the others b
 
 The last one is for a compose file, where Docker takes a `$` for the beginning of a name. Leave the `:` and the `@` between the parts of the address as they are.
 
-For Postgres with TLS, put `?sslmode=verify-full` after the name of the database. If you made its certificate yourself, add `&sslrootcert=` and the path of the file with the certificate that signed it.
+For Postgres with TLS, put `?sslmode=verify-full` after the name of the database. If you made its certificate yourself, add `&sslrootcert=` and the path of the file with the certificate that signed it. The certificate must be for the host name in the address. Otherwise the start ends with START-09 and the code `ERR_TLS_CERT_ALTNAME_INVALID`.
 
 If the name of your database has an `@`, `%40` does not work there: the app would look for a database with `%40` in its name, and stop with START-09 and `3D000`. Leave the `@` as it is, and write the server and the login after the `?`, as in `postgres:///my@database?host=postgres&port=5432&user=unlisted&password=…`. There, the user and the password also need `%26` for `&` and `%2B` for `+`. The command above does that too.
 

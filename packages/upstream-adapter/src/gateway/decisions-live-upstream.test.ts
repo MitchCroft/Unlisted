@@ -1,13 +1,5 @@
-import {
-  cpSync,
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { networkInterfaces, tmpdir } from 'node:os';
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import {
   asPersonId,
@@ -20,7 +12,7 @@ import {
 import { NEVER_STOPS, RecordingLogger, RecordingRuns } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
-import { UpstreamMcpClient, upstreamMcpCommand, type CallOptions } from '../mcp/index.js';
+import { UpstreamMcpClient, type CallOptions } from '../mcp/index.js';
 import {
   installUpstream,
   Person,
@@ -54,11 +46,11 @@ const NEW_DETAILS = { name: 'Zoë Newname', email: 'zoe@example.org', place: 'au
 /** What a person types for the same decision. */
 const COMMANDS = { setAside: 'skip', markSent: 'sent' } as const;
 
-/** Writes down what upstream asks the system for: every server, and every other program. */
-const watching = (log: string): string => `
-import sys
+/** Writes down what upstream asks the system for, in its own folder: every server, and every other program. */
+const WATCHED = `
+import os, sys
 
-log = open(${JSON.stringify(log)}, 'a', buffering=1)
+log = open(os.path.join(os.environ['FDB_HOME'], 'asked'), 'a', buffering=1)
 
 def watch(event, args):
     if event in ('socket.getaddrinfo', 'socket.gethostbyname'):
@@ -89,21 +81,25 @@ urllib.request.urlopen = lambda *_, **__: time.sleep(600)
 `;
 
 /**
- * The registry has seven addresses, and none answers. Upstream waits a second for each instead of a
- * minute. The queue of each is full, so the system drops whoever comes next, as a firewall does.
+ * The registry has seven addresses, and none answers, as when a firewall drops whoever comes. Upstream
+ * waits a second for each instead of a minute.
  */
 const SILENT_ADDRESSES = `
-import socket, urllib.request
+import socket, time, urllib.request
 
-waiting, addresses = [], []
-for _ in range(7):
-    server = socket.create_server(('127.0.0.1', 0), backlog=0)
-    waiting += [server, socket.create_connection(server.getsockname())]
-    addresses.append((socket.AF_INET, socket.SOCK_STREAM, 6, '', server.getsockname()))
+numbers = [f'192.0.2.{number}' for number in range(1, 8)]
+addresses = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (number, 443)) for number in numbers]
+look_up, ask, connect = socket.getaddrinfo, urllib.request.urlopen, socket.socket.connect
 
-look_up, ask = socket.getaddrinfo, urllib.request.urlopen
+def wait(self, address):
+    if address[0] not in numbers:
+        return connect(self, address)
+    time.sleep(self.gettimeout())
+    raise TimeoutError('timed out')
+
 socket.getaddrinfo = lambda host, *rest, **more: (
     addresses if host == 'cppa.ca.gov' else look_up(host, *rest, **more))
+socket.socket.connect = wait
 urllib.request.urlopen = lambda *what, timeout: ask(*what, timeout=timeout / 60)
 `;
 
@@ -142,22 +138,19 @@ describe
       let silentAddresses: Installation;
       let withRegistry: Installation;
       let watched: Installation;
-      let logs: string;
 
       beforeAll(() => {
         const directory = upstreamDirectory ?? '';
-        logs = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-watch-')));
         upstream = installUpstream(directory);
         onFullDisk = installUpstream(directory, DISK_FULL);
         withoutRegistry = installUpstream(directory, SILENT_REGISTRY);
         silentAddresses = installUpstream(directory, SILENT_ADDRESSES);
         withRegistry = installUpstream(directory, ANSWERING_REGISTRY);
-        watched = installUpstream(directory, watching(join(logs, 'asked')));
+        watched = installUpstream(directory, WATCHED);
       });
       afterAll(() => {
         const others = [onFullDisk, withoutRegistry, silentAddresses, withRegistry, watched];
         for (const { remove } of [upstream, ...others]) remove();
-        rmSync(logs, { recursive: true });
       });
 
       /**
@@ -166,7 +159,7 @@ describe
        */
       function gatewayFor(
         { home }: Person,
-        { python } = upstream,
+        installation = upstream,
         onCall: (tool: string) => void = () => undefined,
         {
           logger = new RecordingLogger(),
@@ -179,7 +172,7 @@ describe
             ? { timeoutMs: options.timeoutMs / 60 }
             : { ...options, ...limit };
         const client = new UpstreamMcpClient({
-          command: upstreamMcpCommand(python),
+          command: installation.mcp,
           logger,
         });
         return new SubprocessUpstreamGateway({
@@ -240,7 +233,7 @@ describe
       }
 
       it('[upstream-contract] nothing here asks a mail server or the site of a broker, only the public registry', async (test) => {
-        const zoe = await Person.create(upstream.python, test.onTestFinished, { brokers: [ALPHA] });
+        const zoe = await Person.create(upstream, test.onTestFinished, { brokers: [ALPHA] });
         const gateway = gatewayFor(zoe, watched);
         const all = { brokers: 'all', letters: 3, forms: 2 } as const;
         await gateway.prepare(person, all, NEVER_STOPS);
@@ -262,7 +255,7 @@ describe
         }
         await gateway.addReply(person, { text: 'We deleted it.' }, NEVER_STOPS);
 
-        const asked = readFileSync(join(logs, 'asked'), 'utf8').trim().split('\n');
+        const asked = readFileSync(join(zoe.home, 'asked'), 'utf8').trim().split('\n');
         expect(new Set(asked)).toEqual(new Set(['server cppa.ca.gov']));
         expect(asked.length).toBeGreaterThanOrEqual(4);
         expect(zoe.delivered).toEqual([]);
@@ -275,10 +268,10 @@ describe
       )(
         '%s of %s leaves the record that upstream’s own command writes',
         async ([decide, what], test) => {
-          const zoe = await Person.create(upstream.python, test.onTestFinished, {
+          const zoe = await Person.create(upstream, test.onTestFinished, {
             brokers: [ALPHA, BRAVO],
           });
-          const byHand = await Person.create(upstream.python, test.onTestFinished);
+          const byHand = await Person.create(upstream, test.onTestFinished);
           const [answer, first] = await answerAndLetter(zoe);
           const letter = what === 'a follow-up' ? answer : first;
           cpSync(zoe.home, byHand.home, { recursive: true, force: true });
@@ -303,7 +296,7 @@ describe
       it.for(DECISIONS)(
         '%s that finds no room on the disk says so, and changes nothing',
         async (decide, test) => {
-          const zoe = await Person.create(upstream.python, test.onTestFinished, {
+          const zoe = await Person.create(upstream, test.onTestFinished, {
             brokers: [ALPHA],
           });
           await zoe.writeLetters();
@@ -320,7 +313,7 @@ describe
       it.for(DECISIONS.flatMap((decide) => [0, 40, 80].map((wait) => [decide, wait] as const)))(
         '%s that is stopped %s ms after it was asked for is done or not done, and never half',
         async ([decide, wait], test) => {
-          const zoe = await Person.create(upstream.python, test.onTestFinished, {
+          const zoe = await Person.create(upstream, test.onTestFinished, {
             brokers: [ALPHA, BRAVO],
           });
           const [answer, letter, before] = await answerAndLetter(zoe);
@@ -365,7 +358,7 @@ describe
       )(
         '%s is refused, and nothing is lost, when the new list gives %s',
         async ([decide, , { from, before, to }], test) => {
-          const zoe = await Person.create(upstream.python, test.onTestFinished);
+          const zoe = await Person.create(upstream, test.onTestFinished);
           const gateway = gatewayFor(zoe);
           const count = from === 'form' ? { letters: 0, forms: 1 } : { letters: 1, forms: 0 };
           await gateway.prepare(person, { brokers: 'all', ...count }, NEVER_STOPS);
@@ -411,7 +404,7 @@ describe
       it.for([...DECISIONS, 'prepare', 'setProfile'] as const)(
         '%s says so when the public registry does not answer, and changes nothing',
         async (method, test) => {
-          const zoe = await Person.create(upstream.python, test.onTestFinished, {
+          const zoe = await Person.create(upstream, test.onTestFinished, {
             brokers: [ALPHA],
           });
           await gatewayFor(zoe).prepare(
@@ -477,7 +470,7 @@ describe
         };
 
         it('[logging] a person who has a list gets letters, forms and reminders all the same, and the log says so once', async (test) => {
-          const zoe = await Person.create(upstream.python, test.onTestFinished, {
+          const zoe = await Person.create(upstream, test.onTestFinished, {
             profile: { name: 'Marker Person', email: 'marker@example.org' },
           });
           await gatewayFor(zoe).prepare(person, ONE_LETTER, NEVER_STOPS);
@@ -509,14 +502,14 @@ describe
         });
 
         it('a new person gets letters, because upstream has a minute for each address of the registry', async (test) => {
-          const zoe = await Person.create(upstream.python, test.onTestFinished);
+          const zoe = await Person.create(upstream, test.onTestFinished);
           const [silent, logger] = silentFor(zoe);
           expect(await silent.prepare(person, ONE_LETTER, NEVER_STOPS)).toEqual(WROTE_ONE);
           expect(problemsIn(logger)).toEqual([]);
         });
 
         it.for(DECISIONS)('%s is done as the first job after an update', async (decide, test) => {
-          const zoe = await Person.create(upstream.python, test.onTestFinished);
+          const zoe = await Person.create(upstream, test.onTestFinished);
           await gatewayFor(zoe).prepare(person, ONE_LETTER, NEVER_STOPS);
           const lists = listsOf(zoe);
           outdate(zoe);
@@ -530,7 +523,7 @@ describe
         });
 
         it('letters are written in the first job after an update, from the new list', async (test) => {
-          const zoe = await Person.create(upstream.python, test.onTestFinished);
+          const zoe = await Person.create(upstream, test.onTestFinished);
           await gatewayFor(zoe).prepare(person, ONE_LETTER, NEVER_STOPS);
           const lists = listsOf(zoe);
           outdate(zoe);
@@ -541,7 +534,7 @@ describe
         });
 
         it('a change of details is done as the first job after an update, and the letter that waits has them', async (test) => {
-          const zoe = await Person.create(upstream.python, test.onTestFinished);
+          const zoe = await Person.create(upstream, test.onTestFinished);
           await gatewayFor(zoe).prepare(person, ONE_LETTER, NEVER_STOPS);
           const lists = listsOf(zoe);
           outdate(zoe);
@@ -566,7 +559,7 @@ describe
       it.for(['refuses', 'answers'] as const)(
         '[contract-tests] a registry that %s is asked once, in one process, and leaves no warning',
         async (does, test) => {
-          const zoe = await Person.create(upstream.python, test.onTestFinished);
+          const zoe = await Person.create(upstream, test.onTestFinished);
           const installation = does === 'answers' ? withRegistry : upstream;
           // A new person, somebody with a list, and the first job after an update.
           for (const change of [undefined, undefined, outdate]) {
@@ -586,7 +579,7 @@ describe
       );
 
       it('a letter that upstream’s new list sends on in the same call is not lost to a reply, and can be marked as sent', async (test) => {
-        const zoe = await Person.create(upstream.python, test.onTestFinished);
+        const zoe = await Person.create(upstream, test.onTestFinished);
         const gateway = gatewayFor(zoe);
         await gateway.prepare(person, { brokers: 'all', letters: 1, forms: 0 }, NEVER_STOPS);
         useDeadAddresses(zoe);
@@ -632,7 +625,7 @@ describe
 
       it('[logging] a decision that was not carried out leaves one entry, which says why and names nobody', async (test) => {
         const marked = { name: 'Marker Broker', email: 'marker@marker.example.org' };
-        const zoe = await Person.create(upstream.python, test.onTestFinished, {
+        const zoe = await Person.create(upstream, test.onTestFinished, {
           brokers: [marked],
           profile: { name: 'Marker Person' },
         });
@@ -679,7 +672,7 @@ describe
       });
 
       it('a form in place of a letter that bounced can be submitted, and not left out', async (test) => {
-        const zoe = await Person.create(upstream.python, test.onTestFinished, { brokers: [ALPHA] });
+        const zoe = await Person.create(upstream, test.onTestFinished, { brokers: [ALPHA] });
         await zoe.replaceSmtp({ refuseRecipientsContaining: ALPHA.email });
         await zoe.writeLetters();
         await zoe.call('fdb_send', { accept_warning: 'yes' });
@@ -706,7 +699,7 @@ describe
       });
 
       it('[upstream-contract] upstream has no way to leave out a form that the broker asked for, or that a reminder became', async (test) => {
-        const zoe = await Person.create(upstream.python, test.onTestFinished);
+        const zoe = await Person.create(upstream, test.onTestFinished);
         await zoe.call('fdb_import_brokers');
         const { forms } = (await zoe.call('fdb_forms', { limit: '1' })) as { forms: Letter[] };
         const [letter] = await zoe.writeLetters({ limit: '1' });
@@ -730,7 +723,7 @@ describe
 
       // What the gateway has to look out for. If one of these changes, it can become simpler.
       it('[upstream-contract] upstream itself goes by a part of a name, by a reference alone, and by any reply', async (test) => {
-        const zoe = await Person.create(upstream.python, test.onTestFinished, {
+        const zoe = await Person.create(upstream, test.onTestFinished, {
           brokers: [ALPHA, BRAVO],
         });
         const [answer, letter] = await answerAndLetter(zoe);
@@ -761,7 +754,7 @@ describe
         expect(anew?.to).toBe(letter.to);
         expect(anew?.ref).not.toBe(letter.ref);
 
-        const other = await Person.create(upstream.python, test.onTestFinished);
+        const other = await Person.create(upstream, test.onTestFinished);
         await other.call('fdb_import_brokers');
         const [went] = await other.writeLetters({ limit: '1' });
         if (went === undefined) throw new Error('Expected a letter');
@@ -777,7 +770,7 @@ describe
       });
 
       it('[upstream-contract] upstream itself writes a form with every list of them, and a record for somebody without details', async (test) => {
-        const zoe = await Person.create(upstream.python, test.onTestFinished);
+        const zoe = await Person.create(upstream, test.onTestFinished);
         await zoe.call('fdb_import_brokers');
         const listForms = async (args: Record<string, string>): Promise<number> =>
           ((await zoe.call('fdb_forms', args)) as { forms: unknown[] }).forms.length;

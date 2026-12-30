@@ -62,6 +62,7 @@ function writeStandIn(directory: string, attempts: string): void {
   }
 }
 
+// Without the sandbox, which would refuse all of this by itself.
 describe.skipIf(!hasPython)('[jurisdictions] probe.py network guard (needs python3)', () => {
   let directory: string;
   let proxy: Server;

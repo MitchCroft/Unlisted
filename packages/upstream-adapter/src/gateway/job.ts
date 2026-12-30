@@ -146,7 +146,8 @@ export class PersonJob {
       await this.folder.checkAgain();
       if (error instanceof UpstreamError) throw error;
       // The client writes this message itself, so it is safe to log.
-      throw new UpstreamError('not-finished', error.message);
+      const problem = error.failure === 'no-sandbox' ? 'no-sandbox' : 'not-finished';
+      throw new UpstreamError(problem, error.message, error.problemCode);
     }
   }
 }

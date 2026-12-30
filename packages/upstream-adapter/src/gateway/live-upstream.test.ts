@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -10,13 +10,7 @@ import {
 } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  asPersonId,
-  Secret,
-  type PersonId,
-  type RequestRef,
-  type WaitingLetter,
-} from '@unlisted/core';
+import { asPersonId, Secret, type PersonId, type RequestRef } from '@unlisted/core';
 import {
   FakeKnownPeople,
   FakePersonFolders,
@@ -26,7 +20,7 @@ import {
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
-import { UpstreamMcpClient, upstreamMcpCommand } from '../mcp/index.js';
+import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import {
@@ -69,10 +63,18 @@ def replace(*_, **__):
 os.replace = replace
 `;
 
+/** The person's folder is not there, as when a disk is missing, and is another one in each run. */
+const NOT_MOUNTED = `
+import os
+
+name = os.urandom(8).hex()
+os.environ['FDB_HOME'] = os.path.join(os.environ['FDB_HOME'], 'not-mounted', name)
+`;
+
 /** What a mail program shows of a message. */
-const READ_MAIL = `
-import email, email.policy, json, sys
-raw = sys.stdin.buffer.read().replace(b'\\r\\n', b'\\n')
+const readMail = (raw: string): string => `
+import email, email.policy, json
+raw = ${JSON.stringify(raw)}.encode().replace(b'\\r\\n', b'\\n')
 mail = email.message_from_bytes(raw, policy=email.policy.default)
 print(json.dumps({'to': mail['To'], 'subject': mail['Subject'], 'text': mail.get_content()}))
 `;
@@ -104,19 +106,19 @@ describe
       });
 
       const personWith = (cleanUp: Cleanup, ...brokers: Broker[]): Promise<Person> =>
-        Person.create(upstream.python, cleanUp, { brokers });
+        Person.create(upstream, cleanUp, { brokers });
 
       function gatewayFor(
         paths: Partial<Record<PersonId, string>>,
         folders: { open(personId: PersonId): Promise<unknown> } = {
           open: () => Promise.resolve(),
         },
-        python = upstream.python,
+        installation = upstream,
         whenStarted: () => void = () => undefined,
         mailCertificates = '/etc/ssl/certs/ca-certificates.crt',
       ): SubprocessUpstreamGateway {
         const client = new UpstreamMcpClient({
-          command: upstreamMcpCommand(python),
+          command: installation.mcp,
           logger: new RecordingLogger(),
         });
         return new SubprocessUpstreamGateway({
@@ -281,11 +283,8 @@ describe
         const { waiting } = await gatewayFor({ [person]: zoe.home }).readRecord(person);
         await zoe.call('fdb_send', { accept_warning: 'yes' });
 
-        const went = zoe.smtp.messages.map(
-          ({ raw }) =>
-            JSON.parse(
-              execFileSync('python3', ['-I', '-c', READ_MAIL], { input: raw, encoding: 'utf8' }),
-            ) as Pick<WaitingLetter, 'to' | 'subject' | 'text'>,
+        const went = await Promise.all(
+          zoe.smtp.messages.map(({ raw }) => upstream.ask(readMail(raw))),
         );
         expect(waiting.map(({ ref }) => ref)).toEqual([
           alpha.ref,
@@ -356,17 +355,27 @@ describe
       });
 
       it('[isolation-rule-1] upstream itself makes a folder that is missing, and says nothing', async (test) => {
-        const zoe = await personWith(test.onTestFinished);
-        const parent = join(zoe.home, '..', 'not-mounted');
-        const missing = join(parent, 'person');
-        zoe.refusedByTheApp = { FDB_HOME: missing };
+        // Inside the only folder that a job can change.
+        const elsewhere = installUpstream(upstreamDirectory ?? '', NOT_MOUNTED);
+        test.onTestFinished(elsewhere.remove);
+        const zoe = await Person.create(elsewhere, test.onTestFinished);
         expect(await zoe.call('fdb_status')).toMatchObject({ you: '', requests: 0 });
-        expect(existsSync(join(missing, 'state.json'))).toBe(true);
+        const made = readdirSync(join(zoe.home, 'not-mounted'));
+        expect(made).toHaveLength(2);
+        for (const folder of made) {
+          expect(existsSync(join(zoe.home, 'not-mounted', folder, 'state.json'))).toBe(true);
+        }
+      });
 
-        const beside = join(parent, 'somebody-else');
-        zoe.refusedByTheApp = { FDB_HOME: beside };
-        expect(await zoe.call('fdb_status')).toMatchObject({ you: '', requests: 0 });
-        expect(existsSync(beside)).toBe(true);
+      it('[isolation-rule-1] a job does not start for a folder that is missing, and nobody makes it', async (test) => {
+        const zoe = await personWith(test.onTestFinished);
+        const missing = join(zoe.home, '..', 'not-mounted');
+        zoe.refusedByTheApp = { FDB_HOME: missing };
+        await expect(zoe.call('fdb_status')).rejects.toMatchObject({
+          failure: 'no-sandbox',
+          message: expect.stringContaining("could not open the job's folder: ENOENT") as string,
+        });
+        expect(existsSync(missing)).toBe(false);
       });
 
       it('[upstream-contract] setProfile says when another run holds the folder, and changes nothing', async (test) => {
@@ -387,7 +396,7 @@ describe
       it('[upstream-contract] setProfile says when the disk is full, and the old details stay', async (test) => {
         const zoe = await personWith(test.onTestFinished, ALPHA);
         const before = zoe.savedState;
-        const gateway = gatewayFor({ [person]: zoe.home }, undefined, onFullDisk.python);
+        const gateway = gatewayFor({ [person]: zoe.home }, undefined, onFullDisk);
         await expect(gateway.setProfile(person, PROFILE, NEVER_STOPS)).rejects.toMatchObject({
           name: 'UpstreamError',
           problem: 'disk',
