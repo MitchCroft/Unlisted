@@ -23,11 +23,6 @@ describe('[failure-contract] why sending stopped', () => {
     [
       'sending-limit',
       'not-taken',
-      'Your email provider stopped sending: it limits how many emails you may send, and said "marker".',
-    ],
-    [
-      'sending-limit',
-      'not-taken',
       '3 recorded before stopping. Your email provider stopped sending: it limits how, and said "marker".',
     ],
     // Upstream says this for a login that failed for now, and never for a wrong password.
@@ -92,6 +87,32 @@ describe('[failure-contract] why sending stopped', () => {
     const failure = sendingFailure(reason);
     expect(failure).toMatchObject({ stopped, letter });
     expect(JSON.stringify(failure)).not.toMatch(/marker/i);
+  });
+});
+
+describe('[failure-contract] a letter that the mail server does not take for now', () => {
+  it.each([
+    ['sending-limit', '4.5.3 marker: Too many messages, try again later'],
+    ['sending-limit', '5.4.5 Daily sending limit exceeded: marker'],
+    ['sending-limit', '5.7.1 marker: Quota reached'],
+    ['sending-limit', '4.7.28 marker: unusual rate of mail'],
+    ['sending-limit', '4.7.0 marker "throttled" now'],
+    ['sending-limit', 'Tageslimit begrenzt: marker'],
+    // Upstream says that it is a limit here too. The mail server named none.
+    ['refused-for-now', '4.1.8 marker@example.org: Sender address rejected: Domain not found'],
+    ['refused-for-now', '4.1.2 marker: Recipient address rejected: Domain not found'],
+    ['refused-for-now', '4.7.1 marker: Greylisted, please try again later'],
+    ['refused-for-now', '4.3.0 marker: Temporary system problem'],
+    ['refused-for-now', 'marker "deliberate" operating'],
+    ['refused-for-now', ''],
+  ])('is %s when the mail server says "%s"', (stopped, said) => {
+    for (const begin of ['', '3 sent and recorded, then it stopped: ']) {
+      const failure = sendingFailure(
+        `${begin}Your email provider stopped sending: it limits how many emails you may send, and said "${said}". That email did not go out, and nothing after it was tried. A new account is often held to a few dozen.`,
+      );
+      expect(failure).toMatchObject({ stopped, letter: 'not-taken' });
+      expect(JSON.stringify(failure)).not.toMatch(/marker/i);
+    }
   });
 });
 

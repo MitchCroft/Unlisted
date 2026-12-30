@@ -273,7 +273,7 @@ describe('[consent-send-queue] what became of each letter', () => {
     ]);
   });
 
-  it('does not try a refused first letter again, and tries a refused answer once more at most', async () => {
+  it('does not try a refused first letter again, and tries a refused answer once with each batch', async () => {
     const tried: string[] = [];
     const answer = 'answer-wants_id';
     const scripted = withFirstLetters(25, {
@@ -285,10 +285,10 @@ describe('[consent-send-queue] what became of each letter', () => {
     const result = await send(scripted);
     expect(result.sent).toHaveLength(26);
     expect(result.refused).toHaveLength(2);
-    // Every call takes all answers along, so the rest goes in one.
-    expect(sends(scripted).map(({ limit }) => limit)).toEqual(['1', '24']);
-    const twice = tried.filter((name, at) => tried.indexOf(name) !== at);
-    expect(twice).toEqual([expect.stringContaining(answer)]);
+    // Every call takes all answers along.
+    expect(sends(scripted).map(({ limit }) => limit)).toEqual(['1', '10', '10', '4']);
+    const again = tried.filter((name, at) => tried.indexOf(name) !== at);
+    expect(again).toEqual(Array.from({ length: 3 }, () => expect.stringContaining(answer)));
   });
 
   it('names a letter as sent, and no longer as refused, when a later call took it', async () => {
@@ -380,6 +380,264 @@ describe('[consent-send-queue] what became of each letter', () => {
       mayHaveGone: 'none',
     });
     expect(sends(scripted)).toHaveLength(1);
+  });
+});
+
+/** An earlier send got these refused, so upstream takes them last. */
+function refusedBefore(scripted: ScriptedUpstream, refs: readonly string[]): void {
+  scripted.edit(({ requests }) => {
+    for (const ref of refs) Object.assign(requests[ref] ?? {}, { send_refused: true });
+  });
+}
+
+const limitsOf = (scripted: ScriptedUpstream): (string | undefined)[] =>
+  sends(scripted).map(({ limit }) => limit);
+const answersRefused = sending(({ followUp }) => (followUp === undefined ? 'taken' : 'not now'));
+const WENT_ON = 'Sending mail went on after an error';
+
+describe('[failure-contract] three letters in a row that the mail server refuses for their text', () => {
+  const IN_A_ROW = 'the mail server refused several letters in a row';
+
+  it('end the send while others did not have their turn', async () => {
+    const scripted = withFirstLetters(25, { fdb_send: answersRefused });
+    const { waiting } = await recordOf(scripted);
+    const result = await send(scripted);
+    expect(result).toEqual({
+      sent: [],
+      bounced: [],
+      doubtfulBounces: [],
+      refused: waiting.slice(0, 3).map(idOf),
+      heldForConsent: 0,
+      stopped: 'interrupted',
+      mayHaveGone: 'none',
+    });
+    expect(limitsOf(scripted)).toEqual(['1']);
+    expect(problems(scripted)).toMatchObject([
+      { message: 'Sending mail stopped', fields: { failure: 'interrupted', reason: IN_A_ROW } },
+      { fields: { refused: 3 } },
+    ]);
+
+    // They go last from now on, so they are in nobody's way.
+    const next = await send(scripted);
+    expect(next.sent).toEqual(waiting.slice(3).map(idOf));
+    expect(next.refused).toEqual(result.refused);
+    expect(next).toMatchObject({ mayHaveGone: 'none' });
+    expect(next).not.toHaveProperty('stopped');
+    expect(limitsOf(scripted).slice(1)).toEqual(['1', '10', '10', '4']);
+    expect(problems(scripted).slice(2)).toEqual([
+      { level: 'warn', message: WENT_ON, fields: { failure: 'interrupted', reason: IN_A_ROW } },
+      {
+        level: 'warn',
+        message: 'The mail server did not take every letter',
+        fields: { sent: 25, bounced: 0, doubtful: 0, refused: 3 },
+      },
+    ]);
+  });
+
+  it("are in nobody's way either when there are more of them, and the end says that not all were tried", async () => {
+    const scripted = withFirstLetters(25, { fdb_send: answersRefused });
+    const { waiting } = await recordOf(scripted);
+    const [first] = waiting;
+    scripted.edit((state) => {
+      for (const label of ['answer-other', 'answer-wants_form']) {
+        state.mail.push({ ...state.mail[0], ref: first?.ref, label });
+      }
+    });
+    refusedBefore(
+      scripted,
+      waiting.slice(0, 3).map(({ ref }) => ref),
+    );
+    const result = await send(scripted);
+    expect(result.sent).toHaveLength(25);
+    expect(result.refused).toHaveLength(3);
+    expect(result).toMatchObject({ stopped: 'interrupted', mayHaveGone: 'none' });
+    expect(result).not.toHaveProperty('stoppedAt');
+    // The last one is for the two that never had their turn, and they do not get it.
+    expect(limitsOf(scripted)).toEqual(['1', '10', '10', '4', '1']);
+  });
+
+  it('do not end the send when they were the last of a batch, and do when the next one goes the same way', async () => {
+    for (const [isRefused, limits, stopped] of [
+      [(at: number) => at > 11 && at <= 14, ['1', '10', '10', '4'], undefined],
+      [(at: number) => at > 11, ['1', '10', '10'], 'interrupted'],
+    ] as const) {
+      const scripted = withFirstLetters(25, {
+        fdb_send: nth((at) => (isRefused(at) ? 'not now' : 'taken')),
+      });
+      const result = await send(scripted);
+      expect(result.stopped).toBe(stopped);
+      expect(result.refused).toHaveLength(stopped === undefined ? 3 : 6);
+      expect(result.sent).toHaveLength(stopped === undefined ? 25 : 11);
+      expect(result).toMatchObject({ mayHaveGone: 'none' });
+      expect(limitsOf(scripted)).toEqual(limits);
+    }
+  });
+
+  it("are in nobody's way either while upstream keeps a letter back", async () => {
+    const scripted = withFirstLetters(25, {
+      fdb_status: () => ({
+        ok: true,
+        value: { by_state: { 'outside current regional coverage, no further requests': 1 } },
+      }),
+      // Upstream passes over it before it counts, so another one goes in its place.
+      fdb_send: async (args, self) => {
+        const { waiting } = await recordOf(self);
+        const isFirst = waiting.some(({ ref }) => ref === 'req-c6348835');
+        return sending(({ ref, followUp }) =>
+          ref === 'req-c6348835'
+            ? 'kept back by upstream'
+            : followUp === undefined
+              ? 'taken'
+              : 'not now',
+        )({ ...args, limit: String(Number(args['limit']) + (isFirst ? 1 : 0)) }, self);
+      },
+    });
+    const { waiting } = await recordOf(scripted);
+    refusedBefore(
+      scripted,
+      waiting.slice(0, 3).map(({ ref }) => ref),
+    );
+    const result = await send(scripted);
+    expect(result.sent).toHaveLength(24);
+    expect(result.refused).toHaveLength(3);
+  });
+
+  it('leave the first letters in batches of 10, so that a mail server that turns gets no more than one', async () => {
+    const isAnswer = ({ followUp }: WaitingLetter): boolean => followUp === 'answer-wants_id';
+    let first = 0;
+    const scripted = withFirstLetters(60, {
+      fdb_send: sending((letter) => {
+        if (isAnswer(letter)) return 'not now';
+        if (letter.followUp !== undefined) return 'taken';
+        first += 1;
+        return first < 25 ? 'taken' : 'no such address';
+      }),
+    });
+    const result = await send(scripted);
+    expect(result).toMatchObject({ stopped: 'addresses-refused', mayHaveGone: 'none' });
+    expect(result.sent).toHaveLength(26);
+    // The 25th is in the batch of the 22nd to the 31st.
+    expect(result.bounced).toHaveLength(7);
+    expect(result.doubtfulBounces).toEqual(result.bounced);
+    expect(limitsOf(scripted)).toEqual(['1', '10', '10', '10']);
+  });
+});
+
+describe('[failure-contract] a letter that was refused for its text and then tried again', () => {
+  /** The mail server refuses the answer once. What it does the next time ends the send. */
+  const refusedOnce = (then: () => ToolResult): Answers => {
+    let refusals = 0;
+    return sending(({ followUp }) => {
+      if (followUp !== 'answer-wants_id') return 'taken';
+      refusals += 1;
+      return refusals === 1 ? 'not now' : then();
+    });
+  };
+  const answer = { ref: asRequestRef('req-55598c7a'), followUp: 'answer-wants_id' };
+
+  it.each([
+    ['server-unreachable', 'one', 'It failed: Connection unexpectedly closed'],
+    [
+      'server-unreachable',
+      'one',
+      'Your mail server refused a letter with "marker" and closed the connection.',
+    ],
+    [
+      'sending-limit',
+      'none',
+      'Your email provider stopped sending: it limits how many emails you may send, and said "too many".',
+    ],
+    ['interrupted', 'one', undefined],
+  ] as const)(
+    'ends the send with %s and "%s", and is only named as the one that it stopped at',
+    async (stopped, mayHaveGone, reason) => {
+      const scripted = withFirstLetters(25, {
+        fdb_send: refusedOnce(() => (reason === undefined ? cutOff() : { ok: false, reason })),
+      });
+      const result = await send(scripted);
+      expect(result).toMatchObject({ stopped, mayHaveGone, stoppedAt: answer, refused: [] });
+      expect(result.sent).toHaveLength(13);
+      // Going on would send it again.
+      expect(limitsOf(scripted)).toEqual(['1', '10']);
+      expect((await recordOf(scripted)).waiting).toContainEqual(expect.objectContaining(answer));
+    },
+  );
+});
+
+describe('[failure-contract] a mail server that answers the end of the connection with an error', () => {
+  const AT_THE_END = [
+    'Your email provider stopped sending: it limits how many emails you may send, and said "4.3.2 marker".',
+    "That did not work: (502, b'5.5.2 marker')",
+    "That did not work: (250, b'2.0.0 marker')",
+  ] as const;
+
+  it.each(AT_THE_END)(
+    'gets the other letters all the same, because each had its result: "%s"',
+    async (words) => {
+      const scripted = withFirstLetters(25, { fdb_send: sending(() => 'taken', words) });
+      const { waiting } = await recordOf(scripted);
+      expect(await send(scripted)).toEqual({
+        sent: waiting.map(idOf),
+        bounced: [],
+        doubtfulBounces: [],
+        refused: [],
+        heldForConsent: 0,
+        mayHaveGone: 'none',
+      });
+      expect(limitsOf(scripted)).toEqual(['1', '10', '10', '4']);
+      // Once, and not with each batch.
+      expect(problems(scripted)).toMatchObject([{ level: 'warn', message: WENT_ON }]);
+      expect(scripted.logger.contains('marker')).toBe(false);
+    },
+  );
+
+  it.each(AT_THE_END)(
+    'does not hide that it refuses the address of each letter, with "%s"',
+    async (words) => {
+      for (const letters of [1, 25]) {
+        const scripted = withFirstLetters(letters, {
+          fdb_send: sending(() => 'no such address', words),
+        });
+        const result = await send(scripted);
+        expect(result).toMatchObject({ stopped: 'addresses-refused', mayHaveGone: 'none' });
+        expect(result.doubtfulBounces).toHaveLength(4);
+        expect(limitsOf(scripted)).toEqual(['1']);
+        expect(problems(scripted)).toContainEqual(
+          expect.objectContaining({
+            message: 'Sending mail stopped',
+            fields: expect.objectContaining({ failure: 'addresses-refused' }) as unknown,
+          }),
+        );
+      }
+    },
+  );
+
+  it.each(AT_THE_END)('ends the send when a letter has no result, with "%s"', async (words) => {
+    const scripted = withFirstLetters(25, {
+      fdb_send: nth((at) => (at > 13 ? { ok: false, reason: words } : 'taken')),
+    });
+    const { waiting } = await recordOf(scripted);
+    const result = await send(scripted);
+    expect(result.sent).toHaveLength(13);
+    expect(result.stopped).toBeDefined();
+    expect(result).not.toMatchObject({ stopped: 'addresses-refused' });
+    expect(limitsOf(scripted)).toEqual(['1', '10']);
+    expect((await recordOf(scripted)).waiting).toEqual(waiting.slice(13));
+  });
+
+  it('is no reason to go on when the last letter is one that was refused before', async () => {
+    // Its second refusal could not be saved, or it went.
+    const [words] = AT_THE_END;
+    const scripted = withFirstLetters(25, {
+      fdb_send: sending(
+        ({ followUp }) =>
+          followUp === 'answer-wants_id' ? { ok: false, reason: 'It failed: marker' } : 'taken',
+        words,
+      ),
+    });
+    refusedBefore(scripted, ['req-55598c7a']);
+    expect(await send(scripted)).toMatchObject({ stoppedAt: { ref: 'req-55598c7a' } });
+    expect(limitsOf(scripted)).toEqual(['1']);
   });
 });
 
@@ -529,6 +787,25 @@ describe('[failure-contract] a mail server that refuses the address of one lette
     expect(bounced).toContainEqual({ ref: 'req-00000018' });
     expect(bounced).toHaveLength(3);
     expect(doubtfulBounces).toEqual(bounced);
+  });
+
+  it('is told also when upstream is cut off after the last letter had its result', async () => {
+    for (const letters of [1, 25]) {
+      const scripted = withFirstLetters(letters, {
+        fdb_send: async (args, self) => {
+          await sending(() => 'no such address')(args, self);
+          return cutOff();
+        },
+      });
+      const result = await send(scripted);
+      expect(result).toMatchObject({ stopped: 'addresses-refused', mayHaveGone: 'none' });
+      expect(result.doubtfulBounces).toHaveLength(4);
+      expect(problems(scripted)).toContainEqual({
+        level: 'warn',
+        message: 'Sending mail stopped',
+        fields: { failure: 'addresses-refused', reason: REASON },
+      });
+    }
   });
 
   it('leaves the letters in doubt also when something else ends the send', async () => {

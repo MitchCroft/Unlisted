@@ -8,25 +8,33 @@ export type Taken = 'taken' | 'no such address' | 'not now' | 'kept back by upst
 
 /**
  * `fdb_send` as the pinned release does it, without mail: follow-ups, then as many first letters as it
- * may, each saved before the next. `server` can end the run with a failure of the tool, or by throwing.
- * Unless the failure says how many letters upstream recorded in this call, that is put before it.
+ * may, each saved before the next. It ends after three refusals in a row. `server` can end the run with a
+ * failure of the tool, or by throwing. `atTheEnd` is what upstream says when the mail server answers the
+ * end of the connection with an error: that takes the place of what it would have said. Unless a failure
+ * says how many letters upstream recorded in this call, that is put before it.
  */
 export const sending =
-  (server: (letter: WaitingLetter) => Taken | ToolResult = () => 'taken'): Answers =>
+  (
+    server: (letter: WaitingLetter) => Taken | ToolResult = () => 'taken',
+    atTheEnd?: string,
+  ): Answers =>
   async ({ limit }, scripted) => {
     const waiting = (await recordOf(scripted)).waiting.filter(({ byHandOnly }) => !byHandOnly);
     const first = waiting.filter(({ followUp }) => followUp === undefined).slice(0, Number(limit));
     let recorded = 0;
+    let refusedInARow = 0;
+    const failure = (words: string): ToolResult => {
+      const reason = atTheEnd ?? words;
+      const isCounted = recorded === 0 || /^\d+ (?:recorded|sent) /.test(reason);
+      return {
+        ok: false,
+        reason: isCounted ? reason : `${String(recorded)} recorded before stopping. ${reason}`,
+      };
+    };
     for (const letter of waiting) {
       if (letter.followUp === undefined && !first.includes(letter)) continue;
       const what = server(letter);
-      if (typeof what === 'object') {
-        if (what.ok || recorded === 0 || /^\d+ (?:recorded|sent) /.test(what.reason)) return what;
-        return {
-          ok: false,
-          reason: `${String(recorded)} recorded before stopping. ${what.reason}`,
-        };
-      }
+      if (typeof what === 'object') return what.ok ? what : failure(what.reason);
       if (what === 'kept back by upstream') continue;
       scripted.edit((state) => {
         const { ref, followUp } = letter;
@@ -37,8 +45,12 @@ export const sending =
         if (what === 'no such address' || (what === 'taken' && isQueued)) recorded += 1;
         note(state, letter, what);
       });
+      refusedInARow = what === 'not now' ? refusedInARow + 1 : 0;
+      if (refusedInARow === 3) {
+        return failure('Your mail server refused 3 letters in a row, the last with "554 marker".');
+      }
     }
-    return { ok: true, value: { sent: ['marker'] } };
+    return atTheEnd === undefined ? { ok: true, value: { sent: ['marker'] } } : failure(atTheEnd);
   };
 
 export async function recordOf({ home }: ScriptedUpstream): Promise<UpstreamRecord> {

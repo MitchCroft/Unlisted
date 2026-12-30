@@ -236,6 +236,25 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       expect(harness.delivered()).toEqual([]);
     });
 
+    it('is not taken to refuse everyone after two addresses that do not exist, with a letter that went between them', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person, addBroker, writeLetters } = harness;
+      for (const name of ['Charlie Gone', 'Delta', 'Echo Gone']) await addBroker(name);
+      await writeLetters();
+      const { waiting } = await gateway.readRecord(person);
+      const isDead = waiting.map(({ to }) => to.includes('-gone.'));
+      expect(isDead).toEqual([false, false, true, false, true]);
+      await harness.mailServerRefuses('-gone.');
+      const those = (dead: boolean): { readonly ref: string }[] =>
+        waiting.filter((_, at) => isDead[at] === dead).map(({ ref }) => ({ ref }));
+      expect(await send(harness, waiting)).toEqual({
+        ...NOTHING_WENT,
+        sent: those(false),
+        bounced: those(true),
+        mayHaveGone: 'none',
+      });
+    });
+
     it('goes on after one address that does not exist, with all that waited for that request', async (test) => {
       const harness = await create(test.onTestFinished);
       const { gateway, person } = harness;
