@@ -4,7 +4,6 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -254,9 +253,18 @@ describe.skipIf(landlock === 0)('[failure-contract] a job without limits', SLOW,
   /** Makes a folder that the app may not change, whoever runs the tests. */
   function makeUnchangeable(path: string): void {
     mkdirSync(path);
+    refuseChanges(path);
+    unchangeable.push(path);
+  }
+
+  function refuseChanges(path: string): void {
     if (process.getuid?.() === 0) chownSync(path, 12345, 12345);
     else chmodSync(path, 0);
-    unchangeable.push(path);
+  }
+
+  function allowChanges(path: string): void {
+    if (process.getuid?.() === 0) chownSync(path, 0, 0);
+    else chmodSync(path, 0o700);
   }
 
   it('does not start when the folder in there that upstream uses cannot be closed', async () => {
@@ -267,7 +275,7 @@ describe.skipIf(landlock === 0)('[failure-contract] a job without limits', SLOW,
   });
 
   // Backup programs and storage devices make such folders by themselves.
-  it('goes on when it is another folder, and the log says so once for each person until it is gone', async () => {
+  it('goes on when it is another folder, and the log says so once for each person until it is in order', async () => {
     const path = join(homeOf('zoe'), 'backup-of-zoe');
     makeUnchangeable(path);
     makeUnchangeable(join(homeOf('bea'), 'backup-of-bea'));
@@ -287,9 +295,9 @@ describe.skipIf(landlock === 0)('[failure-contract] a job without limits', SLOW,
     expect(logger.contains('zoe')).toBe(false);
     expect(logger.contains('backup')).toBe(false);
 
-    renameSync(path, join(root, 'elsewhere'));
+    allowChanges(path);
     await jobFor('zoe', work);
-    renameSync(join(root, 'elsewhere'), path);
+    refuseChanges(path);
     expect(left()).toHaveLength(2);
     await jobFor('zoe', work);
     expect(left()).toHaveLength(3);
