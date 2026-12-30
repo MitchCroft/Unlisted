@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { anyCommand } from './any-command.test-helper.js';
 import { sandboxedCommand, type SandboxCommand, type SandboxedJob } from './command.js';
 
 const helper = (name: string) =>
@@ -166,6 +167,15 @@ export class Neighbour {
   }
 }
 
+/** Runs some Python first, and then the launcher or the script in the same process. */
+export const startAfter =
+  (before: string) =>
+  ({ program, args }: SandboxCommand): SandboxCommand => {
+    const at = args.findIndex((argument) => argument.endsWith('.py'));
+    const go = `import runpy, sys\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')`;
+    return anyCommand(program, [...args.slice(0, at), '-c', `${before}\n${go}`, ...args.slice(at)]);
+  };
+
 /** What the kernel should answer: see kernel.test-helper.py. */
 export interface OtherKernel {
   readonly landlock?: number;
@@ -182,7 +192,7 @@ export function onOtherKernel(
   command: SandboxCommand,
 ): SandboxCommand {
   const args = ['-I', helper('kernel'), JSON.stringify(kernel), command.program, ...command.args];
-  return { program: python, args };
+  return anyCommand(python, args);
 }
 
 export const GROUPS = ['needed', 'files', 'ports', 'udp', 'calls'] as const;
@@ -218,7 +228,7 @@ export async function tryEverything(
     let command: SandboxCommand;
     if (through === 'nothing') {
       const start = `import runpy, sys; sys.path.append(${JSON.stringify(readable)}); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name="__main__")`;
-      command = { program: python, args: ['-I', '-S', '-B', '-c', start, script, description] };
+      command = anyCommand(python, ['-I', '-S', '-B', '-c', start, script, description]);
     } else {
       command = sandboxedCommand({
         python,

@@ -1,4 +1,14 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  chownSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { connect, createServer, type AddressInfo, type Server } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,12 +20,7 @@ import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { installUpstream, type Installation } from '../person.test-helper.js';
 import { readUpstreamState } from '../state/index.js';
 import { SUPPORTED_UPSTREAM_VERSIONS } from '../supported-versions.js';
-import {
-  UpstreamMcpClient,
-  upstreamMcpCommand,
-  type McpSession,
-  type ToolArguments,
-} from './client.js';
+import { UpstreamMcpClient, type McpSession, type ToolArguments } from './client.js';
 
 // The directory of an unpacked upstream wheel: see docs/upstream/versioning.md. These tests run
 // upstream's real send, to a fake mail server on loopback.
@@ -81,7 +86,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       work: (session: McpSession) => Promise<T>,
       settings: MailEnvironment = mail,
     ): Promise<T> =>
-      new UpstreamMcpClient({ command: upstreamMcpCommand(upstream.python), logger }).withSession(
+      new UpstreamMcpClient({ command: upstream.mcp, logger }).withSession(
         { home, mail: settings, inherited: { PATH: '/usr/bin:/bin' } },
         work,
         NEVER_STOPS,
@@ -143,6 +148,45 @@ describe.skipIf(upstreamDirectory === undefined)(
       expect(written).toMatchObject({ written: 2 });
       expect(await states()).toEqual(['draft', 'draft']);
       expect(server.messages).toEqual([]);
+    });
+
+    // Upstream wants to close such a folder itself, with a call that no job may make.
+    it('fdb_write_letters works in a folder that was put back without its permissions', async () => {
+      const write = (session: McpSession) => call(session, 'fdb_write_letters', { limit: '1' });
+      await run(async (session) => {
+        await call(session, 'fdb_setup', PROFILE);
+        await call(session, 'fdb_import_brokers');
+        await write(session);
+      });
+      chmodSync(join(home, 'outbox'), 0o755);
+      chmodSync(join(home, 'state.json'), 0o644);
+      expect(await run(write)).toMatchObject({ written: 1 });
+      expect(await states()).toEqual(['draft', 'draft']);
+      expect(statSync(join(home, 'outbox')).mode & 0o777).toBe(0o700);
+    });
+
+    // Such as one that a backup program made as another user. The launcher leaves those alone, because
+    // outbox is the only folder that upstream uses: USED_FOLDERS in launcher.py.
+    it('fdb_write_letters and fdb_send work beside a folder that the app may not change', async () => {
+      const other = join(home, 'made-by-a-backup');
+      mkdirSync(other);
+      if (process.getuid?.() === 0) chownSync(other, 12345, 12345);
+      else chmodSync(other, 0);
+      try {
+        await run(async (session) => {
+          await call(session, 'fdb_setup', PROFILE);
+          await call(session, 'fdb_import_brokers');
+          await call(session, 'fdb_write_letters', { limit: '1' });
+          await call(session, 'fdb_send', { accept_warning: 'yes' });
+        });
+      } finally {
+        chmodSync(other, 0o700);
+      }
+      expect(await states()).toEqual(['sent']);
+      const folders = readdirSync(home, { withFileTypes: true }).filter((entry) =>
+        entry.isDirectory(),
+      );
+      expect(folders.map(({ name }) => name).sort()).toEqual(['made-by-a-backup', 'outbox']);
     });
 
     it('fdb_send holds first letters without accept_warning, and sends them with it', async () => {

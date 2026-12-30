@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
@@ -70,7 +69,7 @@ describe
 
       // Tests that run side by side have to use their own onTestFinished, not the global one.
       const personWith = (test: TestContext, ...brokers: Broker[]): Promise<Person> =>
-        Person.create(upstream.python, test.onTestFinished, {
+        Person.create(upstream, test.onTestFinished, {
           brokers,
           profile: { country: 'Australia' },
         });
@@ -482,14 +481,14 @@ describe
           [{ FDB_SMTP_PORT: '65536' }, PORT],
           [{ FDB_SMTP_PORT: ' 587' }, PORT],
           [{ FDB_SMTP_PORT: '587\n' }, PORT],
-        ])('upstream itself reads %j as %j', ([settings, expected]) => {
+        ])('upstream itself reads %j as %j', async ([settings, expected]) => {
           // The app refuses some of these before upstream sees them, so upstream is asked directly.
-          const answer = execFileSync(upstream.python, ['-I', '-c', SEND_ENDPOINT], {
-            env: { FDB_SMTP_HOST: 'smtp.example.org', ...settings },
-            encoding: 'utf8',
+          const answer = await upstream.ask(SEND_ENDPOINT, {
+            FDB_SMTP_HOST: 'smtp.example.org',
+            ...settings,
           });
-          if (typeof expected === 'string') expect(JSON.parse(answer)).toContain(expected);
-          else expect(JSON.parse(answer)).toMatchObject(expected);
+          if (typeof expected === 'string') expect(answer).toContain(expected);
+          else expect(answer).toMatchObject(expected);
         });
 
         it('gives up without sending the login when the server does not offer STARTTLS', async (test) => {
@@ -554,7 +553,7 @@ describe
       });
 
       it('a letter that upstream could not record: every further send repeats it', async (test) => {
-        const person = await Person.create(onFullDisk.python, test.onTestFinished, {
+        const person = await Person.create(onFullDisk, test.onTestFinished, {
           brokers: [ALPHA, BRAVO],
           profile: { country: 'Australia' },
         });

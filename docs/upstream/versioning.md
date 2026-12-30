@@ -6,16 +6,21 @@ Upstream is [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_bro
 
 Upstream publishes every broker-list update as a PyPI post-release (for example `1.0.0.post202612281558`) while the code's own `VERSION` stays `1.0.0`. There are no git tags. The identity of a release is the **full post-release string**, and the lock file, [`upstream.lock.json`](../../upstream.lock.json), records that exact string and the hash of its wheel.
 
-The verified version is listed in `packages/upstream-adapter/src/supported-versions.ts`. The app refuses to start jobs on any other version: `VersionCheckedGateway` asks Python for the installed version before every job. A test keeps the lock file and that list in agreement, so change both together.
+The verified version is listed in `packages/upstream-adapter/src/supported-versions.ts`. The app refuses to start jobs on any other version: `VersionCheckedGateway` reads the installed version from the files of the package before every job, without running any of it. A test keeps the lock file and that list in agreement, so change both together.
 
 ## Installing the pinned version
 
 ```
 npx tsx packages/upstream-adapter/src/install/cli.ts requirement > upstream-requirements.txt
-pip install --require-hashes --only-binary :all: --no-deps -r upstream-requirements.txt
+pip install --require-hashes --only-binary :all: --no-deps --target <package folder> -r upstream-requirements.txt
 ```
 
-pip refuses a file whose hash differs. Install it into its own virtual environment, and run jobs with that environment's Python: it is the one whose version the app must check.
+pip refuses a file whose hash differs. The app needs two paths, and both have to be absolute:
+
+- **The package folder**, which holds `fuck_data_brokers` and its `.dist-info`. That is the `--target` above, or the `site-packages` of a virtual environment. Give `PackageFolderVersionReader` and the sandbox the same folder, so that the version that was checked is the one that runs. A job can read everything in it, so nothing else should be there.
+- **The system's own Python**, such as `/usr/bin/python3`, and not the one of a virtual environment. The launcher starts it with nothing but its standard library, limits it, and only then lets it load the package folder.
+
+**Start with an empty folder each time.** pip leaves an older version in a `--target` folder and says all the same that it has installed the new one. The app refuses such a folder.
 
 ## Tests that run the real release
 
@@ -33,12 +38,12 @@ A folder that can be entered but not listed could hide a socket file. GitHub's m
 
 A hostile release could still change `node_modules` or what the tests report, so no step may follow that one.
 
-A test that runs upstream gets its directory from `liveUpstreamDirectory` in `packages/upstream-adapter/src/live-upstream.test-helper.ts`. Without `UNLISTED_UPSTREAM_DIR` it is skipped with a message on a developer's machine, and fails in CI. With it, it fails if the process has any network.
+A test that runs upstream gets its directory from `liveUpstreamDirectory` in `packages/upstream-adapter/src/live-upstream.test-helper.ts`. Without `UNLISTED_UPSTREAM_DIR` it is skipped with a message on a developer's machine, and fails in CI. With it, it fails if the process has any network. Upstream runs in its sandbox there as well, so these tests need what [the tests of the sandbox](../architecture/testing.md#the-sandbox) need.
 
-To run those tests locally on Linux, install the release as above but with `--target <upstream directory>`, then remove the network but keep loopback, which some tests need (`ip` is in the `iproute2` package):
+To run those tests locally on Linux, install the release as above, then remove the network but keep loopback, which some tests need (`ip` is in the `iproute2` package):
 
 ```
-UNLISTED_UPSTREAM_DIR=<upstream directory> unshare -rn sh -c 'ip link set lo up && exec npx vitest run live-upstream'
+UNLISTED_UPSTREAM_DIR=<package folder> unshare -rn sh -c 'ip link set lo up && exec npx vitest run live-upstream'
 ```
 
 ## Rate of change (December 2026)
@@ -50,7 +55,7 @@ UNLISTED_UPSTREAM_DIR=<upstream directory> unshare -rn sh -c 'ip link set lo up 
 1. A scheduled job checks PyPI once a day for the newest release and opens one pull request for it (not one per release).
 2. The job compares the new wheel with the pinned one. Only JSON files under `data/` changed: a **data-only** release. Anything else changed: a **code** release. The rules are below.
 3. CI runs the adapter contract tests against the new version, using the fixtures in `fixtures/upstream-states` and the reply corpus.
-4. A data-only release that passes merges on its own. A code release waits for a human to read the diff, with attention to network calls, credential handling and anything on the send path.
+4. A data-only release that passes merges on its own. A code release waits for a human to read the diff, with attention to network calls, credential handling and anything on the send path. If the release uses another folder in `FDB_HOME` than `outbox`, add its name to `USED_FOLDERS` in `packages/upstream-adapter/src/sandbox/launcher.py`: upstream closes its folders itself, which a job may not do.
 5. The deployment rebuilds the image. Before any job runs on the new version, the app snapshots every person's folder, so a bad release can be rolled back.
 6. The first run after an upgrade is a dry run (`prepare` without sending) with a health check on the read model.
 

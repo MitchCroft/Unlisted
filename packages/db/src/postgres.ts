@@ -98,10 +98,13 @@ const CONNECTION_LIMIT_MS = 30_000;
  * - Behind a pooler with too few places, a start keeps its first connection while it waits for the others.
  *   It waits only this part of the limit, so that another start still gets that place in time.
  * - A server or a pooler without a free place refuses at once. A start asks again, for twice as long as
- *   another one can keep its place in that way.
+ *   another one can keep its place in that way. The time counts, and not the tries: each answer can take
+ *   long too.
  */
 const PART_FOR_COMPARING = 1 / 6;
-const TRIES_FOR_A_PLACE = 40;
+const PART_FOR_A_PLACE = 2 * PART_FOR_COMPARING;
+/** The pause between two of these tries, as a part of their whole time. */
+const PAUSE = 1 / 40;
 
 /**
  * How long to wait for the answer to one query. Migrations, everything before them and the wait for
@@ -205,12 +208,14 @@ export function connectPostgres(
     }
   };
   const waitForPlace = async (): Promise<pg.PoolClient> => {
-    for (let tries = 1; ; tries += 1) {
+    const limitMs = Math.ceil(connectionLimitMs * PART_FOR_A_PLACE);
+    const time = AbortSignal.timeout(limitMs);
+    for (;;) {
       try {
-        return await connectOrExplain(pool);
+        return await pool.connect();
       } catch (error) {
-        if (tries === TRIES_FOR_A_PLACE || !hasNoFreePlace(error)) throw error;
-        await wait((2 * connectionLimitMs * PART_FOR_COMPARING) / TRIES_FOR_A_PLACE);
+        if (time.aborted || !hasNoFreePlace(error)) throw explainNotReached(error);
+        await wait(limitMs * PAUSE);
       }
     }
   };
@@ -471,7 +476,7 @@ const doesNotFit = (error: PostgresQueryError): ProblemError =>
       'program may have a table that the search path finds before one of Unlisted: then correct ' +
       'the search path. Or it may have something with a name that Unlisted needs: then use a ' +
       'database of its own for Unlisted. Or a table of Unlisted was moved out of the schema ' +
-      'public: then move it back.',
+      'public: then move it back. Or the schema public was renamed: then give it its name back.',
     describeError(error),
   );
 
@@ -489,11 +494,15 @@ function isPermissionDenied(error: unknown): error is PostgresQueryError {
 /** A column that is not there, something of another kind, such as a view, and a name that is in use. */
 const UNFITTING = ['42703', '42809', '42P07'];
 
+/** A table that is not in `public`, and a `public` that is not there, because it was renamed. */
+const NOT_IN_PUBLIC = ['42P01', '3F000'];
+
 function isUnfitting(error: unknown): error is PostgresQueryError {
   if (!(error instanceof PostgresQueryError)) return false;
   // Steps look in `public` for the tables that new ones refer to, wherever the others are found.
-  const movedOut = error.code === '42P01' && error.query?.includes('"public".') === true;
-  return movedOut || UNFITTING.includes(error.code ?? '');
+  const namesPublic = error.query?.includes('"public".') === true;
+  const code = error.code ?? '';
+  return UNFITTING.includes(code) || (namesPublic && NOT_IN_PUBLIC.includes(code));
 }
 
 async function recordedMigrations(db: PostgresDatabase): Promise<RecordedMigrations> {

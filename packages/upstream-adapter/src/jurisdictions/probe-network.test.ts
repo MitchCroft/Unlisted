@@ -23,6 +23,8 @@ function writeStandIn(directory: string, attempts: string): void {
     'errors.py': 'class Oops(Exception):\n    pass\n',
     'storage.py': "def load():\n    return {'brokers': {}}\n",
     'telecom.py': "PREFIX = 'tel-'\n",
+    'kinds.py': '',
+    'tracker.py': '',
     'regions.py': 'PLACES = {}\n',
     'coverage.py': [
       'from . import errors',
@@ -62,6 +64,7 @@ function writeStandIn(directory: string, attempts: string): void {
   }
 }
 
+// Without the sandbox, which would refuse all of this by itself.
 describe.skipIf(!hasPython)('[jurisdictions] probe.py network guard (needs python3)', () => {
   let directory: string;
   let proxy: Server;

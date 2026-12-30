@@ -72,6 +72,26 @@ describe('[jurisdictions] every row is complete', () => {
   });
 });
 
+describe('[jurisdictions] how many companies each choice of brokers writes to', () => {
+  it('has three numbers for every place, none lower than the one before it', () => {
+    expect(
+      keysWhere(({ companies: { peopleSearch, all, allWithWorkContacts } }) => {
+        return !(0 <= peopleSearch && peopleSearch <= all && all <= allWithWorkContacts);
+      }),
+    ).toEqual([]);
+    expect(listJurisdictions().length).toBeGreaterThan(0);
+  });
+
+  it('counts the local brokers of a place too', () => {
+    expect(
+      keysWhere(({ letter, companies, localBrokers: { email, form, workContacts } }) => {
+        const sellers = companies.allWithWorkContacts - companies.all;
+        return letter === 'written' && (email + form > companies.all || workContacts > sellers);
+      }),
+    ).toEqual([]);
+  });
+});
+
 describe('[jurisdictions] countries and regions', () => {
   const { countries, regions, places } = JURISDICTION_EXPORT;
   const codes = countries.map((country) => country.code);
@@ -194,6 +214,34 @@ describe('[jurisdictions] recorded facts for 1.0.0.post202612281558', () => {
     ]);
   });
 
+  it.each([
+    ['australia', 41, 719, 725],
+    ['uk', 44, 751, 759],
+    ['california', 53, 739, 743],
+    ['india', 41, 711, 720],
+    ['other', 39, 706, 709],
+    ['china', 0, 0, 8],
+    ['hong_kong', 0, 0, 7],
+    ['macao', 0, 0, 6],
+    ['taiwan', 0, 0, 7],
+  ])(
+    'writes to these numbers of companies in %s',
+    (key, peopleSearch, all, allWithWorkContacts) => {
+      expect(place(key).companies).toEqual({ peopleSearch, all, allWithWorkContacts });
+    },
+  );
+
+  it('writes to nobody without sellers of work contacts only where it writes no letter', () => {
+    expect(keysWhere((row) => row.companies.all === 0)).toEqual([
+      'china',
+      'hong_kong',
+      'macao',
+      'taiwan',
+    ]);
+    expect(keysWhere((row) => row.companies.peopleSearch === 0)).toHaveLength(4);
+    expect(keysWhere((row) => row.companies.allWithWorkContacts === row.companies.all)).toEqual([]);
+  });
+
   it('names no regulator for nine places', () => {
     expect(keysWhere((row) => row.regulator === null)).toEqual([
       'belize',
@@ -246,6 +294,7 @@ describe('[jurisdictions] parseJurisdictionExport', () => {
     letterChangesOn: [],
     countries: ['TL'],
     localBrokers: { email: 1, form: 0, workContacts: 2 },
+    companies: { peopleSearch: 4, all: 70, allWithWorkContacts: 72 },
   };
   const header = {
     upstreamVersion: '1',
@@ -274,6 +323,16 @@ describe('[jurisdictions] parseJurisdictionExport', () => {
       'a broker number that is not whole',
       { ...header, places: [{ ...row, localBrokers: { ...row.localBrokers, form: 0.5 } }] },
       'localBrokers.form',
+    ],
+    [
+      'a number of companies that is not whole',
+      { ...header, places: [{ ...row, companies: { ...row.companies, all: 70.5 } }] },
+      'companies.all',
+    ],
+    [
+      'a place without them',
+      { ...header, places: [{ ...row, companies: undefined }] },
+      'companies',
     ],
     ['a missing header field', { places: [row] }, 'upstreamVersion'],
     ['no list of places', header, 'places'],

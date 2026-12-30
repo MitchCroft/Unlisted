@@ -8,6 +8,7 @@ export * from './mail/mail-password.js';
 export * from './mail/mail-presets.js';
 export * from './mail/mail-settings.js';
 export * from './people/index.js';
+export * from './places/company-counts.js';
 export * from './places/places.js';
 export * from './record-check/index.js';
 export * from './replies/index.js';

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
-import { UpstreamMcpClient, upstreamMcpCommand, type ToolArguments } from '../mcp/client.js';
+import { UpstreamMcpClient, type ToolArguments } from '../mcp/client.js';
 import { installUpstream, type Installation } from '../person.test-helper.js';
 
 // What docs/research/upstream-findings.md says about sellers of work contact details. Sends nothing.
@@ -51,7 +51,7 @@ describe.skipIf(upstreamDirectory === undefined)(
 
     const call = (tool: string, args: ToolArguments = {}): Promise<unknown> =>
       new UpstreamMcpClient({
-        command: upstreamMcpCommand(upstream.python),
+        command: upstream.mcp,
         logger: new RecordingLogger(),
       }).withSession(
         { home, mail: {}, inherited: { PATH: '/usr/bin:/bin' } },

@@ -1,8 +1,5 @@
-import { execFile } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
-import { buildJobEnvironment } from '../job-environment.js';
+import { runUpstreamScript, SYSTEM_PYTHON } from '../sandbox/run-script.js';
 import type { ClassifierRun } from './replay.js';
 
 const SCRIPT = fileURLToPath(new URL('./classify.py', import.meta.url));
@@ -12,21 +9,15 @@ const TIMEOUT_MS = 100_000;
 export async function runClassifier(
   upstreamDirectory: string,
   texts: readonly string[],
+  python = SYSTEM_PYTHON,
 ): Promise<ClassifierRun> {
-  const running = promisify(execFile)('python3', ['-I', '-B', SCRIPT, upstreamDirectory], {
-    // Classifying reads no one's folder; FDB_HOME makes sure a developer's own is never touched.
-    env: buildJobEnvironment({
-      home: tmpdir(),
-      mail: {},
-      inherited: { PATH: '/usr/local/bin:/usr/bin:/bin', LC_ALL: 'C.UTF-8' },
-    }),
-    timeout: TIMEOUT_MS,
-    maxBuffer: 16 * 1024 * 1024,
+  const result = await runUpstreamScript({
+    python,
+    script: SCRIPT,
+    upstreamDirectory,
+    input: JSON.stringify(texts),
+    timeoutMs: TIMEOUT_MS,
   });
-  // If Python stops before it has read everything, its exit code says why; the broken pipe does not.
-  running.child.stdin?.on('error', () => undefined).end(JSON.stringify(texts));
-  const { stdout } = await running;
-  const result: unknown = JSON.parse(stdout);
   if (
     typeof result !== 'object' ||
     result === null ||

@@ -1,21 +1,21 @@
 import { access, constants, stat } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
 import { problemCodeOf, UpstreamError, type Logger, type StopSignal } from '@unlisted/core';
 import { buildJobEnvironment, type JobEnvironmentInput } from '../job-environment.js';
+import { upstreamCommand, type SandboxCommand, type SandboxedUpstream } from '../sandbox/index.js';
 import { UpstreamMcpError } from './errors.js';
-import { JsonRpcProcess, type McpCommand } from './json-rpc-process.js';
+import { JsonRpcProcess } from './json-rpc-process.js';
 import { parseToolList, parseToolResult, type McpTool, type ToolResult } from './messages.js';
 
 /**
- * How to start upstream's MCP server with the Python that has upstream installed. The path must be
- * absolute: jobs start in a person's folder, so any other could run a program found there.
+ * Gives the command for one job, from the environment that the job gets. It depends on that environment
+ * which files and ports the job may use.
  */
-export function upstreamMcpCommand(python: string): McpCommand {
-  if (!isAbsolute(python)) {
-    throw new Error(`The path to upstream's Python must be an absolute path, not "${python}"`);
-  }
-  // -I keeps the current folder and Python's own environment variables from replacing the package.
-  return { program: python, args: ['-I', '-m', 'fuck_data_brokers', 'mcp'] };
+export type JobCommand = (environment: Readonly<Record<string, string>>) => SandboxCommand;
+
+/** Starts upstream's MCP server through the launcher, which limits what the job can do. */
+export function upstreamMcpCommand(upstream: SandboxedUpstream): JobCommand {
+  const server = { kind: 'module', name: 'fuck_data_brokers', arguments: ['mcp'] } as const;
+  return (environment) => upstreamCommand(upstream, server, environment);
 }
 
 /**
@@ -39,7 +39,8 @@ export interface McpSession {
 }
 
 export interface UpstreamMcpClientOptions {
-  readonly command: McpCommand;
+  /** `upstreamMcpCommand` gives it. */
+  readonly command: JobCommand;
   readonly logger: Logger;
   /** How long starting up and each call may take. */
   readonly timeoutMs?: number;
@@ -54,6 +55,8 @@ export interface UpstreamMcpClientOptions {
 export class UpstreamMcpClient {
   private readonly timeoutMs: number;
   private readonly stopGraceMs: number;
+  /** The folders of people for whom the log says already that a folder in there was left as it is. */
+  private readonly saidLeft = new Set<string>();
 
   constructor(private readonly options: UpstreamMcpClientOptions) {
     this.timeoutMs = options.timeoutMs ?? 120_000;
@@ -95,8 +98,9 @@ export class UpstreamMcpClient {
     work: (session: McpSession) => Promise<T>,
     stop: StopSignal,
   ): Promise<T> {
-    const { command, logger } = this.options;
+    const { logger } = this.options;
     const environment = buildJobEnvironment(job);
+    const command = this.options.command(environment);
     if (!(await canEnter(job.home))) {
       // The path names the person, so it is left out.
       throw new UpstreamMcpError(
@@ -144,6 +148,19 @@ export class UpstreamMcpClient {
     } finally {
       await server.close();
       stop.removeEventListener('abort', cancel);
+      this.sayIfLeft(job.home, server.leftAFolder);
+    }
+  }
+
+  /** Once for each person, until a job finds nothing like that any more. */
+  private sayIfLeft(home: string, left: boolean): void {
+    if (!left) {
+      this.saidLeft.delete(home);
+    } else if (!this.saidLeft.has(home)) {
+      this.saidLeft.add(home);
+      this.options.logger.warn(
+        "The app may not change a folder inside a person's folder, so it was left as it is. Jobs go on, because they do not use it",
+      );
     }
   }
 }

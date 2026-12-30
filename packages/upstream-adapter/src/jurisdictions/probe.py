@@ -1,14 +1,15 @@
 """Ask an installed upstream package what it knows about every place it supports, and print it as JSON.
 
-Usage: python3 -I -B probe.py UPSTREAM_DIRECTORY AS_OF [PLACE ...]
+Usage: probe.py UPSTREAM_DIRECTORY AS_OF [PLACE ...]
 
 UPSTREAM_DIRECTORY holds the unpacked `fuck_data_brokers` package. AS_OF (YYYY-MM-DD) is the date upstream is told it
-is. Nothing leaves this machine: every connection that is not to the machine itself is refused and reported, and proxies
-are ignored, because one on this machine would pass a request on. Upstream is imported
-and used as it is; the person is made up and lives in a temporary folder that is deleted afterwards.
+is. run-probe.ts starts this in the sandbox, where no connection can be made at all. The script itself refuses every
+connection that is not to this machine too, and reports it: that is how the export knows whom upstream wanted to reach.
+Proxies are ignored, because one on this machine would pass a request on. Upstream is imported and used as it is; the
+person is made up and lives in a temporary folder that is deleted afterwards.
 
-With places, it prints something else: how many letters and forms upstream really makes for local brokers in each, which
-takes much longer and checks the numbers in the export.
+With places, it prints something else: how many letters and forms upstream really makes in each, for local brokers and
+for each choice of brokers. That takes much longer, and checks the numbers in the export.
 """
 
 import calendar
@@ -32,6 +33,7 @@ PERSON = {
     'country': '',
 }
 SAME_REFERENCE = 'req-00000000'
+PEOPLE_SEARCH = 'people-search'  # upstream's own name for the type
 
 
 def forget_surroundings():
@@ -82,20 +84,30 @@ def block_network(blocked):
     socket.create_connection = guard(socket.create_connection, lambda address, *_, **__: address[0])
 
 
-def new_person(run_tool, storage, place, count_brokers):
-    """The first ordinary letter upstream writes for a new person in this place, or None if it writes none, and the
-    number of local brokers on that person's list."""
+def new_person(run_tool, storage, place, count_brokers, count_companies):
+    """The first ordinary letter upstream writes for a new person in this place, or None if it writes none, the number of
+    local brokers on that person's list, and the number of companies for each choice of brokers."""
     with tempfile.TemporaryDirectory(prefix='unlisted-probe-') as home:
         os.environ['FDB_HOME'] = home
         run_tool('fdb_setup', {**PERSON, 'place': place})
         run_tool('fdb_import_brokers', {})
-        local = count_brokers(place, storage.load())
-        written = run_tool('fdb_write_letters', {'limit': 1, 'accept_warning': 'yes'})['letters']
-        if not written:
-            return None, local
-        ref = written[0]['ref']
-        request = storage.load()['requests'][ref]
-        return (request['subject'] + '\n\n' + request['body']).replace(ref, SAME_REFERENCE), local
+        state = storage.load()
+        local = count_brokers(place, state)
+        companies = {'peopleSearch': count_companies(state, PEOPLE_SEARCH), 'all': count_companies(state, '')}
+        letter = first_letter(run_tool, storage)
+        # Only now, because the first letter could be one to such a seller.
+        run_tool('fdb_business', {'on': 'yes'})
+        companies['allWithWorkContacts'] = count_companies(storage.load(), '')
+        return letter, local, companies
+
+
+def first_letter(run_tool, storage):
+    written = run_tool('fdb_write_letters', {'limit': 1, 'accept_warning': 'yes'})['letters']
+    if not written:
+        return None
+    ref = written[0]['ref']
+    request = storage.load()['requests'][ref]
+    return (request['subject'] + '\n\n' + request['body']).replace(ref, SAME_REFERENCE)
 
 
 def change_dates(laws, set_day, law, first_day, days):
@@ -112,21 +124,43 @@ def change_dates(laws, set_day, law, first_day, days):
     return changes
 
 
-def written_to_local(run_tool, storage, place):
-    """Has upstream make every first letter and form for a new person in this place, and counts those to local brokers."""
+def really_written(run_tool, storage, place):
+    """Has upstream make every first letter and form for a new person in this place, for one choice of brokers after the
+    other. Counts them, and those to local brokers."""
+
+    def write(kind):
+        while run_tool('fdb_write_letters', {'limit': 500, 'accept_warning': 'yes', 'type': kind})['letters']:
+            pass
+        run_tool('fdb_forms', {'limit': 500, 'type': kind})
+        return storage.load()
+
     with tempfile.TemporaryDirectory(prefix='unlisted-probe-') as home:
         os.environ['FDB_HOME'] = home
         run_tool('fdb_setup', {**PERSON, 'place': place})
         run_tool('fdb_import_brokers', {})
-        while run_tool('fdb_write_letters', {'limit': 500, 'accept_warning': 'yes'})['letters']:
-            pass
-        run_tool('fdb_forms', {'limit': 500})
-        state = storage.load()
-        counts = {'email': 0, 'form': 0}
+        companies = {'peopleSearch': len(write(PEOPLE_SEARCH)['requests'])}
+        run_tool('fdb_business', {'on': 'yes'})
+        companies['peopleSearchWithWorkContacts'] = len(write(PEOPLE_SEARCH)['requests'])
+        run_tool('fdb_business', {'on': 'no'})
+        state = write('')
+        companies['all'] = len(state['requests'])
+        local = {'email': 0, 'form': 0}
         for request in state['requests'].values():
             if 'only' in state['brokers'][request['broker']]:
-                counts['form' if request.get('via') == 'form' else 'email'] += 1
-        return counts
+                local['form' if request.get('via') == 'form' else 'email'] += 1
+        run_tool('fdb_business', {'on': 'yes'})
+        companies['allWithWorkContacts'] = len(write('')['requests'])
+        return {'localBrokers': local, 'companies': companies}
+
+
+def count_eligible(kinds, tracker, state, kind):
+    """Companies on this person's list that upstream's own check lets through for a first letter or a form."""
+    return sum(
+        1
+        for key, broker in state['brokers'].items()
+        if kinds.fits(key, broker, kind)
+        and any(tracker.eligible_first(state, key, broker, '', forms) for forms in (False, True))
+    )
 
 
 def count_local(laws, regions, telecom, place, state):
@@ -202,9 +236,9 @@ def main():
     blocked = set()
     forget_surroundings()
     block_network(blocked)
-    sys.path.insert(0, upstream)
+    sys.path.append(upstream)
     import fuck_data_brokers
-    from fuck_data_brokers import clock, coverage, laws, regions, storage, telecom
+    from fuck_data_brokers import clock, coverage, kinds, laws, regions, storage, telecom, tracker
     from fuck_data_brokers.mcp_server import run_tool
 
     # Midday UTC, so that it is the same calendar day in every place whose law upstream dates by local time.
@@ -213,7 +247,7 @@ def main():
     clock.now = lambda: now[0]
 
     if sys.argv[3:]:
-        print(json.dumps({place: written_to_local(run_tool, storage, place) for place in sys.argv[3:]}))
+        print(json.dumps({place: really_written(run_tool, storage, place) for place in sys.argv[3:]}))
         return
 
     def set_day(stamp):
@@ -222,11 +256,14 @@ def main():
     def count_brokers(place, state):
         return count_local(laws, regions, telecom, place, state)
 
+    def count_companies(state, kind):
+        return count_eligible(kinds, tracker, state, kind)
+
     days = YEARS_CHECKED * 365
     places = []
     for key, (name, law) in laws.PLACES.items():
         regulator, route = laws.REGULATOR[law]
-        letter, local_brokers = new_person(run_tool, storage, key, count_brokers)
+        letter, local_brokers, companies = new_person(run_tool, storage, key, count_brokers, count_companies)
         changes = change_dates(laws, set_day, law, first_day, days) if letter else []
         places.append({
             'key': key,
@@ -243,6 +280,7 @@ def main():
             'letterChangesOn': changes,
             'countries': countries_of(coverage, regions, key),
             'localBrokers': local_brokers,
+            'companies': companies,
         })
     result = {
         'export': {
