@@ -167,6 +167,7 @@ export class RecordCheck {
         add: (job) => queue.add(job),
         find: (personId, jobId) => queue.find(personId, jobId),
         claimNext: (claim) => queue.claimNext(claim),
+        tryToSave: (except) => queue.tryToSave(except),
         listRunning: () => queue.listRunning(),
         beat: (start) => queue.beat(start),
         finish: async (start, end) => {
