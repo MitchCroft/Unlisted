@@ -14,7 +14,7 @@ import type {
   Timers,
 } from '@unlisted/core';
 import { AbandonedJobs } from './abandoned-jobs.js';
-import { AnswerLimit, NoAnswerError } from './answer-limit.js';
+import { AnswerLimit, NoAnswerError, TooManyUnansweredError } from './answer-limit.js';
 import { describeError } from './describe-error.js';
 import { HeldJob } from './held-job.js';
 import {
@@ -194,6 +194,8 @@ export class JobRunner {
 
   /** Starts the job whenever the answer comes, also when nobody waits for it any more. */
   private async claimNextJob(): Promise<boolean> {
+    // It may have waited for its turn, and the app was told to stop meanwhile.
+    if (this.stopping) return false;
     const { repository, clock, ids } = this.parts;
     const mark = ids.newId();
     // Nobody whom this process still works for, whatever the database says about their job.
@@ -315,6 +317,7 @@ export class JobRunner {
   /** Access can have been taken away since the job was queued (isolation rule 2). */
   private async mayRun(job: Job, held: HeldJob): Promise<boolean> {
     const { access, logger } = this.parts;
+    let decision: AccessDecision | undefined;
     // Nobody is named when that account was deleted. Without somebody to ask about, nothing runs.
     if (job.requestedBy !== undefined) {
       try {
@@ -322,7 +325,7 @@ export class JobRunner {
         const actor = { accountId: job.requestedBy, role: 'user' } as const;
         const check = (): Promise<AccessDecision> =>
           access.authorise(actor, job.personId, 'manage');
-        if ((await this.answers.ask(check)).allowed) return true;
+        decision = await held.unlessOver(this.checkRight(check, held));
       } catch (error) {
         logger.warn('A job did not start: the right to manage the person could not be checked', {
           ...held.logFields,
@@ -330,9 +333,37 @@ export class JobRunner {
         });
         return false;
       }
+      if (decision === undefined) {
+        this.notStarted(held, 'it was told to stop before that');
+        return false;
+      }
+      if (decision.allowed) return true;
     }
     this.notStarted(held, 'whoever asked for it may not manage the person');
     return false;
+  }
+
+  /**
+   * Asks a second time when the database was too slow. Not more often: each time that is not answered
+   * keeps one of the few calls, and a job that runs needs one for its signs of life.
+   */
+  private async checkRight(
+    check: () => Promise<AccessDecision>,
+    held: HeldJob,
+  ): Promise<AccessDecision> {
+    // Whose the person is, and what the person who asked may do.
+    const questions = 2;
+    try {
+      return await this.answers.ask(check, questions);
+    } catch (error) {
+      const isTooSlow = error instanceof NoAnswerError || error instanceof TooManyUnansweredError;
+      if (!isTooSlow || held.isToldToStop()) throw error;
+      this.parts.logger.warn(
+        'The right to manage the person of a job could not be checked in time. Trying once more',
+        { ...held.logFields, ...describeError(error) },
+      );
+      return this.answers.ask(check, questions);
+    }
   }
 
   /**
@@ -382,9 +413,16 @@ export class JobRunner {
     const { logger, timers } = this.parts;
     if (this.unanswered.size === 0) {
       this.cancelAlarm = timers.after(STANDS_STILL_AFTER_MS, () => {
+        // A restart would cut off a job that runs well while only new ones do not start.
+        const isRunning = [...this.held.values()].some((held) => held.takesPlace());
         logger.error(
-          'The job queue has not worked for 5 minutes, because the database refuses its calls or ' +
-            'does not answer them. If the rest of the app works, start the app again',
+          'For 5 minutes the database has refused calls of the job queue or not answered them. New ' +
+            'jobs may not start. ' +
+            (isRunning
+              ? 'A job is still running, so let it end. If new jobs do not start after that, start ' +
+                'the app again'
+              : 'If the rest of the app works, start the app again'),
+          { during: [...this.unanswered].join(', ') },
         );
       });
     }

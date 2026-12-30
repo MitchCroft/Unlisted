@@ -22,6 +22,13 @@
       "when": 1798549438148,
       "tag": "0002_job_queue",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798568514526,
+      "tag": "0003_people_and_consent",
+      "breakpoints": true
     }
   ]
 }

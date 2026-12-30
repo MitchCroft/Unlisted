@@ -1,4 +1,10 @@
-import { PersonFolderError, UnreadableJobError, asAccountId, asJobId } from '@unlisted/core';
+import {
+  PersonFolderError,
+  UnreadableJobError,
+  UpstreamError,
+  asAccountId,
+  asJobId,
+} from '@unlisted/core';
 import type { Job, JobArguments, JobHandler, JobKind, JobResult } from '@unlisted/core';
 import { FakeAccessRepository } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
@@ -299,9 +305,9 @@ describe('[job-cycle] JobRunner', () => {
       {
         level: 'error',
         message:
-          'The job queue has not worked for 5 minutes, because the database refuses its calls or ' +
-          'does not answer them. If the rest of the app works, start the app again',
-        fields: {},
+          'For 5 minutes the database has refused calls of the job queue or not answered them. New ' +
+          'jobs may not start. If the rest of the app works, start the app again',
+        fields: { during: expect.any(String) as string },
       },
     ]);
     app.interference = passOn;
@@ -717,6 +723,16 @@ describe('[isolation-rule-4] asking whether a job is still ours', () => {
     expect(run.stop.aborted).toBe(true);
   });
 
+  it('does not count how long a question waited for its turn', async () => {
+    const world = new World();
+    const [app, run] = await running(world);
+    app.interference = slow(world, 9 * SECOND);
+    // Three calls may be out at once. The fourth is sent after 9 seconds, and answered 9 later.
+    const answers = [ask(run), ask(run), ask(run), ask(run)];
+    await world.pass(19 * SECOND);
+    expect(answers.map((answer) => answer())).toEqual([true, true, true, true]);
+  });
+
   it('says no at once when the app stops, also while the database does not answer', async () => {
     const world = new World();
     const [app, run] = await running(world);
@@ -919,23 +935,127 @@ describe('[job-cycle] a database call that is never answered', () => {
   );
 
   it.each<Method>(['findOwner', 'findGrant'])(
-    'does not keep the person when it was the check of the right, in %s',
+    'costs no job when it was the check of the right, in %s',
     async (method) => {
       const world = new World();
       world.rights = everybodyManagedBy(owner).grant(ann, helper, 'manage');
       await world.queue('job-1', ann, { requestedBy: helper });
       await world.queue('job-2', ann);
       world.startApp({ prepare: (app) => (app.interference = swallowOne(method, false)) });
-      await world.pass(15 * SECOND);
-      expect(await world.state('job-1')).toBe('failed');
-      expect(world.handler.started).toEqual(['job-2']);
-      expect(world.logger.entries).toContainEqual({
-        level: 'warn',
-        message: 'A job did not start: the right to manage the person could not be checked',
-        fields: { jobId: 'job-1', kind: 'prepare', error: 'NoAnswerError' },
-      });
+      await world.pass(25 * SECOND);
+      expect(world.handler.started).toEqual(['job-1']);
+      expect(world.logger.entries).toEqual([
+        {
+          level: 'warn',
+          message:
+            'The right to manage the person of a job could not be checked in time. Trying once more',
+          fields: { jobId: 'job-1', kind: 'prepare', error: 'NoAnswerError' },
+        },
+      ]);
     },
   );
+});
+
+describe('[isolation-rule-2] the check of the right on a slow database', () => {
+  it('waits for both of its answers, also when each of them takes nearly 10 seconds', async () => {
+    const world = new World();
+    world.rights = everybodyManagedBy(owner).grant(ann, helper, 'manage');
+    await world.queue('job-1', ann, { requestedBy: helper });
+    await world.queue('job-2', ben, { requestedBy: helper });
+    world.startApp({
+      prepare: (app) => (app.interference = slow(world, 9 * SECOND)),
+    });
+    await world.pass(2 * MINUTE);
+    expect(world.handler.started).toEqual(['job-1']);
+    // This one may not manage the person, and that is still what counts.
+    expect(await world.state('job-2')).toBe('failed');
+    expect(world.logger.entries).toEqual([
+      {
+        level: 'warn',
+        message: 'A job did not start: whoever asked for it may not manage the person',
+        fields: { jobId: 'job-2', kind: 'prepare' },
+      },
+    ]);
+  });
+
+  it('is given up after the second time, and does not keep the person', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    await world.queue('job-2', ann);
+    let checks = 0;
+    const app = world.startApp({
+      prepare: (one) => {
+        one.interference = (method, call) => {
+          if (method !== 'findOwner') return call();
+          checks += 1;
+          return new Promise(() => undefined);
+        };
+      },
+    });
+    await world.pass(39 * SECOND);
+    expect(await world.state('job-1')).toBe('running');
+    // Each holds one of the three calls, and a job that runs needs one for its signs of life.
+    expect(checks).toBe(2);
+    app.interference = passOn;
+    await world.pass(5 * SECOND);
+    expect(await world.state('job-1')).toBe('failed');
+    expect(world.handler.started).toEqual(['job-2']);
+    expect(world.logger.entries.map(({ message }) => message)).toEqual([
+      'The right to manage the person of a job could not be checked in time. Trying once more',
+      'A job did not start: the right to manage the person could not be checked',
+    ]);
+  });
+
+  it('does not hold up the end of the app', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const app = world.startApp({
+      prepare: (one) => {
+        one.interference = (method, call) =>
+          method === 'findOwner' ? new Promise(() => undefined) : call();
+      },
+    });
+    await world.pass(5 * SECOND);
+    let stopped: boolean | undefined;
+    void app.runner.stop().then((result) => (stopped = result));
+    await world.pass(0);
+    expect(stopped).toBe(true);
+    expect(await world.state('job-1')).toBe('failed');
+    // Nor is it tried once more by then.
+    await world.pass(MINUTE);
+    expect(world.logger.entries.map(({ message }) => message)).toEqual([
+      'A job was told to stop: the app is stopping',
+      'A job did not start: it was told to stop before that',
+    ]);
+  });
+
+  it('is also tried once more when it had to wait too long for its turn', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const app = world.startApp();
+    await world.pass(MINUTE);
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    app.interference = async (method, call) => {
+      if (method === 'claimNext') await wait(world, 3 * SECOND);
+      if (method === 'beat') await released;
+      return call();
+    };
+    await world.queue('job-2', ben);
+    await world.pass(3 * SECOND);
+    // The third of these takes the turn that the claim gives back, before the check can have it.
+    for (let i = 0; i < 3; i += 1) void world.handler.of('job-1').confirm();
+    await world.pass(14 * SECOND);
+    expect(world.logger.entries).toContainEqual({
+      level: 'warn',
+      message:
+        'The right to manage the person of a job could not be checked in time. Trying once more',
+      fields: { jobId: 'job-2', kind: 'prepare', error: 'TooManyUnansweredError' },
+    });
+    release();
+    await world.pass(3 * SECOND);
+    expect(world.handler.started).toEqual(['job-1', 'job-2']);
+  });
 });
 
 describe('[job-cycle] the end of a job that cannot be saved', () => {
@@ -1054,6 +1174,9 @@ describe('[job-cycle] a database that does not answer for long', () => {
     expect(counter.most).toBeLessThanOrEqual(3);
     expect(world.handler.of('job-1').stop.aborted).toBe(true);
     expect(await world.state('job-3')).toBe('queued');
+    // Both jobs have ended, and only that cannot be saved. So there is nothing to wait for.
+    const [standsStill] = world.logger.entries.filter(({ level }) => level === 'error');
+    expect(standsStill?.message).toContain('If the rest of the app works, start the app again');
     release();
     await world.pass(MINUTE);
     expect(await world.state('job-1')).toBe('failed');
@@ -1078,11 +1201,52 @@ describe('[job-cycle] a database that does not answer for long', () => {
       {
         level: 'error',
         message:
-          'The job queue has not worked for 5 minutes, because the database refuses its calls or ' +
-          'does not answer them. If the rest of the app works, start the app again',
-        fields: {},
+          'For 5 minutes the database has refused calls of the job queue or not answered them. New ' +
+          'jobs may not start. If the rest of the app works, start the app again',
+        fields: { during: 'starting jobs, finding jobs that were cut off' },
       },
     ]);
+  });
+
+  it('does not advise to start the app again while a job is running well', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const app = world.startApp();
+    await world.pass(MINUTE);
+    app.interference = (method, call) =>
+      method === 'claimNext' ? new Promise(() => undefined) : call();
+    await world.queue('job-2', ben);
+    await world.pass(6 * MINUTE);
+    expect(world.handler.of('job-1').stop.aborted).toBe(false);
+    expect(world.logger.entries.filter(({ level }) => level === 'error')).toEqual([
+      {
+        level: 'error',
+        message:
+          'For 5 minutes the database has refused calls of the job queue or not answered them. New ' +
+          'jobs may not start. A job is still running, so let it end. If new jobs do not start ' +
+          'after that, start the app again',
+        fields: { during: 'starting jobs' },
+      },
+    ]);
+  });
+
+  it('goes back to normal as soon as a job has started after an outage', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const counter = new Counter();
+    const { interference, release } = holdUpChanges();
+    const app = world.startApp({ prepare: (one) => (one.interference = interference) });
+    // The second claim was given up after 30 seconds, so the next one is due only after 50.
+    await world.pass(31 * SECOND);
+    app.interference = counter.counting(passOn);
+    release();
+    await world.pass(3 * SECOND);
+    expect(world.handler.started).toEqual(['job-1']);
+    // No wait, and no question whether the database answers at all.
+    await world.queue('job-2', ben);
+    await world.pass(3 * SECOND);
+    expect(world.handler.started).toEqual(['job-1', 'job-2']);
+    expect(counter.calls.get('listRunning')).toBeUndefined();
   });
 
   it('does not say that it stands still while late jobs run in all places', async () => {
@@ -1456,7 +1620,14 @@ describe('[isolation-rule-2] the right to manage the person is checked when a jo
     await world.pass(3 * SECOND);
     expect(world.handler.started).toEqual([]);
     expect(await world.state('job-1')).toBe('failed');
-    expect(world.logger.contains('marker')).toBe(false);
+    // A refusal is an answer, so it is not tried once more.
+    expect(world.logger.entries).toEqual([
+      {
+        level: 'warn',
+        message: 'A job did not start: the right to manage the person could not be checked',
+        fields: { jobId: 'job-1', kind: 'prepare', error: 'Error' },
+      },
+    ]);
   });
 });
 
@@ -1513,6 +1684,32 @@ describe('[isolation-rule-6] nothing private gets into the record or the log', (
       kind: 'prepare',
       error: typeof thrown,
     });
+  });
+
+  /** The adapter logs the same two for a job in which it started upstream, and has no job id. */
+  it('says why upstream did not do its work, in the words of the app', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    world.startApp();
+    await world.pass(0);
+    const error = new UpstreamError('disk', 'Upstream cannot save: the disk is full or read-only');
+    error.stack = 'marker-stack';
+    error.cause = new Error('marker-cause');
+    world.handler.of('job-1').fail(error);
+    await world.pass(0);
+    expect(world.logger.entries).toEqual([
+      {
+        level: 'warn',
+        message: 'A job failed',
+        fields: {
+          jobId: 'job-1',
+          kind: 'prepare',
+          error: 'UpstreamError',
+          failure: 'disk',
+          reason: 'Upstream cannot save: the disk is full or read-only',
+        },
+      },
+    ]);
   });
 
   it("fails a job whose person's folder cannot be used, and says what is wrong with it", async () => {
@@ -1668,6 +1865,29 @@ describe('[job-cycle] stopping the runner', () => {
       message: 'A job did not start: the app is stopping',
       fields: { jobId: 'job-1', kind: 'prepare' },
     });
+  });
+
+  it('leaves a job in the queue whose claim was still waiting for its turn', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const app = world.startApp();
+    await world.pass(MINUTE);
+    const run = world.handler.of('job-1');
+    run.stop.addEventListener('abort', () => {
+      run.end({ outcome: 'failed' });
+    });
+    // These three questions are all that may be out at once.
+    app.interference = slow(world, 4 * SECOND);
+    for (let i = 0; i < 3; i += 1) void run.confirm();
+    await world.queue('job-2', ben);
+    await world.pass(3 * SECOND);
+    let stopped: boolean | undefined;
+    void app.runner.stop().then((result) => (stopped = result));
+    await world.pass(6.5 * SECOND);
+    expect(stopped).toBe(true);
+    expect(await world.state('job-1')).toBe('failed');
+    expect(await world.state('job-2')).toBe('queued');
+    expect(world.logger.contains('job-2')).toBe(false);
   });
 
   it('says that a job may be marked as running when a claim is not answered before the app stops', async () => {
