@@ -347,7 +347,8 @@ describe.each([
               const given = round === 'A' ? [round, ...stillGiven(steps)] : [round];
               expect(given, which).toContain(await wordingThatCounts(database, id));
               expect(await repository.takeBackConsent(id, takenBack), which).toBe(true);
-              expect(await wordingThatCounts(database, id), which).toBeUndefined();
+              // The person can still be read: the stop has a version that no consent has.
+              expect(await read(database, id), which).toMatchObject({ consent: undefined });
             }
           }
         });

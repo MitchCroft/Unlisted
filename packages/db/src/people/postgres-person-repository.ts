@@ -152,12 +152,14 @@ export class PostgresPersonRepository implements PersonRepository {
   }
 
   async changeSettings(personId: PersonId, settings: Partial<PersonSettings>): Promise<boolean> {
-    const updated = await this.db
-      .update(person)
-      .set(changedSettings(settings))
-      .where(eq(person.id, personId))
-      .returning({ id: person.id });
-    return updated.length > 0;
+    return this.db.transaction(async (tx) => {
+      const updated = await tx
+        .update(person)
+        .set(changedSettings(settings))
+        .where(eq(person.id, personId))
+        .returning({ id: person.id });
+      return updated.length > 0;
+    }, COMMITTED);
   }
 
   async addConsent(personId: PersonId, basedOn: number, given: NewConsent): Promise<boolean> {
