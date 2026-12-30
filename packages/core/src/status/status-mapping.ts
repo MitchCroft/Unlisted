@@ -137,7 +137,7 @@ export function mapStatus(input: StatusInput): StatusView {
     case 'id_wall':
       return mapped('needs_escalation', 'Their only form demands ID');
     case 'bounced':
-      return mapped('closed', 'Their email address does not work');
+      return mapped('closed', 'Your letter could not be delivered');
     default:
       return { kind: 'unmapped', upstreamState: input.upstreamState };
   }

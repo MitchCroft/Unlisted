@@ -1,8 +1,15 @@
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { asPersonId } from '@unlisted/core';
-import type { CallOptions, ToolArguments, ToolResult } from '../mcp/index.js';
+import { asPersonId, UpstreamError } from '@unlisted/core';
+import { RecordingLogger } from '@unlisted/testing';
+import type { JobEnvironmentInput } from '../job-environment.js';
+import {
+  UpstreamMcpError,
+  type CallOptions,
+  type ToolArguments,
+  type ToolResult,
+} from '../mcp/index.js';
 import { fixtureText } from '../state/fixtures.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 
@@ -15,7 +22,10 @@ export interface EditedState {
 }
 
 /** What a tool answers. It can also change the record, as upstream does. */
-type Answers = (args: ToolArguments, scripted: ScriptedUpstream) => ToolResult;
+export type Answers = (
+  args: ToolArguments,
+  scripted: ScriptedUpstream,
+) => ToolResult | Promise<ToolResult>;
 
 export const answers =
   (value: unknown): Answers =>
@@ -30,6 +40,11 @@ export class ScriptedUpstream {
   /** How long each call may take, by the name of the tool. */
   readonly timeouts = new Map<string, number | undefined>();
   jobs = 0;
+  /** What the last job was started with. */
+  job: JobEnvironmentInput | undefined;
+  readonly logger = new RecordingLogger();
+  /** The person's folder. */
+  readonly home: string;
   readonly gateway: SubprocessUpstreamGateway;
   private readonly file: string;
 
@@ -37,7 +52,7 @@ export class ScriptedUpstream {
     cleanUp: (remove: () => void) => void,
     private readonly tools: Readonly<Record<string, Answers>> = {},
   ) {
-    const home = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-scripted-')));
+    const home = (this.home = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-scripted-'))));
     cleanUp(() => {
       rmSync(home, { recursive: true });
     });
@@ -46,15 +61,27 @@ export class ScriptedUpstream {
     this.gateway = new SubprocessUpstreamGateway({
       folders: { open: () => Promise.resolve(home) },
       client: {
-        withSession: (_job, work) => {
+        withSession: async (job, work) => {
           this.jobs += 1;
-          return work({
-            listTools: () => Promise.resolve([]),
-            callTool: (tool, args, options) => Promise.resolve(this.answer(tool, args, options)),
-          });
+          this.job = job;
+          try {
+            return await work({
+              listTools: () => Promise.resolve([]),
+              callTool: async (tool, args, options) => this.answer(tool, args, options),
+            });
+          } catch (error) {
+            // As the real client does.
+            if (error instanceof UpstreamMcpError || error instanceof UpstreamError) {
+              const failure = error instanceof UpstreamError ? error.problem : error.failure;
+              this.logger.warn('Upstream job failed', { failure, reason: error.message });
+            }
+            throw error;
+          }
         },
       },
       inherited: {},
+      logger: this.logger,
+      mailCertificates: '/dev/null',
     });
   }
 
@@ -78,7 +105,11 @@ export class ScriptedUpstream {
     rmSync(this.file);
   }
 
-  private answer(tool: string, args: ToolArguments = {}, options?: CallOptions): ToolResult {
+  private answer(
+    tool: string,
+    args: ToolArguments = {},
+    options?: CallOptions,
+  ): ToolResult | Promise<ToolResult> {
     this.calls.push([tool, args]);
     this.timeouts.set(tool, options?.timeoutMs);
     return this.tools[tool]?.(args, this) ?? { ok: true, value: {} };

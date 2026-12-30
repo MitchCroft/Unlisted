@@ -122,7 +122,8 @@ function withoutPath(error: unknown): unknown {
   );
 }
 
-const codeOf = (error: unknown): string | undefined =>
+/** The system's own code for an error, such as `ENOENT`. Its text repeats the path. */
+export const codeOf = (error: unknown): string | undefined =>
   error instanceof Error && 'code' in error && typeof error.code === 'string'
     ? error.code
     : undefined;
