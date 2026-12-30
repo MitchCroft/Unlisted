@@ -1,3 +1,4 @@
+import { ProblemError } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from './config.js';
 
@@ -87,7 +88,9 @@ describe('[configuration] loadConfig', () => {
       } catch (caught) {
         error = caught;
       }
-      expect(error).toEqual(new Error(`The file named by ${name}_FILE cannot be read (ENOENT)`));
+      expect(error).toEqual(
+        new ProblemError('START-02', `The file named by ${name}_FILE cannot be read (ENOENT)`),
+      );
       expect((error as Error).cause).toBeUndefined();
     },
   );

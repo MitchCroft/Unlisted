@@ -9,6 +9,7 @@ export * from './mail/mail-settings.js';
 export * from './people/index.js';
 export * from './places/places.js';
 export * from './status/status-mapping.js';
+export * from './problems/problems.js';
 export type * from './ports/clock.js';
 export type * from './ports/logger.js';
 export type * from './ports/id-generator.js';

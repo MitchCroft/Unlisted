@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
+import { ProblemError } from '@unlisted/core';
 import { coverEverybody, parseRange, type AddressRange } from './config-addresses.js';
 
 /** The environment variables from docs/design.md, Deployment and packaging, Configuration. */
@@ -32,11 +33,11 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
   const keyText = secret(env, 'SECRET_KEY', readFile);
   const masterKey = Buffer.from(keyText.trim(), 'base64');
   if (masterKey.length !== 32) {
-    throw new Error('SECRET_KEY must be 32 bytes, base64 encoded');
+    throw new ProblemError('START-03', 'SECRET_KEY must be 32 bytes, base64 encoded');
   }
   const level = env['LOG_LEVEL'] ?? 'info';
   if (level !== 'debug' && level !== 'info' && level !== 'warn' && level !== 'error') {
-    throw new Error('LOG_LEVEL must be debug, info, warn or error');
+    throw new ProblemError('START-04', 'LOG_LEVEL must be debug, info, warn or error');
   }
   return {
     baseUrl: parseBaseUrl(required(env, 'BASE_URL')),
@@ -58,7 +59,8 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
 function parseBaseUrl(value: string): string {
   const text = value.trim();
   if (!/^https?:\/\/[^\s/?#@\\]+\/?$/i.test(text) || !URL.canParse(text)) {
-    throw new Error(
+    throw new ProblemError(
+      'START-05',
       'BASE_URL must be https:// or http:// with a host name and, if needed, a port, and nothing ' +
         'after that, such as https://unlisted.example.org, without quotes. The app needs a host ' +
         'name of its own, so it cannot be under a path',
@@ -69,7 +71,8 @@ function parseBaseUrl(value: string): string {
 
 function parseListenAddress(value: string): string {
   if (isIP(value) === 0) {
-    throw new Error(
+    throw new ProblemError(
+      'START-06',
       'LISTEN_ADDRESS must be the IP address of an interface, such as 127.0.0.1, or 0.0.0.0 for ' +
         'every interface. It takes no name, port, brackets or quotes',
     );
@@ -79,7 +82,10 @@ function parseListenAddress(value: string): string {
 
 function parsePort(value: string): number {
   if (!/^[1-9][0-9]{0,4}$/.test(value) || Number(value) > 65_535) {
-    throw new Error('PORT must be a whole number from 1 to 65535, without quotes');
+    throw new ProblemError(
+      'START-07',
+      'PORT must be a whole number from 1 to 65535, without quotes',
+    );
   }
   return Number(value);
 }
@@ -90,14 +96,16 @@ function parseTrustedProxies(value: string | undefined): readonly AddressRange[]
     const range = parseRange(entry.trim());
     const name = `Entry ${String(index + 1)} of TRUSTED_PROXIES`;
     if (range === 'not a range') {
-      throw new Error(
+      throw new ProblemError(
+        'START-08',
         `${name} is not an IP address or range, such as 172.20.0.2 or 10.0.0.0/24. Entries are ` +
           'separated by commas, without quotes. It takes no names of hosts or containers',
       );
     }
     // Not guessed: 172.20.0.2/16 can be meant as one address or as 65,536 of them.
     if (range === 'not its first address') {
-      throw new Error(
+      throw new ProblemError(
+        'START-08',
         `${name} is a range, but the address in it is not the first one of that range. To name ` +
           'only that address, leave out the slash and the number. To name the whole range, write ' +
           'its first address',
@@ -106,7 +114,8 @@ function parseTrustedProxies(value: string | undefined): readonly AddressRange[]
     return range;
   });
   if (coverEverybody(ranges)) {
-    throw new Error(
+    throw new ProblemError(
+      'START-08',
       'TRUSTED_PROXIES covers every address that a visitor can have over IPv4 or over IPv6, so ' +
         'anybody could pretend to be somebody else. Name only the reverse proxy',
     );
@@ -122,13 +131,17 @@ function optional(env: Environment, name: string): string | undefined {
 
 function required(env: Environment, name: string): string {
   const value = env[name];
-  if (value === undefined || value === '') throw new Error(`${name} is required`);
+  if (value === undefined || value === '') {
+    throw new ProblemError('START-01', `${name} is required`);
+  }
   return value;
 }
 
 function secret(env: Environment, name: string, readFile: FileReader): string {
   const value = optionalSecret(env, name, readFile);
-  if (value === undefined) throw new Error(`${name} or ${name}_FILE is required`);
+  if (value === undefined) {
+    throw new ProblemError('START-01', `${name} or ${name}_FILE is required`);
+  }
   return value;
 }
 
@@ -145,7 +158,7 @@ function optionalSecret(env: Environment, name: string, readFile: FileReader): s
     code = errorCode(error);
   }
   // The system's own error repeats the path, so it is neither quoted nor kept as the `cause`.
-  throw new Error(`The file named by ${name}_FILE cannot be read (${code})`);
+  throw new ProblemError('START-02', `The file named by ${name}_FILE cannot be read (${code})`);
 }
 
 function errorCode(error: unknown): string {

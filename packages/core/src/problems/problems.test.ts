@@ -13,11 +13,12 @@ describe('[error-codes] the list of codes', () => {
   // The compiler refuses a code that is there twice. A gap means that one was taken out, and then
   // its number could be given to another problem.
   it('counts from 01 in each area, without a gap', () => {
-    const areas = Map.groupBy(codes, (code) => code.replace(/-\d+$/, ''));
-    for (const [area, found] of areas) {
-      expect(found).toEqual(
-        found.map((_code, index) => `${area}-${String(index + 1).padStart(2, '0')}`),
-      );
+    const last = new Map<string, number>();
+    for (const code of codes) {
+      const [area = '', number] = code.split('-');
+      const next = (last.get(area) ?? 0) + 1;
+      expect(Number(number), code).toBe(next);
+      last.set(area, next);
     }
   });
 
