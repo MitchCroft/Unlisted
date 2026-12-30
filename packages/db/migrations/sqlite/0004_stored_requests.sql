@@ -40,4 +40,5 @@ ALTER TABLE `request_view` ADD `last_event` text;--> statement-breakpoint
 ALTER TABLE `request_view` ADD `their_ref` text;--> statement-breakpoint
 ALTER TABLE `request_view` ADD `bounced_to` text;--> statement-breakpoint
 ALTER TABLE `request_view` ADD `form_text` text;--> statement-breakpoint
-ALTER TABLE `request_view` ADD `log` text DEFAULT '[]' NOT NULL;
+ALTER TABLE `request_view` ADD `log` text DEFAULT '[]' NOT NULL;--> statement-breakpoint
+ALTER TABLE `request_view` ADD `checksum` text DEFAULT '' NOT NULL;

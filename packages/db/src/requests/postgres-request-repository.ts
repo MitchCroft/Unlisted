@@ -9,17 +9,19 @@ import type {
   StoredRequests,
   WaitingLetter,
 } from '@unlisted/core';
-import { and, eq, getTableColumns, inArray, lt, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import * as schema from '../schema/postgres.js';
 import {
+  HIGHEST_VERSION,
   NO_MODEL,
-  TOO_HIGH,
   everyWaiting,
   inPortions,
   letterRows,
+  numbersAfter,
   readKept,
   readRequest,
+  readSaved,
   readSummary,
   readWaiting,
   requestRow,
@@ -33,11 +35,21 @@ import {
 const { letter, person, readModel, requestView } = schema;
 
 const { personId: _ofPerson, nextAction: _unused, ...DETAILS } = getTableColumns(requestView);
-const { log: _log, theirRef: _theirs, bouncedTo: _bounced, formText: _form, ...SUMMARY } = DETAILS;
+const {
+  log: _log,
+  theirRef: _theirs,
+  bouncedTo: _bounced,
+  formText: _form,
+  checksum: _checksum,
+  ...SUMMARY
+} = DETAILS;
 const { personId: _sentFor, number: _number, ...LETTER } = getTableColumns(letter);
 
 const VERSION = sql<string>`${readModel.version}::text`;
-const NEXT_VERSION = sql<number>`${readModel.version} + 1`;
+/** Always another one, whatever a damaged one is. */
+const NEXT_VERSION = sql<number>`case
+  when ${readModel.version} between 1 and ${sql.raw(String(HIGHEST_VERSION))}
+  then ${readModel.version} + 1 else 1 end`;
 
 /** Every statement of a read sees what was there when it began, whatever others save meanwhile. */
 const AT_ONCE = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
@@ -82,18 +94,18 @@ export class PostgresRequestRepository implements RequestRepository {
     return everyWaiting(personId, rows.map(readWaiting));
   }
 
-  async load(personId: PersonId): Promise<StoredRequests> {
+  async load(personId: PersonId): Promise<StoredRequests | undefined> {
     return this.db.transaction(async (tx) => {
+      const [there] = await tx
+        .select({ id: person.id })
+        .from(person)
+        .where(eq(person.id, personId));
+      if (there === undefined) return undefined;
       const model = await modelOf(tx, personId);
       const requests = await requestsOf(tx, personId);
       const waiting = await lettersOf(tx, personId, 'waiting');
       const sent = await lettersOf(tx, personId, 'sent');
-      return toStored(
-        model,
-        requests.map(readRequest),
-        waiting.map(readWaiting),
-        sent.map(readKept),
-      );
+      return toStored(model, requests.map(readSaved), waiting.map(readWaiting), sent.map(readKept));
     }, AT_ONCE);
   }
 
@@ -212,13 +224,15 @@ async function keep(
   letters: readonly KeptLetter[],
 ): Promise<void> {
   if (letters.length === 0) return;
-  const [last] = await tx
-    .select({ number: sql<number | null>`max(${letter.number})` })
+  const there = await tx
+    .select({ number: letter.number })
     .from(letter)
-    .where(
-      and(eq(letter.personId, personId), eq(letter.status, 'sent'), lt(letter.number, TOO_HIGH)),
-    );
-  await addLetters(tx, letterRows(personId, 'sent', letters, last?.number ?? 0));
+    .where(and(eq(letter.personId, personId), eq(letter.status, 'sent')));
+  const numbers = numbersAfter(
+    there.map(({ number }) => number),
+    letters.length,
+  );
+  await addLetters(tx, letterRows(personId, 'sent', letters, numbers));
 }
 
 async function addLetters(tx: Transaction, rows: ReturnType<typeof letterRows>): Promise<void> {

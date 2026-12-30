@@ -281,6 +281,7 @@ export const requestView = pgTable(
     bouncedTo: text('bounced_to'),
     formText: text('form_text'),
     log: json('log').$type<readonly string[]>().notNull().default([]),
+    checksum: text('checksum').notNull().default(''),
   },
   (table) => [primaryKey({ name: 'request_view_pk', columns: [table.personId, table.requestRef] })],
 );

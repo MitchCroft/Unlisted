@@ -1505,6 +1505,14 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'[]'"
+        },
+        "checksum": {
+          "name": "checksum",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
         }
       },
       "indexes": {},

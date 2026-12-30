@@ -326,13 +326,15 @@ export const requestView = sqliteTable(
     byHandOnly: flag('by_hand_only').notNull().default(false),
     lastEvent: text('last_event'),
     /**
-     * A list does not read these four. They are the last ones, because SQLite reads a row only as far
+     * A list does not read these five. They are the last ones, because SQLite reads a row only as far
      * as it has to.
      */
     theirRef: text('their_ref'),
     bouncedTo: text('bounced_to'),
     formText: text('form_text'),
     log: json('log').$type<readonly string[]>().notNull().default([]),
+    /** Tells whether the reference, `sent_at` and `log` are still what was saved. */
+    checksum: text('checksum').notNull().default(''),
   },
   (table) => [primaryKey({ name: 'request_view_pk', columns: [table.personId, table.requestRef] })],
 );

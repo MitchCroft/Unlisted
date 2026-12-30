@@ -10,6 +10,12 @@ export interface Damage {
   readonly place: string;
 }
 
+/** A damaged row of a request, as a rebuild finds it. */
+export interface DamagedRequest extends Damage {
+  /** Whether something went for the request, as far as the row still tells. */
+  readonly went: boolean;
+}
+
 /** Something stored about the requests of a person is damaged. Holds no stored value. */
 export class UnreadableRequestError extends Error {
   constructor(
@@ -50,9 +56,14 @@ export interface StoredRequests {
   readonly waiting: readonly WaitingLetter[];
   /** What went, oldest first. */
   readonly sent: readonly KeptLetter[];
-  /** What is left out above because it cannot be read. */
+  /**
+   * What is left out above because it cannot be read. Among the requests are also those whose reference,
+   * sending time or history can be read but is not what was saved: an older copy is told by these three.
+   */
   readonly damaged: {
-    readonly requests: readonly Damage[];
+    /** When the record was read, and its fingerprint. The next save writes both again. */
+    readonly record: readonly Damage[];
+    readonly requests: readonly DamagedRequest[];
     readonly waiting: readonly Damage[];
     readonly sent: readonly Damage[];
   };
@@ -95,8 +106,8 @@ export interface RequestRepository {
    * one is damaged, because nobody can approve a list that lacks one.
    */
   listWaiting(personId: PersonId): Promise<readonly WaitingLetter[]>;
-  /** For `RequestReadModel`. */
-  load(personId: PersonId): Promise<StoredRequests>;
+  /** For `RequestReadModel`. Undefined when there is no such person. */
+  load(personId: PersonId): Promise<StoredRequests | undefined>;
   /**
    * Saves the changes to what has the version `basedOn`. False, with nothing changed, when it has
    * another one by now or there is no such person.
@@ -104,8 +115,10 @@ export interface RequestRepository {
   save(personId: PersonId, basedOn: string, changes: RequestChanges): Promise<boolean>;
   /**
    * Keeps letters that have just gone, in this order, with what only the app knows of them: the
-   * address and the time. A rebuild then does not keep them a second time. False when there is no such
-   * person.
+   * address and the time. False when there is no such person.
+   *
+   * Call it before the rebuild after the job. The rebuild then sees that a first letter is there. In the
+   * other order the letter is there twice, once without the address and the time.
    */
   addSent(personId: PersonId, letters: readonly KeptLetter[]): Promise<boolean>;
 }

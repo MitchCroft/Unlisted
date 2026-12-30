@@ -10,18 +10,20 @@ import type {
   StoredRequests,
   WaitingLetter,
 } from '@unlisted/core';
-import { and, eq, getTableColumns, inArray, lt, sql, type SQL } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
 import { SqliteQueryError } from '../sqlite-errors.js';
 import {
+  HIGHEST_VERSION,
   NO_MODEL,
-  TOO_HIGH,
   everyWaiting,
   inPortions,
   letterRows,
+  numbersAfter,
   readKept,
   readRequest,
+  readSaved,
   readSummary,
   readWaiting,
   requestRow,
@@ -35,13 +37,22 @@ import {
 const { letter, person, readModel, requestView } = schema;
 
 const { personId: _ofPerson, nextAction: _unused, ...DETAILS } = getTableColumns(requestView);
-const { log: _log, theirRef: _theirs, bouncedTo: _bounced, formText: _form, ...SUMMARY } = DETAILS;
+const {
+  log: _log,
+  theirRef: _theirs,
+  bouncedTo: _bounced,
+  formText: _form,
+  checksum: _checksum,
+  ...SUMMARY
+} = DETAILS;
 const { personId: _sentFor, number: _number, ...LETTER } = getTableColumns(letter);
 
 /** Whatever is stored there, also when it is no number. */
 const VERSION = sql<string>`quote(${readModel.version})`;
-/** SQLite takes anything that is no number for 0 here. */
-const NEXT_VERSION = sql<number>`${readModel.version} + 1`;
+/** Always another one. A damaged one can be anything, also a number that does not change by adding 1. */
+const NEXT_VERSION = sql<number>`case
+  when ${readModel.version} between 1 and ${sql.raw(String(HIGHEST_VERSION))}
+  then ${readModel.version} + 1 else 1 end`;
 
 export class SqliteRequestRepository implements RequestRepository {
   constructor(private readonly db: Database) {}
@@ -63,7 +74,7 @@ export class SqliteRequestRepository implements RequestRepository {
 
   find(personId: PersonId, ref: RequestRef): Promise<RequestWithLetters | undefined> {
     return this.atOnce((tx) => {
-      const [request] = requestsOf(tx, personId, ref);
+      const [request] = requestsOf(tx, personId, readRequest, ref);
       return request === undefined
         ? undefined
         : toRequestWithLetters(
@@ -81,15 +92,16 @@ export class SqliteRequestRepository implements RequestRepository {
     );
   }
 
-  load(personId: PersonId): Promise<StoredRequests> {
-    return this.atOnce((tx) =>
-      toStored(
+  load(personId: PersonId): Promise<StoredRequests | undefined> {
+    return this.atOnce((tx) => {
+      if (!isThere(tx, personId)) return undefined;
+      return toStored(
         modelOf(tx, personId),
-        requestsOf(tx, personId),
+        requestsOf(tx, personId, readSaved),
         lettersOf(tx, personId, 'waiting', readWaiting),
         lettersOf(tx, personId, 'sent', readKept),
-      ),
-    );
+      );
+    });
   }
 
   save(
@@ -188,6 +200,7 @@ function modelOf(tx: Transaction, personId: PersonId): ModelRow {
 function requestsOf(
   tx: Transaction,
   personId: PersonId,
+  read: typeof readRequest,
   ref?: RequestRef,
 ): readonly ReturnType<typeof readRequest>[] {
   const its = and(
@@ -196,7 +209,7 @@ function requestsOf(
   );
   const from = (which: SQL | undefined) =>
     tx.select(DETAILS).from(requestView).where(which).orderBy(requestView.requestRef);
-  return eachRow(() => from(its).all(), readRequest, {
+  return eachRow(() => from(its).all(), read, {
     rows: () => requestIds(tx, its),
     one: (rowid) => from(isRow(rowid)).all(),
   });
@@ -219,7 +232,11 @@ function lettersOf<Item>(
   return eachRow(() => from(its).all(), read, {
     rows: () =>
       tx
-        .select({ ...ROW, ref: sql<unknown>`${letter.requestRef}` })
+        .select({
+          ...ROW,
+          ref: sql<unknown>`${letter.requestRef}`,
+          sentAt: sql<unknown>`${letter.sentAt}`,
+        })
         .from(letter)
         .where(its)
         .orderBy(letter.number)
@@ -234,13 +251,21 @@ const ROW = { rowid: sql<number>`rowid` };
 const isRow = (rowid: number): SQL => sql`rowid = ${rowid}`;
 
 interface OneByOne<Row> {
-  readonly rows: () => readonly { readonly rowid: number; readonly ref: unknown }[];
+  readonly rows: () => readonly {
+    readonly rowid: number;
+    readonly ref: unknown;
+    readonly sentAt: unknown;
+  }[];
   readonly one: (rowid: number) => readonly Row[];
 }
 
 const requestIds = (tx: Transaction, its: SQL | undefined): ReturnType<OneByOne<never>['rows']> =>
   tx
-    .select({ ...ROW, ref: sql<unknown>`${requestView.requestRef}` })
+    .select({
+      ...ROW,
+      ref: sql<unknown>`${requestView.requestRef}`,
+      sentAt: sql<unknown>`${requestView.sentAt}`,
+    })
     .from(requestView)
     .where(its)
     .orderBy(requestView.requestRef)
@@ -260,12 +285,13 @@ function eachRow<Row, Item>(
   } catch (error) {
     placeOf(error);
   }
-  return rows().flatMap(({ rowid, ref }): readonly Read<Item>[] => {
+  return rows().flatMap(({ rowid, ref, sentAt }): readonly Read<Item>[] => {
     try {
       return one(rowid).map(read);
     } catch (error) {
       const place = placeOf(error);
-      return [{ damage: { ref: typeof ref === 'string' ? asRequestRef(ref) : undefined, place } }];
+      const damage = { ref: typeof ref === 'string' ? asRequestRef(ref) : undefined, place };
+      return [{ damage, went: sentAt !== null }];
     }
   });
 }
@@ -286,14 +312,16 @@ function placeOf(error: unknown): string {
 
 function keep(tx: Transaction, personId: PersonId, letters: readonly KeptLetter[]): void {
   if (letters.length === 0) return;
-  const last = tx
-    .select({ number: sql<number | null>`max(${letter.number})` })
+  const there = tx
+    .select({ number: sql<unknown>`${letter.number}` })
     .from(letter)
-    .where(
-      and(eq(letter.personId, personId), eq(letter.status, 'sent'), lt(letter.number, TOO_HIGH)),
-    )
-    .get();
-  addLetters(tx, letterRows(personId, 'sent', letters, last?.number ?? 0));
+    .where(and(eq(letter.personId, personId), eq(letter.status, 'sent')))
+    .all();
+  const numbers = numbersAfter(
+    there.map(({ number }) => number),
+    letters.length,
+  );
+  addLetters(tx, letterRows(personId, 'sent', letters, numbers));
 }
 
 function addLetters(tx: Transaction, rows: ReturnType<typeof letterRows>): void {

@@ -549,7 +549,7 @@ Upstream marks a reminder as made when it writes it, and a request as `answered`
 4. **Run history:** recent jobs per person with outcome, so a stalled person is obvious without reading logs.
 5. **Empty and error states** that explain what is happening and what to do. A paused person shows why and offers the fix.
 6. **Plain wording.** Upstream state names appear only in a details view.
-7. **Freshness.** The read model updates after every job, and the page shows when it was last updated. A record that is missing, damaged or an older copy never empties or changes the list: the log says why, and the page keeps its earlier date.
+7. **Freshness.** The read model updates after every job, and the page shows when it was last updated. A record that is missing, damaged or older than what the app read before never empties or changes the list: the log says why, and the page keeps its earlier date.
 8. **Sent log:** for each person, every letter and notice actually sent, with recipient, date, subject and full text, taken from upstream's request records and the mail queue, so the user can see exactly what went out in their name.
 9. **Audit view:** the owner can see the audit trail for their people (logins, mailbox changes, approvals, sharing).
 

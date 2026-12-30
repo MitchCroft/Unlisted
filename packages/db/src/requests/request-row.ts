@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { UnreadableRequestError, asRequestRef } from '@unlisted/core';
 import type {
   AnswerProgress,
@@ -20,7 +21,7 @@ type RequestRow = typeof schema.requestView.$inferSelect;
 type LetterRow = typeof schema.letter.$inferSelect;
 
 /** What a list does not read. */
-type Details = 'log' | 'theirRef' | 'bouncedTo' | 'formText';
+type Details = 'log' | 'theirRef' | 'bouncedTo' | 'formText' | 'checksum';
 export type SummaryRow = Omit<RequestRow, Details | 'personId' | 'nextAction'>;
 export type DetailRow = SummaryRow & Pick<RequestRow, Details>;
 export type StoredLetterRow = Omit<LetterRow, 'personId' | 'number'>;
@@ -33,10 +34,15 @@ export interface ModelRow {
   readonly fingerprint: string | null;
   readonly damage?: Damage;
 }
+/** No person ever has so many changes. A number above it is damaged, and Postgres takes no larger one. */
+export const HIGHEST_VERSION = 2_000_000_000;
 export const NO_MODEL: ModelRow = { version: '', readAt: null, fingerprint: null };
 
 /** What came of reading one row. One that is damaged does not keep the others from being read. */
-export type Read<Item> = { readonly item: Item } | { readonly damage: Damage };
+export type Read<Item> =
+  | { readonly item: Item }
+  /** `went` is whether the row has a time at which something went. */
+  | { readonly damage: Damage; readonly went: boolean };
 
 const itemsOf = <Item>(rows: readonly Read<Item>[]): Item[] =>
   rows.flatMap((row) => ('item' in row ? [row.item] : []));
@@ -50,7 +56,7 @@ class DamagedValue extends Error {
   }
 }
 
-function read<Row extends { readonly requestRef: string }, Item>(
+function read<Row extends { readonly requestRef: string; readonly sentAt: Date | null }, Item>(
   row: Row,
   toItem: (row: Row) => Item,
 ): Read<Item> {
@@ -58,12 +64,23 @@ function read<Row extends { readonly requestRef: string }, Item>(
     return { item: toItem(row) };
   } catch (error) {
     if (!(error instanceof DamagedValue)) throw error;
-    return { damage: { ref: asRequestRef(row.requestRef), place: error.place } };
+    const { requestRef, sentAt } = row;
+    return {
+      damage: { ref: asRequestRef(requestRef), place: error.place },
+      went: sentAt !== null,
+    };
   }
 }
 
 export const readSummary = (row: SummaryRow): Read<RequestSummary> => read(row, toSummary);
 export const readRequest = (row: DetailRow): Read<KnownRequest> => read(row, toRequest);
+/** For a rebuild, which decides by three of the values. They have to be the ones that were saved. */
+export const readSaved = (row: DetailRow): Read<KnownRequest> =>
+  read(row, (saved) => {
+    const request = toRequest(saved);
+    if (saved.checksum !== checksumOf(saved)) throw new DamagedValue('request_view.checksum');
+    return request;
+  });
 export const readWaiting = (row: StoredLetterRow): Read<WaitingLetter> => read(row, toWaiting);
 export const readKept = (row: StoredLetterRow): Read<KeptLetter> => read(row, toKept);
 
@@ -135,6 +152,15 @@ function toRequest(row: DetailRow): KnownRequest {
   if (!isListOfTexts(log)) throw new DamagedValue('request_view.log');
   return { ...toSummary(row), log, ...present({ theirRef, bouncedTo, formText }) };
 }
+
+const checksumOf = ({
+  requestRef,
+  sentAt,
+  log,
+}: Pick<DetailRow, 'requestRef' | 'sentAt' | 'log'>): string =>
+  createHash('sha256')
+    .update(JSON.stringify([requestRef, sentAt, log]))
+    .digest('base64url');
 
 const isListOfTexts = (value: unknown): boolean =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
@@ -217,8 +243,10 @@ export const toStored = (
   waiting: itemsOf(waiting),
   sent: itemsOf(sent),
   damaged: {
-    // The next save writes that row again too.
-    requests: [...damageOf(model), ...damageIn(requests)],
+    record: damageOf(model),
+    requests: requests.flatMap((row) =>
+      'damage' in row ? [{ ...row.damage, went: row.went }] : [],
+    ),
     waiting: damageIn(waiting),
     sent: damageIn(sent),
   },
@@ -253,19 +281,24 @@ export const requestRow = (
   bouncedTo: request.bouncedTo ?? null,
   formText: request.formText ?? null,
   log: request.log,
+  checksum: checksumOf({
+    requestRef: request.ref,
+    sentAt: request.sentAt ?? null,
+    log: request.log,
+  }),
 });
 
-/** The rows of these letters, numbered from the one after `last`. */
+/** The rows of these letters, in this order. Left out, `numbers` are 1, 2 and so on. */
 export const letterRows = (
   personId: PersonId,
   status: LetterRow['status'],
   letters: readonly (WaitingLetter | KeptLetter)[],
-  last = 0,
+  numbers?: readonly number[],
 ): LetterRow[] =>
   letters.map((letter, index) => ({
     personId,
     status,
-    number: last + index + 1,
+    number: numbers?.[index] ?? index + 1,
     requestRef: letter.ref,
     followUp: letter.followUp ?? null,
     kind: letter.kind,
@@ -278,10 +311,18 @@ export const letterRows = (
   }));
 
 /**
- * Letters are numbered after the highest number below this one, so a damaged one does not decide it.
- * SQLite sorts text and bytes above every number, so they are not below it either.
+ * Numbers for that many more letters that went, after those of the ones that are there. None of them
+ * ever goes, so the next number is one more than how many there are. A damaged number can be anything,
+ * so one that is taken is left out.
  */
-export const TOO_HIGH = 2_000_000_000;
+export function numbersAfter(taken: readonly unknown[], howMany: number): number[] {
+  const isTaken = new Set(taken);
+  const numbers: number[] = [];
+  for (let number = taken.length + 1; numbers.length < howMany; number += 1) {
+    if (!isTaken.has(number)) numbers.push(number);
+  }
+  return numbers;
+}
 
 /** So many rows go into one statement. Both databases limit how many values one can have. */
 export function inPortions<Item>(items: readonly Item[]): Item[][] {

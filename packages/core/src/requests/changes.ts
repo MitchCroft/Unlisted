@@ -14,14 +14,22 @@ export function whyNotNewest(
   { fingerprint }: UpstreamRecord,
   { requests }: ReadRequests,
 ): 'lost' | 'older' | undefined {
+  const known = [...stored.requests, ...stored.damaged.requests];
   if (fingerprint === undefined) {
-    return stored.fingerprint !== undefined || stored.requests.length > 0 ? 'lost' : undefined;
+    return stored.fingerprint !== undefined || known.length > 0 ? 'lost' : undefined;
   }
   const now = new Map(requests.map((request) => [request.ref, request]));
   const isOlder = stored.requests.some(
     ({ ref, sentAt, log }) => sentAt !== undefined && !goesOn(now.get(ref), sentAt, log),
   );
-  return isOlder ? 'older' : undefined;
+  // Of a damaged row, only the reference is compared. If that is the damaged part, the record has the
+  // request under a reference that the app does not know. An older copy has nothing new that went.
+  const refs = new Set(known.map(({ ref }) => ref));
+  const missing = stored.damaged.requests.filter(
+    ({ ref, went }) => went && (ref === undefined || !now.has(ref)),
+  );
+  const unknown = requests.filter(({ ref, sentAt }) => sentAt !== undefined && !refs.has(ref));
+  return isOlder || missing.length > unknown.length ? 'older' : undefined;
 }
 
 const goesOn = (request: KnownRequest | undefined, sentAt: Date, log: readonly string[]): boolean =>

@@ -19,8 +19,10 @@ export type RebuildProblem =
   | 'cannot-read'
   /** There is no record any more, although there was one. */
   | 'lost'
-  /** The record is an older copy: something that the app saw there is not in it. */
+  /** The record is not as new as what is stored: something that the app saw there is not in it. */
   | 'older'
+  /** There is no such person any more. */
+  | 'gone'
   /** Other rebuilds of the same person were faster each time. What they saved is there. */
   | 'busy';
 
@@ -48,9 +50,12 @@ const MESSAGES: Readonly<Record<RebuildProblem, string>> = {
     'The record of the requests of a person is gone from their folder. Restore the folder from a ' +
     'backup. The app goes on showing what it read before',
   older:
-    'The record of the requests of a person is an older copy than the one the app read before. Check ' +
-    'that the right disk is there, or restore the newest backup. The app goes on showing what it read ' +
-    'before',
+    'The record of the requests of a person is older than what the app read before. Either an earlier ' +
+    'copy was put back in their folder, or the last save there was lost in a power cut, or what the ' +
+    'database holds about them is damaged. The app goes on showing what it read before',
+  gone:
+    'The requests of a person were not brought up to date, because the person is not in the app any ' +
+    'more',
   busy:
     'The requests of a person were not brought up to date, because something else changed them at the ' +
     'same time again and again',
@@ -86,6 +91,7 @@ export class RequestReadModel {
       // First what is stored, then the file. So the file is at least as new as what is stored, and
       // `save` refuses if anything was stored since.
       const before = await repository.load(personId);
+      if (before === undefined) return this.failed(personId, 'gone');
       const readAt = clock.now();
       let record: UpstreamRecord;
       try {
@@ -120,14 +126,19 @@ export class RequestReadModel {
     const entry = JSON.stringify([problem, fields]);
     if (this.problems.get(personId) !== entry) {
       this.problems.set(personId, entry);
-      this.parts.logger.error(MESSAGES[problem], { personId, ...fields });
+      // Somebody deleted the person while a job went on. Nothing is wrong then.
+      const level = problem === 'gone' ? 'warn' : 'error';
+      this.parts.logger[level](MESSAGES[problem], { personId, ...fields });
     }
     return { ok: false, problem };
   }
 
-  private logDamage(personId: PersonId, { requests, waiting, sent }: StoredRequests['damaged']) {
+  private logDamage(
+    personId: PersonId,
+    { record, requests, waiting, sent }: StoredRequests['damaged'],
+  ): void {
     const { logger } = this.parts;
-    const repaired = placesOf([...requests, ...waiting]);
+    const repaired = placesOf([...record, ...requests, ...waiting]);
     if (repaired.length > 0) {
       logger.warn(
         'Some of what is stored about the requests of a person was damaged. It was written again from ' +

@@ -461,7 +461,8 @@ describe('[read-model] a damaged row of a request', () => {
 
   it('does not let an older copy through that lacks the request', async () => {
     const { repository, model, put, before } = await withDamaged('alpha');
-    put(record([draft('bravo')]));
+    // Upstream has taken `charlie` off its list since.
+    put(record([draft('bravo'), draft('charlie')]));
     expect(await model.rebuild(zoe)).toEqual({ ok: false, problem: 'older' });
     expect(await storedOf(repository)).toEqual(before);
   });

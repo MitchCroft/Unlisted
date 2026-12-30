@@ -38,6 +38,7 @@ ALTER TABLE "request_view" ADD COLUMN "their_ref" text;--> statement-breakpoint
 ALTER TABLE "request_view" ADD COLUMN "bounced_to" text;--> statement-breakpoint
 ALTER TABLE "request_view" ADD COLUMN "form_text" text;--> statement-breakpoint
 ALTER TABLE "request_view" ADD COLUMN "log" jsonb DEFAULT '[]'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "request_view" ADD COLUMN "checksum" text DEFAULT '' NOT NULL;--> statement-breakpoint
 ALTER TABLE "letter" ADD CONSTRAINT "letter_person_id_person_id_fk" FOREIGN KEY ("person_id") REFERENCES "public"."person"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "read_model" ADD CONSTRAINT "read_model_person_id_person_id_fk" FOREIGN KEY ("person_id") REFERENCES "public"."person"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "letter_request_idx" ON "letter" USING btree ("person_id","request_ref");

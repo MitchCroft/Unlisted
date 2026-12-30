@@ -102,7 +102,8 @@ export class FakeRequestRepository implements RequestRepository {
     return damage === undefined ? answer(whole(waiting)) : unreadable(personId, damage);
   }
 
-  load(personId: PersonId): Promise<StoredRequests> {
+  load(personId: PersonId): Promise<StoredRequests | undefined> {
+    if (!this.isThere(personId)) return Promise.resolve(undefined);
     const { version, readAt, fingerprint, requests, waiting, sent } = this.person(personId);
     return answer({
       version: version === 0 ? '' : String(version),
@@ -112,7 +113,14 @@ export class FakeRequestRepository implements RequestRepository {
       waiting: whole(waiting),
       sent: whole(sent),
       damaged: {
-        requests: damagedIn(requests, REQUEST),
+        record: [],
+        requests: requests
+          .filter(({ isDamaged }) => isDamaged === true)
+          .map(({ item: { ref, sentAt } }) => ({
+            ref,
+            place: REQUEST,
+            went: sentAt !== undefined,
+          })),
         waiting: damagedIn(waiting, LETTER),
         sent: damagedIn(sent, LETTER),
       },
@@ -121,7 +129,7 @@ export class FakeRequestRepository implements RequestRepository {
 
   async save(personId: PersonId, basedOn: string, given: RequestChanges): Promise<boolean> {
     const { readAt, fingerprint, changed, removed, waiting, sent } = structuredClone(given);
-    if ((await this.load(personId)).version !== basedOn) return false;
+    if ((await this.load(personId))?.version !== basedOn) return false;
     const gone = new Set([...(removed === 'all' ? [] : removed), ...changed.map(({ ref }) => ref)]);
     return this.change(personId, (person) => ({
       readAt,
@@ -140,6 +148,10 @@ export class FakeRequestRepository implements RequestRepository {
     return Promise.resolve(this.change(personId, ({ sent }) => ({ sent: [...sent, ...added] })));
   }
 
+  private isThere(personId: PersonId): boolean {
+    return !this.deleted.has(personId) && this.people?.has(personId) !== false;
+  }
+
   private person(personId: PersonId): FakePerson {
     return this.stored.get(personId) ?? NOTHING;
   }
@@ -148,7 +160,7 @@ export class FakeRequestRepository implements RequestRepository {
     personId: PersonId,
     changed: (person: FakePerson) => Partial<FakePerson>,
   ): boolean {
-    if (this.deleted.has(personId) || this.people?.has(personId) === false) return false;
+    if (!this.isThere(personId)) return false;
     const person = this.person(personId);
     this.stored.set(personId, { ...person, ...changed(person), version: person.version + 1 });
     return true;

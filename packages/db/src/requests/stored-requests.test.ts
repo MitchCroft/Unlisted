@@ -163,7 +163,7 @@ describe.each(testDatabases())('[read-model] requests stored in %s', (name, open
           .where(sql`request_ref = 'alpha'`);
         const place = 'request_view.checksum';
         expect((await storedOf(repository, ann)).damaged.requests).toEqual([
-          { ref: damage.requestRef ?? 'alpha', place, went: true },
+          { ref: 'requestRef' in damage ? damage.requestRef : 'alpha', place, went: true },
         ]);
 
         const requests = record.requests.map((each) => ({
@@ -348,6 +348,21 @@ describe('[read-model] SQLite rows with a value of another type', () => {
       expect({ ...(await storedOf(repository, ann)), version: before.version }).toStrictEqual(
         before,
       );
+    });
+  });
+
+  it('is an older copy when it lacks what went and has a reference that cannot be read', async () => {
+    await withPeople(openTestSqlite, async (database) => {
+      const repository = createRequestRepository(database);
+      await rebuild(database, recordOf(['alpha', 'bravo']));
+      database.db.run(
+        sql`update request_view set request_ref = ${bytes} where request_ref = 'alpha'`,
+      );
+      expect((await storedOf(repository, ann)).damaged.requests).toMatchObject([
+        { ref: undefined, went: true },
+      ]);
+      const older = recordOf(['bravo'], undefined, 'draft');
+      expect((await rebuild(database, older)).result).toEqual({ ok: false, problem: 'older' });
     });
   });
 
