@@ -655,6 +655,91 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
     });
   });
 
+  it('upgrades version 1 beside another program with the same tables later in the path', async () => {
+    await withAppDatabase(1, async ({ admin, connectAsUser }) => {
+      await admin.query(`
+        CREATE TABLE other.account (label text);
+        CREATE TABLE other.database_version
+          (version integer, app_version text, applied_at timestamptz(3));
+      `);
+      await preparePostgres(connectAsUser('public,other'), { ...APP, backup });
+    });
+  });
+
+  it('upgrades beside things with the names that it needs where they are not in the way', async () => {
+    await withTempFolder(async (later) => {
+      await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+      await addMigration(later, '9999_later', [
+        'CREATE TABLE "later" (id integer)',
+        'CREATE INDEX "later_idx" ON "later" ("id")',
+        'CREATE INDEX "job_later" ON "job" ("id")',
+        'CREATE INDEX "job_type" ON "job" ("id")',
+      ]);
+      await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
+        await admin.query(`
+          CREATE TABLE other.later (label text);
+          CREATE INDEX later_idx ON other.later (label);
+          CREATE TABLE own.program (label text);
+          CREATE INDEX job_later ON own.program (label);
+          CREATE TYPE public.job_type AS ENUM ('one');
+        `);
+        const upgrade = { ...APP, migrationsFolder: later, backup };
+        // The new table goes into the first schema, and an index into the schema of its table.
+        await preparePostgres(connectAsUser('own,public,other'), upgrade);
+      });
+    });
+  });
+
+  it.each([
+    ['CREATE TABLE own.job (label text)', '42703'],
+    ['CREATE VIEW own.job AS SELECT 1 AS label', '42809'],
+  ])('says plainly that another program may be in the way of a step: %s', async (create, code) => {
+    await withAppDatabase(2, async ({ admin, connectAsUser, user }) => {
+      await admin.query(`SET ROLE ${user}; ${create}; RESET ROLE`);
+      const error = await refused(admin, connectAsUser('own,public'), { backup });
+      expect(String(error)).toMatch(
+        new RegExp(`stopped at a step that does not fit this database \\(${code}\\): \\w+ .*job`),
+      );
+      expect(String(error)).toContain('The upgrade was undone');
+      expect(String(error)).toContain('correct the search path');
+      expect(String(error)).not.toContain('query failed');
+      expect(error).toHaveProperty('cause.code', code);
+      await preparePostgres(connectAsUser('public,own'), { ...APP, backup });
+    });
+  });
+
+  it('says plainly that a step needs a table that was moved out of public', async () => {
+    await withTempFolder(async (later) => {
+      await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+      await addMigration(later, '9999_later', [
+        'ALTER TABLE "job" ADD CONSTRAINT "job_later_fk" FOREIGN KEY ("person_id") REFERENCES "public"."person"("id")',
+      ]);
+      await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
+        await admin.query('ALTER TABLE person SET SCHEMA own');
+        const upgrade = { migrationsFolder: later, backup };
+        const shown = await refusal(admin, connectAsUser('public,own'), upgrade);
+        expect(shown).toContain('a step that does not fit this database (42P01): ALTER TABLE job');
+        expect(shown).toContain('moved out of the schema public: then move it back');
+      });
+    });
+  });
+
+  it('says plainly that the name of a constraint is in use', async () => {
+    await withTempFolder(async (later) => {
+      await cp(migrationsFolderFor('postgres'), later, { recursive: true });
+      await addMigration(later, '9999_later', [
+        'CREATE TABLE "later" (id integer, CONSTRAINT "later_pk" PRIMARY KEY ("id"))',
+      ]);
+      await withAppDatabase(undefined, async ({ admin, connectAsUser }) => {
+        await admin.query('CREATE TABLE later_pk (label text)');
+        const upgrade = { migrationsFolder: later, backup };
+        expect(await refusal(admin, connectAsUser(), upgrade)).toContain(
+          'a step that does not fit this database (42P07): CREATE TABLE later (',
+        );
+      });
+    });
+  });
+
   it('upgrades version 1 beside a type called database_version in public', async () => {
     await withTempFolder(async (older) => {
       await cp(migrationsFolderFor('postgres'), older, { recursive: true });
