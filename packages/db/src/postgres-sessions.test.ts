@@ -3,8 +3,9 @@ import { RecordingLogger } from '@unlisted/testing';
 import type pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { openDatabase } from './open-database.js';
-import { pgliteSession, withPooler } from './pooler-test-support.js';
+import { pgliteSession, withPoolers } from './pooler-test-support.js';
 import { checkSessions } from './postgres-sessions.js';
+import { connectPostgres, preparePostgres } from './postgres.js';
 import { APP, sharedPostgres, wholeDatabase } from './test-support.js';
 
 const emptyPostgres = sharedPostgres();
@@ -16,13 +17,24 @@ const REFUSAL = new ProblemError(
     'pool_mode = session for its database, or connect to Postgres directly',
 );
 
+/** What the log says when a start could not compare all four connections. */
+const tooFew = (opened: number, why: Record<string, unknown>): unknown => ({
+  level: 'warn',
+  message:
+    'A start compares 4 connections to Postgres, to notice a pooler in the wrong mode. It did not ' +
+    'get all of them, so it may have waited for them, and may have missed such a pooler. Unlisted ' +
+    'uses up to 10 at the same time: check how many Postgres, or a pooler such as PgBouncer, ' +
+    'allows for it',
+  fields: { opened, ...why },
+});
+
 /** With several sessions on a real server: see `postgres-server.test.ts`. */
-describe('[migrations] a pooler that shares one session of the server', () => {
-  it('stops the start before it takes its lock or changes anything', async () => {
+describe('[migrations] a pooler with one session of the server', () => {
+  it('stops the start before it takes its lock or changes anything, if it shares the session', async () => {
     const client = await emptyPostgres();
     const before = await wholeDatabase(client);
     const options = { mode: 'transaction', next: 'last used' } as const;
-    await withPooler([pgliteSession(client)], options, async (url) => {
+    await withPoolers([[pgliteSession(client)]], options, async (url) => {
       const start = openDatabase({ url, ...APP, logger: new RecordingLogger() });
       await expect(start).rejects.toEqual(REFUSAL);
     });
@@ -30,30 +42,56 @@ describe('[migrations] a pooler that shares one session of the server', () => {
     const locks = await client.query(`SELECT * FROM pg_locks WHERE locktype = 'advisory'`);
     expect(locks.rows).toEqual([]);
   });
+
+  it('makes a start wait for others, and then go on, if a connection keeps the session', async () => {
+    const options = { mode: 'session', next: 'last used' } as const;
+    const logger = new RecordingLogger();
+    await withPoolers([[pgliteSession(await emptyPostgres())]], options, async (url) => {
+      const connection = connectPostgres(url, logger, 2_000);
+      await preparePostgres(connection, APP);
+      await connection.close();
+    });
+    expect(logger.entries).toEqual([tooFew(1, { error: 'Error' })]);
+  });
 });
 
-describe('[migrations] the processes of the server that two connections talk to', () => {
+describe('[migrations] the processes of the server that the connections talk to', () => {
   /** What became of the connections: whether each was closed instead of kept. */
   type Connections = { closed: boolean | undefined }[];
 
+  /** Makes a connection that gets its answers from a function, and notes what becomes of it. */
+  function connected(connections: Connections, answer: () => number | Error): pg.PoolClient {
+    const connection: Connections[number] = { closed: undefined };
+    connections.push(connection);
+    const query = (): Promise<unknown> => {
+      const process = answer();
+      if (process instanceof Error) return Promise.reject(process);
+      return Promise.resolve({ rows: [{ process }] });
+    };
+    const release = (destroy: boolean): void => void (connection.closed = destroy);
+    return { query, release } as unknown as pg.PoolClient;
+  }
+
   /** Each connection gets the processes of one list, in turn. The last one stays. */
-  async function check(...processes: (number | Error)[][]): Promise<Connections> {
+  async function check(
+    processes: (number | Error)[][],
+    logger = new RecordingLogger(),
+  ): Promise<Connections> {
     const connections: Connections = [];
+    let asked = 0;
     const connect = (): Promise<pg.PoolClient> => {
-      const answers = [...(processes[connections.length] ?? [])];
-      if (answers.length === 0) return Promise.reject(new Error('made-up refusal'));
-      const connection: Connections[number] = { closed: undefined };
-      connections.push(connection);
-      const query = (): Promise<unknown> => {
-        const answer = answers.length > 1 ? answers.shift() : answers[0];
-        if (answer instanceof Error) return Promise.reject(answer);
-        return Promise.resolve({ rows: [{ process: answer }] });
-      };
-      const release = (destroy: boolean): void => void (connection.closed = destroy);
-      return Promise.resolve({ query, release } as unknown as pg.PoolClient);
+      const answers = [...(processes[asked] ?? [])];
+      asked += 1;
+      const [first] = answers;
+      if (first === undefined) {
+        return Promise.reject(Object.assign(new Error('made-up refusal'), { code: '53300' }));
+      }
+      return Promise.resolve(
+        connected(connections, () => (answers.length > 1 ? answers.shift() : answers[0]) ?? first),
+      );
     };
     try {
-      await checkSessions(connect);
+      await checkSessions(connect, logger);
     } catch (error) {
       expect(connections.map(({ closed }) => closed)).toEqual(processes.map(() => true));
       throw error;
@@ -61,41 +99,93 @@ describe('[migrations] the processes of the server that two connections talk to'
     return connections;
   }
 
+  const kept = { closed: false };
+  const closed = { closed: true };
+
   it('are fine when each has its own, and only the first connection is kept', async () => {
-    expect(await check([1], [2])).toEqual([{ closed: false }, { closed: true }]);
+    const logger = new RecordingLogger();
+    expect(await check([[1], [2], [3], [4], [5]], logger)).toEqual([kept, closed, closed, closed]);
+    expect(logger.entries).toEqual([]);
   });
 
   it.each([
-    ['are the same', [1], [1]],
-    ['are the same later', [1, 1, 1, 2], [2]],
-    ['change for the first', [1, 1, 1, 1, 3], [2]],
-    ['change for the first, and back at once', [1, 1, 3, 1], [2]],
-    ['change for the second', [1], [2, 2, 2, 2, 3]],
-    ['change places', [1, 2], [2, 1]],
-  ])('are refused when they %s', async (_what, first, second) => {
-    await expect(check(first, second)).rejects.toEqual(REFUSAL);
+    ['are all the same', [1], [1], [1], [1]],
+    ['are the same for the first and the last', [1], [2], [3], [1]],
+    ['are the same for two of the others', [1], [2], [3], [2]],
+    ['are the same later', [1, 1, 1, 2], [2], [3], [4]],
+    ['change for the first', [1, 1, 1, 1, 5], [2], [3], [4]],
+    ['change for the last', [1], [2], [3], [4, 4, 4, 4, 5]],
+    ['change places', [1, 2], [2, 1], [3], [4]],
+  ])('are refused when they %s', async (_what, ...processes) => {
+    await expect(check(processes)).rejects.toEqual(REFUSAL);
   });
 
-  it.each([1, 2, 3, 4, 5, 6])(
-    'are refused when %i of them are given out in turn',
-    async (count) => {
-      let asked = 0;
-      const query = (): Promise<unknown> => {
-        asked += 1;
-        return Promise.resolve({ rows: [{ process: asked % count }] });
-      };
-      const client = { query, release: () => undefined } as unknown as pg.PoolClient;
-      await expect(checkSessions(() => Promise.resolve(client))).rejects.toEqual(REFUSAL);
+  /** Every way in which four connections can come to up to three poolers. */
+  const PLACES = Array.from({ length: 3 ** 4 }, (_, way) =>
+    Array.from({ length: 4 }, (_place, index) => Math.floor(way / 3 ** index) % 3),
+  );
+
+  it.each(['last used', 'in turn'] as const)(
+    'are refused behind up to three poolers that share them, wherever each connection comes to (%s)',
+    async (next) => {
+      for (const places of PLACES) {
+        for (const count of [1, 2, 3, 4, 5, 6]) {
+          const free = Array.from({ length: 3 }, (_, pooler) =>
+            Array.from({ length: count }, (_session, index) => pooler * 100 + index),
+          );
+          let made = 0;
+          const connect = (): Promise<pg.PoolClient> => {
+            const own = free[places[made] ?? 0] ?? [];
+            made += 1;
+            return Promise.resolve(
+              connected([], () => {
+                const process = own.shift() ?? 0;
+                if (next === 'in turn') own.push(process);
+                else own.unshift(process);
+                return process;
+              }),
+            );
+          };
+          await expect(checkSessions(connect, new RecordingLogger())).rejects.toEqual(REFUSAL);
+        }
+      }
     },
   );
 
-  it('are not compared when there is no second connection', async () => {
-    expect(await check([1])).toEqual([{ closed: false }]);
+  it('come from connections that are opened together, so that a start waits only once', async () => {
+    let made = 0;
+    let letAllIn: () => void = () => undefined;
+    const all = new Promise<void>((resolve) => (letAllIn = resolve));
+    await checkSessions(async () => {
+      made += 1;
+      const process = made;
+      if (made === 4) letAllIn();
+      if (made > 1) await all;
+      return connected([], () => process);
+    }, new RecordingLogger());
+    expect(made).toBe(4);
+  });
+
+  it.each([
+    ['one', [[1]], [kept]],
+    ['two', [[1], [2]], [kept, closed]],
+    ['three', [[1], [2], [3]], [kept, closed, closed]],
+  ])('are fine with only %s, and the log says so', async (_count, processes, became) => {
+    const logger = new RecordingLogger();
+    expect(await check(processes, logger)).toEqual(became);
+    expect(logger.entries).toEqual([tooFew(processes.length, { error: 'Error', code: '53300' })]);
+  });
+
+  it('are refused also when there are only two connections, or one that changes', async () => {
+    await expect(check([[1], [1]])).rejects.toEqual(REFUSAL);
+    await expect(check([[1, 2]])).rejects.toEqual(REFUSAL);
   });
 
   it('cannot be compared when a connection is lost, and the values stay out of the error', async () => {
     const lost = Object.assign(new Error('made-up words'), { code: 'ECONNRESET' });
-    const thrown: unknown = await check([1], [2, lost]).catch((error: unknown) => error);
+    const thrown: unknown = await check([[1], [2, lost], [3], [4]]).catch(
+      (error: unknown) => error,
+    );
     expect(thrown).toMatchObject({ name: 'PostgresQueryError', code: 'ECONNRESET' });
     expect(String(thrown)).not.toContain('made-up');
   });

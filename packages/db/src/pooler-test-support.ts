@@ -19,30 +19,50 @@ export interface PoolerOptions {
   readonly next: 'last used' | 'in turn';
 }
 
-/** Runs the pooler on a port of its own. The address has no name of a database: the sessions decide. */
-export async function withPooler(
-  sessions: readonly ServerSession[],
+/** The sessions of one pooler that nobody has at the moment. */
+class FreeSessions {
+  private readonly free: ServerSession[];
+
+  constructor(
+    sessions: readonly ServerSession[],
+    private readonly next: PoolerOptions['next'],
+  ) {
+    this.free = [...sessions];
+  }
+
+  async take(): Promise<ServerSession> {
+    let session = this.free.shift();
+    while (session === undefined) {
+      await wait(1);
+      session = this.free.shift();
+    }
+    return session;
+  }
+
+  giveBack(session: ServerSession): void {
+    if (this.next === 'in turn') this.free.push(session);
+    else this.free.unshift(session);
+  }
+}
+
+/**
+ * Runs poolers behind one address, on a port of its own. Each one has the sessions of one list and knows
+ * nothing of the others. They get the connections in turn, as from a load balancer. The address has no
+ * name of a database: the sessions decide.
+ */
+export async function withPoolers(
+  sessions: readonly (readonly ServerSession[])[],
   { mode, next }: PoolerOptions,
   run: (url: string) => Promise<void>,
 ): Promise<void> {
-  const free = [...sessions];
-  const take = async (): Promise<ServerSession> => {
-    let session = free.shift();
-    while (session === undefined) {
-      await wait(1);
-      session = free.shift();
-    }
-    return session;
-  };
-  const giveBack = (session: ServerSession): void => {
-    if (next === 'in turn') free.push(session);
-    else free.unshift(session);
-  };
-
+  const poolers = sessions.map((own) => new FreeSessions(own, next));
   const sockets = new Set<Socket>();
   /** What each connection has to do until it is over. */
   const ends: Promise<void>[] = [];
   const server = createServer((socket) => {
+    const pooler = poolers.shift();
+    if (pooler === undefined) throw new Error('No pooler was given');
+    poolers.push(pooler);
     sockets.add(socket);
     socket.on('error', () => undefined);
     socket.once('data', () => {
@@ -50,10 +70,10 @@ export async function withPooler(
       let rest: Buffer = Buffer.alloc(0);
       let last = Promise.resolve();
       const answer = async (request: Buffer): Promise<void> => {
-        session ??= await take();
+        session ??= await pooler.take();
         const reply = await session(request);
         if (mode === 'transaction' && isBetweenTransactions(reply)) {
-          giveBack(session);
+          pooler.giveBack(session);
           session = undefined;
         }
         socket.write(reply);
@@ -68,7 +88,7 @@ export async function withPooler(
           await last;
           if (session === undefined) return;
           await session(DISCARD_ALL);
-          giveBack(session);
+          pooler.giveBack(session);
         }),
       );
       socket.write(LOGGED_IN);

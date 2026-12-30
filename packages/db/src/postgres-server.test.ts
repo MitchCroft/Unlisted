@@ -10,7 +10,7 @@ import { createJobRepository } from './jobs/index.js';
 import { ann, claimAs, seedPeople, waitingJob } from './jobs/test-support.js';
 import { migrationsFolderFor } from './migrations.js';
 import { openDatabase } from './open-database.js';
-import { withPooler, withServerSessions, type PoolerOptions } from './pooler-test-support.js';
+import { withPoolers, withServerSessions, type PoolerOptions } from './pooler-test-support.js';
 import { PostgresQueryError } from './postgres-errors.js';
 import {
   connectPostgres,
@@ -1726,12 +1726,13 @@ describe.skipIf(serverUrl === undefined)('[database-version] a server with anoth
 });
 
 describe.skipIf(serverUrl === undefined)(
-  '[migrations] a pooler with sessions on a real server',
+  '[migrations] poolers with sessions on a real server',
   () => {
     /** Also gives a way to count what is left in the database: the tables of the app, and locks. */
     async function withSharedServer(
       options: PoolerOptions,
-      count: number,
+      poolers: number,
+      sessionsOfEach: number,
       run: (url: string, left: () => Promise<unknown>) => Promise<void>,
     ): Promise<void> {
       await withServerDatabase(async (_connect, direct) => {
@@ -1740,12 +1741,19 @@ describe.skipIf(serverUrl === undefined)(
         const left = async (): Promise<unknown> =>
           (
             await watcher.query(`SELECT
-            (SELECT count(*)::int FROM pg_locks WHERE locktype = 'advisory') AS locks,
+            (SELECT count(*)::int FROM pg_locks WHERE locktype = 'advisory' AND database =
+              (SELECT oid FROM pg_database WHERE datname = current_database())) AS locks,
             (SELECT count(*)::int FROM pg_tables WHERE tablename = 'account') AS tables`)
           ).rows[0];
         try {
-          await withServerSessions(direct, count, (sessions) =>
-            withPooler(sessions, options, (url) => run(url, left)),
+          await withServerSessions(direct, poolers * sessionsOfEach, (sessions) =>
+            withPoolers(
+              Array.from({ length: poolers }, (_, index) =>
+                sessions.slice(index * sessionsOfEach, (index + 1) * sessionsOfEach),
+              ),
+              options,
+              (url) => run(url, left),
+            ),
           );
         } finally {
           await watcher.end();
@@ -1753,38 +1761,52 @@ describe.skipIf(serverUrl === undefined)(
       });
     }
 
-    describe.each([
-      ['last used', 2],
-      ['last used', 3],
-      ['in turn', 2],
-      ['in turn', 3],
-    ] as const)('that gives out the one %s, of %i', (next, count) => {
-      it('is fine when each connection keeps its session', async () => {
-        await withSharedServer({ mode: 'session', next }, count, async (url, left) => {
-          const logger = new RecordingLogger();
-          for (const _start of ['first', 'second', 'third']) {
-            await (await openDatabase({ url, ...APP, logger })).close();
-          }
-          expect(logger.entries).toEqual([]);
-          await vi.waitFor(async () => {
-            expect(await left()).toEqual({ locks: 0, tables: 1 });
+    describe.each(['last used', 'in turn'] as const)('that give out the one %s', (next) => {
+      it.each([
+        [1, 4],
+        [2, 2],
+        [3, 2],
+      ])(
+        'are fine when each connection keeps its session (%i with %i sessions)',
+        async (poolers, count) => {
+          const options = { mode: 'session', next } as const;
+          await withSharedServer(options, poolers, count, async (url, left) => {
+            const logger = new RecordingLogger();
+            for (const _start of ['first', 'second', 'third']) {
+              await (await openDatabase({ url, ...APP, logger })).close();
+            }
+            expect(logger.entries).toEqual([]);
+            await vi.waitFor(async () => {
+              expect(await left()).toEqual({ locks: 0, tables: 1 });
+            });
           });
-        });
-      });
+        },
+      );
 
-      it('stops each start when a connection has it only for a transaction', async () => {
-        await withSharedServer({ mode: 'transaction', next }, count, async (url, left) => {
-          const start = (): Promise<unknown> =>
-            openDatabase({ url, ...APP, logger: new RecordingLogger() });
-          const refusal = ownWords('START-21', 'Set pool_mode = session');
-          await expect(start()).rejects.toMatchObject(refusal);
-          // Several at once take sessions from each other.
-          for (const outcome of await Promise.allSettled([start(), start(), start()])) {
-            expect(outcome).toMatchObject({ status: 'rejected', reason: refusal });
-          }
-          expect(await left()).toEqual({ locks: 0, tables: 0 });
-        });
-      });
+      it.each([
+        [1, 2],
+        [1, 3],
+        [2, 1],
+        [2, 2],
+        [3, 1],
+        [3, 2],
+      ])(
+        'stop each start when a connection has it only for a transaction (%i with %i sessions)',
+        async (poolers, count) => {
+          const options = { mode: 'transaction', next } as const;
+          await withSharedServer(options, poolers, count, async (url, left) => {
+            const start = (): Promise<unknown> =>
+              openDatabase({ url, ...APP, logger: new RecordingLogger() });
+            const refusal = ownWords('START-21', 'Set pool_mode = session');
+            await expect(start()).rejects.toMatchObject(refusal);
+            // Several at once take sessions from each other.
+            for (const outcome of await Promise.allSettled([start(), start(), start()])) {
+              expect(outcome).toMatchObject({ status: 'rejected', reason: refusal });
+            }
+            expect(await left()).toEqual({ locks: 0, tables: 0 });
+          });
+        },
+      );
     });
   },
 );
