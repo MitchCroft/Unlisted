@@ -22,8 +22,12 @@ interface Ended {
 }
 
 /** Runs the command to its end, on this kernel or one that answers differently. */
-function check(setting: string | undefined, kernel?: object): Promise<Ended> {
-  const node = [process.execPath, '--import', 'tsx', COMMAND];
+function check(
+  setting: string | undefined,
+  kernel?: object,
+  nodeOptions: readonly string[] = [],
+): Promise<Ended> {
+  const node = [process.execPath, ...nodeOptions, '--import', 'tsx', COMMAND];
   const [program = '', ...args] =
     kernel === undefined ? node : [PYTHON, '-I', OTHER_KERNEL, JSON.stringify(kernel), ...node];
   const env = {
@@ -35,7 +39,8 @@ function check(setting: string | undefined, kernel?: object): Promise<Ended> {
     ...(setting === undefined ? {} : { JOB_ISOLATION: setting }),
   };
   return new Promise((resolve) => {
-    execFile(program, args, { env }, (error, output, problem) => {
+    // Shorter than the test may take, so that one that does not end is not left behind.
+    execFile(program, args, { env, timeout: 40_000 }, (error, output, problem) => {
       expect(output + problem).not.toContain('made-up-marker');
       resolve({ exitCode: error === null ? 0 : error.code, output, problem });
     });
@@ -66,6 +71,14 @@ describe('[deployment] the command that checks whether jobs can run', SLOW, () =
         'More under START-22 on this page:\n' +
         'https://github.com/MitchCroft/Unlisted/blob/main/docs/wiki/troubleshooting.md\n',
     );
+  });
+
+  // A check that gave up can leave a program behind, whose output Node would wait for.
+  it('ends once it has answered, whatever is still open', async () => {
+    const somethingOpen = 'data:text/javascript,setInterval(() => {}, 1000)';
+    const { exitCode, output } = await check('wrong', undefined, ['--import', somethingOpen]);
+    expect(exitCode).toBe(1);
+    expect(output).toMatch(/^No, because a setting is wrong\./);
   });
 });
 

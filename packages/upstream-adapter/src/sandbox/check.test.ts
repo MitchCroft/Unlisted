@@ -1,6 +1,7 @@
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { anyCommand } from './any-command.test-helper.js';
 import { checkSandbox } from './check.js';
 import { sandboxOnThisMachine } from './sandbox-for-tests.test-helper.js';
@@ -108,20 +109,40 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] the check of the sand
     expect(found).toHaveProperty('reason', expect.stringContaining(reason));
   });
 
-  // Such as a script that somebody has put in the place of Python.
-  it('does not wait for a program that it cannot stop, because another one started it', async () => {
-    const note = join(place.outside, 'started');
-    const python = join(place.outside, 'program');
-    writeFileSync(python, `#!/bin/sh\nsleep 60 &\necho $! > '${note}'\nwait\n`, { mode: 0o700 });
-    const times = { killAfterMs: 2_000, giveUpAfterMs: 2_500 };
-    try {
-      expect(await checkSandbox({ python, acceptWeaker: true, times })).toEqual({
-        outcome: 'failed',
-        reason: 'the check of the sandbox did not end',
-      });
-    } finally {
+  describe('does not wait for a program that it cannot stop, because another one started it', () => {
+    let note: string;
+    let python: string;
+
+    // Such as a script that somebody has put in the place of Python.
+    beforeEach(() => {
+      note = join(place.outside, 'started');
+      python = join(place.outside, 'program');
+      const script = `#!/bin/sh\nsleep 60 &\necho $! > '${note}.new'\nmv '${note}.new' '${note}'\nwait\n`;
+      writeFileSync(python, script, { mode: 0o700 });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
       process.kill(Number(readFileSync(note, 'utf8')));
-    }
+    });
+
+    const NO_END = { outcome: 'failed', reason: 'the check of the sandbox did not end' };
+
+    it('with the times of a test', async () => {
+      const times = { killAfterMs: 2_000, giveUpAfterMs: 2_500 };
+      expect(await checkSandbox({ python, acceptWeaker: true, times })).toEqual(NO_END);
+    });
+
+    it('longer than 35 seconds at a real start', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const ended = vi.fn();
+      const check = checkSandbox({ python, acceptWeaker: true }).finally(ended);
+      while (!existsSync(note)) await sleep(20);
+      await vi.advanceTimersByTimeAsync(34_999);
+      await sleep(100);
+      expect(ended).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await check).toEqual(NO_END);
+    });
   });
 
   it('fails when Python cannot be started, and names no path', async () => {
