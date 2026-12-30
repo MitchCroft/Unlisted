@@ -35,6 +35,7 @@ type ReadRow = Pick<
   | 'jurisdiction'
   | 'profileVersion'
   | 'startingSet'
+  | 'workContacts'
 >;
 
 /**
@@ -155,6 +156,7 @@ export function addedPerson(person: NewPerson): ProfileColumns & {
   ownerAccountId: string;
   displayName: string;
   startingSet: PersonSettings['startingSet'];
+  workContacts: boolean;
   reviewMode: string;
   status: string;
   profileVersion: number;
@@ -166,6 +168,7 @@ export function addedPerson(person: NewPerson): ProfileColumns & {
     ...profileColumns(person.profile),
     profileVersion: FIRST,
     startingSet: person.startingSet,
+    workContacts: person.workContacts,
     reviewMode: person.reviewMode,
     // Nothing reads it yet. The feature that pauses or finishes a person defines the other values.
     status: 'active',
@@ -175,10 +178,19 @@ export function addedPerson(person: NewPerson): ProfileColumns & {
 export function changedProfile(
   profileVersion: number,
   profile: PersonProfile,
-): ProfileColumns & { displayName: SQL; profileVersion: number } {
+): ProfileColumns & {
+  displayName: SQL;
+  startingSet: SQL;
+  workContacts: SQL;
+  profileVersion: number;
+} {
+  // The columns in these have their old values. A person without details, who has the version 0, can have
+  // a place all the same, but nobody was told a number of companies for it.
+  const isSamePlace = sql`profile_version > 0 and jurisdiction = ${profile.place}`;
   return {
-    // The columns on the right have their old values here.
     displayName: sql`case when display_name = full_name then ${profile.name} else display_name end`,
+    startingSet: sql`case when ${isSamePlace} then starting_set else 'people-search' end`,
+    workContacts: sql`case when ${isSamePlace} then work_contacts else false end`,
     ...profileColumns(profile),
     profileVersion,
   };
@@ -189,11 +201,15 @@ export function replacedPerson(
   profileVersion: number,
   profile: PersonProfile,
 ): ProfileColumns &
-  Pick<PersonRow, 'displayName' | 'startingSet' | 'reviewMode' | 'profileVersion'> {
+  Pick<
+    PersonRow,
+    'displayName' | 'startingSet' | 'workContacts' | 'reviewMode' | 'profileVersion'
+  > {
   return {
     displayName: profile.name,
     ...profileColumns(profile),
     startingSet: 'people-search',
+    workContacts: false,
     reviewMode: 'every_batch',
     profileVersion,
   };
@@ -203,15 +219,18 @@ export function replacedPerson(
 export function changedSettings({
   displayName,
   startingSet,
+  workContacts,
   reviewMode,
 }: Partial<PersonSettings>): {
   displayName: string | SQL;
   startingSet?: PersonSettings['startingSet'];
+  workContacts?: boolean;
   reviewMode?: string;
 } {
   return {
     displayName: displayName ?? sql`display_name`,
     ...(startingSet === undefined ? {} : { startingSet }),
+    ...(workContacts === undefined ? {} : { workContacts }),
     ...(reviewMode === undefined ? {} : { reviewMode }),
   };
 }
@@ -284,6 +303,7 @@ export function toPerson({ person: row, consent, isTakenBack }: FoundRow): Perso
     displayName: row.displayName,
     // Of anything that this version of the app does not know, the choice that sends least.
     startingSet: row.startingSet === 'all' ? 'all' : 'people-search',
+    workContacts: row.workContacts,
     reviewMode: 'every_batch',
     profile,
     profileVersion: row.profileVersion,

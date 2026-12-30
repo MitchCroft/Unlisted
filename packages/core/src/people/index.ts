@@ -1,3 +1,4 @@
+export type { AddsCompanies, MoreCompanies } from './more-companies.js';
 export * from './new-person-folders.js';
 export * from './people.js';
 export type * from './person.js';

@@ -50,6 +50,7 @@ const READ = {
   jurisdiction: person.jurisdiction,
   profileVersion: person.profileVersion,
   startingSet: person.startingSet,
+  workContacts: person.workContacts,
 };
 /** As they are stored, whatever that is. See `sameAsAnother`. */
 const NAMES = {
@@ -151,12 +152,22 @@ export class PostgresPersonRepository implements PersonRepository {
     }, COMMITTED);
   }
 
-  async changeSettings(personId: PersonId, settings: Partial<PersonSettings>): Promise<boolean> {
+  async changeSettings(
+    personId: PersonId,
+    settings: Partial<PersonSettings>,
+    basedOn?: number,
+  ): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       const updated = await tx
         .update(person)
         .set(changedSettings(settings))
-        .where(eq(person.id, personId))
+        // When this waits for another change of the person, it looks at the version again after it.
+        .where(
+          and(
+            eq(person.id, personId),
+            basedOn === undefined ? undefined : eq(person.profileVersion, basedOn),
+          ),
+        )
         .returning({ id: person.id });
       return updated.length > 0;
     }, COMMITTED);
