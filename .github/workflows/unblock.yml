@@ -20,6 +20,8 @@ concurrency:
 jobs:
   unblock:
     runs-on: ubuntu-latest
+    # A run takes less than a minute. One that hangs would hold up the next one, which waits for it.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

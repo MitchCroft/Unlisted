@@ -315,9 +315,15 @@ describe('[logging] an error that nothing catches', options, () => {
     const server = await ServerProcess.started();
     await server.keepBusy();
     server.child.kill('SIGTERM');
-    await vi.waitFor(async () => {
-      await expect(server.health()).rejects.toThrow();
-    });
+    await vi.waitFor(
+      async () => {
+        await expect(server.health()).rejects.toThrow();
+      },
+      // Linux can lose a request for a connection that comes at the moment when the server stops
+      // listening. It repeats it after one second, and only then is it refused. The limit is below the
+      // five seconds after which the server cuts the half request and ends.
+      { timeout: 4_000 },
+    );
     expect(await server.breakBy('reject')).toEqual({ exitCode: 1, signal: null });
     expect(entriesIn(server.written.stdout)).toEqual([opening, started, broken]);
   });
