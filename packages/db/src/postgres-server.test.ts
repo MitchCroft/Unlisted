@@ -204,7 +204,7 @@ interface SharedDatabase {
   /** The user that owns the server. */
   readonly admin: pg.Client;
   /** Connects as an ordinary user, whose name is also `user`. */
-  readonly connectAsUser: (searchPath?: string) => PostgresConnection;
+  readonly connectAsUser: (searchPath?: string, limitMs?: number) => PostgresConnection;
   readonly user: string;
 }
 
@@ -218,14 +218,14 @@ async function withOrdinaryUser(run: (shared: SharedDatabase) => Promise<void>):
     try {
       await admin.query(`CREATE ROLE ${user} LOGIN PASSWORD 'synthetic'`);
       await admin.query(`GRANT CREATE ON DATABASE ${new URL(url).pathname.slice(1)} TO ${user}`);
-      const connectAsUser = (searchPath?: string): PostgresConnection => {
+      const connectAsUser = (searchPath?: string, limitMs?: number): PostgresConnection => {
         const own = new URL(url);
         own.username = user;
         own.password = 'synthetic';
         if (searchPath !== undefined) {
           own.searchParams.set('options', `-c search_path=${searchPath}`);
         }
-        const connection = connectPostgres(own.href, new RecordingLogger());
+        const connection = connectPostgres(own.href, new RecordingLogger(), limitMs);
         open.push(connection);
         return connection;
       };
@@ -1724,6 +1724,41 @@ describe.skipIf(serverUrl === undefined)('[database-version] a server with anoth
     });
   });
 });
+
+describe.skipIf(serverUrl === undefined)(
+  '[migrations] a server with only a few places for the app',
+  () => {
+    /** The parts of a start that make connections. The last one closes what is left of them. */
+    async function start(connection: PostgresConnection): Promise<void> {
+      await connection.checkSessions();
+      await connection.exclusively(() => Promise.resolve());
+    }
+
+    it.each([1, 2, 3])('is enough for a start with %i', async (places) => {
+      await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+        await admin.query(`ALTER ROLE ${user} CONNECTION LIMIT ${String(places)}`);
+        await start(connectAsUser());
+      });
+    });
+
+    it('is enough for several starts at once, which take them from each other', async () => {
+      await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+        await admin.query(`ALTER ROLE ${user} CONNECTION LIMIT 2`);
+        const starts = Array.from({ length: 6 }, () => start(connectAsUser()));
+        await expect(Promise.all(starts)).resolves.toBeDefined();
+      });
+    });
+
+    it('stops a start when no place comes free', async () => {
+      await withOrdinaryUser(async ({ admin, connectAsUser, user }) => {
+        await admin.query(`ALTER ROLE ${user} CONNECTION LIMIT 0`);
+        await expect(start(connectAsUser(undefined, 600))).rejects.toMatchObject({
+          code: '53300',
+        });
+      });
+    });
+  },
+);
 
 describe.skipIf(serverUrl === undefined)(
   '[migrations] poolers with sessions on a real server',
