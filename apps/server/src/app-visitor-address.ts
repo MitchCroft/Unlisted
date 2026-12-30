@@ -34,10 +34,11 @@ const NOT_TRUSTED =
 /** Worded so that it is also true for a request that no visitor sent, which looks the same. */
 const MISSING =
   'A request came from an address in TRUSTED_PROXIES, but without the address of a visitor in ' +
-  'X-Forwarded-For. If a visitor sent it, the reverse proxy does not pass addresses on. Set it to ' +
-  'add them: until then its visitors count as one, and they may be able to make up an address. If ' +
-  'the proxy itself or a program on this machine sent it, such as a check, there is nothing to do. ' +
-  'This is logged only once per start';
+  'X-Forwarded-For. If a visitor sent it, the reverse proxy does not pass addresses on, or the ' +
+  'visitor did not come through the proxy. In the first case, set the proxy to add them: until then ' +
+  'its visitors count as one, and they may be able to make up an address. If the proxy itself or a ' +
+  'program on this machine sent it, such as a check, there is nothing to do. This is logged only ' +
+  'once per start';
 
 const UNREADABLE =
   'A reverse proxy in TRUSTED_PROXIES did not give the address of a visitor in X-Forwarded-For as an ' +
