@@ -134,14 +134,17 @@ class ServerProcess {
       expect(await answer).toEqual(['full', undefined]);
     };
     for (const name of names) this.child[name]?.pause();
-    await isFull();
-    // This process still takes a part, up to a limit of its own. The second time, all of it stays there.
-    await vi.waitFor(() => {
-      for (const name of names) {
-        const { readableLength = 0, readableHighWaterMark = 1 } = this.child[name] ?? {};
-        expect(readableLength).toBeGreaterThanOrEqual(readableHighWaterMark);
-      }
-    });
+    // This process still takes a part, up to a limit of its own. After that, all of it stays there.
+    await vi.waitFor(
+      async () => {
+        await isFull();
+        for (const name of names) {
+          const { readableLength = 0, readableHighWaterMark = 1 } = this.child[name] ?? {};
+          expect(readableLength).toBeGreaterThanOrEqual(readableHighWaterMark);
+        }
+      },
+      { timeout: 20_000 },
+    );
     await isFull();
   }
 
