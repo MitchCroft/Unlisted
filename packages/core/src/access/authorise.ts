@@ -61,8 +61,9 @@ export class AccessService {
     if (owner === undefined) return { allowed: false, reason: 'no_such_person' };
     if (owner === actor.accountId) return { allowed: true, via: 'owner' };
     const allowed = ALLOWS.get(grant?.right);
-    if (grant === undefined || allowed === undefined)
+    if (grant === undefined || allowed === undefined) {
       return { allowed: false, reason: 'no_access' };
+    }
     const isAllowed = NEEDS_PERMISSION.has(required)
       ? grant.permissions.includes(required)
       : allowed.includes(required);
