@@ -9,7 +9,6 @@ import {
   type UpstreamRecord,
   type WaitingLetter,
 } from '@unlisted/core';
-import type { McpSession } from '../mcp/index.js';
 import { isRecord, own, type JsonRecord } from '../state/json.js';
 import { codeOf } from '../state/state-file.js';
 import { refused } from './decisions-refusal.js';
@@ -17,7 +16,6 @@ import { requireRecord } from './decisions-upstream.js';
 import { MailStop, sendingFailure, type MailFailure, type SendingFailure } from './failures.js';
 import type { PersonJob } from './job.js';
 import { beginWithMail, confirm, isToldToStop, MailLog } from './mail-job.js';
-import { readRecord } from './read-record.js';
 import { doubtfulBounces, isRefusingAddresses, type Tried } from './send-bounces.js';
 import {
   afterTheLast,
@@ -30,6 +28,7 @@ import {
   type Outcome,
 } from './send-outcome.js';
 import { trySaving } from './send-room.js';
+import type { FolderSession } from './watched-calls.js';
 
 /**
  * A call sends at most this many first letters, so that the app looks often whether it may go on. All
@@ -71,7 +70,7 @@ export async function sendQueued(
   try {
     await job.runWithMail(mailbox, (upstream) => sending.run(upstream));
   } catch (error) {
-    await sending.stop(error);
+    sending.stop(error);
   }
   return sending.result();
 }
@@ -95,7 +94,7 @@ class Sending {
   /** The names of the letters that a call did not come to, because it ended after three refusals in a row. */
   private readonly passedOver = new Set<string>();
   private hasCalled = false;
-  /** Set from the call until it is known what became of its letters. */
+  /** Set from the call until it is known what became of its letters. A refused call does not set it. */
   private underway: Batch | undefined;
   private isAnyKeptBack = false;
   private heldForConsent = 0;
@@ -110,11 +109,11 @@ class Sending {
     this.wentOn = new MailLog(job.logger, 'Sending mail went on after an error');
   }
 
-  async run(upstream: McpSession): Promise<void> {
+  async run(upstream: FolderSession): Promise<void> {
     await requireRecord(this.job);
     this.isAnyKeptBack = isAnyKeptBack(await beginWithMail(upstream, this.hold));
     for (;;) {
-      const record = await this.readRecord();
+      const record = this.leftRecord();
       this.checkApproved(record);
       const batch = this.nextBatch(record);
       if (batch === undefined) break;
@@ -123,7 +122,6 @@ class Sending {
         return;
       }
       await this.checkRoom();
-      await this.job.checkMailSettings();
       await confirm(this.hold);
       if (!(await this.send(upstream, batch))) break;
     }
@@ -131,19 +129,21 @@ class Sending {
   }
 
   /** Gives whether any letter was tried that was not before. */
-  private async send(upstream: McpSession, batch: Batch): Promise<boolean> {
-    this.hasCalled = true;
-    this.underway = batch;
+  private async send(upstream: FolderSession, batch: Batch): Promise<boolean> {
     const { letters, first } = batch;
     const answer = await upstream.callTool(
       'fdb_send',
       // Upstream takes no 0. Without a first letter in the batch, none waits that it sends.
       { limit: String(Math.max(1, first)), ...(first > 0 ? { accept_warning: 'yes' } : {}) },
-      { timeoutMs: TIME_LIMIT.toConnect + letters.length * TIME_LIMIT.forEachLetter },
+      {
+        timeoutMs: TIME_LIMIT.toConnect + letters.length * TIME_LIMIT.forEachLetter,
+        onStart: () => {
+          this.hasCalled = true;
+          this.underway = batch;
+        },
+      },
     );
-    const after = answer.ok
-      ? await this.readRecord()
-      : await this.recordDespite(batch, answer.reason);
+    const after = answer.ok ? this.leftRecord() : this.recordDespite(batch, answer.reason);
     const before = this.fates.size;
     const { isClear } = this.settle(batch, after, answer.ok);
     if (!isClear) {
@@ -163,12 +163,9 @@ class Sending {
    * when it refused three letters in a row and had refused all that come after them before. Anything else
    * ends the send.
    */
-  private async recordDespite(
-    { record, letters, first }: Batch,
-    reason: string,
-  ): Promise<UpstreamRecord> {
+  private recordDespite({ record, letters, first }: Batch, reason: string): UpstreamRecord {
     const said = sendingFailure(reason);
-    const after = await this.readAgain();
+    const after = this.leftOrLogged();
     if (after === undefined) throw new MailStop(said);
     const all = outcomes(record.waiting, record, after).filter(({ letter }) =>
       isSentByUpstream(letter),
@@ -201,7 +198,7 @@ class Sending {
   }
 
   /** Throws what stopped it if no letter was tried by then, and it is no result of sending mail. */
-  async stop(error: unknown): Promise<void> {
+  stop(error: unknown): void {
     if (!this.hasCalled && !(error instanceof MailStop) && !isToldToStop(error, this.hold)) {
       throw error;
     }
@@ -217,7 +214,7 @@ class Sending {
       this.end = { stopped, mayHaveGone: 'none' };
       return;
     }
-    const after = await this.readAgain();
+    const after = this.leftOrLogged();
     if (after === undefined) {
       this.end = { stopped, mayHaveGone: 'any' };
       return;
@@ -330,16 +327,16 @@ class Sending {
   }
 
   /** An empty one in place of the record would say that every letter is gone. */
-  private async readRecord(): Promise<UpstreamRecord> {
-    const record = await readRecord(this.job.folder);
+  private leftRecord(): UpstreamRecord {
+    const record = this.job.leftRecord();
     if (record.fingerprint !== undefined) return record;
     throw new UpstreamError('unreadable-record', "The person's record is gone");
   }
 
-  /** Once upstream has ended. The record tells what it did until then. */
-  private async readAgain(): Promise<UpstreamRecord | undefined> {
+  /** The record tells what upstream did until it ended. */
+  private leftOrLogged(): UpstreamRecord | undefined {
     try {
-      return await this.readRecord();
+      return this.leftRecord();
     } catch (error) {
       this.log.add(error);
       return undefined;

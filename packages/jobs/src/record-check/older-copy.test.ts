@@ -5,11 +5,13 @@ import {
   RecordCheck,
   RequestReadModel,
   RunRecords,
+  UpstreamError,
   asAccountId,
   asPersonId,
   type JobHandler,
   type JobId,
   type PersonId,
+  type StopSignal,
 } from '@unlisted/core';
 import {
   FakeAccessRepository,
@@ -28,6 +30,7 @@ import { SubprocessUpstreamGateway } from '../../../upstream-adapter/src/index.j
 import { fixtureText } from '../../../upstream-adapter/src/state/fixtures.test-helper.js';
 import { createDiskHarness } from '../person-folders/test-support.js';
 import { JobQueue } from '../queue/job-queue.js';
+import { JOB_LIMITS } from '../runner/job-limits.js';
 import { JobRunner } from '../runner/job-runner.js';
 import { NodeTimers } from '../runner/node-timers.js';
 
@@ -112,11 +115,11 @@ async function world(time?: FakeTimers) {
     runs,
     logger,
   });
-  let atEnd: () => unknown = () => undefined;
+  let atEnd: (stop: StopSignal) => unknown = () => undefined;
   const writer: JobHandler = {
     run: async ({ kind, personId }, { stop }) => {
       await gateway.setProfile(personId, PROFILE, stop);
-      await atEnd();
+      await atEnd(stop);
       return { outcome: kind === 'chase' ? 'failed' : 'done' };
     },
   };
@@ -150,10 +153,10 @@ async function world(time?: FakeTimers) {
     linesFor: async (person: PersonId): Promise<number | undefined> =>
       /\n*$/.exec((await readFileOf(person)) ?? '')?.[0].length,
     /** Is called once, when a job has done its work and has not ended yet. */
-    atEnd: (does: () => unknown) => {
-      atEnd = () => {
+    atEnd: (does: (stop: StopSignal) => unknown) => {
+      atEnd = (stop) => {
         atEnd = () => undefined;
-        return does();
+        return does(stop);
       };
     },
     /** Runs a job for each of these people, and says how each ended. */
@@ -296,6 +299,36 @@ async function passUntil<T>(time: FakeTimers, work: Promise<T>): Promise<T> {
   while (!state.isSettled) await time.advance(10);
   return settled;
 }
+
+describe('[isolation-rule-7] a job that upstream does not finish while the app goes on', () => {
+  const notFinished = new UpstreamError('not-finished', 'Upstream was cut off');
+
+  it.each(['is told to stop', 'has an upstream that crashes'])(
+    'has failed when it %s, and the next one runs',
+    async (how) => {
+      const time = new FakeTimers();
+      const it = await world(time);
+      const isAtWork = new Promise<void>((resolve) => {
+        it.atEnd((stop) => {
+          resolve();
+          if (how !== 'is told to stop') throw notFinished;
+          return new Promise((_done, fail) => {
+            stop.addEventListener('abort', () => {
+              fail(notFinished);
+            });
+          });
+        });
+      });
+      const running = it.run('prepare', ann);
+      await passUntil(time, isAtWork);
+      await time.advance(JOB_LIMITS.timeoutMs);
+      expect(await running).toEqual(['failed']);
+      expect(await passUntil(time, it.run('prepare', ann))).toEqual(['done']);
+      expect(await it.linesFor(ann)).toBe(2);
+      expect(it.logger.contains('No job starts')).toBe(false);
+    },
+  );
+});
 
 describe('[failure-contract] a job that has done its work when the database goes away', () => {
   it('is done as soon as that can be saved, and nobody is told to start the app again', async () => {

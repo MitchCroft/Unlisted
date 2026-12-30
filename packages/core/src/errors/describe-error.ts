@@ -1,6 +1,7 @@
 import { DatabaseError } from '../ports/database-error.js';
 import { PersonFolderError } from '../ports/person-folders.js';
 import { UpstreamError } from '../ports/upstream.js';
+import { UpstreamNotCalledError } from '../record-check/run-records.js';
 
 /** What the log may know about something that was thrown. */
 export type ErrorFields = Readonly<Record<string, string>> & {
@@ -14,12 +15,13 @@ export type ErrorFields = Readonly<Record<string, string>> & {
 /**
  * What the log may know about something that was thrown. The message of an error can hold SQL, a stored
  * value, a path, an address or text from a broker, so only its class and its code are used, and what
- * three errors of the app itself say:
+ * four errors of the app itself say:
  *
  * - `DatabaseError`: the table and the column of the value that is at fault.
  * - `PersonFolderError`: the two fixed words that say what is wrong with a person's folder.
  * - `UpstreamError`: its kind and its message, which by its contract holds nothing personal and none of
  *   upstream's words.
+ * - `UpstreamNotCalledError`: its message, which is fixed.
  *
  * It takes anything that can be thrown, and never throws itself.
  */
@@ -34,6 +36,7 @@ export function describeError(error: unknown): ErrorFields {
     ...(column === undefined ? {} : { column }),
     ...(isA(error, PersonFolderError) ? { problem: error.problem, affects: error.affects } : {}),
     ...(isA(error, UpstreamError) ? { failure: error.problem, reason: error.message } : {}),
+    ...(isA(error, UpstreamNotCalledError) ? { reason: error.message } : {}),
   };
 }
 

@@ -7,14 +7,15 @@ import {
   type PersonFolders,
   type PersonId,
   type StopSignal,
+  type UpstreamRecord,
   type UpstreamRuns,
 } from '@unlisted/core';
 import type { JobEnvironmentInput, MailEnvironment } from '../job-environment.js';
-import { UpstreamMcpError, type McpSession, type UpstreamMcpClient } from '../mcp/index.js';
+import { UpstreamMcpError, type UpstreamMcpClient } from '../mcp/index.js';
 import { readUpstreamRecord } from '../state/index.js';
 import { codeOf } from '../state/state-file.js';
 import { mailVariables } from './mail-variables.js';
-import { WatchedCalls } from './watched-calls.js';
+import { WatchedCalls, type FolderSession } from './watched-calls.js';
 
 /** What the real gateway works with. */
 export interface GatewayParts {
@@ -61,6 +62,8 @@ export class OpenedFolder {
 
 /** One piece of work that starts upstream in one person's folder, and can be told to stop. */
 export class PersonJob {
+  private calls: WatchedCalls | undefined;
+
   private constructor(
     readonly folder: OpenedFolder,
     private readonly parts: GatewayParts,
@@ -82,17 +85,20 @@ export class PersonJob {
   /** As `run`, and upstream can reach this mailbox. */
   async runWithMail<T>(
     mailbox: MailboxLogin,
-    work: (upstream: McpSession) => Promise<T>,
+    work: (upstream: FolderSession) => Promise<T>,
   ): Promise<T> {
     return this.run(work, await mailVariables(mailbox, this.parts.mailCertificates));
   }
 
   /**
-   * Throws while the folder has mail settings of upstream's own. `run` looks before each call too. This
-   * is for work that has to know that its call was not made.
+   * The record as the last call of `run` left it. Work that goes by what a call did needs this one: by
+   * the time that it looks into the folder, another copy can be there. Throws why it cannot be read.
    */
-  async checkMailSettings(): Promise<void> {
-    await refuseOtherMailSettings(this.folder.home);
+  leftRecord(): UpstreamRecord {
+    const left = this.calls?.left;
+    if (left === undefined) throw new Error('No call of upstream has ended yet');
+    if ('error' in left) throw left.error;
+    return left.record;
   }
 
   /**
@@ -106,10 +112,14 @@ export class PersonJob {
    *
    * `UpstreamRuns` is told of each call, and has heard of the last one when this settles.
    */
-  async run<T>(work: (upstream: McpSession) => Promise<T>, mail: MailEnvironment = {}): Promise<T> {
+  async run<T>(
+    work: (upstream: FolderSession) => Promise<T>,
+    mail: MailEnvironment = {},
+  ): Promise<T> {
     const { client, inherited, runs } = this.parts;
     const { home } = this.folder;
     const calls = new WatchedCalls(this.folder, runs);
+    this.calls = calls;
     try {
       if (!this.stop.aborted) {
         await readUpstreamRecord(home);

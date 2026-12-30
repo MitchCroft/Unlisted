@@ -502,6 +502,60 @@ describe('[isolation-rule-7] an older copy that is put there while a job is not 
   });
 });
 
+describe('[isolation-rule-7] a folder or a record that is away during a job, but not when a call ends', () => {
+  const away = [
+    ['the folder is gone', missing],
+    ['the record is gone', EMPTY],
+    ['the record is damaged', damaged],
+  ] as const;
+  const startsWhenBack = async (it: ReturnType<typeof world>): Promise<void> => {
+    const { length } = it.started;
+    // What the check throws goes to the runner, and the job has failed as well.
+    expect(await it.starts().catch(() => false)).toBe(false);
+    expect(it.started).toHaveLength(length);
+    it.put(HALF);
+    expect(await it.starts()).toBe(true);
+  };
+
+  it.each(
+    away.flatMap(([name, folder]) =>
+      [0, 1].map((made) => [name, `call ${String(made + 1)}`, folder, made] as const),
+    ),
+  )(
+    '%s before %s: that is not made, and no admin is needed',
+    async (_name, _call, folder, made) => {
+      const it = world();
+      await it.leave(HALF);
+      let calls = 0;
+      const running = it.runJob(async (upstream) => {
+        for (;;) {
+          if (calls === made) it.put(folder);
+          await upstream(() => (calls += 1));
+        }
+      });
+      await expect(running).rejects.toThrow();
+      expect(calls).toBe(made);
+      await startsWhenBack(it);
+    },
+  );
+
+  it.each(away)(
+    '%s after the last call: the job is done, and no admin is needed',
+    async (_name, folder) => {
+      const it = world();
+      const job = it.runJob(async (upstream) => {
+        await upstream(() => {
+          it.put(HALF);
+        });
+        it.put(folder);
+        return { outcome: 'done' };
+      });
+      expect(await job).toEqual({ outcome: 'done' });
+      await startsWhenBack(it);
+    },
+  );
+});
+
 describe('[isolation-rule-7] a job that did what it had to when the app stops', () => {
   it('does not stop the person when only its end was not saved', async () => {
     const it = world();

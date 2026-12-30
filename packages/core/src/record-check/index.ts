@@ -1,2 +1,7 @@
 export * from './record-check.js';
-export { RecordReplacedError, RunRecords } from './run-records.js';
+export {
+  OutsideGuardedJobError,
+  RecordReplacedError,
+  RunRecords,
+  UpstreamNotCalledError,
+} from './run-records.js';

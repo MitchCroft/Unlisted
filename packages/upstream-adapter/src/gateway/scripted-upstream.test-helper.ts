@@ -1,7 +1,12 @@
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { asPersonId, UpstreamError } from '@unlisted/core';
+import {
+  asPersonId,
+  UpstreamError,
+  type PersonFolderError,
+  type UpstreamRuns,
+} from '@unlisted/core';
 import { RecordingLogger, RecordingRuns } from '@unlisted/testing';
 import type { JobEnvironmentInput } from '../job-environment.js';
 import {
@@ -12,6 +17,7 @@ import {
 } from '../mcp/index.js';
 import { fixtureText } from '../state/fixtures.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
+import type { GatewayParts } from './job.js';
 
 export const person = asPersonId('11111111-1111-4111-8111-111111111111');
 
@@ -43,14 +49,18 @@ export class ScriptedUpstream {
   /** What the last job was started with. */
   job: JobEnvironmentInput | undefined;
   readonly logger = new RecordingLogger();
+  /** Why the folder cannot be opened from now on. */
+  folderProblem: PersonFolderError | undefined;
   /** The person's folder. */
   readonly home: string;
   readonly gateway: SubprocessUpstreamGateway;
+  readonly parts: GatewayParts;
   private readonly file: string;
 
   constructor(
     cleanUp: (remove: () => void) => void,
     private readonly tools: Readonly<Record<string, Answers>> = {},
+    runs: UpstreamRuns = new RecordingRuns(),
   ) {
     const home = (this.home = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-scripted-'))));
     cleanUp(() => {
@@ -58,8 +68,13 @@ export class ScriptedUpstream {
     });
     this.file = join(home, 'state.json');
     writeFileSync(this.file, fixtureText('v1228'));
-    this.gateway = new SubprocessUpstreamGateway({
-      folders: { open: () => Promise.resolve(home) },
+    this.parts = {
+      folders: {
+        open: () =>
+          this.folderProblem === undefined
+            ? Promise.resolve(home)
+            : Promise.reject(this.folderProblem),
+      },
       client: {
         withSession: async (job, work) => {
           this.jobs += 1;
@@ -80,10 +95,11 @@ export class ScriptedUpstream {
         },
       },
       inherited: {},
-      runs: new RecordingRuns(),
+      runs,
       logger: this.logger,
       mailCertificates: '/dev/null',
-    });
+    };
+    this.gateway = new SubprocessUpstreamGateway(this.parts);
   }
 
   /** For `fdb_status`: a new broker list changes the record. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asPersonId } from '../ids.js';
-import { RecordReplacedError, RunRecords } from './run-records.js';
+import { OutsideGuardedJobError, RecordReplacedError, RunRecords } from './run-records.js';
 
 const ann = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-000000000001');
 const ben = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-000000000002');
@@ -69,18 +69,18 @@ describe('[isolation-rule-7] what upstream left in the folder of a person who ha
     }
   });
 
-  it('counts only during a job, so nothing calls upstream outside one', () => {
+  it('counts only during a job, so nothing calls upstream outside one, and the error says that', () => {
     const runs = new RunRecords();
     const callsUpstream = (): void => {
       runs.starts(ann, undefined);
     };
-    expect(callsUpstream).toThrow(RecordReplacedError);
+    expect(callsUpstream).toThrow(OutsideGuardedJobError);
     runs.begin(ann, undefined);
     runs.starts(ann, undefined);
     runs.end(ann);
     // The job did not wait for upstream.
     runs.ended(ann, { fingerprint: 'late' });
-    expect(callsUpstream).toThrow(RecordReplacedError);
+    expect(callsUpstream).toThrow(OutsideGuardedJobError);
     expect(runs.end(ann)).toBeUndefined();
   });
 });

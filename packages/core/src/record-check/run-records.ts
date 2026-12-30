@@ -9,12 +9,24 @@ export type LeftRecord =
   | { readonly kind: 'lost' }
   | { readonly kind: 'unreadable'; readonly error: unknown };
 
-/** The log shows the class, so its name says what happened. */
-export class RecordReplacedError extends Error {
+/** A call of upstream was refused before it was made. The log shows the class and the message. */
+export abstract class UpstreamNotCalledError extends Error {}
+
+export class RecordReplacedError extends UpstreamNotCalledError {
   constructor() {
     super(
       "Upstream was not called: the record in the person's folder is another one than the app expects " +
         'there',
+    );
+  }
+}
+
+/** A mistake in the app. Nothing is known about the record. */
+export class OutsideGuardedJobError extends UpstreamNotCalledError {
+  constructor() {
+    super(
+      'Upstream was not called: the person has no job that RecordCheck guards, or the gateway has other ' +
+        'RunRecords than RecordCheck',
     );
   }
 }
@@ -41,10 +53,11 @@ export class RunRecords implements UpstreamRuns {
     return left;
   }
 
-  /** Throws a `RecordReplacedError` for any other record, and also outside a job that `RecordCheck` guards. */
+  /** Throws an `UpstreamNotCalledError` for any other record, and outside a job that `RecordCheck` guards. */
   starts(personId: PersonId, fingerprint: string | undefined): void {
     const left = this.left.get(personId);
-    if (left === undefined || !isAsLeft(left, fingerprint)) throw new RecordReplacedError();
+    if (left === undefined) throw new OutsideGuardedJobError();
+    if (!isAsLeft(left, fingerprint)) throw new RecordReplacedError();
   }
 
   ended(personId: PersonId, seen: RecordSeen): void {

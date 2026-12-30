@@ -38,8 +38,13 @@ A job may start only by changing the value to its own, and only from the value t
 | The app stops while upstream is at work, or before it is saved how the job left the record. The database may be away, and another copy may be put there | Counts as failed about 2 minutes after the start | Does not start until an admin has decided                               |
 | The app stops after that is saved, and before the end of the job is                                                                                     | Counts as failed about 2 minutes after the start | Starts                                                                  |
 | Another process of the app takes the job for abandoned, because this one has had no database for 2 minutes                                              | Counts as failed                                 | Does not start until this process has saved how the job left the record |
-| The folder or the record is gone, or cannot be read, after a call                                                                                       | Makes no more calls                              | Does not start until an admin has decided                               |
+| The folder or the record is gone, or cannot be read, and the look right after a call finds that                                                         | Makes no more calls                              | Does not start until an admin has decided                               |
+| The same, and the look right before a call finds it                                                                                                     | Fails, and that call is not made                 | Starts as soon as it is back                                            |
+| The same, after the last look                                                                                                                           | Ends as it would                                 | Starts as soon as it is back                                            |
+| The app goes on, and the job is told to stop, or upstream crashes or takes too long                                                                     | Counts as failed                                 | Starts                                                                  |
 | The person is deleted during the job                                                                                                                    | Is deleted with the person                       | There is none                                                           |
+
+**A call that is not made counts as one that was not made.** Sending and reading mail give most failures as a result, and that has to be right here too. Refused before the first letter, sending throws the reason, because nothing was tried. Refused later, the result has all that went until then and says that nothing else can have gone (`mayHaveGone: 'none'`). Reading throws the reason when the mailbox was not opened. What a call did is told from the record that the look right after it saw. A copy that is put there a moment later does not change it.
 
 **A record that the database knows nothing of** also stops the person. That happens when the database is older than the folder, or was made again. Nobody can tell from such a record whether it is the newest one.
 
@@ -61,7 +66,7 @@ The rule of decision 0011 only chooses these words. Whether a job starts depends
 - It is refused while a job of the person waits or runs. Those that wait fail by themselves within seconds. So no approval from before is left when the folder is accepted. Every later send needs an approval of the letters that wait then (#178).
 - It also works when the record is gone. The person then starts again from nothing, and every company is written to again. The screen has to say so.
 
-**What this does not see.**
+**What this does not see.** Both are in the list of what to look at again (#384).
 
 - An older copy that is put in place while upstream is at work on a call. The app has to be stopped before a folder is replaced, and the guide to restoring has to say so (#26).
 - A backup of the database and the folder from the same moment. The two match, and nothing in them tells that something went later.
@@ -69,7 +74,7 @@ The rule of decision 0011 only chooses these words. Whether a job starts depends
 **Consequences.**
 
 - Everything that calls upstream for a person has to be a guarded job. Outside one, the gateway makes no call. What changes the folder in another way stops the person. The same goes for an operator who runs upstream by hand in that folder.
-- The gateway and `RecordCheck` need the same `RunRecords`, and the runner needs the queue that `guard` returns. If one of these is forgotten, no letter goes twice: upstream is not called, or nobody gets a second job.
+- The gateway and `RecordCheck` need the same `RunRecords`, and the runner needs the queue that `guard` returns. If one of these is forgotten, no letter goes twice: upstream is not called, or nobody gets a second job. The log then names `OutsideGuardedJobError` and what is wrong. For a record that is another one, it is `RecordReplacedError`.
 - After a crash or a power cut, everybody whose job was running is stopped until an admin has decided. At most as many people as jobs run at the same time, which is two.
 - The same happens when the app stops while the database is away, and the database is not back within the 6.5 seconds that the app waits for its jobs. That is so when Postgres is stopped together with the app. So Postgres has to stop after the app, and the compose file has to see to it (#23). SQLite is not affected.
 - Rebuilding the stored requests belongs inside the guarded handler (#175). It does not change what is remembered, so no order of calls can undo the check. A handler must not wait long for the database itself. The runner tells a job to stop that has had no sign of life confirmed for a minute, and such a job counts as failed.

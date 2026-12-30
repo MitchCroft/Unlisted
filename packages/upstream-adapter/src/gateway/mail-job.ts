@@ -1,6 +1,11 @@
-import { PersonFolderError, UpstreamError, type JobHold, type Logger } from '@unlisted/core';
+import {
+  describeError,
+  PersonFolderError,
+  UpstreamError,
+  type JobHold,
+  type Logger,
+} from '@unlisted/core';
 import type { McpSession } from '../mcp/index.js';
-import { codeOf } from '../state/state-file.js';
 import type { JsonRecord } from '../state/json.js';
 import { askFirst } from './decisions-upstream.js';
 import { MailStop, type MailFailure } from './failures.js';
@@ -71,10 +76,5 @@ function describe(error: unknown): Readonly<Record<string, unknown>> {
   if (error instanceof UpstreamError || error instanceof PersonFolderError) {
     return { failure: error.problem, reason: error.message };
   }
-  const code = codeOf(error);
-  return {
-    failure: 'error',
-    error: error instanceof Error ? error.name : typeof error,
-    ...(code === undefined ? {} : { code }),
-  };
+  return { failure: 'error', ...describeError(error) };
 }
