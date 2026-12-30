@@ -15,26 +15,46 @@ async function logOfAStart(client: PGlite): Promise<readonly LogEntry[]> {
   return logger.entries;
 }
 
-/** The same Postgres, except that it answers the question for the setting in this way. */
-const answering = (client: PGlite, answer: () => Promise<unknown>): PGlite =>
+/** The same Postgres, except that it answers the question for the settings in this way. */
+const answering = (
+  client: PGlite,
+  answer: (ask: () => Promise<{ rows: unknown[][] }>) => Promise<unknown>,
+): PGlite =>
   new Proxy(client, {
     get: (target, property) => {
       const value: unknown = Reflect.get(target, property);
       if (typeof value !== 'function') return value;
       return (...values: unknown[]): unknown =>
         property === 'query' && String(values[0]).includes('synchronous_commit')
-          ? answer()
+          ? answer(() => Reflect.apply(value, target, values) as Promise<{ rows: unknown[][] }>)
           : Reflect.apply(value, target, values);
     },
+  });
+
+const NAMES = ['synchronous_commit', 'fsync', 'full_page_writes'];
+
+/** What Postgres answers when only these are off, each set at the place that Postgres names. */
+const withOff = (off: Readonly<Record<string, string>>): { rows: unknown[][]; fields: [] } => ({
+  rows: NAMES.map((name) => [name, name in off ? 'off' : 'on', off[name] ?? 'default']),
+  fields: [],
+});
+
+/** The in-process Postgres has `fsync` off, and it cannot be changed there. */
+const withFsync = (client: PGlite): PGlite =>
+  answering(client, async (ask) => {
+    const answer = await ask();
+    const rows = answer.rows.map((row) => (row[0] === 'fsync' ? ['fsync', 'on', 'default'] : row));
+    return { ...answer, rows };
   });
 
 describe('[postgres-durability] a start on Postgres', () => {
   it('warns once, with what can happen and what helps, when Postgres may lose its last changes', async () => {
     const client = await emptyPostgres();
     await client.exec('SET synchronous_commit = off');
-    const entries = await logOfAStart(client);
+    const entries = await logOfAStart(withFsync(client));
     expect(entries).toHaveLength(1);
     expect(entries[0]?.level).toBe('warn');
+    expect(entries[0]?.message).not.toMatch(/fsync|full_page_writes|damage/);
     expect(entries[0]?.message).toContain('synchronous_commit is off');
     expect(entries[0]?.message).toContain('can run a second time');
     expect(entries[0]?.message).toContain('Set it to on');
@@ -43,14 +63,55 @@ describe('[postgres-durability] a start on Postgres', () => {
     expect(entries[0]?.message).toContain('read its settings again');
   });
 
-  // Really setting it would change every test that shares the server.
-  it('names the setting for all users, which counts before the one of the server', async () => {
+  it('names all that are off in the one warning, also when Postgres can damage the database', async () => {
+    const client = await emptyPostgres();
+    await client.exec('SET synchronous_commit = off');
+    const entries = await logOfAStart(client);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.level).toBe('warn');
+    expect(entries[0]?.message).toContain('synchronous_commit and fsync are off for the whole');
+    expect(entries[0]?.message).toContain('damage the whole database');
+    expect(entries[0]?.message).toContain('Set them to on there');
+  });
+
+  it.each(['fsync', 'full_page_writes'])('warns when only %s is off', async (name) => {
     const client = answering(await emptyPostgres(), () =>
-      Promise.resolve({ rows: [['off', 'global']], fields: [] }),
+      Promise.resolve(withOff({ [name]: 'configuration file' })),
     );
     const entries = await logOfAStart(client);
     expect(entries).toHaveLength(1);
-    expect(entries[0]?.message).toContain('for all database users (ALTER ROLE ALL). Set it to on');
+    expect(entries[0]?.level).toBe('warn');
+    expect(entries[0]?.message).toContain(`because ${name} is off for the whole server.`);
+    expect(entries[0]?.message).toContain('damage the whole database');
+    expect(entries[0]?.message).toContain('Set it to on there, let Postgres read its settings');
+    // At some providers it is off on purpose, and then the operator cannot change it.
+    expect(entries[0]?.message).toContain('Some providers');
+  });
+
+  it('says for each setting where it is off', async () => {
+    const client = answering(await emptyPostgres(), () =>
+      Promise.resolve(
+        withOff({ synchronous_commit: 'user', fsync: 'default', full_page_writes: 'command line' }),
+      ),
+    );
+    const entries = await logOfAStart(client);
+    expect(entries.map(({ message }) => message)).toEqual([
+      expect.stringContaining(
+        'because synchronous_commit is off for the database user, and fsync and ' +
+          'full_page_writes are off for the whole server.',
+      ),
+    ]);
+  });
+
+  // Really setting it would change every test that shares the server.
+  it('names the setting for all users, which counts before the one of the server', async () => {
+    const client = answering(await emptyPostgres(), () =>
+      Promise.resolve(withOff({ synchronous_commit: 'global' })),
+    );
+    const entries = await logOfAStart(client);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.message).toContain('is off for all database users (ALTER ROLE ALL).');
+    expect(entries[0]?.message).toContain('Set it to on there, and start the app again');
     expect(entries[0]?.message).not.toContain('read its settings again');
   });
 
@@ -60,7 +121,7 @@ describe('[postgres-durability] a start on Postgres', () => {
       let answerLate = (): void => undefined;
       const late = new Promise((resolve, reject) => {
         answerLate = () => {
-          if (end === 'comes') resolve({ rows: [['off', 'user']], fields: [] });
+          if (end === 'comes') resolve(withOff({ synchronous_commit: 'user' }));
           else reject(new Error('marker-5f1c'));
         };
       });
@@ -83,7 +144,7 @@ describe('[postgres-durability] a start on Postgres', () => {
     async (value) => {
       const client = await emptyPostgres();
       await client.exec(`SET synchronous_commit = ${value}`);
-      expect(await logOfAStart(client)).toEqual([]);
+      expect(await logOfAStart(withFsync(client))).toEqual([]);
     },
   );
 
@@ -101,13 +162,14 @@ describe('[postgres-durability] a start on Postgres', () => {
       fields: { error: 'PostgresQueryError', code: '42501' },
     });
     expect(entries[0]?.message).toContain('could not be read');
-    expect(entries[0]?.message).toContain('Check that synchronous_commit is not off');
+    expect(entries[0]?.message).toContain('synchronous_commit, fsync and full_page_writes');
     expect(JSON.stringify(entries)).not.toMatch(/marker|example/);
   });
 
-  it('says so as well when Postgres does not know the setting', async () => {
+  it.each(NAMES)('says so as well when Postgres does not know %s', async (unknown) => {
+    const { rows, fields } = withOff({});
     const client = answering(await emptyPostgres(), () =>
-      Promise.resolve({ rows: [], fields: [] }),
+      Promise.resolve({ rows: rows.filter(([name]) => name !== unknown), fields }),
     );
     const entries = await logOfAStart(client);
     expect(entries).toHaveLength(1);
