@@ -105,6 +105,18 @@ describe('[error-codes] an error with a code', () => {
   ])('is the only thing with a code of its own: %s has the general one', (_what, thrown) => {
     expect(problemCodeOf(thrown)).toBe('APP-01');
   });
+
+  it('is never in the way: something that cannot even be asked has the general code', () => {
+    const trap = (): never => {
+      throw new Error('made-up message');
+    };
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const odd = new Proxy(new ProblemError('START-07', 'x'), { get: trap });
+    for (const thrown of [proxy, odd, new Proxy({}, { getPrototypeOf: trap })]) {
+      expect(problemCodeOf(thrown)).toBe('APP-01');
+    }
+  });
 });
 
 describe('[error-codes] the page docs/wiki/troubleshooting.md', () => {
