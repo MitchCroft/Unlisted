@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { StopSignal } from '@unlisted/core';
@@ -44,16 +44,25 @@ describe('[subprocess-only-in-adapter] a command that is run to its end', () => 
 
   // To kill a program does not end those that it has started, and they have the same outputs.
   describe('when it has started another program', () => {
-    const starting = (program: string, args: string[], to: number[]): string =>
-      `require('node:child_process').spawn('${program}', ${JSON.stringify(args)}, {
-        stdio: ['ignore', ${to.join(', ')}],
+    const script = (code: string, more: Partial<RunOptions>): Promise<Ended> => {
+      const folder = mkdtempSync(join(tmpdir(), 'unlisted-run-'));
+      onTestFinished(() => {
+        rmSync(folder, { recursive: true });
       });
-      setInterval(() => 0, 1_000);`;
+      const program = join(folder, 'stand-in');
+      writeFileSync(program, `#!/bin/sh\n${code}\n`, { mode: 0o755 });
+      return runToEnd(anyCommand(program, []), {
+        folder,
+        environment: {},
+        timeoutMs: 20_000,
+        ...more,
+      });
+    };
 
     it.each([1, 2])('reads no more than the limit from that one, at output %i', async (to) => {
       // It ends after 50 MB, so that a failure of this test does not fill the memory.
-      const writes = starting('head', ['-c', '50000000', '/dev/zero'], [to, to]);
-      const { output, problem, killedFor } = await run(writes, { mostOutput: 1_000 });
+      const writes = `head -c 50000000 /dev/zero >&${String(to)} & exec sleep 60`;
+      const { output, problem, killedFor } = await script(writes, { mostOutput: 1_000 });
       expect(killedFor).toBe('output');
       expect(output.length + problem.length).toBeLessThan(1_000_000);
     });
@@ -64,7 +73,7 @@ describe('[subprocess-only-in-adapter] a command that is run to its end', () => 
       async (why) => {
         const began = performance.now();
         const more = why === 'time' ? { timeoutMs: 500 } : { stop: AbortSignal.timeout(500) };
-        const ended = await run(starting('sleep', ['20'], [1, 2]), more);
+        const ended = await script('sleep 20 & exec sleep 60', more);
         expect(ended).toMatchObject({ signal: 'SIGKILL', killedFor: why });
         expect(performance.now() - began).toBeLessThan(15_000);
       },
