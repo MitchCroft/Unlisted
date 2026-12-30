@@ -250,7 +250,8 @@ networks:
 | `SQLITE_CORRUPT`                   | SQLite: the file is damaged.                                                      |
 | `SQLITE_FULL`                      | SQLite: the disk is full.                                                         |
 | `ECONNREFUSED`                     | Postgres: nothing answers there. It is not running, or the host or port is wrong. |
-| `no connection to Postgres within` | Postgres: the host is wrong, or a firewall is in between.                         |
+| `no connection to Postgres within` | Postgres: wrong host, a firewall in between, or no free place at a pooler.        |
+| `was lost while it was being made` | Postgres, or a pooler in front of it, ended the connection. Its log says why.     |
 | `not as Postgres does`             | Postgres: another program answers on that port, or Postgres is just starting.     |
 | `ENOTFOUND`                        | Postgres: there is no computer with that name.                                    |
 | `57P03`                            | Postgres: it is still starting.                                                   |
