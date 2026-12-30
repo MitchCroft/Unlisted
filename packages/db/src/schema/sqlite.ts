@@ -19,6 +19,7 @@ import type {
   JobArguments,
   JobKind,
   JobState,
+  NoContentBecause,
   PersonRight,
   ReminderProgress,
   StartingSet,
@@ -131,6 +132,8 @@ export const person = sqliteTable(
     profileVersion: integer('profile_version').notNull().default(0),
     startingSet: text('starting_set').$type<StartingSet>().notNull().default('people-search'),
     workContacts: flag('work_contacts').notNull().default(false),
+    /** Whether the content of replies is stored. Only `ReplyRepository` reads and changes it. */
+    keepsReplies: flag('keeps_replies').notNull().default(true),
     reviewMode: text('review_mode').notNull(),
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),
@@ -442,6 +445,10 @@ export const readModel = sqliteTable('read_model', {
   fingerprint: text('fingerprint'),
 });
 
+/**
+ * That companies answered, and what they wrote. A row stays when the content is deleted: then `sender`,
+ * `subject` and `text` are empty, and `noContentBecause` says why.
+ */
 export const reply = sqliteTable(
   'reply',
   {
@@ -451,16 +458,41 @@ export const reply = sqliteTable(
       .references(() => person.id, { onDelete: 'cascade' }),
     /** No foreign key to `request_view`: that table is rebuilt after each job, replies are kept. */
     requestRef: text('request_ref').notNull(),
+    /** Counts up for each person. It orders the replies that came at the same moment. */
+    number: integer('number').notNull().default(0),
     receivedAt: time('received_at').notNull(),
+    /** The time for which the content is kept begins here. */
+    storedAt: time('stored_at').notNull(),
     class: text('class').notNull(),
-    sender: text('sender').notNull(),
-    subject: text('subject').notNull(),
-    text: text('text').notNull(),
+    readAt: time('read_at'),
+    /** When a look found that this time is nearly over. See `retentionStep` in the core package. */
+    oldNotedAt: time('old_noted_at'),
+    /** Empty while the content is there: the sender, the subject and the text. */
+    noContentBecause: text('no_content_because').$type<NoContentBecause>(),
+    isCut: flag('is_cut').notNull().default(false),
+    hasAttachments: flag('has_attachments').notNull().default(false),
+    sender: text('sender'),
+    subject: text('subject'),
+    /** The last column: SQLite reads through a long text to get to what is after it. */
+    text: text('text'),
   },
-  (table) => [
-    index('reply_request_idx').on(table.personId, table.requestRef),
-    index('reply_received_idx').on(table.receivedAt),
-  ],
+  (table) => [index('reply_request_idx').on(table.personId, table.requestRef)],
+);
+
+/**
+ * The mails that the app has looked at, so that it stores no reply twice. These stay when the content
+ * of a reply is deleted.
+ */
+export const seenMail = sqliteTable(
+  'seen_mail',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    /** A hash of its id, which can be too long for an index and is a text of the sender. */
+    mail: text('mail').notNull(),
+  },
+  (table) => [primaryKey({ name: 'seen_mail_pk', columns: [table.personId, table.mail] })],
 );
 
 /**
