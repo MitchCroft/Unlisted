@@ -13,6 +13,7 @@ Closes #
 - [ ] Docs updated where behaviour or structure changed (including `docs/research/` for anything learned about upstream)
 - [ ] Stayed inside the paths the issue owns
 - [ ] Anything left undone is a new issue
+- [ ] Every weak point that is left (a downside, a case not covered, something not tried) is in an issue, and its link stands beside the point above. Security weaknesses of the upstream tool or another package are told to the owner directly, and are not written here
 - [ ] Anything noticed outside this issue is recorded as a "Found during other work" issue
 
 Unblocks: #

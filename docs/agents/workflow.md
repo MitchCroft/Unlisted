@@ -44,6 +44,17 @@ Work you find that is not part of your issue is recorded, not dropped and not qu
 
 Anything left undone from your own issue becomes a new issue the same way, with the link to your pull request.
 
+### Weak points that a pull request leaves
+
+A weak point is a way in which the change can still fail or mislead somebody, a case that it does not cover, or something that nobody tried. The owner wants to come back to them, so none may stand only in a description or a review.
+
+1. **Before you mark the pull request ready, each one is in an issue.** Put the link beside the point in the description, under "Downsides" or "Not covered".
+2. **Look for the list of its area first,** and add a row that names your pull request: [sending and reading](https://github.com/MitchCroft/Unlisted/issues/378), [database and copies](https://github.com/MitchCroft/Unlisted/issues/384), [people and consent](https://github.com/MitchCroft/Unlisted/issues/385), [background jobs](https://github.com/MitchCroft/Unlisted/issues/386), [log](https://github.com/MitchCroft/Unlisted/issues/387), [systems not tried](https://github.com/MitchCroft/Unlisted/issues/388), [tests and checks](https://github.com/MitchCroft/Unlisted/issues/389). A point with a clear fix gets an issue of its own, with a triage as below.
+3. **Leave out** what the owner chose on purpose and nothing can make better, and mere wording. Say "decided in #N" beside it.
+4. **A point that a review finds and that is not fixed** goes the same way. The author adds it before the merge.
+5. **The security of Unlisted itself** goes into [its own list](https://github.com/MitchCroft/Unlisted/issues/379) or an issue with the label `security`. Say what can happen and what would make it safe, and give no steps for an attack. Each of these issues is closed, or decided by the owner, before the first release ([#31](https://github.com/MitchCroft/Unlisted/issues/31)). From the first release on, [SECURITY.md](../../SECURITY.md) applies to new ones: they are reported privately, and not in an issue.
+6. **Security weaknesses of the upstream tool or of another package** never go into an issue, a pull request or a comment, because people use those today. Tell the owner directly. Nothing is reported to anybody else without the owner. An alert that is public already goes by [the rules for dependency updates](#dependency-update-pull-requests).
+
 ### Triage: agents decide the simple ones
 
 A human is needed only when there is a non-obvious decision that affects functionality, operation or security. The agent that opens the issue judges which case it is and writes one line saying why.
@@ -88,13 +99,14 @@ A pull request is ready when all of these hold:
 6. No secrets, real personal data or real email addresses appear anywhere (use `example.org`).
 7. Docs are updated where behaviour or structure changed.
 8. The description links the issue (`Closes #N`) and lists anything left undone as a new issue.
+9. Every weak point that is left is in an issue, and the description links to it beside the point ([Weak points that a pull request leaves](#weak-points-that-a-pull-request-leaves)).
 
 ## Pull requests and review
 
 - One issue per pull request. Keep them small. Use a plain, specific title: it becomes the release-notes line (see [../releases.md](../releases.md)).
 - Give the pull request one category label (`breaking-change`, `security`, `enhancement`, `bug`, `docs`, or `skip-changelog`). If it changes configuration, environment variables, the data layout or a migration, say so in the description.
 - Do not edit `CHANGELOG.md`; only the release pull request does.
-- Another agent or the owner reviews. To check that the test came first, a reviewer runs the first commit locally, because CI never ran it alone. A reviewer also checks the definition of done, the dependency rules in `eslint.config.js`, and that the isolation rules from the design doc still hold.
+- Another agent or the owner reviews. To check that the test came first, a reviewer runs the first commit locally, because CI never ran it alone. A reviewer also checks the definition of done, that each weak point in the description and in the reviews has its link to an issue, the dependency rules in `eslint.config.js`, and that the isolation rules from the design doc still hold.
 - Merge by squash after CI passes. The owner merges anything that changes security-sensitive code (access check, secret handling, job environment) or the upstream adapter's supported versions.
 
 ## Dependency update pull requests
