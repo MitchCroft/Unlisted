@@ -659,8 +659,9 @@ describe('[consent] taken back', () => {
   it('is not brought back by an old screen when the record was damaged since', async () => {
     const { people, repository, zoe } = await zoeTakenBack();
     repository.makeUnreadable(zoe.id);
-    // The details that it shows cannot be the ones that are there: nobody can read those.
-    for (const basedOn of [1, 2]) {
+    // Neither by one that shows details, nor by an empty one of an earlier time when nobody could read
+    // them.
+    for (const basedOn of [0, 1, 2]) {
       const input = { basedOn, profile: ZOE, consent: SELF };
       const answer = await people.changeProfile(owner, zoe.id, input);
       expect(answer).toEqual({ ok: false, reason: 'unreadable' });
@@ -935,12 +936,17 @@ describe('[people] a person whose record cannot be read', () => {
     expect(logger.entries).toEqual([]);
   });
 
-  it('is repaired when the details are entered again, with a new consent', async () => {
+  it('is repaired when the details are entered again, and then takes a new consent', async () => {
     const { people, repository, folders, zoe, ben } = await damaged();
     folders.writeLetters(zoe.id, 'letters');
     const profile = { ...ZOE, city: 'Perth' };
-    const input = { basedOn: 0, profile, consent: SELF };
-    const repaired = personOf(await people.changeProfile(owner, zoe.id, input));
+    const input = { basedOn: 0, profile };
+    // Not in the same step: nothing says when the empty form was opened.
+    const both = { ...input, consent: SELF };
+    expect(await people.changeProfile(owner, zoe.id, both)).toEqual(unreadable);
+    const entered = personOf(await people.changeProfile(owner, zoe.id, input));
+    expect(entered).toMatchObject({ profile, profileVersion: 2, consent: undefined });
+    const repaired = personOf(await people.giveConsent(owner, zoe.id, { basedOn: 2, ...SELF }));
     expect(repaired).toEqual({
       id: zoe.id,
       displayName: ZOE.name,

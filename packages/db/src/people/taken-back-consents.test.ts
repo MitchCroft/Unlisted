@@ -1,7 +1,13 @@
 import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
-import { UnreadablePersonError, asAccountId, type Person } from '@unlisted/core';
+import {
+  UnreadablePersonError,
+  asAccountId,
+  asPersonId,
+  type Person,
+  type PersonId,
+} from '@unlisted/core';
 import { FakePersonFolders, RecordingLogger } from '@unlisted/testing';
 import { eq, sql, type SQL } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
@@ -157,193 +163,323 @@ describe.each([
   });
 });
 
-describe('[consent] one damaged value after a consent was taken back, in SQLite', () => {
-  /** Each value alone. The database refuses this, so its checks and triggers are off. */
-  async function withDamaged(
-    damage: SQL,
-    run: (database: TestDatabase) => Promise<void>,
-    before: (database: TestDatabase) => Promise<unknown> = () => Promise.resolve(),
-  ): Promise<void> {
-    await withAnn(openTestSqlite, async (database) => {
-      await before(database);
-      const { db } = database;
-      const triggers = db.all<{ name: string }>(
-        sql`select name from sqlite_master where type = 'trigger'`,
-      );
-      for (const { name } of triggers) db.run(sql`drop trigger ${sql.identifier(name)}`);
-      db.run(sql`pragma foreign_keys = off`);
-      db.run(damage);
-      await run(database);
-    });
-  }
+/** What the person did, one after the other: agreed, changed a detail, or took the consent back. */
+type Step = 'agree' | 'change' | 'stop';
+const HISTORIES: readonly (readonly Step[])[] = [
+  ['agree', 'stop'],
+  ['agree', 'agree', 'stop'],
+  ['agree', 'change', 'agree', 'stop'],
+  ['agree', 'stop', 'agree', 'stop'],
+  ['agree', 'stop', 'agree'],
+  ['agree', 'agree', 'stop', 'agree'],
+  ['agree', 'change', 'agree', 'stop', 'agree'],
+];
 
-  const set = (table: string, column: string, value: SQL, where = sql`1 = 1`): SQL =>
-    sql`update ${sql.identifier(table)} set ${sql.identifier(column)} = ${value} where person_id = ${ann} and ${where}`;
-  const version = (value: SQL): SQL =>
-    sql`update person set profile_version = ${value} where id = ${ann}`;
-  /** What a number can become: another one that is likely or far away, and what is no number. */
-  const VALUES: readonly SQL[] = [
-    ...[-2_147_483_648, -1, 0, 1, 2, 3, 4, 1_999_999_998, 1_999_999_999, 2_000_000_000].map(
-      (value) => sql`${value}`,
-    ),
-    sql`9007199254740991`,
-    sql`9223372036854775807`,
-    sql`1.5`,
-    sql`9e999`,
-    sql`-9e999`,
-    sql`'marker'`,
-    sql`x'31'`,
-  ];
-  const named = (what: string, damage: (value: SQL) => SQL): [string, SQL][] =>
-    VALUES.map((value, index) => [`${what}, value ${String(index)}`, damage(value)]);
-  const NUMBERS: readonly [string, SQL][] = [
-    ...named('the version of the details', version),
-    ...named('the version in the consent', (value) => set('consent', 'profile_version', value)),
-    ...named('the number of the consent', (value) => set('consent', 'number', value)),
-    ...named('the number that was taken back', (value) =>
-      set('consent_taken_back', 'number', value),
-    ),
-  ];
-  const DAMAGE: readonly [string, SQL][] = [
-    ...NUMBERS,
-    ['whose it is, in bytes', set('consent_taken_back', 'person_id', sql`cast(person_id as blob)`)],
-    ['whose it is, somebody else', set('consent_taken_back', 'person_id', sql`${ben}`)],
-    ['when it was', set('consent_taken_back', 'taken_back_at', sql`'marker'`)],
-    ['who did it', set('consent_taken_back', 'taken_back_by', sql`x'6d61726b6572'`)],
-    ['the whole record is gone', sql`delete from consent_taken_back`],
-    ['the consent is gone', sql`delete from consent where person_id = ${ann}`],
-  ];
-
-  /** What `People` would get, or that nobody can read it. Nothing is sent in either case. */
-  const read = async (database: TestDatabase): Promise<Person | 'unreadable'> => {
-    const answer = await createPersonRepository(database)
-      .find(ann)
-      .catch((error: unknown) => {
-        if (error instanceof UnreadablePersonError) return 'unreadable' as const;
-        throw error;
-      });
-    if (answer === undefined) throw new Error('The person is gone');
-    return answer;
-  };
-
-  /** Agrees the way the owner would: after entering the details again, if they have to. */
-  async function agreeAgain(database: TestDatabase): Promise<Person | 'unreadable'> {
-    const repository = createPersonRepository(database);
-    const { profile } = newPerson(ann);
-    if ((await read(database)) === 'unreadable') {
-      expect(await repository.replaceUnreadable(ann, { profile })).toBe('saved');
+/** Does it for a new person. Says in the wording of each consent which one it is, counted from 1. */
+async function live(database: TestDatabase, id: PersonId, steps: readonly Step[]): Promise<void> {
+  const repository = createPersonRepository(database);
+  // The same person again would not be added.
+  const profile = { ...newPerson(ann).profile, name: `Example of ${id}` };
+  await repository.add(newPerson(id, { profile }));
+  let [version, consents] = [1, 0];
+  for (const step of steps) {
+    if (step === 'agree') {
+      const consent = consentBy(owner, { wording: String((consents += 1)) });
+      expect(await repository.addConsent(id, version, consent)).toBe(true);
+      continue;
     }
-    const now = await read(database);
-    if (now === 'unreadable') throw new Error('Entering the details again did not help');
-    expect(now.consent).toBeUndefined();
-    const again = consentBy(owner, { wording: 'Agreed again' });
-    expect(await repository.addConsent(ann, now.profileVersion, again)).toBe(true);
-    return read(database);
+    if (step === 'stop') expect(await repository.takeBackConsent(id, takenBack)).toBe(true);
+    else {
+      const change = { profile: { ...profile, city: `City ${String(version)}` } };
+      expect(await repository.changeProfile(id, version, change)).toBe('saved');
+    }
+    version += 1;
   }
+}
 
-  it.each(DAMAGE)('never makes it count, and a new one counts: %s', async (_what, damage) => {
-    await withDamaged(damage, async (database) => {
-      const now = await read(database);
-      if (now !== 'unreadable') expect(now.consent).toBeUndefined();
-      expect(await agreeAgain(database)).toMatchObject({ consent: { wording: 'Agreed again' } });
-      // And that one can be taken back as well.
-      const repository = createPersonRepository(database);
-      expect(await repository.takeBackConsent(ann, takenBack)).toBe(true);
-      expect((await repository.find(ann))?.consent).toBeUndefined();
-    });
-  });
-
-  it.each(DAMAGE)('does not let an old screen bring it back: %s', async (_what, damage) => {
-    await withDamaged(damage, async (database) => {
-      const repository = createPersonRepository(database);
-      const known = createKnownPeople(database, APP.clock);
-      const people = peopleWith({
-        database,
-        repository,
-        folders: new FakePersonFolders(known),
-        logger: new RecordingLogger(),
-      });
-      const actor = { accountId: owner, role: 'user' } as const;
-      const consent = { givenFor: 'self', wording: 'Late' } as const;
-      const profile = {
-        name: 'Ann Example',
-        email: 'requests@example.org',
-        country: 'United Kingdom',
-        place: 'uk',
-      };
-      await people.giveConsent(actor, ann, { basedOn: 1, ...consent });
-      await people.changeProfile(actor, ann, { basedOn: 1, profile, consent });
-      const now = await read(database);
-      if (now !== 'unreadable') expect(now.consent).toBeUndefined();
-    });
-  });
-
-  /** With a new consent, so that there is one that counts, and one that never may again. */
-  const agreed = async (database: TestDatabase): Promise<void> => {
-    const again = consentBy(owner, { wording: 'New' });
-    expect(await createPersonRepository(database).addConsent(ann, 2, again)).toBe(true);
-  };
-
-  it.each([
-    ...named('the version of the details', version),
-    ...['first', 'new'].flatMap((which, index) => {
-      const own = sql`number = ${index + 1}`;
-      return [
-        ...named(`the version in the ${which} consent`, (value) =>
-          set('consent', 'profile_version', value, own),
-        ),
-        ...named(`the number of the ${which} consent`, (value) =>
-          // Two of one number are refused, whatever writes them.
-          set('consent', 'number', value, sql`${own} and ${value} not in (1, 2)`),
-        ),
-      ];
-    }),
-    ...named('the number that was taken back', (value) =>
-      set('consent_taken_back', 'number', value),
-    ),
-  ])('counts only the new consent that came after it, if any: %s', async (_what, damage) => {
-    await withDamaged(
-      damage,
-      async (database) => {
-        const now = await read(database);
-        if (now !== 'unreadable' && now.consent !== undefined) {
-          expect(now.consent.wording).toBe('New');
-        } else {
-          const again = await agreeAgain(database);
-          expect(again).toMatchObject({ consent: { wording: 'Agreed again' } });
-        }
-      },
-      agreed,
-    );
-  });
-
-  it.each([
-    ['consent_taken_back.taken_back_at', set('consent_taken_back', 'taken_back_at', sql`'marker'`)],
-    ['consent_taken_back.number', set('consent_taken_back', 'number', sql`'marker'`)],
-    ['consent_taken_back.number', set('consent_taken_back', 'number', sql`7`)],
-  ])(
-    'is named without the value when the history is read, because it would be wrong: %s',
-    async (column, damage) => {
-      await withDamaged(damage, async (database) => {
-        const repository = createPersonRepository(database);
-        const error: unknown = await repository
-          .listConsents(ann)
-          .catch((reason: unknown) => reason);
-        expect(error).toBeInstanceOf(UnreadablePersonError);
-        expect(error).toMatchObject({ personId: ann, column });
-        expect(inspect(error, { depth: Infinity, showHidden: true })).not.toContain('marker');
-        expect(await repository.listConsents(ben)).toHaveLength(1);
-      });
-    },
+/** The consents that nobody has taken back since. */
+const stillGiven = (steps: readonly Step[]): readonly string[] =>
+  steps.flatMap((step, index) =>
+    step === 'agree' && !steps.slice(index).includes('stop')
+      ? [String(steps.slice(0, index + 1).filter((earlier) => earlier === 'agree').length)]
+      : [],
   );
 
-  it('in the version of the details is named, when it is one whose consent was taken back', async () => {
-    await withDamaged(version(sql`1`), async (database) => {
+/** One place in the database, and how to give it another value. */
+type Damage = (id: PersonId, value: SQL) => SQL;
+
+const versionOfDetails: Damage = (id, value) =>
+  sql`update person set profile_version = ${value} where id = ${id}`;
+const versionInConsent =
+  (number: number): Damage =>
+  (id, value) =>
+    sql`update consent set profile_version = ${value} where person_id = ${id} and number = ${number}`;
+/** Two of one number are refused, whatever writes them, so nothing is changed then. */
+const numberIn =
+  (table: 'consent' | 'consent_taken_back', number: number): Damage =>
+  (id, value) => {
+    const name = sql.identifier(table);
+    return sql`update ${name} set number = ${value} where person_id = ${id} and number = ${number}
+      and ${value} not in (select number from ${name} where person_id = ${id})`;
+  };
+
+/** Every number that there is after these steps. */
+const numbersAfter = (steps: readonly Step[]): readonly [string, Damage][] =>
+  steps.flatMap((step, index): [string, Damage][] => {
+    const number = steps.slice(0, index + 1).filter((earlier) => earlier === 'agree').length;
+    if (step === 'stop') {
+      return [[`what stop ${String(number)} ended`, numberIn('consent_taken_back', number)]];
+    }
+    if (step === 'change') return [];
+    return [
+      [`the version in consent ${String(number)}`, versionInConsent(number)],
+      [`the number of consent ${String(number)}`, numberIn('consent', number)],
+    ];
+  });
+
+const NUMBERS = HISTORIES.flatMap((steps) =>
+  [['the version of the details', versionOfDetails] as const, ...numbersAfter(steps)].map(
+    ([what, damage]) => ({ history: steps.join(', '), what, steps, damage }),
+  ),
+);
+
+/** What a number can become: another one that is likely or far away, and what is no number. */
+const IN_BOTH: readonly SQL[] = [
+  ...[-1, 0, 1, 2, 3, 4, 5, 1_999_999_998, 1_999_999_999, 2_000_000_000, 2_147_483_647].map(
+    (value) => sql.raw(String(value)),
+  ),
+];
+const ONLY_IN_SQLITE = ['9007199254740991', '9223372036854775807', '1.5', '9e999', '-9e999']
+  .concat(["'marker'", "x'31'"])
+  .map((value) => sql.raw(value));
+
+const run = ({ dialect, db }: TestDatabase, statement: SQL): Promise<unknown> =>
+  attempt(() =>
+    (dialect as string) === 'sqlite'
+      ? Promise.resolve(db.run(statement))
+      : (db as unknown as PostgresDatabase).execute(statement),
+  );
+
+/** The databases refuse the damage of these tests, so their triggers and references are off here. */
+async function withoutProtection(
+  open: () => Promise<TestDatabase>,
+  work: (database: TestDatabase) => Promise<void>,
+): Promise<void> {
+  const database = await open();
+  const isSqlite = (database.dialect as string) === 'sqlite';
+  try {
+    await database.db.insert(database.schema.account).values(seedAccounts([owner, helper]));
+    if (isSqlite) {
+      const triggers = database.db.all<{ name: string }>(
+        sql`select name from sqlite_master where type = 'trigger'`,
+      );
+      for (const { name } of triggers) {
+        await run(database, sql`drop trigger ${sql.identifier(name)}`);
+      }
+      await run(database, sql`pragma foreign_keys = off`);
+    } else await run(database, sql`set session_replication_role = replica`);
+    await work(database);
+  } finally {
+    // The next test has the same session.
+    if (!isSqlite) await run(database, sql`set session_replication_role = origin`);
+    await database.close();
+  }
+}
+
+/** What `People` would get, or that nobody can read it. Nothing is sent in either case. */
+async function read(database: TestDatabase, id: PersonId): Promise<Person | 'unreadable'> {
+  const answer = await createPersonRepository(database)
+    .find(id)
+    .catch((error: unknown) => {
+      if (error instanceof UnreadablePersonError) return 'unreadable' as const;
+      throw error;
+    });
+  if (answer === undefined) throw new Error('The person is gone');
+  return answer;
+}
+
+/** Undefined when nothing may be sent. */
+async function wordingThatCounts(
+  database: TestDatabase,
+  id: PersonId,
+): Promise<string | undefined> {
+  const now = await read(database, id);
+  return now === 'unreadable' ? undefined : now.consent?.wording;
+}
+
+/** Agrees the way the owner would: after entering the details again, if they have to. */
+async function agreeAgain(database: TestDatabase, id: PersonId, wording: string): Promise<void> {
+  const repository = createPersonRepository(database);
+  const { profile } = newPerson(ann);
+  if ((await read(database, id)) === 'unreadable') {
+    expect(await repository.replaceUnreadable(id, { profile })).toBe('saved');
+  }
+  const now = await read(database, id);
+  if (now === 'unreadable') throw new Error('Entering the details again did not help');
+  expect(await repository.addConsent(id, now.profileVersion, consentBy(owner, { wording }))).toBe(
+    true,
+  );
+}
+
+describe.each([
+  ['SQLite', openTestSqlite, [...IN_BOTH, ...ONLY_IN_SQLITE]],
+  ['Postgres', openTestPostgres, IN_BOTH],
+] as const)(
+  '[consent] one damaged value after a consent was taken back, on %s',
+  (name, open, values) => {
+    it.each(NUMBERS)(
+      'never lets one count that was given before, and a new one can be given: $history: $what',
+      async ({ steps, damage }) => {
+        await withoutProtection(open, async (database) => {
+          const repository = createPersonRepository(database);
+          for (const [index, value] of values.entries()) {
+            const id = asPersonId(`person-${String(index)}`);
+            const which = `value ${String(index)}`;
+            await live(database, id, steps);
+            expect(await wordingThatCounts(database, id), which).toBe(stillGiven(steps)[0]);
+            await run(database, damage(id, value));
+            const now = await wordingThatCounts(database, id);
+            if (now !== undefined) expect(stillGiven(steps), which).toContain(now);
+            // Nobody gets stuck, however often they agree and take it back. Of two to the same details, an
+            // earlier one can be the last when a number is as high as it can be.
+            for (const round of ['A', 'B', 'C']) {
+              await agreeAgain(database, id, round);
+              const given = round === 'A' ? [round, ...stillGiven(steps)] : [round];
+              expect(given, which).toContain(await wordingThatCounts(database, id));
+              expect(await repository.takeBackConsent(id, takenBack), which).toBe(true);
+              expect(await wordingThatCounts(database, id), which).toBeUndefined();
+            }
+          }
+        });
+      },
+    );
+
+    const inRecord =
+      (column: string, value: SQL): Damage =>
+      (id) =>
+        sql`update consent_taken_back set ${sql.identifier(column)} = ${value} where person_id = ${id}`;
+    const ROWS: readonly [string, Damage][] = [
+      ['whose record it is', inRecord('person_id', sql`person_id || '-other'`)],
+      ['the record is gone', (id) => sql`delete from consent_taken_back where person_id = ${id}`],
+      ['the consents are gone', (id) => sql`delete from consent where person_id = ${id}`],
+      [
+        'the consent that was ended is gone',
+        (id) => sql`delete from consent where person_id = ${id} and number =
+          (select max(number) from consent_taken_back where person_id = ${id})`,
+      ],
+      ...(name === 'Postgres'
+        ? []
+        : ([
+            ['whose record it is, in bytes', inRecord('person_id', sql`cast(person_id as blob)`)],
+            ['when it was', inRecord('taken_back_at', sql`'marker'`)],
+            ['who did it', inRecord('taken_back_by', sql`x'6d61726b6572'`)],
+          ] satisfies [string, Damage][])),
+    ];
+
+    it.each(ROWS)('never lets one count that was given before: %s', async (_what, damage) => {
+      await withoutProtection(open, async (database) => {
+        for (const [index, steps] of HISTORIES.entries()) {
+          const id = asPersonId(`person-${String(index)}`);
+          await live(database, id, steps);
+          await run(database, damage(id, sql`null`));
+          const now = await wordingThatCounts(database, id);
+          if (now !== undefined) expect(stillGiven(steps)).toContain(now);
+          await agreeAgain(database, id, 'again');
+          expect(await wordingThatCounts(database, id)).toBe('again');
+        }
+      });
+    });
+
+    it.each([
+      ['the version of the details', versionOfDetails],
+      ...numbersAfter(['agree', 'stop']),
+    ] as const)('does not let an old screen bring it back: %s', async (_what, damage) => {
+      await withoutProtection(open, async (database) => {
+        const repository = createPersonRepository(database);
+        const known = createKnownPeople(database, APP.clock);
+        const people = peopleWith({
+          database,
+          repository,
+          folders: new FakePersonFolders(known),
+          logger: new RecordingLogger(),
+        });
+        const actor = { accountId: owner, role: 'user' } as const;
+        const consent = { givenFor: 'self', wording: 'Late' } as const;
+        for (const [index, value] of values.entries()) {
+          const id = asPersonId(`person-${String(index)}`);
+          await live(database, id, ['agree', 'stop']);
+          await run(database, damage(id, value));
+          const profile = {
+            name: `Example of ${id}`,
+            email: 'requests@example.org',
+            country: 'United Kingdom',
+            place: 'uk',
+          };
+          await people.giveConsent(actor, id, { basedOn: 1, ...consent });
+          // Also the empty one of a person who could not be read, from before.
+          for (const basedOn of [1, 0]) {
+            await people.changeProfile(actor, id, { basedOn, profile, consent });
+          }
+          expect(await wordingThatCounts(database, id), `value ${String(index)}`).toBeUndefined();
+        }
+      });
+    });
+
+    it.each([
+      ['another consent', sql`7`],
+      ...(name === 'Postgres' ? [] : ([['no number', sql`'marker'`]] as const)),
+    ] as const)(
+      'is named without the value when the history is read, because it would be wrong: %s',
+      async (_what, value) => {
+        await withoutProtection(open, async (database) => {
+          const repository = createPersonRepository(database);
+          await live(database, ann, ['agree', 'stop']);
+          await live(database, ben, ['agree', 'stop']);
+          await run(database, numberIn('consent_taken_back', 1)(ann, value));
+          const error: unknown = await repository
+            .listConsents(ann)
+            .catch((reason: unknown) => reason);
+          expect(error).toBeInstanceOf(UnreadablePersonError);
+          expect(error).toMatchObject({ personId: ann, column: 'consent_taken_back.number' });
+          expect(inspect(error, { depth: Infinity, showHidden: true })).not.toContain('marker');
+          expect(await repository.listConsents(ben)).toHaveLength(1);
+        });
+      },
+    );
+
+    const CONTRADICTIONS: readonly [string, readonly Step[], Damage, SQL][] = [
+      ['the version went back', ['agree', 'stop'], versionOfDetails, sql`1`],
+      ['an older consent moved up', ['agree', 'agree', 'stop'], versionInConsent(1), sql`2`],
+    ];
+
+    it.each(CONTRADICTIONS)(
+      'is named when two numbers contradict each other: %s',
+      async (...given) => {
+        const [, steps, damage, value] = given;
+        await withoutProtection(open, async (database) => {
+          await live(database, ann, steps);
+          await run(database, damage(ann, value));
+          const error: unknown = await createPersonRepository(database)
+            .find(ann)
+            .catch((reason: unknown) => reason);
+          expect(error).toBeInstanceOf(UnreadablePersonError);
+          expect(error).toMatchObject({ personId: ann, column: 'person.profile_version' });
+        });
+      },
+    );
+  },
+);
+
+describe('[consent] a damaged time in SQLite', () => {
+  it('is named without the value when the history is read', async () => {
+    await withoutProtection(openTestSqlite, async (database) => {
+      await live(database, ann, ['agree', 'stop']);
+      await run(database, sql`update consent_taken_back set taken_back_at = 'marker'`);
       const error: unknown = await createPersonRepository(database)
-        .find(ann)
+        .listConsents(ann)
         .catch((reason: unknown) => reason);
-      expect(error).toBeInstanceOf(UnreadablePersonError);
-      expect(error).toMatchObject({ personId: ann, column: 'person.profile_version' });
+      expect(error).toMatchObject({ personId: ann, column: 'consent_taken_back.taken_back_at' });
+      expect(inspect(error, { depth: Infinity, showHidden: true })).not.toContain('marker');
     });
   });
 });
