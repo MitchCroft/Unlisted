@@ -433,20 +433,21 @@ describe
         },
       );
 
-      it('[failure-contract] names the letter that still waits when it is cut off after another one had bounced', async (test) => {
+      it('[failure-contract] says that more than one may have gone when it is cut off after another one had bounced', async (test) => {
         const zoes = await personWith(test, [ALPHA, BRAVO]);
-        const [answer, reminder, letter] = await answerAndReminder(zoes);
+        const [answer, reminder] = await answerAndReminder(zoes);
         await zoes.zoe.replaceSmtp({
           recipientAnswer: (_address, number) => (number === 1 ? '550 5.1.1 marker' : undefined),
         });
-        expect(await zoes.send(await hangingUpAt(test, zoes.zoe, 2))).toMatchObject({
+        const result = await zoes.send(await hangingUpAt(test, zoes.zoe, 2));
+        expect(result).toMatchObject({
           sent: [],
           // Upstream has no line about the reminder, although it went.
           bounced: [answer, reminder],
           stopped: 'server-unreachable',
-          mayHaveGone: 'one',
-          stoppedAt: letter,
+          mayHaveGone: 'any',
         });
+        expect(result).not.toHaveProperty('stoppedAt');
         expect(zoes.zoe.delivered).toEqual([ALPHA.email, BRAVO.email]);
       });
 
