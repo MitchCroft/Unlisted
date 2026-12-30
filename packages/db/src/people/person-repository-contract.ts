@@ -223,6 +223,7 @@ export function describePersonRepositoryContract(
         });
         await people.changeSettings(ann, { displayName: 'Ann', startingSet: 'all' });
         await people.addConsent(ann, 2, consentBy(helper, { wording: 'Again' }));
+        await people.takeBackConsent(ann, { by: helper, at: at(3) });
         expect(await people.find(ben)).toEqual(before);
         expect(before?.consent?.wording).toBe('For Ben');
         expect(await people.listConsents(ben)).toHaveLength(1);
@@ -313,6 +314,7 @@ export function describePersonRepositoryContract(
         expect(await people.changeSettings(cleo, { displayName: 'Cleo' })).toBe(false);
         expect(await people.changeSettings(cleo, {})).toBe(false);
         expect(await people.addConsent(cleo, 1, consentBy(owner))).toBe(false);
+        expect(await people.takeBackConsent(cleo, { by: owner, at: at(3) })).toBe(false);
         expect(await people.find(cleo)).toBeUndefined();
         expect(await people.listConsents(cleo)).toEqual([]);
         expect(await people.listFor(owner)).toEqual({ ids: [ann, ben], leftOut: [] });
@@ -388,6 +390,143 @@ export function describePersonRepositoryContract(
         await people.addConsent(ann, 1, consentBy(helper));
         await harness.removeAccount(helper);
         expect((await found(ann)).consent).toMatchObject({ givenBy: helper });
+      });
+
+      describe('[consent] taking a consent back', () => {
+        const takenBack = { by: owner, at: at(7) };
+
+        it('ends it at once, changes nothing else, and is in the history', async () => {
+          const before = await found(ann);
+          expect(await people.listConsents(ann)).toEqual([
+            { ...before.consent, takenBack: undefined },
+          ]);
+          expect(await people.takeBackConsent(ann, takenBack)).toBe(true);
+          expect(await people.find(ann)).toEqual({
+            ...before,
+            consent: undefined,
+            profileVersion: 2,
+          });
+          expect(await people.listConsents(ann)).toEqual([{ ...before.consent, takenBack }]);
+        });
+
+        it('lets none count that was given earlier for the same details', async () => {
+          await people.addConsent(ann, 1, consentBy(owner, { wording: 'Once more' }));
+          expect(await people.takeBackConsent(ann, takenBack)).toBe(true);
+          expect((await found(ann)).consent).toBeUndefined();
+          const history = await people.listConsents(ann);
+          expect(history.map((each) => each.takenBack)).toEqual([undefined, takenBack]);
+        });
+
+        it('does nothing when none counts', async () => {
+          await people.takeBackConsent(ann, takenBack);
+          const [before, history] = [await people.find(ann), await people.listConsents(ann)];
+          expect(await people.takeBackConsent(ann, { by: helper, at: at(9) })).toBe(false);
+          expect(await people.find(ann)).toEqual(before);
+          expect(await people.listConsents(ann)).toEqual(history);
+
+          await people.changeProfile(ben, 1, { profile: { ...BEN, city: 'Banff' } });
+          expect(await people.takeBackConsent(ben, takenBack)).toBe(false);
+          expect((await found(ben)).profileVersion).toBe(2);
+          const [ofBen] = await people.listConsents(ben);
+          expect(ofBen?.takenBack).toBeUndefined();
+        });
+
+        it('takes no consent any more to what was shown before, and takes new ones', async () => {
+          await people.takeBackConsent(ann, takenBack);
+          const late = consentBy(owner, { wording: 'Late' });
+          expect(await people.addConsent(ann, 1, late)).toBe(false);
+          const moved = { profile: { ...ANN, city: 'Perth' }, consent: late };
+          expect(await people.changeProfile(ann, 1, moved)).toBe('not-current');
+          expect(await people.add(newPerson(cleo, { profile: ANN, consent: late }))).toBe(ann);
+          expect((await found(ann)).consent).toBeUndefined();
+          expect(await people.listConsents(ann)).toHaveLength(1);
+
+          // The clock is set back in between. Only the order counts.
+          for (const version of [2, 3, 4]) {
+            const consent = consentBy(owner, { givenAt: at(-version), wording: String(version) });
+            expect(await people.addConsent(ann, version, consent)).toBe(true);
+            expect((await found(ann)).consent).toEqual({ ...consent, profileVersion: version });
+            const ended = { by: helper, at: at(-version) };
+            expect(await people.takeBackConsent(ann, ended)).toBe(true);
+            expect((await found(ann)).consent).toBeUndefined();
+          }
+          const history = await people.listConsents(ann);
+          expect(history.map((each) => each.takenBack?.by)).toEqual([
+            owner,
+            helper,
+            helper,
+            helper,
+          ]);
+        });
+
+        it('is followed by details of their own version, with a consent or without', async () => {
+          await people.takeBackConsent(ann, takenBack);
+          await people.changeProfile(ann, 2, { profile: { ...ANN, city: 'Perth' } });
+          expect(await found(ann)).toMatchObject({ profileVersion: 3, consent: undefined });
+          const consent = consentBy(owner, { wording: 'With the change' });
+          await people.changeProfile(ann, 3, { profile: ANN, consent });
+          expect((await found(ann)).consent).toEqual({ ...consent, profileVersion: 4 });
+        });
+
+        it('still says who did it after that account is deleted', async () => {
+          await people.takeBackConsent(ann, { by: helper, at: at(7) });
+          await harness.removeAccount(helper);
+          expect(await people.listConsents(ann)).toMatchObject([
+            { givenBy: owner, takenBack: { by: helper, at: at(7) } },
+          ]);
+        });
+
+        it('does it once when it is asked twice at once', async () => {
+          const ended = await Promise.all([
+            people.takeBackConsent(ann, { by: owner, at: at(7) }),
+            people.takeBackConsent(ann, { by: helper, at: at(8) }),
+          ]);
+          expect([...ended].sort()).toEqual([false, true]);
+          expect(await found(ann)).toMatchObject({ profileVersion: 2, consent: undefined });
+          const [consent] = await people.listConsents(ann);
+          expect(consent?.takenBack?.by).toBe(ended[0] ? owner : helper);
+        });
+
+        it('leaves no consent when somebody agrees or changes the details at the same moment', async () => {
+          const late = consentBy(helper, { wording: 'Late' });
+          await Promise.all([
+            people.addConsent(ann, 1, late),
+            people.takeBackConsent(ann, takenBack),
+          ]);
+          expect((await found(ann)).consent).toBeUndefined();
+          await Promise.all([
+            people.takeBackConsent(ben, takenBack),
+            people.changeProfile(ben, 1, { profile: { ...BEN, city: 'Banff' }, consent: late }),
+          ]);
+          expect((await found(ben)).consent).toBeUndefined();
+        });
+
+        it('loses no setting that is changed at the same moment', async () => {
+          await Promise.all([
+            people.takeBackConsent(ann, takenBack),
+            people.changeSettings(ann, { startingSet: 'all', displayName: 'Ann' }),
+          ]);
+          expect(await found(ann)).toMatchObject({
+            startingSet: 'all',
+            displayName: 'Ann',
+            consent: undefined,
+          });
+        });
+
+        it('[isolation-rule-1] keeps the record of the folder, and goes with the person', async () => {
+          await harness.known.recordFolder(ben);
+          await people.takeBackConsent(ben, takenBack);
+          expect(await harness.known.folderStatus(ben)).toBe('made');
+          await people.takeBackConsent(ann, takenBack);
+          expect(await people.removeWithoutFolder(ann)).toBe(true);
+          expect(await people.listConsents(ann)).toEqual([]);
+          // The same id has no past.
+          await people.add(newPerson(ann, { consent: consentBy(owner) }));
+          expect(await found(ann)).toMatchObject({
+            profileVersion: 1,
+            consent: { givenBy: owner },
+          });
+        });
       });
 
       it('saves one of two changes that are made at once, and not a mixture', async () => {
@@ -505,6 +644,24 @@ export function describePersonRepositoryContract(
           expect(await people.replaceUnreadable(ann, { profile: ANN, consent })).toBe('saved');
           expect((await found(ann)).consent).toEqual({ ...consent, profileVersion: 3 });
           expect(await people.listConsents(ann)).toHaveLength(3);
+        });
+
+        it('[consent] has nothing taken back, and none that counts after the repair', async () => {
+          const taking = people.takeBackConsent(ann, { by: owner, at: at(7) });
+          await expect(taking).rejects.toThrow(UnreadablePersonError);
+          expect(await people.replaceUnreadable(ann, { profile: ANN })).toBe('saved');
+          expect((await found(ann)).consent).toBeUndefined();
+          const history = await people.listConsents(ann);
+          expect(history.map((each) => each.takenBack)).toEqual([undefined, undefined]);
+        });
+
+        it('[consent] still has none after the repair when it was taken back before', async () => {
+          await people.takeBackConsent(ben, { by: owner, at: at(7) });
+          await harness.damage(ben);
+          expect(await people.replaceUnreadable(ben, { profile: BEN })).toBe('saved');
+          expect(await found(ben)).toMatchObject({ profileVersion: 3, consent: undefined });
+          expect(await people.addConsent(ben, 3, consentBy(owner))).toBe(true);
+          expect((await found(ben)).consent).toMatchObject({ profileVersion: 3 });
         });
 
         it('replaces nobody who can be read, or who is not there', async () => {

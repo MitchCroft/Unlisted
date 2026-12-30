@@ -15,10 +15,10 @@ import {
 } from '../ports/person-repository.js';
 import { makeFolderOnce } from './person-folder.js';
 import type {
-  Consent,
   ConsentFor,
   Person,
   PersonSettings,
+  RecordedConsent,
   ReviewMode,
   StartingSet,
 } from './person.js';
@@ -90,7 +90,10 @@ export type PersonResult =
       readonly reason: 'confirm-place';
       readonly unclear: 'country' | 'region';
     }
-  /** Nothing was saved: the details are other ones by now. Show them, and ask again. */
+  /**
+   * Nothing was saved: the details are other ones by now, or a consent was taken back since. Show them,
+   * and ask again.
+   */
   | { readonly ok: false; readonly reason: 'changed-since'; readonly person: Person }
   /** Nothing was saved: this account has the same person already. */
   | { readonly ok: false; readonly reason: 'already-added'; readonly personId: PersonId }
@@ -98,7 +101,7 @@ export type PersonResult =
   | { readonly ok: false; readonly reason: 'folder-failed' };
 
 export type ConsentsResult =
-  { readonly ok: true; readonly consents: readonly Consent[] } | Refused | Unreadable;
+  { readonly ok: true; readonly consents: readonly RecordedConsent[] } | Refused | Unreadable;
 
 export interface PeopleList {
   readonly people: readonly Person[];
@@ -196,7 +199,8 @@ export class People {
    *
    * For a person whose record is damaged this enters them anew, with the settings of a new person. No
    * earlier consent counts after that, even if the details are the same: nobody can tell what it was
-   * given for.
+   * given for. A new consent cannot come with it, and nothing is saved then: no version says when the
+   * screen was opened, and somebody may have taken their consent back since. Ask for it afterwards.
    */
   async changeProfile(
     actor: Actor,
@@ -213,7 +217,9 @@ export class People {
     if (!details.ok || !consent.ok) return invalid(details, consent);
 
     const current = await this.read(personId);
-    if (!current.ok && current.reason !== 'unreadable') return current;
+    if (!current.ok && (current.reason !== 'unreadable' || consent.consent !== undefined)) {
+      return current;
+    }
     const profile = current.ok ? current.person.profile : undefined;
     if (profile !== undefined && isSameProfile(profile, details.profile)) {
       if (consent.consent === undefined) return current;
@@ -282,6 +288,22 @@ export class People {
       personId,
       await repository.addConsent(personId, given.basedOn, checked.consent),
     );
+  }
+
+  /**
+   * Ends the consent, so that nothing more may be sent in the person's name until the owner agrees
+   * again. Replies are still read. It needs no version of the details: it only ever stops something, and
+   * does nothing when no consent counts. For the owner, and for a helper whom the owner allowed it.
+   */
+  async takeBackConsent(actor: Actor, personId: PersonId): Promise<PersonResult> {
+    const { access, repository, clock } = this.parts;
+    const decision = await access.authorise(actor, personId, 'take-back-consent');
+    if (!decision.allowed) return refused(decision);
+    const takenBack = { by: actor.accountId, at: clock.now() };
+    const ended = await this.unlessDamaged(personId, () =>
+      repository.takeBackConsent(personId, takenBack),
+    );
+    return typeof ended === 'boolean' ? this.read(personId) : ended;
   }
 
   /** Every consent there ever was, oldest first, also those that no longer count. */

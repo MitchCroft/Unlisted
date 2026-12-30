@@ -10,6 +10,8 @@ import type {
   PersonProfile,
   PersonRight,
   PersonSettings,
+  RecordedConsent,
+  TakenBack,
 } from '@unlisted/core';
 import { sql, type SQL } from 'drizzle-orm';
 import type * as schema from '../schema/sqlite.js';
@@ -17,6 +19,7 @@ import type * as schema from '../schema/sqlite.js';
 /** The same in both databases; a test keeps their schemas in step. */
 type PersonRow = typeof schema.person.$inferSelect;
 type ConsentRow = typeof schema.consent.$inferSelect;
+type TakenBackRow = typeof schema.consentTakenBack.$inferSelect;
 /** What `toPerson` needs. Damage in any other column does not matter to it, so none is read. */
 type ReadRow = Pick<
   PersonRow,
@@ -71,6 +74,24 @@ export const lastConsent = sql<number>`(
   select max(number) from consent as given where given.person_id = person.id and (
     given.profile_version = person.profile_version
     or (given.profile_version > person.profile_version and given.number < ${TOO_HIGH})
+  )
+)`;
+
+/** Counting never gets here. After a damaged number above it, the next one can be a lower one again. */
+const ONLY_BY_DAMAGE = TOO_HIGH / 2;
+
+/**
+ * Whether that consent was taken back, or a later one: whoever takes one back ends all that came before
+ * it. The version of the person is another one since then, so in a healthy database it never is. A
+ * number that counting cannot reach, or that is not whole, says nothing about what came later, and would
+ * stop every new consent: `nextAfter` does not go above it.
+ */
+export const isTakenBack = sql<unknown>`exists (
+  select 1 from consent_taken_back as ended
+  where ended.person_id = person.id and (
+    ended.number = ${lastConsent}
+    or (ended.number > ${lastConsent} and ended.number < ${ONLY_BY_DAMAGE}
+      and ended.number = cast(ended.number as integer))
   )
 )`;
 
@@ -204,6 +225,14 @@ export function addedConsent(
   return { personId, number, profileVersion, givenBy, givenAt, givenFor, wording };
 }
 
+export function addedTakenBack(
+  personId: PersonId,
+  number: number,
+  { by, at }: TakenBack,
+): TakenBackRow {
+  return { personId, number, takenBackBy: by, takenBackAt: at };
+}
+
 /**
  * Another person of the account whom these details make the same as the one with `personId`. Nobody, if
  * they are the same already. All comes as it is stored: somebody with a damaged name cannot be compared,
@@ -225,13 +254,30 @@ export function sameAsAnother(
   return same.includes(personId) ? undefined : same[0];
 }
 
-export function toPerson(row: ReadRow, consent: ConsentRow | null): Person {
+/** A person as both databases find one, with the consent to the details as they are now. */
+interface FoundRow {
+  readonly person: ReadRow;
+  readonly consent: ConsentRow | null;
+  /** What `isTakenBack` says: SQLite has numbers for yes and no. */
+  readonly isTakenBack: unknown;
+}
+
+/** The number of the consent that counts, if any does. */
+export const numberThatCounts = (found: FoundRow): number | undefined =>
+  toPerson(found).consent === undefined ? undefined : found.consent?.number;
+
+export function toPerson({ person: row, consent, isTakenBack }: FoundRow): Person {
   const profile = toProfile(row);
-  if (!isCount(row.profileVersion)) {
+  // Version 0 has no details, and nobody could agree to it.
+  if (!isCount(row.profileVersion) || (profile !== undefined && row.profileVersion < FIRST)) {
     throw new UnreadablePersonError(asPersonId(row.id), 'person.profile_version');
   }
   if (consent !== null && !isCount(consent.number)) {
     throw new UnreadablePersonError(asPersonId(row.id), 'consent.number');
+  }
+  // Either the version went back, or a number of a consent is wrong. Nobody can tell which.
+  if (consent !== null && isTakenBack !== false && isTakenBack !== 0) {
+    throw new UnreadablePersonError(asPersonId(row.id), 'person.profile_version');
   }
   return {
     id: asPersonId(row.id),
@@ -267,7 +313,24 @@ function toProfile(row: ReadRow): PersonProfile | undefined {
 const isListOfTexts = (value: unknown): boolean =>
   Array.isArray(value) && value.every((item) => typeof item === 'string');
 
-export const toConsent = ({
+/** Fails for a record that a consent was taken back when there is no such consent. */
+export function toRecorded(
+  personId: PersonId,
+  rows: readonly { readonly consent: ConsentRow | null; readonly takenBack: TakenBackRow | null }[],
+): readonly RecordedConsent[] {
+  return rows.map(({ consent, takenBack }) => {
+    if (consent === null) throw new UnreadablePersonError(personId, 'consent_taken_back.number');
+    return {
+      ...toConsent(consent),
+      takenBack:
+        takenBack === null
+          ? undefined
+          : { by: asAccountId(takenBack.takenBackBy), at: takenBack.takenBackAt },
+    };
+  });
+}
+
+const toConsent = ({
   givenBy,
   givenAt,
   givenFor,

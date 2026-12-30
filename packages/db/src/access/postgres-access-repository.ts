@@ -1,4 +1,4 @@
-import type { AccessRepository, AccountId, PersonId, PersonRight } from '@unlisted/core';
+import type { AccessRepository, AccountId, PersonGrant, PersonId } from '@unlisted/core';
 import { asAccountId } from '@unlisted/core';
 import { and, eq } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
@@ -15,12 +15,25 @@ export class PostgresAccessRepository implements AccessRepository {
     return row === undefined ? undefined : asAccountId(row.owner);
   }
 
-  async findGrant(personId: PersonId, accountId: AccountId): Promise<PersonRight | undefined> {
-    const { personAccess } = schema;
-    const [row] = await this.db
-      .select({ rights: personAccess.rights })
+  async findGrant(personId: PersonId, accountId: AccountId): Promise<PersonGrant | undefined> {
+    const { personAccess, personPermission } = schema;
+    const rows = await this.db
+      .select({
+        right: personAccess.rights,
+        permission: personPermission.permission,
+      })
       .from(personAccess)
+      .leftJoin(
+        personPermission,
+        and(
+          eq(personPermission.personId, personAccess.personId),
+          eq(personPermission.accountId, personAccess.accountId),
+        ),
+      )
       .where(and(eq(personAccess.personId, personId), eq(personAccess.accountId, accountId)));
-    return row?.rights;
+    const [grant] = rows;
+    if (grant === undefined) return undefined;
+    const permissions = rows.flatMap(({ permission }) => (permission !== null ? [permission] : []));
+    return { right: grant.right, permissions };
   }
 }

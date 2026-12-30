@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto';
+import { cp } from 'node:fs/promises';
 import { asPersonId, type PersonRepository } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
+import { migrationsFolderFor } from '../migrations.js';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
-import { APP } from '../test-support.js';
+import { APP, keepFirstMigrations, withTempFolder } from '../test-support.js';
 import { createKnownPeople, createPersonRepository } from './index.js';
 import { ann, consentBy, newPerson } from './person-repository-contract.js';
-import { owner, seedOwner } from './test-support.js';
+import { OLDER_VERSIONS, addToOlder, expectUpgraded, owner, seedOwner } from './test-support.js';
 
 /**
  * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
@@ -16,9 +18,11 @@ import { owner, seedOwner } from './test-support.js';
  */
 const serverUrl = process.env['UNLISTED_TEST_POSTGRES_URL'];
 
-/** A new database with several processes on it, each with connections of its own. */
-async function withProcesses(
-  run: (...databases: Three<PostgresAppDatabase>) => Promise<void>,
+type Open = (migrationsFolder?: string) => Promise<PostgresAppDatabase>;
+
+/** A new database, which each call opens again, with connections of its own. */
+async function withNewDatabase(
+  run: (open: Open) => Promise<void>,
   isolation = 'read committed',
 ): Promise<void> {
   const admin = new pg.Client({ connectionString: serverUrl });
@@ -28,18 +32,32 @@ async function withProcesses(
   await admin.query(`ALTER DATABASE ${name} SET default_transaction_isolation = '${isolation}'`);
   const url = new URL(serverUrl ?? '');
   url.pathname = name;
-  const open = (): Promise<PostgresAppDatabase> =>
-    preparePostgres(connectPostgres(url.href, new RecordingLogger()), APP);
-  const databases: Three<PostgresAppDatabase> = [await open(), await open(), await open()];
+  const connections: ReturnType<typeof connectPostgres>[] = [];
+  const open: Open = (migrationsFolder = migrationsFolderFor('postgres')) => {
+    const connection = connectPostgres(url.href, new RecordingLogger());
+    connections.push(connection);
+    const backup = (): Promise<void> => Promise.resolve();
+    return preparePostgres(connection, { ...APP, migrationsFolder, backup });
+  };
   try {
-    await seedOwner(databases[0]);
-    await run(...databases);
+    await run(open);
   } finally {
-    await Promise.all(databases.map((database) => database.close()));
+    await Promise.all(connections.map((connection) => connection.close()));
     await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
     await admin.end();
   }
 }
+
+/** A new database with several processes on it. */
+const withProcesses = (
+  run: (...databases: Three<PostgresAppDatabase>) => Promise<void>,
+  isolation?: string,
+): Promise<void> =>
+  withNewDatabase(async (open) => {
+    const databases: Three<PostgresAppDatabase> = [await open(), await open(), await open()];
+    await seedOwner(databases[0]);
+    await run(...databases);
+  }, isolation);
 
 type Three<Part> = [Part, Part, Part];
 
@@ -154,6 +172,87 @@ describe.skipIf(serverUrl === undefined)(
           );
         }
         expect(await one.listConsents(ann)).toHaveLength(given);
+      });
+    });
+
+    it.each(['read committed', 'repeatable read'])(
+      '[consent] has none after it was taken back, whatever else happens at the same moment (%s)',
+      async (isolation) => {
+        await withProcesses(async (...databases) => {
+          const [one, two, three] = databases.map(
+            createPersonRepository,
+          ) as Three<PersonRepository>;
+          const { profile } = newPerson(ann);
+          const agreed = consentBy(owner.accountId);
+          await one.add(newPerson(ann, { owner: owner.accountId, consent: agreed }));
+          let ends = 0;
+          for (let round = 1; round <= ROUNDS; round += 1) {
+            const { profileVersion = 0 } = (await one.find(ann)) ?? {};
+            const ended = { by: owner.accountId, at: APP.clock.now() };
+            const answers = await Promise.all([
+              one.takeBackConsent(ann, ended),
+              two.addConsent(ann, profileVersion, consentBy(owner.accountId, { wording: 'Late' })),
+              three.takeBackConsent(ann, ended),
+              two.changeProfile(ann, profileVersion, {
+                profile: { ...profile, city: `City ${String(round)}` },
+                consent: consentBy(owner.accountId, { wording: 'Late' }),
+              }),
+              three.changeSettings(ann, { displayName: `Name ${String(round)}` }),
+            ]);
+            const now = await one.find(ann);
+            expect(now?.consent).toBeUndefined();
+            expect(now?.displayName).toBe(`Name ${String(round)}`);
+            ends += [answers[0], answers[2]].filter(Boolean).length;
+            expect(ends).toBeGreaterThanOrEqual(round);
+            expect(await two.addConsent(ann, now?.profileVersion ?? 0, agreed)).toBe(true);
+            expect((await three.find(ann))?.consent).toMatchObject({ wording: agreed.wording });
+          }
+          const history = await one.listConsents(ann);
+          expect(history.filter(({ takenBack }) => takenBack !== undefined)).toHaveLength(ends);
+        }, isolation);
+      },
+    );
+
+    it.each(OLDER_VERSIONS)(
+      '[migrations] keeps a consent and a share in an upgrade from version %i by several at once',
+      async (version) => {
+        await withTempFolder(async (older) => {
+          await cp(migrationsFolderFor('postgres'), older, { recursive: true });
+          await keepFirstMigrations(older, version);
+          await withNewDatabase(async (open) => {
+            const first = await open(older);
+            await addToOlder(first, version, (statement) => first.db.execute(statement));
+            const [database] = await Promise.all([open(), open(), open()]);
+            await expectUpgraded(database, version);
+          });
+        });
+      },
+    );
+
+    it('[consent] shows a history that fits together while it changes', async () => {
+      await withProcesses(async (...databases) => {
+        const [one, two, three] = databases.map(createPersonRepository) as Three<PersonRepository>;
+        const agreed = consentBy(owner.accountId);
+        await one.add(newPerson(ann, { owner: owner.accountId, consent: agreed }));
+        let isOver = false;
+        const changes = async (): Promise<void> => {
+          for (let round = 1; round <= ROUNDS; round += 1) {
+            await one.takeBackConsent(ann, { by: owner.accountId, at: APP.clock.now() });
+            await one.addConsent(ann, round + 1, agreed);
+          }
+          isOver = true;
+        };
+        const reads = async (repository: PersonRepository): Promise<void> => {
+          while (!isOver) {
+            const history = await repository.listConsents(ann);
+            // Each was taken back before the next one was given.
+            const open = history.filter(({ takenBack }) => takenBack === undefined);
+            expect(open.length).toBeLessThanOrEqual(1);
+            expect((await repository.find(ann))?.profile).toBeDefined();
+          }
+        };
+        await Promise.all([changes(), reads(two), reads(three)]);
+        expect(await one.listConsents(ann)).toHaveLength(ROUNDS + 1);
       });
     });
 

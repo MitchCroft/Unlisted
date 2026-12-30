@@ -113,7 +113,7 @@ describe('[migrations] SQLite start-up', () => {
           setup.path,
           '..',
           'backups',
-          'unlisted.db.v5.2026-12-29T00-00-00-000Z.before-migration',
+          'unlisted.db.v6.2026-12-29T00-00-00-000Z.before-migration',
         ),
       );
       expect(query(backup, 'SELECT display_name FROM account ORDER BY id')).toEqual([
@@ -180,7 +180,10 @@ describe('[migrations] SQLite start-up', () => {
       ]);
 
       const database = await setup.open();
-      expect(await database.accessRepository.findGrant(person, bob)).toBe('view');
+      expect(await database.accessRepository.findGrant(person, bob)).toEqual({
+        right: 'view',
+        permissions: [],
+      });
       await database.close();
     });
   });
@@ -409,7 +412,10 @@ describe('[migrations] SQLite with several processes starting at once', () => {
         await exit;
 
         const database = await setup.open();
-        expect(await database.accessRepository.findGrant(person, bob)).toBe('view');
+        expect(await database.accessRepository.findGrant(person, bob)).toEqual({
+          right: 'view',
+          permissions: [],
+        });
         await database.close();
       });
     },
