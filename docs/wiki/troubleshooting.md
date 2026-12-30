@@ -484,11 +484,15 @@ It shows an address as `192.168.1.20/24`. In `LISTEN_ADDRESS`, leave out the par
 
 ### START-15: DATABASE_URL is not an address that Unlisted can use
 
-**What it means.** `DATABASE_URL` says where the database is. It has to be `sqlite:` and the path of a file, or an address that begins with `postgres://`. If `reason` says that the address begins as it should, the mistake is after that. The code in brackets says more:
+**What it means.** `DATABASE_URL` says where the database is. It has to be `sqlite:` and the path of a file, or an address that begins with `postgres://`. If it does begin like that, `reason` says what is wrong after it:
 
-- `ERR_INVALID_URL`: the app cannot tell the parts of the address apart. Mostly there is a special character in the password, or the port is not a number up to 65535.
-- `ENOENT` or `EACCES`: the address names a file with a certificate, and the app does not find it or may not read it.
-- No code: the password has a `%` that is not written as `%25`, or an option after the `?` is wrong or lacks another one that belongs to it.
+- It has an `@` after the first `/`, `?` or `#` behind `postgres://`: mostly there is such a character in the password, written as it is. The app would then take a part of the password for the name of the server, and ask the network where that is. So it stops before it asks anybody.
+- It has an `@`, a `:` or a `%` in the name of the server: mostly the `:` and the `@` between the parts are written as `%3A` and `%40` too. They have to stay as they are. Here too, the app stops before it asks anybody.
+- The port is out of range: it is not a number from 1 to 65535.
+- The rest cannot be used. The code in brackets says more:
+  - `ERR_INVALID_URL`: the app cannot tell the parts of the address apart. Mostly the port is not a number up to 65535, or there is a special character in the password.
+  - `ENOENT` or `EACCES`: the address names a file with a certificate, and the app does not find it or may not read it.
+  - No code: the password has a `%` that is not written as `%25`, or an option after the `?` is wrong or lacks another one that belongs to it.
 
 **How to check.** Compare your value with these. If it is in a file, look in the file that `DATABASE_URL_FILE` names:
 
@@ -498,7 +502,30 @@ It shows an address as `192.168.1.20/24`. In `LISTEN_ADDRESS`, leave out the par
 - `mysql://…` does not work. Unlisted uses SQLite or Postgres.
 - An empty value does not work. The app does not take the default then, so that it never begins with a new, empty database by mistake.
 
-**How to fix it.** Correct the address. Some characters in a password have to be written in another way: `%40` for `@`, `%2F` for `/`, `%23` for `#`, `%3F` for `?`, `%3A` for `:` and `%25` for `%`. For Postgres with TLS, put `?sslmode=verify-full` after the name of the database. If you made its certificate yourself, add `&sslrootcert=` and the path of the file with the certificate that signed it.
+**How to fix it.** Correct the address. In the user and the password, some characters have to be written in another way. This command does that. It asks for the password without showing it, and prints how to write it:
+
+```sh
+python3 -c 'import getpass, urllib.parse; print(urllib.parse.quote(getpass.getpass("Password: "), safe=""))'
+```
+
+You can also do it by hand, in this order. `%` comes first, because the others bring new ones:
+
+| Character | Write |
+| --------- | ----- |
+| `%`       | `%25` |
+| a space   | `%20` |
+| `@`       | `%40` |
+| `/`       | `%2F` |
+| `?`       | `%3F` |
+| `#`       | `%23` |
+| `:`       | `%3A` |
+| `$`       | `%24` |
+
+The last one is for a compose file, where Docker takes a `$` for the beginning of a name. Leave the `:` and the `@` between the parts of the address as they are.
+
+For Postgres with TLS, put `?sslmode=verify-full` after the name of the database. If you made its certificate yourself, add `&sslrootcert=` and the path of the file with the certificate that signed it.
+
+If the name of your database has an `@`, `%40` does not work there: the app would look for a database with `%40` in its name, and stop with START-09 and `3D000`. Leave the `@` as it is, and write the server and the login after the `?`, as in `postgres:///my@database?host=postgres&port=5432&user=unlisted&password=…`. There, the user and the password also need `%26` for `&` and `%2B` for `+`. The command above does that too.
 
 If you have used the app before, do not take the setting out: without it, the app makes a new SQLite file in the folder `data`.
 
