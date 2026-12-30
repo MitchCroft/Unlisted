@@ -50,6 +50,34 @@ export function outcomes(
   });
 }
 
+/** Upstream ends a call after this many refusals in a row, and tries nothing after them. */
+const MOST_REFUSED_IN_A_ROW = 3;
+
+/** Whether a call ended because of that. */
+export function endedInRefusals(all: readonly Outcome[]): boolean {
+  const last = all.filter(({ fate }) => fate !== undefined).slice(-MOST_REFUSED_IN_A_ROW);
+  return last.length === MOST_REFUSED_IN_A_ROW && last.every(({ fate }) => fate === 'refused');
+}
+
+/**
+ * Whether upstream has been through all letters of a call that ended with an error.
+ *
+ * It takes the first letters after the follow-ups, and those that the mail server refused before after
+ * all others. `first` is how many first letters it was told to take. It counts only those that it does
+ * not keep back, and the record does not tell which ones these are.
+ */
+export function isThrough(
+  all: readonly Outcome[],
+  first: number,
+  isNoMatter: (letter: WaitingLetter) => boolean,
+): boolean {
+  const isFirst = ({ letter }: Outcome): boolean => letter.followUp === undefined;
+  const firstTold = all.filter((each) => isFirst(each) && each.fate !== undefined).length;
+  return all
+    .slice(all.findLastIndex(({ fate }) => fate !== undefined) + 1)
+    .every((each) => (isFirst(each) && firstTold >= first) || isNoMatter(each.letter));
+}
+
 /** The lines that the history of a request got, without their dates. */
 export function newLines(
   ref: LetterId['ref'],

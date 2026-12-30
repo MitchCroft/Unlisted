@@ -57,6 +57,15 @@ const NO_PASSWORDS = /^Outlook\.com, Hotmail and Live mailboxes take only/;
 /** What the server answered to a login, as Python prints it: the code and the words, and no more. */
 const LOGIN_REFUSED = /^\(53[0458], b(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")\)$/s;
 
+/**
+ * Upstream calls each temporary answer to a letter a sending limit, and quotes the mail server. This is
+ * for those that name no limit, such as "Domain not found".
+ */
+const POSTPONED =
+  /^Your email provider stopped sending: it limits how many emails you may send, and said "(?:(?!limit|begrenzt|quota|\brate\b|too many|exceed|throttl).)*"\. That email did not go out/is;
+const FOR_NOW =
+  'the mail server does not take this letter for now, because of its address or by its own rules';
+
 type Row = readonly [says: RegExp, stopped: MailProblem, reason: string];
 
 /** By how upstream's text begins. Order counts. */
@@ -66,6 +75,7 @@ const SENDING: readonly (readonly [...Row, letter: SendingFailure['letter']])[] 
   [LOGIN_REFUSED, 'wrong-password', LOGIN, 'untouched'],
   // Upstream says this only when the server's answer to the login was a temporary one or named a limit.
   [/^Your email provider refused that password/, 'sending-limit', LOGIN_FOR_NOW, 'untouched'],
+  [POSTPONED, 'refused-for-now', FOR_NOW, 'not-taken'],
   [
     /^Your email provider stopped sending/,
     'sending-limit',

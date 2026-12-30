@@ -228,7 +228,7 @@ describe('[status-mapping] states read from upstream', () => {
     ['req-16723ebb', 'waiting_on_broker', 'Form submitted and waiting'],
     ['req-836017f1', 'waiting_on_broker', 'They say you are opted out. Deletion not confirmed'],
     ['req-32aa334d', 'they_say_resolved', 'They say they hold nothing'],
-    ['req-fe49ac91', 'closed', 'Their email address does not work'],
+    ['req-fe49ac91', 'closed', 'Your letter could not be delivered'],
     ['req-9be50a2d', 'needs_escalation', 'Their only form demands ID'],
   ])('gives %s the inputs that make it %s / "%s"', (ref, bucket, label) => {
     expect(statuses('v1228').get(ref)).toMatchObject({ kind: 'mapped', bucket, label });

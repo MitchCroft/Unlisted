@@ -466,36 +466,50 @@ describe
         });
       });
 
-      it('[failure-contract] sends every first letter in the second try when the mail server refuses three answers for their text', async (test) => {
-        const brokers = Array.from({ length: 15 }, (_, at) => broker(`Broker-${String(at + 10)}`));
-        const { zoe, letters, send, problems } = await personWith(test, brokers);
-        for (const letter of letters.slice(0, 3)) await zoe.receiveIdDemand(letter);
-        await zoe.replaceSmtp({
-          limitSubjectsContaining: 'Re: ',
-          limitAnswer: '554 5.7.1 marker looks like spam',
-        });
-        const answers = letters
-          .slice(0, 3)
-          .map(({ ref }) => ({ ref, followUp: 'answer-wants_id' }));
-        expect(await send()).toEqual({
-          ...NOTHING_WENT,
-          refused: answers,
-          stopped: 'interrupted',
-          mayHaveGone: 'none',
-        });
-        expect(zoe.delivered).toEqual([]);
-        expect(await send()).toEqual({
-          ...NOTHING_WENT,
-          sent: letters.slice(3).map(({ ref }) => ({ ref })),
-          refused: answers,
-          mayHaveGone: 'none',
-        });
-        expect(zoe.delivered).toEqual(brokers.slice(3).map(({ email }) => email));
-        expect(problems().slice(2)).toMatchObject([
-          { message: 'Sending mail went on after an error', fields: { failure: 'interrupted' } },
-          { fields: { sent: 12, bounced: 0, doubtful: 0, refused: 3 } },
-        ]);
-      });
+      it.for([
+        [3, undefined],
+        [5, undefined],
+        // This takes the place of what upstream says about the refusals.
+        [5, '502 5.5.2 marker'],
+      ] as const)(
+        '[failure-contract] sends every first letter in the second try when the mail server refuses %i answers for their text, and ends the connection with "%s"',
+        async ([count, quitAnswer], test) => {
+          const brokers = Array.from({ length: count + 12 }, (_, at) =>
+            broker(`Broker-${String(at + 10)}`),
+          );
+          const { zoe, letters, send, problems } = await personWith(test, brokers);
+          for (const letter of letters.slice(0, count)) await zoe.receiveIdDemand(letter);
+          await zoe.replaceSmtp({
+            limitSubjectsContaining: 'Re: ',
+            limitAnswer: '554 5.7.1 marker looks like spam',
+            ...(quitAnswer === undefined ? {} : { quitAnswer }),
+          });
+          const answers = letters
+            .slice(0, count)
+            .map(({ ref }) => ({ ref, followUp: 'answer-wants_id' }));
+          expect(await send()).toEqual({
+            ...NOTHING_WENT,
+            refused: answers.slice(0, 3),
+            stopped: 'interrupted',
+            mayHaveGone: 'none',
+          });
+          expect(zoe.delivered).toEqual([]);
+          const { refused, ...result } = await send();
+          expect(result).toMatchObject({
+            sent: letters.slice(count).map(({ ref }) => ({ ref })),
+            bounced: [],
+            mayHaveGone: 'none',
+          });
+          expect(result).not.toHaveProperty('stopped');
+          expect(refused).toHaveLength(count);
+          expect(refused).toEqual(expect.arrayContaining(answers));
+          expect(zoe.delivered).toEqual(brokers.slice(count).map(({ email }) => email));
+          expect(problems().slice(2)).toMatchObject([
+            { message: 'Sending mail went on after an error', fields: { failure: 'interrupted' } },
+            { fields: { sent: 12, bounced: 0, doubtful: 0, refused: count } },
+          ]);
+        },
+      );
 
       it('[failure-contract] never sends an answer again that may have gone when it was tried once more after a refusal', async (test) => {
         const { zoe, letters, send } = await personWith(test, [ALPHA, BRAVO, CHARLIE]);

@@ -19,7 +19,15 @@ import type { PersonJob } from './job.js';
 import { beginWithMail, confirm, isToldToStop, MailLog } from './mail-job.js';
 import { readRecord } from './read-record.js';
 import { doubtfulBounces, isRefusingAddresses, type Tried } from './send-bounces.js';
-import { idOf, nameOf, outcomes, type Fate, type Outcome } from './send-outcome.js';
+import {
+  endedInRefusals,
+  idOf,
+  isThrough,
+  nameOf,
+  outcomes,
+  type Fate,
+  type Outcome,
+} from './send-outcome.js';
 import { trySaving } from './send-room.js';
 
 /**
@@ -40,7 +48,9 @@ const SECOND = 1_000;
 const TIME_LIMIT = { toConnect: 120 * SECOND, forEachLetter: 30 * SECOND } as const;
 
 /**
- * Sends what waits, in batches. Nothing here tries anything again: the first failure ends the job.
+ * Sends what waits, in batches. The first failure that leaves a letter without a result ends the job, and
+ * nothing here tries it again. Only a letter that the mail server refused for its text can be tried once
+ * more: upstream takes follow-ups along with every call, those last.
  *
  * What went is told from the record alone. Upstream saves it after each letter, so at most one letter
  * went without a trace: the one it was at when it was cut off, or could not save.
@@ -74,6 +84,7 @@ interface Batch {
 
 class Sending {
   private readonly log: MailLog;
+  private readonly wentOn: MailLog;
   private readonly fates = new Map<string, { readonly id: LetterId; readonly fate: Fate }>();
   /** What the mail server said to each letter, in order, without a second refusal of the same one. */
   private readonly tried: Tried[] = [];
@@ -92,6 +103,7 @@ class Sending {
     private readonly hold: JobHold,
   ) {
     this.log = new MailLog(job.logger, 'Sending mail stopped');
+    this.wentOn = new MailLog(job.logger, 'Sending mail went on after an error');
   }
 
   async run(upstream: McpSession): Promise<void> {
@@ -124,9 +136,11 @@ class Sending {
       { limit: String(Math.max(1, first)), ...(first > 0 ? { accept_warning: 'yes' } : {}) },
       { timeoutMs: TIME_LIMIT.toConnect + letters.length * TIME_LIMIT.forEachLetter },
     );
-    if (!answer.ok) throw new MailStop(await this.failureOf(batch, answer.reason));
+    const after = answer.ok
+      ? await this.readRecord()
+      : await this.recordDespite(batch, answer.reason);
     const before = this.fates.size;
-    const { isClear } = this.settle(batch, await this.readRecord(), true);
+    const { isClear } = this.settle(batch, after, answer.ok);
     if (!isClear) {
       throw new MailStop({
         stopped: 'interrupted',
@@ -134,36 +148,40 @@ class Sending {
       });
     }
     this.underway = undefined;
-    if (isRefusingAddresses(this.tried)) {
-      throw new MailStop({
-        stopped: 'addresses-refused',
-        reason: 'the mail server refuses the address of one letter after another',
-      });
-    }
+    if (isRefusingAddresses(this.tried)) throw new MailStop(ADDRESSES_REFUSED);
     return this.fates.size > before;
   }
 
-  /** What upstream says, unless its count shows that it could not save. */
-  private async failureOf(
-    { record }: Batch,
-    reason: string,
-  ): Promise<MailFailure | SendingFailure> {
-    const failure = sendingFailure(reason);
+  /**
+   * The record after a call that failed, if the failure is about no letter that is still to come: each one
+   * had its result, and some for the first time. That is so when the mail server answers the end of the
+   * connection with an error, and when it refused three letters in a row that it had refused before.
+   * Anything else ends the send.
+   */
+  private async recordDespite({ record, first }: Batch, reason: string): Promise<UpstreamRecord> {
+    const said = sendingFailure(reason);
     const after = await this.readAgain();
-    if (after === undefined) return failure;
-    const told = outcomes(record.waiting, record, after).filter(
-      ({ fate }) => fate === 'sent' || fate === 'bounced',
+    if (after === undefined) throw new MailStop(said);
+    const all = outcomes(record.waiting, record, after).filter(({ letter }) =>
+      isSentByUpstream(letter),
     );
-    if (failure.recorded === told.length) return failure;
-    if (failure.recorded < told.length || failure.stopped === 'disk-full') {
-      return { ...failure, letter: 'unclear' };
-    }
-    return {
-      ...failure,
-      stopped: 'disk-full',
-      reason: 'upstream could not save what became of a letter',
-      letter: 'unclear',
-    };
+    const told = all.filter(({ fate }) => fate === 'sent' || fate === 'bounced').length;
+    if (said.recorded !== told) throw new MailStop(whatItMeans(said, told));
+
+    // Upstream can say something else then: the mail server's answer to the end of the connection.
+    const isInARow = said.letter !== 'unclear' && endedInRefusals(all);
+    const failure = isInARow ? { ...REFUSED_IN_A_ROW, recorded: told } : said;
+    const hadRefused = new Set(
+      record.requests.filter(({ sendRefused }) => sendRefused).map(({ ref }) => ref),
+    );
+    // After any other failure, a letter that was refused before can be the one that it was at.
+    const isNoMatter = ({ ref }: WaitingLetter): boolean => isInARow && hadRefused.has(ref);
+    const hasNew = all.some(
+      ({ letter, fate }) => fate !== undefined && !this.fates.has(nameOf(letter)),
+    );
+    if (!hasNew || !isThrough(all, first, isNoMatter)) throw new MailStop(failure);
+    this.wentOn.add(new MailStop(isInARow ? failure : { ...failure, ...ENDED_AFTER_ALL }));
+    return after;
   }
 
   /** Throws what stopped it if no letter was tried by then, and it is no result of sending mail. */
@@ -198,10 +216,19 @@ class Sending {
     // Upstream took one off its queue when another one bounced. Whether that one went cannot be known.
     const isAnyUnclear = isUnclear || waiting.length < untold.length;
     const at = isUnclear === isAnyUnclear ? this.whereItStopped(failure, waiting) : undefined;
+    // What it said to that letter before is no longer all there is to say.
+    if (at !== undefined) this.fates.delete(nameOf(at));
+    const hasAll = untold.length === 0;
+    const isRefusing = hasAll && isRefusingAddresses(this.tried);
+    if (isRefusing) this.log.add(new MailStop(ADDRESSES_REFUSED));
     this.end = {
       // It can have come to the end all the same.
-      ...(untold.length === 0 && this.nextBatch(after) === undefined ? {} : { stopped }),
-      mayHaveGone: isAnyUnclear && untold.length > 0 ? 'one' : 'none',
+      ...(isRefusing
+        ? { stopped: ADDRESSES_REFUSED.stopped }
+        : hasAll && this.nextBatch(after) === undefined
+          ? {}
+          : { stopped }),
+      mayHaveGone: isAnyUnclear && !hasAll ? 'one' : 'none',
       ...(at === undefined ? {} : { stoppedAt: idOf(at) }),
     };
   }
@@ -254,9 +281,7 @@ class Sending {
     ];
     const done = [...this.fates.values()].filter(({ id }) => id.followUp === undefined).length;
     const isSure = this.tried.length > 0 && this.tried.at(-1)?.fate !== 'bounced';
-    // Every call tries a refused follow-up again, so then the rest goes in one call.
-    const most = followUps.every(isNew) ? FIRST_LETTERS_AT_ONCE : MOST_AT_ONCE;
-    const atOnce = isSure ? most : FIRST_LETTERS_TO_TRY;
+    const atOnce = isSure ? FIRST_LETTERS_AT_ONCE : FIRST_LETTERS_TO_TRY;
     // More can be done than the limit: some leave the queue without being tried.
     const left = Math.max(0, this.options.limit - done);
     const last = first.filter(isNew).slice(0, Math.min(atOnce, left)).at(-1);
@@ -348,6 +373,35 @@ class Sending {
     // Upstream passes over a letter that its rules by region keep back, and the record does not tell.
     return this.isAnyKeptBack ? undefined : untold[0];
   }
+}
+
+const ADDRESSES_REFUSED: MailFailure = {
+  stopped: 'addresses-refused',
+  reason: 'the mail server refuses the address of one letter after another',
+};
+
+const REFUSED_IN_A_ROW = {
+  stopped: 'interrupted',
+  reason: 'the mail server refused several letters in a row',
+  letter: 'untouched',
+} as const;
+
+const ENDED_AFTER_ALL: MailFailure = {
+  stopped: 'interrupted',
+  reason: 'upstream ended with an error after the last letter had its result',
+};
+
+/** When upstream counted another number of letters than it wrote down. */
+function whatItMeans(failure: SendingFailure, told: number): SendingFailure {
+  if (failure.recorded < told || failure.stopped === 'disk-full') {
+    return { ...failure, letter: 'unclear' };
+  }
+  return {
+    ...failure,
+    stopped: 'disk-full',
+    reason: 'upstream could not save what became of a letter',
+    letter: 'unclear',
+  };
 }
 
 const isFirstLetter = ({ followUp }: LetterId): boolean => followUp === undefined;

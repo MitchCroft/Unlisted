@@ -357,9 +357,10 @@ export interface SendResult {
   /** In the order they went. */
   readonly sent: readonly LetterId[];
   /**
-   * The mail server refused the address, and upstream took that to mean that it does not exist. This also
-   * names what else waited for the same request. None of it waits any more, and the request goes on as a
-   * form if the company has one.
+   * The mail server refused the address: it does not exist, or the mail server refuses by its own rules.
+   * Upstream always takes it for the first. This also names what else waited for the same request. None of
+   * it waits any more. If there is a page of the company on record, the request goes on as a form, although
+   * that page often is none.
    */
   readonly bounced: readonly LetterId[];
   /**
@@ -372,7 +373,9 @@ export interface SendResult {
   readonly doubtfulBounces: readonly LetterId[];
   /**
    * The mail server did not take these. They still wait, with one exception: when a first letter goes,
-   * upstream also counts the follow-ups of its request as sent that the mail server refused before.
+   * upstream also counts the follow-ups of its request as sent that the mail server refused before. The
+   * letter in `stoppedAt` is not among them. When it failed and could not name that letter, it can be one
+   * of these.
    */
   readonly refused: readonly LetterId[];
   /** First letters that wait for the person to accept the warning. If there are any, nothing went. */
@@ -394,8 +397,9 @@ export interface SendResult {
   /**
    * The letter that it was at when it stopped, if that is known. It still waits. With
    * `mayHaveGone: 'one'` it is the one that may have gone. It is left out when the trouble was not with
-   * one letter, for example a wrong password. Letters go in the same order each time, so the next send comes to this one again. If it
-   * stops there each time, the others go once the person leaves this one out or sends it by hand.
+   * one letter, for example a wrong password. Letters go in the same order each time, so the next send
+   * comes to this one again. If it stops there each time, the others go once the person leaves this one
+   * out or sends it by hand.
    */
   readonly stoppedAt?: LetterId;
 }
@@ -444,6 +448,12 @@ export type MailProblem =
   /** The person's mail provider takes no more letters for now. */
   | 'sending-limit'
   /**
+   * The mail server does not take the letter in `stoppedAt` for now, and named no limit. That can be about
+   * its address, for example when the domain cannot be found, or about the mail server's own rules. The
+   * letter still waits.
+   */
+  | 'refused-for-now'
+  /**
    * The mail server cannot send to the address of the letter in `stoppedAt`, or, when that is left out,
    * from the person's own.
    */
@@ -469,7 +479,10 @@ export type MailProblem =
    * of its own. As with every other reason, only a person starts it again.
    */
   | 'mailbox-not-read'
-  /** Any other reason, or it was cut off. */
+  /**
+   * Any other reason, or it was cut off. This is also the reason when the mail server refused three letters
+   * in a row for their text. They are in `refused`, and go last from then on, so the next send gets further.
+   */
   | 'interrupted';
 
 export type UpstreamProblem =

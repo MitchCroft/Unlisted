@@ -435,11 +435,11 @@ Schedule: per person, default weekly, with a Run now button. Upstream writes 20 
 3. Upstream's `send` sends everything waiting, so the app must leave only approved items queued at that moment. Because jobs are serialised per person, nothing new can arrive between review and send.
 4. Approval triggers `send_approved`. A failure is reported without marking anything sent.
 
-**How approved letters go.** The adapter sends them in batches of 10 first letters. All answers, notices and reminders go with the first batch, because upstream cannot hold them back. If the mail server refuses one of those for its text, the rest goes in one batch, because every batch would try it again.
+**How approved letters go.** The adapter sends them in batches of 10 first letters. All answers, notices and reminders go with the first batch, because upstream cannot hold them back. If the mail server refuses one of those for its text, each further batch tries it once more, after all others. That is a nuisance, but one large batch could lose all its letters to a mail server that begins to refuse everyone. Upstream ends a batch after three such refusals in a row. If other letters did not have their turn by then, the send ends, and the next one gets further, because refused letters go last.
 
 - **Before each batch** it checks that the job still has the person, that what waits is exactly what was approved, word for word, and that there is room to record what goes. Without room, upstream would send the same letter again with every further send (#240). If one of these is not so, nothing more goes.
-- **The mail server has to take a letter first.** Until then, and after each address that it refuses, a batch has one first letter. Upstream takes almost every refusal for a missing address, takes that letter off its queue for good and keeps no word of the reason. So a mail server that refuses everyone, for example because it does not accept the person's own address, would use up all letters. The job ends when no letter was taken yet, or when two addresses in a row were refused. The result names the letters whose address may well exist. The app cannot bring those back: for nearly all companies the person can use the company's own form.
-- **The first failure ends the job, and nothing is sent again by itself.** The person decides whether to send the rest.
+- **The mail server has to take a letter first.** Until then, and after each address that it refuses, a batch has one first letter. Upstream takes almost every refusal for a missing address, takes that letter off its queue for good and keeps no word of the reason. So a mail server that refuses everyone, for example because it does not accept the person's own address, would use up all letters. The job ends when no letter was taken yet, or when two addresses in a row were refused. The result names the letters whose address may well exist: two or more refused in a row, or none taken at all. A single one between letters that went is not among them. The app cannot bring any of them back. The person can use the page that is on record for the company, but often that is only its front page or its privacy policy. The first try also takes all reminders, answers and notices that wait along, which can be nearly everything. #350 is to close that: before the first letter, the app asks the mail server whether it takes the sender.
+- **The first failure ends the job, and nothing is sent again by itself.** The person decides whether to send the rest. An error that comes after each letter of a batch had its result is no such failure: one when the connection ends, or three refusals in a row of letters that were refused before.
 - **The result comes from what upstream recorded,** not from its answer. If the connection or the job was lost in the middle of a letter, or upstream could not save, nobody knows whether that letter went. The result then says so and, where it can, names the letter: sending again could mean that the broker gets it twice.
 - **Reading replies** works the same way: one try, a reason if it fails, and what changed is taken from the record. If upstream was cut off after it saved, the result also says for how much other mail the person should look in their own mailbox.
 
@@ -456,7 +456,7 @@ After each `read_replies`, the adapter compares the person's state before and af
 | `wants_details` | The broker asked for more details. | Approve the drafted answer |
 | `click_link` | The broker wants a link clicked. The app never clicks it. Explain how to check where it goes. | Mark handled |
 | `unclear` | Show the stored reply and ask what it means. | Pick a meaning, which runs `teach` |
-| `bounced` | The address is dead. | Use form if one exists, otherwise mark closed |
+| `bounced` | The mail server refused the address: it does not exist, or the mail server refuses by its own rules. | Use form if one exists, otherwise mark closed |
 | `refused` twice | Final notice drafted, then regulator steps shown. | Approve notice, later follow the complaint guide |
 | `done`, `no_record` | "They say deleted" or "they say they hold nothing". For `done` from the person's own phone company: "They say it is done", because that letter asks the company to keep the account. | None. Rechecks happen later. |
 
@@ -515,7 +515,7 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 | Needs escalation | `refused` | Refused twice | Approve the final notice, or send it where it goes by hand only, then follow the complaint guide |
 | Needs escalation | `id_wall` | Their only form demands ID | Follow the complaint guide |
 | Needs escalation | A waiting request, more than 14 days after its reminder went, where the place has a regulator | No result after the reminder | Follow the complaint guide |
-| Closed | `bounced` | Their email address does not work | Use the form if one exists, otherwise nothing more can be done |
+| Closed | `bounced` | Your letter could not be delivered | Use the form if one exists, otherwise nothing more can be done |
 
 Each waiting request has a note that says what happens next. Upstream reminds **once**.
 

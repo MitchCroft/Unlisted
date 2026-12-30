@@ -288,12 +288,14 @@ describe('[consent-send-queue] what became of each letter', () => {
     // Every call takes all answers along.
     expect(sends(scripted).map(({ limit }) => limit)).toEqual(['1', '10', '10', '4']);
     const again = tried.filter((name, at) => tried.indexOf(name) !== at);
-    expect(again).toEqual(Array.from({ length: 3 }, () => expect.stringContaining(answer)));
+    expect(again).toEqual(
+      Array.from({ length: 3 }, () => expect.stringContaining(answer) as string),
+    );
   });
 
   it('names a letter as sent, and no longer as refused, when a later call took it', async () => {
     let refusals = 0;
-    const scripted = withFirstLetters(12, {
+    const scripted = withFirstLetters(11, {
       fdb_send: sending(({ followUp }) => {
         if (followUp !== 'answer-wants_id' || refusals > 0) return 'taken';
         refusals += 1;
@@ -302,7 +304,7 @@ describe('[consent-send-queue] what became of each letter', () => {
     });
     const result = await send(scripted);
     expect(result).toMatchObject({ refused: [], mayHaveGone: 'none' });
-    expect(result.sent).toHaveLength(15);
+    expect(result.sent).toHaveLength(14);
     // Last, as it went.
     expect(result.sent.at(-1)).toMatchObject({ followUp: 'answer-wants_id' });
   });
@@ -434,26 +436,65 @@ describe('[failure-contract] three letters in a row that the mail server refuses
     ]);
   });
 
-  it("are in nobody's way either when there are more of them, and the end says that not all were tried", async () => {
-    const scripted = withFirstLetters(25, { fdb_send: answersRefused });
+  it.each([
+    undefined,
+    // The mail server's answer to the end of the connection takes the place of what upstream says.
+    'Your email provider stopped sending: it limits how many emails you may send, and said "4.3.2 marker". That email did not go out.',
+    "That did not work: (502, b'5.5.2 marker')",
+  ])(
+    "are in nobody's way either when there are more of them, and the end says that not all were tried, with the last words %s",
+    async (words) => {
+      const scripted = withFirstLetters(25, {
+        fdb_send: sending(({ followUp }) => (followUp === undefined ? 'taken' : 'not now'), words),
+      });
+      const { waiting } = await recordOf(scripted);
+      const [first] = waiting;
+      scripted.edit((state) => {
+        for (const label of ['answer-other', 'answer-wants_form']) {
+          state.mail.push({ ...state.mail[0], ref: first?.ref, label });
+        }
+      });
+      refusedBefore(
+        scripted,
+        waiting.slice(0, 3).map(({ ref }) => ref),
+      );
+      const result = await send(scripted);
+      expect(result.sent).toHaveLength(25);
+      expect(result.refused).toHaveLength(3);
+      expect(result).toMatchObject({ stopped: 'interrupted', mayHaveGone: 'none' });
+      expect(result).not.toHaveProperty('stoppedAt');
+      // The last one is for the two that never had their turn, and they do not get it.
+      expect(limitsOf(scripted)).toEqual(['1', '10', '10', '4', '1']);
+      expect(problems(scripted)).toContainEqual({
+        level: 'warn',
+        message: 'Sending mail stopped',
+        fields: { failure: 'interrupted', reason: IN_A_ROW },
+      });
+    },
+  );
+
+  it('end the send when a connection is lost after them, because then the next one may have gone', async () => {
+    const scripted = withFirstLetters(25, {
+      fdb_send: sending(
+        ({ followUp }) => (followUp === undefined ? 'taken' : 'not now'),
+        'It failed: Server not connected',
+      ),
+    });
     const { waiting } = await recordOf(scripted);
-    const [first] = waiting;
+    const answers = waiting.slice(0, 3);
     scripted.edit((state) => {
-      for (const label of ['answer-other', 'answer-wants_form']) {
-        state.mail.push({ ...state.mail[0], ref: first?.ref, label });
-      }
+      state.mail.push({ ...state.mail[0], ref: answers[2]?.ref, label: 'answer-other' });
     });
     refusedBefore(
       scripted,
-      waiting.slice(0, 3).map(({ ref }) => ref),
+      answers.map(({ ref }) => ref),
     );
-    const result = await send(scripted);
-    expect(result.sent).toHaveLength(25);
-    expect(result.refused).toHaveLength(3);
-    expect(result).toMatchObject({ stopped: 'interrupted', mayHaveGone: 'none' });
-    expect(result).not.toHaveProperty('stoppedAt');
-    // The last one is for the two that never had their turn, and they do not get it.
-    expect(limitsOf(scripted)).toEqual(['1', '10', '10', '4', '1']);
+    expect(await send(scripted)).toMatchObject({
+      stopped: 'server-unreachable',
+      mayHaveGone: 'one',
+      stoppedAt: { ref: answers[2]?.ref, followUp: 'answer-other' },
+    });
+    expect(limitsOf(scripted)).toEqual(['1']);
   });
 
   it('do not end the send when they were the last of a batch, and do when the next one goes the same way', async () => {
@@ -565,6 +606,7 @@ describe('[failure-contract] a letter that was refused for its text and then tri
 });
 
 describe('[failure-contract] a mail server that answers the end of the connection with an error', () => {
+  const AFTER_ALL = 'upstream ended with an error after the last letter had its result';
   const AT_THE_END = [
     'Your email provider stopped sending: it limits how many emails you may send, and said "4.3.2 marker".',
     "That did not work: (502, b'5.5.2 marker')",
@@ -586,7 +628,15 @@ describe('[failure-contract] a mail server that answers the end of the connectio
       });
       expect(limitsOf(scripted)).toEqual(['1', '10', '10', '4']);
       // Once, and not with each batch.
-      expect(problems(scripted)).toMatchObject([{ level: 'warn', message: WENT_ON }]);
+      const [, code] = /\((\d+), /.exec(words) ?? [];
+      const fields = { failure: 'interrupted', reason: AFTER_ALL };
+      expect(problems(scripted)).toEqual([
+        {
+          level: 'warn',
+          message: WENT_ON,
+          fields: code === undefined ? fields : { ...fields, code: Number(code) },
+        },
+      ]);
       expect(scripted.logger.contains('marker')).toBe(false);
     },
   );
