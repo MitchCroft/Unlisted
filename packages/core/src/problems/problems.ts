@@ -13,6 +13,9 @@ export const PROBLEM_CODES = {
   // Anything without a code of its own. The log entry says where it happened.
   'APP-01': 'Something went wrong that has no code of its own',
 
+  // The list of brokers that letters are written from.
+  'BROKERS-01': 'The newest list of data brokers cannot be fetched',
+
   // The database while the app runs.
   'DATABASE-01': 'Postgres does not let Unlisted set the isolation level',
 

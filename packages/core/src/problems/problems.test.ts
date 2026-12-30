@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { UpstreamError } from '../ports/upstream.js';
 import { PROBLEM_CODES, ProblemError, problemCodeOf } from './problems.js';
 
 const codes = Object.keys(PROBLEM_CODES);
@@ -12,6 +13,7 @@ const sentences = Object.values(PROBLEM_CODES);
  */
 const KNOWN = [
   'APP-01: Something went wrong that has no code of its own',
+  'BROKERS-01: The newest list of data brokers cannot be fetched',
   'DATABASE-01: Postgres does not let Unlisted set the isolation level',
   'START-01: A setting that Unlisted needs is missing',
   'START-02: A file that a setting names cannot be read',
@@ -68,6 +70,14 @@ describe('[error-codes] an error with a code', () => {
   it('can be of a more specific class', () => {
     class MadeUpError extends ProblemError {}
     expect(problemCodeOf(new MadeUpError('START-01', 'made-up message'))).toBe('START-01');
+  });
+
+  it('can be a failure of upstream, which has the general code when nobody gave it one', () => {
+    const message = 'made-up message';
+    const error = new UpstreamError('not-finished', message, 'BROKERS-01');
+    expect(error).toMatchObject({ name: 'UpstreamError', problem: 'not-finished', message });
+    expect(problemCodeOf(error)).toBe('BROKERS-01');
+    expect(problemCodeOf(new UpstreamError('not-finished', message))).toBe('APP-01');
   });
 
   it.each([
