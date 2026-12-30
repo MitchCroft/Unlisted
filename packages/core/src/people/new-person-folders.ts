@@ -1,7 +1,8 @@
+import { describeError } from '../errors/describe-error.js';
 import type { Logger } from '../ports/logger.js';
 import { PersonFolderError, type PersonFolders } from '../ports/person-folders.js';
 import type { PersonRepository } from '../ports/person-repository.js';
-import { describeError, makeFolderOnce } from './person-folder.js';
+import { makeFolderOnce } from './person-folder.js';
 
 /**
  * Finishes the people whom the app was adding when it stopped: they are saved, and have no folder yet.

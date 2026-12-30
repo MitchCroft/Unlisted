@@ -1,5 +1,6 @@
 import type { PersonId, RequestRef } from '../ids.js';
 import type { KeptLetter, KnownRequest, RequestSummary } from '../requests/request.js';
+import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
 import type { WaitingLetter } from './upstream.js';
 
 /** A stored value that is damaged: where it is, and never what it is. */
@@ -17,12 +18,16 @@ export interface DamagedRequest extends Damage {
 }
 
 /** Something stored about the requests of a person is damaged. Holds no stored value. */
-export class UnreadableRequestError extends Error {
+export class UnreadableRequestError extends DatabaseError {
+  readonly code = UNREADABLE_VALUE;
+  readonly place: string;
+
   constructor(
     readonly personId: PersonId,
     readonly damage: Damage,
   ) {
     super('What is stored about a request cannot be read');
+    this.place = damage.place;
   }
 }
 
