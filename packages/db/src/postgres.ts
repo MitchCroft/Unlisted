@@ -21,6 +21,7 @@ import {
   type RecordedMigrations,
   type VersionRow,
 } from './migrations.js';
+import { warnIfChangesCanBeLost } from './postgres-durability.js';
 import { PostgresQueryError, connectionTimeout, keepValuesOutOfErrors } from './postgres-errors.js';
 import * as schema from './schema/postgres.js';
 
@@ -60,6 +61,10 @@ export interface PostgresPrepareOptions {
    * data itself, so without this step a database that already holds data is not migrated.
    */
   readonly backup?: () => Promise<void>;
+  /** Hears when Postgres is set to lose its last changes. */
+  readonly logger?: Logger;
+  /** How long to wait for the answer about that. Tests pass a shorter time. */
+  readonly settingLimitMs?: number;
 }
 
 /** Any fixed number will do, as long as every version of the app uses the same one. */
@@ -180,7 +185,7 @@ export async function preparePostgres(
 ): Promise<PostgresAppDatabase> {
   const migrationsFolder = options.migrationsFolder ?? migrationsFolderFor('postgres');
   // The history is read inside the lock, so a start that had to wait sees what the other one did.
-  await connection.exclusively(async ({ db }) => {
+  const upgrade = async ({ db }: MigrationSession): Promise<void> => {
     keepValuesOutOfErrors(db);
     const plan = planMigrations(migrationsFolder, await recordedMigrations(db));
     if (plan.pending.length === 0) return;
@@ -205,6 +210,13 @@ export async function preparePostgres(
           'database is as it was',
         error,
       );
+    }
+  };
+  await connection.exclusively(async (session) => {
+    await upgrade(session);
+    // Here, because this needs no other connection, and this one is closed afterwards in any case.
+    if (options.logger !== undefined) {
+      await warnIfChangesCanBeLost(session.db, options.logger, options.settingLimitMs);
     }
   });
   const { db } = connection;
