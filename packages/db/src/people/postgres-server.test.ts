@@ -213,6 +213,38 @@ describe.skipIf(serverUrl === undefined)(
       },
     );
 
+    it.each(['read committed', 'repeatable read'])(
+      '[consent] never writes to more companies for details that change at the same moment (%s)',
+      async (isolation) => {
+        await withProcesses(async (...databases) => {
+          const [one, two, three] = databases.map(
+            createPersonRepository,
+          ) as Three<PersonRepository>;
+          const { profile } = newPerson(ann);
+          const places = [profile, { ...profile, country: 'Canada', place: 'canada_other' }];
+          await one.add(newPerson(ann, { owner: owner.accountId }));
+          const wider = { startingSet: 'all', workContacts: true } as const;
+          for (let round = 1; round <= ROUNDS; round += 1) {
+            const moved = places[round % 2] ?? profile;
+            const [, isMoved, isNamed] = await Promise.all([
+              two.changeSettings(ann, wider, round),
+              one.changeProfile(ann, round, { profile: moved }),
+              three.changeSettings(ann, { displayName: `Name ${String(round)}` }),
+            ]);
+            expect([isMoved, isNamed]).toEqual(['saved', true]);
+            expect(await three.find(ann)).toEqual({
+              ...newPerson(ann, { profile: moved, displayName: `Name ${String(round)}` }),
+              owner: undefined,
+              // They were saved before the move, or not at all.
+              startingSet: 'people-search',
+              workContacts: false,
+              profileVersion: round + 1,
+            });
+          }
+        }, isolation);
+      },
+    );
+
     it.each(OLDER_VERSIONS)(
       '[migrations] keeps a consent and a share in an upgrade from version %i by several at once',
       async (version) => {
