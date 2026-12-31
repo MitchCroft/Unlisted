@@ -87,7 +87,7 @@ const withSteps = (repositories: Repositories): Repositories => ({
   sendings: stepsAround('sendings', repositories.sendings, step),
   requests: stepsAround('requests', repositories.requests, step),
   folderDetails: stepsAround('folderDetails', repositories.folderDetails, step),
-  credentials: stepsAround('credentials', repositories.credentials, step),
+  credentialRepository: stepsAround('credentials', repositories.credentialRepository, step),
   events: stepsAround('events', repositories.events, step),
 });
 
@@ -113,6 +113,7 @@ async function main(): Promise<void> {
   const worker = composeWorker({
     folders: adapters.createFolders(database.knownPeople),
     createGateway,
+    createMailboxTester: adapters.createMailboxTester,
     ...{ clock, timers, logger },
     ids: new RandomUuidGenerator(),
     access: new AccessService(database.accessRepository),

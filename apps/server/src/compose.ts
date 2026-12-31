@@ -79,7 +79,6 @@ import {
   createRequestRepository,
   createSendingRepository,
   createSessionRepository,
-  credentialRepositoryFor,
   databasePort,
   openDatabase,
   type DatabaseOptions,

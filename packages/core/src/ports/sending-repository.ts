@@ -32,7 +32,14 @@ export type ApproveResult =
   | { readonly result: 'approved' }
   /** Names the send that is on its way. */
   | { readonly result: 'on-their-way'; readonly sendId: SendId }
-  | { readonly result: Exclude<ApprovalDecision['result'], 'approved' | 'on-their-way'> };
+  /** These went before, as the person has said, and nobody has confirmed that they may arrive twice. */
+  | { readonly result: 'may-arrive-twice'; readonly letters: readonly LetterId[] }
+  | {
+      readonly result: Exclude<
+        ApprovalDecision['result'],
+        'approved' | 'on-their-way' | 'may-arrive-twice'
+      >;
+    };
 
 export interface SendingBegin {
   readonly jobId: JobId;
@@ -57,6 +64,8 @@ export type AnswerResult =
   | 'answered'
   /** The job of the send still waits or runs, so nobody has to say anything yet. */
   | 'on-their-way'
+  /** Only for `close-anyway`: a job waits or runs that tells upstream what went, and it may still work. */
+  | 'still-telling'
   /** One of the letters is not in doubt any more, or this cannot be said about it. */
   | 'look-again';
 
@@ -75,8 +84,16 @@ export interface SendingRepository {
   /**
    * Saves the approval, a `send_approved` job for it and the entry of the audit trail. An approval counts
    * once, and a person has one unfinished send at most: whatever comes second saves nothing.
+   *
+   * Nor does one that lets a letter go whose question was closed with `close-anyway` (`wentBefore`), unless
+   * that very letter is in `mayArriveTwice`. That is looked at here, in the step that saves it.
    */
-  approve(approval: Approval, job: JobToQueue, entry: NewAuditEntry): Promise<ApproveResult>;
+  approve(
+    approval: Approval,
+    job: JobToQueue,
+    entry: NewAuditEntry,
+    mayArriveTwice?: readonly LetterId[],
+  ): Promise<ApproveResult>;
 
   /** Fails with an `UnreadableSendingError` when it is damaged, like the next two. */
   find(personId: PersonId, sendId: SendId): Promise<StoredSending | undefined>;
@@ -115,7 +132,8 @@ export interface SendingRepository {
   /**
    * Saves what the person says about letters in doubt. When they went or count as sent, they are kept as
    * letters that went, and an `act` job with `mark-sent` and no letters is queued: it has to tell upstream
-   * about every letter that is `to-mark`. Saves nothing when the answer does not fit one of the letters.
+   * about every letter that is `to-mark`. Saves nothing when the answer does not fit one of the letters, and
+   * no `close-anyway` while a job of the kind `act` waits or runs for the person.
    */
   answer(
     personId: PersonId,

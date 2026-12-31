@@ -21,7 +21,8 @@ import type { OpenJobs } from '../ports/open-jobs.js';
 import type { Timers } from '../ports/timers.js';
 import { mailProblemCode } from '../problems/mail-problems.js';
 import type { ProblemCode } from '../problems/problems.js';
-import { MOST_REFUSED, NOT_TESTED, readMailTest, storeMailTest } from './mail-test-result.js';
+import { connectedSettings, needsPassword, settingsOf } from './connected-mailbox.js';
+import { NOT_TESTED, readMailTest, storeMailTest } from './mail-test-result.js';
 import { MailboxTries } from './mailbox-tries.js';
 
 /** Puts the test of a mailbox into the queue. `JobQueue` does. */
@@ -112,12 +113,7 @@ export class Mailboxes {
   /** Whether the mailbox that is saved now has passed its test. Ask it once somebody may see the person. */
   async isConnected(personId: PersonId): Promise<boolean> {
     const mailbox = await this.only(personId);
-    return (
-      mailbox !== undefined &&
-      settingsOf(mailbox) !== undefined &&
-      !needsPassword(mailbox) &&
-      readMailTest(mailbox.lastTest).state === 'passed'
-    );
+    return mailbox !== undefined && connectedSettings(mailbox) !== undefined;
   }
 
   /** Saves the settings and the password together, in place of what was there, and starts a test. */
@@ -385,15 +381,6 @@ function lastTest(
     ...(names.length === 0 ? {} : { mailboxesNotFound: names }),
   };
 }
-
-const settingsOf = ({ settings }: MailConnection): MailSettings | undefined => {
-  const checked = checkMailSettings(settings);
-  return checked.ok ? checked.settings : undefined;
-};
-
-/** The stored one does not open, is gone, or was refused so often that it is not tried again. */
-const needsPassword = ({ secretState, lastTest: stored }: MailConnection): boolean =>
-  secretState !== 'stored' || readMailTest(stored).refused >= MOST_REFUSED;
 
 /** The page sends the settings in a field of that name. */
 const inSettings = ({ field, message }: FieldProblem): FieldProblem => ({

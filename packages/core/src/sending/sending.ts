@@ -100,8 +100,8 @@ export const ANSWERS = [
   'count-as-sent',
   /**
    * After "It went" or "Count it as sent", when the job that tells upstream has failed: the letter counts
-   * as gone all the same. Upstream still has it waiting, so it comes up for review again, and only a new
-   * approval could send it.
+   * as gone all the same. Upstream still has it waiting, so it comes up for review again. It cannot be
+   * approved then unless the person says that it may arrive twice (`wentBefore`).
    */
   'close-anyway',
 ] as const;
@@ -114,7 +114,7 @@ export const WHY_NOT_NOW = [
   /** What is stored of it is not what was saved. */
   'damaged',
   'no-such-person',
-  /** Whoever approved may not send for this person, or not any more. */
+  /** Whoever approved may not send for this person, or not any more, or an admin disabled their account. */
   'not-allowed',
   'no-consent',
   /** Another agreement counts now than the one that it stands for. */
@@ -140,6 +140,8 @@ export type SendStop =
   | 'not-set-aside'
   /** Nothing may go any more today (`lettersToday`), so nothing went. */
   | 'daily-limit'
+  /** The time that a job has was running out. What had not gone still waits, and none is in doubt. */
+  | 'time-limit'
   /** The job ended or was lost without a result. */
   | 'cut-off';
 

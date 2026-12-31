@@ -12,8 +12,9 @@ export interface OpenedMailbox {
 export interface MailboxesToSendFrom {
   /**
    * The mailbox that somebody approved, by its `mailboxFingerprint`. Undefined when the person has none any
-   * more that is the same, or its password is gone or cannot be opened. Settings and password are from one
-   * moment, so a password never goes to another server than the one that it was typed in for.
+   * more that is the same, its password is gone or cannot be opened, or it has not passed its test as it is
+   * saved now. Settings, password and test are from one moment, so a password never goes to another server
+   * than the one that it was typed in for, and none is tried that was refused.
    */
   open(personId: PersonId, fingerprint: string): Promise<OpenedMailbox | undefined>;
 }

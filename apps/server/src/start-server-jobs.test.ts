@@ -12,11 +12,11 @@ import {
   fingerprintOf,
   JOB_KINDS,
   PersonFolderError,
-  Secret,
   Sendings,
   SESSION_ADDRESS,
   whatToAct,
   whyJobFailed,
+  type Account,
   type Actor,
   type JobKind,
   type LetterInDoubt,
@@ -32,6 +32,7 @@ import {
   FakeTimers,
   FakeUpstreamGateway,
   RecordingLogger,
+  SignInSetup,
 } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as App from './app.js';
@@ -75,10 +76,16 @@ afterEach(async () => {
 /** Ann, whose folder is not there yet, and everything around the server in memory. */
 async function world(settings: Environment = {}) {
   const steps: string[] = [];
+  const signIn = new SignInSetup();
+  const setOwner = (status: Account['status']): void => {
+    const { accountId: id, role } = owner;
+    signIn.data.accounts.set(id, { id, role, status, displayName: 'Ann', email: 'a@example.org' });
+  };
+  setOwner('active');
   const repositories = fakeRepositories(() => {
     steps.push('the database is closed');
     return Promise.resolve();
-  });
+  }, signIn);
   const events = new FakeEventRepository(repositories.accessRepository, [owner]).addPerson(ann);
   const database: OpenRepositories = { ...repositories, events };
   await database.people.add({
@@ -191,6 +198,7 @@ async function world(settings: Environment = {}) {
     messages,
     parts,
     queue,
+    setOwner,
     start,
     steps,
     timers,
@@ -501,6 +509,19 @@ describe('[review-approve] a server with letters that somebody approved', () => 
     await timers.advance(2 * POLL_MS);
     expect(await waiting()).toEqual([]);
     expect(upstream.delivered).toHaveLength(2);
+  });
+
+  it('sends nothing for somebody whose account an admin has disabled since', async () => {
+    const { approve, database, setOwner, timers, upstream } = await withLetters();
+    expect(await approve()).toBe('approved');
+    setOwner('disabled');
+    await timers.advance(3 * POLL_MS);
+    expect(upstream.delivered).toEqual([]);
+    expect((await database.sendings.findLast(ann))?.ended?.stopped).toBe('not-allowed');
+    // It was used up, so nothing goes either once the account is enabled again.
+    setOwner('active');
+    await timers.advance(3 * POLL_MS);
+    expect(upstream.delivered).toEqual([]);
   });
 
   it('counts the letters of a day by LETTERS_A_DAY, and tells the job which are left out', async () => {

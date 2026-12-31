@@ -719,7 +719,12 @@ export function describeSendingRepositoryContract(
           const others = TO_SEND.filter((each) => each !== letter);
           const answer = says('did-not-go', others);
           await harness.sendings.answer(ann, answer, jobOf(8), answeredEntry('did-not-go'));
-          await harness.sendings.answer(ann, says('went', [letter]), jobOf(2), answeredEntry('went'));
+          await harness.sendings.answer(
+            ann,
+            says('went', [letter]),
+            jobOf(2),
+            answeredEntry('went'),
+          );
           await run(2);
           await finish(2);
           expect(await closes([letter])).toBe('answered');
@@ -738,7 +743,12 @@ export function describeSendingRepositoryContract(
 
         it('can be closed only when no job is open that tells upstream', async () => {
           await cutOffSend();
-          await harness.sendings.answer(ann, says('went', [FIRST]), jobOf(2), answeredEntry('went'));
+          await harness.sendings.answer(
+            ann,
+            says('went', [FIRST]),
+            jobOf(2),
+            answeredEntry('went'),
+          );
           const actions = await auditActions();
           expect(await closes()).toBe('still-telling');
           await run(2);
@@ -762,7 +772,9 @@ export function describeSendingRepositoryContract(
           expect(await approveWith(3, [SECOND, REMINDER])).toEqual(refused);
           expect(await harness.sendings.find(ann, send(3))).toBeUndefined();
           expect(await harness.jobs.find(ann, jobOf(3).id)).toBeUndefined();
-          expect((await auditActions()).filter((each) => each === 'batch-approved')).toHaveLength(1);
+          expect((await auditActions()).filter((each) => each === 'batch-approved')).toHaveLength(
+            1,
+          );
           // Nobody else has anything to do with it.
           const forBen = approvalOf(4, await listVersion(ben), { personId: ben });
           expect(await harness.sendings.approve(forBen, jobOf(4), approvedEntry(ben))).toEqual({

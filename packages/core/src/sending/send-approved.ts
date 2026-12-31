@@ -1,12 +1,13 @@
-import type { AccessService } from '../access/authorise.js';
+import type { AccessDecision, AccessService } from '../access/authorise.js';
 import { asAuditEntryId, type NewAuditEntry } from '../audit/audit-entry.js';
 import { describeError } from '../errors/describe-error.js';
-import type { PersonId } from '../ids.js';
+import type { AccountId, PersonId } from '../ids.js';
 import { jobFailureOf, type JobFailure } from '../jobs/job-failure.js';
 import type { JobHandler, JobHold, JobResult } from '../jobs/job-handler.js';
 import type { Job } from '../jobs/job.js';
 import { chosenCompanies } from '../people/chosen-companies.js';
 import type { Person } from '../people/person.js';
+import type { AccountRepository } from '../ports/account-repository.js';
 import type { Clock } from '../ports/clock.js';
 import { DatabaseError } from '../ports/database-error.js';
 import type { FolderDetails } from '../ports/folder-details.js';
@@ -52,6 +53,7 @@ export interface SendApprovedParts {
   >;
   readonly people: Pick<PersonRepository, 'find'>;
   readonly access: Pick<AccessService, 'authorise'>;
+  readonly accounts: Pick<AccountRepository, 'find'>;
   readonly folderDetails: Pick<FolderDetails, 'versionIn'>;
   readonly requests: Pick<RequestRepository, 'load'>;
   readonly mailboxes: MailboxesToSendFrom;
@@ -62,6 +64,13 @@ export interface SendApprovedParts {
   readonly ids: IdGenerator;
   readonly logger: Logger;
 }
+
+/**
+ * So long after a job was started, the app begins no other call of upstream for it. A job is told to stop
+ * after 30 minutes (`JOB_LIMITS` in packages/jobs), and a letter that is on its way then is in doubt. One
+ * call has at most 10 first letters, and may take 7 minutes.
+ */
+export const NO_CALL_AFTER_MS = 20 * 60_000;
 
 const NOTHING_SENT: JobResult = { outcome: 'failed', failure: 'nothing-sent' };
 const NOTHING: SendResult = {
@@ -196,19 +205,16 @@ class OneSend {
 
   /** Asks everything anew. Throws the reason when something does not fit any more. */
   private async look(stage: SendingNow['stage']): Promise<Fits> {
-    const { access, folderDetails, gateway, hash, mailboxes, people, requests, sendings } =
-      this.parts;
+    const { folderDetails, gateway, hash, mailboxes, people, requests, sendings } = this.parts;
     const { personId } = this;
     const sending = await sendings.findByJob(personId, this.job.id);
     if (sending === undefined) throw new NotNow('no-such-person');
     const person = await people.find(personId);
-    // As a user: being an admin gives no right to send for anybody.
-    const actor = { accountId: sending.approvedBy, role: 'user' } as const;
     const mailbox = await mailboxes.open(personId, sending.mailbox);
     const now = {
       stage,
       person,
-      access: await access.authorise(actor, personId, 'manage'),
+      access: await this.accessOf(sending.approvedBy),
       folderVersion: await folderDetails.versionIn(personId),
       mailbox: mailbox?.fingerprint,
       listVersion: stage === 'start' ? ((await requests.load(personId))?.lettersVersion ?? '') : '',
@@ -222,6 +228,18 @@ class OneSend {
     if (person === undefined) throw new NotNow('no-such-person');
     if (mailbox === undefined) throw new NotNow('mailbox-changed');
     return { yes: answer.yes, person, login: mailbox.login, waiting: now.waiting };
+  }
+
+  /**
+   * What whoever approved may do now. Somebody whose account an admin disabled may do nothing: until the
+   * owner of the app decides otherwise, what they approved does not go either.
+   */
+  private async accessOf(accountId: AccountId): Promise<AccessDecision> {
+    const { access, accounts } = this.parts;
+    // As a user: being an admin gives no right to send for anybody.
+    const decision = await access.authorise({ accountId, role: 'user' }, this.personId, 'manage');
+    if (!decision.allowed || (await accounts.find(accountId))?.status === 'active') return decision;
+    return { allowed: false, reason: 'no_access' };
   }
 
   /**
@@ -272,13 +290,21 @@ class OneSend {
     if (!(await this.hold.confirm())) return false;
     try {
       const { person } = await this.look('between');
-      if (!isFewer(chosenCompanies(person), chosen)) return true;
-      this.ended = 'not-chosen';
+      if (isFewer(chosenCompanies(person), chosen)) throw new NotNow('not-chosen');
+      if (this.isLate()) throw new NotNow('time-limit');
+      // Once more, because the look can take long, and somebody else may have the person by now.
+      return await this.hold.confirm();
     } catch (error) {
       if (!(error instanceof NotNow)) this.logError('Nobody could tell whether to go on', error);
       this.ended = error instanceof NotNow ? error.reason : 'interrupted';
     }
     return false;
+  }
+
+  private isLate(): boolean {
+    const { startedAt } = this.job;
+    const now = this.parts.clock.now();
+    return startedAt !== undefined && now.getTime() - startedAt.getTime() >= NO_CALL_AFTER_MS;
   }
 
   /** Something failed that gives no result. */

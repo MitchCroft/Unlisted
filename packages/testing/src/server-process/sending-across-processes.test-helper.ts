@@ -19,6 +19,7 @@ import {
   RunRecords,
   Secret,
   Sendings,
+  storeMailTest,
   type Actor,
   type MailSettings,
   type SendId,
@@ -103,7 +104,13 @@ export async function across(needs: Needs): Promise<Across> {
   const options = { url: databaseUrl, clock, timers, logger, appVersion: '0.0.0-test' };
   const repositories = await openRepositories(options);
   await addAccounts(options);
-  const { credentialRepository, folderDetails, jobRepository: jobs, people, requests } = repositories;
+  const {
+    credentialRepository,
+    folderDetails,
+    jobRepository: jobs,
+    people,
+    requests,
+  } = repositories;
   const { sendings } = repositories;
   const zoe = asPersonId(randomUUID());
   await people.add({
@@ -122,9 +129,16 @@ export async function across(needs: Needs): Promise<Across> {
   const ids = { newId: randomUUID };
   const store = new CredentialStore(credentialRepository, new AesGcmSecretBox(KEY), ids);
   const saved = { personId: zoe, id: undefined, kind: 'smtp', preset: undefined } as const;
-  await store.saveMailConnection({
+  const { id: mailboxId } = await store.saveMailConnection({
     ...{ ...saved, settings: { ...needs.mail }, secret: new Secret(PASSWORD) },
   });
+  // It passed its test. That job has tests of its own.
+  const { sealedSecret = '' } =
+    (await credentialRepository.findMailConnection(zoe, mailboxId)) ?? {};
+  const passed = storeMailTest({ state: 'passed', refused: 0 }, clock.now());
+  expect(await credentialRepository.recordMailTest(zoe, mailboxId, sealedSecret, passed)).toBe(
+    true,
+  );
   const access = new AccessService(repositories.accessRepository);
   const service = new Sendings({
     ...{ access, people, mailboxes: store, requests, sendings, hash, clock, ids },

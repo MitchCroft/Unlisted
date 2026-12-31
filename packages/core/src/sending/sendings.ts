@@ -1,9 +1,10 @@
 import type { AccessService, Actor } from '../access/authorise.js';
 import { asAuditEntryId } from '../audit/audit-entry.js';
+import type { MailConnection } from '../credentials/credential-store.js';
 import { asJobId, asSendId, type PersonId, type SendId } from '../ids.js';
+import { connectedSettings } from '../mailbox/connected-mailbox.js';
 import type { Clock } from '../ports/clock.js';
 import type { IdGenerator } from '../ports/id-generator.js';
-import type { MailConnectionDetails } from '../ports/credential-repository.js';
 import type { PersonRepository } from '../ports/person-repository.js';
 import type { RequestRepository } from '../ports/request-repository.js';
 import type {
@@ -30,7 +31,7 @@ export interface SendingsParts {
   readonly people: Pick<PersonRepository, 'find'>;
   /** `CredentialStore` has it. */
   readonly mailboxes: {
-    listMailConnections(personId: PersonId): Promise<readonly MailConnectionDetails[]>;
+    listMailConnections(personId: PersonId): Promise<readonly MailConnection[]>;
   };
   readonly requests: Pick<RequestRepository, 'load'>;
   readonly sendings: Pick<SendingRepository, 'approve' | 'answer' | 'find'>;
@@ -44,6 +45,15 @@ export interface ShownOnPage extends LetterId {
   readonly fingerprint: string;
 }
 
+/** One that is to go. */
+export interface ShownToSend extends ShownOnPage {
+  /**
+   * The person said of this very letter that it may arrive twice. It is asked only after an answer with
+   * `may-arrive-twice` that names the letter, and counts for this press alone.
+   */
+  readonly mayArriveTwice?: boolean;
+}
+
 /** What the page sends back when somebody presses "Send". */
 export interface WhatWasShown {
   /** `StoredRequests.lettersVersion`. */
@@ -51,7 +61,7 @@ export interface WhatWasShown {
   /** `Person.profileVersion`. */
   readonly profileVersion: number;
   /** `letters` and `setAside` together are every letter but those with `byHandOnly`. */
-  readonly letters: readonly ShownOnPage[];
+  readonly letters: readonly ShownToSend[];
   readonly setAside: readonly ShownOnPage[];
   /** The agreement that counted then, from `consentFingerprint`. */
   readonly consent: string;
@@ -68,7 +78,22 @@ export type SendResponse =
   | {
       readonly ok: false;
       readonly reason:
-        WhoMayNot | 'no-consent' | 'nothing-to-send' | 'look-again' | 'open-question';
+        | WhoMayNot
+        | 'no-consent'
+        | 'nothing-to-send'
+        | 'look-again'
+        | 'open-question'
+        /** It is the one that was shown, and has not passed its test, or needs another password. */
+        | 'mailbox-not-ready';
+    }
+  /**
+   * The person said before that these went, and closed the question although the removal tool still has them
+   * waiting. They go only when the person says so of each of them (`ShownToSend.mayArriveTwice`).
+   */
+  | {
+      readonly ok: false;
+      readonly reason: 'may-arrive-twice';
+      readonly letters: readonly LetterId[];
     }
   /** A second press. `sendId` is the send of the first. */
   | { readonly ok: false; readonly reason: 'on-their-way'; readonly sendId: SendId };
@@ -107,9 +132,10 @@ export class Sendings {
     // One that was given again since is another one. The person has not seen what it is about.
     const consent = consentFingerprint(person.consent, hash);
     const isKnown = isFingerprint(shown.mailbox) && shown.consent === consent;
-    if (!isKnown || !(await this.isConnected(personId, shown.mailbox))) {
-      return { ok: false, reason: 'look-again' };
-    }
+    const mailbox = isKnown ? await this.theMailbox(personId, shown.mailbox) : undefined;
+    if (mailbox === undefined) return { ok: false, reason: 'look-again' };
+    // The job asks the same once more, of what it reads together with the password.
+    if (connectedSettings(mailbox) === undefined) return { ok: false, reason: 'mailbox-not-ready' };
 
     const sendId = asSendId(ids.newId());
     const approval = {
@@ -137,6 +163,7 @@ export class Sendings {
           action: 'batch-approved',
           details: { letters: shown.letters.length },
         },
+        shown.letters.filter(({ mayArriveTwice }) => mayArriveTwice === true).map(idOf),
       ),
     );
     switch (saved.result) {
@@ -144,6 +171,8 @@ export class Sendings {
         return { ok: true, sendId };
       case 'on-their-way':
         return { ok: false, reason: 'on-their-way', sendId: saved.sendId };
+      case 'may-arrive-twice':
+        return { ok: false, reason: 'may-arrive-twice', letters: saved.letters };
       case 'no-such-person':
         return { ok: false, reason: 'no_such_person' };
       default:
@@ -176,10 +205,13 @@ export class Sendings {
     return result === 'answered' ? { ok: true } : { ok: false, reason: result };
   }
 
-  /** Whether this mailbox is still there as it was shown. */
-  private async isConnected(personId: PersonId, mailbox: string): Promise<boolean> {
+  /** The one that was shown. Undefined when it is not there any more, or is another one by now. */
+  private async theMailbox(
+    personId: PersonId,
+    fingerprint: string,
+  ): Promise<MailConnection | undefined> {
     const connections = await this.parts.mailboxes.listMailConnections(personId);
-    return connections.some((each) => connectionFingerprint(each, this.parts.hash) === mailbox);
+    return connections.find((each) => connectionFingerprint(each, this.parts.hash) === fingerprint);
   }
 
   private async refusal(actor: Actor, personId: PersonId): Promise<WhoMayNot | undefined> {
@@ -194,7 +226,7 @@ export class Sendings {
     { letters, setAside }: WhatWasShown,
   ): readonly ApprovedLetter[] | undefined {
     const parts = new Map<string, { readonly part: LetterPart; readonly fingerprint: string }>();
-    for (const { fingerprint, ...letter } of letters) {
+    for (const { fingerprint, mayArriveTwice: _, ...letter } of letters) {
       parts.set(letterName(letter), { part: 'send', fingerprint });
     }
     for (const { fingerprint, ...letter } of setAside) {

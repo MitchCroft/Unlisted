@@ -1,12 +1,13 @@
 import type { LetterId, UpstreamRecord } from '../ports/upstream.js';
 import type { KeptLetter } from '../requests/request.js';
 import { storable } from '../requests/stored-text.js';
-import type { SendingEnd } from './end-of-send.js';
+import { idOf, type SendingEnd } from './end-of-send.js';
 import type { SendingYes } from './may-be-sent.js';
 import {
   inDoubt,
   letterName,
   type Approval,
+  type ApprovedLetter,
   type InDoubt,
   type LetterInDoubt,
   type LetterState,
@@ -27,13 +28,39 @@ export interface BeforeApproval {
   readonly listVersion: string;
   /** Whether a letter of any send is in doubt, those of `unfinished` included. */
   readonly isAnyInDoubt: boolean;
+  /** Every letter of the person whose question somebody closed with `close-anyway`. */
+  readonly closed: readonly ClosedLetter[];
   /** The one send of the person that has not ended, and whether its job waits or runs. */
   readonly unfinished: { readonly isJobOpen: boolean } | undefined;
 }
 
+/** It went, or counts as sent, and upstream had it waiting all the same. */
+export type ClosedLetter = Pick<ApprovedLetter, 'ref' | 'followUp' | 'fingerprint'>;
+
+/**
+ * Of the letters that are to go, those that went before, as the person has said. Another first letter to
+ * the same company is the same one, whatever it says by now. A company can ask several times, so of a
+ * follow-up only the same words to the same address count.
+ */
+export const wentBefore = (
+  letters: readonly ApprovedLetter[],
+  closed: readonly ClosedLetter[],
+): readonly ApprovedLetter[] =>
+  letters.filter(
+    (letter) =>
+      letter.part === 'send' &&
+      closed.some(
+        (each) =>
+          letterName(each) === letterName(letter) &&
+          (letter.followUp === undefined || each.fingerprint === letter.fingerprint),
+      ),
+  );
+
 export interface ApprovalDecision {
   readonly result:
     | 'approved'
+    /** The person has said that `letters` went, and not that one of them may arrive twice. */
+    | 'may-arrive-twice'
     /** Letters are on their way already: a second press, or a second window. */
     | 'on-their-way'
     /** Nobody has said what became of an earlier letter. */
@@ -43,30 +70,43 @@ export interface ApprovalDecision {
     | 'no-such-person';
   /** The unfinished send has no job any more. It ends with this approval, as cut off. */
   readonly closesUnfinished: boolean;
+  /** Only with `may-arrive-twice`: those that nobody has confirmed. */
+  readonly letters: readonly LetterId[];
 }
 
 export function decideApproval(
   before: BeforeApproval,
-  { listVersion, profileVersion }: Pick<Approval, 'listVersion' | 'profileVersion'>,
+  {
+    letters,
+    listVersion,
+    profileVersion,
+  }: Pick<Approval, 'letters' | 'listVersion' | 'profileVersion'>,
+  /** The letters of which the person said, on this page, that they may arrive twice. */
+  mayArriveTwice: readonly LetterId[],
 ): ApprovalDecision {
   const { unfinished } = before;
   if (before.profileVersion === undefined) return no('no-such-person');
   if (unfinished?.isJobOpen === true) return no('on-their-way');
   if (before.isAnyInDoubt) {
-    return { result: 'open-question', closesUnfinished: unfinished !== undefined };
+    return { result: 'open-question', closesUnfinished: unfinished !== undefined, letters: [] };
   }
   const isSame =
     listVersion !== '' &&
     listVersion === before.listVersion &&
     profileVersion === before.profileVersion;
-  return isSame
-    ? { result: 'approved', closesUnfinished: unfinished !== undefined }
-    : no('look-again');
+  if (!isSame) return no('look-again');
+  const confirmed = new Set(mayArriveTwice.map(letterName));
+  const twice = wentBefore(letters, before.closed).filter(
+    (letter) => !confirmed.has(letterName(letter)),
+  );
+  if (twice.length > 0) return { ...no('may-arrive-twice'), letters: twice.map(idOf) };
+  return { result: 'approved', closesUnfinished: unfinished !== undefined, letters: [] };
 }
 
 const no = (result: ApprovalDecision['result']): ApprovalDecision => ({
   result,
   closesUnfinished: false,
+  letters: [],
 });
 
 export const cutOff = (at: Date, isBegun: boolean): SendEnded => ({
@@ -118,7 +158,7 @@ const AFTER_ANSWER: Readonly<Record<InDoubt, Readonly<Partial<Record<Said, Lette
     'send-again': 'waits',
     'count-as-sent': 'to-mark',
   },
-  // Once more, when the job that tells upstream has failed.
+  // Once more, when the job that tells upstream has failed. While it is open, nobody can close the question.
   'to-mark': { went: 'to-mark', 'count-as-sent': 'to-mark', 'close-anyway': 'went' },
 };
 

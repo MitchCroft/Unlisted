@@ -1,18 +1,24 @@
-import { FakeCredentialRepository, RecordingLogger, sendingWorld, testHash } from '@unlisted/testing';
+import {
+  FakeCredentialRepository,
+  RecordingLogger,
+  sendingWorld,
+  testHash,
+} from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { CredentialReader } from '../credentials/credential-reader.js';
 import { storeMailTest } from '../mailbox/mail-test-result.js';
+import type { StoredMailConnection } from '../ports/credential-repository.js';
 import { connectionFingerprint } from './fingerprints.js';
 import { StoredMailboxes } from './stored-mailboxes.js';
 
 const { MAILBOX, MAILBOX_ID, MAIL_SETTINGS, NOW, PASSED, PASSWORD, box, zoe } = sendingWorld;
 
-const stored = {
+const stored: StoredMailConnection = {
   ...{ id: MAILBOX_ID, personId: zoe, kind: 'smtp', preset: undefined, settings: MAIL_SETTINGS },
   ...{ lastTest: PASSED, sealedSecret: 'sealed' },
 };
 
-async function connected(more: Partial<typeof stored> = {}) {
+async function connected(more: Partial<StoredMailConnection> = {}) {
   const repository = new FakeCredentialRepository();
   await repository.addMailConnection({ ...stored, ...more });
   const reader = new CredentialReader(repository, box, new RecordingLogger());
@@ -39,14 +45,14 @@ describe('[mail-connection] the mailbox that letters go from', () => {
     ['passed after too many refusals', storeMailTest({ state: 'passed', refused: 2 }, NOW)],
     ['has a result that cannot be read', { at: NOW, result: 'passed' }],
   ])('is not opened when it %s', async (_what, lastTest) => {
-    const { mailboxes } = await connected({ lastTest: lastTest as typeof PASSED });
+    const { mailboxes } = await connected({ lastTest });
     expect(await mailboxes.open(zoe, MAILBOX)).toBeUndefined();
   });
 
   it('goes by what is read with the password, and not by the look before that', async () => {
     const { mailboxes, repository } = await connected();
     const find = repository.findMailConnection.bind(repository);
-    const meanwhile = async (more: Partial<typeof stored> & { lastTest?: typeof PASSED }) => {
+    const meanwhile = async (more: Partial<StoredMailConnection>) => {
       repository.findMailConnection = async (...given) => {
         await repository.replaceMailConnection({ ...stored, ...more });
         return find(...given);
@@ -55,9 +61,7 @@ describe('[mail-connection] the mailbox that letters go from', () => {
       await repository.replaceMailConnection(stored);
       return opened;
     };
-    expect(
-      await meanwhile({ lastTest: undefined as unknown as typeof PASSED }),
-    ).toBeUndefined();
+    expect(await meanwhile({ lastTest: undefined })).toBeUndefined();
     // Then the name is the one of the settings that would be used, so the send sees that it is another.
     const settings = { ...MAIL_SETTINGS, username: 'other@example.org' };
     const opened = await meanwhile({ settings });

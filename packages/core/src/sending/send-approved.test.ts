@@ -145,16 +145,8 @@ describe('[review-approve] the job that sends what was approved', () => {
       (it) => it.mailboxes.removeMailSecret(zoe, MAILBOX_ID),
     ],
     ['the password was saved anew and not tested yet', 'mailbox-changed', (it) => saveAnew(it)],
-    [
-      'the password was refused once',
-      'mailbox-changed',
-      (it) => saveAnew(it, refusedTimes(1)),
-    ],
-    [
-      'the password was refused twice',
-      'mailbox-changed',
-      (it) => saveAnew(it, refusedTimes(2)),
-    ],
+    ['the password was refused once', 'mailbox-changed', (it) => saveAnew(it, refusedTimes(1))],
+    ['the password was refused twice', 'mailbox-changed', (it) => saveAnew(it, refusedTimes(2))],
     ['the list is another one', 'list-changed', (it) => it.requests.addSent(zoe, [])],
     ['the removal tool has another letter', 'letters-differ', (it) => it.rewriteLetters()],
     ['whoever approved is not the owner any more', 'not-allowed', (it) => it.giveAway()],
