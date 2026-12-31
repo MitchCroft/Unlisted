@@ -1,0 +1,253 @@
+import { FIRST_LETTERS, retentionStep } from '@unlisted/core';
+import type {
+  PersonId,
+  Reply,
+  ReplyId,
+  ReplyList,
+  ReplyRepository,
+  RequestRef,
+  RetentionLook,
+  SeenMail,
+  StoppedKeeping,
+} from '@unlisted/core';
+import {
+  and,
+  count,
+  eq,
+  inArray,
+  isNotNull,
+  lt,
+  or,
+  sql,
+  type Column,
+  type SQL,
+} from 'drizzle-orm';
+import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
+import { inPortions } from '../requests/request-row.js';
+import * as schema from '../schema/sqlite.js';
+import {
+  HIGHEST_NUMBER,
+  contentColumns,
+  idsOf,
+  markOf,
+  marksOf,
+  replyRows,
+  toAge,
+  toList,
+  toReply,
+  toSwitch,
+  type SummaryValues,
+} from './reply-row.js';
+
+const { person, reply, seenMail } = schema;
+
+/**
+ * SQLite stores any type of value in any column, and Drizzle then fails for the whole query. So the
+ * columns are read as they are, and `reply-row.ts` checks each row by itself.
+ */
+const asStored = (column: Column): SQL => sql<unknown>`${column}`;
+
+const CONTENT = sql`(${reply.sender} is not null or ${reply.subject} is not null or ${reply.text} is not null)`;
+const SUMMARY = {
+  id: asStored(reply.id),
+  requestRef: asStored(reply.requestRef),
+  receivedAt: asStored(reply.receivedAt),
+  class: asStored(reply.class),
+  readAt: asStored(reply.readAt),
+  noContentBecause: asStored(reply.noContentBecause),
+  // Does not read the text itself.
+  hasAll: sql<unknown>`(${reply.sender} is not null and ${reply.subject} is not null and ${reply.text} is not null)`,
+};
+const WHOLE = {
+  ...SUMMARY,
+  sender: asStored(reply.sender),
+  subject: asStored(reply.subject),
+  text: asStored(reply.text),
+  isCut: asStored(reply.isCut),
+  hasAttachments: asStored(reply.hasAttachments),
+};
+const SWITCH = { keeps: asStored(person.keepsReplies) };
+/** SQLite's own number of a row. Nothing that is stored can damage it. */
+const ROWID = sql<number>`rowid`;
+
+export class SqliteReplyRepository implements ReplyRepository {
+  constructor(private readonly db: Database) {}
+
+  notLookedAt(personId: PersonId, mailIds: readonly string[]): Promise<readonly string[]> {
+    return answered(() => {
+      const rows = this.db
+        .select({ mail: asStored(seenMail.mail) })
+        .from(seenMail)
+        .where(eq(seenMail.personId, personId))
+        .all();
+      const lookedAt = new Set(rows.map(({ mail }) => mail));
+      return mailIds.filter((mailId) => !lookedAt.has(markOf(mailId)));
+    });
+  }
+
+  add(personId: PersonId, mails: readonly SeenMail[]): Promise<readonly ReplyId[] | undefined> {
+    return this.alone((tx) => {
+      const its = tx.select(SWITCH).from(person).where(eq(person.id, personId)).get();
+      if (its === undefined) return undefined;
+      const newMarks = inPortions(marksOf(mails)).flatMap((marks) =>
+        tx
+          .insert(seenMail)
+          .values(marks.map((mail) => ({ personId, mail })))
+          .onConflictDoNothing()
+          .returning({ mail: seenMail.mail })
+          .all(),
+      );
+      const last = tx
+        .select({ number: sql<number | null>`max(${reply.number})` })
+        .from(reply)
+        // A text in its place counts as higher than any number, so it is left out as well.
+        .where(and(eq(reply.personId, personId), lt(reply.number, HIGHEST_NUMBER)))
+        .get();
+      const rows = replyRows(
+        personId,
+        mails,
+        newMarks.map(({ mail }) => mail),
+        last?.number ?? 0,
+        () => toSwitch(personId, toFlag(its.keeps)),
+      );
+      for (const portion of inPortions(rows)) tx.insert(reply).values(portion).run();
+      return idsOf(rows);
+    });
+  }
+
+  list(personId: PersonId, ref?: RequestRef): Promise<ReplyList> {
+    return answered(() =>
+      toList(
+        this.db
+          .select(SUMMARY)
+          .from(reply)
+          .where(
+            and(
+              eq(reply.personId, personId),
+              ref === undefined ? undefined : eq(reply.requestRef, ref),
+            ),
+          )
+          .orderBy(reply.receivedAt, reply.number, reply.id)
+          .all()
+          .map(typed),
+      ),
+    );
+  }
+
+  find(personId: PersonId, id: ReplyId): Promise<Reply | undefined> {
+    return answered(() => {
+      const row = this.db.select(WHOLE).from(reply).where(itsReply(personId, id)).get();
+      if (row === undefined) return undefined;
+      const { isCut, hasAttachments } = row;
+      return toReply(personId, {
+        ...typed(row),
+        isCut: toFlag(isCut),
+        hasAttachments: toFlag(hasAttachments),
+      });
+    });
+  }
+
+  markRead(personId: PersonId, id: ReplyId, readAt: Date): Promise<boolean> {
+    return this.alone((tx) => {
+      const { changes } = tx
+        .update(reply)
+        .set({ readAt: sql`coalesce(${reply.readAt}, ${sql.param(readAt, reply.readAt)})` })
+        .where(itsReply(personId, id))
+        .run();
+      return changes > 0;
+    });
+  }
+
+  keepsContent(personId: PersonId): Promise<boolean | undefined> {
+    return answered(() => {
+      const row = this.db.select(SWITCH).from(person).where(eq(person.id, personId)).get();
+      return row === undefined ? undefined : toSwitch(personId, toFlag(row.keeps));
+    });
+  }
+
+  startKeeping(personId: PersonId): Promise<boolean> {
+    return this.alone((tx) => setSwitch(tx, personId, true));
+  }
+
+  stopKeeping(personId: PersonId, atMost: number): Promise<StoppedKeeping | undefined> {
+    return this.alone((tx) => {
+      const its = and(eq(reply.personId, personId), CONTENT);
+      const replies = tx.select({ replies: count() }).from(reply).where(its).get()?.replies ?? 0;
+      if (replies > atMost) return { stopped: false, replies };
+      if (!setSwitch(tx, personId, false)) return undefined;
+      tx.update(reply).set(contentColumns('switched-off')).where(its).run();
+      return { stopped: true };
+    });
+  }
+
+  removeOld(look: RetentionLook): Promise<number> {
+    return this.alone((tx) => {
+      const { storedAt, oldNotedAt } = reply;
+      const rows = tx
+        .select({ row: ROWID, storedAt: asStored(storedAt), oldNotedAt: asStored(oldNotedAt) })
+        .from(reply)
+        .where(
+          and(
+            CONTENT,
+            or(
+              lt(storedAt, look.oldSoonBefore),
+              lt(storedAt, FIRST_LETTERS),
+              isNotNull(oldNotedAt),
+              sql`typeof(${storedAt}) <> 'integer'`,
+            ),
+          ),
+        )
+        .all()
+        .map(({ row, ...age }) => ({
+          row,
+          step: retentionStep(
+            toAge({ storedAt: toTime(age.storedAt), oldNotedAt: toTime(age.oldNotedAt) }),
+            look,
+          ),
+        }));
+      const set = (step: ReturnType<typeof retentionStep>, values: Changes): number => {
+        const its = rows.filter((each) => each.step === step).map(({ row }) => row);
+        for (const portion of inPortions(its)) {
+          tx.update(reply).set(values).where(inArray(ROWID, portion)).run();
+        }
+        return its.length;
+      };
+      set('note', { oldNotedAt: look.now });
+      set('forget-note', { oldNotedAt: null });
+      set('start-again', { storedAt: look.now, oldNotedAt: null });
+      return set('delete', contentColumns('too-old'));
+    });
+  }
+
+  /** While `work` goes on, no other process can write, so what it has read stays true. */
+  private alone<Result>(work: (tx: Transaction) => Result): Promise<Result> {
+    return answered(() => this.db.transaction(work, { behavior: 'immediate' }));
+  }
+}
+
+type Database = BetterSQLite3Database<typeof schema>;
+type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+type Changes = Partial<typeof reply.$inferInsert>;
+
+/** The driver answers at once. What it throws in here becomes a rejection. */
+const answered = <Result>(work: () => Result): Promise<Result> =>
+  new Promise((resolve) => {
+    resolve(work());
+  });
+
+/** Both have to fit: an id alone may be somebody else's. */
+const itsReply = (personId: PersonId, id: ReplyId): SQL | undefined =>
+  and(eq(reply.id, id), eq(reply.personId, personId));
+
+const setSwitch = (tx: Transaction, personId: PersonId, keepsReplies: boolean): boolean =>
+  tx.update(person).set({ keepsReplies }).where(eq(person.id, personId)).run().changes > 0;
+
+const toTime = (value: unknown): unknown => (typeof value === 'number' ? new Date(value) : value);
+const toFlag = (value: unknown): unknown => (value === 0 || value === 1 ? value === 1 : value);
+
+const typed = <Row extends SummaryValues>(row: Row): Row => ({
+  ...row,
+  receivedAt: toTime(row.receivedAt),
+  readAt: toTime(row.readAt),
+  hasAll: toFlag(row.hasAll),
+});
