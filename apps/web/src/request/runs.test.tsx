@@ -53,6 +53,15 @@ describe('[dashboard] what Unlisted did', () => {
     expect(document.body.textContent).not.toContain(kind);
   });
 
+  it('says of a send that nobody agrees to any more that it waits, and not that it failed', async () => {
+    const pretend = new PretendServer();
+    const [state, needs] = ['failed', { reason: 'your-ok' }] as const;
+    pretend.world.of(ZOE).runs = [{ ...run('run-1', 'send_approved'), state, needs }];
+    await openApp(AT, pretend);
+    expect(items()).toEqual([expect.stringContaining('The letters are waiting for your OK.')]);
+    expect(document.body.textContent).not.toContain('Did not work');
+  });
+
   it('says that nothing was done yet, and what went wrong', async () => {
     const pretend = new PretendServer();
     pretend.world.of(ZOE).runs = [];

@@ -564,7 +564,7 @@ describe('[timeline] one request', () => {
       bouncedTo: 'old@company-a.example.org',
     });
     const hash = new NodeTextHash();
-    const both = { ref: 'req-0000000a', company: 'Company a', law: UK_LAW, isChosen: true };
+    const both = { ref: 'req-0000000a', company: 'Company a', law: UK_LAW };
     expect(answer.waiting).toEqual([
       {
         ...both,

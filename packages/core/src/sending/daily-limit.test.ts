@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   LETTERS_A_DAY,
   lettersToday,
+  mayGoToday,
   triesSince,
   type TodayNeeds,
   type Tries,
@@ -36,7 +37,7 @@ const today = (more: Partial<TodayNeeds>): ReturnType<typeof lettersToday> =>
 describe('[review-approve] at most 50 letters in a day', () => {
   it('holds back the first letters above that, and says how many wait', () => {
     expect(today({ letters: firstLetters(60) })).toEqual({
-      ...{ limit: 50, tried: 0, left: 50 },
+      ...{ limit: 50, tried: 0, left: 50, isOneMoreUsed: false },
       ...{ firstLetters: 50, heldBack: 10, isOneMore: false, followUpsHeldBack: 0 },
     });
     expect(today({ letters: firstLetters(50) })).toMatchObject({ firstLetters: 50, heldBack: 0 });
@@ -154,5 +155,31 @@ describe('[review-approve] at most 50 letters in a day', () => {
 
   it('needs the sends of the last two days, wherever the day begins', () => {
     expect(triesSince(NOW)).toEqual(new Date('2026-12-29T12:00:00Z'));
+  });
+});
+
+describe('[review-approve] what a page works out while somebody sets letters aside', () => {
+  it('is what the job then does', () => {
+    const before = [tries('2026-12-31T08:00:00Z', 49)];
+    for (const [followUps, first] of [
+      [0, 3],
+      [2, 3],
+      [2, 0],
+    ] as const) {
+      const letters = [...answers(followUps), ...firstLetters(first)];
+      const {
+        limit: _,
+        tried: __,
+        left,
+        isOneMoreUsed,
+        ...share
+      } = today({
+        tries: before,
+        letters,
+      });
+      expect(mayGoToday({ left, isOneMoreUsed }, letters)).toEqual(share);
+    }
+    const used = [withOneMore('2026-12-31T08:00:00Z', 50)];
+    expect(today({ tries: used, letters: [] })).toMatchObject({ left: 0, isOneMoreUsed: true });
   });
 });

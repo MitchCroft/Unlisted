@@ -17,6 +17,7 @@ import {
   type Installation,
 } from '../../../upstream-adapter/src/person.test-helper.js';
 import type { SmtpTestServerOptions } from '../mail/smtp-test-server.js';
+import { textOf } from './mail-text.test-helper.js';
 import { cleanUp, emptyFolder } from './server-process.test-helper.js';
 import { across, type Across } from './sending-across-processes.test-helper.js';
 import type { SendingProcess } from './sending-in-own-process.test-helper.js';
@@ -142,26 +143,6 @@ async function world(
       };
     },
   };
-}
-
-/** The text of a mail, as somebody reads it. */
-function textOf(raw: string): string {
-  const [, head = '', body = ''] = /^([\s\S]*?)\r\n\r\n([\s\S]*)$/.exec(raw) ?? [];
-  const encoding = /^content-transfer-encoding:\s*(\S+)/im.exec(head)?.[1]?.toLowerCase();
-  const plain =
-    encoding === 'base64'
-      ? Buffer.from(body, 'base64').toString('utf8')
-      : encoding === 'quoted-printable'
-        ? Buffer.from(
-            body
-              .replace(/=\r\n/g, '')
-              .replace(/=([0-9A-F]{2})/g, (_, code: string) =>
-                String.fromCharCode(parseInt(code, 16)),
-              ),
-            'latin1',
-          ).toString('utf8')
-        : body;
-  return plain.replaceAll('\r\n', '\n').trimEnd();
 }
 
 describe.skipIf(upstreamFolder === undefined)(
