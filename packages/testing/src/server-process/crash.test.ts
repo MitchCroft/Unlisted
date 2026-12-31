@@ -193,16 +193,19 @@ class ServerProcess {
   }
 }
 
-/** Every line, without its time, which has to be one of just now. */
+/**
+ * Every line, without its time, which has to be one of just now. The entry that the web app is missing is
+ * left out, because it depends on whether somebody has built it here.
+ */
 function entriesIn(text: string): Entry[] {
   return text
     .split('\n')
     .filter((line) => line !== '')
-    .map((line) => {
+    .flatMap((line) => {
       const { time, ...rest } = JSON.parse(line) as Entry;
       expect(time).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
       expect(Math.abs(Date.now() - Date.parse(String(time)))).toBeLessThan(120_000);
-      return rest;
+      return rest['problemCode'] === 'WEB-01' ? [] : [rest];
     });
 }
 

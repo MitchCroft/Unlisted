@@ -1190,3 +1190,19 @@ If it was a check, let it ask for `/healthz`, or leave it as it is.
 **How to check.** Look in the settings of the proxy for what it writes into `X-Forwarded-For`. With several proxies in a row, look at each of them, because each adds an entry at the end.
 
 **How to fix it.** Let each proxy add the plain address, without a port, a name or quotes. PROXY-02 has the lines for nginx and HAProxy. If a service that you cannot change stands in front of your own proxy and adds a port, look in its guide for a setting that leaves the port out.
+
+## The pages in the browser
+
+### WEB-01: The pages of Unlisted are missing or cannot be read
+
+**What it means.** The server runs, but it did not find the pages that it shows in a browser. Everybody who opens the app sees only `Not found`. No data is lost. The app looks for the pages only once, when it starts.
+
+**How to check.** With a container, the pages are a part of the image. Look whether a line under `volumes:` in the compose file puts something else in their place, at `apps/web/dist` or above it. Without a container, look whether the file `apps/web/dist/index.html` is there. If `code` in the entry is `EACCES`, the files are there, but the user that the app runs as may not read them.
+
+**How to fix it.** Start the app again after each of these:
+
+- With a container: take out the line under `volumes:`. If there is none, get the image again with `docker compose pull`.
+- Without a container: run `npm ci` and then `npm run build -w @unlisted/web` in the folder of Unlisted. Do this after each update too.
+- `EACCES`: let the user that the app runs as read the folder `apps/web/dist` and everything in it.
+
+If you develop Unlisted and use `npm run dev:web`, the pages come from there, and there is nothing to do.
