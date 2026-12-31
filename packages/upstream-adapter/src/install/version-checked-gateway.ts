@@ -7,7 +7,6 @@ import {
   type PastedReply,
   type PersonId,
   type PersonProfile,
-  type PrepareOptions,
   type PrepareResult,
   type ReadRepliesResult,
   type RequestRef,
@@ -55,13 +54,10 @@ export class VersionCheckedGateway implements UpstreamGateway {
     return this.inner.setProfile(personId, profile, stop);
   }
 
-  async prepare(
-    personId: PersonId,
-    what: PrepareOptions,
-    stop: StopSignal,
-  ): Promise<PrepareResult> {
+  async prepare(...given: Parameters<UpstreamGateway['prepare']>): Promise<PrepareResult> {
+    const [, , stop] = given;
     await this.requireSupportedVersion(stop);
-    return this.inner.prepare(personId, what, stop);
+    return this.inner.prepare(...given);
   }
 
   async setAside(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void> {

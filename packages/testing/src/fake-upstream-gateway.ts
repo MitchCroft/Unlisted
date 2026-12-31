@@ -18,6 +18,7 @@ import {
   type PersonId,
   type PersonProfile,
   type PersonRepository,
+  type LettersWritten,
   type PrepareOptions,
   type PrepareResult,
   type ReadRepliesResult,
@@ -136,6 +137,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     personId: PersonId,
     what: PrepareOptions,
     stop: StopSignal,
+    onWritten?: LettersWritten,
   ): Promise<PrepareResult> {
     const person = await this.begin('prepare', personId, stop);
     const profile = profileOf(person);
@@ -174,6 +176,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       write(request, profile);
       person.requests.push(request);
     }
+    if (letters.length > 0) onWritten?.(letters.length);
     const late = person.requests.filter((request) => isLate(request, this.clock.now()));
     for (const request of late) remind(person, request, this.clock.now());
     return {

@@ -121,6 +121,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       createMailboxTester,
       secretBox: container.secretBox,
       access: container.access,
+      lettersSoFar: container.lettersSoFar,
       mailServers: container.mailServers,
       daily: config.daily,
       repositories: database,

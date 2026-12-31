@@ -68,6 +68,11 @@ export interface RunAnswer {
   readonly problemCode: ProblemCode | undefined;
   /** Why it changed nothing, or not all of it, and what the person has to say first. */
   readonly needs: RunNeeds | undefined;
+  /**
+   * How many letters it has written so far. Only while it writes, and left out until the first ones are
+   * there. The removal tool does not say how many come, so there is no total.
+   */
+  readonly lettersWritten?: number | undefined;
 }
 
 /** Why nothing goes on for a person, the first thing to repair first. */

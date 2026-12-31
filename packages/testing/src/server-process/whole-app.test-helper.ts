@@ -58,12 +58,12 @@ export async function wholeApp(
     allowedMailServers: allowed,
     names: new FakeNameLookup().set('localhost', ['127.0.0.1']),
   });
-  const { access, mailServers, secretBox } = container;
+  const { access, lettersSoFar, mailServers, secretBox } = container;
   const newWorker = () =>
     composeWorker({
       ...parts,
       ...{ createGateway, createMailboxTester, access, mailServers, secretBox, repositories },
-      daily: config.daily,
+      ...{ daily: config.daily, lettersSoFar },
     });
   const { worker: first, ...fromJobs } = newWorker();
   let worker = first;

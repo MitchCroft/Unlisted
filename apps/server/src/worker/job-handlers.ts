@@ -12,6 +12,7 @@ import {
   type PersonProfile,
   type PersonRepository,
 } from '@unlisted/core';
+import type { LettersSoFar } from './letters-so-far.js';
 import type { WritingGateway } from './writing-gateway.js';
 
 export interface JobHandlerParts {
@@ -21,6 +22,8 @@ export interface JobHandlerParts {
   readonly gateway: Pick<WritingGateway, 'setProfile' | 'prepare'>;
   /** Knows the letters of which nobody can say whether they went. */
   readonly questions: Pick<OpenQuestions, 'mayHaveGone'>;
+  /** For the page that waits for the letters. */
+  readonly lettersSoFar: Pick<LettersSoFar, 'countFor'>;
   readonly logger: Logger;
 }
 
@@ -81,7 +84,12 @@ class WritingJobs {
     }
     if (!(await hold.confirm())) return FAILED;
     const what = whatToPrepare(person, job.arguments, mayHaveGone);
-    const { notTakenOut, ...counts } = await gateway.prepare(person.id, what, hold.stop);
+    const { notTakenOut, ...counts } = await gateway.prepare(
+      person.id,
+      what,
+      hold.stop,
+      this.parts.lettersSoFar.countFor(job.id),
+    );
     logger.info('Wrote letters. They wait until somebody has looked at them', {
       jobId: job.id,
       ...counts,
