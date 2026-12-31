@@ -292,6 +292,8 @@ Some providers turn `fsync` or `full_page_writes` off because their storage does
 
 If the entry is about copies of the database, the app works as usual. If it could not read a copy, that copy can still be good.
 
+If the entry says that something could not be taken out of the files of the database at once, it is deleted, and the app does not show it any more. Somebody who gets hold of the files could still find it there. When the disk is in order again, stop Unlisted and start it again: that takes it out.
+
 **How to check.** On Linux, the first command shows the number of the user who owns each file, and what that user may do. The second one shows how much room is left. The third one shows `rw` if the disk can be changed, and `ro` if it can only be read. If the entry is about copies of the database, look at the folder `backups` in it in the same way:
 
 ```sh
