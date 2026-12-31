@@ -71,6 +71,13 @@
       "when": 1798683049751,
       "tag": "0009_accounts_and_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798688639551,
+      "tag": "0010_messages",
+      "breakpoints": true
     }
   ]
 }

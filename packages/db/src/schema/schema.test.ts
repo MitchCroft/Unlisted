@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { asAccountId, asPersonId } from '@unlisted/core';
+import { asAccountId, asPersonId, asRequestRef } from '@unlisted/core';
 import { Table, eq, getTableColumns, is, type Column } from 'drizzle-orm';
 import { getTableConfig as postgresConfig, PgTable } from 'drizzle-orm/pg-core';
 import { getTableConfig as sqliteConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
@@ -176,7 +176,7 @@ describe.each([
       personId,
       kind: 'batch_sent',
       severity: 'info',
-      payload: { count: 2 },
+      payload: { firstLetters: [asRequestRef('req-00000001')] },
       occurredAt: START,
     });
     await db.insert(schema.notification).values({ accountId: alice, eventId: 'event-1' });

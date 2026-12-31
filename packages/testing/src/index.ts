@@ -19,4 +19,5 @@ export * from './recording-runs.js';
 export * from './sequential-id-generator.js';
 export * from './fake-upstream-gateway.js';
 export * from './mail/index.js';
+export * from './notify/index.js';
 export * from './auth/index.js';
