@@ -12,12 +12,14 @@ export class KnownPlaces {
   readonly list: PlaceList;
   private readonly byKey: ReadonlyMap<string, PlaceAnswer>;
   private readonly regulators: ReadonlyMap<string, string | null>;
+  private readonly lawNames: ReadonlyMap<string, string>;
 
   constructor({ places, countries, regions }: Known) {
     this.answer = { places: places.map(toAnswer), countries, regions };
     this.list = placeListOf(this.answer);
     this.byKey = new Map(this.answer.places.map((place) => [place.place, place]));
     this.regulators = new Map(places.map(({ law, regulator }) => [law, regulator]));
+    this.lawNames = new Map(places.map(({ law, lawName }) => [law, lawName]));
   }
 
   /** Undefined without details, and for a place that upstream does not have any more. */
@@ -27,6 +29,9 @@ export class KnownPlaces {
 
   /** Whom to complain to under a law that a request cites. */
   readonly regulatorOf = (law: string): string | null => this.regulators.get(law) ?? null;
+
+  /** The law that a request cites, by its name. Undefined for one that is not among the places any more. */
+  readonly lawNameOf = (law: string): string | undefined => this.lawNames.get(law);
 }
 
 const toAnswer = ({

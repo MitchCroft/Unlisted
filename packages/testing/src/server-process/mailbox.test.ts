@@ -102,7 +102,7 @@ async function world(upstreamFolder?: string) {
     names: new FakeNameLookup().set('localhost', ['127.0.0.1']),
   });
   const { access, mailServers, secretBox } = container;
-  const worker = composeWorker({
+  const { worker } = composeWorker({
     ...parts,
     ...{ createGateway, createMailboxTester, access, mailServers, secretBox, repositories },
   });

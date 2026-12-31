@@ -96,6 +96,16 @@ export class FakeJobRepository implements JobRepository, OpenJobs {
     );
   }
 
+  listNewest(personId: PersonId, atMost: number): Promise<readonly Job[]> {
+    const time = ({ job }: Entry): number => job.createdAt.getTime();
+    return Promise.resolve(
+      this.entriesOf(personId)
+        .sort((a, b) => time(b) - time(a) || b.sequence - a.sequence)
+        .slice(0, atMost)
+        .map(({ job }) => structuredClone(job)),
+    );
+  }
+
   claimNext({ mark, startedAt, except }: JobClaim): Promise<Job | undefined> {
     const next = this.nextInTurn(except);
     if (next === undefined) return Promise.resolve(undefined);

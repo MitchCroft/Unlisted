@@ -177,6 +177,8 @@ export class AppProcess {
       repository: {
         add: (job) => call('add', () => database.add(job)),
         find: (person, job) => call('find', () => database.find(person, job)),
+        listNewest: (person, atMost) =>
+          call('listNewest', () => database.listNewest(person, atMost)),
         claimNext: (claim) => call('claimNext', () => database.claimNext(claim)),
         tryToSave: (except) => call('tryToSave', () => database.tryToSave(except)),
         listRunning: () => call('listRunning', () => database.listRunning()),

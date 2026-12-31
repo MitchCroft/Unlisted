@@ -137,6 +137,7 @@ describe('[job-cycle] a database that answers what only reads, and holds up ever
       repository: {
         add: (job) => real.add(job),
         find: (personId, id) => real.find(personId, id),
+        listNewest: (personId, atMost) => real.listNewest(personId, atMost),
         listRunning: () => real.listRunning(),
         claimNext: (claim) => held(real.claimNext(claim)),
         tryToSave: (except) => held(real.tryToSave(except)),

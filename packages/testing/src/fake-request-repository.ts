@@ -105,10 +105,16 @@ export class FakeRequestRepository implements RequestRepository {
   }
 
   list(personId: PersonId): Promise<RequestList> {
-    const { readAt, requests } = this.person(personId);
+    const { readAt, requests, waiting } = this.person(personId);
     return answer({
       readAt,
       requests: whole(requests).map(toSummary),
+      waiting: whole(waiting).map(({ ref, followUp, kind, byHandOnly }) => ({
+        ref,
+        ...(followUp === undefined ? {} : { followUp }),
+        kind,
+        byHandOnly,
+      })),
       damaged: damagedIn(requests, REQUEST),
     });
   }
