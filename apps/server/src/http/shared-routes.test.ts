@@ -10,7 +10,8 @@ import {
 import {
   FakeAccessRepository,
   FakeClock,
-  FakeUpstreamGateway,
+  FakeJobRepository,
+  FakeTimers,
   RecordingLogger,
   SequentialIdGenerator,
 } from '@unlisted/testing';
@@ -37,7 +38,8 @@ async function started() {
       clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
       logger: new RecordingLogger(),
       ids: new SequentialIdGenerator(),
-      upstream: new FakeUpstreamGateway(),
+      timers: new FakeTimers(),
+      jobRepository: new FakeJobRepository(),
       accessRepository,
       actorSource: { actorFor: () => Promise.resolve(owner) },
     }),

@@ -309,6 +309,8 @@ export interface UpstreamRequest {
    * told from one that did not go. Left out when none went. Upstream does not record the address.
    */
   readonly sentLetter?: SentLetter | 'unknown';
+  /** The `Message-ID` of each letter that upstream sent, the last ten at most. Left out when it has none. */
+  readonly letterIds?: readonly string[];
   /** What goes into the broker's form, or went into it. */
   readonly formText?: string;
   /** Upstream's dated history lines, oldest first, exactly as written. */

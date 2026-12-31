@@ -1,10 +1,10 @@
 import { findJobLimitsHere } from '../compose.js';
-import { readJobIsolation } from '../config.js';
+import { readJobSettings } from '../config.js';
 import { runCheckCommand } from './command.js';
 
 // Composition root for the command: the only place that touches the environment and the console.
 const { text, canJobsRun } = await runCheckCommand(
-  () => readJobIsolation(process.env),
+  () => readJobSettings(process.env),
   findJobLimitsHere,
 );
 console.log(text);

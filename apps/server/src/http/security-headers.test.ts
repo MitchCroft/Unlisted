@@ -1,7 +1,7 @@
 import {
   FakeAccessRepository,
   FakeClock,
-  FakeUpstreamGateway,
+  FakeJobRepository,
   RecordingLogger,
   SequentialIdGenerator,
 } from '@unlisted/testing';
@@ -35,7 +35,7 @@ function appAt(baseUrl: string): FastifyInstance {
       clock: new FakeClock(new Date('2026-12-31T01:02:03Z')),
       logger: new RecordingLogger(),
       ids: new SequentialIdGenerator(),
-      upstream: new FakeUpstreamGateway(),
+      jobRepository: new FakeJobRepository(),
       accessRepository: new FakeAccessRepository(),
       webApp,
     }),

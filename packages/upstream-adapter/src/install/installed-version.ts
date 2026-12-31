@@ -61,6 +61,7 @@ export class PackageFolderVersionReader implements InstalledVersionReader {
         'not-finished',
         'Upstream was not started, because something is wrong with its installation: ' +
           `${error.message}. ${error.whatToDo}`,
+        'JOB-05',
       );
     }
   }

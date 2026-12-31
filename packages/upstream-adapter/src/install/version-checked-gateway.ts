@@ -1,34 +1,38 @@
-import type {
-  AddReplyResult,
-  FormProblem,
-  JobHold,
-  MailboxLogin,
-  PastedReply,
-  PersonId,
-  PersonProfile,
-  PrepareOptions,
-  PrepareResult,
-  ReadRepliesResult,
-  RequestRef,
-  SendOptions,
-  SendResult,
-  ShownLetter,
-  StopSignal,
-  UpstreamGateway,
-  UpstreamRecord,
-  WaitingForm,
+import {
+  UpstreamError,
+  type AddReplyResult,
+  type FormProblem,
+  type JobHold,
+  type MailboxLogin,
+  type PastedReply,
+  type PersonId,
+  type PersonProfile,
+  type PrepareOptions,
+  type PrepareResult,
+  type ReadRepliesResult,
+  type RequestRef,
+  type SendOptions,
+  type SendResult,
+  type ShownLetter,
+  type StopSignal,
+  type UpstreamGateway,
+  type UpstreamRecord,
+  type WaitingForm,
 } from '@unlisted/core';
 import { SUPPORTED_UPSTREAM_VERSIONS, isSupportedUpstreamVersion } from '../supported-versions.js';
 import type { InstalledVersionReader } from './installed-version.js';
 
-export class UnsupportedUpstreamVersionError extends Error {
+/** The message has the version as the name of an installed folder gives it, and no path. */
+export class UnsupportedUpstreamVersionError extends UpstreamError {
   constructor(readonly installedVersion: string | undefined) {
     super(
+      'not-finished',
       `No job was started: ${
         installedVersion === undefined
           ? 'upstream is not installed'
           : `upstream ${installedVersion} is installed, which this version of Unlisted does not support`
       } (supported: ${SUPPORTED_UPSTREAM_VERSIONS.join(', ')})`,
+      'JOB-05',
     );
     this.name = 'UnsupportedUpstreamVersionError';
   }

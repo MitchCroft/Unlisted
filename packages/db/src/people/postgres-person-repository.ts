@@ -122,7 +122,7 @@ export class PostgresPersonRepository implements PersonRepository {
       // The lock comes first, and lasts until the end. So nobody else adds a consent in between, and
       // consents of one person are numbered one after the other.
       if (!(await lockIfCurrent(tx, personId, basedOn))) return 'not-current';
-      const versions = await ofConsents(tx, personId, consent.profileVersion);
+      const versions = await otherVersions(tx, personId);
       const version = nextAfter([basedOn, ...versions]);
       await tx.update(person).set(changedProfile(version, profile)).where(eq(person.id, personId));
       await addIfGiven(tx, personId, version, given);
@@ -144,7 +144,7 @@ export class PostgresPersonRepository implements PersonRepository {
         .where(eq(person.id, personId))
         .for('no key update');
       if (await isReadable(tx, personId)) return 'not-current';
-      const versions = await ofConsents(tx, personId, consent.profileVersion);
+      const versions = await otherVersions(tx, personId);
       const version = nextAfter([own?.version, ...versions]);
       await tx.update(person).set(replacedPerson(version, profile)).where(eq(person.id, personId));
       await addIfGiven(tx, personId, version, given);
@@ -194,7 +194,7 @@ export class PostgresPersonRepository implements PersonRepository {
       const number = found === undefined ? undefined : numberThatCounts(found);
       if (found === undefined || number === undefined) return false;
       await tx.insert(consentTakenBack).values(addedTakenBack(personId, number, takenBack));
-      const versions = await ofConsents(tx, personId, consent.profileVersion);
+      const versions = await otherVersions(tx, personId);
       const profileVersion = nextAfter([found.person.profileVersion, ...versions]);
       await tx.update(person).set({ profileVersion }).where(eq(person.id, personId));
       return true;
@@ -328,6 +328,18 @@ async function ofConsents(
     .from(consent)
     .where(eq(consent.personId, personId));
   return rows.map(({ stored }) => stored);
+}
+
+/** Every version of the details that is kept beside the person's own: with a consent, or for the folder. */
+async function otherVersions(tx: Transaction, personId: PersonId): Promise<readonly unknown[]> {
+  const inFolder = await tx
+    .select({ stored: person.folderProfileVersion })
+    .from(person)
+    .where(eq(person.id, personId));
+  return [
+    ...(await ofConsents(tx, personId, consent.profileVersion)),
+    ...inFolder.map(({ stored }) => stored),
+  ];
 }
 
 /** Whether the details have this version. Then nobody else changes the person until the end. */

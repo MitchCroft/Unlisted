@@ -31,12 +31,15 @@ export const PROBLEM_CODES = {
 
   // Whatever the app does with its files while it runs. A start that fails for this has a START code.
   'DISK-01': 'The disk with the data is full or read-only, or refuses the app',
+  'DISK-02': 'The folders of the people are not there, or cannot be trusted',
 
   // The jobs that write, send and read mail, and the limits that each of them runs in.
   'JOB-01': 'This system cannot limit what a job can do',
   'JOB-02': 'A job cannot be started with its limits',
   'JOB-03': 'Jobs run with weaker protection',
   'JOB-04': 'This system cannot limit which ports a job connects to',
+  'JOB-05': 'The program that writes the letters is missing, damaged or of another version',
+  'JOB-06': 'A setting for the jobs is not a full path',
 
   // The mailbox that a person has connected, and its two servers. See mail-problems.ts.
   'MAILBOX-01': 'The port of a mail server is one that Unlisted or its database uses',

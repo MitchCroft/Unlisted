@@ -1,6 +1,7 @@
 import { asAccountId } from '@unlisted/core';
 import type { AccountId, AccountRepository, SessionRepository } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
+import { TransactionRollbackError } from 'drizzle-orm';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
@@ -63,6 +64,12 @@ const rounds = Array.from({ length: 40 }, (_, round) => String(round));
 const idOf = (name: string): AccountId => asAccountId(`account-${name}`);
 const named = (name: string, role: 'admin' | 'user' = 'user') =>
   local(idOf(name), { role, loginName: `${name}@example.org` });
+
+const count = async ({ database }: App): Promise<number> =>
+  database.db.$count(database.schema.session);
+
+const after = (milliseconds: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 // These take a few seconds. The limit is for a machine that is busy with others. A connection can
 // have a stricter level than the first one, so each change asks for the one that it needs itself.
@@ -141,5 +148,94 @@ describe
         }
       });
     });
+
+    it('[sessions] leaves 20 sessions after many sign-ins from two processes at once', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        await one.accounts.addLocal(local(ann), entry());
+        for (const round of rounds.slice(0, 10)) {
+          const added = await Promise.all(
+            Array.from({ length: 30 }, (_, index) =>
+              (index % 2 === 0 ? one : two).sessions.add(
+                session(`${round}-${String(index)}`, ann),
+                entry(),
+                'hash-of-ann',
+              ),
+            ),
+          );
+          expect(added).toEqual(Array.from({ length: 30 }, () => true));
+          expect(await count(one)).toBe(20);
+        }
+      });
+    });
   },
 );
+
+// Every connection of the app is at this level. At a stricter one, a single statement fails when it had to
+// wait for another one.
+describe.skipIf(serverUrl === undefined)('real Postgres server', { timeout: 60_000 }, () => {
+  it('[sessions] lets people sign in while sessions end in every other way', async () => {
+    await withProcesses('read committed', async (one, two) => {
+      await one.accounts.addLocal(local(ann), entry());
+      for (const round of rounds) {
+        // More than an account can have, so that a sign-in ends many. They stand in the table in another
+        // order than that of their last use, and some of them are over.
+        await one.database.db.execute(`
+          insert into session (token_hash, account_id, method, started_at, last_seen_at)
+          select '${round}-old-' || n, '${ann}', 'local', timestamptz '2026-12-29T00:00:00Z',
+            timestamptz '2026-12-28T00:00:00Z' + ((n * 7919) % 2000) * interval '1 second'
+          from generate_series(1, 2000) as n
+        `);
+        const over = new Date('2026-12-28T00:10:00Z');
+        const add = (app: App, name: string): Promise<boolean> =>
+          app.sessions.add(session(`${round}-${name}`, ann), entry());
+        const [first, , second] = await Promise.all([
+          add(one, 'a'),
+          two.sessions.removeOlder({ startedBefore: new Date(0), seenBefore: over }),
+          add(two, 'b'),
+          one.sessions.removeAll(ann),
+          two.sessions.removeOlder({ startedBefore: new Date(0), seenBefore: over }),
+          two.sessions.touch(`${round}-old-1`),
+        ]);
+        expect([first, second]).toEqual([true, true]);
+        expect(await count(one)).toBeLessThanOrEqual(20);
+      }
+    });
+  });
+
+  // Both could otherwise wait for a sign-in that waits for them. Postgres would then stop one of the two.
+  it('[sessions] ends all sessions of an account only when it has its turn with a sign-in', async () => {
+    await withProcesses('read committed', async (one, two) => {
+      await one.accounts.addLocal(local(ann), entry());
+      for (const name of ['a', 'b']) await one.sessions.add(session(name, ann), entry());
+      let ending: Promise<void> | undefined;
+      await two.database.db.transaction(async (tx) => {
+        // What a sign-in holds while it goes on.
+        await tx.execute(`select id from account where id = '${ann}' for no key update`);
+        ending = one.sessions.removeAll(ann);
+        await after(300);
+        expect(await count(two)).toBe(2);
+      });
+      await ending;
+      expect(await count(two)).toBe(0);
+    });
+  });
+
+  it('[sessions] deletes what is over without waiting for a sign-in', async () => {
+    await withProcesses('read committed', async (one, two) => {
+      await one.accounts.addLocal(local(ann), entry());
+      for (const name of ['a', 'b', 'c']) await one.sessions.add(session(name, ann), entry());
+      const all = { startedBefore: APP.clock.now(), seenBefore: new Date(0) };
+      await two.database.db
+        .transaction(async (tx) => {
+          await tx.execute(`delete from session where token_hash = 'b'`);
+          const deleting = one.sessions.removeOlder(all);
+          expect(await Promise.race([deleting, after(10_000)])).toBe(2);
+          tx.rollback();
+        })
+        .catch((error: unknown) => {
+          if (!(error instanceof TransactionRollbackError)) throw error;
+        });
+      expect(await one.sessions.removeOlder(all)).toBe(1);
+    });
+  });
+});

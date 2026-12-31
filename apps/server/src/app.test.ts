@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   FakeAccessRepository,
   FakeClock,
-  FakeUpstreamGateway,
+  FakeJobRepository,
+  FakeTimers,
   RecordingLogger,
   SequentialIdGenerator,
 } from '@unlisted/testing';
@@ -20,7 +21,8 @@ function testContainer() {
     clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
     logger: new RecordingLogger(),
     ids: new SequentialIdGenerator(),
-    upstream: new FakeUpstreamGateway(),
+    timers: new FakeTimers(),
+    jobRepository: new FakeJobRepository(),
     accessRepository: new FakeAccessRepository(),
   });
 }

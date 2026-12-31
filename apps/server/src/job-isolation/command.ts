@@ -1,5 +1,5 @@
 import { ProblemError, type ProblemCode } from '@unlisted/core';
-import type { JobIsolation } from '../config.js';
+import type { JobSettings } from '../config.js';
 import { describeJobLimits } from './describe-job-limits.js';
 import type { JobLimits } from './find-job-limits.js';
 
@@ -12,19 +12,22 @@ export interface CheckAnswer {
 
 /** Whether jobs can run on this system, for a person who asks before the app is set up. */
 export async function runCheckCommand(
-  readSetting: () => JobIsolation,
-  findLimits: (setting: JobIsolation) => Promise<JobLimits>,
+  readSettings: () => JobSettings,
+  findLimits: (settings: JobSettings) => Promise<JobLimits>,
 ): Promise<CheckAnswer> {
-  let setting: JobIsolation;
+  let settings: JobSettings;
   try {
-    setting = readSetting();
+    settings = readSettings();
   } catch (error) {
     if (!(error instanceof ProblemError)) throw error;
     const answer = ['No, because a setting is wrong.', `${error.message}.`];
     return { text: inParts(answer, error.problemCode), canJobsRun: false };
   }
-  const limits = await findLimits(setting);
-  const { canJobsRun, message, reason, problemCode } = describeJobLimits(limits, setting);
+  const limits = await findLimits(settings);
+  const { canJobsRun, message, reason, problemCode } = describeJobLimits(
+    limits,
+    settings.jobIsolation,
+  );
   const parts = [ANSWERS[limits.kind], `${message}.`];
   if (reason !== undefined) parts.push(`Reason: ${reason}.`);
   return { text: inParts(parts, problemCode), canJobsRun };
