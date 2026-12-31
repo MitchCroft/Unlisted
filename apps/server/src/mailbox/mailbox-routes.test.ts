@@ -292,6 +292,12 @@ describe('[onboarding] finishing the set-up over HTTP', () => {
 
   it('writes the letters once, however often somebody presses', async () => {
     await agree();
+    // As slow as a database, so that all of them come before the first is done.
+    const note = world.people.noteSetUpFinished.bind(world.people);
+    world.people.noteSetUpFinished = async (personId) => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return note(personId);
+    };
     const pressed = await Promise.all([finish(true), finish(true), finish(true)]);
     expect(pressed.map(({ statusCode }) => statusCode)).toEqual([200, 200, 200]);
     expect((await finish(true)).statusCode).toBe(200);

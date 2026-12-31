@@ -117,15 +117,10 @@ async function world(upstreamFolder?: string) {
   /** Everything that a browser has got. */
   const answers: string[] = [];
   const browser = new FakeBrowser(app);
-  const ask = async <T = unknown>(
-    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
-    address: string,
-    body?: object,
-  ): Promise<{ readonly status: number; readonly answer: T }> => {
-    const response = await browser.ask(method, address, body);
+  const ask: FakeBrowser['ask'] = async (...given) => {
+    const response = await browser.ask(...given);
     answers.push(JSON.stringify(response.headers) + response.body);
-    const answer = (response.body === '' ? undefined : JSON.parse(response.body)) as T;
-    return { status: response.statusCode, answer };
+    return response;
   };
   const code = (await container.firstAdmin.open(undefined))?.reveal() ?? '';
   const email = 'ann@example.org';
@@ -147,12 +142,12 @@ async function world(upstreamFolder?: string) {
   return {
     ...{ smtp, imap, folder, config, logger, answers, ask, server, settings, repositories },
     save: (id: PersonId, more: object = {}) =>
-      ask<MailboxAnswer>('PUT', mailboxOf(id), { settings, password: PASSWORD, ...more }),
+      ask('PUT', mailboxOf(id), { settings, password: PASSWORD, ...more }),
     /** Until the background job has ended. */
     result: (id: PersonId) =>
       vi.waitFor(
         async () => {
-          const { test } = (await ask<MailboxAnswer>('GET', mailboxOf(id))).answer;
+          const { test } = (await ask('GET', mailboxOf(id))).json<MailboxAnswer>();
           expect(['passed', 'failed']).toContain(test.state);
           return test;
         },
@@ -161,19 +156,18 @@ async function world(upstreamFolder?: string) {
     /** As the wizard does it: the person with their details, and the yes. */
     addZoe: async (): Promise<PersonId> => {
       const body = { displayName: 'Zoe', details: DETAILS };
-      const added = await ask<SavedPerson>('POST', '/api/people', body);
-      expect(added).toMatchObject({ status: 200 });
-      const { id, detailsVersion } = added.answer.person;
+      const added = await ask('POST', '/api/people', body);
+      expect(added.statusCode).toBe(200);
+      const { id, detailsVersion } = added.json<SavedPerson>().person;
       const yes = {
         wordingId: CONSENT_WORDINGS.self.id,
         givenFor: 'self',
         basedOn: detailsVersion,
       };
-      expect((await ask('POST', `/api/people/${id}/consent`, yes)).status).toBe(200);
+      expect((await ask('POST', `/api/people/${id}/consent`, yes)).statusCode).toBe(200);
       return asPersonId(id);
     },
-    finish: (id: PersonId) =>
-      ask<PersonAnswer>('POST', `/api/people/${id}/set-up`, { byHand: false }),
+    finish: (id: PersonId) => ask('POST', `/api/people/${id}/set-up`, { byHand: false }),
     lettersWritten: () =>
       vi.waitFor(
         () => {
@@ -208,7 +202,7 @@ describe.skipIf(isSkipped)(
       const zoe = await its.addZoe();
       const inbox = imap.contents;
 
-      expect((await its.save(zoe, { password: `${PASSWORD}-wrong` })).answer).toMatchObject({
+      expect((await its.save(zoe, { password: `${PASSWORD}-wrong` })).json()).toMatchObject({
         state: 'saved',
         test: { state: 'running' },
       });
@@ -218,9 +212,9 @@ describe.skipIf(isSkipped)(
         problem: 'wrong-password',
         problemCode: 'MAILBOX-02',
       });
-      expect((await its.finish(zoe)).status).toBe(409);
+      expect((await its.finish(zoe)).statusCode).toBe(409);
 
-      expect((await its.save(zoe)).status).toBe(200);
+      expect((await its.save(zoe)).statusCode).toBe(200);
       expect(await its.result(zoe)).toMatchObject({ state: 'passed' });
       // It has signed in at both, sent nothing, and left every mail as it was.
       expect(smtp.messages).toEqual([]);
@@ -233,7 +227,7 @@ describe.skipIf(isSkipped)(
       expect(new StandInNotes(home).calls).toEqual(['fdb_setup']);
 
       const done = await its.finish(zoe);
-      expect([done.status, done.answer.setUp]).toEqual([200, 'none']);
+      expect([done.statusCode, done.json<PersonAnswer>().setUp]).toEqual([200, 'none']);
       expect(await its.lettersWritten()).toBe(2);
       expect(smtp.messages).toEqual([]);
 
@@ -261,7 +255,7 @@ describe.skipIf(isSkipped)(
       // Its certificate is not among those that the app trusts.
       const other = await FakeImapServer.start({ login: LOGIN });
       const reading = its.server('reading', other.port);
-      expect((await its.save(zoe, { settings: { ...settings, reading } })).status).toBe(200);
+      expect((await its.save(zoe, { settings: { ...settings, reading } })).statusCode).toBe(200);
       expect(await its.result(zoe)).toMatchObject({
         about: 'reading',
         problem: 'bad-certificate',
@@ -276,13 +270,13 @@ describe.skipIf(isSkipped)(
       });
 
       const mailboxes = ['INBOX', 'Not there'];
-      expect((await its.save(zoe, { settings: { ...settings, mailboxes } })).status).toBe(200);
+      expect((await its.save(zoe, { settings: { ...settings, mailboxes } })).statusCode).toBe(200);
       expect(await its.result(zoe)).toMatchObject({
         about: 'reading',
         problem: 'mailbox-not-read',
         mailboxesNotFound: ['Not there'],
       });
-      expect((await its.finish(zoe)).status).toBe(409);
+      expect((await its.finish(zoe)).statusCode).toBe(409);
     });
   },
 );
@@ -302,7 +296,7 @@ describe.skipIf(isSkipped || upstreamFolder === undefined)(
       const zoe = await its.addZoe();
       await its.save(zoe);
       expect(await its.result(zoe)).toMatchObject({ state: 'passed' });
-      expect((await its.finish(zoe)).status).toBe(200);
+      expect((await its.finish(zoe)).statusCode).toBe(200);
       expect(await its.lettersWritten()).toBeGreaterThan(0);
       expect(its.smtp.messages).toEqual([]);
     });

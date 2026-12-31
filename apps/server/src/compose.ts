@@ -377,24 +377,27 @@ export interface MailboxTester {
 /** The folders on the disk, and upstream in its sandbox. */
 export function jobAdaptersFor(config: AppConfig): JobAdapters {
   const { inheritedByJobs: inherited, mailCertificates } = config;
-  const upstream: SandboxedUpstream = {
+  // Only when it is needed: it reads DATABASE_URL, and a start says first that it opens the database.
+  const upstreamHere = (): SandboxedUpstream => ({
     python: config.jobPython,
     packageFolder: config.upstreamFolder,
     ownPorts: ownPorts(config),
     acceptWeaker: config.jobIsolation === 'weaker',
-  };
+  });
   /** The same for everything that talks to a mail server beside upstream. */
-  const mailPrograms = {
-    upstream,
+  const mailPrograms = (mailServers: MailServerCheck) => ({
+    upstream: upstreamHere(),
     inherited,
     certificates: mailCertificates,
     temporaryFolder: resolve(tmpdir()),
-  };
+    mailServers,
+  });
   return {
     createMailboxTester: ({ mailServers, logger }) => {
-      const reader = new SubprocessReplyTextReader({ ...mailPrograms, mailServers, logger });
+      const programs = mailPrograms(mailServers);
+      const reader = new SubprocessReplyTextReader({ ...programs, logger });
       return {
-        mailCheck: new SubprocessMailCheck({ ...mailPrograms, mailServers }),
+        mailCheck: new SubprocessMailCheck(programs),
         // The type alone would leave the method that reads mail there.
         reader: { signIn: (...given) => reader.signIn(...given) },
       };
@@ -402,6 +405,7 @@ export function jobAdaptersFor(config: AppConfig): JobAdapters {
     createFolders: (people) =>
       new DiskPersonFolders({ dataRoot: config.dataRoot, people, userId: process.geteuid?.() }),
     createGateway: ({ folders, logger, mailServers, people, runs, timers }) => {
+      const upstream = upstreamHere();
       const gateway = new SubprocessUpstreamGateway({
         folders,
         client: new UpstreamMcpClient({ command: upstreamMcpCommand(upstream), logger }),
@@ -410,7 +414,7 @@ export function jobAdaptersFor(config: AppConfig): JobAdapters {
         logger,
         mailCertificates,
         mailServers,
-        mailCheck: new SubprocessMailCheck({ ...mailPrograms, mailServers }),
+        mailCheck: new SubprocessMailCheck(mailPrograms(mailServers)),
         people,
         timers,
       });
