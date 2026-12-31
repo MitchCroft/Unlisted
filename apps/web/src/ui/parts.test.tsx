@@ -8,6 +8,7 @@ import { Card, Details, Facts, Row, RowGroup, Rows, Section } from './rows.js';
 import { Empty, Loading } from './states.js';
 import { StatusLabel } from './status-label.js';
 import { texts } from './texts.js';
+import timeline from './timeline.css?raw';
 
 describe('[ui-parts] buttons and links', () => {
   it('press only what is not switched off, and send no form by accident', () => {
@@ -272,5 +273,12 @@ describe('[ui-parts] the sentences of the parts', () => {
       expect(code.match(/>\s*[A-Z][a-z]+[^<>{}();=]*<\//g), name).toBeNull();
       expect(code.match(/\b(aria-label|placeholder|title|alt)="[^"]*"/g), name).toBeNull();
     }
+  });
+});
+
+describe('[ui-parts] what a stranger can make long', () => {
+  // The tests have no layout, so this only guards the rule. It was tried out in a browser.
+  it('breaks in the small words of an event, such as a mail address', () => {
+    expect(timeline).toMatch(/\.ui-event small \{[^}]*overflow-wrap: anywhere;/);
   });
 });

@@ -22,7 +22,7 @@ The principles are in [../design.md](../design.md), Testing strategy. This is th
 | Server as a process    | Vitest starts the entry points of the server in a process of their own, and stops or breaks them    | `packages/testing/src/server-process`                                      |
 | Integration            | Server, worker, database and adapter with a test SMTP/IMAP server, mock OIDC provider and fake ntfy | `apps/server` (planned)                                                    |
 | Sandbox                | Each attempt with and without the launcher                                                          | `packages/upstream-adapter/src/sandbox`                                    |
-| Isolation and security | Start-up gate: every route declares its access. Matrix from the route list (planned)                | `apps/server/src/http/access`, `http/isolation` (planned)                  |
+| Isolation and security | Start-up gate: every route declares its access. Matrix from the route list ([below](#a-new-route))  | `apps/server/src/http/access` and `http/isolation`                         |
 | End-to-end UI          | Playwright, phone-sized screen                                                                      | `apps/web` (planned)                                                       |
 | Replay                 | Reply corpus; letter snapshots (planned)                                                            | `fixtures/reply-corpus` and `packages/upstream-adapter/src/reply-corpus`   |
 
@@ -88,6 +88,27 @@ A launcher limits what a job of upstream can use ([decision 0009](decisions/0009
 ## Fakes
 
 Shared fakes live in `packages/testing`. Add a new fake there rather than in a single package's tests, so every agent reuses it. A fake's header comment says how it was derived (which real behaviour it copies).
+
+## A new route
+
+Every route of the server has an entry in `apps/server/src/http/isolation/entries.test-helper.ts`. `matrix.test.ts` compares that list with the routes that the real server says it has, and fails with the name of each one that is missing. An entry says who may use the route, and gives a request that works:
+
+```ts
+'GET /api/people': { who: 'each-their-own' },
+'PUT /api/people/:personId/choices': { who: 'manage', body: { displayName: 'Zoe' } },
+```
+
+The matrix sends that request about Ann as everybody who can be different: somebody who is not signed in, Ann, a helper with each choice of right and permissions, Ben, who has nothing to do with her, and an admin with whom she is not shared. They sign in for real, on a real SQLite database, and all of them are signed in when the first request comes. For each it checks the status, that a refusal and a request for reading change no row and no file, that nothing of somebody else is in the answer or was changed, and that a refusal is exactly the same when the thing does not exist.
+
+Ann also asks with the ids of Ben's things, which must not be found under her. If a request names several things, each is swapped alone, and then all of them together, so that one check does not hide that another is missing. A helper does the same with the ids of Cleo, a second person of Ann's who is shared with nobody.
+
+- **`who`** is one of the words that `Who` in `check-route.test-helper.ts` explains. Write what is meant, and not what the route declares: the test is there to compare the two. A part of a route that only the owner may use is `'owner'`, also when the route itself asks for `manage`.
+- **The names in the address** (`:personId`, `:ref`, `:replyId` and so on) are filled in with what is Ann's. A body that names such a thing is a function: `body: ({ replyId }) => ({ replyId })`.
+- **Something that the app did not store before,** or a new name in an address, has to be there for Ann, Cleo and Ben: `stored.test-helper.ts` says how. The matrix finds what is somebody's by their ids and by a mark in every text. When an answer to Ann has nothing of hers in it, the test says so, because then it could not notice a leak either.
+- **`answer`** is for a request that cannot succeed here, and `showsNothing` says why an answer about a person rightly has nothing of theirs in it. `changesNothing` says the same about a request that works and changes nothing, although it is not for reading.
+- **A new right or permission** does not compile until it stands in `callers.test-helper.ts`, and then has helpers of its own.
+
+`notices.test.ts` shows on routes of its own that the matrix notices each kind of mistake. If you find one that it misses, add it there first. It does not see how long an answer takes, and it looks only for whole ids and marks: a count over other people's data would pass.
 
 ## Leak check
 

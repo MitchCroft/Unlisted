@@ -1,10 +1,13 @@
 import { useId, type ReactElement, type ReactNode } from 'react';
 import { Hint } from './hint.js';
+import { Icon, type IconName } from './icon.js';
 import { ErrorText, describe, type FieldError } from './field.js';
 
 interface Answer<Value extends string> {
   readonly value: Value;
   readonly label: string;
+  /** Only in `Segments`. */
+  readonly icon?: IconName;
 }
 
 interface QuestionProps<Value extends string, Option extends Answer<Value>> {
@@ -58,7 +61,7 @@ export function Segments<Value extends string>(
   const id = useId();
   return (
     <div className="ui-segments" role="radiogroup" aria-label={props.question}>
-      {props.options.map(({ value, label }) => (
+      {props.options.map(({ value, label, icon }) => (
         <label key={value}>
           <input
             type="radio"
@@ -68,6 +71,7 @@ export function Segments<Value extends string>(
               props.onChange(value);
             }}
           />
+          {icon === undefined ? null : <Icon name={icon} />}
           <span>{label}</span>
         </label>
       ))}

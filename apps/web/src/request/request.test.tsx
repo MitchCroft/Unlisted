@@ -1,0 +1,308 @@
+import { fireEvent, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { NoContentBecause, ReplyAnswer, RequestAnswer } from '@unlisted/core';
+import { openApp, settled } from '../server/pretend/open-app.js';
+import { PretendServer } from '../server/pretend/pretend-server.js';
+import { BEN, NOW, ZOE, day, refOf, waitingLetter } from '../server/pretend/world.js';
+import { setNarrow } from '../ui/narrow.test-helper.js';
+
+beforeEach(() => {
+  setNarrow(false);
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const pane = () => screen.getByRole('region', { name: 'The company you chose' });
+const inPane = () => within(pane());
+const address = (at: number, person = ZOE) => `/people/${person}/companies/${refOf(at)}`;
+/** Changes one request, and the reply to it. */
+function changed(at: number, request: Partial<RequestAnswer>, reply?: Partial<ReplyAnswer>) {
+  const pretend = new PretendServer();
+  const of = pretend.world.of(ZOE);
+  const change = (one: ReplyAnswer): ReplyAnswer =>
+    one.ref === refOf(at) ? { ...one, ...reply } : one;
+  of.replies = of.replies.map(change);
+  of.requests = of.requests.map((one) =>
+    one.ref !== refOf(at)
+      ? one
+      : {
+          ...one,
+          timeline: one.timeline.map((entry) =>
+            entry.kind !== 'reply'
+              ? entry
+              : {
+                  ...entry,
+                  reply: {
+                    ...entry.reply,
+                    ...(reply?.kind && { kind: reply.kind }),
+                    ...(reply?.text && { text: reply.text }),
+                  },
+                },
+          ),
+          ...request,
+        },
+  );
+  return pretend;
+}
+const everything = () => {
+  fireEvent.click(inPane().getByRole('radio', { name: 'Complete' }));
+};
+const events = () =>
+  inPane()
+    .getAllByRole('listitem')
+    .map((item) => item.textContent.replace(/\s+/g, ' ').trim());
+
+describe('[dashboard] one request', () => {
+  it('says where it stands, and what happens next', async () => {
+    await openApp(address(10));
+    expect(inPane().getByRole('heading', { name: 'Quiet Example Lists' })).toBeInTheDocument();
+    expect(pane()).toHaveTextContent('Sent and waiting');
+    expect(pane()).toHaveTextContent('We wait 30 days before a reminder.');
+    expect(pane()).toHaveTextContent(
+      'In 9 days, on 9 January: a reminder is written for you to check',
+    );
+  });
+
+  it.each([
+    [0, 'The first letter is ready', 'Check it and send', `/people/${ZOE}/letters`],
+    [1, 'Send this letter yourself', 'Copy and send it', `/people/${ZOE}/letters/by-hand`],
+    [4, 'They want more details', 'Check it and send', `/people/${ZOE}/letters`],
+  ])('leads from request %s to what there is to do', async (at, title, button, href) => {
+    await openApp(address(at));
+    expect(inPane().getByRole('heading', { name: title })).toBeInTheDocument();
+    expect(inPane().getByRole('link', { name: button })).toHaveAttribute('href', href);
+    expect(pane()).toHaveTextContent('This page is still being built.');
+  });
+
+  it.each([2, 3, 5])('says so where a step is not there yet: request %s', async (at) => {
+    await openApp(address(at));
+    expect(pane()).toHaveTextContent('You cannot do this here yet.');
+  });
+
+  it('tells a helper that only the owner sends letters, and shows a watcher no step at all', async () => {
+    const pretend = new PretendServer();
+    pretend.world.of(ZOE).person.mayDo = 'manage';
+    const { unmount } = await openApp(address(0), pretend);
+    expect(pane()).toHaveTextContent('Only whoever added Zoe Example can send it.');
+    unmount();
+    pretend.world.of(ZOE).person.mayDo = 'view';
+    await openApp(address(0), pretend);
+    expect(inPane().queryByRole('heading', { name: 'The first letter is ready' })).toBeNull();
+    expect(pane()).toHaveTextContent('Draft ready');
+  });
+
+  it('[isolation-rule-2] says that a request is not there, whoever it belongs to', async () => {
+    await openApp(address(0, BEN));
+    expect(pane()).toHaveTextContent('This request is not there');
+    expect(pane()).not.toHaveTextContent('Example People Search');
+  });
+
+  it('shows what went wrong and tries again', async () => {
+    const pretend = new PretendServer();
+    pretend.behave({ kind: 'fails', problemCode: 'DATABASE-02' }, 'request');
+    await openApp(address(10), pretend);
+    expect(inPane().getByRole('alert')).toHaveTextContent('DATABASE-02');
+    pretend.behave({ kind: 'works' }, 'request');
+    fireEvent.click(inPane().getByRole('button', { name: 'Try again' }));
+    await settled();
+    expect(pane()).toHaveTextContent('Sent and waiting');
+  });
+});
+
+describe('[dashboard] the words of the removal tool', () => {
+  it('stand under "Details" and nowhere else', async () => {
+    const noted = 'drafted -> sent, broker answered <b>ok</b>';
+    const pretend = changed(8, {
+      timeline: [
+        { kind: 'note', at: day(8), text: noted },
+        { kind: 'form', at: day(8), text: 'Please delete it.' },
+      ],
+      expert: { state: 'bounced', law: 'uk_gdpr', theirRef: 'T-77', bouncedTo: 'old@example.org' },
+    });
+    await openApp(address(8), pretend);
+    everything();
+    const [details] = inPane()
+      .getAllByRole('group')
+      .filter((part) => part.textContent.startsWith('Details'));
+    if (details === undefined) throw new Error('No details');
+    expect(details).not.toHaveAttribute('open');
+    for (const words of [refOf(8), 'bounced', 'uk_gdpr', 'T-77', 'old@example.org', noted]) {
+      expect(details).toHaveTextContent(words);
+      const all = pane().textContent.split(words).length;
+      expect(details.textContent.split(words).length, words).toBe(all);
+    }
+    expect(details.querySelector('b')).toBeNull();
+  });
+});
+
+describe('[dashboard] the history of a request', () => {
+  it('has every letter as it went, whoever wrote, and today, the oldest first', async () => {
+    await openApp(address(5));
+    everything();
+    expect(events()).toEqual([
+      expect.stringMatching(/^5 Dec 2026 The first letter went.*privacy5@example\.org/),
+      expect.stringMatching(/^20 Dec 2026 They wrote something that Unlisted cannot place/),
+      expect.stringMatching(/^Today Waits for you/),
+    ]);
+    expect(pane()).toHaveTextContent('Please delete what you hold about me.');
+  });
+
+  it('shows the newest first in short, and the rest on a press', async () => {
+    await openApp(address(5));
+    expect(events()).toHaveLength(1);
+    fireEvent.click(inPane().getByRole('button', { name: '1 earlier, since 5 December' }));
+    expect(inPane().getByRole('radio', { name: 'Complete' })).toBeChecked();
+    expect(events()).toHaveLength(3);
+    // The button is gone, and the keys go on at the first of those that were not there.
+    const [first] = inPane().getAllByRole('listitem');
+    expect(first).toHaveFocus();
+    expect(first).toHaveTextContent('The first letter went');
+  });
+
+  it('leaves the focus where it is when somebody chooses how much to see', async () => {
+    await openApp(address(5));
+    fireEvent.click(inPane().getByRole('button', { name: /1 earlier/ }));
+    const short = inPane().getByRole('radio', { name: 'Compact' });
+    fireEvent.click(short);
+    const complete = inPane().getByRole('radio', { name: 'Complete' });
+    complete.focus();
+    fireEvent.click(complete);
+    expect(events()).toHaveLength(3);
+    expect(complete).toHaveFocus();
+  });
+
+  it('has the words of a reply only once, above, where somebody has to act on them', async () => {
+    const content = {
+      sender: 'privacy@example.org',
+      subject: 'About you',
+      text: 'A made-up answer.',
+      isCut: false,
+      hasAttachments: false,
+    };
+    await openApp(address(5), changed(5, {}, { content }));
+    everything();
+    const reply = inPane().getAllByRole('listitem')[1];
+    if (reply === undefined) throw new Error('No reply');
+    expect(reply).toHaveTextContent('Their words stand above.');
+    expect(reply.querySelector('details')).toBeNull();
+    expect(pane().textContent.split('A made-up answer.')).toHaveLength(2);
+  });
+
+  it('says what comes next, and leaves long pauses in sight', async () => {
+    const pretend = changed(10, { sentAt: '2026-09-01T10:00:00.000Z' });
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests.map((one) =>
+      one.ref === refOf(10)
+        ? {
+            ...one,
+            timeline: [
+              ...one.timeline.map((entry) => ({ ...entry, at: '2026-09-01T10:00:00.000Z' })),
+              { kind: 'form', at: day(1), text: 'Please delete it.' },
+            ],
+          }
+        : one,
+    );
+    await openApp(address(10), pretend);
+    everything();
+    expect(events().join('|')).toMatch(
+      /1 Sep 2026 The first letter.*\|3 months later\|1 Dec 2026 Their form was filled in.*\|Today 30 days since then\|9 Jan 2027 In 9 days\./,
+    );
+  });
+
+  it('shows a letter that waits, and says that some cannot be read', async () => {
+    await openApp(
+      address(6),
+      changed(6, {
+        waiting: [waitingLetter(6, { kind: 'final-notice', text: 'A made-up notice' })],
+        damagedLetters: 2,
+      }),
+    );
+    expect(pane()).toHaveTextContent('A final notice is written');
+    expect(pane()).toHaveTextContent('A made-up notice');
+    expect(pane()).toHaveTextContent('2 letters are there and cannot be read');
+  });
+
+  it.each([
+    ['done', 'They say it is done'],
+    ['no_record', 'They say they hold nothing'],
+    ['wants_id', 'They ask for an identity document'],
+    ['wants_details', 'They ask for more details'],
+    ['use_form', 'They want their form to be used'],
+    ['refused', 'They refuse'],
+    ['suppressed', 'They say it is an opt-out only'],
+    ['received', 'They say that they have the letter'],
+    ['a_new_word', 'They wrote something that Unlisted cannot place'],
+  ])('says in plain words what a reply means: %s', async (kind, says) => {
+    await openApp(address(7), changed(7, {}, { kind }));
+    expect(events().join()).toContain(says);
+    expect(events().join()).not.toContain('_');
+  });
+});
+
+describe('[untrusted-content] what a company wrote', () => {
+  const NASTY =
+    'See http://example.org/made-up <a href="http://example.org">here</a>\n\n<script>x()</script>';
+  const content = {
+    sender: '<img src=x> <privacy@example.org>',
+    subject: '<i>About</i>',
+    text: NASTY,
+    isCut: true,
+    hasAttachments: true,
+  };
+
+  it('is plain text, and no link in it can be pressed', async () => {
+    await openApp(address(5), changed(5, {}, { content }));
+    expect(inPane().getByRole('heading', { name: 'What they wrote on 20 December' })).toBeVisible();
+    expect(pane()).toHaveTextContent(
+      'See http://example.org/made-up <a href="http://example.org">here</a>',
+    );
+    expect(pane().querySelector('script, img, i, a[href*="example.org"]')).toBeNull();
+    expect(pane()).toHaveTextContent('Only the start of the text is here.');
+    expect(pane()).toHaveTextContent('There was an attachment. It is only in the mailbox.');
+  });
+
+  it('shows the address of a form without a link', async () => {
+    await openApp(address(2));
+    expect(pane()).toHaveTextContent('https://example.org/made-up-form');
+    expect(pane().querySelector('a[href^="http"]')).toBeNull();
+  });
+
+  it('is loaded only when somebody opens it', async () => {
+    const { asked } = await openApp(address(7), changed(7, {}, { text: 'kept', content }));
+    const reads = () => asked.filter(({ url }) => url.includes('/replies/')).length;
+    const reply = inPane().getByText('They say it is done').closest('details');
+    if (reply === null) throw new Error('No reply');
+    expect(reads()).toBe(0);
+    reply.open = true;
+    fireEvent(reply, new Event('toggle'));
+    await settled();
+    expect(reads()).toBe(1);
+    expect(reply).toHaveTextContent('<script>x()</script>');
+  });
+
+  it.each<[NoContentBecause | 'not-for-you', RegExp]>([
+    ['not-fetched', /A reply is there.*could not be read.*mailbox/],
+    ['switched-off', /A reply is there.*texts are not kept/],
+    ['too-old', /A reply is there.*taken out/],
+    // Such as one that a later version keeps from helpers.
+    ['not-for-you', /A reply is there\. Its text is not shown here\./],
+  ])('says that a reply is there where its text is not: %s', async (text, says) => {
+    const { asked } = await openApp(
+      address(7),
+      changed(7, {}, { text: text as NoContentBecause, content: undefined }),
+    );
+    expect(pane()).toHaveTextContent(says);
+    expect(asked.some(({ url }) => url.includes('/replies/'))).toBe(false);
+  });
+});
+
+describe('[accessibility] a request on a phone', () => {
+  it('is a page of its own with a way back', async () => {
+    setNarrow(true);
+    await openApp(address(5));
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Test Address Book');
+    expect(inPane().getByRole('link', { name: 'Back to Companies' })).toBeInTheDocument();
+  });
+});

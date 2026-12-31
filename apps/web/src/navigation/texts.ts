@@ -13,18 +13,23 @@ export const texts = {
   onlyToLook: 'only to look at',
   notSetUp: 'set-up not finished',
   nothingToDo: 'nothing to do',
-  toDo: (count: number) => (count === 1 ? '1 thing to do' : `${String(count)} things to do`),
+  /** Counted in companies, because nobody has put the letters of others together yet. */
+  needsYou: (count: number) =>
+    count === 1 ? '1 company needs you' : `${String(count)} companies need you`,
   damagedName: 'Details cannot be read',
   damagedSays: 'enter them again',
 
   overview: 'Overview',
+  waits: (things: number) => `${String(things)} to do`,
+  companies: 'Companies',
+  unknownGroup: 'State not known',
   start: 'Start',
 
-  // The first page, until the overview is there
-  requestsOf: (name: string) => `The requests of ${name}`,
-  setUpWaits: 'The set-up is not finished. Nothing is written or sent until it is.',
-  noConsentWaits: 'Nothing is sent until the agreement is given for the details as they are now.',
-  setUpDone: 'The details and the agreement are there.',
-  goOn: 'Go on with the set-up',
-  change: 'Look at the details and the agreement',
+  // Pages that are not built yet
+  stillBuilt: 'This page is still being built.',
+  checkAndSend: 'Check and send',
+  sendYourself: 'Letters that you send yourself',
+  mailbox: 'Mailbox',
+  nothingGoes: 'This page is still being built. Nothing goes to any company until it is there.',
+  notHereYet: 'This page is still being built.',
 } as const;

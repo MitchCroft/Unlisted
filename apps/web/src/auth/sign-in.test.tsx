@@ -85,7 +85,7 @@ describe('[sessions] the page to sign in', () => {
     expect(field('Password')).toHaveFocus();
     expect(tabs.told).toEqual([]);
     await signIn();
-    expect(heading('The requests of Zoe Example')).toBeInTheDocument();
+    expect(heading('6 things to do')).toBeInTheDocument();
   });
 
   it.each<[string, Behaviour, RegExp]>([
@@ -127,7 +127,7 @@ describe('[sessions] the page to sign in', () => {
     expect(document.body).not.toHaveTextContent('marker-');
     pretend.behave({ kind: 'works' }, 'signIn');
     await signIn();
-    expect(heading('The requests of Zoe Example')).toBeInTheDocument();
+    expect(heading('6 things to do')).toBeInTheDocument();
   });
 
   it('says that nobody signs in with a password, also when that is new', async () => {
@@ -479,7 +479,7 @@ describe('[sessions] when something changes while the app is open', () => {
     pretend.world.signedIn = true;
     tabs.say('signed-in');
     await settled();
-    expect(heading('The requests of Zoe Example')).toBeInTheDocument();
+    expect(heading('6 things to do')).toBeInTheDocument();
     expect(tabs.told).toEqual([]);
   });
 

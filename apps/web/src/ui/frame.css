@@ -170,30 +170,30 @@
   margin-inline: 20px;
 }
 /* Rows in a list run to its edges, and the chosen one into what is open beside it. */
-.ui-list > :is(.ui-rows, .ui-group) {
+.ui-list > :is(.ui-rows, .ui-group, .ui-list-part, .ui-chart) {
   margin-inline: 0;
 }
-.ui-list > .ui-rows .ui-row,
+:is(.ui-list, .ui-list-part) > .ui-rows .ui-row,
 .ui-list > .ui-group > :is(h2, h3) {
   padding-inline: 20px;
 }
 .ui-list > .ui-group > :is(h2, h3) {
   box-shadow: inset -1px 0 var(--colour-rule);
 }
-.ui-list > .ui-rows .ui-row:not(.ui-row-compact) {
+:is(.ui-list, .ui-list-part) > .ui-rows .ui-row:not(.ui-row-compact) {
   align-items: flex-start;
   padding-block: 13px;
 }
-.ui-list > .ui-rows .ui-row:not(.ui-row-compact) b {
+:is(.ui-list, .ui-list-part) > .ui-rows .ui-row:not(.ui-row-compact) b {
   font-size: var(--text-section);
 }
-.ui-list > .ui-rows .ui-row:not(.ui-row-compact) .ui-row-main span {
+:is(.ui-list, .ui-list-part) > .ui-rows .ui-row:not(.ui-row-compact) .ui-row-main span {
   font-size: var(--text);
 }
 .ui-columns-wide > .ui-list .ui-row[aria-current] b {
   color: var(--colour-accent);
 }
-.ui-list > .ui-rows .ui-row > .ui-icon-right {
+:is(.ui-list, .ui-list-part) > .ui-rows .ui-row > .ui-icon-right {
   align-self: center;
 }
 .ui-list > .ui-title {
@@ -532,13 +532,13 @@
   .ui-steps .ui-pane-inside {
     padding-inline: 16px;
   }
-  .ui-list > :not(.ui-group, .ui-rows) {
+  .ui-list > :not(.ui-group, .ui-rows, .ui-list-part, .ui-chart) {
     margin-inline: 16px;
   }
   .ui-list > .ui-title {
     padding-top: 18px;
   }
-  .ui-list > .ui-rows .ui-row,
+  :is(.ui-list, .ui-list-part) > .ui-rows .ui-row,
   .ui-list > .ui-group > :is(h2, h3) {
     padding-inline: 16px;
   }
