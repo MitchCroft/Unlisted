@@ -106,6 +106,8 @@ export const texts = {
   } satisfies Record<WhyNotSend, string>,
   looksAgain: 'This takes a moment. The page looks again by itself.',
   isDoneNow: 'That is done. Look at the letters once more before you send them.',
+  notAllDone:
+    'Something in that did not work. Look at the letters once more before you send them.',
   stillNoting:
     'Unlisted is still noting what became of a letter, such as one that was set aside. This page looks again by itself.',
   hasNoted: 'That is done now. Look at the letters once more, then press Send again.',

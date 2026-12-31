@@ -57,6 +57,30 @@ describe('[review-approve] [manual-send] after somebody chose fewer companies', 
     expect(it.jobRepository.queued.map(({ kind }) => kind)).toEqual(['prepare', 'send_approved']);
   });
 
+  it.each(['cut-off', 'upstream', 'not-allowed'] as const)(
+    'keeps "Send" off after a job that ended with %s, until one after it has done its work',
+    async (failure) => {
+      const it = await ready();
+      await choose(it, FEWER);
+      await finish(it, await begin(it), failure);
+      const why = async () => (await page(it)).whyNotSend;
+      expect(await why()).toBe('not-chosen');
+      // Another kind of job takes nothing out.
+      await addJob(it, 'job-other', 'read_replies');
+      await finish(it, await begin(it));
+      expect(await why()).toBe('not-chosen');
+      expect((await it.ask(owner, 'POST', url('/not-chosen'))).statusCode).toBe(200);
+      await finish(it, await begin(it), failure);
+      expect(await why()).toBe('not-chosen');
+      // One that also writes letters takes out as well, once it is done.
+      await addJob(it, 'job-later', 'prepare');
+      const later = await begin(it);
+      expect(await why()).toBe('not-chosen');
+      await finish(it, later);
+      expect(await why()).toBeUndefined();
+    },
+  );
+
   it('starts nothing for more companies, the same ones or another name', async () => {
     const it = await ready();
     await choose(it, { startingSet: 'all' });
