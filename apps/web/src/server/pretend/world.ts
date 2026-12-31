@@ -1,4 +1,4 @@
-import { REPLY_TO_READ, type Bucket } from '@unlisted/core';
+import { CONSENT_WORDINGS, REPLY_TO_READ, type Bucket } from '@unlisted/core';
 import type {
   ChannelAnswer,
   ConsentAnswer,
@@ -226,6 +226,7 @@ const zoe = (): PersonWorld => ({
       place: 'uk',
     },
     detailsVersion: 3,
+    wordingId: CONSENT_WORDINGS.self.id,
     startingSet: 'people-search',
     workContacts: false,
     hasLetters: true,
@@ -291,6 +292,7 @@ export function newPerson(id: string, displayName: string): PersonWorld {
       needsYou: 0,
       details: undefined,
       detailsVersion: 0,
+      wordingId: undefined,
       startingSet: 'people-search',
       workContacts: false,
       hasLetters: true,
@@ -463,6 +465,8 @@ const channels = (): readonly ChannelAnswer[] => [
 export class World {
   signedIn = true;
   needsFirstAdmin = false;
+  takesPasswords = true;
+  needsHttps = false;
   accountId = 'account-1';
   displayName = 'Zoe';
   readonly people = new Map([

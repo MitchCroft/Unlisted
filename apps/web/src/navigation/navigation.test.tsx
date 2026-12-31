@@ -17,17 +17,21 @@ const press = async (name: string | RegExp) => {
 };
 const type = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const signIn = async () => {
+  type('Email address', 'zoe@example.org');
+  type('Password', 'a long password');
+  await press('Sign in');
+};
 
 describe('[ui-frame] who is signed in', () => {
   it('shows nobody anything unless they are signed in, and goes on where they were', async () => {
     const pretend = new PretendServer();
     pretend.world.signedIn = false;
     await openApp(`/people/${BEN}`, pretend);
-    expect(heading('You are not signed in')).toBeInTheDocument();
+    expect(heading('Sign in')).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('Ben Example');
     expect(document.body).not.toHaveTextContent('lost');
-    pretend.world.signedIn = true;
-    await press('Look again');
+    await signIn();
     expect(heading('No letters yet')).toHaveFocus();
   });
 
@@ -49,12 +53,11 @@ describe('[ui-frame] who is signed in', () => {
     type('Town or city', 'Leeds');
     pretend.world.signedIn = false;
     await press('Save');
-    expect(heading('You are not signed in')).toBeInTheDocument();
+    expect(heading('Sign in')).toBeInTheDocument();
     expect(document.body.innerHTML).not.toContain('Zoe Example');
     expect(document.body).toHaveTextContent('What was not saved before that is lost.');
     // Not for good: once somebody has signed in again, nothing is there to be lost.
-    pretend.world.signedIn = true;
-    await press('Look again');
+    await signIn();
     expect(screen.getByLabelText('Town or city')).toHaveValue('York');
   });
 

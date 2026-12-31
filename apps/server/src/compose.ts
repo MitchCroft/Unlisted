@@ -18,7 +18,9 @@ import {
   NewPersonFolders,
   OpenQuestions,
   PasswordSignIn,
+  People,
   RecordCheck,
+  Replies,
   ReplyKeeper,
   RequestReadModel,
   RunRecords,
@@ -72,6 +74,7 @@ import {
 } from '@unlisted/db';
 import { DiskPersonFolders, JobQueue, JobRunner } from '@unlisted/jobs';
 import {
+  JURISDICTION_EXPORT,
   checkSandbox,
   PackageFolderVersionReader,
   SubprocessMailCheck,
@@ -89,6 +92,9 @@ import type { AppConfig, JobSettings } from './config.js';
 import type { ActorSource } from './http/access/access-gate.js';
 import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
 import { isKeyOpen } from './job-isolation/is-key-open.js';
+import { DetailsHandOver } from './people/details-hand-over.js';
+import { KnownPlaces } from './people/known-places.js';
+import { PersonAnswers } from './people/person-answers.js';
 import type { WebApp } from './web/read-web-app.js';
 import { createJobHandlers } from './worker/job-handlers.js';
 import { JobStarts } from './worker/job-starts.js';
@@ -118,6 +124,11 @@ export interface Container {
   readonly actorSource: ActorSource;
   /** The only way for a request to have something done by upstream. */
   readonly jobStarts: JobStarts;
+  readonly places: KnownPlaces;
+  /** The only way for a request to see or change a person. */
+  readonly people: People;
+  readonly personAnswers: PersonAnswers;
+  readonly detailsHandOver: DetailsHandOver;
   /** Undefined when it was not built. */
   readonly webApp: WebApp | undefined;
 }
@@ -131,6 +142,8 @@ export interface Adapters extends Pick<Repositories, UsedByRequests> {
   readonly timers: Timers;
   readonly logger: Logger;
   readonly ids: IdGenerator;
+  /** The same ones as for the jobs. */
+  readonly folders: PersonFolders;
   /** Optional: defaults to AES-256-GCM with the configured master key. */
   readonly secretBox?: SecretBox;
   /** Optional: defaults to asking the system. */
@@ -155,6 +168,7 @@ export interface Adapters extends Pick<Repositories, UsedByRequests> {
  */
 export function compose(config: AppConfig, adapters: Adapters): Container {
   const { clock, timers, logger, ids, accountRepository, jobRepository } = adapters;
+  const { folders, folderDetails, knownPeople, requests } = adapters;
   const access = new AccessService(adapters.accessRepository);
   const hasher = adapters.passwordHasher ?? new Argon2PasswordHasher();
   const tokens = adapters.tokens ?? new RandomTokenGenerator();
@@ -185,6 +199,19 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     : undefined;
   const signInCookies = new SignInCookies(config);
   const sessionActors = new SessionActorSource({ cookies: signInCookies, sessions, tokens });
+  const jobStarts = new JobStarts(new JobQueue(jobRepository, access, clock, ids), access, timers);
+  const places = new KnownPlaces(JURISDICTION_EXPORT);
+  const people = new People({
+    repository: adapters.people,
+    access,
+    folders,
+    audit: adapters.auditRepository,
+    places: places.list,
+    clock,
+    ids,
+    logger,
+  });
+  const replies = new Replies({ repository: adapters.replies, access, clock, logger });
   return {
     config,
     clock,
@@ -207,7 +234,19 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     signInCookies,
     sessionActors,
     actorSource: adapters.actorSource ?? sessionActors,
-    jobStarts: new JobStarts(new JobQueue(jobRepository, access, clock, ids), access, timers),
+    jobStarts,
+    places,
+    people,
+    personAnswers: new PersonAnswers({
+      access,
+      accounts,
+      people,
+      replies,
+      requests,
+      places,
+      clock,
+    }),
+    detailsHandOver: new DetailsHandOver({ jobStarts, folderDetails, knownPeople, places, logger }),
     webApp: adapters.webApp,
   };
 }
@@ -235,7 +274,12 @@ export type UsedByRequests =
   | 'accountRepository'
   | 'sessionRepository'
   | 'auditRepository'
-  | 'jobRepository';
+  | 'people'
+  | 'knownPeople'
+  | 'folderDetails'
+  | 'jobRepository'
+  | 'requests'
+  | 'replies';
 
 export interface OpenRepositories extends Repositories {
   readonly close: () => Promise<void>;
@@ -275,7 +319,7 @@ export interface GatewayNeeds {
   readonly timers: Timers;
 }
 
-/** What the jobs need besides the database. Tests supply fakes. */
+/** What the people and the jobs need besides the database. Tests supply fakes. */
 export interface JobAdapters {
   readonly createFolders: (people: KnownPeople) => PersonFolders;
   readonly createGateway: (needs: GatewayNeeds) => WritingGateway;
@@ -325,7 +369,9 @@ function ownPorts({ databaseUrl, port }: AppConfig): readonly number[] {
   return ofDatabase === undefined ? [port] : [port, ofDatabase];
 }
 
-export interface WorkerNeeds extends JobAdapters {
+export interface WorkerNeeds extends Pick<JobAdapters, 'createGateway'> {
+  /** The same ones as in `Adapters`. */
+  readonly folders: PersonFolders;
   readonly clock: Clock;
   readonly timers: Timers;
   readonly logger: Logger;
@@ -341,9 +387,8 @@ export interface WorkerNeeds extends JobAdapters {
  * the log, and it and the gateway have to talk about the same `RunRecords`.
  */
 export function composeWorker(needs: WorkerNeeds): Worker {
-  const { access, clock, ids, logger, mailServers, repositories, timers } = needs;
+  const { access, clock, folders, ids, logger, mailServers, repositories, timers } = needs;
   const { folderDetails, people, requests, sendings } = repositories;
-  const folders = needs.createFolders(repositories.knownPeople);
   const runs = new RunRecords();
   const gateway = needs.createGateway({ folders, people, runs, mailServers, logger, timers });
   const readModel = new RequestReadModel({

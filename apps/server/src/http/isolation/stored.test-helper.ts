@@ -14,6 +14,7 @@ import {
   createChannelRepository,
   createEventRepository,
   createJobRepository,
+  createKnownPeople,
   createPersonRepository,
   createReplyRepository,
   createRequestRepository,
@@ -86,6 +87,7 @@ async function storeHousehold(
     profile: { name: text, email: `${text}@example.org`, city: text, place: 'uk' },
     consent: { givenBy: accountId, givenAt: NOW, givenFor: 'self', wording: text },
   });
+  await createKnownPeople(database, { now: () => NOW }).recordFolder(personId);
   for (const helper of helpers) {
     const share = { personId, accountId: helper.accountId };
     await db.insert(schema.personAccess).values({ ...share, rights: helper.right });

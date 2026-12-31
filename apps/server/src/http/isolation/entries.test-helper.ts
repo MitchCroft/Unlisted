@@ -1,4 +1,13 @@
+import { CONSENT_WORDINGS } from '@unlisted/core';
 import type { Entries } from './check-route.test-helper.js';
+
+const DETAILS = {
+  name: 'Zoe Example',
+  email: 'zoe@example.org',
+  city: 'Leeds',
+  country: 'United Kingdom',
+  place: 'uk',
+};
 
 /**
  * Every route of the server, with who may use it and a request that works. The matrix sends that request as
@@ -29,4 +38,18 @@ export const ENTRIES: Entries = {
   },
   'GET /api/session': { who: 'each-their-own' },
   'DELETE /api/session': { who: 'signed-in' },
+
+  'GET /api/places': { who: 'signed-in' },
+  'GET /api/consent-wording': { who: 'signed-in', query: { givenFor: 'self' } },
+  'GET /api/people': { who: 'each-their-own' },
+  'POST /api/people': { who: 'each-their-own', body: { displayName: 'Zoe', details: DETAILS } },
+  'GET /api/people/:personId': { who: 'view' },
+  'PUT /api/people/:personId/details': { who: 'manage', body: { basedOn: 1, details: DETAILS } },
+  'PUT /api/people/:personId/choices': { who: 'manage', body: { displayName: 'Zoe' } },
+  'GET /api/people/:personId/consents': { who: 'view' },
+  'POST /api/people/:personId/consent': {
+    who: 'owner',
+    body: { wordingId: CONSENT_WORDINGS.self.id, givenFor: 'self', basedOn: 1 },
+  },
+  'DELETE /api/people/:personId/consent': { who: 'take-back-consent' },
 };

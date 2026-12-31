@@ -1,4 +1,6 @@
 import { BUCKET_NAMES, type PersonLine } from '@unlisted/core';
+import { ACCOUNT } from '../auth/address.js';
+import { texts as authTexts } from '../auth/texts.js';
 import { BUCKET_ICONS, type Place } from '../ui/index.js';
 import { GROUPS, pageOf, type Group } from './people.js';
 import { texts } from './texts.js';
@@ -39,4 +41,6 @@ export const nameOfGroup = (group: Group): string =>
   group === 'unknown' ? texts.unknownGroup : BUCKET_NAMES[group];
 
 /** The foot of the menu, which is the same for everybody: messages, settings and the pages of an admin. */
-export const FOOT: readonly Place[] = [];
+export const FOOT: readonly Place[] = [
+  { href: ACCOUNT, label: authTexts.account, icon: 'person', top: true },
+];

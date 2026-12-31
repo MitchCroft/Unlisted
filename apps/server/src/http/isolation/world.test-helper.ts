@@ -8,6 +8,7 @@ import { buildApp } from '../../app.js';
 import {
   RandomUuidGenerator,
   compose,
+  jobAdaptersFor,
   openRepositories,
   type Container,
   type OpenRepositories,
@@ -167,9 +168,12 @@ async function openServer(
   const options = optionsFor(folder);
   const repositories = await openRepositories(options);
   // Put together as the server does it, with real sessions. Only the hashes of the passwords are fake.
-  const container = compose(configFor(folder), {
+  const config = configFor(folder);
+  const folders = jobAdaptersFor(config).createFolders(repositories.knownPeople);
+  const container = compose(config, {
     ...options,
     ...repositories,
+    folders,
     ids: new RandomUuidGenerator(),
     passwordHasher,
   });

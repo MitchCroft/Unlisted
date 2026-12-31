@@ -80,7 +80,7 @@ If `message` is `Unlisted server crashed, because nothing caught an error`, the 
 
 ### ADDRESS-01: Unlisted is opened at another address than the one in BASE_URL
 
-**What it means.** Somebody has tried to sign in, or to change something, from a page at another address than `BASE_URL`. Unlisted refuses that, because another website could be behind it. Looking at pages works at any address, so it can seem that only signing in is broken.
+**What it means.** Somebody has tried to sign in, or to change something, from a page at another address than `BASE_URL`. Unlisted refuses that, because another website could be behind it. Looking at pages works at any address, so it can seem that only signing in is broken. If `BASE_URL` begins with `https://` and the page was opened with `http://`, the page says so by itself and asks for no password.
 
 `https://` and `http://` are different here, and so are two ports, and a name and the IP address behind it. The log says it once an hour at most.
 
@@ -333,7 +333,7 @@ findmnt -T /path/to/the/folder
 
 ### DISK-02: The folders of the people are not there, or cannot be trusted
 
-**What it means.** Unlisted keeps a folder for each person, with the letters that were written and sent. They are all in a folder named `people`, in the folder that `DATA_ROOT` names. When the app started, that was not as it has to be. So no letters are written, and everything else works. If a job ran all the same, it would take everybody for new and write to every company again. `reason` says what is wrong:
+**What it means.** Unlisted keeps a folder for each person, with the letters that were written and sent. They are all in a folder named `people`, in the folder that `DATA_ROOT` names. When the app started, that was not as it has to be. So no letters are written, and everything else works, except that nobody can be added. The same code also comes when somebody is added and there is no folder for them. If a job ran all the same, it would take everybody for new and write to every company again. `reason` says what is wrong:
 
 - `is not there`: most often the disk with the data is not connected, or `DATA_ROOT` names another folder than before. It is also so when a backup of the database was put back without the folders.
 - Anything else is about who may use the folder: it is a link, it belongs to another user than the one that the app runs as, or others may change it. This can happen after files were copied.
@@ -357,7 +357,7 @@ sudo ls -ldn /path/to/the/data /path/to/the/data/people
   sudo chmod -R u+rwX,go= /path/to/the/data/people
   ```
 
-Then start Unlisted again. It looks at this only when it starts.
+Then start Unlisted again. It looks at this only when it starts. Somebody who could not be added is not there, so add them again.
 
 ## Jobs
 

@@ -47,6 +47,7 @@ function saveDetails(
     details: checked.profile,
     detailsVersion: person.detailsVersion + 1,
     hasConsent: false,
+    wordingId: undefined,
     hasLetters: placeOf(checked.profile)?.hasLetters ?? false,
     ...(isMove ? { startingSet: 'people-search', workContacts: false } : {}),
     ...(person.setUp === 'details' ? { setUp: 'consent' } : {}),
@@ -118,10 +119,9 @@ export const peopleAnswers: Answers<
       const counts = placeOf(person.details)?.companies;
       const companies = counts === undefined ? 0 : countMoreCompanies(counts, person, wanted);
       const basedOn = person.detailsVersion;
+      if (yes !== undefined && yes.basedOn !== basedOn) throw refuse('changed-since');
       const isYes =
-        yes?.companies === companies &&
-        yes.basedOn === basedOn &&
-        settings.every((setting) => yes.settings.includes(setting));
+        yes?.companies === companies && settings.every((setting) => yes.settings.includes(setting));
       if (!isYes) {
         const details = { settings, companies, basedOn };
         throw new Refused(409, { refusal: { reason: 'confirm-more-companies', details } });
@@ -141,7 +141,7 @@ export const peopleAnswers: Answers<
     const wording = wordingAsText(newest);
     const consent = { givenBy: world.displayName, givenAt: NOW, givenFor, wording };
     of.consents = [{ ...consent, takenBack: undefined }, ...of.consents];
-    Object.assign(of.person, { hasConsent: true, givenFor });
+    Object.assign(of.person, { hasConsent: true, givenFor, wordingId: newest.id });
     if (of.person.setUp === 'consent') of.person.setUp = 'mailbox';
     return of.person;
   },
@@ -150,6 +150,7 @@ export const peopleAnswers: Answers<
     const takenBack = { by: world.displayName, at: NOW };
     of.consents = of.consents.map((consent) => ({ ...consent, takenBack }));
     of.person.hasConsent = false;
+    of.person.wordingId = undefined;
     of.person.detailsVersion += 1;
     return of.person;
   },

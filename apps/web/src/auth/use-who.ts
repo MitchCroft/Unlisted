@@ -1,0 +1,135 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { ROUTES, type ErrorAnswer, type WhoIsSignedIn } from '@unlisted/core';
+import { Server, type Fetch, type Sent } from '../server/send.js';
+import type { Failure } from '../ui/index.js';
+import type { OtherTabs } from './tabs.js';
+
+/** Why the page to sign in is there. */
+export type WhyOut =
+  /** Nobody was signed in when the app was opened. */
+  | 'not-yet'
+  /** The session was over while the app was open. */
+  | 'ended'
+  /** Somebody signed out, in this tab or another one. */
+  | 'left'
+  /** Somebody has just signed in, and the browser did not send the session along. */
+  | 'not-kept';
+
+export type Who =
+  | { readonly state: 'asking' }
+  | {
+      readonly state: 'failed';
+      readonly failure: Failure;
+      readonly error: ErrorAnswer | undefined;
+    }
+  | { readonly state: 'in'; readonly who: WhoIsSignedIn }
+  | { readonly state: 'out'; readonly why: WhyOut }
+  /** The server knows who it is, and they may not use the app. */
+  | { readonly state: 'no-access' };
+
+export interface UseWho {
+  readonly server: Server;
+  readonly who: Who;
+  /** Begins anew, as if the page was loaded again. */
+  readonly startAgain: () => void;
+  /** After a sign-in that worked. Done when the app knows who it is. */
+  readonly signedIn: () => Promise<void>;
+  /** After signing out. */
+  readonly signedOut: () => void;
+}
+
+/** What the button to sign out calls once the session has ended. */
+export const SignedOutContext = createContext<() => void>(() => undefined);
+export const useSignedOut = (): (() => void) => useContext(SignedOutContext);
+
+/** Who is signed in. Only the server says so: neither the browser nor another tab is believed. */
+export function useWho({
+  fetch,
+  tabs,
+}: {
+  readonly fetch: Fetch;
+  readonly tabs: OtherTabs;
+}): UseWho {
+  const [who, setWho] = useState<Who>({ state: 'asking' });
+  const asking = useRef<AbortController>(undefined);
+  // The server tells of a change through this, and the question itself needs the server.
+  const askAgain = useRef<() => void>(() => undefined);
+  const [server] = useState(
+    () =>
+      new Server({
+        fetch,
+        onWhoChanged: () => {
+          askAgain.current();
+        },
+      }),
+  );
+
+  /** Only the newest question counts. */
+  const ask = useCallback(
+    async (hasJustSignedIn = false): Promise<void> => {
+      asking.current?.abort();
+      const given = new AbortController();
+      asking.current = given;
+      const sent = await server.send(ROUTES.whoIsSignedIn, {}, given.signal);
+      if (!given.signal.aborted) setWho((before) => next(before, sent, hasJustSignedIn));
+    },
+    [server],
+  );
+
+  /** At once, without asking: an answer that is on its way must not bring anything back. */
+  const leave = useCallback(() => {
+    asking.current?.abort();
+    server.forget();
+    setWho({ state: 'out', why: 'left' });
+    // Whoever signs in next does not begin at the page of somebody else.
+    window.history.replaceState(null, '', '/');
+  }, [server]);
+
+  const startAgain = useCallback(() => {
+    setWho({ state: 'asking' });
+    void ask();
+  }, [ask]);
+
+  useEffect(() => {
+    askAgain.current = () => void ask();
+    void ask();
+    const stopListening = tabs.listen((news) => {
+      if (news === 'signed-out') leave();
+      else void ask();
+    });
+    // A page that the browser has kept in its memory comes back as it was, whatever has happened since.
+    const comeBack = ({ persisted }: PageTransitionEvent) => {
+      if (persisted) startAgain();
+    };
+    window.addEventListener('pageshow', comeBack);
+    return () => {
+      asking.current?.abort();
+      stopListening();
+      window.removeEventListener('pageshow', comeBack);
+    };
+  }, [ask, leave, startAgain, tabs]);
+
+  const signedIn = useCallback(() => {
+    tabs.tell('signed-in');
+    return ask(true);
+  }, [ask, tabs]);
+  const signedOut = useCallback(() => {
+    tabs.tell('signed-out');
+    leave();
+  }, [leave, tabs]);
+
+  return { server, who, startAgain, signedIn, signedOut };
+}
+
+function next(before: Who, sent: Sent<WhoIsSignedIn>, hasJustSignedIn: boolean): Who {
+  if (sent.ok) return { state: 'in', who: sent.answer };
+  const { failure, error } = sent;
+  if (error?.statusCode === 401) {
+    if (hasJustSignedIn) return { state: 'out', why: 'not-kept' };
+    if (before.state === 'out') return before;
+    return { state: 'out', why: before.state === 'in' ? 'ended' : 'not-yet' };
+  }
+  if (error?.statusCode === 403) return { state: 'no-access' };
+  // Without an answer nobody knows whether anything has changed.
+  return before.state === 'in' ? before : { state: 'failed', failure, error };
+}

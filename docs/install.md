@@ -2,7 +2,7 @@
 
 For somebody who runs the app at home, with Docker. A longer guide for beginners comes later ([#333](https://github.com/MitchCroft/Unlisted/issues/333)). When something goes wrong, the log has a code, and [the troubleshooting page](wiki/troubleshooting.md) says what to do.
 
-> **There is no release yet, and the app is not ready for real people.** You build the image yourself, and the app starts, but nobody can sign in to it yet: [step 5](#install) says what is missing.
+> **There is no release yet, and the app is not ready for real people.** You build the image yourself. You can make the first admin and sign in, but the pages for the requests do not work with the server yet.
 
 **What you need:** Linux on a 64-bit Intel or AMD computer, and Docker 25 or newer with Docker Compose 2.24 or newer. `docker version` and `docker compose version` show them. An older Docker stops at the first step, with `unknown flag: --start-interval`. ARM computers, such as a Raspberry Pi, should work, but nobody has tried it.
 
@@ -39,7 +39,7 @@ For somebody who runs the app at home, with Docker. A longer guide for beginners
 
    Open `http://localhost:3000` on the same computer. To open it from other devices, put it [behind a reverse proxy](#behind-a-reverse-proxy).
 
-5. Make the first admin. **This does not work yet:** the server can do it, but the web app has no page to enter the code or to sign in, and only says "You are not signed in". Once there is one, do it **right after the first start**. The app shows a code for it in its log, once for each start. Whoever can read the log could use it until then.
+5. Make the first admin, **right after the first start**. The app asks for a code, which is in its log, once for each start: only what stands between the quotation marks after `setupCode`. Whoever can read the log could use it until then.
 
    ```sh
    docker compose logs | grep setupCode

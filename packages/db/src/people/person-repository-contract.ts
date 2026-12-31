@@ -411,6 +411,25 @@ export function describePersonRepositoryContract(
         expect(await people.changeSettings(ann, { displayName: 'Ann' }, 2)).toBe(true);
       });
 
+      it('[consent] changes a setting only while both choices are the ones that were counted', async () => {
+        const [all, sellers] = [{ startingSet: 'all' }, { workContacts: true }] as const;
+        const before = await found(ann);
+        for (const other of [
+          { ...FEWEST, ...all },
+          { ...FEWEST, ...sellers },
+        ]) {
+          expect(await people.changeSettings(ann, all, 1, other)).toBe(false);
+        }
+        expect(await people.changeSettings(ann, all, 2, FEWEST)).toBe(false);
+        expect(await people.find(ann)).toEqual(before);
+        const both = [
+          await people.changeSettings(ann, all, 1, FEWEST),
+          await people.changeSettings(ann, sellers, 1, FEWEST),
+        ];
+        expect(both).toEqual([true, false]);
+        expect(await people.find(ann)).toEqual({ ...before, ...all });
+      });
+
       it.each([
         ['all brokers', { startingSet: 'all', workContacts: false }],
         ['sellers of work contacts', { startingSet: 'people-search', workContacts: true }],
