@@ -19,6 +19,11 @@ import { NOW, PLACES, newPerson, run, type PersonWorld } from './world.js';
 const placeOf = (details: PersonProfile | undefined) =>
   PLACES.places.find(({ place }) => place === details?.place);
 
+/** A set-up that is finished stays so. */
+function needsTestAgain({ person }: PersonWorld): void {
+  if (person.setUp === 'reply-texts') person.setUp = 'mailbox';
+}
+
 /** In the order of `People.changeProfile`: the same details change nothing, whatever the version. */
 function saveDetails(
   of: PersonWorld,
@@ -160,8 +165,10 @@ export const peopleAnswers: Answers<
   finishSetUp: ({ of, asks: { body } }) => {
     if (!of.person.hasConsent) throw refuse('no-consent');
     if (!body.byHand && of.mailbox.test.state !== 'passed') throw refuse('set-up-not-finished');
+    if (of.person.setUp !== 'none' && of.person.hasLetters) {
+      of.runs = [run('run-first', 'prepare'), ...of.runs];
+    }
     of.person.setUp = 'none';
-    of.runs = [run('run-first', 'prepare'), ...of.runs];
     return of.person;
   },
 
@@ -169,6 +176,7 @@ export const peopleAnswers: Answers<
     // A test takes until somebody asks how it went.
     if (of.mailbox.test.state === 'running') {
       of.mailbox = { ...of.mailbox, test: { state: 'passed', at: NOW } };
+      if (of.person.setUp === 'mailbox') of.person.setUp = 'reply-texts';
     }
     return of.mailbox;
   },
@@ -178,13 +186,15 @@ export const peopleAnswers: Answers<
     const password = checkMailPassword(body.password);
     if (!settings.ok || !password.ok) {
       const problems = [
-        ...(settings.ok ? [] : settings.problems),
+        ...(settings.ok
+          ? []
+          : settings.problems.map((one) => ({ ...one, field: `settings.${one.field}` }))),
         ...(password.ok ? [] : password.problems),
       ];
       throw new Refused(400, { problems });
     }
     of.mailbox = { state: 'saved', settings: settings.settings, test: { state: 'running' } };
-    if (of.person.setUp === 'mailbox') of.person.setUp = 'reply-texts';
+    needsTestAgain(of);
     return of.mailbox;
   },
 
@@ -192,17 +202,20 @@ export const peopleAnswers: Answers<
     if (of.mailbox.settings === undefined) throw new Refused(404);
     const { mailboxes: _, ...others } = of.mailbox.settings;
     of.mailbox = { ...of.mailbox, settings: { ...others, ...body }, test: { state: 'running' } };
+    needsTestAgain(of);
     return of.mailbox;
   },
 
   testMailbox: ({ of }) => {
     if (of.mailbox.settings === undefined) throw new Refused(404);
     of.mailbox = { ...of.mailbox, test: { state: 'running' } };
+    needsTestAgain(of);
     return of.mailbox;
   },
 
   removeMailbox: ({ of }) => {
     of.mailbox = { state: 'none', settings: undefined, test: { state: 'never' } };
+    needsTestAgain(of);
     return undefined;
   },
 
@@ -220,7 +233,6 @@ export const peopleAnswers: Answers<
       );
     }
     of.person.replyTexts = body.replyTexts;
-    if (of.person.setUp === 'reply-texts') of.person.setUp = 'companies';
     return { replyTexts: body.replyTexts };
   },
 };

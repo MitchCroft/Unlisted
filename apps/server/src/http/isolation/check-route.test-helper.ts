@@ -13,7 +13,7 @@ import {
   type Household,
   type Things,
 } from './callers.test-helper.js';
-import type { World, Worlds } from './world.test-helper.js';
+import type { Before, World, Worlds } from './world.test-helper.js';
 
 /**
  * Who may use a route, as whoever adds it means it. It does not come from the route itself: then a route that
@@ -41,6 +41,8 @@ export interface Entry {
   readonly query?: Readonly<Record<string, string>> | ((its: Things) => Record<string, string>);
   /** What everybody gets who may use it, when this request is no success. */
   readonly answer?: { readonly statusCode: number; readonly reason: string };
+  /** What has to be there besides, for a request that works only then. */
+  readonly before?: Before;
   /** Why the answer to Ann has nothing in it that is hers, when that is right for a route about a person. */
   readonly showsNothing?: string;
   /** Why the request rightly changes nothing, when it is not one for reading. */
@@ -100,7 +102,7 @@ export async function problemsOf(
         `${FOLDER}/callers.test-helper.ts, and the thing itself to ${FOLDER}/stored.test-helper.ts`,
     );
   }
-  const stage = new Stage(worlds);
+  const stage = new Stage(worlds, entry.before);
   try {
     const { app } = await stage.world();
     const withHead = method === 'GET' && app.hasRoute({ method: 'HEAD', url });
@@ -118,10 +120,13 @@ export async function problemsOf(
 class Stage {
   private current: World | undefined;
 
-  constructor(private readonly worlds: Pick<Worlds, 'open'>) {}
+  constructor(
+    private readonly worlds: Pick<Worlds, 'open'>,
+    private readonly before: Before | undefined,
+  ) {}
 
   async world(): Promise<World> {
-    return (this.current ??= await this.worlds.open());
+    return (this.current ??= await this.worlds.open(this.before));
   }
 
   async leave(): Promise<void> {

@@ -20,6 +20,7 @@ The principles are in [../design.md](../design.md), Testing strategy. This is th
 | Adapter contract       | Vitest against a temporary `FDB_HOME` and the pinned upstream                                       | `*live-upstream.test.ts` in `packages/upstream-adapter` (split by subject) |
 | Provider contract      | One shared suite per port, run against each implementation                                          | Beside the port in `packages/testing` (planned)                            |
 | Server as a process    | Vitest starts the entry points of the server in a process of their own, and stops or breaks them    | `packages/testing/src/server-process`                                      |
+| Killed while sending   | What the mail server got against what the database says, after an end at each step of a send        | `killed-while-sending.test.ts` and `sending-live-upstream.test.ts` there   |
 | Integration            | Server, worker, database and adapter with a test SMTP/IMAP server, mock OIDC provider and fake ntfy | `apps/server` (planned)                                                    |
 | Sandbox                | Each attempt with and without the launcher                                                          | `packages/upstream-adapter/src/sandbox`                                    |
 | Isolation and security | Start-up gate: every route declares its access. Matrix from the route list ([below](#a-new-route))  | `apps/server/src/http/access` and `http/isolation`                         |
@@ -110,6 +111,7 @@ Ann also asks with the ids of Ben's things, which must not be found under her. I
 - **The names in the address** (`:personId`, `:ref`, `:replyId` and so on) are filled in with what is Ann's. A body that names such a thing is a function: `body: ({ replyId }) => ({ replyId })`.
 - **Something that the app did not store before,** or a new name in an address, has to be there for Ann, Cleo and Ben: `stored.test-helper.ts` says how. The matrix finds what is somebody's by their ids and by a mark in every text. When an answer to Ann has nothing of hers in it, the test says so, because then it could not notice a leak either.
 - **`answer`** is for a request that cannot succeed here, and `showsNothing` says why an answer about a person rightly has nothing of theirs in it. `changesNothing` says the same about a request that works and changes nothing, although it is not for reading.
+- **`before`** changes what is stored for one route only, when its request works in no other state. An open question about a letter is one: with it, nothing else can be sent.
 - **A new right or permission** does not compile until it stands in `callers.test-helper.ts`, and then has helpers of its own.
 
 `notices.test.ts` shows on routes of its own that the matrix notices each kind of mistake. If you find one that it misses, add it there first. It does not see how long an answer takes, and it looks only for whole ids and marks: a count over other people's data would pass.

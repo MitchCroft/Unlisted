@@ -127,6 +127,28 @@ export function describeJobRepositoryContract(
       expect(await jobs.find(ann, id('job-2'))).toBeUndefined();
     });
 
+    it('lists the newest jobs of one person, whatever became of them', async () => {
+      await add(
+        newJob('job-1', ann, { createdAt: at(1) }),
+        newJob('job-2', ann, { createdAt: at(3), kind: 'act' }),
+        newJob('job-3', ann, { createdAt: at(2) }),
+        newJob('job-4', ben, { createdAt: at(4) }),
+      );
+      await claim();
+      const listed = await jobs.listNewest(ann, 10);
+      expect(listed.map((job) => job.id)).toEqual(['job-2', 'job-3', 'job-1']);
+      expect(listed[2]).toEqual(await jobs.find(ann, id('job-1')));
+      expect(listed[2]).toMatchObject({ state: 'running', startedAt: at(1) });
+      expect((await jobs.listNewest(ann, 2)).map((job) => job.id)).toEqual(['job-2', 'job-3']);
+      expect(await jobs.listNewest(cleo, 10)).toEqual([]);
+    });
+
+    it('puts what was added last in front when the clock stood still', async () => {
+      await add(newJob('job-b', ann), newJob('job-c', ann), newJob('job-a', ann));
+      const listed = await jobs.listNewest(ann, 10);
+      expect(listed.map((job) => job.id)).toEqual(['job-a', 'job-c', 'job-b']);
+    });
+
     it('refuses an id that is taken', async () => {
       await add(newJob('job-1', ann));
       await expect(jobs.add(newJob('job-1', ben))).rejects.toThrow();

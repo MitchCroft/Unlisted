@@ -9,12 +9,17 @@ import {
 import {
   AccessService,
   Accounts,
+  ActOnLetters,
   AfterJobs,
+  CredentialReader,
+  CredentialStore,
   Events,
   FailedSignIns,
   FirstAdmin,
   HoldMessages,
   MailServerCheck,
+  MailboxTests,
+  Mailboxes,
   NO_MAIL_SERVER_ALLOWED,
   NewPersonFolders,
   OpenQuestions,
@@ -26,14 +31,20 @@ import {
   ReplyKeeper,
   RequestReadModel,
   RunRecords,
+  SendApproved,
+  Sendings,
   Sessions,
   SignInLimits,
+  StoredMailboxes,
   UpToDate,
+  settledBy,
   type AccessRepository,
   type AccountRepository,
   type AllowedMailServers,
   type AuditRepository,
   type Clock,
+  type CredentialRepository,
+  type DailyLimit,
   type EventRepository,
   type FolderDetails,
   type IdGenerator,
@@ -41,7 +52,7 @@ import {
   type KnownBrowsers,
   type KnownPeople,
   type Logger,
-  type MailboxConnections,
+  type MailCheck,
   type NameLookup,
   type OpenJobs,
   type PasswordAuthProvider,
@@ -49,6 +60,7 @@ import {
   type PersonFolders,
   type PersonRepository,
   type ReplyRepository,
+  type ReplyTextReader,
   type RequestRepository,
   type SecretBox,
   type SendingRepository,
@@ -60,6 +72,7 @@ import {
 import {
   createAccountRepository,
   createAuditRepository,
+  credentialRepositoryFor,
   createEventRepository,
   createFolderDetails,
   createJobRepository,
@@ -78,8 +91,10 @@ import { DiskPersonFolders, JobQueue, JobRunner } from '@unlisted/jobs';
 import {
   JURISDICTION_EXPORT,
   checkSandbox,
+  readHistoryLine,
   PackageFolderVersionReader,
   SubprocessMailCheck,
+  SubprocessReplyTextReader,
   SubprocessUpstreamGateway,
   UpstreamMcpClient,
   upstreamMcpCommand,
@@ -89,19 +104,24 @@ import {
 import { SessionActorSource } from './auth/session-actor-source.js';
 import { SignInCookies } from './auth/sign-in-cookies.js';
 import { AesGcmSecretBox } from './infrastructure/aes-gcm-secret-box.js';
+import { NodeTextHash } from './infrastructure/node-text-hash.js';
 import { SystemNameLookup } from './infrastructure/system-name-lookup.js';
 import type { AppConfig, JobSettings } from './config.js';
 import type { ActorSource } from './http/access/access-gate.js';
 import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
 import { isKeyOpen } from './job-isolation/is-key-open.js';
+import { LetterAnswers, type WentSoFar } from './letters/letter-answers.js';
+import { LetterDecisions } from './letters/letter-decisions.js';
 import { DetailsHandOver } from './people/details-hand-over.js';
 import { KnownPlaces } from './people/known-places.js';
 import { PersonAnswers } from './people/person-answers.js';
+import { SetUpEnd } from './people/set-up-end.js';
+import { RequestAnswers, type HoldOf } from './requests/request-answers.js';
 import type { WebApp } from './web/read-web-app.js';
-import { createJobHandlers } from './worker/job-handlers.js';
+import { createWritingHandlers } from './worker/job-handlers.js';
 import { JobStarts } from './worker/job-starts.js';
 import { Worker } from './worker/worker.js';
-import { onlyWriting, type WritingGateway } from './worker/writing-gateway.js';
+import { onlyWriting, withoutReadingMail, type ServerGateway } from './worker/writing-gateway.js';
 
 /** Everything the application needs, built once. Services receive these through constructors. */
 export interface Container {
@@ -110,6 +130,7 @@ export interface Container {
   readonly timers: Timers;
   readonly logger: Logger;
   readonly ids: IdGenerator;
+  /** For `composeWorker`. No route may use it, and a lint rule sees to that. */
   readonly secretBox: SecretBox;
   readonly access: AccessService;
   readonly accounts: Accounts;
@@ -126,11 +147,20 @@ export interface Container {
   readonly actorSource: ActorSource;
   /** The only way for a request to have something done by upstream. */
   readonly jobStarts: JobStarts;
+  /** The only way for a request to see or change a mailbox. It never gives a password back. */
+  readonly mailboxes: Mailboxes;
   readonly places: KnownPlaces;
   /** The only way for a request to see or change a person. */
   readonly people: People;
   readonly personAnswers: PersonAnswers;
   readonly detailsHandOver: DetailsHandOver;
+  readonly setUpEnd: SetUpEnd;
+  /** The only way for a request to see the requests of a person, and what the app did for them. */
+  readonly requestAnswers: RequestAnswers;
+  /** The only way for a request to see the letters of a person. */
+  readonly letterAnswers: LetterAnswers;
+  /** The only way for a request to let letters go, or to decide anything else about them. */
+  readonly letterDecisions: LetterDecisions;
   /** Undefined when it was not built. */
   readonly webApp: WebApp | undefined;
 }
@@ -201,7 +231,8 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     : undefined;
   const signInCookies = new SignInCookies(config);
   const sessionActors = new SessionActorSource({ cookies: signInCookies, sessions, tokens });
-  const jobStarts = new JobStarts(new JobQueue(jobRepository, access, clock, ids), access, timers);
+  const queue = new JobQueue(jobRepository, access, clock, ids);
+  const jobStarts = new JobStarts(queue, access, timers);
   const places = new KnownPlaces(JURISDICTION_EXPORT);
   const people = new People({
     repository: adapters.people,
@@ -213,21 +244,41 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     ids,
     logger,
   });
+  const secretBox = adapters.secretBox ?? new AesGcmSecretBox(config.masterKey);
+  const mailServers = new MailServerCheck({
+    names: adapters.names ?? new SystemNameLookup(),
+    allowed: adapters.allowedMailServers ?? NO_MAIL_SERVER_ALLOWED,
+    timers,
+    logger,
+  });
+  const mailboxes = new Mailboxes({
+    access,
+    people,
+    store: new CredentialStore(adapters.credentialRepository, secretBox, ids),
+    mailServers,
+    openJobs: adapters.openJobs,
+    // Its own limits count what a test costs, so it does not go through `JobStarts`.
+    queue,
+    audit: adapters.auditRepository,
+    ids,
+    timers,
+    logger,
+    ownPorts: ownPorts(config),
+  });
   const replies = new Replies({ repository: adapters.replies, access, clock, logger });
+  const { openJobs, sendings } = adapters;
+  const hash = new NodeTextHash();
+  const credentials = new CredentialStore(adapters.credentialRepository, secretBox, ids);
   return {
     config,
     clock,
     timers,
     logger,
     ids,
-    secretBox: adapters.secretBox ?? new AesGcmSecretBox(config.masterKey),
+    secretBox,
     access,
-    mailServers: new MailServerCheck({
-      names: adapters.names ?? new SystemNameLookup(),
-      allowed: adapters.allowedMailServers ?? NO_MAIL_SERVER_ALLOWED,
-      timers,
-      logger,
-    }),
+    mailServers,
+    mailboxes,
     accounts,
     sessions,
     firstAdmin: new FirstAdmin({ accounts, tokens, timers, logger, ways }),
@@ -243,12 +294,42 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       access,
       accounts,
       people,
+      mailboxes,
       replies,
       requests,
       places,
       clock,
     }),
     detailsHandOver: new DetailsHandOver({ jobStarts, folderDetails, knownPeople, places, logger }),
+    setUpEnd: new SetUpEnd({
+      ...{ access, people, mailboxes, jobStarts, places },
+      repository: adapters.people,
+    }),
+    requestAnswers: new RequestAnswers({
+      access,
+      people,
+      requests,
+      replies,
+      jobs: jobRepository,
+      sendings,
+      mailboxes: credentials,
+      places,
+      readHistoryLine,
+      hash,
+      clock,
+      logger,
+    }),
+    letterAnswers: new LetterAnswers({
+      ...{ access, people, requests, sendings, openJobs, places, readHistoryLine, folderDetails },
+      ...{ hash, clock, logger, jobs: jobRepository, mailboxes: credentials, daily: config.daily },
+    }),
+    letterDecisions: new LetterDecisions({
+      ...{ access, sendings, requests, jobStarts, hash, timers, jobs: jobRepository },
+      decide: new Sendings({
+        ...{ access, requests, sendings, hash, clock, ids },
+        ...{ people: adapters.people, mailboxes: credentials },
+      }),
+    }),
     webApp: adapters.webApp,
   };
 }
@@ -263,6 +344,8 @@ export interface Repositories {
   readonly knownPeople: KnownPeople;
   readonly folderDetails: FolderDetails;
   readonly jobRepository: JobRepository;
+  /** The passwords in it are sealed. */
+  readonly credentialRepository: CredentialRepository;
   readonly openJobs: OpenJobs;
   readonly requests: RequestRepository;
   readonly replies: ReplyRepository;
@@ -280,8 +363,11 @@ export type UsedByRequests =
   | 'knownPeople'
   | 'folderDetails'
   | 'jobRepository'
+  | 'credentialRepository'
+  | 'openJobs'
   | 'requests'
-  | 'replies';
+  | 'replies'
+  | 'sendings';
 
 export interface OpenRepositories extends Repositories {
   readonly close: () => Promise<void>;
@@ -300,6 +386,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     knownPeople: createKnownPeople(database, clock),
     folderDetails: createFolderDetails(database),
     jobRepository: createJobRepository(database),
+    credentialRepository: credentialRepositoryFor(database),
     openJobs: createOpenJobs(database),
     requests: createRequestRepository(database),
     replies: createReplyRepository(database),
@@ -324,22 +411,50 @@ export interface GatewayNeeds {
 /** What the people and the jobs need besides the database. Tests supply fakes. */
 export interface JobAdapters {
   readonly createFolders: (people: KnownPeople) => PersonFolders;
-  readonly createGateway: (needs: GatewayNeeds) => WritingGateway;
+  readonly createGateway: (needs: GatewayNeeds) => ServerGateway;
+  readonly createMailboxTester: (
+    needs: Pick<GatewayNeeds, 'mailServers' | 'logger'>,
+  ) => MailboxTester;
+}
+
+/** Both only sign in and leave. Neither can send a letter or give a mail. */
+export interface MailboxTester {
+  readonly mailCheck: MailCheck;
+  readonly reader: Pick<ReplyTextReader, 'signIn'>;
 }
 
 /** The folders on the disk, and upstream in its sandbox. */
 export function jobAdaptersFor(config: AppConfig): JobAdapters {
+  const { inheritedByJobs: inherited, mailCertificates } = config;
+  // Only when it is needed: it reads DATABASE_URL, and a start says first that it opens the database.
+  const upstreamHere = (): SandboxedUpstream => ({
+    python: config.jobPython,
+    packageFolder: config.upstreamFolder,
+    ownPorts: ownPorts(config),
+    acceptWeaker: config.jobIsolation === 'weaker',
+  });
+  /** The same for everything that talks to a mail server beside upstream. */
+  const mailPrograms = (mailServers: MailServerCheck) => ({
+    upstream: upstreamHere(),
+    inherited,
+    certificates: mailCertificates,
+    temporaryFolder: resolve(tmpdir()),
+    mailServers,
+  });
   return {
+    createMailboxTester: ({ mailServers, logger }) => {
+      const programs = mailPrograms(mailServers);
+      const reader = new SubprocessReplyTextReader({ ...programs, logger });
+      return {
+        mailCheck: new SubprocessMailCheck(programs),
+        // The type alone would leave the method that reads mail there.
+        reader: { signIn: (...given) => reader.signIn(...given) },
+      };
+    },
     createFolders: (people) =>
       new DiskPersonFolders({ dataRoot: config.dataRoot, people, userId: process.geteuid?.() }),
     createGateway: ({ folders, logger, mailServers, people, runs, timers }) => {
-      const { inheritedByJobs: inherited, mailCertificates } = config;
-      const upstream: SandboxedUpstream = {
-        python: config.jobPython,
-        packageFolder: config.upstreamFolder,
-        ownPorts: ownPorts(config),
-        acceptWeaker: config.jobIsolation === 'weaker',
-      };
+      const upstream = upstreamHere();
       const gateway = new SubprocessUpstreamGateway({
         folders,
         client: new UpstreamMcpClient({ command: upstreamMcpCommand(upstream), logger }),
@@ -348,19 +463,13 @@ export function jobAdaptersFor(config: AppConfig): JobAdapters {
         logger,
         mailCertificates,
         mailServers,
-        mailCheck: new SubprocessMailCheck({
-          upstream,
-          inherited,
-          certificates: mailCertificates,
-          temporaryFolder: resolve(tmpdir()),
-          mailServers,
-        }),
+        mailCheck: new SubprocessMailCheck(mailPrograms(mailServers)),
         people,
         timers,
       });
       // The version that was checked is the one that runs, because both look into the same folder.
       const installed = new PackageFolderVersionReader(upstream.packageFolder);
-      return onlyWriting(new VersionCheckedGateway(gateway, installed));
+      return withoutReadingMail(new VersionCheckedGateway(gateway, installed));
     },
   };
 }
@@ -371,21 +480,27 @@ function ownPorts({ databaseUrl, port }: AppConfig): readonly number[] {
   return ofDatabase === undefined ? [port] : [port, ofDatabase];
 }
 
-export interface WorkerNeeds extends Pick<JobAdapters, 'createGateway'> {
+export interface WorkerNeeds extends Pick<JobAdapters, 'createGateway' | 'createMailboxTester'> {
   /** The same ones as in `Adapters`. */
   readonly folders: PersonFolders;
   readonly clock: Clock;
   readonly timers: Timers;
   readonly logger: Logger;
   readonly ids: IdGenerator;
-  /** `access` and `mailServers` are the ones of the `Container`. */
+  /** `access`, `mailServers` and `secretBox` are the ones of the `Container`. */
   readonly access: AccessService;
+  readonly secretBox: SecretBox;
   readonly mailServers: MailServerCheck;
+  readonly daily: DailyLimit;
   readonly repositories: Repositories;
 }
 
 export interface JobParts {
   readonly worker: Worker;
+  /** For the overview of a person. It uses the check that guards the jobs. */
+  readonly holdOf: HoldOf;
+  /** For the page of a send that is on. It only reads. */
+  readonly wentSoFar: WentSoFar;
   /** For the page of an admin. It uses the check that guards the jobs. */
   readonly onHold: PeopleOnHold;
 }
@@ -396,7 +511,8 @@ export interface JobParts {
  */
 export function composeWorker(needs: WorkerNeeds): JobParts {
   const { access, clock, folders, ids, logger, mailServers, repositories, timers } = needs;
-  const { folderDetails, people, requests, sendings } = repositories;
+  const { auditRepository: audit, credentialRepository, folderDetails, people } = repositories;
+  const { accountRepository: accounts, requests, sendings } = repositories;
   const runs = new RunRecords();
   const holds = new HoldMessages({
     repository: repositories.events,
@@ -435,29 +551,49 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     ids,
     logger,
   });
+  // One for all jobs, because it remembers what it has logged.
+  const reader = new CredentialReader(credentialRepository, needs.secretBox, logger);
+  const mailboxTests = composeMailboxTests(needs, reader);
   const upToDate = new UpToDate({
     readModel,
     repository: requests,
     events,
-    mailboxes: NO_MAILBOXES,
+    mailboxes: mailboxTests,
     ids,
     timers,
     logger,
   });
+  const hash = new NodeTextHash();
   const questions = new OpenQuestions({ sendings, readModel, logger });
   const afterJobs = new AfterJobs({ upToDate, repository: requests, timers });
   // `AfterJobs` is around the questions: the look at the record that they take tells nobody what is new.
   // Both are inside the check, so that the person is still held, and only a folder that was checked is read.
   const handlers = afterJobs.around(
-    questions.guard(createJobHandlers({ people, folderDetails, gateway, questions, logger })),
+    questions.guard({
+      ...createWritingHandlers({
+        ...{ people, folderDetails, questions, logger },
+        gateway: onlyWriting(gateway),
+      }),
+      send_approved: new SendApproved({
+        ...{ access, accounts, clock, folderDetails, gateway, hash, ids, logger },
+        ...{ people, requests, sendings },
+        mailboxes: new StoredMailboxes(credentialRepository, reader, hash),
+        daily: needs.daily,
+      }),
+      act: new ActOnLetters({ access, audit, gateway, hash, ids, logger, requests, sendings }),
+    }),
   );
+  const guarded = check.guard(handlers, repositories.jobRepository);
   const worker = new Worker({
     folders,
     newFolders: new NewPersonFolders(people, folders, logger),
     replies: new ReplyKeeper({ repository: repositories.replies, clock, ids, logger }),
     // The queue has to be the guarded one too. With the plain one, nobody gets a second job.
     runner: new JobRunner({
-      ...check.guard(handlers, repositories.jobRepository),
+      ...guarded,
+      // Outside of all that, because a test of a mailbox does not touch the folder and changes no request. So
+      // somebody whose jobs are stopped can still connect a mailbox.
+      handlers: { ...guarded.handlers, test_mailbox: mailboxTests },
       access,
       events,
       clock,
@@ -468,12 +604,31 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     upToDate,
     logger,
   });
-  const onHold = new PeopleOnHold({ check, people, folders, holds: repositories.events });
-  return { worker, onHold };
+  const { events: holdEvents } = repositories;
+  const onHold = new PeopleOnHold({ check, people, folders, holds: holdEvents });
+  const holdOf: HoldOf = async (personId) => {
+    const why = await check.problemOf(personId);
+    if (why === undefined) return undefined;
+    // There is one only when a message about it was saved for the admins.
+    const told = await holdEvents.holdOf(personId);
+    return { why, since: told?.since.toISOString(), adminsWereTold: told !== undefined };
+  };
+  const wentSoFar: WentSoFar = async (personId, letters) =>
+    settledBy(await gateway.readRecord(personId), letters).filter(({ state }) => state === 'went');
+  return { worker, holdOf, wentSoFar, onHold };
 }
 
-/** Nobody can connect a mailbox yet, so no job uses one. #173 puts the real one here. */
-const NO_MAILBOXES: MailboxConnections = { needsNewConnection: () => Promise.resolve() };
+function composeMailboxTests(
+  { clock, createMailboxTester, ids, logger, mailServers, repositories, secretBox }: WorkerNeeds,
+  credentials: CredentialReader,
+): MailboxTests {
+  const { credentialRepository, people } = repositories;
+  return new MailboxTests({
+    ...createMailboxTester({ mailServers, logger }),
+    ...{ people, credentials, clock, logger },
+    store: new CredentialStore(credentialRepository, secretBox, ids),
+  });
+}
 
 /** What limits the jobs on this system, for the server at its start and for the check command. */
 export function findJobLimitsHere({ jobIsolation, jobPython }: JobSettings): Promise<JobLimits> {

@@ -28,6 +28,15 @@ export interface NewMailConnection {
   readonly secret: Secret | undefined;
 }
 
+export interface MailboxesToRead {
+  /** Undefined for the inbox and what the mail server marks as junk. */
+  readonly mailboxes: readonly string[] | undefined;
+  readonly lastTest: MailTest | undefined;
+}
+
+/** Of saving the one mailbox. Each needs somebody who adds or removes it at the same moment. */
+const MOST_TRIES = 5;
+
 /**
  * Stores credentials sealed, and reads everything about them but the secret. This is the side for
  * requests; only a job gets a secret back, from `CredentialReader`. It does not check who may use a
@@ -62,26 +71,66 @@ export class CredentialStore {
    * `MailConnectionNotFoundError` when the mailbox to replace is not there. Neither changes anything.
    */
   async saveMailConnection(connection: NewMailConnection): Promise<MailConnection> {
-    const { personId, kind, preset, settings, secret } = connection;
-    if (connection.id !== undefined && secret === undefined) throw new SecretRequiredError();
-    const id = connection.id ?? this.ids.newId();
-    const stored: StoredMailConnection = {
-      id,
-      personId,
-      kind,
-      preset,
-      settings,
-      lastTest: undefined,
-      sealedSecret:
-        secret &&
-        this.box.seal(secret.reveal(), { kind: 'mail-connection', personId, connectionId: id }),
-    };
+    // Not only undefined: whatever comes from a request can be null, whatever its type says.
+    if (connection.id !== undefined && !connection.secret) throw new SecretRequiredError();
+    const stored = this.sealed(connection.id ?? this.ids.newId(), connection);
     if (connection.id === undefined) {
       await this.repository.addMailConnection(stored);
     } else if (!(await this.repository.replaceMailConnection(stored))) {
       throw new MailConnectionNotFoundError();
     }
     return describeMailConnection(this.box, stored);
+  }
+
+  /**
+   * Saves the one mailbox that a person has: adds it, or replaces the one that is there. Of two at the
+   * same moment, the later one stays, with the settings and the password that came together.
+   *
+   * Throws `SecretRequiredError` without a secret, and then changes nothing.
+   */
+  async saveOnlyMailbox(
+    connection: Omit<NewMailConnection, 'id'>,
+  ): Promise<{ readonly mailbox: MailConnection; readonly isNew: boolean }> {
+    if (!connection.secret) throw new SecretRequiredError();
+    for (let tries = 0; tries < MOST_TRIES; tries += 1) {
+      const [known] = await this.repository.listMailConnections(connection.personId);
+      const stored = this.sealed(known?.id ?? this.ids.newId(), connection);
+      const isNew = known === undefined;
+      // False when somebody else added or removed it since.
+      const isSaved = isNew
+        ? await this.repository.addOnlyMailConnection(stored)
+        : await this.repository.replaceMailConnection(stored);
+      if (isSaved) return { mailbox: describeMailConnection(this.box, stored), isNew };
+    }
+    throw new MailConnectionNotFoundError();
+  }
+
+  /**
+   * Changes which mailboxes are read, and nothing else: there is no way to give a server or a name to log
+   * in with, so no password is needed. It seals the stored password anew, so that a test which began before
+   * is not recorded any more. `lastTest` is what counts as the last test from now on.
+   *
+   * False, with nothing changed, when the mailbox was saved again or removed at this moment.
+   */
+  async changeMailboxesToRead(
+    { personId, id }: Pick<MailConnection, 'personId' | 'id'>,
+    { mailboxes, lastTest }: MailboxesToRead,
+  ): Promise<boolean> {
+    const stored = await this.repository.findMailConnection(personId, id);
+    if (stored === undefined) return false;
+    const { mailboxes: _before, ...settings } = stored.settings;
+    const { sealedSecret } = stored;
+    const context = { kind: 'mail-connection', personId, connectionId: id } as const;
+    const opened = openSecret(this.box, sealedSecret, context);
+    const changed: StoredMailConnection = {
+      ...stored,
+      settings: { ...settings, ...(mailboxes === undefined ? {} : { mailboxes }) },
+      lastTest,
+      // One that does not open stays as it is: it can still open with the right key.
+      sealedSecret:
+        opened.state === 'stored' ? this.box.seal(opened.secret.reveal(), context) : sealedSecret,
+    };
+    return this.repository.replaceMailConnection(changed, { sealedSecret });
   }
 
   /**
@@ -101,6 +150,22 @@ export class CredentialStore {
 
   removeMailConnection(personId: PersonId, connectionId: string): Promise<void> {
     return this.repository.removeMailConnection(personId, connectionId);
+  }
+
+  private sealed(
+    id: string,
+    { personId, kind, preset, settings, secret }: Omit<NewMailConnection, 'id'>,
+  ): StoredMailConnection {
+    const context = { kind: 'mail-connection', personId, connectionId: id } as const;
+    return {
+      id,
+      personId,
+      kind,
+      preset,
+      settings,
+      lastTest: undefined,
+      sealedSecret: secret && this.box.seal(secret.reveal(), context),
+    };
   }
 
   /** Undefined when the account has no such channel. */

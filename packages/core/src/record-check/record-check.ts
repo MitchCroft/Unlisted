@@ -185,6 +185,7 @@ export class RecordCheck {
       repository: {
         add: (job) => queue.add(job),
         find: (personId, jobId) => queue.find(personId, jobId),
+        listNewest: (personId, atMost) => queue.listNewest(personId, atMost),
         claimNext: (claim) => queue.claimNext(claim),
         tryToSave: (except) => queue.tryToSave(except),
         listRunning: () => queue.listRunning(),
@@ -208,6 +209,19 @@ export class RecordCheck {
     if (problem === undefined) return { ok: true, problem };
     if (await this.parts.jobs.hasOpenJobs(personId)) return JOBS_LEFT;
     return { ok: true, problem, fingerprint, lastEntryOn };
+  }
+
+  /**
+   * Why the person's jobs are stopped, for whoever may see the person. Ask `AccessService` first: this does
+   * not. Undefined when they are not stopped, and while a job waits or runs, because it changes the record.
+   * A folder that cannot be read counts as `lost`: in both cases nothing goes on until it is there again.
+   */
+  async problemOf(personId: PersonId): Promise<RecordProblem | undefined> {
+    const first = await this.problemNow(personId);
+    if (first === undefined || (await this.parts.jobs.hasOpenJobs(personId))) return undefined;
+    // A job that ended since the first look has left another mark, and one that began has its own.
+    const second = await this.problemNow(personId);
+    return second?.found === first.found ? second.problem : undefined;
   }
 
   /**
@@ -350,6 +364,23 @@ export class RecordCheck {
 
   private async findFor(actor: Actor, personId: PersonId): Promise<Found | Refused> {
     if (actor.role !== 'admin') return { ok: false, reason: 'only-admins' };
+    return this.findOrRefuse(personId);
+  }
+
+  /** `found` is another one when the mark or the record is. */
+  private async problemNow(
+    personId: PersonId,
+  ): Promise<{ readonly problem: RecordProblem; readonly found: string } | undefined> {
+    const found = await this.findOrRefuse(personId);
+    if ('ok' in found) {
+      const { reason } = found;
+      return reason === 'cannot-read' ? { problem: 'lost', found: reason } : undefined;
+    }
+    const { mark, fingerprint, problem } = found;
+    return problem && { problem, found: JSON.stringify([mark, fingerprint]) };
+  }
+
+  private async findOrRefuse(personId: PersonId): Promise<Found | Refused> {
     const stored = await this.parts.repository.load(personId);
     if (stored === undefined) return { ok: false, reason: 'no_such_person' };
     try {

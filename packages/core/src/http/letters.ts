@@ -1,5 +1,8 @@
-import type { MailProblem, SendResult, WaitingLetter } from '../ports/upstream.js';
+import type { SendResult, WaitingLetter } from '../ports/upstream.js';
 import type { ProblemCode } from '../problems/problems.js';
+import type { LeftToday } from '../sending/daily-limit.js';
+import { ANSWERS, type SendStop } from '../sending/sending.js';
+import type { LetterAction } from '../sending/undone-decisions.js';
 import type { RunAnswer } from './requests.js';
 import { route, type IsoTime } from './route.js';
 import { id, list, object, oneOf, optional, text, wholeNumber, yesOrNo } from './shape.js';
@@ -17,39 +20,74 @@ export interface WaitingLetterAnswer
   readonly law: string | undefined;
   /** Of exactly this letter. Send it back to say which one was on the screen. */
   readonly fingerprint: string;
-  /** False for a first letter to a company that is not chosen any more. The app takes it out next. */
-  readonly isChosen: boolean;
-  /** The same text went to the same address before. */
+  /**
+   * The same text went to this company before, maybe to another address. Say so: whoever approves it sends it
+   * twice.
+   */
   readonly wentAlready: { readonly at: IsoTime | undefined } | undefined;
+  /**
+   * Somebody set it aside, or said "I sent this myself" (`mark-sent`), and that did not get done, so it still
+   * waits. Say so, and offer the same again. "Send" takes it along. After `mark-sent`, it goes only with
+   * `mayArriveTwice`, and the server asks for that (`may-arrive-twice`).
+   */
+  readonly didNotWork?: LetterAction;
 }
 
-/** Why "Send" is off. */
+/** Why "Send" is off, the first thing to do something about first. */
 export type WhyNotSend =
   | 'only-the-owner'
-  | 'no-consent'
-  | 'no-mailbox'
-  | 'mailbox-not-tested'
   | 'letters-on-their-way'
+  | 'on-hold'
+  /** The letters wait for somebody's OK. Say that, and not that something failed. */
+  | 'no-consent'
   | 'open-question'
-  /** A first letter waits for a company that is not chosen any more. */
-  | 'not-chosen'
-  | 'on-hold';
+  /**
+   * The removal tool is being told what went, or what somebody set aside or sent by hand. That takes a moment.
+   * If it does not work for what went, somebody can close it: see `Sending`.
+   */
+  | 'still-telling'
+  | 'no-mailbox'
+  /** It did not pass its test as it is saved now, or needs another password. */
+  | 'mailbox-not-ready'
+  /** Some letters cannot be read (`damaged`). The next job that reads the folder repairs that. */
+  | 'unreadable'
+  /**
+   * The removal tool does not have the details of now, so a send would stop. While an `update_profile` or
+   * `prepare` job is open, that is being done. Otherwise it was cut off, or an admin said "use what is there":
+   * offer one press, `takeOutNotChosen`, which hands them over first. Then load the letters again.
+   */
+  | 'folder-behind'
+  /**
+   * The last send stopped because a first letter waits for a company that is not chosen any more. Another
+   * one would stop as well. `takeOutNotChosen` takes such letters out. Then load the letters again.
+   *
+   * The app cannot say which letters these are, and it learns only from a send that there are any.
+   */
+  | 'not-chosen';
 
 export interface LettersToCheck {
-  /** Send both back with the approval: it counts for this list and these details only. */
+  /**
+   * Send these four back with the approval, as they came: it counts for this list, these details, this
+   * agreement and this mailbox only. The last two are undefined when there is none, and for somebody who may
+   * not approve.
+   */
   readonly listVersion: string;
   readonly detailsVersion: number;
+  readonly consent: string | undefined;
+  readonly mailbox: string | undefined;
   readonly letters: readonly WaitingLetterAnswer[];
   /** False for a person who lives where letters cannot be written yet. */
   readonly hasLetters: boolean;
-  /** First letters above what is left today wait, and need another approval. */
-  readonly today: { readonly limit: number; readonly left: number };
+  /** What does not go today waits, and needs another approval. `mayGoToday` says how many that are. */
+  readonly today: LeftToday & { readonly limit: number };
   readonly whyNotSend: WhyNotSend | undefined;
+  /** Letters that wait and cannot be read. While there are any, nothing goes. */
   readonly damaged: number;
 }
 
 export interface NamedLetter extends LetterName {
   readonly company: string;
+  readonly kind: WaitingLetter['kind'];
 }
 
 /** One that still waits, so that it can be set aside from here. */
@@ -63,7 +101,10 @@ export type Sending =
   | {
       readonly state: 'waiting' | 'running';
       readonly id: string;
-      /** Those that have gone so far. */
+      /**
+       * Those that have gone so far, as the removal tool has noted. One that is among them has gone, and one
+       * that is not may have.
+       */
       readonly went: readonly NamedLetter[];
       readonly of: number;
     }
@@ -73,7 +114,8 @@ export interface SendingEnded {
   readonly state: 'ended';
   /** Names this send in `sayWhatWent`. */
   readonly id: string;
-  readonly at: IsoTime;
+  /** Undefined when that cannot be read. */
+  readonly at: IsoTime | undefined;
   readonly went: readonly NamedLetter[];
   readonly notDelivered: readonly NamedLetter[];
   /** Those of `notDelivered` whose address may well be right. */
@@ -83,11 +125,16 @@ export interface SendingEnded {
   /** Refused when the mail server was asked, before anything went. They still wait. */
   readonly refusedWhenAsked: readonly RefusedLetter[];
   readonly setAside: readonly NamedLetter[];
-  readonly stillWait: number;
+  /** Nothing happened to these, and they still wait. They need another press on "Send". */
+  readonly stillWait: readonly NamedLetter[];
+  /**
+   * Why not everything had its turn. Most of these are no failure, and then there is no code: say what has
+   * changed. With `no-consent` and `consent-changed`, the letters wait for somebody's OK.
+   */
   readonly stopped:
     | {
-        readonly why: MailProblem;
-        readonly problemCode: ProblemCode;
+        readonly why: SendStop;
+        readonly problemCode: ProblemCode | undefined;
         /** The letter that it was at. */
         readonly letter: NamedLetter | undefined;
       }
@@ -97,6 +144,16 @@ export interface SendingEnded {
    * `cannot-tell` it is still open: the person then has to choose what counts.
    */
   readonly open: readonly (NamedLetter & { readonly said: 'nothing' | 'cannot-tell' })[];
+  /**
+   * Somebody has said that these went, and the removal tool does not know it yet. Nothing is sent before it
+   * does.
+   */
+  readonly toTell: readonly NamedLetter[];
+  /**
+   * No job is telling it any more, so it did not work. Offer to try it again, with the same answer as before,
+   * or to close the question with `close-anyway`. The letter then comes up for review again.
+   */
+  readonly canCloseAnyway: boolean;
   readonly mayHaveGone: SendResult['mayHaveGone'];
 }
 
@@ -106,16 +163,35 @@ export interface SentLetterAnswer extends LetterName, Pick<WaitingLetter, 'kind'
   readonly subject: string | undefined;
 }
 
-export interface SentLine extends LetterName {
+export interface SentLine extends LetterName, Pick<SentLetterAnswer, 'to' | 'subject'> {
   readonly company: string;
   readonly at: IsoTime | undefined;
-  readonly kind: WaitingLetter['kind'];
-  /** A form is something that the person submitted. The app never sent it. */
-  readonly how: 'mail' | 'by-hand' | 'form';
+  /** Undefined for a form. */
+  readonly kind: WaitingLetter['kind'] | undefined;
+  /**
+   * - `mail`: the app sent it.
+   * - `not-by-the-app`: the person sent it, or it went before the app was there. Nobody knows which.
+   * - `form`: the person submitted it. Never say that it was sent by email.
+   */
+  readonly how: 'mail' | 'not-by-the-app' | 'form';
+  /** All of it. Undefined for a form whose text is not kept any more. */
+  readonly text: string | undefined;
+}
+
+export interface SentLetters {
+  /** The newest first, and those without a time last. */
+  readonly sent: readonly SentLine[];
+  /** Without the search. */
+  readonly total: number;
+  /** Letters that went and cannot be read. */
+  readonly damaged: number;
 }
 
 const letterName = { ref: id, followUp: optional(id) };
-const shown = object({ ...letterName, fingerprint: id });
+const shownFields = { ...letterName, fingerprint: id };
+const shown = object(shownFields);
+/** `mayArriveTwice` only after a yes for this very letter, when the server has asked (`may-arrive-twice`). */
+const toSend = object({ ...shownFields, mayArriveTwice: optional(yesOrNo) });
 /** More than there are companies. */
 const MOST_LETTERS = 2000;
 
@@ -127,17 +203,22 @@ export const letterRoutes = {
   }),
   /**
    * Approves exactly these letters, once. `letters` and `setAside` together are every waiting letter but
-   * those with `byHandOnly`, which the page shows apart. If anything is different by now, nothing goes. A second press starts nothing, and gets the same answer.
+   * those with `byHandOnly`, which the page shows apart. If anything is different by now, nothing goes. A
+   * second press starts nothing, and gets the same answer.
    */
   sendLetters: route<Sending>()({
     method: 'POST',
     url: '/api/people/:personId/letters/send',
     access: { person: 'manage' },
     ownerOnly: true,
+    takesLongLists: true,
     body: object({
       listVersion: id,
+      /** `detailsVersion`. */
       basedOn: wholeNumber(0, 2_147_483_647),
-      letters: list(shown, MOST_LETTERS),
+      consent: id,
+      mailbox: id,
+      letters: list(toSend, MOST_LETTERS),
       setAside: list(shown, MOST_LETTERS),
       /** For this time only: do not ask the mail server first. */
       sendAllTheSame: optional(yesOrNo),
@@ -148,24 +229,32 @@ export const letterRoutes = {
     url: '/api/people/:personId/letters/sending',
     access: { person: 'view' },
   }),
-  /** What became of letters that nobody knows about. `send-again` and `count-as-sent` end the question. */
+  /**
+   * What became of letters that nobody knows about. `send-again` and `count-as-sent` are for those that are
+   * `cannot-tell`, and `close-anyway` for those in `toTell`, while `canCloseAnyway` is true.
+   */
   sayWhatWent: route<Sending>()({
     method: 'POST',
     url: '/api/people/:personId/letters/open',
     access: { person: 'manage' },
     ownerOnly: true,
+    takesLongLists: true,
     body: object({
       sendId: id,
       letters: list(object(letterName), MOST_LETTERS),
-      said: oneOf('went', 'did-not-go', 'cannot-tell', 'send-again', 'count-as-sent'),
+      said: oneOf(...ANSWERS),
     }),
   }),
-  /** Leaves these companies out from now on. Used for all that the mail server refused, in one step. */
+  /**
+   * Leaves these companies out from now on. Used for all that the mail server refused, in one step. Those that
+   * say something else by the time that it is done stay, and `needs` of the run names them.
+   */
   setAsideLetters: route<RunAnswer>()({
     method: 'POST',
     url: '/api/people/:personId/letters/set-aside',
     access: { person: 'manage' },
     ownerOnly: true,
+    takesLongLists: true,
     body: object({ letters: list(shown, MOST_LETTERS) }),
   }),
   /** The person sent it from their own mailbox. */
@@ -175,8 +264,18 @@ export const letterRoutes = {
     access: { person: 'manage' },
     body: shown,
   }),
-  /** Everything that went, the newest first. */
-  sentLetters: route<{ readonly sent: readonly SentLine[]; readonly damaged: number }>()({
+  /**
+   * After `not-chosen` or `folder-behind`: hands over the details if the removal tool has others, and takes out
+   * what waits for companies that are not chosen any more. It writes no new first letter and sends nothing.
+   * Show the letters again when it is done.
+   */
+  takeOutNotChosen: route<RunAnswer>()({
+    method: 'POST',
+    url: '/api/people/:personId/letters/not-chosen',
+    access: { person: 'manage' },
+  }),
+  /** Everything that went. */
+  sentLetters: route<SentLetters>()({
     method: 'GET',
     url: '/api/people/:personId/letters/sent',
     access: { person: 'view' },

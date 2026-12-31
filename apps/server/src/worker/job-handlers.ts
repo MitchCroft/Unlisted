@@ -24,17 +24,15 @@ export interface JobHandlerParts {
   readonly logger: Logger;
 }
 
-/** The jobs that this version of the app can do. No other kind can be started. */
-export type HandledKind = Extract<JobKind, 'update_profile' | 'prepare'>;
+export type WritingKind = Extract<JobKind, 'update_profile' | 'prepare'>;
 
 /**
- * What the app can do in a job so far: hand over the details of a person, and write letters, which then
- * wait. A job of any other kind fails, because it has no handler. The kinds that send need a look at the
- * consent before each batch (#178), and none of them may be added before that.
+ * The jobs that write: they hand over the details of a person, and write letters, which then wait. None of
+ * them sends one. That is `SendApproved`.
  */
-export function createJobHandlers(
+export function createWritingHandlers(
   parts: JobHandlerParts,
-): Readonly<Record<HandledKind, JobHandler>> {
+): Readonly<Record<WritingKind, JobHandler>> {
   const jobs = new WritingJobs(parts);
   return {
     update_profile: { run: (job, hold) => jobs.updateProfile(job, hold) },

@@ -33,6 +33,7 @@ import {
   toListed,
   toPerson,
   toRecorded,
+  SET_UP,
 } from './person-row.js';
 
 const { account, consent, consentTakenBack, person, personAccess } = schema;
@@ -52,6 +53,7 @@ const READ = {
   profileVersion: person.profileVersion,
   startingSet: person.startingSet,
   workContacts: person.workContacts,
+  status: person.status,
 };
 /** As they are stored, whatever that is. See `sameAsAnother`. */
 const NAMES = {
@@ -175,6 +177,15 @@ export class PostgresPersonRepository implements PersonRepository {
         .returning({ id: person.id });
       return updated.length > 0;
     }, COMMITTED);
+  }
+
+  async noteSetUpFinished(personId: PersonId): Promise<boolean> {
+    const updated = await this.db
+      .update(person)
+      .set({ status: SET_UP })
+      .where(eq(person.id, personId))
+      .returning({ id: person.id });
+    return updated.length > 0;
   }
 
   async addConsent(personId: PersonId, basedOn: number, given: NewConsent): Promise<boolean> {

@@ -1,0 +1,679 @@
+import {
+  asJobId,
+  asReplyId,
+  asRequestRef,
+  asSendId,
+  fingerprintOf,
+  storeMailTest,
+  type Actor,
+  type AnswerOf,
+  type Hold,
+  type JobEnd,
+  type JobKind,
+  type KnownRequest,
+  type LetterInDoubt,
+  type MailTestResult,
+  type NewPerson,
+  type Overview,
+  type PersonId,
+  type RequestAnswer,
+  type RequestsAnswer,
+  type ROUTES,
+  type RunAnswer,
+  type WaitingLetter,
+} from '@unlisted/core';
+import { describe, expect, it } from 'vitest';
+import { AesGcmSecretBox } from '../infrastructure/aes-gcm-secret-box.js';
+import { NodeTextHash } from '../infrastructure/node-text-hash.js';
+import {
+  DETAILS,
+  NOBODY,
+  ZOE,
+  admin,
+  manager,
+  owner,
+  stranger,
+  viewer,
+  world,
+  type World,
+} from '../people/people-world.test-helper.js';
+
+const at = (day: number): Date => new Date(Date.UTC(2026, 11, day, 9));
+const ref = (digit: string) => asRequestRef(`req-0000000${digit}`);
+const UK_LAW = 'UK GDPR Article 17 erasure and Article 21 objection';
+/** Stands for what a company wrote. */
+const WORDS = 'marker-of-what-they-wrote';
+
+const request = (digit: string, more: Partial<KnownRequest> = {}): KnownRequest => ({
+  ref: ref(digit),
+  brokerKey: `company-${digit}`,
+  brokerName: `Company ${digit}`,
+  ownPhoneCompany: false,
+  state: 'sent',
+  via: 'email',
+  law: 'uk_gdpr',
+  sentAt: at(2),
+  dueAt: at(31),
+  answer: 'not_sent',
+  reminder: 'not_written',
+  sendRefused: false,
+  byHandOnly: false,
+  log: ['2026-12-02  Sent. They have until 2026-12-31.'],
+  ...more,
+});
+const waits = (digit: string, more: Partial<WaitingLetter> = {}): WaitingLetter => ({
+  ref: ref(digit),
+  kind: 'first-letter',
+  brokerName: `Company ${digit}`,
+  to: `privacy@company-${digit}.example.org`,
+  subject: 'Privacy request',
+  text: 'Please delete my data.',
+  byHandOnly: false,
+  ...more,
+});
+
+interface Stored {
+  readonly changed: readonly KnownRequest[];
+  readonly waiting?: readonly WaitingLetter[];
+  readonly sent?: Parameters<World['requests']['addSent']>[1];
+}
+async function store(
+  { requests }: World,
+  { changed, waiting = [], sent = [] }: Stored,
+): Promise<void> {
+  const version = (await requests.load(ZOE))?.version ?? '';
+  const changes = { readAt: at(28), readFrom: undefined, removed: [], changed, waiting, sent };
+  expect(await requests.save(ZOE, version, changes)).toBe(true);
+}
+const addReply = ({ replies }: World, digit: string, kind: string, id = `reply-${digit}`) =>
+  replies.add(ZOE, [
+    {
+      mailId: `<${id}@example.org>`,
+      reply: {
+        id: asReplyId(id),
+        ref: ref(digit),
+        receivedAt: at(20),
+        storedAt: at(20),
+        kind,
+        content: {
+          sender: WORDS,
+          subject: WORDS,
+          text: WORDS,
+          isCut: false,
+          hasAttachments: false,
+        },
+      },
+    },
+  ]);
+
+/** A person who has everything that is needed, with a mailbox. */
+async function ready(jobParts?: Parameters<typeof world>[0]): Promise<World> {
+  const it = await world(jobParts);
+  await it.addPerson(ZOE, {
+    consent: { givenBy: owner.accountId, givenAt: at(1), givenFor: 'self', wording: 'made up' },
+  });
+  await connect(it);
+  return it;
+}
+/** With the key that the app in `world` has. */
+const SEALED = new AesGcmSecretBox(Buffer.alloc(32, 1)).seal('a made-up password', {
+  kind: 'mail-connection',
+  personId: ZOE,
+  connectionId: 'mailbox-1',
+});
+const connect = ({ credentialRepository }: World, more: object = {}) =>
+  credentialRepository.addMailConnection({
+    id: 'mailbox-1',
+    personId: ZOE,
+    kind: 'password',
+    preset: undefined,
+    settings: {
+      username: 'zoe@example.org',
+      sending: { host: 'smtp.example.org', port: 465, security: 'ssl' },
+      reading: { host: 'imap.example.org', port: 993, security: 'ssl' },
+    },
+    lastTest: undefined,
+    sealedSecret: SEALED,
+    ...more,
+  });
+
+const page = (path: string, person = ZOE) => `/api/people/${person}/${path}`;
+async function get<Answer>(it: World, path: string, who = owner): Promise<Answer> {
+  const response = await it.ask(who, 'GET', page(path));
+  expect(response.statusCode, response.body).toBe(200);
+  return response.json<Answer>();
+}
+const overview = (it: World, who = owner) => get<Overview>(it, 'overview', who);
+const list = (it: World, query = '') => get<RequestsAnswer>(it, `requests${query}`);
+const one = (it: World, digit: string, who = owner) =>
+  get<RequestAnswer>(it, `requests/req-0000000${digit}`, who);
+const runs = async (it: World) =>
+  (await get<AnswerOf<typeof ROUTES.runs>>(it, 'runs')).runs as RunAnswer[];
+
+let number = 0;
+/** A job that was asked for, began, or ended like this. */
+async function job(
+  { jobRepository }: World,
+  kind: JobKind,
+  day: number,
+  end?: 'running' | JobEnd,
+): Promise<string> {
+  number += 1;
+  const id = asJobId(`job-${String(number)}`);
+  await jobRepository.add({
+    id,
+    personId: ZOE,
+    kind,
+    arguments: {},
+    requestedBy: owner.accountId,
+    createdAt: at(day),
+  });
+  if (end === undefined) return id;
+  await jobRepository.claimNext({ mark: 'mark', startedAt: at(day), except: [] });
+  if (end !== 'running') await jobRepository.finish({ id, mark: 'mark' }, end);
+  return id;
+}
+const done = (day: number): JobEnd => ({ state: 'done', exitCode: 0, finishedAt: at(day) });
+const failed = (day: number, failure: 'wrong-password' | 'upstream'): JobEnd => ({
+  state: 'failed',
+  exitCode: 1,
+  finishedAt: at(day),
+  failure,
+});
+
+const PAGES = ['overview', 'requests', 'requests/req-0000000a', 'runs'];
+
+describe('[isolation-rule-2] who may see the requests of a person', () => {
+  it('is the owner and every helper, who get the same', async () => {
+    const it = await ready();
+    await store(it, { changed: [request('a')] });
+    for (const path of PAGES) {
+      const own = await get(it, path);
+      expect(await get(it, path, manager), path).toEqual(own);
+      expect(await get(it, path, viewer), path).toEqual(own);
+    }
+  });
+
+  it('is nobody else, and nobody learns that there is such a person', async () => {
+    const it = await ready();
+    await store(it, { changed: [request('a')] });
+    for (const path of PAGES) {
+      for (const who of [stranger, admin]) {
+        const refused = await it.ask(who, 'GET', page(path));
+        const missing = await it.ask(who, 'GET', page(path, NOBODY));
+        expect(refused.statusCode, path).toBe(404);
+        expect(refused.body).toBe(missing.body);
+      }
+    }
+  });
+
+  // The routes have a check of their own before this one, so a request would not show that it is gone.
+  it('is asked again behind the routes, for each answer', async () => {
+    const it = await ready();
+    const { requestAnswers } = it;
+    await store(it, { changed: [request('a')] });
+    const answersFor = (who: Actor, person: PersonId) =>
+      Promise.all([
+        requestAnswers.overview(who, person, () => Promise.resolve(undefined)),
+        requestAnswers.requests(who, person),
+        requestAnswers.request(who, person, ref('a')),
+        requestAnswers.runs(who, person),
+      ]);
+    expect((await answersFor(viewer, ZOE)).map(({ ok }) => ok)).toEqual([true, true, true, true]);
+    for (const who of [stranger, admin]) {
+      for (const answer of await answersFor(who, ZOE)) {
+        expect(answer).toEqual({ ok: false, reason: expect.any(String) as string });
+      }
+    }
+  });
+
+  it.each([
+    'req-0000000b',
+    'req-',
+    'REQ-0000000A',
+    '%00',
+    'req-0000000a%00',
+    '..%2Fruns',
+    '%27%20or%201',
+  ])('finds no request under another reference: %s', async (other) => {
+    const it = await ready();
+    await store(it, { changed: [request('a')] });
+    expect((await it.ask(owner, 'GET', page(`requests/${other}`))).statusCode).toBe(404);
+  });
+});
+
+describe('[replies] the text of a reply', () => {
+  it('is in no answer here, for the owner and for helpers, but everybody sees that it came', async () => {
+    const it = await ready();
+    await store(it, { changed: [request('a')] });
+    await addReply(it, 'a', 'unclear');
+    for (const who of [owner, manager, viewer]) {
+      for (const path of PAGES) {
+        const { body } = await it.ask(who, 'GET', page(path));
+        expect(body, path).not.toContain(WORDS);
+      }
+      const { timeline, status, toDo, answeredAt } = await one(it, 'a', who);
+      expect(status).toMatchObject({ bucket: 'needs_you', label: 'Reply to read' });
+      expect([toDo, answeredAt]).toEqual(['read-reply', at(20).toISOString()]);
+      expect(timeline.filter(({ kind }) => kind === 'reply')).toEqual([
+        {
+          kind: 'reply',
+          at: at(20).toISOString(),
+          reply: {
+            id: 'reply-a',
+            ref: 'req-0000000a',
+            company: 'Company a',
+            receivedAt: at(20).toISOString(),
+            kind: 'unclear',
+            isRead: false,
+            waitsToBeRead: true,
+            text: 'kept',
+          },
+        },
+      ]);
+    }
+  });
+});
+
+describe('[dashboard] the overview of a person', () => {
+  it('has the numbers, what is to do and what comes next', async () => {
+    const it = await ready();
+    await store(it, {
+      changed: [
+        request('a'),
+        request('b', { state: 'draft', sentAt: undefined } as object),
+        request('c', { state: 'refused' }),
+        request('d', { state: 'done' }),
+        request('e', { state: 'made_up' }),
+        request('f'),
+      ],
+      waiting: [waits('b')],
+    });
+    await addReply(it, 'f', 'click_link');
+    const answer = await overview(it);
+    expect(answer).toMatchObject({
+      readAt: at(28).toISOString(),
+      counts: {
+        needs_you: 2,
+        waiting_on_broker: 1,
+        they_say_resolved: 1,
+        needs_escalation: 1,
+        closed: 0,
+      },
+      unknown: 1,
+      damaged: 0,
+    });
+    expect(answer.toDo.map(({ company, toDo }) => [company, toDo])).toEqual([
+      ['Company b', 'check-letter'],
+      ['Company f', 'read-reply'],
+      ['Company e', 'look'],
+      ['Company c', 'complain'],
+    ]);
+    expect(answer.next.map(({ company, next }) => [company, next])).toEqual([
+      ['Company a', { what: 'reminder', at: at(31).toISOString() }],
+    ]);
+    // The list of people says the same number.
+    const { needsYou } = (await it.ask(owner, 'GET', `/api/people/${ZOE}`)).json<{
+      needsYou: number;
+    }>();
+    expect(needsYou).toBe(answer.counts.needs_you);
+  });
+
+  it('is empty before the app has read anything', async () => {
+    const answer = await overview(await ready());
+    expect(answer).toEqual({
+      counts: {
+        needs_you: 0,
+        waiting_on_broker: 0,
+        they_say_resolved: 0,
+        needs_escalation: 0,
+        closed: 0,
+      },
+      unknown: 0,
+      toDo: [],
+      next: [],
+      damaged: 0,
+    });
+  });
+
+  it('shows what is at work, or what comes next', async () => {
+    const it = await ready();
+    await job(it, 'prepare', 3, done(3));
+    expect((await overview(it)).running).toBeUndefined();
+    const first = await job(it, 'read_replies', 4);
+    await job(it, 'chase', 5);
+    expect((await overview(it)).running).toMatchObject({ id: first, state: 'queued' });
+    await it.jobRepository.claimNext({ mark: 'mark', startedAt: at(6), except: [] });
+    expect((await overview(it)).running).toEqual({
+      id: first,
+      kind: 'read_replies',
+      state: 'running',
+      at: at(6).toISOString(),
+    });
+  });
+});
+
+describe('[dashboard] why nothing goes on', () => {
+  const stuckOf = async (it: World) => (await overview(it)).stuck;
+  const consent = {
+    givenBy: owner.accountId,
+    givenAt: at(1),
+    givenFor: 'self',
+    wording: 'made up',
+  } as const;
+
+  it('names the first thing that is missing', async () => {
+    for (const [given, stuck] of [
+      [{ profile: undefined }, 'no-details'],
+      [{}, 'no-consent'],
+      [{ consent, profile: { ...DETAILS, place: 'made-up' } }, 'no-letters-here'],
+      [{ consent }, 'no-mailbox'],
+    ] as const) {
+      const it = await world();
+      await it.addPerson(ZOE, given as Partial<NewPerson>);
+      expect(await stuckOf(it)).toBe(stuck);
+    }
+    expect(await stuckOf(await ready())).toBeUndefined();
+  });
+
+  it('is the details when what is stored of the person cannot be read, and the numbers are still there', async () => {
+    const it = await ready();
+    await store(it, { changed: [request('a', { state: 'done' })] });
+    it.people.makeUnreadable(ZOE);
+    expect(await overview(it)).toMatchObject({
+      stuck: 'no-details',
+      counts: { they_say_resolved: 1 },
+    });
+  });
+
+  it('is a mailbox that has to be connected again', async () => {
+    const broken = await world();
+    await broken.addPerson(ZOE, { consent });
+    await connect(broken, { settings: {} });
+    expect(await stuckOf(broken)).toBe('reconnect-mailbox');
+    const otherKey = await world();
+    await otherKey.addPerson(ZOE, { consent });
+    await connect(otherKey, { sealedSecret: 'sealed with another key' });
+    expect(await stuckOf(otherKey)).toBe('reconnect-mailbox');
+  });
+
+  it('is a password that the mailbox refused, and no other result of a test', async () => {
+    const stuckAfter = async (result: MailTestResult) => {
+      const it = await world();
+      await it.addPerson(ZOE, { consent });
+      await connect(it, { lastTest: storeMailTest(result, at(4)) });
+      return stuckOf(it);
+    };
+    const failedWith = (problem: 'wrong-password' | 'server-unreachable') =>
+      ({ state: 'failed', about: 'reading', refused: 1, problem }) as const;
+    expect(await stuckAfter(failedWith('wrong-password'))).toBe('mailbox-refused');
+    expect(await stuckAfter(failedWith('server-unreachable'))).toBeUndefined();
+    expect(await stuckAfter({ state: 'passed', refused: 0 })).toBeUndefined();
+  });
+
+  it('is a letter of which nobody knows whether it went, once its send has ended', async () => {
+    const it = await ready();
+    const sending = await job(it, 'send_approved', 3, 'running');
+    const inDoubt = (state: LetterInDoubt['state']): LetterInDoubt => ({
+      sendId: asSendId('send-1'),
+      jobId: asJobId(sending),
+      ref: ref('a'),
+      kind: 'first-letter',
+      brokerName: 'Company a',
+      fingerprint: 'made-up',
+      state,
+      isWithFirst: false,
+      letter: undefined,
+    });
+    let letters = [inDoubt('open')];
+    it.sendings.listInDoubt = () => Promise.resolve(letters);
+    expect(await stuckOf(it)).toBeUndefined();
+    await it.jobRepository.finish({ id: asJobId(sending), mark: 'mark' }, failed(4, 'upstream'));
+    expect(await stuckOf(it)).toBe('open-question');
+    letters = [inDoubt('cannot-tell')];
+    expect(await stuckOf(it)).toBe('open-question');
+    // The person has said it, and only the tool does not know yet.
+    letters = [inDoubt('to-mark')];
+    expect(await stuckOf(it)).toBeUndefined();
+  });
+
+  it('is on hold before anything else, and nobody asks while a job is open', async () => {
+    const hold: Hold = { why: 'older', since: undefined, adminsWereTold: false };
+    const asked: string[] = [];
+    const it = await world({
+      holdOf: (personId) => {
+        asked.push(personId);
+        return Promise.resolve(hold);
+      },
+    });
+    await it.addPerson(ZOE, { profile: undefined } as object);
+    expect(await overview(it)).toMatchObject({
+      stuck: 'on-hold',
+      hold: { why: 'older', adminsWereTold: false },
+    });
+    expect(await overview(it, viewer)).toMatchObject({ stuck: 'on-hold' });
+    expect(asked).toEqual([ZOE, ZOE]);
+    await it.ask(stranger, 'GET', page('overview'));
+    await job(it, 'prepare', 3);
+    const working = await overview(it);
+    expect([working.stuck, working.hold]).toEqual(['no-details', undefined]);
+    expect(asked).toHaveLength(2);
+  });
+});
+
+describe('[dashboard] the list of requests', () => {
+  async function some(): Promise<World> {
+    const it = await ready();
+    await store(it, {
+      changed: [
+        request('a', { brokerName: 'Zeta Data', sentAt: at(1) }),
+        request('b', { brokerName: 'Alpha Data', state: 'done', sentAt: at(3) }),
+        request('c', { brokerName: 'Beta People', state: 'refused', sentAt: at(2) }),
+      ],
+    });
+    return it;
+  }
+
+  it('is sorted, searched and filtered as the page asks', async () => {
+    const it = await some();
+    const names = async (query: string) =>
+      (await list(it, query)).requests.map(({ company }) => company);
+    expect(await names('')).toEqual(['Beta People', 'Alpha Data', 'Zeta Data']);
+    expect(await names('?sort=company')).toEqual(['Alpha Data', 'Beta People', 'Zeta Data']);
+    expect(await names('?sort=newest')).toEqual(['Alpha Data', 'Beta People', 'Zeta Data']);
+    expect(await names('?sort=oldest&search=data')).toEqual(['Zeta Data', 'Alpha Data']);
+    expect(await names('?bucket=needs_escalation')).toEqual(['Beta People']);
+    expect(await list(it, '?search=nothing')).toEqual({
+      requests: [],
+      total: 3,
+      damaged: 0,
+      readAt: at(28).toISOString(),
+    });
+  });
+
+  it('has the right rows out of 700', async () => {
+    const it = await ready();
+    const changed = Array.from({ length: 700 }, (_, index) => {
+      // Neither in the order of their names nor of their letters.
+      const number = (index * 37) % 700;
+      return request('a', {
+        ref: asRequestRef(`req-${String(number).padStart(8, '0')}`),
+        brokerName: `${number % 7 === 0 ? 'Records' : 'Lookup'} ${String(number).padStart(3, '0')}`,
+        sentAt: new Date(at(1).getTime() + number * 1000),
+        state: number % 10 === 0 ? 'done' : 'sent',
+      });
+    });
+    await store(it, { changed });
+    const numbers = async (query: string) => {
+      const { requests, total } = await list(it, query);
+      expect(total).toBe(700);
+      return requests.map(({ ref: one }) => Number(one.slice(4)));
+    };
+    const every = (step: number) => Array.from({ length: 700 / step }, (_, index) => index * step);
+    expect(await numbers('?sort=oldest')).toEqual(every(1));
+    expect(await numbers('?sort=newest')).toEqual(every(1).reverse());
+    expect(await numbers('?sort=company&search=RECORDS')).toEqual(every(7));
+    expect(await numbers('?sort=oldest&bucket=they_say_resolved')).toEqual(every(10));
+    expect(await numbers('?sort=oldest&bucket=they_say_resolved&search=records')).toEqual(
+      every(70),
+    );
+    expect((await overview(it)).counts).toMatchObject({
+      they_say_resolved: 70,
+      waiting_on_broker: 630,
+    });
+  });
+
+  it.each(['?sort=made-up', '?bucket=made-up', '?other=1', `?search=${'a'.repeat(201)}`])(
+    'refuses what no page asks for: %s',
+    async (query) => {
+      const it = await some();
+      expect((await it.ask(owner, 'GET', page(`requests${query}`))).statusCode).toBe(400);
+    },
+  );
+});
+
+describe('[timeline] one request', () => {
+  it('has its line, what waits, and what experts want to see', async () => {
+    const it = await ready();
+    const [first, second] = [
+      waits('a', { followUp: 'reminder', kind: 'reminder', text: 'Again.' }),
+      waits('a', { text: 'Please delete my data.' }),
+    ];
+    const { to, byHandOnly: _, ...went } = second;
+    await store(it, {
+      changed: [
+        request('a', {
+          reminder: 'queued',
+          theirRef: 'TICKET-7',
+          bouncedTo: 'old@company-a.example.org',
+        }),
+      ],
+      waiting: [first, second],
+      sent: [{ ...went, to, sentAt: at(2) }],
+    });
+    const answer = await one(it, 'a');
+    const [line] = (await list(it)).requests;
+    expect(answer).toMatchObject({ ...line });
+    expect(answer.toDo).toBe('check-letter');
+    expect(answer.timeline.map(({ kind }) => kind)).toEqual(['letter', 'note']);
+    expect(answer.damagedLetters).toBe(0);
+    expect(answer.expert).toEqual({
+      state: 'sent',
+      law: 'uk_gdpr',
+      theirRef: 'TICKET-7',
+      bouncedTo: 'old@company-a.example.org',
+    });
+    const hash = new NodeTextHash();
+    const both = { ref: 'req-0000000a', company: 'Company a', law: UK_LAW };
+    expect(answer.waiting).toEqual([
+      {
+        ...both,
+        followUp: 'reminder',
+        kind: 'reminder',
+        to: first.to,
+        subject: first.subject,
+        text: 'Again.',
+        byHandOnly: false,
+        fingerprint: fingerprintOf(first, hash),
+      },
+      {
+        ...both,
+        kind: 'first-letter',
+        to: second.to,
+        subject: second.subject,
+        text: second.text,
+        byHandOnly: false,
+        fingerprint: fingerprintOf(second, hash),
+        wentAlready: { at: at(2).toISOString() },
+      },
+    ]);
+  });
+
+  it('says that a letter went already, also when it went to another address', async () => {
+    const it = await ready();
+    const { to: _, byHandOnly: __, ...went } = waits('a');
+    await store(it, {
+      changed: [request('a')],
+      waiting: [waits('a')],
+      sent: [{ ...went, to: 'other@company-a.example.org' }],
+    });
+    const [letter] = (await one(it, 'a')).waiting;
+    expect(letter?.kind).toBe('first-letter');
+    // They get the same text twice, wherever it went.
+    expect(letter?.wentAlready).toEqual({ at: undefined });
+  });
+});
+
+describe('[failure-contract] stored requests that are damaged', () => {
+  it('are counted and left out, and the others are there', async () => {
+    const it = await ready();
+    await store(it, { changed: [request('a'), request('b')] });
+    it.requests.damage(ZOE, 'request', ref('a'));
+    expect(await overview(it)).toMatchObject({ damaged: 1, counts: { waiting_on_broker: 1 } });
+    expect(await list(it)).toMatchObject({ damaged: 1, total: 1, requests: [{ ref: ref('b') }] });
+
+    const refused = await it.ask(owner, 'GET', page('requests/req-0000000a'));
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ reason: 'unreadable' });
+    expect((await one(it, 'b')).ref).toBe(ref('b'));
+  });
+
+  it('are in the log once, with no word of what is stored, and again after a repair', async () => {
+    const it = await ready();
+    await store(it, { changed: [request('a')], waiting: [waits('a')] });
+    const errors = () => it.logger.entries.filter(({ level }) => level === 'error');
+    it.requests.damage(ZOE, 'request', ref('a'));
+    for (let time = 0; time < 3; time += 1) await list(it);
+    expect(errors()).toEqual([
+      expect.objectContaining({
+        message: expect.stringContaining('cannot be read') as string,
+        fields: { personId: ZOE, damaged: 1, column: 'request_view.reminder' },
+      }),
+    ]);
+    await store(it, { changed: [request('a')], waiting: [waits('a')] });
+    await list(it);
+    it.requests.damage(ZOE, 'request', ref('a'));
+    await list(it);
+    expect(errors()).toHaveLength(2);
+    for (const personal of ['Company a', 'example.org', 'delete my data']) {
+      expect(it.logger.contains(personal), personal).toBe(false);
+    }
+  });
+
+  it('are counted for the letters of a request', async () => {
+    const it = await ready();
+    const { byHandOnly: _, ...went } = waits('a');
+    await store(it, { changed: [request('a')], waiting: [waits('a')], sent: [went] });
+    it.requests.damage(ZOE, 'waiting', ref('a')).damage(ZOE, 'sent', ref('a'));
+    const answer = await one(it, 'a');
+    expect([answer.damagedLetters, answer.waiting]).toEqual([2, []]);
+    expect(answer.timeline.map(({ kind }) => kind)).toEqual(['note']);
+    expect(it.logger.contains('letter.kind')).toBe(true);
+  });
+});
+
+describe('[job-cycle] what the app did for a person', () => {
+  it('is the newest first, with a sentence for what has ended', async () => {
+    const it = await ready();
+    await job(it, 'read_replies', 3, failed(4, 'wrong-password'));
+    await job(it, 'prepare', 5, done(6));
+    await job(it, 'chase', 7);
+    const [waiting, prepared, refused] = await runs(it);
+    expect(waiting).toMatchObject({ kind: 'chase', state: 'queued', at: at(7).toISOString() });
+    expect(waiting?.outcome).toBeUndefined();
+    expect(prepared).toMatchObject({ state: 'done', at: at(6).toISOString() });
+    expect(prepared?.outcome).toBe('Unlisted has looked which letters to write.');
+    expect(refused).toMatchObject({
+      state: 'failed',
+      at: at(4).toISOString(),
+      outcome: expect.stringContaining('The mailbox did not accept the password.') as string,
+      problemCode: 'MAILBOX-02',
+    });
+  });
+
+  it('is no more than 100', async () => {
+    const it = await ready();
+    for (let count = 0; count < 103; count += 1) await job(it, 'act', 1 + (count % 28));
+    expect(await runs(it)).toHaveLength(100);
+  });
+});

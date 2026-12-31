@@ -14,7 +14,9 @@ import {
 import type { FastifyInstance, FastifyReply, RouteOptions } from 'fastify';
 
 /** Nobody types more than this, and strangers can send to some of the routes. */
-const bodyLimit = 16 * 1024;
+const BODY_LIMIT = 16 * 1024;
+/** 2,000 letters, each with its reference and its fingerprint, take about 400 KB. Only for those signed in. */
+const BODY_LIMIT_FOR_LONG_LISTS = 512 * 1024;
 
 /** The address, who may call it and what goes in, from the one list that the pages of the app use as well. */
 export const optionsOf = ({
@@ -23,11 +25,12 @@ export const optionsOf = ({
   access,
   body,
   query,
+  takesLongLists,
 }: Route): Pick<RouteOptions, 'method' | 'url' | 'config' | 'bodyLimit' | 'schema'> => ({
   method,
   url,
   config: { access },
-  bodyLimit,
+  bodyLimit: takesLongLists ? BODY_LIMIT_FOR_LONG_LISTS : BODY_LIMIT,
   schema: {
     ...(body === undefined ? {} : { body: body.schema }),
     ...(query === undefined ? {} : { querystring: query.schema }),
@@ -37,11 +40,18 @@ export const optionsOf = ({
 type Of<R, Part extends 'body' | 'query'> =
   R extends Readonly<Record<Part, infer S>> ? Meant<S> : undefined;
 
+interface Params {
+  readonly personId?: string;
+  readonly ref?: string;
+}
+
 /** What somebody who is signed in sent to a route. */
 export interface Asked<R extends Route> {
   readonly actor: Actor;
   /** For a route about nobody, nobody has this id. */
   readonly personId: PersonId;
+  /** What else is in the address, by its name there. */
+  readonly params: Params;
   readonly body: Of<R, 'body'>;
   readonly query: Of<R, 'query'>;
   readonly reply: FastifyReply;
@@ -53,7 +63,7 @@ export function addRoute<R extends Route>(
   route: R,
   answer: (asked: Asked<R>) => Promise<AnswerOf<R> | FastifyReply>,
 ): void {
-  app.route<{ Params: { readonly personId?: string } }>({
+  app.route<{ Params: Params }>({
     ...optionsOf(route),
     handler: (request, reply) => {
       const { actor, params, body, query } = request;
@@ -62,6 +72,7 @@ export function addRoute<R extends Route>(
       return answer({
         actor,
         personId: asPersonId(params.personId ?? ''),
+        params,
         body: meant(route.body, body) as Of<R, 'body'>,
         query: meant(route.query, query) as Of<R, 'query'>,
         reply,

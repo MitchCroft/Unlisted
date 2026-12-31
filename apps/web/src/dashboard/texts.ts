@@ -135,6 +135,7 @@ export const texts = {
     read_replies: 'Unlisted is looking for replies',
     chase: 'Unlisted is looking for what is due',
     act: 'Unlisted is working on a request',
+    test_mailbox: 'Unlisted is testing the mailbox',
   } satisfies Record<JobKind, string>,
   runningText: 'This page shows what is new as soon as it is there.',
   notAgain: 'Unlisted could not look again just now. What you see may be a little older.',

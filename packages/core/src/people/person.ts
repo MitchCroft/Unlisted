@@ -66,4 +66,9 @@ export interface Person extends PersonSettings {
    * that it was given for, and after it was taken back.
    */
   readonly consent: Consent | undefined;
+  /**
+   * Somebody went through the whole set-up once. It stays so when the details, the consent or the mailbox
+   * change later.
+   */
+  readonly isSetUp: boolean;
 }

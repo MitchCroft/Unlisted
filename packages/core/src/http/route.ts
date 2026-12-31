@@ -20,6 +20,8 @@ interface RouteParts {
    */
   readonly ownerOnly?: true;
   readonly body?: Shape<unknown>;
+  /** The body names up to 2,000 letters, which is more than the server takes elsewhere. */
+  readonly takesLongLists?: true;
   /** Everything in an address is text, so a query has no numbers and no yes or no. */
   readonly query?: Shape<Readonly<Record<string, string | undefined>>>;
 }

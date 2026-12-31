@@ -936,6 +936,64 @@ describe('[failure-contract] the check of the record when something fails', () =
   });
 });
 
+describe('[isolation-rule-7] why the jobs of a person are stopped, for the page of the person', () => {
+  async function stopped() {
+    const it = world();
+    await it.leave(ALL_SENT);
+    it.put(OTHER);
+    return { ...it, check: it.app().check };
+  }
+
+  it('says why, and nothing while the folder is as the last job left it', async () => {
+    const it = await stopped();
+    expect(await it.check.problemOf(ann)).toBe('other');
+    expect(await it.check.problemOf(ben)).toBeUndefined();
+    it.put(ALL_SENT);
+    expect(await it.check.problemOf(ann)).toBeUndefined();
+    expect(await it.app().check.problemOf(asPersonId('nobody'))).toBeUndefined();
+  });
+
+  it('says that the requests are lost when the folder cannot be read, and logs why once', async () => {
+    const it = await stopped();
+    it.put(missing);
+    expect(await it.check.problemOf(ann)).toBe('lost');
+    expect(await it.check.problemOf(ann)).toBe('lost');
+    expect(it.logger.entries).toMatchObject([{ level: 'error', fields: { personId: ann } }]);
+    expect(it.logger.contains(MARKER)).toBe(false);
+  });
+
+  it('says nothing while a job waits or runs', async () => {
+    const it = await stopped();
+    it.jobs.people.add(ann);
+    expect(await it.check.problemOf(ann)).toBeUndefined();
+  });
+
+  it('takes no job for cut off that ends or begins during the look', async () => {
+    const it = await stopped();
+    it.put(ALL_SENT);
+    const before = (await it.markOf()) ?? NO_MARK;
+    const own: RecordMark = { kind: 'job', jobId: asJobId('job-9'), before: 'all-sent' };
+    await it.repository.replaceMark(ann, before, own);
+    expect(await it.check.problemOf(ann)).toBe('cut-off');
+    // The first look finds the job at work. It has ended when the queue is asked.
+    for (const after of [before, { ...own, jobId: asJobId('job-10') }] as RecordMark[]) {
+      const now = (await it.markOf()) ?? NO_MARK;
+      await it.repository.replaceMark(ann, now, own);
+      it.jobs.hasOpenJobs = async () => {
+        await it.repository.replaceMark(ann, own, after);
+        return false;
+      };
+      expect(await it.check.problemOf(ann)).toBeUndefined();
+    }
+  });
+
+  it('passes on what the database throws', async () => {
+    const it = await stopped();
+    it.away.add('load');
+    await expect(it.check.problemOf(ann)).rejects.toBe(noAnswer);
+  });
+});
+
 describe('[isolation-rule-7] "use what is there"', () => {
   /** Ann had two letters sent, and an older copy with one of them was put back. */
   async function withOlderCopy(folder: UpstreamRecord = HALF) {

@@ -5,12 +5,12 @@ import type {
   PersonId,
   StoredMailConnection,
 } from '@unlisted/core';
-import { and, asc, eq, type SQL } from 'drizzle-orm';
+import { and, asc, eq, isNull, type SQL } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import * as schema from '../schema/postgres.js';
 import { fromRow, toRow } from './mail-connection-row.js';
 
-const { mailConnection, notificationChannel } = schema;
+const { mailConnection, notificationChannel, person } = schema;
 
 export class PostgresCredentialRepository implements CredentialRepository {
   constructor(private readonly db: PostgresDatabase) {}
@@ -39,11 +39,37 @@ export class PostgresCredentialRepository implements CredentialRepository {
     await this.db.insert(mailConnection).values(toRow(connection));
   }
 
-  async replaceMailConnection(connection: StoredMailConnection): Promise<boolean> {
+  addOnlyMailConnection(connection: StoredMailConnection): Promise<boolean> {
+    return this.db.transaction(
+      async (tx) => {
+        const { personId } = connection;
+        // The lock on the person comes first, so that the second of two sees what the first one added.
+        await tx
+          .select({ id: person.id })
+          .from(person)
+          .where(eq(person.id, personId))
+          .for('update');
+        const known = await tx
+          .select({ id: mailConnection.id })
+          .from(mailConnection)
+          .where(eq(mailConnection.personId, personId))
+          .limit(1);
+        if (known.length > 0) return false;
+        await tx.insert(mailConnection).values(toRow(connection));
+        return true;
+      },
+      { isolationLevel: 'read committed' },
+    );
+  }
+
+  async replaceMailConnection(
+    connection: StoredMailConnection,
+    whileItHas?: Pick<StoredMailConnection, 'sealedSecret'>,
+  ): Promise<boolean> {
     const replaced = await this.db
       .update(mailConnection)
       .set(toRow(connection))
-      .where(ownConnection(connection.personId, connection.id))
+      .where(and(ownConnection(connection.personId, connection.id), whileItHas && has(whileItHas)))
       .returning({ id: mailConnection.id });
     return replaced.length > 0;
   }
@@ -102,6 +128,11 @@ export class PostgresCredentialRepository implements CredentialRepository {
     if (saved.length === 0) throw new Error('This account has no such notification channel');
   }
 }
+
+const has = ({ sealedSecret }: Pick<StoredMailConnection, 'sealedSecret'>): SQL =>
+  sealedSecret === undefined
+    ? isNull(mailConnection.encryptedSecret)
+    : eq(mailConnection.encryptedSecret, sealedSecret);
 
 function ownConnection(personId: PersonId, connectionId: string): SQL | undefined {
   return and(eq(mailConnection.id, connectionId), eq(mailConnection.personId, personId));

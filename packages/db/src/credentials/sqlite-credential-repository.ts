@@ -5,7 +5,7 @@ import type {
   PersonId,
   StoredMailConnection,
 } from '@unlisted/core';
-import { and, asc, eq, type SQL } from 'drizzle-orm';
+import { and, asc, eq, isNull, type SQL } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
 import { fromRow, toRow } from './mail-connection-row.js';
@@ -39,11 +39,29 @@ export class SqliteCredentialRepository implements CredentialRepository {
     await this.db.insert(mailConnection).values(toRow(connection));
   }
 
-  async replaceMailConnection(connection: StoredMailConnection): Promise<boolean> {
+  async addOnlyMailConnection(connection: StoredMailConnection): Promise<boolean> {
+    // Nothing else can write between the two, because the driver does all of it without a pause.
+    const added = this.db.transaction(
+      (tx) => {
+        const its = eq(mailConnection.personId, connection.personId);
+        const known = tx.select({ id: mailConnection.id }).from(mailConnection).where(its).get();
+        if (known !== undefined) return false;
+        tx.insert(mailConnection).values(toRow(connection)).run();
+        return true;
+      },
+      { behavior: 'immediate' },
+    );
+    return Promise.resolve(added);
+  }
+
+  async replaceMailConnection(
+    connection: StoredMailConnection,
+    whileItHas?: Pick<StoredMailConnection, 'sealedSecret'>,
+  ): Promise<boolean> {
     const replaced = await this.db
       .update(mailConnection)
       .set(toRow(connection))
-      .where(ownConnection(connection.personId, connection.id))
+      .where(and(ownConnection(connection.personId, connection.id), whileItHas && has(whileItHas)))
       .returning({ id: mailConnection.id });
     return replaced.length > 0;
   }
@@ -102,6 +120,11 @@ export class SqliteCredentialRepository implements CredentialRepository {
     if (saved.length === 0) throw new Error('This account has no such notification channel');
   }
 }
+
+const has = ({ sealedSecret }: Pick<StoredMailConnection, 'sealedSecret'>): SQL =>
+  sealedSecret === undefined
+    ? isNull(mailConnection.encryptedSecret)
+    : eq(mailConnection.encryptedSecret, sealedSecret);
 
 function ownConnection(personId: PersonId, connectionId: string): SQL | undefined {
   return and(eq(mailConnection.id, connectionId), eq(mailConnection.personId, personId));

@@ -1,12 +1,14 @@
+import type { JobId } from '../ids.js';
 import type { LetterId, UpstreamRecord } from '../ports/upstream.js';
 import type { KeptLetter } from '../requests/request.js';
 import { storable } from '../requests/stored-text.js';
-import type { SendingEnd } from './end-of-send.js';
+import { idOf, type SendingEnd } from './end-of-send.js';
 import type { SendingYes } from './may-be-sent.js';
 import {
   inDoubt,
   letterName,
   type Approval,
+  type ApprovedLetter,
   type InDoubt,
   type LetterInDoubt,
   type LetterState,
@@ -14,6 +16,7 @@ import {
   type SendEnded,
   type SendingLetter,
 } from './sending.js';
+import { isAbout, type UndoneDecision } from './undone-decisions.js';
 
 /**
  * What changes with what is stored of a send. Every `SendingRepository` decides with these, inside one
@@ -27,46 +30,130 @@ export interface BeforeApproval {
   readonly listVersion: string;
   /** Whether a letter of any send is in doubt, those of `unfinished` included. */
   readonly isAnyInDoubt: boolean;
+  /** Every letter of the person whose question somebody closed with `close-anyway`. */
+  readonly closed: readonly ClosedLetter[];
+  /** A job of the kind `act` waits or runs. Read together with `undone`, so that none is in neither. */
+  readonly isActing: boolean;
+  /** From `undoneDecisions`. */
+  readonly undone: readonly UndoneDecision[];
   /** The one send of the person that has not ended, and whether its job waits or runs. */
   readonly unfinished: { readonly isJobOpen: boolean } | undefined;
 }
 
+/** It went, or counts as sent, and upstream had it waiting all the same. */
+export type ClosedLetter = Pick<ApprovedLetter, 'ref' | 'followUp' | 'fingerprint'>;
+
+/**
+ * Of the letters that are to go, those that went before, as the person has said. Another first letter to
+ * the same company is the same one, whatever it says by now. A company can ask several times, so of a
+ * follow-up only the same words to the same address count.
+ */
+export const wentBefore = (
+  letters: readonly ApprovedLetter[],
+  closed: readonly ClosedLetter[],
+): readonly ApprovedLetter[] =>
+  letters.filter(
+    (letter) =>
+      letter.part === 'send' &&
+      closed.some(
+        (each) =>
+          letterName(each) === letterName(letter) &&
+          (letter.followUp === undefined || each.fingerprint === letter.fingerprint),
+      ),
+  );
+
 export interface ApprovalDecision {
   readonly result:
     | 'approved'
+    /** The person has said that `letters` went, and not that one of them may arrive twice. */
+    | 'may-arrive-twice'
     /** Letters are on their way already: a second press, or a second window. */
     | 'on-their-way'
     /** Nobody has said what became of an earlier letter. */
     | 'open-question'
-    /** The list or the details are not the ones that were shown any more. */
+    /** Upstream is being told what somebody said about letters. One of them may be among these. */
+    | 'still-telling'
+    /** The list, the details or what was left undone are not the ones that were shown any more. */
     | 'look-again'
     | 'no-such-person';
   /** The unfinished send has no job any more. It ends with this approval, as cut off. */
   readonly closesUnfinished: boolean;
+  /** Only with `may-arrive-twice`: those that nobody has confirmed. */
+  readonly letters: readonly LetterId[];
+}
+
+/** What the person has seen and said on the page, about letters that do not go without a word. */
+export interface SaidOnPage {
+  /** Of these very letters, that they may arrive twice. */
+  readonly mayArriveTwice?: readonly LetterId[];
+  /** The jobs of the `undone` decisions that the page showed. */
+  readonly undoneShown?: readonly JobId[];
 }
 
 export function decideApproval(
   before: BeforeApproval,
-  { listVersion, profileVersion }: Pick<Approval, 'listVersion' | 'profileVersion'>,
+  {
+    letters,
+    listVersion,
+    profileVersion,
+  }: Pick<Approval, 'letters' | 'listVersion' | 'profileVersion'>,
+  { mayArriveTwice = [], undoneShown = [] }: SaidOnPage,
 ): ApprovalDecision {
   const { unfinished } = before;
   if (before.profileVersion === undefined) return no('no-such-person');
   if (unfinished?.isJobOpen === true) return no('on-their-way');
   if (before.isAnyInDoubt) {
-    return { result: 'open-question', closesUnfinished: unfinished !== undefined };
+    return { result: 'open-question', closesUnfinished: unfinished !== undefined, letters: [] };
   }
+  if (before.isActing) return no('still-telling');
+  const toSend = letters.filter(({ part }) => part === 'send');
+  const undone = before.undone.filter((each) => toSend.some((letter) => isAbout(each, letter)));
   const isSame =
+    undone.every(({ jobId }) => undoneShown.includes(jobId)) &&
     listVersion !== '' &&
     listVersion === before.listVersion &&
     profileVersion === before.profileVersion;
-  return isSame
-    ? { result: 'approved', closesUnfinished: unfinished !== undefined }
-    : no('look-again');
+  if (!isSame) return no('look-again');
+  const confirmed = new Set(mayArriveTwice.map(letterName));
+  const closed = wentBefore(letters, before.closed);
+  const twice = toSend.filter(
+    (letter) =>
+      !confirmed.has(letterName(letter)) &&
+      (closed.includes(letter) ||
+        undone.some((each) => each.action === 'mark-sent' && isAbout(each, letter))),
+  );
+  if (twice.length > 0) return { ...no('may-arrive-twice'), letters: twice.map(idOf) };
+  return { result: 'approved', closesUnfinished: unfinished !== undefined, letters: [] };
+}
+
+/** What a job about letters that somebody sent or set aside finds, read in the transaction that queues it. */
+export interface BeforeAct {
+  readonly isPersonThere: boolean;
+  /** The one send that has not ended has a job that waits or runs. */
+  readonly isSendOpen: boolean;
+  /** Of the letters of any send. */
+  readonly inDoubt: readonly InDoubt[];
+}
+
+/**
+ * Whether it may be queued. While a send is on, a letter may be on its way of which somebody says "I sent this
+ * myself", so they have to wait and look again.
+ */
+export function decideAct({
+  inDoubt: doubts,
+  isPersonThere,
+  isSendOpen,
+}: BeforeAct): 'queued' | 'no-such-person' | 'on-their-way' | 'open-question' | 'still-telling' {
+  if (!isPersonThere) return 'no-such-person';
+  if (isSendOpen) return 'on-their-way';
+  if (doubts.length === 0) return 'queued';
+  return doubts.every((state) => state === 'to-mark') ? 'still-telling' : 'open-question';
 }
 
 const no = (result: ApprovalDecision['result']): ApprovalDecision => ({
   result,
   closesUnfinished: false,
+  letters: [],
 });
 
 export const cutOff = (at: Date, isBegun: boolean): SendEnded => ({
@@ -118,8 +205,8 @@ const AFTER_ANSWER: Readonly<Record<InDoubt, Readonly<Partial<Record<Said, Lette
     'send-again': 'waits',
     'count-as-sent': 'to-mark',
   },
-  // Once more, when the job that tells upstream has failed.
-  'to-mark': { went: 'to-mark', 'count-as-sent': 'to-mark' },
+  // Once more, when the job that tells upstream has failed. While it is open, nobody can close the question.
+  'to-mark': { went: 'to-mark', 'count-as-sent': 'to-mark', 'close-anyway': 'went' },
 };
 
 /**

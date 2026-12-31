@@ -4,7 +4,10 @@ import { join } from 'node:path';
 import { openDatabase, type DatabaseOptions, type SqliteAppDatabase } from '@unlisted/db';
 import {
   FakeClock,
+  FakeMailCheck,
+  FakeNameLookup,
   FakePasswordHasher,
+  FakeReplyTextReader,
   FakeTimers,
   FakeUpstreamGateway,
   RecordingLogger,
@@ -23,8 +26,8 @@ import {
 import { loadConfig, type AppConfig } from '../../config.js';
 import { AesGcmSecretBox } from '../../infrastructure/aes-gcm-secret-box.js';
 import { FakeBrowser, origin } from '../../test-support.js';
-import { CALLERS, HOUSEHOLDS, emailOf, type Caller } from './callers.test-helper.js';
-import { NOW, PASSWORD, store } from './stored.test-helper.js';
+import { CALLERS, HOUSEHOLDS, NOW, emailOf, type Caller } from './callers.test-helper.js';
+import { PASSWORD, store } from './stored.test-helper.js';
 
 /** For one route. One that changes something needs another server after each change. */
 export const MATRIX_TIME_LIMIT_MS = 30_000;
@@ -49,9 +52,12 @@ export interface ForRoutes {
 }
 export type AddRoutes = (app: FastifyInstance, parts: ForRoutes) => void;
 
+/** Changes what the database holds before the first request comes. */
+export type Before = (database: SqliteAppDatabase) => Promise<void>;
+
 export interface Worlds {
-  /** Another one each time, always with the same contents. */
-  readonly open: () => Promise<World>;
+  /** Another one each time, always with the same contents, or with what `before` changes in them. */
+  readonly open: (before?: Before) => Promise<World>;
   /** When all of them are closed. */
   readonly remove: () => Promise<void>;
 }
@@ -110,7 +116,7 @@ export async function makeWorlds(addRoutes: AddRoutes = () => undefined): Promis
   const folder = await mkdtemp(join(tmpdir(), 'unlisted-matrix-'));
   let count = 0;
   return {
-    open: async () => {
+    open: async (before) => {
       const own = join(folder, `world-${String((count += 1))}`);
       for (const { things, marks } of HOUSEHOLDS) {
         const its = join(own, 'people', things.personId);
@@ -119,6 +125,7 @@ export async function makeWorlds(addRoutes: AddRoutes = () => undefined): Promis
       }
       await writeFile(join(own, FILE), file);
       const { app, database, close } = await openServer(own, hasher, addRoutes);
+      await before?.(database);
       const browsers = new Map(CALLERS.map((caller) => [caller, browserOf(caller, app)]));
       return {
         app,
@@ -183,18 +190,28 @@ async function openServer(
     folders,
     ids: new RandomUuidGenerator(),
     passwordHasher,
+    // A mailbox that somebody saves is looked up, and no test asks a real name server.
+    names: new FakeNameLookup()
+      .set('smtp.example.org', ['198.17.0.1'])
+      .set('imap.example.org', ['198.17.0.2']),
   });
   // A connection of its own, so that it sees everything, whatever the app says.
   const database = await openSqlite(folder);
   const { onHold } = composeWorker({
     ...options,
     access: container.access,
+    secretBox: container.secretBox,
+    daily: config.daily,
     mailServers: container.mailServers,
     ids: new RandomUuidGenerator(),
     repositories,
     folders,
     // No job runs, and nobody has anything in their folder.
     createGateway: () => new FakeUpstreamGateway(),
+    createMailboxTester: () => ({
+      mailCheck: new FakeMailCheck(),
+      reader: new FakeReplyTextReader(),
+    }),
   });
   const app = buildApp(container, { onHold });
   addRoutes(app, { container, repositories, database });

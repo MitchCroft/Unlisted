@@ -10,6 +10,8 @@ import {
   type PersonProfile,
 } from '@unlisted/core';
 import {
+  FakeCredentialRepository,
+  FakeNameLookup,
   type FakeClock,
   FakeFolderDetails,
   FakeJobRepository,
@@ -17,6 +19,8 @@ import {
   FakePersonRepository,
   FakeReplyRepository,
   FakeRequestRepository,
+  type FakeTimers,
+  FakeSendingRepository,
   type RecordingLogger,
   SignInSetup,
 } from '@unlisted/testing';
@@ -25,6 +29,7 @@ import { buildApp } from '../app.js';
 import { compose } from '../compose.js';
 import { loadConfig } from '../config.js';
 import { as, fakeAdapters, origin, signedInByHeader } from '../test-support.js';
+import type { RequestAnswers } from '../requests/request-answers.js';
 
 /** The real app on fakes, for the tests of the routes about people. All data is synthetic. */
 
@@ -68,9 +73,15 @@ export interface World {
   readonly folders: FakePersonFolders;
   readonly folderDetails: FakeFolderDetails;
   readonly jobRepository: RecordingJobs;
+  readonly credentialRepository: FakeCredentialRepository;
+  /** `smtp.example.org` and `imap.example.org` are on the internet. Nothing connects to them. */
+  readonly names: FakeNameLookup;
   readonly requests: FakeRequestRepository;
   readonly replies: FakeReplyRepository;
+  readonly sendings: FakeSendingRepository;
+  readonly requestAnswers: RequestAnswers;
   readonly clock: FakeClock;
+  readonly timers: FakeTimers;
   readonly logger: RecordingLogger;
   readonly ask: (
     who: Actor,
@@ -85,18 +96,30 @@ export interface World {
   readonly written: () => readonly Written[];
 }
 
-export async function world(): Promise<World> {
+/** `holdOf` is what the jobs would say. */
+export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Promise<World> {
   const setup = new SignInSetup();
   const people = new FakePersonRepository();
   const folders = new FakePersonFolders(people);
   await folders.setUp();
+  const [jobRepository, requests] = [new RecordingJobs(), new FakeRequestRepository()];
   const parts = {
     people,
     folders,
     folderDetails: new FakeFolderDetails(),
-    jobRepository: new RecordingJobs(),
-    requests: new FakeRequestRepository(),
+    jobRepository,
+    credentialRepository: new FakeCredentialRepository(),
+    names: new FakeNameLookup()
+      .set('smtp.example.org', ['198.17.0.1'])
+      .set('imap.example.org', ['198.17.0.2']),
+    requests,
     replies: new FakeReplyRepository(),
+    sendings: new FakeSendingRepository({
+      people,
+      jobs: jobRepository,
+      requests,
+      audit: setup.audit,
+    }),
   };
   for (const [who, displayName] of [
     [owner, 'Olga Example'],
@@ -123,11 +146,12 @@ export async function world(): Promise<World> {
   const container = compose(config, {
     ...fakeAdapters(setup),
     ...parts,
+    openJobs: parts.jobRepository,
     knownPeople: people,
     accessRepository: people,
     actorSource: signedInByHeader([owner, manager, viewer, stranger, admin]),
   });
-  const app = buildApp(container);
+  const app = buildApp(container, jobParts);
   await app.ready();
 
   const ask: World['ask'] = (who, method, url, payload, headers = {}) =>
@@ -155,6 +179,7 @@ export async function world(): Promise<World> {
   };
   const written = () => setup.audit.written.splice(0).map(({ id: _, ...entry }) => entry);
   written();
-  const { clock, logger } = setup;
-  return { ...parts, clock, logger, ask, addPerson, written };
+  const { clock, logger, timers } = setup;
+  const { requestAnswers } = container;
+  return { ...parts, clock, timers, logger, ask, addPerson, written, requestAnswers };
 }

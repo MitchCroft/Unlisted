@@ -1,9 +1,15 @@
 import {
   asAccountId,
+  asRequestRef,
+  connectionFingerprint,
+  consentFingerprint,
+  fingerprintOf,
   type AccountId,
   type PersonPermission,
   type PersonRight,
+  type WaitingLetter,
 } from '@unlisted/core';
+import { NodeTextHash } from '../../infrastructure/node-text-hash.js';
 
 /** Who sends the requests of the access matrix, and whom they are about. All data is synthetic. */
 
@@ -18,7 +24,15 @@ export interface Things {
   readonly channelId: string;
   readonly jobId: string;
   readonly connectionId: string;
+  readonly sendId: string;
+  /** What a page has shown before somebody approves: the list, one letter, the agreement and the mailbox. */
+  readonly listVersion: string;
+  readonly letter: string;
+  readonly consent: string;
+  readonly mailbox: string;
 }
+
+export const NOW = new Date('2026-12-31T08:00:00Z');
 
 /** Ids that nothing has. */
 export const NOTHING: Things = {
@@ -30,6 +44,11 @@ export const NOTHING: Things = {
   channelId: 'ffffffff-0000-4000-8000-000000000005',
   jobId: 'ffffffff-0000-4000-8000-000000000006',
   connectionId: 'ffffffff-0000-4000-8000-000000000007',
+  sendId: 'ffffffff-0000-4000-8000-000000000009',
+  listVersion: 'f'.repeat(32),
+  letter: 'f'.repeat(64),
+  consent: 'f'.repeat(64),
+  mailbox: 'f'.repeat(64),
 };
 
 /** What tells that an answer or a row is about somebody: a mark in each of their texts, and their ids. */
@@ -55,6 +74,9 @@ export interface Household {
 function household(name: string, digit: string, owner?: AccountId): Household {
   const id = (number: number): string =>
     `${digit.repeat(8)}-0000-4000-8000-00000000000${String(number)}`;
+  const text = `mark-of-person-${name}`;
+  const [channelId, accountId] = [id(5), owner ?? asAccountId(id(8))];
+  const hash = new NodeTextHash();
   const ofPerson = {
     personId: id(1),
     held: id(1),
@@ -63,20 +85,38 @@ function household(name: string, digit: string, owner?: AccountId): Household {
     messageId: id(4),
     jobId: id(6),
     connectionId: id(7),
+    sendId: id(9),
+    listVersion: digit.repeat(32),
+    letter: fingerprintOf(waitingLetterOf(text, `req-${digit.repeat(8)}`), hash),
+    consent: consentFingerprint(consentOf(text, accountId), hash),
+    mailbox: connectionFingerprint({ id: id(7), settings: mailSettingsOf(text) }, hash) ?? '',
   };
-  const [channelId, accountId] = [id(5), owner ?? asAccountId(id(8))];
   return {
     name,
     accountId,
     things: { ...ofPerson, channelId },
     marks: {
-      person: [`mark-of-person-${name}`, ...Object.values(ofPerson)],
+      person: [text, ...Object.values(ofPerson)],
       account: [`mark-of-account-${name}`, accountId],
       channel: [`mark-of-channel-${name}`, channelId],
       secret: [`mark-of-secret-${name}`],
     },
   };
 }
+
+/** What is stored of them, and what a page says back about it. */
+export const consentOf = (text: string, givenBy: AccountId) =>
+  ({ givenBy, givenAt: NOW, givenFor: 'self', wording: text, profileVersion: 1 }) as const;
+export const mailSettingsOf = (text: string) =>
+  ({
+    username: text,
+    sending: { host: 'smtp.example.org', port: 465, security: 'ssl' },
+    reading: { host: 'imap.example.org', port: 993, security: 'ssl' },
+  }) as const;
+export const waitingLetterOf = (text: string, ref: string): WaitingLetter => ({
+  ...{ ref: asRequestRef(ref), kind: 'reminder', followUp: 'reminder', brokerName: text },
+  ...{ to: 'privacy@broker.example.org', subject: text, text, byHandOnly: false },
+});
 
 /** The requests of the matrix are about her and what is hers. */
 export const ANN = household('ann', 'a');

@@ -1,0 +1,221 @@
+import {
+  asReplyId,
+  asRequestRef,
+  type ReplySummary,
+  type RequestSummary,
+  type StatusContext,
+  type WaitingNote,
+} from '@unlisted/core';
+import { describe, expect, it } from 'vitest';
+import { filtered, lineOf, linesOf, sorted, summaryOf } from './request-lines.js';
+
+const NOW = new Date('2026-12-31T08:00:00.000Z');
+const daysAgo = (days: number): Date => new Date(NOW.getTime() - days * 24 * 60 * 60 * 1000);
+const context: StatusContext = {
+  now: NOW,
+  regulatorOf: (law) => (law === 'uk' ? 'the ICO' : null),
+  autopilotSendsIt: false,
+};
+const ref = asRequestRef('req-0000000a');
+
+const request = (more: Partial<RequestSummary> = {}): RequestSummary => ({
+  ref,
+  brokerKey: 'example',
+  brokerName: 'Example Data',
+  ownPhoneCompany: false,
+  state: 'sent',
+  via: 'email',
+  law: 'uk',
+  sentAt: daysAgo(10),
+  dueAt: daysAgo(-20),
+  answer: 'not_sent',
+  reminder: 'not_written',
+  sendRefused: false,
+  byHandOnly: false,
+  ...more,
+});
+const note = (more: Partial<WaitingNote> = {}): WaitingNote => ({
+  ref,
+  kind: 'answer',
+  byHandOnly: false,
+  ...more,
+});
+const reply = (more: Partial<ReplySummary> = {}): ReplySummary => ({
+  id: asReplyId('reply-1'),
+  ref,
+  receivedAt: daysAgo(3),
+  kind: 'unclear',
+  readAt: undefined,
+  content: 'kept',
+  ...more,
+});
+const line = (
+  more: Partial<RequestSummary>,
+  waiting: readonly WaitingNote[] = [],
+  replies: readonly ReplySummary[] = [],
+) => lineOf(request(more), waiting, replies, context);
+
+describe('[dashboard] what a request asks somebody to do', () => {
+  const answered = { state: 'answered', answer: 'queued' } as const;
+  it.each<[string, Partial<RequestSummary>, readonly WaitingNote[], string | undefined]>([
+    [
+      'a letter that is written',
+      { state: 'draft' },
+      [note({ kind: 'first-letter' })],
+      'check-letter',
+    ],
+    ['a written letter that is damaged', { state: 'draft' }, [], 'check-letter'],
+    ['an answer', answered, [note({ followUp: 'answer-wants_id' })], 'check-letter'],
+    ['an answer with details', answered, [note({ followUp: 'answer-wants_details' })], 'details'],
+    [
+      'a letter by hand',
+      { state: 'draft', byHandOnly: true },
+      [note({ byHandOnly: true })],
+      'send-by-hand',
+    ],
+    ['a reminder', { reminder: 'queued' }, [note({ kind: 'reminder' })], 'check-letter'],
+    ['a reminder through a form', { reminder: 'queued', via: 'form' }, [], 'fill-in-form'],
+    ['a form', { state: 'form', via: 'form' }, [], 'fill-in-form'],
+    ['a form that is the first step', { state: 'draft', via: 'form' }, [], 'fill-in-form'],
+    ['a form that failed', { state: 'form_blocked' }, [], 'fill-in-form'],
+    ['a form that wants an identity document', { state: 'id_wall', via: 'form' }, [], 'identity'],
+    ['a second refusal', { state: 'refused' }, [], 'complain'],
+    [
+      'the last letter after it',
+      { state: 'refused' },
+      [note({ kind: 'final-notice' })],
+      'check-letter',
+    ],
+    ['no result after the reminder', { reminder: 'sent', remindedAt: daysAgo(15) }, [], 'complain'],
+    ['an answer that no letter takes', { state: 'answered' }, [], 'read-reply'],
+    ['a state that nobody knows', { state: 'made_up' }, [], 'look'],
+    ['a letter that went', {}, [], undefined],
+    ['a request that is done', { state: 'done' }, [], undefined],
+    ['a letter that came back', { state: 'bounced' }, [], undefined],
+  ])('is for %s', (_case, more, waiting, toDo) => {
+    expect(line(more, waiting).toDo).toBe(toDo);
+  });
+
+  it.each(['sent', 'draft', 'done', 'refused', 'made_up'])(
+    'is to read the reply first, whatever else there is: %s',
+    (state) => {
+      const waits = line({ state }, [note()], [reply({ kind: 'done' }), reply()]);
+      expect(waits.toDo).toBe('read-reply');
+      expect(waits.status).toEqual({ kind: 'mapped', bucket: 'needs_you', label: 'Reply to read' });
+      expect(waits.next).toBeUndefined();
+      // Once somebody has read it, the request says again how it is.
+      const read = line({ state }, [note()], [reply({ readAt: NOW })]);
+      expect(read).toEqual({ ...line({ state }, [note()]), answeredAt: read.answeredAt });
+    },
+  );
+});
+
+describe('[dashboard] what comes next', () => {
+  it('is the reminder on its day', () => {
+    expect(line({}).next).toEqual({ what: 'reminder', at: daysAgo(-20).toISOString() });
+    expect(line({ dueAt: undefined } as object).next).toBeUndefined();
+  });
+
+  it('is the end of the days after the reminder, where there is somebody to complain to', () => {
+    const reminded = { reminder: 'sent', remindedAt: daysAgo(4) } as const;
+    expect(line(reminded).next).toEqual({ what: 'complain', at: daysAgo(-10).toISOString() });
+    expect(line({ ...reminded, law: 'nowhere' }).next).toBeUndefined();
+    expect(line({ ...reminded, remindedAt: daysAgo(15) }).next).toBeUndefined();
+  });
+
+  it('is nothing for what waits for the person, or is over', () => {
+    for (const state of ['draft', 'done', 'refused', 'bounced', 'made_up']) {
+      expect(line({ state }).next, state).toBeUndefined();
+    }
+    expect(line({ reminder: 'none' }).next).toBeUndefined();
+  });
+});
+
+describe('[dashboard] the times of a request', () => {
+  it('are those of the letter, the newest reply and the reminder that went', () => {
+    const replies = [reply({ readAt: NOW }), reply({ readAt: NOW, receivedAt: daysAgo(1) })];
+    const gone = { reminder: 'sent', remindedAt: daysAgo(2) } as const;
+    expect(line(gone, [], replies)).toMatchObject({
+      sentAt: daysAgo(10).toISOString(),
+      answeredAt: daysAgo(1).toISOString(),
+      remindedAt: daysAgo(2).toISOString(),
+    });
+    // It has a time as soon as it is written.
+    expect(line({ ...gone, reminder: 'queued' }).remindedAt).toBeUndefined();
+    expect(line({}).answeredAt).toBeUndefined();
+  });
+});
+
+describe('[dashboard] the list of requests', () => {
+  const named = (digit: string, brokerName: string, more: Partial<RequestSummary> = {}) =>
+    request({ ref: asRequestRef(`req-0000000${digit}`), brokerName, ...more });
+  const requests = [
+    named('1', 'zeta', { sentAt: daysAgo(1) }),
+    named('2', 'Émile & Co', { state: 'refused', sentAt: daysAgo(9) }),
+    named('3', 'Beta', { state: 'draft', sentAt: undefined } as object),
+    named('4', 'alpha', { state: 'form', via: 'form', sentAt: daysAgo(5) }),
+    named('5', 'Alpha 10', { state: 'made_up', sentAt: daysAgo(5) }),
+    named('6', 'Alpha 9', { sentAt: daysAgo(4), reminder: 'sent', remindedAt: daysAgo(3) }),
+  ];
+  const lines = linesOf({ requests, waiting: [], replies: [] }, context);
+  const names = (of: typeof lines): string[] => of.map(({ company }) => company);
+
+  it('is sorted as somebody asks for it', () => {
+    const urgent = ['Beta', 'alpha', 'Alpha 10', 'Émile & Co', 'Alpha 9', 'zeta'];
+    expect(names(sorted(lines))).toEqual(urgent);
+    expect(names(sorted(lines, 'urgent'))).toEqual(urgent);
+    expect(names(sorted(lines, 'company'))).toEqual([
+      ...['alpha', 'Alpha 9', 'Alpha 10', 'Beta', 'Émile & Co', 'zeta'],
+    ]);
+    // What never went has no place among the days.
+    expect(names(sorted(lines, 'newest'))).toEqual([
+      ...['zeta', 'Alpha 9', 'alpha', 'Alpha 10', 'Émile & Co', 'Beta'],
+    ]);
+    expect(names(sorted(lines, 'oldest'))).toEqual([
+      ...['Émile & Co', 'alpha', 'Alpha 10', 'Alpha 9', 'zeta', 'Beta'],
+    ]);
+  });
+
+  it('is searched by a part of the name, in capitals or not', () => {
+    expect(names(filtered(lines, { search: ' ALPHA ' }))).toEqual(['alpha', 'Alpha 10', 'Alpha 9']);
+    expect(names(filtered(lines, { search: 'émile' }))).toEqual(['Émile & Co']);
+    expect(filtered(lines, { search: '%' })).toEqual([]);
+    expect(filtered(lines, { search: ' ' })).toHaveLength(6);
+  });
+
+  it('holds only those of one group when somebody asks for it', () => {
+    expect(names(filtered(lines, { bucket: 'needs_you' }))).toEqual(['Beta', 'alpha']);
+    expect(names(filtered(lines, { bucket: 'unknown' }))).toEqual(['Alpha 10']);
+    expect(filtered(lines, { bucket: 'needs_you', search: 'zeta' })).toEqual([]);
+  });
+
+  it('gives each request what belongs to it, and no other', () => {
+    const [first, second] = [asRequestRef('req-00000001'), asRequestRef('req-00000003')];
+    const mixed = linesOf(
+      {
+        requests,
+        waiting: [note({ ref: second, followUp: 'answer-wants_details' })],
+        replies: [reply({ ref: first })],
+      },
+      context,
+    );
+    expect(mixed.map(({ toDo }) => toDo)).toEqual([
+      ...['read-reply', 'complain', 'details', 'fill-in-form', 'look', undefined],
+    ]);
+  });
+
+  it('is counted by group, with what is to do and what comes next in their order', () => {
+    const summary = summaryOf(lines);
+    expect(summary.counts).toEqual({
+      needs_you: 2,
+      waiting_on_broker: 2,
+      they_say_resolved: 0,
+      needs_escalation: 1,
+      closed: 0,
+    });
+    expect(summary.unknown).toBe(1);
+    expect(names([...summary.toDo])).toEqual(['Beta', 'alpha', 'Alpha 10', 'Émile & Co']);
+    // The end of the days after the reminder is sooner than the other reminder.
+    expect(names([...summary.next])).toEqual(['Alpha 9', 'zeta']);
+  });
+});

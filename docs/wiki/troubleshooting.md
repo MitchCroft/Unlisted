@@ -545,7 +545,7 @@ Then start the job again. You do not have to start the app again.
 
 ### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses
 
-**What it means.** Somebody has saved a mailbox whose server for sending or for reading has the same port as Unlisted itself, or as its database. A job may connect only to the ports of its mailbox, and it can do that on any computer, also on this one. With such a port it could reach the app or the database, so it does not start. `reason` says whether it is the port for sending or for reading mail.
+**What it means.** Somebody has saved a mailbox whose server for sending or for reading has the same port as Unlisted itself, or as its database. A job may connect only to the ports of its mailbox, and it can do that on any computer, also on this one. With such a port it could reach the app or the database, so it does not start. Today the page refuses such a port when somebody saves it, and shows this code beside the field. A job finds one when `PORT` or `DATABASE_URL` was changed later. `reason` says whether it is the port for sending or for reading mail.
 
 **How to check.** Compare the port in the settings of that mailbox with `PORT`, and with the port in `DATABASE_URL`. Without a number there, Unlisted uses 3000 and Postgres 5432.
 
@@ -1274,6 +1274,14 @@ docker inspect --format '{{.HostConfig.CapDrop}}' "$(docker compose ps --all --q
 - If you do not need weaker protection, take `JOB_ISOLATION` out. Then the app starts, and no job runs on this system.
 
 If it already is `[ALL]`, look whether something starts the container as root, such as `user: root` or `--user 0`. Take that out: the image has a user of its own. If it is not that either, the app could not find out who can read the key, and counts that as a yes. Then use an ordinary Linux with Docker.
+
+### START-32: LETTERS_A_DAY is not a number of letters
+
+**What it means.** `LETTERS_A_DAY` says how many letters go for one person in a day. It takes a whole number from 1 to 500. A mailbox that suddenly sends a lot can be blocked by its provider, so the usual number is 50.
+
+**How to check.** Look at it in the output of `docker compose config`. `0`, `unlimited` and `2.5` do not work.
+
+**How to fix it.** Write a number such as `30`, or take the setting out. Then it is 50. To send nothing at all, you need no setting: nothing goes that nobody has approved.
 
 ## The record of a person's requests
 

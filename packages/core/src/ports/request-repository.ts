@@ -38,11 +38,19 @@ export class UnreadableRequestError extends DatabaseError {
   }
 }
 
+/** That a letter waits, without what is in it. */
+export type WaitingNote = Pick<WaitingLetter, 'ref' | 'followUp' | 'kind' | 'byHandOnly'>;
+
 export interface RequestList {
   /** When upstream's record was read last. Undefined when it never was, or that is damaged. */
   readonly readAt: Date | undefined;
   /** In the order of their references. The status is not among it: `statusOf` works that out. */
   readonly requests: readonly RequestSummary[];
+  /**
+   * In the order in which they go. A damaged one is left out, so nobody may approve by this: that is what
+   * `listWaiting` is for.
+   */
+  readonly waiting: readonly WaitingNote[];
   /** What is not in the list because it cannot be read. The next rebuild repairs it. */
   readonly damaged: readonly Damage[];
 }
@@ -163,7 +171,7 @@ export interface RequestChanges {
  */
 export interface RequestRepository {
   /**
-   * What a list shows of all requests of a person, without letters and history. A damaged request does
+   * What a list shows of all requests of a person, without history and the texts of letters. A damaged request does
    * not keep the others from being read.
    */
   list(personId: PersonId): Promise<RequestList>;

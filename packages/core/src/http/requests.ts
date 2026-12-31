@@ -42,8 +42,13 @@ export type RunNeeds =
   | { readonly reason: 'which-request'; readonly refs: readonly string[] }
   /** The letter of the request still waits. If the person sent it, they say so first. */
   | { readonly reason: 'still-waits' }
-  /** These could not be set aside, because they changed or wait no longer. */
-  | { readonly reason: 'letters-stayed'; readonly letters: readonly NamedLetter[] };
+  /** These still wait: they say something else than when they were shown. Show them again. */
+  | { readonly reason: 'letters-stayed'; readonly letters: readonly NamedLetter[] }
+  /**
+   * Nothing went, or not any more, because the agreement was taken back or given again. Say "Waiting for your
+   * OK", and not that something failed.
+   */
+  | { readonly reason: 'your-ok' };
 
 /**
  * Something that the app did, or is doing. The removal tool takes its time, so what makes it work answers

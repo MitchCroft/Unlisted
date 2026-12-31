@@ -1,3 +1,4 @@
+import type { JobId } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
@@ -129,6 +130,56 @@ describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server'
         expect(sent).toHaveLength(round + 1);
         expect(await each[0]?.listInDoubt(ann)).toEqual([]);
       }
+    });
+  });
+
+  it('never approves a letter while somebody marks it as sent by hand at the same moment', async () => {
+    await withProcesses(async (databases) => {
+      const [first, second, third] = databases.map((database) => ({
+        requests: createRequestRepository(database),
+        jobs: createJobRepository(database),
+        sendings: createSendingRepository(database, APP.clock),
+      }));
+      if (!first || !second || !third) throw new Error('No database');
+      const [now, seen] = [APP.clock.now(), new Set<string>()];
+      const cutOff = { state: 'failed', failure: 'cut-off', exitCode: undefined } as const;
+      const claim = async () => {
+        const job = await first.jobs.claimNext({ mark: 'mark', startedAt: now, except: [] });
+        if (job === undefined) throw new Error('No job waits');
+        return { id: job.id, mark: 'mark' };
+      };
+      const about = { action: 'mark-sent', letters: [FIRST.ref] } as const;
+      let undoneShown: readonly JobId[] = [];
+      for (let round = 0; round < 40; round += 1) {
+        const { lettersVersion } = await storedOf(first.requests, ann);
+        const number = round * 10 + 1;
+        const press = (at: number, mayArriveTwice = [FIRST]) =>
+          second.sendings.approve(approvalOf(at, lettersVersion), jobOf(at), approvedEntry(), {
+            ...{ mayArriveTwice, undoneShown },
+          });
+        const [pressed, acted] = await Promise.all([
+          press(number),
+          third.sendings.act(ann, about, jobOf(number + 1)),
+        ]);
+        const both = `${pressed.result} ${acted}`;
+        expect(['approved on-their-way', 'still-telling queued']).toContain(both);
+        seen.add(both);
+        const start = await claim();
+        if (acted !== 'queued') {
+          await first.jobs.finish(start, { ...cutOff, finishedAt: now });
+          continue;
+        }
+        // The job ends while somebody presses "Send" on a page that knows nothing of it.
+        const [late, ended] = await Promise.all([
+          press(number + 2, []),
+          first.jobs.finish(start, { ...cutOff, finishedAt: now }),
+        ]);
+        expect(ended).toBe(true);
+        expect(['still-telling', 'look-again']).toContain(late.result);
+        seen.add(late.result);
+        undoneShown = [...undoneShown, start.id];
+      }
+      expect(seen.size).toBeGreaterThan(1);
     });
   });
 });

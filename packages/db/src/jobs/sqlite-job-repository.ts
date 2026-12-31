@@ -15,11 +15,12 @@ import { UnreadableJobError, asJobFailure, asJobId, asPersonId } from '@unlisted
 import { and, eq, sql, type Column, type SQL } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
-import { SqliteQueryError } from '../sqlite-errors.js';
+import { SqliteQueryError, damagedPlace } from '../sqlite-errors.js';
 import {
   counted,
   ended,
   fromRow,
+  newestFirst,
   nextInTurn,
   oneMore,
   queued,
@@ -43,6 +44,35 @@ export class SqliteJobRepository implements JobRepository {
       .from(job)
       .where(and(eq(job.id, jobId), eq(job.personId, personId)));
     return row === undefined ? undefined : fromRow(row);
+  }
+
+  async listNewest(personId: PersonId, atMost: number): Promise<readonly Job[]> {
+    const newest = this.db.select().from(job).where(eq(job.personId, personId));
+    try {
+      return (await newest.orderBy(...newestFirst(job)).limit(atMost)).map(fromRow);
+    } catch (error) {
+      if (damagedPlace(error) === undefined) throw error;
+    }
+    // One damaged value fails the whole query, so each row is read by itself.
+    const rows = await this.db
+      .select({ rowid: sql<number>`rowid` })
+      .from(job)
+      .where(eq(job.personId, personId))
+      .orderBy(...newestFirst(job))
+      .limit(atMost);
+    const jobs: Job[] = [];
+    for (const { rowid } of rows) {
+      try {
+        const [row] = await this.db
+          .select()
+          .from(job)
+          .where(sql`rowid = ${rowid}`);
+        if (row !== undefined) jobs.push(fromRow(row));
+      } catch (error) {
+        if (damagedPlace(error) === undefined) throw error;
+      }
+    }
+    return jobs;
   }
 
   async claimNext(claim: JobClaim): Promise<Job | undefined> {

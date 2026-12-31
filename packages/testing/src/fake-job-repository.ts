@@ -6,9 +6,11 @@ import type {
   JobEnd,
   JobFailure,
   JobId,
+  JobKind,
   JobRepository,
   JobStart,
   NewJob,
+  OpenJobs,
   PersonId,
   RunningJob,
   UntoldJob,
@@ -30,7 +32,7 @@ interface Entry {
  * (`packages/db/src/jobs`), but does not check that the person or account exists. Several runners can
  * share one, as processes share a database.
  */
-export class FakeJobRepository implements JobRepository {
+export class FakeJobRepository implements JobRepository, OpenJobs {
   private entries = new Map<JobId, Entry>();
   private lastSequence = 0;
 
@@ -82,6 +84,36 @@ export class FakeJobRepository implements JobRepository {
   find(personId: PersonId, jobId: JobId): Promise<Job | undefined> {
     const job = this.entries.get(jobId)?.job;
     return Promise.resolve(job?.personId === personId ? structuredClone(job) : undefined);
+  }
+
+  hasOpenJobs(personId: PersonId, kind?: JobKind): Promise<boolean> {
+    return Promise.resolve(
+      this.entriesOf(personId).some(
+        ({ job }) =>
+          (job.state === 'queued' || job.state === 'running') &&
+          (kind === undefined || job.kind === kind),
+      ),
+    );
+  }
+
+  listNewest(personId: PersonId, atMost: number): Promise<readonly Job[]> {
+    const time = ({ job }: Entry): number => job.createdAt.getTime();
+    return Promise.resolve(
+      this.entriesOf(personId)
+        .sort((a, b) => time(b) - time(a) || b.sequence - a.sequence)
+        .slice(0, atMost)
+        .map(({ job }) => structuredClone(job)),
+    );
+  }
+
+  /** All of this kind, in the order in which they began. */
+  listInTurn(personId: PersonId, kind: JobKind): Promise<readonly Job[]> {
+    return Promise.resolve(
+      this.entriesOf(personId)
+        .filter(({ job }) => job.kind === kind)
+        .sort((a, b) => a.sequence - b.sequence)
+        .map(({ job }) => structuredClone(job)),
+    );
   }
 
   claimNext({ mark, startedAt, except }: JobClaim): Promise<Job | undefined> {

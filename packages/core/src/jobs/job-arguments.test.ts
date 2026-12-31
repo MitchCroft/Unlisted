@@ -13,6 +13,7 @@ describe('[isolation-rule-6] checkJobArguments', () => {
       {
         action: 'set-aside',
         letters: ['req-549c0580', 'req-549c0580:final-notice', 'req-1a2b3c4d:answer-wants_id'],
+        shown: [HASH, HASH, HASH],
       },
     ],
     ['a letter that was sent by hand', { action: 'mark-sent', letters: ['req-1a2b3c4d:reminder'] }],
@@ -35,6 +36,10 @@ describe('[isolation-rule-6] checkJobArguments', () => {
     [
       'a form that does not work',
       { action: 'report-form', letters: ['req-549c0580'], problem: 'demands-id' },
+    ],
+    [
+      'a mailbox to test, by the id in the app',
+      { mailbox: '0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01' },
     ],
   ])('accepts %s', (_what, given) => {
     expect(() => {
@@ -76,7 +81,9 @@ describe('[isolation-rule-6] checkJobArguments', () => {
     'approved',
     'action',
     'letters',
+    'shown',
     'problem',
+    'mailbox',
   ];
 
   it.each(PRIVATE)('refuses %s, wherever it stands, without repeating it', (_what, value) => {
@@ -84,6 +91,7 @@ describe('[isolation-rule-6] checkJobArguments', () => {
       ...NAMES.map((name) => ({ [name]: value })),
       { letters: [value] },
       { letters: ['req-549c0580', value] },
+      { shown: [HASH, value] },
       { note: value },
     ];
     for (const one of given) {

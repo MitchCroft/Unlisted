@@ -16,6 +16,7 @@ import type {
   StoredRequests,
   UpstreamRequest,
   WaitingLetter,
+  WaitingNote,
 } from '@unlisted/core';
 import type * as schema from '../schema/sqlite.js';
 
@@ -28,6 +29,8 @@ type Details = 'log' | 'lastLetterId' | 'theirRef' | 'bouncedTo' | 'formText' | 
 export type SummaryRow = Omit<RequestRow, Details | 'personId' | 'nextAction'>;
 export type DetailRow = SummaryRow & Pick<RequestRow, Details>;
 export type StoredLetterRow = Omit<LetterRow, 'personId' | 'number'>;
+
+export type NoteRow = Pick<LetterRow, 'requestRef' | 'followUp' | 'kind' | 'byHandOnly' | 'sentAt'>;
 
 /** The row of `read_model`, or what stands in for one that is not there or is damaged. */
 export interface ModelRow {
@@ -129,6 +132,13 @@ export function savedIn(row: ComparedRow): SavedValues | undefined {
 }
 type ComparedRow = Pick<DetailRow, 'requestRef' | 'sentAt' | 'log' | 'checksum'>;
 export const readWaiting = (row: StoredLetterRow): Read<WaitingLetter> => read(row, toWaiting);
+export const readNote = (row: NoteRow): Read<WaitingNote> =>
+  read(row, ({ requestRef, followUp, kind, byHandOnly }) => ({
+    ref: asRequestRef(requestRef),
+    ...present({ followUp }),
+    kind: oneOf(KINDS, kind, 'letter.kind'),
+    byHandOnly,
+  }));
 export const readKept = (row: StoredLetterRow): Read<KeptLetter> => read(row, toKept);
 
 const VIA: Readonly<Record<UpstreamRequest['via'], true>> = {
@@ -260,9 +270,11 @@ function present<Fields extends object>(
 export const toList = (
   model: ModelRow,
   requests: readonly Read<RequestSummary>[],
+  waiting: readonly Read<WaitingNote>[],
 ): RequestList => ({
   readAt: model.readAt ?? undefined,
   requests: itemsOf(requests),
+  waiting: itemsOf(waiting),
   damaged: [...damageOf(model), ...damageIn(requests)],
 });
 

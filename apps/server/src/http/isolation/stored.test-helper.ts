@@ -1,14 +1,19 @@
 import {
   CredentialStore,
   Secret,
+  approvalFingerprint,
+  asAuditEntryId,
   asEventId,
   asJobId,
   asPersonId,
   asReplyId,
   asRequestRef,
+  asSendId,
   newEvent,
+  storeMailTest,
   type PasswordHasher,
   type SecretBox,
+  type WaitingLetter,
 } from '@unlisted/core';
 import {
   createChannelRepository,
@@ -18,15 +23,21 @@ import {
   createPersonRepository,
   createReplyRepository,
   createRequestRepository,
+  createSendingRepository,
   credentialRepositoryFor,
   type SqliteAppDatabase,
 } from '@unlisted/db';
+import { NodeTextHash } from '../../infrastructure/node-text-hash.js';
 import {
   ANN,
   CALLERS,
   HELPERS,
   HOUSEHOLDS,
+  NOW,
+  consentOf,
   emailOf,
+  mailSettingsOf,
+  waitingLetterOf,
   type Household,
 } from './callers.test-helper.js';
 
@@ -39,7 +50,6 @@ import {
  * thing, its id goes into `Things`.
  */
 
-export const NOW = new Date('2026-12-31T08:00:00Z');
 /** Of every account. */
 export const PASSWORD = 'marker horse battery staple';
 
@@ -85,7 +95,7 @@ async function storeHousehold(
     workContacts: false,
     reviewMode: 'every_batch',
     profile: { name: text, email: `${text}@example.org`, city: text, place: 'uk' },
-    consent: { givenBy: accountId, givenAt: NOW, givenFor: 'self', wording: text },
+    consent: consentOf(text, accountId),
   });
   await createKnownPeople(database, { now: () => NOW }).recordFolder(personId);
   for (const helper of helpers) {
@@ -96,13 +106,9 @@ async function storeHousehold(
     }
   }
 
-  const jobId = asJobId(things.jobId);
-  const job = { id: jobId, personId, kind: 'prepare', arguments: {}, createdAt: NOW } as const;
-  await createJobRepository(database).add({ ...job, requestedBy: accountId });
-
   const ref = asRequestRef(things.ref);
-  const letter = { ref, kind: 'first-letter', brokerName: text, subject: text, text } as const;
-  const to = 'privacy@broker.example.org';
+  const reminder = waitingLetterOf(text, things.ref);
+  const { byHandOnly: _, followUp: __, ...letter } = reminder;
   await createRequestRepository(database).save(personId, '', {
     readAt: NOW,
     readFrom: undefined,
@@ -124,9 +130,15 @@ async function storeHousehold(
       },
     ],
     removed: [],
-    waiting: [{ ...letter, kind: 'reminder', followUp: 'reminder', to, byHandOnly: false }],
-    sent: [{ ...letter, to, sentAt: NOW }],
+    waiting: [reminder],
+    sent: [{ ...letter, kind: 'first-letter', sentAt: NOW }],
   });
+  await storeSend(database, { accountId, things }, reminder);
+
+  const jobId = asJobId(things.jobId);
+  const job = { id: jobId, personId, kind: 'prepare', arguments: {}, createdAt: NOW } as const;
+  await createJobRepository(database).add({ ...job, requestedBy: accountId });
+
   await createReplyRepository(database).add(personId, [
     {
       mailId: `<${things.replyId}@example.org>`,
@@ -156,7 +168,7 @@ async function storeHousehold(
     personId,
     kind: 'smtp',
     preset: undefined,
-    settings: { user: text },
+    settings: mailSettingsOf(text),
     secret: new Secret(secret),
   });
   // Their folder is empty now, so they are on hold.
@@ -169,6 +181,10 @@ async function storeHousehold(
     { ...held, id: asEventId(`hold-of-${name}`), jobId },
     admins,
   );
+  const repository = credentialRepositoryFor(database);
+  const [saved] = await repository.listMailConnections(personId);
+  const passed = storeMailTest({ state: 'passed', refused: 0 }, NOW);
+  await repository.recordMailTest(personId, saved?.id ?? '', saved?.sealedSecret ?? '', passed);
   await createChannelRepository(database).add({
     id: things.channelId,
     accountId,
@@ -178,4 +194,54 @@ async function storeHousehold(
     kinds: ['job_failed'],
   });
   await credentials.saveChannelSecret(accountId, things.channelId, new Secret(secret));
+}
+
+/** Somebody approved a letter, and the mail server did not take it, so it waits again. */
+async function storeSend(
+  database: SqliteAppDatabase,
+  { accountId, things }: Pick<Household, 'accountId' | 'things'>,
+  { to: _, subject: __, text: ___, byHandOnly: ____, ...letter }: WaitingLetter,
+): Promise<void> {
+  const { db, schema } = database;
+  const [personId, sendId] = [asPersonId(things.personId), asSendId(things.sendId)];
+  const { listVersion } = things;
+  // Known from the start, because a page sends it back.
+  const setVersion = () =>
+    db
+      .insert(schema.readModel)
+      .values({ personId, version: 1, lettersVersion: listVersion })
+      .onConflictDoUpdate({
+        target: schema.readModel.personId,
+        set: { lettersVersion: listVersion },
+      });
+  await setVersion();
+  const approval = {
+    ...{ id: sendId, personId, listVersion, profileVersion: 1, sendAllTheSame: false },
+    ...{ consent: things.consent, mailbox: things.mailbox, approvedBy: accountId, approvedAt: NOW },
+    letters: [{ ...letter, part: 'send', fingerprint: things.letter }],
+  } as const;
+  const id = asJobId(things.sendId.replace(/9$/, 'a'));
+  const sendings = createSendingRepository(database, { now: () => NOW });
+  const entry = { accountId, action: 'batch-approved', details: { letters: 1 } } as const;
+  await sendings.approve(
+    { ...approval, fingerprint: approvalFingerprint(approval, new NodeTextHash()) },
+    { id, requestedBy: accountId, createdAt: NOW },
+    { ...entry, id: asAuditEntryId(things.sendId.replace(/9$/, 'b')), personId },
+  );
+  const jobs = createJobRepository(database);
+  await jobs.claimNext({ mark: 'mark', startedAt: NOW, except: [] });
+  const { ref, followUp } = letter;
+  const outcomes = [
+    { ref, ...(followUp === undefined ? {} : { followUp }), state: 'refused' },
+  ] as const;
+  const end = { at: NOW, mayHaveGone: 'none', tries: 1, isOneMore: false, outcomes } as const;
+  await sendings.end(personId, sendId, end, []);
+  await jobs.finish({ id, mark: 'mark' }, { state: 'done', exitCode: 0, finishedAt: NOW });
+  // The end of a send makes another one, and nobody knows it before.
+  await setVersion();
+}
+
+/** Nobody knows whether the letter of the last send went. Then nothing else can be sent. */
+export async function withAnOpenQuestion({ db, schema }: SqliteAppDatabase): Promise<void> {
+  await db.update(schema.sendingLetter).set({ state: 'open' });
 }

@@ -239,6 +239,7 @@ describe.skipIf(serverUrl === undefined)(
               startingSet: 'people-search',
               workContacts: false,
               profileVersion: round + 1,
+              isSetUp: false,
             });
           }
         }, isolation);

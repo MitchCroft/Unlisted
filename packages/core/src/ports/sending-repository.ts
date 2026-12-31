@@ -1,10 +1,12 @@
 import type { AccountId, JobId, PersonId, SendId } from '../ids.js';
 import type { NewAuditEntry } from '../audit/audit-entry.js';
-import type { ApprovalDecision, SettledLetter } from '../sending/changes.js';
+import type { JobArguments } from '../jobs/job-arguments.js';
+import type { ApprovalDecision, SaidOnPage, SettledLetter, decideAct } from '../sending/changes.js';
 import type { Tries } from '../sending/daily-limit.js';
 import type { SendingEnd } from '../sending/end-of-send.js';
 import type { SendingYes } from '../sending/may-be-sent.js';
 import type { Approval, LetterInDoubt, Said, StoredSending } from '../sending/sending.js';
+import type { UndoneDecision } from '../sending/undone-decisions.js';
 import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
 import type { LetterId } from './upstream.js';
 
@@ -32,7 +34,14 @@ export type ApproveResult =
   | { readonly result: 'approved' }
   /** Names the send that is on its way. */
   | { readonly result: 'on-their-way'; readonly sendId: SendId }
-  | { readonly result: Exclude<ApprovalDecision['result'], 'approved' | 'on-their-way'> };
+  /** These went before, as somebody has said, and nobody has confirmed that they may arrive twice. */
+  | { readonly result: 'may-arrive-twice'; readonly letters: readonly LetterId[] }
+  | {
+      readonly result: Exclude<
+        ApprovalDecision['result'],
+        'approved' | 'on-their-way' | 'may-arrive-twice'
+      >;
+    };
 
 export interface SendingBegin {
   readonly jobId: JobId;
@@ -57,6 +66,8 @@ export type AnswerResult =
   | 'answered'
   /** The job of the send still waits or runs, so nobody has to say anything yet. */
   | 'on-their-way'
+  /** Only for `close-anyway`: a job waits or runs that tells upstream what went, and it may still work. */
+  | 'still-telling'
   /** One of the letters is not in doubt any more, or this cannot be said about it. */
   | 'look-again';
 
@@ -75,8 +86,32 @@ export interface SendingRepository {
   /**
    * Saves the approval, a `send_approved` job for it and the entry of the audit trail. An approval counts
    * once, and a person has one unfinished send at most: whatever comes second saves nothing.
+   *
+   * Nor does one while a job of the kind `act` waits or runs for the person. And none lets a letter go that
+   * went before, as somebody has said, unless that very letter is in `mayArriveTwice`: its question was closed
+   * with `close-anyway` (`wentBefore`), or no job got it marked (`listUndone`). One that was to be set aside
+   * goes only when the page showed that this did not work (`undoneShown`). All of that is looked at here, in
+   * the step that saves it.
    */
-  approve(approval: Approval, job: JobToQueue, entry: NewAuditEntry): Promise<ApproveResult>;
+  approve(
+    approval: Approval,
+    job: JobToQueue,
+    entry: NewAuditEntry,
+    said?: SaidOnPage,
+  ): Promise<ApproveResult>;
+
+  /**
+   * Queues an `act` job about letters that somebody set aside or sent by hand (`whatToAct`). It saves nothing
+   * while a send is on or a letter is in doubt, and that is looked at in the same step. So of an approval and
+   * of this, whichever comes second is refused.
+   */
+  act(
+    personId: PersonId,
+    about: JobArguments,
+    job: JobToQueue,
+  ): Promise<ReturnType<typeof decideAct>>;
+  /** What somebody decided about letters and no job got done, from all `act` jobs of the person. */
+  listUndone(personId: PersonId): Promise<readonly UndoneDecision[]>;
 
   /** Fails with an `UnreadableSendingError` when it is damaged, like the next two. */
   find(personId: PersonId, sendId: SendId): Promise<StoredSending | undefined>;
@@ -115,7 +150,8 @@ export interface SendingRepository {
   /**
    * Saves what the person says about letters in doubt. When they went or count as sent, they are kept as
    * letters that went, and an `act` job with `mark-sent` and no letters is queued: it has to tell upstream
-   * about every letter that is `to-mark`. Saves nothing when the answer does not fit one of the letters.
+   * about every letter that is `to-mark`. Saves nothing when the answer does not fit one of the letters, and
+   * no `close-anyway` while a job of the kind `act` waits or runs for the person.
    */
   answer(
     personId: PersonId,

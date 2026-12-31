@@ -60,12 +60,12 @@ export function describeNotifyChannelContract(
     });
 
     it('sends each message once, with its text and its link', async () => {
-      for (const text of ['A reply came, and it needs you.', '3 letters are ready to check.']) {
+      for (const text of ['A company needs something from you.', '3 letters are ready to check.']) {
         await its.channel.send(its.target, message(text), new StopSwitch());
       }
       const { link } = message('');
       expect(its.received()).toEqual([
-        { text: 'A reply came, and it needs you.', link },
+        { text: 'A company needs something from you.', link },
         { text: '3 letters are ready to check.', link },
       ]);
     });

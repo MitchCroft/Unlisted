@@ -9,6 +9,7 @@ import {
   type Clock,
   type ConsentAnswer,
   type ConsentFor,
+  type Mailboxes,
   type MayDo,
   type People,
   type Person,
@@ -27,6 +28,7 @@ export interface PersonAnswersParts {
   readonly access: AccessService;
   readonly accounts: Pick<Accounts, 'find'>;
   readonly people: Pick<People, 'listConsents'>;
+  readonly mailboxes: Pick<Mailboxes, 'isConnected'>;
   readonly replies: Pick<Replies, 'list' | 'keepsContent'>;
   readonly requests: Pick<RequestRepository, 'list'>;
   readonly places: KnownPlaces;
@@ -46,7 +48,7 @@ export class PersonAnswers {
       id,
       displayName,
       mayDo: await this.mayDo(actor, id),
-      setUp: setUpOf(person),
+      setUp: await this.setUp(person),
       hasConsent: consent !== undefined,
       givenFor: consent?.givenFor ?? (await this.newestGivenFor(actor, id)),
       needsYou: await this.needsYou(actor, id),
@@ -99,6 +101,17 @@ export class PersonAnswers {
     return result.ok ? result.consents.at(-1)?.givenFor : undefined;
   }
 
+  /**
+   * What is missing. The choices after the mailbox have an answer from the beginning, so nothing says whether
+   * somebody has looked at them, and this stays at the first of them until the set-up is finished.
+   */
+  private async setUp({ id, profile, consent, isSetUp }: Person): Promise<SetUpStep> {
+    if (profile === undefined) return 'details';
+    if (consent === undefined) return 'consent';
+    if (isSetUp) return 'none';
+    return (await this.parts.mailboxes.isConnected(id)) ? 'reply-texts' : 'mailbox';
+  }
+
   /** What is damaged is not counted. The next look at upstream's record repairs a request. */
   private async needsYou(actor: Actor, personId: PersonId): Promise<number> {
     const { clock, places, replies, requests } = this.parts;
@@ -125,7 +138,3 @@ export class PersonAnswers {
     return kept.ok && kept.keepsContent ? 'read-by-the-app' : 'nothing';
   }
 }
-
-/** #173 goes on from the mailbox: nothing says yet that somebody has finished. */
-const setUpOf = ({ profile, consent }: Person): SetUpStep =>
-  profile === undefined ? 'details' : consent === undefined ? 'consent' : 'mailbox';
