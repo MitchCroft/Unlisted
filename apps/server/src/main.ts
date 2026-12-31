@@ -1,7 +1,7 @@
 import { stubUpstreamGateway } from '@unlisted/upstream-adapter';
 import { openDatabase } from '@unlisted/db';
 import packageJson from '../package.json' with { type: 'json' };
-import { RandomUuidGenerator, SystemClock } from './compose.js';
+import { findJobLimitsHere, RandomUuidGenerator, SystemClock } from './compose.js';
 import { loadConfig } from './config.js';
 import { ConsoleLogger } from './infrastructure/console-logger.js';
 import { placesInCode } from './infrastructure/places-in-code.js';
@@ -35,6 +35,7 @@ async function main(): Promise<void> {
     upstream: stubUpstreamGateway(),
     appVersion: packageJson.version,
     openDatabase,
+    findJobLimits: findJobLimitsHere,
   });
 }
 

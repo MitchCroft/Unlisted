@@ -1,6 +1,6 @@
 import { ProblemError } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
-import { loadConfig } from './config.js';
+import { loadConfig, type Environment, type FileReader } from './config.js';
 
 const key = Buffer.alloc(32, 7).toString('base64');
 const base = { BASE_URL: 'https://unlisted.example.org', DATA_ROOT: '/data' };
@@ -389,6 +389,12 @@ describe('[error-codes] a start with a wrong setting names its code', () => {
     ['START-08', 'a proxy by its name', { TRUSTED_PROXIES: 'proxy' }],
     ['START-08', 'a range from the middle', { TRUSTED_PROXIES: '10.0.0.1/8' }],
     ['START-08', 'a range that is everybody', { TRUSTED_PROXIES: '0.0.0.0/0' }],
+    ['START-22', 'an unknown word for the protection of jobs', { JOB_ISOLATION: 'off' }],
+    [
+      'START-23',
+      'a file that a job could read',
+      { JOB_ISOLATION: 'weaker', SECRET_KEY_FILE: '/x' },
+    ],
   ])('%s for %s', (problemCode, _what, env) => {
     let thrown: unknown;
     try {
@@ -399,3 +405,138 @@ describe('[error-codes] a start with a wrong setting names its code', () => {
     expect(thrown).toMatchObject({ problemCode });
   });
 });
+
+describe('[isolation-rule-5] JOB_ISOLATION', () => {
+  const settings = { ...base, SECRET_KEY: key };
+
+  it('is `required` when nobody has set it', () => {
+    expect(loadConfig(settings).jobIsolation).toBe('required');
+  });
+
+  it.each(['required', 'weaker'])('takes the word %s', (word) => {
+    expect(loadConfig({ ...settings, JOB_ISOLATION: word }).jobIsolation).toBe(word);
+  });
+
+  // Nobody gets weaker protection, or thinks that they have chosen it, by a slip.
+  it.each([
+    ['nothing', ''],
+    ['only spaces', '  '],
+    ['a space before it', ' weaker'],
+    ['a space after it', 'weaker '],
+    ['the end of a line after it', 'weaker\n'],
+    ['quotes', '"weaker"'],
+    ['other capitals', 'Weaker'],
+    ['a typing error', 'weakre'],
+    ['a part of it', 'weak'],
+    ['both words', 'required,weaker'],
+    ['a letter that only looks the same', 'we\u0430ker'],
+    ['a try to switch it off', 'none'],
+    ['the other word with a slip', 'Required'],
+    ['a name that every object has', 'constructor'],
+  ])('stops the start when it has %s', (_what, value) => {
+    const refused = failure({ ...settings, JOB_ISOLATION: value });
+    expect(refused).toMatchObject({
+      problemCode: 'START-22',
+      message:
+        'JOB_ISOLATION must be exactly required or weaker, in small letters, without spaces or ' +
+        'quotes. Leave the whole setting out for required: it may not be empty',
+    });
+  });
+
+  // Every secret has such a second setting. This one is no secret, so a file for it would only confuse.
+  it('is not taken from a file', () => {
+    const env = { ...settings, JOB_ISOLATION_FILE: '/x' };
+    const readFile = () => {
+      throw new Error('opened a file');
+    };
+    expect(loadConfig(env, readFile).jobIsolation).toBe('required');
+  });
+
+  it('is read before anything else could go wrong, without a word of the value', () => {
+    const refused = failure({ JOB_ISOLATION: 'made-up-marker' });
+    expect(refused).toMatchObject({ problemCode: 'START-22' });
+    expect(refused.message).not.toContain('made-up-marker');
+  });
+});
+
+describe('[isolation-rule-6] with weaker protection, a job could read a file with a secret', () => {
+  const weaker = { ...base, JOB_ISOLATION: 'weaker' };
+  const postgres = 'postgres://app:made-up-marker@db.example.org/unlisted';
+  const inFiles = (path: string) => (path.endsWith('key') ? key : postgres);
+  const keyFile = { SECRET_KEY_FILE: '/made-up-marker/key' };
+  const databaseFile = { DATABASE_URL_FILE: '/made-up-marker/database' };
+
+  it.each([
+    ['the key', keyFile, 'SECRET_KEY', 'the key'],
+    // The variable is the one that counts then, but the file is still there to read.
+    ['the key, beside the variable', { ...keyFile, SECRET_KEY: key }, 'SECRET_KEY', 'the key'],
+    [
+      'the address of Postgres',
+      { ...databaseFile, SECRET_KEY: key },
+      'DATABASE_URL',
+      'the address of the database',
+    ],
+    ['both', { ...keyFile, ...databaseFile }, 'SECRET_KEY', 'the key'],
+  ])('so the app does not start with %s in one, and says what to change', (_, env, name, what) => {
+    const refused = failure({ ...weaker, ...env }, inFiles);
+    expect(refused).toMatchObject({ problemCode: 'START-23' });
+    expect(refused.message).toBe(
+      `JOB_ISOLATION is weaker, so a job could read the file with ${what}. Put it into the ` +
+        `variable ${name} itself, without ${name}_FILE. The troubleshooting page says how to do that ` +
+        `without losing it. Whoever manages Docker on this computer can then see ${what}`,
+    );
+    expect(JSON.stringify([refused, refused.message, refused.stack])).not.toContain('marker');
+  });
+
+  it.each(['postgresql://app@db.example.org/x', ' \nPostgres://app@db.example.org/x'])(
+    'takes %j for an address of Postgres',
+    (address) => {
+      const env = { ...weaker, ...databaseFile, SECRET_KEY: key };
+      expect(failure(env, () => address)).toMatchObject({ problemCode: 'START-23' });
+    },
+  );
+
+  it('says so also when the file cannot be read, and does not open the one with the key', () => {
+    const refused = failure({ ...weaker, ...keyFile }, () => {
+      throw new Error('opened a file');
+    });
+    expect(refused).toMatchObject({ problemCode: 'START-23' });
+  });
+
+  it.each([
+    ['both in variables', { SECRET_KEY: key, DATABASE_URL: postgres }, postgres],
+    ['the default database', { SECRET_KEY: key }, 'sqlite:./data/unlisted.db'],
+    // Such an address holds no password.
+    [
+      'the address of a SQLite file in a file',
+      { SECRET_KEY: key, DATABASE_URL_FILE: '/sqlite' },
+      'sqlite:/data/x.db',
+    ],
+    [
+      'the name of a file that is empty',
+      { SECRET_KEY: key, SECRET_KEY_FILE: '', DATABASE_URL_FILE: '' },
+      'sqlite:./data/unlisted.db',
+    ],
+  ])('but it starts with %s', (_what, env, databaseUrl) => {
+    const config = loadConfig({ ...weaker, ...env }, () => 'sqlite:/data/x.db\n');
+    expect(config).toMatchObject({ jobIsolation: 'weaker', databaseUrl });
+  });
+
+  it.each([undefined, 'required'])('and files are fine with JOB_ISOLATION=%s', (word) => {
+    const env = { ...base, ...keyFile, ...databaseFile, JOB_ISOLATION: word };
+    expect(loadConfig(env, inFiles)).toMatchObject({
+      jobIsolation: 'required',
+      databaseUrl: postgres,
+    });
+  });
+});
+
+/** The error of settings that must stop the start. */
+function failure(env: Environment, readFile?: FileReader): Error {
+  try {
+    loadConfig(env, readFile);
+  } catch (error) {
+    if (error instanceof Error) return error;
+  }
+  throw new Error('expected the settings to be refused');
+}
