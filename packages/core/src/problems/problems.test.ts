@@ -23,6 +23,8 @@ const KNOWN = [
   'DISK-01: The disk with the data is full or read-only, or refuses the app',
   'JOB-01: This system cannot limit what a job can do',
   'JOB-02: A job cannot be started with its limits',
+  'JOB-03: Jobs run with weaker protection',
+  'JOB-04: This system cannot limit which ports a job connects to',
   'MAILBOX-01: The port of a mail server is one that Unlisted or its database uses',
   'MAILBOX-02: The mail server does not accept the username and password',
   'MAILBOX-03: The mail server cannot be reached, or does not offer what Unlisted needs',
@@ -53,6 +55,8 @@ const KNOWN = [
   'START-19: The Postgres database needs a backup before it can be upgraded',
   'START-20: Data in the database belongs to something that is gone',
   'START-21: A pooler shares the connections to Postgres in a way that Unlisted cannot work with',
+  'START-22: JOB_ISOLATION is neither required nor weaker',
+  'START-23: With weaker protection, a job could read a file that holds a secret',
   'KEY-01: A saved password or token does not open with this SECRET_KEY',
 ];
 

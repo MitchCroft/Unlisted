@@ -8,9 +8,12 @@ import type {
   UpstreamGateway,
 } from '@unlisted/core';
 import { AccessService } from '@unlisted/core';
+import { checkSandbox } from '@unlisted/upstream-adapter';
 import { AesGcmSecretBox } from './infrastructure/aes-gcm-secret-box.js';
-import type { AppConfig } from './config.js';
+import type { AppConfig, JobIsolation } from './config.js';
 import { nobodySignedIn, type ActorSource } from './http/access/access-gate.js';
+import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
+import { isKeyOpen } from './job-isolation/is-key-open.js';
 
 /** Everything the application needs, built once. Services receive these through constructors. */
 export interface Container {
@@ -55,6 +58,17 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     access: new AccessService(adapters.accessRepository),
     actorSource: adapters.actorSource ?? nobodySignedIn,
   };
+}
+
+/** The Python that runs the jobs. It becomes a setting with the jobs themselves (#170). */
+const PYTHON = '/usr/bin/python3';
+
+/** What limits the jobs on this system, for the server at its start and for the check command. */
+export function findJobLimitsHere(setting: JobIsolation): Promise<JobLimits> {
+  return findJobLimits(setting, {
+    check: (acceptWeaker) => checkSandbox({ python: PYTHON, acceptWeaker }),
+    isKeyOpen: () => isKeyOpen(),
+  });
 }
 
 export class SystemClock implements Clock {
