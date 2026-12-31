@@ -90,8 +90,8 @@ describe('[local-accounts] signing in with a password', () => {
   it('makes whoever tries on wait, and says the same for an address that nobody has', async () => {
     await app.addAccount(ANN);
     for (const [email, from] of [
-      [ANN, 'one'],
-      ['nobody@example.org', 'two'],
+      [ANN, '192.0.2.11'],
+      ['nobody@example.org', '192.0.2.12'],
     ] as const) {
       for (let index = 0; index < 5; index += 1) {
         expect(await app.signIn(email, 'marker wrong password', from)).toEqual(REFUSED);
@@ -103,9 +103,81 @@ describe('[local-accounts] signing in with a password', () => {
       expect(await app.signIn(email, PASSWORD, from)).toStrictEqual(wait);
       expect(app.hasher.work).toBe(0);
     }
-    expect((await app.signIn(ANN, PASSWORD, 'home')).ok).toBe(true);
+    expect((await app.signIn(ANN, PASSWORD, '192.0.2.13')).ok).toBe(true);
     await app.timers.advance(180_000);
-    expect((await app.signIn(ANN, PASSWORD, 'one')).ok).toBe(true);
+    expect((await app.signIn(ANN, PASSWORD, '192.0.2.11')).ok).toBe(true);
+  });
+
+  it('counts the tries with one address together, however it is written', async () => {
+    const spellings = [
+      'ren\u00E9e@example.org',
+      'rene\u0301e@example.org',
+      'REN\u00C9E@Example.org',
+      ' rene\u0301e@example.org\n',
+    ];
+    const spelling = (index: number): string => spellings[index % spellings.length] ?? '';
+    for (let index = 0; index < 5; index += 1) {
+      expect(await app.signIn(spelling(index), 'marker wrong password')).toEqual(REFUSED);
+    }
+    for (const each of spellings) {
+      expect(await app.signIn(each, 'marker wrong password')).toMatchObject({ reason: 'wait' });
+    }
+    // 45 more, each by another visitor. With the 5 from before that is all for one address.
+    for (let index = 0; index < 45; index += 1) {
+      const from = `198.51.100.${String(index)}`;
+      expect(await app.signIn(spelling(index), 'marker wrong password', from)).toEqual(REFUSED);
+    }
+    for (const [index, each] of spellings.entries()) {
+      const from = `203.0.113.${String(index)}`;
+      expect(await app.signIn(each, PASSWORD, from)).toMatchObject({ reason: 'wait' });
+    }
+  });
+
+  it('counts the addresses of one connection together', async () => {
+    const from = (index: number): string => `2001:db8:1:${index.toString(16)}::${String(index)}`;
+    for (let index = 0; index < 5; index += 1) {
+      expect(await app.signIn(ANN, 'marker wrong password', from(index))).toEqual(REFUSED);
+    }
+    expect(await app.signIn(ANN, PASSWORD, from(255))).toMatchObject({ reason: 'wait' });
+    expect(await app.signIn(ANN, PASSWORD, from(256))).toEqual(REFUSED);
+  });
+
+  it('does nothing at all with a password that is longer than any can be', async () => {
+    await app.addAccount(ANN);
+    app.hasher.work = 0;
+    const find = vi.spyOn(app.accountRepository, 'findLogin');
+    for (const long of ['x'.repeat(257), '\u{1F600}'.repeat(257), 'x'.repeat(5_000_000)]) {
+      for (const email of [ANN, 'nobody@example.org']) {
+        for (let index = 0; index < 10; index += 1) {
+          expect(await app.signIn(email, long)).toStrictEqual(REFUSED);
+        }
+      }
+    }
+    expect([app.hasher.work, find.mock.calls.length]).toEqual([0, 0]);
+    await app.failed.stop();
+    expect(app.audit.written).toEqual([]);
+    expect((await app.signIn(ANN)).ok).toBe(true);
+  });
+
+  it('says once an hour in the log that too many wait at once, and calls nobody’s try a failed one', async () => {
+    app.hasher.isBusy = true;
+    for (let index = 0; index < 100; index += 1) await app.signIn(ANN);
+    expect(app.logger.entries).toMatchObject([
+      {
+        level: 'warn',
+        message:
+          'Too many people sign in at the same moment, so somebody was asked to try again. This is ' +
+          'logged once an hour at most',
+      },
+    ]);
+    await app.timers.advance(60 * 60_000 - 1);
+    await app.signIn(ANN);
+    expect(app.logger.entries).toHaveLength(1);
+    await app.timers.advance(1);
+    await app.signIn(ANN);
+    expect(app.logger.entries).toHaveLength(2);
+    await app.failed.stop();
+    expect(app.audit.written).toEqual([]);
   });
 
   it('counts a try only when the password was looked at', async () => {

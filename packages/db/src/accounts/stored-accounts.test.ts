@@ -217,6 +217,21 @@ describe('[local-accounts] a damaged value', () => {
   });
 });
 
+describe.each(testDatabases())('[sessions] a session in %s that was left behind', (_name, open) => {
+  // Disabling ends all sessions, so this is the second lock on the same door.
+  it('is nobody’s while the account is disabled, and removes nothing', async () => {
+    await withDatabase(open, async (database) => {
+      await createAccountRepository(database, APP.clock).addLocal(local(ann), entry());
+      const sessions = createSessionRepository(database, APP.clock);
+      await sessions.add(session('a', ann), entry());
+      await run(database, `update account set status = 'disabled'`);
+      expect(await sessions.find('a')).toBeUndefined();
+      await run(database, `update account set status = 'active'`);
+      expect(await sessions.find('a')).toMatchObject({ accountId: ann });
+    });
+  });
+});
+
 it.each(['started_at', 'last_seen_at'])(
   '[sessions] a session in Postgres with a time that never comes (%s) is nobody’s',
   async (column) => {
