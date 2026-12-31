@@ -72,6 +72,8 @@ export interface Needs {
 }
 
 export interface Across {
+  /** The person types the password of the mailbox in again, and its test passes. */
+  readonly connect: () => Promise<void>;
   readonly approve: (setAside?: number) => Promise<SendId | string>;
   /** What came of each letter of the last approval. */
   readonly last: () => Promise<StoredSending>;
@@ -128,17 +130,18 @@ export async function across(needs: Needs): Promise<Across> {
 
   const ids = { newId: randomUUID };
   const store = new CredentialStore(credentialRepository, new AesGcmSecretBox(KEY), ids);
-  const saved = { personId: zoe, id: undefined, kind: 'smtp', preset: undefined } as const;
-  const { id: mailboxId } = await store.saveMailConnection({
-    ...{ ...saved, settings: { ...needs.mail }, secret: new Secret(PASSWORD) },
-  });
-  // It passed its test. That job has tests of its own.
-  const { sealedSecret = '' } =
-    (await credentialRepository.findMailConnection(zoe, mailboxId)) ?? {};
-  const passed = storeMailTest({ state: 'passed', refused: 0 }, clock.now());
-  expect(await credentialRepository.recordMailTest(zoe, mailboxId, sealedSecret, passed)).toBe(
-    true,
-  );
+  const connect: Across['connect'] = async () => {
+    const saved = { personId: zoe, kind: 'smtp', preset: undefined, settings: { ...needs.mail } };
+    const { mailbox } = await store.saveOnlyMailbox({ ...saved, secret: new Secret(PASSWORD) });
+    // It passed its test. That job has tests of its own.
+    const { sealedSecret = '' } =
+      (await credentialRepository.findMailConnection(zoe, mailbox.id)) ?? {};
+    const passed = storeMailTest({ state: 'passed', refused: 0 }, clock.now());
+    expect(await credentialRepository.recordMailTest(zoe, mailbox.id, sealedSecret, passed)).toBe(
+      true,
+    );
+  };
+  await connect();
   const access = new AccessService(repositories.accessRepository);
   const service = new Sendings({
     ...{ access, people, mailboxes: store, requests, sendings, hash, clock, ids },
@@ -348,6 +351,7 @@ export async function across(needs: Needs): Promise<Across> {
   };
 
   return {
+    connect,
     ...{ approve, compare, finish, home, last, recover, runUntil, waiting },
     steps,
     output: () => written.join(''),

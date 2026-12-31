@@ -310,6 +310,9 @@ describe.skipIf(upstreamFolder === undefined)(
       expect(delivered()).toEqual([]);
       expect((await sender.last()).ended?.stopped).toBe('wrong-password');
       await nowMailServer();
+      // The server would take it now. Nobody tries it again before the person has typed one in.
+      expect(await sender.approve(1)).toBe('mailbox-not-ready');
+      await sender.connect();
       await goOn(all, { gone: 0, inDoubt: 0 });
     });
   },
