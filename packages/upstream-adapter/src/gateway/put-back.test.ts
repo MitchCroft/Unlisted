@@ -1,4 +1,5 @@
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -37,11 +38,16 @@ const PUT_BACK = { ...NOTHING_READ, stopped: 'record-put-back' };
 const SENT = asRequestRef('req-3c050abf');
 
 const recordFile = ({ home }: Pick<ScriptedUpstream, 'home'>): string => join(home, 'state.json');
+const replacedFile = ({ home }: Pick<ScriptedUpstream, 'home'>): string => join(home, 'state.bak');
 const bytesOf = (scripted: ScriptedUpstream): string => readFileSync(recordFile(scripted), 'utf8');
 /** Beside the person's folder, where no job can reach it. */
 const copyOf = ({ home }: ScriptedUpstream): string => `${home}.before-check`;
 const unfinishedCopyOf = (scripted: ScriptedUpstream): string => `${copyOf(scripted)}.new`;
 
+/** With each save, upstream first keeps the record that it is about to replace. */
+const saveBegins = (scripted: ScriptedUpstream): void => {
+  copyFileSync(recordFile(scripted), replacedFile(scripted));
+};
 const cutShort = (scripted: ScriptedUpstream): void => {
   writeFileSync(recordFile(scripted), bytesOf(scripted).slice(0, -20));
 };
@@ -80,16 +86,9 @@ const UNUSABLE: readonly (readonly [
   [
     'is gone, and only the copy of an earlier save is there',
     (scripted) => {
-      renameSync(recordFile(scripted), join(scripted.home, 'state.bak'));
-    },
-    'it is gone, and only the copy of an earlier save is there',
-  ],
-  [
-    'is gone',
-    (scripted) => {
       scripted.removeRecord();
     },
-    'it is gone',
+    'it is gone, and only the copy of an earlier save is there',
   ],
   [
     'is a link',
@@ -103,7 +102,7 @@ const UNUSABLE: readonly (readonly [
 
 const DONE = answers({ replies: [{ ref: SENT, kind: 'done' }] });
 
-/** The mailbox check does this to the record, and then answers. */
+/** The mailbox check saves once, does this to the record with it, and then answers. */
 const checkThat = (
   leave: (scripted: ScriptedUpstream) => void,
   end: Answers = DONE,
@@ -114,6 +113,7 @@ const checkThat = (
     onTestFinished,
     {
       fdb_check_inbox: (args, scripted) => {
+        saveBegins(scripted);
         leave(scripted);
         return end(args, scripted);
       },
@@ -226,6 +226,251 @@ describe('[failure-contract] a mailbox check that leaves a record that cannot be
   });
 });
 
+/** Changes something between the copy and the check. That is the second time that the job is asked for. */
+const rightBefore = (change: () => void): JobHold => {
+  let asked = 0;
+  return {
+    stop: NEVER_STOPS,
+    confirm: () => {
+      asked += 1;
+      if (asked === 2) change();
+      return Promise.resolve(true);
+    },
+  };
+};
+
+describe('[failure-contract] a record that cannot be used right before the mailbox check', () => {
+  // It can be the first part of an older copy that somebody puts there, and whole by the time that
+  // upstream reads it.
+  it.each(UNUSABLE)(
+    'keeps the mailbox shut when it %s, though there is a copy',
+    async (_, leave, reason) => {
+      const runs = new RecordingRuns();
+      const scripted = checkThat(() => undefined, DONE, {}, runs);
+      const hold = rightBefore(() => {
+        saveBegins(scripted);
+        leave(scripted);
+      });
+      expect(await failureOf(read(scripted, hold))).toMatchObject({
+        problem: 'unreadable-record',
+        message: expect.stringContaining(reason) as unknown,
+      });
+      expect(scripted.calls.map(([tool]) => tool)).toEqual(['fdb_status']);
+      expect(runs.events.filter((event) => 'starts' in event)).toHaveLength(1);
+      expect(beside(scripted)).toEqual([]);
+      expect(scripted.logger.contains('RECORD-01')).toBe(false);
+
+      // And no other work starts.
+      expect(await failureOf(scripted.gateway.listForms(person, NEVER_STOPS))).toMatchObject({
+        problem: 'unreadable-record',
+      });
+      expect(scripted.jobs).toBe(1);
+    },
+  );
+});
+
+describe('[failure-contract] something else that saves the record during a mailbox check', () => {
+  /** Another run of upstream sends a letter. It saves after each one, and again at its end. */
+  const letterGoes = (scripted: ScriptedUpstream, saves = 2): void => {
+    for (let save = 1; save <= saves; save += 1) {
+      saveBegins(scripted);
+      scripted.edit(({ requests }) => {
+        Object.assign(requests[SENT] ?? {}, { sent_at: 1, marker: save });
+      });
+    }
+  };
+  /** Nothing is put back, so what the other one did is not lost. The person's jobs stop. */
+  async function isStopped(scripted: ScriptedUpstream, left: string): Promise<void> {
+    const { gateway, jobs } = scripted;
+    const why = {
+      problem: 'unreadable-record',
+      message: expect.stringMatching(/not valid JSON.* is not used, because /s) as unknown,
+    };
+    expect(await failureOf(gateway.readRecord(person))).toMatchObject(why);
+    expect(await failureOf(gateway.listForms(person, NEVER_STOPS))).toMatchObject(why);
+    expect(await failureOf(read(scripted))).toMatchObject(why);
+    expect(scripted.jobs).toBe(jobs);
+    expect(bytesOf(scripted)).toBe(left);
+    expect(scripted.logger.contains('RECORD-01')).toBe(false);
+    expect(scripted.logger.contains('marker')).toBe(false);
+  }
+
+  it.each([
+    [
+      'before the check saves',
+      (scripted: ScriptedUpstream) => {
+        letterGoes(scripted);
+        saveBegins(scripted);
+        cutShort(scripted);
+      },
+    ],
+    [
+      'before the check saves, and only once',
+      (scripted: ScriptedUpstream) => {
+        letterGoes(scripted, 1);
+        saveBegins(scripted);
+        cutShort(scripted);
+      },
+    ],
+    [
+      'after the check',
+      (scripted: ScriptedUpstream) => {
+        saveBegins(scripted);
+        writeFileSync(recordFile(scripted), `${bytesOf(scripted)}marker`);
+        saveBegins(scripted);
+        cutShort(scripted);
+      },
+    ],
+  ])('is not undone when it did so %s', async (_, happens) => {
+    const runs = new RecordingRuns();
+    let left = '';
+    const scripted = new ScriptedUpstream(
+      onTestFinished,
+      {
+        fdb_check_inbox: (args, self) => {
+          happens(self);
+          left = bytesOf(self);
+          return DONE(args, self);
+        },
+      },
+      runs,
+    );
+    const before = bytesOf(scripted);
+    expect(await read(scripted)).toMatchObject({ stopped: 'interrupted' });
+    // Otherwise the record from before would count as the one that the job left.
+    expect(runs.events.at(-1)).toMatchObject({
+      ended: person,
+      error: { problem: 'unreadable-record' },
+    });
+    expect(problems(scripted)).toEqual([
+      {
+        level: 'warn',
+        message: 'Reading the mailbox stopped',
+        fields: {
+          failure: 'unreadable-record',
+          reason: expect.stringContaining('something else has saved') as unknown,
+        },
+      },
+    ]);
+    // Whoever looks into it has it at hand.
+    expect(readFileSync(copyOf(scripted), 'utf8')).toBe(before);
+    await isStopped(scripted, left);
+  });
+
+  it('is not undone when it did so after the answer, before the process of the check had ended', async () => {
+    const scripted = checkThat(cutShort);
+    const { withSession } = scripted.parts.client;
+    scripted.parts.client.withSession = async (job, work, stop) => {
+      const result = await withSession.call(scripted.parts.client, job, work, stop);
+      saveBegins(scripted);
+      cutShort(scripted);
+      return result as never;
+    };
+    expect(await read(scripted)).toMatchObject({ stopped: 'interrupted' });
+    expect(problems(scripted)).toMatchObject([
+      { fields: { reason: expect.stringContaining('something else has saved') as unknown } },
+    ]);
+    await isStopped(scripted, bytesOf(scripted));
+  });
+
+  it('is not undone after the app was killed in between', async () => {
+    const scripted = checkThat(() => undefined);
+    writeFileSync(copyOf(scripted), bytesOf(scripted));
+    letterGoes(scripted);
+    saveBegins(scripted);
+    cutShort(scripted);
+    await isStopped(scripted, bytesOf(scripted));
+  });
+
+  it.each([
+    ['is gone', () => undefined],
+    [
+      'is a link',
+      (file: string) => {
+        symlinkSync('state.json', file);
+      },
+    ],
+    [
+      'is cut short',
+      (file: string) => {
+        writeFileSync(file, '{');
+      },
+    ],
+  ] as const)('may have been there when the record that was replaced last %s', async (_, make) => {
+    const scripted = checkThat((self) => {
+      cutShort(self);
+      rmSync(replacedFile(self));
+      make(replacedFile(self));
+    });
+    await read(scripted);
+    await isStopped(scripted, bytesOf(scripted));
+  });
+
+  it('may have been there when the folder is empty, and then the person is not a new one', async () => {
+    const scripted = checkThat((self) => {
+      rmSync(replacedFile(self));
+      self.removeRecord();
+    });
+    const before = bytesOf(scripted);
+    const gone = {
+      problem: 'unreadable-record',
+      message: expect.stringContaining('it is gone') as unknown,
+    };
+    expect(await read(scripted)).toMatchObject({ stopped: 'interrupted' });
+    expect(await failureOf(scripted.gateway.readRecord(person))).toMatchObject(gone);
+    expect(await failureOf(scripted.gateway.listForms(person, NEVER_STOPS))).toMatchObject(gone);
+    expect(scripted.jobs).toBe(1);
+    expect(existsSync(recordFile(scripted))).toBe(false);
+    expect(readFileSync(copyOf(scripted), 'utf8')).toBe(before);
+  });
+
+  it('is there for sure when the check says so, and the check has saved nothing itself', async () => {
+    const runs = new RecordingRuns();
+    const busy = 'Another run of this tool is still working (a scheduled "auto"). Nothing changed.';
+    const scripted = checkThat(cutShort, says(busy), {}, runs);
+    const before = bytesOf(scripted);
+    expect(await read(scripted)).toEqual({ ...NOTHING_READ, stopped: 'busy' });
+    expect(runs.events.at(-1)).toMatchObject({ error: { problem: 'unreadable-record' } });
+    expect(bytesOf(scripted)).not.toBe(before);
+    // The copy is worth nothing then, and nobody may take it for one that is.
+    expect(beside(scripted)).toEqual([]);
+    expect(await failureOf(scripted.gateway.listForms(person, NEVER_STOPS))).toMatchObject({
+      problem: 'unreadable-record',
+    });
+    expect(scripted.logger.contains('RECORD-01')).toBe(false);
+  });
+});
+
+describe('[failure-contract] a copy that another process of the app made meanwhile', () => {
+  it.each([
+    ['of the record as it was earlier', false],
+    // It is the record that the check replaced, so only its fingerprint tells.
+    ['of the record as it was later', true],
+  ])('is not put back: one %s', async (_, isLater) => {
+    const runs = new RecordingRuns();
+    let left = '';
+    const scripted = checkThat(
+      (self) => {
+        const other = `${bytesOf(self)}\n`;
+        writeFileSync(copyOf(self), other);
+        if (isLater) writeFileSync(replacedFile(self), other);
+        cutShort(self);
+        left = bytesOf(self);
+      },
+      DONE,
+      {},
+      runs,
+    );
+    expect(await read(scripted)).toMatchObject({ stopped: 'interrupted' });
+    expect(bytesOf(scripted)).toBe(left);
+    expect(runs.events.at(-1)).toMatchObject({ error: { problem: 'unreadable-record' } });
+    expect(problems(scripted)).toMatchObject([
+      { fields: { reason: expect.stringContaining('is not used, because ') as unknown } },
+    ]);
+    expect(scripted.logger.contains('RECORD-01')).toBe(false);
+  });
+});
+
 describe('[failure-contract] a folder that somebody changes during a mailbox check', () => {
   it('is not checked when it has another record than the one that upstream left', async () => {
     const runs = new RecordingRuns();
@@ -295,6 +540,7 @@ describe('[failure-contract] a mailbox check that leaves a record that can be us
       const confirm = (): Promise<boolean> => {
         seen.push(beside(scripted));
         if (seen.length === 1) return Promise.resolve(true);
+        saveBegins(scripted);
         theOther(scripted);
         found = bytesOf(scripted);
         return Promise.resolve(false);
@@ -337,6 +583,29 @@ describe('[failure-contract] a call of upstream other than the mailbox check', (
     expect([...seen, ...beside(scripted)]).toEqual([]);
     expect(scripted.logger.contains('RECORD-01')).toBe(false);
   });
+
+  it.each(EVERY_JOB.filter(([method]) => method !== 'readReplies'))(
+    'does not count as undone because another process of the app has a copy: %s',
+    async (_method, call) => {
+      const runs = new RecordingRuns();
+      const everyTool = new Proxy<Record<string, Answers>>(
+        {},
+        {
+          get: (): Answers => (_args, scripted) => {
+            writeFileSync(copyOf(scripted), bytesOf(scripted));
+            saveBegins(scripted);
+            cutShort(scripted);
+            return { ok: true, value: {} };
+          },
+        },
+      );
+      const scripted = new ScriptedUpstream(onTestFinished, everyTool, runs);
+      await failureOf(call(scripted.gateway, person));
+      if (scripted.calls.length > 0) {
+        expect(runs.events.at(-1)).toMatchObject({ error: { problem: 'unreadable-record' } });
+      }
+    },
+  );
 });
 
 describe('[failure-contract] a copy that an app left which was killed during a mailbox check', () => {
@@ -345,6 +614,7 @@ describe('[failure-contract] a copy that an app left which was killed during a m
     const scripted = checkThat(() => undefined, DONE, { fdb_status: answers({ by_state: {} }) });
     const before = bytesOf(scripted);
     writeFileSync(copyOf(scripted), before, { mode: 0o600 });
+    saveBegins(scripted);
     leave(scripted);
     return { scripted, before };
   };

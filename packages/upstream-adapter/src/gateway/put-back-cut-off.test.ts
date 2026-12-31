@@ -306,8 +306,12 @@ describe('[failure-contract] a disk that fails during a mailbox check', { timeou
         // Mail counts as read only when the record says so too.
         if (result?.replies.length !== 0) expect(bytes()).not.toBe(before);
         if (outcome === 'a record that cannot be used') {
-          expect(result).toMatchObject({ ...NOTHING_READ });
-          expect(codes()).toHaveLength(1);
+          // The result and the log say what is so: the record is back, or it is not.
+          const isBack = bytes() === before;
+          const stopped = isBack ? 'record-put-back' : 'disk-full';
+          expect(result).toEqual({ ...NOTHING_READ, stopped });
+          const right = isBack ? [['RECORD-01'], ['RECORD-01', 'DISK-01']] : [['DISK-01']];
+          expect(right).toContainEqual(codes());
         }
         return Promise.resolve();
       },
@@ -378,6 +382,45 @@ describe('[failure-contract] a disk that fails during a mailbox check', { timeou
     expect(codes()).toEqual(['DISK-01', 'RECORD-01']);
   });
 
+  it.each([
+    ['the folder of the person', /^flush ID$/],
+    ['the folder that it is in', /^flush unlisted-/],
+  ])('says that the record is back when only %s cannot be flushed after that', async (_, which) => {
+    const { check, nextJob, codes, scripted, bytes, before, beside } = personWith(
+      'a record that cannot be used',
+    );
+    disk.at = (_now, step) => {
+      const isBack = disk.steps.includes('rename ID.before-check to state.json');
+      if (isBack && which.test(step)) throw failure('EIO');
+    };
+    expect(await check()).toEqual({ ...NOTHING_READ, stopped: 'record-put-back' });
+    expect([bytes() === before, beside()]).toEqual([true, []]);
+    expect(scripted.logger.entries.filter(({ level }) => level !== 'info')).toEqual([
+      {
+        level: 'warn',
+        message: expect.stringContaining('The one from before the check is back') as unknown,
+        fields: {
+          personId: person,
+          problemCode: 'RECORD-01',
+          reason: expect.stringContaining('not valid JSON') as unknown,
+        },
+      },
+      {
+        level: 'error',
+        message: expect.stringMatching(/is back.* not confirm/) as unknown,
+        fields: {
+          personId: person,
+          problemCode: 'DISK-01',
+          reason: 'the system says EIO',
+          code: 'EIO',
+        },
+      },
+    ]);
+    // So the next job starts, as the log says.
+    expect(await nextJob()).toEqual([]);
+    expect(codes()).toEqual(['RECORD-01', 'DISK-01']);
+  });
+
   it('trusts no folder that the disk could not write', async () => {
     const zoe = personWith('a record that can be used');
     const failsAt = (broken: string | RegExp): void => {
@@ -415,6 +458,7 @@ describe('[failure-contract] somebody who looks at the record while the copy is 
   it('sees the one from before', async () => {
     const zoe = personWith('a record that cannot be used');
     writeFileSync(zoe.copy, zoe.before);
+    writeFileSync(join(zoe.scripted.home, 'state.bak'), zoe.before);
     writeFileSync(join(zoe.scripted.home, 'state.json'), zoe.after);
     disk.at = (_now, step) => {
       // Between the look at the record and the look at the copy.

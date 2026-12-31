@@ -1,5 +1,6 @@
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { connect, createServer, type AddressInfo } from 'node:net';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
@@ -84,6 +85,31 @@ const KILLED_WITH_HALF_SAVED = KILLED_AFTER_READING.replace(
 `,
 );
 
+/** The same between the two files of a save: the record that it replaces is kept, and still in place. */
+const KILLED_BEFORE_REPLACING = KILLED_AFTER_READING.replace(
+  '    replace(source, target, **more)\n    if',
+  '    if',
+).concat(`
+def last(source, target, **more):
+    if str(target).endswith('state.json'):
+        os.kill(os.getpid(), signal.SIGKILL)
+    replace(source, target, **more)
+`);
+/** Notes which of the two files upstream puts in place, one after the other, and what is in them. */
+const SAVES_NOTED = `
+import hashlib, os
+replace = os.replace
+
+def noted(source, target, **more):
+    folder, name = os.path.split(str(target))
+    if name.startswith('state.'):
+        with open(source, 'rb') as file, open(os.path.join(folder, 'saves'), 'a') as saves:
+            saves.write(name + ' ' + hashlib.sha256(file.read()).hexdigest() + '\\n')
+    replace(source, target, **more)
+
+os.replace = noted
+`;
+
 const NOTHING_READ = { replies: [], unconfirmed: [], takenAsSent: [], foldersNotFound: [] };
 
 describe
@@ -98,6 +124,8 @@ describe
       let fullOnce: Installation;
       let killedAfterReading: Installation;
       let killedWithHalfSaved: Installation;
+      let killedBeforeReplacing: Installation;
+      let savesNoted: Installation;
 
       beforeAll(() => {
         const directory = upstreamDirectory ?? '';
@@ -110,6 +138,8 @@ describe
         fullOnce = installUpstream(directory, FAST + diskFullAfter('imaplib.IMAP4', 'login', 1));
         killedAfterReading = installUpstream(directory, KILLED_AFTER_READING);
         killedWithHalfSaved = installUpstream(directory, KILLED_WITH_HALF_SAVED);
+        killedBeforeReplacing = installUpstream(directory, KILLED_BEFORE_REPLACING);
+        savesNoted = installUpstream(directory, FAST + SAVES_NOTED);
       });
       afterAll(() => {
         for (const { remove } of [
@@ -119,6 +149,8 @@ describe
           fullOnce,
           killedAfterReading,
           killedWithHalfSaved,
+          killedBeforeReplacing,
+          savesNoted,
         ]) {
           remove();
         }
@@ -195,17 +227,29 @@ describe
       };
 
       /** Hangs up in place of passing on the answer to the letter with this number. */
-      async function hangingUpAt(
-        { onTestFinished }: TestContext,
+      const hangingUpAt = async (
+        test: TestContext,
         zoe: Person,
         number: number,
-      ): Promise<MailboxLogin> {
+      ): Promise<MailboxLogin> => {
+        const port = await relayed(test, zoe, (data, client) => {
+          if (zoe.delivered.length < number) client.write(data);
+          else client.destroy();
+        });
+        return sendingBy(zoe, port);
+      };
+
+      /** Stands before the server that takes letters, and gives what it says to `pass`. */
+      async function relayed(
+        { onTestFinished }: TestContext,
+        zoe: Person,
+        pass: (data: Buffer, client: Socket) => void,
+      ): Promise<number> {
         const relay = createServer((client) => {
           const server = connect(zoe.smtp.port, zoe.smtp.host);
           client.pipe(server);
           server.on('data', (data) => {
-            if (zoe.delivered.length < number) client.write(data);
-            else client.destroy();
+            pass(data, client);
           });
           client.on('error', () => server.destroy());
           client.on('close', () => server.destroy());
@@ -215,7 +259,7 @@ describe
           relay.close();
         });
         await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', resolve));
-        return sendingBy(zoe, (relay.address() as AddressInfo).port);
+        return (relay.address() as AddressInfo).port;
       }
 
       it('[consent-send-queue] sends in batches, with the answer in the first', async (test) => {
@@ -974,6 +1018,123 @@ describe
         await zoe.call('fdb_send', { accept_warning: 'yes' });
         expect(zoe.delivered).toEqual([BRAVO.email]);
         expect(await zoe.checkInbox()).toMatchObject({ replies: [{ ref, kind: 'received' }] });
+      });
+
+      it('[state-contract] with each save, upstream first keeps the record that it replaces, and a mailbox check saves once', async (test) => {
+        const { zoe, gateway, letters, send } = await personWith(test, [ALPHA, BRAVO], savesNoted);
+        const saves = join(zoe.home, 'saves');
+        /** How often this saves. Each time it is the same two files, in the same order. */
+        const savesOf = async (work: () => Promise<unknown>): Promise<number> => {
+          let replaced = createHash('sha256').update(zoe.savedState).digest('hex');
+          await work();
+          const steps = readFileSync(saves, 'utf8').trimEnd().split('\n');
+          rmSync(saves);
+          for (let at = 0; at < steps.length; at += 2) {
+            expect(steps[at]).toBe(`state.bak ${replaced}`);
+            expect(steps[at + 1]).toMatch(/^state\.json [0-9a-f]{64}$/);
+            replaced = steps[at + 1]?.slice('state.json '.length) ?? '';
+          }
+          return steps.length / 2;
+        };
+        // Both begin with `fdb_status`, which saves once. A send saves after each letter, and at its end.
+        // The app tries the first letter in a call of its own.
+        expect(await savesOf(send)).toBe(1 + (1 + 1) + (1 + 1));
+        expect(zoe.delivered).toHaveLength(2);
+        const ref = letters[0]?.ref ?? '';
+        zoe.receive({ from: ALPHA.email, subject: `Re: ${ref}`, body: 'We received it.' });
+        zoe.receive({ from: BRAVO.email, subject: 'Hello', body: 'Marker.' });
+        const check = () => gateway.readReplies(person, zoe.mailbox, HELD);
+        expect(await savesOf(check)).toBe(1 + 1);
+        // Also when there is nothing to read.
+        expect(await savesOf(check)).toBe(1 + 1);
+      });
+
+      it('[failure-contract] keeps the record when upstream was killed between the two files of a save', async (test) => {
+        const { zoe, gateway, letters, problems } = await personWith(
+          test,
+          [ALPHA, BRAVO],
+          killedBeforeReplacing,
+        );
+        const ref = letters[0]?.ref ?? '';
+        await zoe.call('fdb_mark_sent', { refs: ref });
+        zoe.receive({ from: ALPHA.email, subject: `Re: ${ref}`, body: 'We received it.' });
+        const before = zoe.savedState;
+        expect(await gateway.readReplies(person, zoe.mailbox, HELD)).toEqual({
+          ...NOTHING_READ,
+          stopped: 'mailbox-not-read',
+        });
+        expect(zoe.savedState).toBe(before);
+        expect(readFileSync(join(zoe.home, 'state.bak'), 'utf8')).toBe(before);
+        expect(readdirSync(dirname(zoe.home)).filter((name) => name.includes('.before'))).toEqual(
+          [],
+        );
+        expect(problems()).toMatchObject([{ message: 'Upstream job failed' }]);
+        expect(await zoe.checkInbox()).toMatchObject({ replies: [{ ref, kind: 'received' }] });
+      });
+
+      it('[failure-contract] does not undo a letter that somebody else sends during a mailbox check, and sends it to nobody twice', async (test) => {
+        const { zoe, gateway, letters, problems, send } = await personWith(
+          test,
+          [ALPHA, BRAVO],
+          killedWithHalfSaved,
+        );
+        const ref = letters[0]?.ref ?? '';
+        await zoe.call('fdb_mark_sent', { refs: ref });
+        zoe.receive({ from: ALPHA.email, subject: `Re: ${ref}`, body: 'We received it.' });
+        let goOn = (): void => undefined;
+        const isFree = new Promise<void>((resolve) => {
+          goOn = resolve;
+        });
+        // The mail server has the letter, and its answer takes a while.
+        const port = await relayed(test, zoe, (data, client) => {
+          void (zoe.delivered.length === 0 ? Promise.resolve() : isFree).then(() =>
+            client.write(data),
+          );
+        });
+        zoe.settings = { FDB_SMTP_PORT: String(port) };
+        const before = zoe.savedState;
+        let byHand: Promise<unknown> | undefined;
+        let asked = 0;
+        const confirm = async (): Promise<boolean> => {
+          asked += 1;
+          if (asked < 2) return true;
+          // The copy is there. Now somebody runs upstream by hand, which locks the folder until its end.
+          byHand = zoe.call('fdb_send', { accept_warning: 'yes' });
+          await vi.waitFor(() => {
+            expect(zoe.delivered).toEqual([BRAVO.email]);
+          }, 30_000);
+          expect(zoe.savedState).toBe(before);
+          // By then the check waits for the lock.
+          setTimeout(goOn, 1500);
+          return true;
+        };
+        const hold = { stop: NEVER_STOPS, confirm };
+        expect(await gateway.readReplies(person, zoe.mailbox, hold)).toEqual({
+          ...NOTHING_READ,
+          stopped: 'mailbox-not-read',
+        });
+        expect(await byHand).toMatchObject({ sent: [expect.any(String)] });
+        expect(zoe.savedState).not.toBe(before);
+        const why = 'not used, because something else has saved the record since it was made';
+        expect(problems()).toMatchObject([
+          { message: 'Upstream job failed' },
+          { fields: { reason: expect.stringContaining(why) as unknown } },
+        ]);
+
+        await expect(send()).rejects.toMatchObject({ problem: 'unreadable-record' });
+        await expect(
+          gateway.sendQueued(
+            person,
+            zoe.mailbox,
+            { approved: [], acceptFirstLetterWarning: true },
+            HELD,
+          ),
+        ).rejects.toMatchObject({ problem: 'unreadable-record' });
+        expect(zoe.delivered).toEqual([BRAVO.email]);
+        // Whoever puts it right finds both: the record that knows of the letter, and the one that does not.
+        const kept = readFileSync(join(zoe.home, 'state.bak'), 'utf8');
+        const copy = readFileSync(`${zoe.home}.before-check`, 'utf8');
+        expect([copy === before, kept === before]).toEqual([true, false]);
       });
 
       it('[mail-contract] reads the mailboxes that exist, and names those that do not', async (test) => {
