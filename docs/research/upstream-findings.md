@@ -191,7 +191,7 @@ Tested in `decisions-live-upstream.test.ts` in `packages/upstream-adapter/src/ga
 
 - With `alias_domain`, each letter goes From `<broker-name>@alias_domain`, with the profile email added as a Bcc envelope copy. Mail from the alias domain is treated as the person's own and ignored when reading replies. Replies need a catch-all address that forwards.
 - Verified: From `01advertising@optout.example.net`, with the real address as a Bcc envelope recipient.
-- Not verified: whether Gmail accepts or rewrites such From addresses.
+- Not verified: whether Gmail accepts or rewrites such From addresses. The check with a real account ([section 9](#gmail-with-an-app-password)) left it out.
 - The person's own copy of a letter sent from an alias is not taken for a reply.
 - **`reply_only` works end to end.** The letter goes from the new address. It names only the addresses in `email2` to search by, and asks the broker not to add the new one to its records. A reply to the new address is read as usual. `fdb_setup` can set it, and refuses it without an `email2`.
 - With `reply_only`, "we found no data associated with your email address" does not close the request, because a search by the new address finds nothing whatever the broker holds. Upstream queues one answer (`answer-partial`) that asks for a search by name and the known addresses.
@@ -342,6 +342,29 @@ With outside network blocked and logged:
 - `vault` (the OS keychain) is not available in containers. Passwords must come from environment variables.
 - Mailbox credentials must never be stored in plaintext or logged. They are passed to each job through environment variables and encrypted at rest.
 
+### Gmail with an app password
+
+The owner tried the pinned release (`1.0.0.post202612281558`) with a new Gmail account on 31 December 2026, in two rounds ([#117](https://github.com/MitchCroft/Unlisted/issues/117)). In the second round the receiver was another Gmail account. Nobody repeats this automatically: the tests use made-up mail servers.
+
+| What                                                        | What Gmail did                                                                                                                                                                                          |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| App password, pasted from Google's page                     | 19 characters with ordinary spaces. It works as it is                                                                                                                                                   |
+| Sign-in for sending                                         | Accepted on ports 587 and 465                                                                                                                                                                           |
+| Questions without a letter (`MAIL FROM`, `RCPT TO`, `RSET`) | 250 to everything: the account's own address, another sender, a real receiver, a Gmail address that does not exist, and a domain that does not exist                                                    |
+| Four such talks, with no letter                             | No consequence was seen                                                                                                                                                                                 |
+| Sending                                                     | Works on 587 and 465. `From` and `Message-ID` arrive unchanged, so replies can be matched. A copy is in the folder marked `\Sent`                                                                       |
+| Where the letters arrived                                   | First round: both in spam. Second round: both in the inbox ([#433](https://github.com/MitchCroft/Unlisted/issues/433))                                                                                  |
+| Reading the inbox                                           | The reply was found and understood                                                                                                                                                                      |
+| Reading spam                                                | A reply that had been moved to spam was found with no setting for folders, because Gmail marks that folder `\Junk`. Only the second round shows this: in the first one the reply was still in the inbox |
+| Wrong password, sending on 587                              | The connection was closed during the sign-in, in both rounds: `SMTPServerDisconnected: Connection unexpectedly closed`                                                                                  |
+| Wrong password, reading                                     | A clear refusal: `[AUTHENTICATIONFAILED] Invalid credentials (Failure)`                                                                                                                                 |
+
+What follows from it:
+
+- **The check before a send does no harm at Gmail, and finds no wrong address there.** Gmail says yes to every address, so one that does not exist can only show later, as a mail that comes back.
+- **A server that hangs up during the sign-in has most likely got a wrong password.** Python's `smtplib` tries each way to sign in that the server offers (`CRAM-MD5`, `PLAIN`, `LOGIN`), each once, and tells only how the last one ended. So a refusal of the first way is lost when the server is gone at the second. Whether Gmail refuses first is not known. The app's check notes each refusal. With one it says `wrong-password`. Without one it says `server-unreachable`, and names the password as the most likely reason. Tested with made-up servers in `mail-check/subprocess-mail-check.test.ts`.
+- When the server hangs up before the first try to sign in, or is only silent, the check does not blame the password.
+
 ## 10. Jurisdictions and Australia
 
 - `laws.PLACES` has 77 keys (20 on 3 Dec), with 69 distinct laws. Upstream waits 30 days before a reminder for 53 places and 45 days for 20. 9 places have no named regulator, including `other`. `DEADLINE_DAYS`, `REGULATOR` and `LAW_NAME` are exportable constants. Additions since 3 Dec include South Korea, New Zealand, the Philippines, Thailand, the Netherlands and 19 US states. `--language de` produces German letters.
@@ -366,7 +389,7 @@ With outside network blocked and logged:
 
 ## Not verified
 
-- Gmail with an app password: sending, reading, sending limits, and whether it accepts alias From addresses. It needs a test account that only the owner can make: [#117](https://github.com/MitchCroft/Unlisted/issues/117) has the steps.
+- Gmail with an app password: whether it accepts an address per broker (`alias_domain`), its sending limit, what it says to the normal password of an account, and how a letter to an address that does not exist comes back. Everything else that [#117](https://github.com/MitchCroft/Unlisted/issues/117) asked is in [section 9](#gmail-with-an-app-password). An address per broker is now [#434](https://github.com/MitchCroft/Unlisted/issues/434).
 - Gmail and Microsoft OAuth sending and reading. The code was read, but trying it needs an app registration of the owner's. Version 1 does not use it.
 - What the lock does on a particular network drive. What upstream does when a drive has no locks is known (section 3). A drive that accepts a lock without honouring it on other machines would look the same to upstream as a good one. The app keeps people's folders on a local disk.
 - Whether a later upstream version changes the meaning of a key in `state.json`, or adds a version field. This can only be checked on each upgrade.
