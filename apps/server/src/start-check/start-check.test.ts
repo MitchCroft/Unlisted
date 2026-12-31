@@ -19,7 +19,6 @@ import { buildApp } from '../app.js';
 import { compose, composeStartCheck, type Container } from '../compose.js';
 import type { JobLimits } from '../job-isolation/find-job-limits.js';
 import { as, fakeAdapters, fakeApp, origin, signedInByHeader } from '../test-support.js';
-import type { Worker } from '../worker/worker.js';
 
 /** All data is synthetic. */
 const admin: Actor = { accountId: asAccountId('admin'), role: 'admin' };
@@ -45,7 +44,7 @@ async function world(settings: Readonly<Record<string, string>> = {}) {
   const findJobLimits = vi.fn((): Promise<JobLimits> => Promise.resolve({ kind: 'full' }));
   const worker = { hasSetUp: true };
   const startCheck = composeStartCheck(container, {
-    ...{ folders, findJobLimits, worker: worker as Worker },
+    ...{ folders, findJobLimits, worker },
     repositories: { people, credentialRepository },
   });
   const app = buildApp(container, { startCheck });
@@ -61,7 +60,7 @@ async function world(settings: Readonly<Record<string, string>> = {}) {
     });
   };
   const { logger } = adapters;
-  return { ask, findJobLimits, folders, logger, look, people, saveMailbox, worker };
+  return { ask, findJobLimits, folders, logger, look, people, saveMailbox, startCheck, worker };
 }
 
 /** What is not right, by what it is about. */
@@ -88,12 +87,14 @@ describe('[start-check] what an admin sees after the first start', () => {
   });
 
   it('is for admins only, and looks at nothing for anybody else', async () => {
-    const { ask, findJobLimits, folders } = await world();
+    const { ask, findJobLimits, folders, startCheck } = await world();
     const check = vi.spyOn(folders, 'check');
     const { statusCode, body } = await ask(owner);
     expect(statusCode).toBe(403);
     expect(body).not.toMatch(/points|"address"/);
     expect(check).not.toHaveBeenCalled();
+    // Also if the route forgot to ask.
+    expect(await startCheck.look(owner, origin)).toBeUndefined();
     expect(findJobLimits).not.toHaveBeenCalled();
   });
 

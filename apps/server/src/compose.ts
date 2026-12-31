@@ -652,7 +652,7 @@ export function composeStartCheck(
   { config, ids, logger, secretBox }: Container,
   needs: {
     readonly folders: PersonFolders;
-    readonly worker: Worker;
+    readonly worker: Pick<Worker, 'hasSetUp'>;
     readonly repositories: Pick<Repositories, 'credentialRepository' | 'people'>;
     readonly findJobLimits: (settings: JobSettings) => Promise<JobLimits>;
   },
