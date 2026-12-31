@@ -554,6 +554,24 @@ openssl s_client -starttls smtp -verify_hostname smtp.example.org -connect smtp.
 
 **How to fix it.** Often it goes away by itself. If it does not, and the account can send, you can send all the same, without asking first. The risk is the one in MAILBOX-07, so try it with few letters waiting. Please also open an issue with the log entry, because then Unlisted does not understand this mail server yet. The entry has no address and no password in it.
 
+### MAILBOX-10: The mail server was not found, or an admin has to allow it first
+
+**What it means.** Unlisted looks at where the name of a mail server leads before it connects. It did not connect to this one, so nothing went and no letter is lost. The person only reads that Unlisted cannot use the server, so that nobody can find out in this way which machines there are in your network. `reason` in the log says more, and `use` whether it is the server for sending or for reading:
+
+- `nobody knows its name`, `its name cannot be looked up` or `looking up its name takes too long`: there is a typing mistake, or the computer with Unlisted has no working name server.
+- `an address of it is not on the internet`: it is in a private network or on the same computer. One such address is enough, also beside others.
+- `the port is not a usual one for mail`: without an admin's permission, only 465 and 587 can be used for sending, and 993 for reading.
+
+**How to check.** Run this on the computer with Unlisted, with the server from the settings of the mailbox. In a container, run it inside of it, because a container can know other names.
+
+```sh
+getent ahosts smtp.example.org
+```
+
+It prints every address of the name, and nothing when nobody knows it. Addresses that begin with `10.`, `127.`, `192.168.`, `fd` or `fe80`, or with `172.16.` to `172.31.`, are not on the internet. There are more of these.
+
+**How to fix it.** Correct the name or the port, if one of them is wrong. A mail server in your own network has to be allowed by an admin, by its name and port, and once for sending and once for reading. This version has no page for that yet, so such a server cannot be used until [#460](https://github.com/MitchCroft/Unlisted/issues/460) is built.
+
 ## Starting the server
 
 ### START-01: A setting that Unlisted needs is missing

@@ -70,6 +70,8 @@ core ──► nothing
 | `PasswordHasher`       | Hash a password, and check one                              | `Argon2PasswordHasher` (auth-local)                               | `FakePasswordHasher`        |
 | `TokenGenerator`       | Random tokens, and the hash that is stored                  | `RandomTokenGenerator` (auth-local)                               | `FakeTokenGenerator`        |
 | `KnownBrowsers`        | Mark a browser in which somebody has signed in              | `SignedKnownBrowsers` (auth-local)                                | `FakeKnownBrowsers`         |
+| `NameLookup`           | Every address of the name of a machine                      | `SystemNameLookup` (server)                                       | `FakeNameLookup`            |
+| `AllowedMailServers`   | Mail servers that an admin allowed, by name, port and use   | `NO_MAIL_SERVER_ALLOWED` (core) until #460                        | `FakeAllowedMailServers`    |
 | `EventRepository`      | Events, and who was told of them                            | `SqliteEventRepository`, `PostgresEventRepository` (db)           | `FakeEventRepository`       |
 | `ChannelRepository`    | Where the messages of an account go outside the app         | `SqliteChannelRepository`, `PostgresChannelRepository` (db)       | `FakeChannelRepository`     |
 | `NotifyChannel`        | One way out of the app: ntfy, later others                  | Planned (#76)                                                     | `FakeNotifyChannel`         |

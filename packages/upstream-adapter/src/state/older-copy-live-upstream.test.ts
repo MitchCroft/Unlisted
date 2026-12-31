@@ -30,6 +30,7 @@ import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { readUpstreamRecord } from './index.js';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 
 // The app takes a record for an older copy when a request that a letter went for is not in it, went at
 // another time, or has lost a line of its history. That is only right if the pinned release never does
@@ -163,6 +164,7 @@ describe.skipIf(upstreamDirectory === undefined)(
         runs,
         logger,
         mailCertificates: '/dev/null',
+        mailServers: mailServersOnLoopback(),
         mailCheck: new FakeMailCheck(),
         people: peopleWhoAgreed(person),
         timers: new FakeTimers(),

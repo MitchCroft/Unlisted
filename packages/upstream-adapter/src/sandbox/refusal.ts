@@ -68,6 +68,7 @@ const SENTENCES: ReadonlySet<string> = new Set([
 
   'this Python lacks a module that the launcher needs',
   'the description of the job is not valid',
+  'the checked addresses of the mail servers are not valid',
   'Python must be started with -I and -S',
   'there is an environment variable that a job may not get',
   'this process has more than one thread',

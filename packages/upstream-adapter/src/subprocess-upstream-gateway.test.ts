@@ -24,6 +24,7 @@ import type { JobEnvironmentInput } from './job-environment.js';
 import { UpstreamMcpError, type ToolArguments, type ToolResult } from './mcp/index.js';
 import { fixtureText } from './state/fixtures.test-helper.js';
 import { SubprocessUpstreamGateway } from './subprocess-upstream-gateway.js';
+import { mailServersOnLoopback } from './mail-servers.test-helper.js';
 
 const person = asPersonId('11111111-1111-4111-8111-111111111111');
 const PROFILE: PersonProfile = { name: 'Zoë', email: 'zoe@example.org', place: 'australia' };
@@ -90,6 +91,7 @@ const gateway = (mailCertificates = '/dev/null'): SubprocessUpstreamGateway =>
     runs,
     logger: new RecordingLogger(),
     mailCertificates,
+    mailServers: mailServersOnLoopback(),
     mailCheck: new FakeMailCheck(),
     people: peopleWhoAgreed(person),
     timers: new FakeTimers(),

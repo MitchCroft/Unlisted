@@ -27,6 +27,8 @@ import {
   type MailEnvironment,
 } from './job-environment.js';
 import { SubprocessMailCheck } from './mail-check/index.js';
+import type { GatewayParts } from './gateway/job.js';
+import { LOOPBACK, mailServersOnLoopback } from './mail-servers.test-helper.js';
 import {
   UpstreamMcpClient,
   upstreamMcpCommand,
@@ -57,7 +59,10 @@ export interface Installation {
    */
   readonly ask: (code: string, environment?: Readonly<Record<string, string>>) => Promise<unknown>;
   /** Asks mail servers with a certificate from this file, before a send. */
-  readonly mailCheck: (certificates: string) => MailCheck;
+  readonly mailCheck: (
+    certificates: string,
+    mailServers?: GatewayParts['mailServers'],
+  ) => MailCheck;
   readonly remove: () => void;
 }
 
@@ -102,8 +107,14 @@ export function installUpstream(directory: string, startUp?: string): Installati
         timeoutMs: 30_000,
       });
     },
-    mailCheck: (certificates) =>
-      new SubprocessMailCheck({ upstream, inherited: {}, certificates, temporaryFolder: scripts }),
+    mailCheck: (certificates, mailServers = mailServersOnLoopback()) =>
+      new SubprocessMailCheck({
+        upstream,
+        inherited: {},
+        certificates,
+        mailServers,
+        temporaryFolder: scripts,
+      }),
     remove: () => {
       rmSync(scripts, { recursive: true });
     },
@@ -462,6 +473,7 @@ export class Person {
         FDB_MAIL_CA_FILE: this.certificates,
         ...this.settings,
       },
+      mailAddresses: { sending: [LOOPBACK], reading: [LOOPBACK] },
       inherited: { PATH: '/usr/bin:/bin' },
     };
   }

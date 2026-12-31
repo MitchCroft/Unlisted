@@ -7,11 +7,13 @@ import {
 import type {
   AccessRepository,
   AccountRepository,
+  AllowedMailServers,
   AuditRepository,
   Clock,
   IdGenerator,
   KnownBrowsers,
   Logger,
+  NameLookup,
   PasswordAuthProvider,
   PasswordHasher,
   SecretBox,
@@ -25,6 +27,8 @@ import {
   Accounts,
   FailedSignIns,
   FirstAdmin,
+  MailServerCheck,
+  NO_MAIL_SERVER_ALLOWED,
   PasswordSignIn,
   Sessions,
   SignInLimits,
@@ -40,6 +44,7 @@ import { checkSandbox } from '@unlisted/upstream-adapter';
 import { SessionActorSource } from './auth/session-actor-source.js';
 import { SignInCookies } from './auth/sign-in-cookies.js';
 import { AesGcmSecretBox } from './infrastructure/aes-gcm-secret-box.js';
+import { SystemNameLookup } from './infrastructure/system-name-lookup.js';
 import type { AppConfig, JobIsolation } from './config.js';
 import type { ActorSource } from './http/access/access-gate.js';
 import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
@@ -64,6 +69,8 @@ export interface Container {
   readonly failedSignIns: FailedSignIns;
   readonly signInCookies: SignInCookies;
   readonly sessionActors: SessionActorSource;
+  /** Goes before everything that connects to a mail server that somebody typed in. */
+  readonly mailServers: MailServerCheck;
   readonly actorSource: ActorSource;
 }
 
@@ -87,6 +94,10 @@ export interface Adapters extends Repositories {
   readonly upstream: UpstreamGateway;
   /** Optional: defaults to AES-256-GCM with the configured master key. */
   readonly secretBox?: SecretBox;
+  /** Optional: defaults to asking the system. */
+  readonly names?: NameLookup;
+  /** Optional: which mail servers an admin allowed. Defaults to none until there is a list (#460). */
+  readonly allowedMailServers?: AllowedMailServers;
   /** Optional: who a request comes from. Defaults to the session in its cookie. */
   readonly actorSource?: ActorSource;
   /** Optional: defaults to Argon2id. */
@@ -141,6 +152,12 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     secretBox: adapters.secretBox ?? new AesGcmSecretBox(config.masterKey),
     upstream,
     access: new AccessService(adapters.accessRepository),
+    mailServers: new MailServerCheck({
+      names: adapters.names ?? new SystemNameLookup(),
+      allowed: adapters.allowedMailServers ?? NO_MAIL_SERVER_ALLOWED,
+      timers,
+      logger,
+    }),
     accounts,
     sessions,
     firstAdmin: new FirstAdmin({ accounts, tokens, timers, logger, ways }),

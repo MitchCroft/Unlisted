@@ -529,6 +529,11 @@ export type MailProblem =
    * finds that it hung up right after it got the password: a wrong password is then the most likely reason.
    */
   | 'server-unreachable'
+  /**
+   * The app did not connect to one of the two mail servers: nobody knows its name, or it is not on the
+   * internet or at an unusual port, and no admin allowed it. The person is not told which of these it is.
+   */
+  | 'server-not-usable'
   | 'bad-certificate'
   /** The person's mail provider takes no more letters for now. */
   | 'sending-limit'
