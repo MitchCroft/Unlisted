@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { AppLink, OpenPage } from './app-link.js';
 import { Button } from './button.js';
 import { DataTable } from './data-table.js';
-import { Note, Said } from './note.js';
+import { Note, Said, useSaid } from './note.js';
 import { PageTitle } from './page-title.js';
 import { Card, Details, Facts, Row, RowGroup, Rows, Section, Topic } from './rows.js';
 import { Empty, Loading } from './states.js';
@@ -239,6 +239,42 @@ describe('[ui-parts] notes, warnings, and nothing to show', () => {
     expect(place).toBeEmptyDOMElement();
     rerender(<Said>Saved.</Said>);
     expect(place).toHaveTextContent('Saved.');
+  });
+
+  it('take a short message away after five seconds, and count anew for the next one', () => {
+    vi.useFakeTimers();
+    const Page = () => {
+      const [said, say] = useSaid();
+      return (
+        <>
+          <Said>{said}</Said>
+          <Button
+            onClick={() => {
+              say('Saved.');
+            }}
+          >
+            Save
+          </Button>
+        </>
+      );
+    };
+    render(<Page />);
+    const wait = (ms: number) => {
+      act(() => {
+        vi.advanceTimersByTime(ms);
+      });
+    };
+    const save = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    };
+    save();
+    wait(4000);
+    save();
+    wait(4000);
+    expect(screen.getByRole('status')).toHaveTextContent('Saved.');
+    wait(1000);
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    vi.useRealTimers();
   });
 
   it('say what is loading, and what to do when there is nothing', () => {

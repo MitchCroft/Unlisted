@@ -19,11 +19,20 @@ export function OpenThing(props: {
   readonly overview: Overview | undefined;
   readonly things: readonly Thing[];
   readonly now: Date;
+  readonly onChanged: () => void;
 }): ReactElement {
-  const { person, open, overview, things, now } = props;
+  const { person, open, overview, things, now, onChanged } = props;
   if (open !== CHECK_LETTERS && open !== COMPLAIN) {
     const line = overview?.toDo.find(({ ref }) => ref === open);
-    return <RequestPane person={person} request={open} company={line?.company} now={now} />;
+    return (
+      <RequestPane
+        person={person}
+        request={open}
+        company={line?.company}
+        now={now}
+        onChanged={onChanged}
+      />
+    );
   }
   const what = open === CHECK_LETTERS ? 'check-letter' : 'complain';
   const thing = things.find((one) => one.what === what);

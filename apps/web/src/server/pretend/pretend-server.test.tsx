@@ -357,6 +357,62 @@ describe('[pretend-server] what it answers', () => {
       expect(await pressSend(server, [second.ref])).toMatchObject({ answer: { state: 'running' } });
     });
 
+    it('refuses to send while something is set aside or marked, and does it later', async () => {
+      const { server, pretend } = await signedIn();
+      const of = pretend.world.of(ZOE);
+      const [first] = of.letters.filter(({ byHandOnly }) => !byHandOnly);
+      if (first === undefined) throw new Error('No letters');
+      of.takesLong = true;
+      const body = { letters: [{ ref: first.ref, fingerprint: first.fingerprint }] };
+      expect(await answered(server.send(ROUTES.setAsideLetters, { params, body }))).toMatchObject({
+        kind: 'act',
+        state: 'running',
+      });
+      expect(of.letters).toContain(first);
+      expect(await whyNot(server)).toBe('still-telling');
+      expect(await pressSend(server)).toMatchObject({ error: { reason: 'still-telling' } });
+      of.finishWork?.();
+      expect(of.letters).not.toContain(first);
+      expect((await answered(server.send(ROUTES.runs, { params }))).runs[0]?.state).toBe('done');
+      expect(await whyNot(server)).toBeUndefined();
+    });
+
+    it('says of the work that did not get done that it failed', async () => {
+      const { server, pretend } = await signedIn();
+      const of = pretend.world.of(ZOE);
+      const [first] = of.letters;
+      if (first === undefined) throw new Error('No letters');
+      of.cannotAct = true;
+      const { ref, fingerprint } = first;
+      const mark = { params, body: { ref, fingerprint } };
+      expect(await answered(server.send(ROUTES.markLetterSent, mark))).toMatchObject({
+        state: 'failed',
+      });
+      const body = { letters: [{ ref, fingerprint }] };
+      await answered(server.send(ROUTES.setAsideLetters, { params, body }));
+      // That somebody sent it still needs an answer before it goes. The page of the request says it as well.
+      expect(of.letters[0]?.didNotWork).toBe('mark-sent');
+      const request = await answered(
+        server.send(ROUTES.request, { params: { ...params, ref: first.ref } }),
+      );
+      expect(request.waiting[0]?.didNotWork).toBe('mark-sent');
+      of.folderBehind = true;
+      expect(await answered(server.send(ROUTES.takeOutNotChosen, { params }))).toMatchObject({
+        state: 'failed',
+      });
+      expect(await whyNot(server)).toBe('folder-behind');
+    });
+
+    it('stops a send while the removal tool has other details', async () => {
+      const { server, pretend } = await signedIn();
+      pretend.world.of(ZOE).folderBehind = true;
+      await answered(pressSend(server));
+      expect(await answered(server.send(ROUTES.sending, { params }))).toMatchObject({
+        went: [],
+        stopped: { why: 'folder-behind' },
+      });
+    });
+
     it('says that the removal tool has other details, until one press hands them over', async () => {
       const { server, pretend } = await signedIn();
       pretend.world.of(ZOE).folderBehind = true;

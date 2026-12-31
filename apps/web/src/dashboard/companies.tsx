@@ -70,7 +70,7 @@ export function Companies(props: {
                 {({ requests, damaged }) => (
                   <>
                     <Damaged count={damaged} />
-                    {requests.length === 0 || known === undefined ? null : (
+                    {requests.length === 0 || known?.counts === undefined ? null : (
                       <Found
                         answer={{ requests }}
                         counts={known.counts}
@@ -96,7 +96,15 @@ export function Companies(props: {
           }}
         >
           {open !== undefined ? (
-            <Opened person={person} open={open} answer={answer} now={now} />
+            <Opened
+              person={person}
+              open={open}
+              answer={answer}
+              now={now}
+              onChanged={() => {
+                if (loaded.state === 'there') void loaded.again();
+              }}
+            />
           ) : narrow ? null : (
             <PageTitle lead={texts.chooseOneText}>{texts.chooseOne}</PageTitle>
           )}
@@ -117,11 +125,19 @@ function Opened(props: {
   readonly open: string;
   readonly answer: RequestsAnswer | undefined;
   readonly now: Date;
+  readonly onChanged: () => void;
 }): ReactElement {
-  const { person, open, answer, now } = props;
+  const { person, open, answer, now, onChanged } = props;
   const line = answer?.requests.find(({ ref }) => ref === open);
   return (
-    <RequestPane key={open} person={person} request={open} company={line?.company} now={now} />
+    <RequestPane
+      key={open}
+      person={person}
+      request={open}
+      company={line?.company}
+      now={now}
+      onChanged={onChanged}
+    />
   );
 }
 

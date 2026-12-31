@@ -9,11 +9,7 @@ import { texts } from './texts.js';
  * Pages that others already lead to and that are not built yet. **Whoever builds one takes it out here,**
  * and adds its screen to `App.tsx`: the links to it then stop saying that it is not there.
  */
-const PLANNED = [
-  { page: pageOf.letters, title: texts.checkAndSend, says: texts.nothingGoes },
-  { page: pageOf.lettersByHand, title: texts.sendYourself, says: texts.notHereYet },
-  { page: pageOf.mailbox, title: texts.mailbox, says: texts.notHereYet },
-] as const;
+const PLANNED = [{ page: pageOf.mailbox, title: texts.mailbox, says: texts.notHereYet }] as const;
 
 export const plannedScreens: readonly Screen[] = PLANNED.map(({ page, title, says }) => ({
   address: page(':person'),
@@ -49,7 +45,7 @@ export function LeadsTo(props: {
       >
         {label}
       </AppLink>
-      {PLANNED.some((planned) => planned.page === page) ? (
+      {PLANNED.some((planned): boolean => planned.page === page) ? (
         <SmallText>{texts.stillBuilt}</SmallText>
       ) : null}
     </div>

@@ -7,6 +7,7 @@ const PAGES = [
   'choices',
   'notes',
   'rows',
+  'letters',
   'states',
   'dialogs',
   'time',

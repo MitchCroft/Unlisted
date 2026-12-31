@@ -13,8 +13,10 @@ import { texts } from './texts.js';
 export function ReplyWords(props: {
   readonly personId: string;
   readonly reply: ReplyLine;
+  /** Without who wrote it and about what, where the page says that already. */
+  readonly onlyWords?: boolean;
 }): ReactElement {
-  const { personId, reply } = props;
+  const { personId, reply, onlyWords = false } = props;
   const loaded = useAnswer(
     ROUTES.reply,
     hasText(reply) ? { params: { personId, replyId: reply.id } } : undefined,
@@ -27,12 +29,14 @@ export function ReplyWords(props: {
           <p>{texts.noTextHere}</p>
         ) : (
           <>
-            <Facts
-              facts={[
-                { name: texts.from, value: content.sender },
-                { name: texts.subject, value: content.subject },
-              ]}
-            />
+            {onlyWords ? null : (
+              <Facts
+                facts={[
+                  { name: texts.from, value: content.sender },
+                  { name: texts.subject, value: content.subject },
+                ]}
+              />
+            )}
             <PlainText text={content.text} />
             {content.isCut ? <SmallText>{texts.isCut}</SmallText> : null}
             {content.hasAttachments ? <SmallText>{texts.attachment}</SmallText> : null}
