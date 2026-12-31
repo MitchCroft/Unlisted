@@ -2,6 +2,7 @@ import { asAccountId, asPersonId } from '@unlisted/core';
 import { openDatabase } from '@unlisted/db';
 import {
   FakeClock,
+  FakeTimers,
   FakeUpstreamGateway,
   RecordingLogger,
   SequentialIdGenerator,
@@ -24,6 +25,7 @@ async function setup() {
   const database = await openDatabase({
     url: 'sqlite::memory:',
     clock,
+    timers: new FakeTimers(),
     appVersion: '0.0.0-test',
     logger,
   });

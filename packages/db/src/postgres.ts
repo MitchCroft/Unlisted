@@ -5,6 +5,7 @@ import {
   type AccessRepository,
   type Clock,
   type Logger,
+  type Timers,
 } from '@unlisted/core';
 import { sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -35,6 +36,7 @@ import { checkAddress, explainNotReached, hasNoFreePlace } from './postgres-not-
 import { QueryLimit } from './postgres-query-limit.js';
 import { checkSessions } from './postgres-sessions.js';
 import * as schema from './schema/postgres.js';
+import { StartWait } from './start-wait.js';
 
 export type PostgresDatabase = PgDatabase<PgQueryResultHKT, typeof schema>;
 
@@ -51,9 +53,10 @@ export interface PostgresConnection {
   readonly db: PostgresDatabase;
   /**
    * Throws a `ProblemError` if a pooler shares the sessions of the server between connections. The lock of
-   * `exclusively` would then stay after its connection.
+   * `exclusively` would then stay after its connection. It calls `signedIn` when it has a connection, and
+   * from then on waits only for answers.
    */
-  readonly checkSessions: () => Promise<void>;
+  readonly checkSessions: (signedIn: () => void) => Promise<void>;
   /**
    * Runs one piece of work at a time, across every process that uses the database, on a session that
    * holds the lock. The lock goes with the session, so a crash cannot leave it behind.
@@ -68,6 +71,7 @@ export interface MigrationSession {
 
 export interface PostgresPrepareOptions {
   readonly clock: Clock;
+  readonly timers: Timers;
   /** Recorded with each migration this start applies. */
   readonly appVersion: string;
   /** Defaults to the migrations this package ships. Tests add later ones. */
@@ -77,7 +81,7 @@ export interface PostgresPrepareOptions {
    * data itself, so without this step a database that already holds data is not migrated.
    */
   readonly backup?: () => Promise<void>;
-  /** Hears when Postgres is set to lose its last changes. */
+  /** Hears when the start has to wait, and when Postgres is set to lose its last changes. */
   readonly logger?: Logger;
   /** How long to wait for the answer about that. Tests pass a shorter time. */
   readonly settingLimitMs?: number;
@@ -221,10 +225,15 @@ export function connectPostgres(
   };
   return {
     db,
-    checkSessions: async () => {
+    checkSessions: async (signedIn) => {
       const others = makePool(connectionLimitMs * PART_FOR_COMPARING);
       try {
-        await checkSessions(waitForPlace, () => connectOrExplain(others), logger);
+        const connectFirst = async (): Promise<pg.PoolClient> => {
+          const client = await waitForPlace();
+          signedIn();
+          return client;
+        };
+        await checkSessions(connectFirst, () => connectOrExplain(others), logger);
       } finally {
         await others.end();
       }
@@ -260,13 +269,16 @@ export async function preparePostgres(
   options: PostgresPrepareOptions,
 ): Promise<PostgresAppDatabase> {
   const migrationsFolder = options.migrationsFolder ?? migrationsFolderFor('postgres');
+  const wait = new StartWait(options.timers, options.logger);
   // The history is read inside the lock, so a start that had to wait sees what the other one did.
   const upgrade = async ({ db }: MigrationSession): Promise<void> => {
     keepValuesOutOfErrors(db);
     const plan = planMigrations(migrationsFolder, await recordedMigrations(db));
     if (plan.pending.length === 0) return;
     await checkBeforeMigrating(db, plan);
-    if (await hasAnyTable(db)) {
+    const mustBackUp = await hasAnyTable(db);
+    wait.nowFor('upgrade');
+    if (mustBackUp) {
       if (options.backup === undefined) {
         throw new ProblemError(
           'START-19',
@@ -289,14 +301,23 @@ export async function preparePostgres(
       );
     }
   };
-  await connection.checkSessions();
-  await connection.exclusively(async (session) => {
-    await upgrade(session);
-    // Here, because this needs no other connection, and this one is closed afterwards in any case.
-    if (options.logger !== undefined) {
-      await warnIfChangesCanBeLost(session.db, options.logger, options.settingLimitMs);
-    }
-  });
+  try {
+    await connection.checkSessions(() => {
+      wait.begin();
+    });
+    wait.nowFor('turn');
+    await connection.exclusively(async (session) => {
+      wait.nowFor('answer');
+      await upgrade(session);
+      wait.nowFor('answer');
+      // Here, because this needs no other connection, and this one is closed afterwards in any case.
+      if (options.logger !== undefined) {
+        await warnIfChangesCanBeLost(session.db, options.logger, options.settingLimitMs);
+      }
+    });
+  } finally {
+    wait.end();
+  }
   const { db } = connection;
   keepValuesOutOfErrors(db);
   return {
