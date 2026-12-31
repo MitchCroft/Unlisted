@@ -57,15 +57,40 @@ describe('[contract-tests] what the fake gateway says of an answer and a reminde
   });
 });
 
-describe('[contract-tests] a very long text that is no email address', () => {
-  it('is refused without a noticeable wait', async () => {
-    const gateway = new FakeUpstreamGateway();
-    const text = `!@!.${'!.'.repeat(50_000)}@`;
-    const profile = { name: 'Zoë Example', email: text, place: 'australia' };
+describe('[contract-tests] the email addresses that the fake gateway takes', () => {
+  const take = (address: string): Promise<void> =>
+    new FakeUpstreamGateway().setProfile(
+      person,
+      { name: 'Zoë Example', email: address, place: 'australia' },
+      NEVER_STOPS,
+    );
+
+  it.each(['zoe@example.org', 'zoë.example+new@mail.example.org', 'z@e.o'])(
+    'takes %j',
+    async (address) => {
+      await expect(take(address)).resolves.toBeUndefined();
+    },
+  );
+
+  it.each([
+    'zoe.example.org',
+    '@example.org',
+    'zoe@example',
+    'zoe@.org',
+    'zoe@example.',
+    'zoe@example.org@example.net',
+    'zoe @example.org',
+    'zoe@example.org\n',
+    'zoe,example@example.org',
+    'zoe@example.org,',
+  ])('refuses %j', async (address) => {
+    await expect(take(address)).rejects.toMatchObject({ problem: 'refused' });
+  });
+
+  it('refuses a very long text without a noticeable wait', async () => {
     const from = process.cpuUsage();
-    await expect(gateway.setProfile(person, profile, NEVER_STOPS)).rejects.toMatchObject({
-      problem: 'refused',
-    });
+    const long = `!@!.${'!.'.repeat(50_000)}@`;
+    await expect(take(long)).rejects.toMatchObject({ problem: 'refused' });
     // Time on the processor, so that a busy machine makes no difference.
     const { user, system } = process.cpuUsage(from);
     expect((user + system) / 1_000).toBeLessThan(500);
