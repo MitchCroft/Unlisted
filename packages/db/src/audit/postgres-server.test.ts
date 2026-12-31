@@ -1,5 +1,4 @@
 import { cp } from 'node:fs/promises';
-import type { AuditRepository } from '@unlisted/core';
 import { FakeClock, RecordingLogger } from '@unlisted/testing';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
@@ -9,7 +8,7 @@ import { connectPostgres, preparePostgres } from '../postgres.js';
 import * as schema from '../schema/postgres.js';
 import { APP, keepFirstMigrations, readJournal, withTempFolder } from '../test-support.js';
 import { START, ann, entry } from './audit-repository-contract.js';
-import { createAuditRepository } from './index.js';
+import { PostgresAuditRepository } from './postgres-audit-repository.js';
 import { acceptedChanges, insertEntry, run, type TestDatabase } from './test-support.js';
 
 /**
@@ -85,33 +84,35 @@ describe.skipIf(serverUrl === undefined)(
           await open();
           const clock = new FakeClock(START);
           const options = `-c default_transaction_isolation=${isolation.replace(' ', '\\ ')}`;
-          const pools = [1, 2].map(() => new pg.Pool({ connectionString: address, options }));
-          const [one, two] = pools.map((pool): AuditRepository => {
-            const db = drizzle(pool, { schema });
-            return createAuditRepository({ dialect: 'postgres', db, schema }, clock);
-          });
-          if (one === undefined || two === undefined) throw new Error('Expected two processes');
+          const clients = [1, 2, 3].map(
+            () => new pg.Client({ connectionString: address, options }),
+          );
+          const [one, two, writer] = clients.map(
+            (client) => new PostgresAuditRepository(drizzle(client, { schema }), clock),
+          );
+          if (!one || !two || !writer) throw new Error('Expected three connections');
           try {
-            for (const pool of pools) {
-              const { rows } = await pool.query('show transaction_isolation');
+            for (const client of clients) {
+              await client.connect();
+              const { rows } = await client.query('show transaction_isolation');
               expect(rows).toEqual([{ transaction_isolation: isolation }]);
             }
             for (let round = 0; round < 20; round += 1) {
               for (let day = 0; day < 20; day += 1) {
-                await one.add(entry(`${String(round)}-${String(day)}`));
+                await writer.add(entry(`${String(round)}-${String(day)}`));
                 clock.advanceMs(DAY_MS);
               }
               const before = (await one.list(ann)).entries.length;
               const [byOne, byTwo] = await Promise.all([
                 one.removeOlderThan(7),
                 two.removeOlderThan(7),
-                two.add(entry(`${String(round)}-added`)),
+                writer.add(entry(`${String(round)}-added`)),
               ]);
               expect(byOne + byTwo).toBeGreaterThan(0);
               expect((await two.list(ann)).entries).toHaveLength(before - byOne - byTwo + 1);
             }
           } finally {
-            await Promise.all(pools.map((pool) => pool.end()));
+            await Promise.all(clients.map((client) => client.end()));
           }
         });
       },

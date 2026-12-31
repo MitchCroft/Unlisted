@@ -16,8 +16,8 @@ const check = (given: Readonly<Record<string, unknown>>): void => {
   checkAuditEntry({ ...plain, ...given } as unknown as NewAuditEntry);
 };
 
-/** Fails when the entry is accepted, or when the error says anything of it. */
-function expectRefused(given: Readonly<Record<string, unknown>>, ...texts: unknown[]): void {
+/** Fails when the entry is accepted, or when the error is not the same as for every other entry. */
+function expectRefused(given: Readonly<Record<string, unknown>>): void {
   let error: unknown;
   try {
     check(given);
@@ -25,11 +25,9 @@ function expectRefused(given: Readonly<Record<string, unknown>>, ...texts: unkno
     error = thrown;
   }
   expect(error).toBeInstanceOf(AuditEntryError);
-  const shown = inspect(error, { depth: Infinity, showHidden: true });
-  for (const text of texts) {
-    if (typeof text === 'string' && text !== '') expect(shown).not.toContain(text);
-    if (typeof text === 'number' && text > 1) expect(shown).not.toContain(String(text));
-  }
+  const withoutStack = (each: unknown): string =>
+    inspect(Object.assign(each as Error, { stack: '' }), { depth: Infinity, showHidden: true });
+  expect(withoutStack(error)).toBe(withoutStack(new AuditEntryError()));
 }
 
 /** One of each form that a detail can have. */
@@ -108,7 +106,7 @@ describe('[audit-trail] what an entry may hold', () => {
     it.each([...TYPED, ['nothing given', undefined] as const])(
       'is not %s, and the error does not repeat it',
       (_what, value) => {
-        expectRefused({ action, details: { ...others, [name]: value } }, value);
+        expectRefused({ action, details: { ...others, [name]: value } });
       },
     );
   });
@@ -117,20 +115,18 @@ describe('[audit-trail] what an entry may hold', () => {
     const texts = TYPED.map(([, value]) => value).filter((value) => value !== 'batch-approved');
     // The last ones are there in every object, and a list of one word is a word to JavaScript.
     for (const action of [...texts, 'logins', 'constructor', '__proto__', ['login'], undefined]) {
-      expectRefused({ action }, action);
+      expectRefused({ action });
     }
   });
 
   it('is exactly the details that the list has for the action', () => {
-    expectRefused({ details: { reason: 'synthetic' } }, 'reason', 'synthetic');
+    expectRefused({ details: { reason: 'synthetic' } });
     expectRefused({ action: 'batch-approved' });
+    expectRefused({ action: 'batch-approved', details: { counted: 3 } });
     const letters = 3;
     expectRefused({ action: 'batch-approved', details: { letters, on: true } });
-    expectRefused(
-      { action: 'batch-approved', details: { letters, 'Synthetic Name': true } },
-      'Syn',
-    );
-    expectRefused({ action: 'batch-approved', details: { letters, ['a'.repeat(5_000)]: 1 } }, 'aa');
+    expectRefused({ action: 'batch-approved', details: { letters, 'Synthetic Name': true } });
+    expectRefused({ action: 'batch-approved', details: { letters, ['a'.repeat(5_000)]: 1 } });
     // What an object has from its kind is not saved, so it does not count.
     const inherited = Object.create({ letters }) as object;
     expectRefused({ action: 'batch-approved', details: inherited });
@@ -143,7 +139,7 @@ describe('[audit-trail] what an entry may hold', () => {
   it.each([undefined, null, 'text', 7, ['login'], []])(
     'is not %j in place of the details',
     (details) => {
-      expectRefused({ details }, details);
+      expectRefused({ details });
     },
   );
 
@@ -173,7 +169,7 @@ describe.each(['id', 'personId', 'accountId'])('[audit-trail] the %s of an entry
   });
 
   it.each(TYPED)('is not %s, and the error does not repeat it', (_what, value) => {
-    expectRefused({ [name]: value }, value);
+    expectRefused({ [name]: value });
   });
 });
 

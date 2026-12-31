@@ -26,8 +26,9 @@ export interface AuditTrail {
  */
 export interface AuditRepository {
   /**
-   * Writes the entry down with the time of the app's clock. Fails with an `AuditEntryError` when it could
-   * hold a secret or personal data (`checkAuditEntry`), and also when there is an entry with this id.
+   * Writes the entry down with the time of the app's clock. Fails with an `AuditEntryError` when it is not
+   * exactly as `AUDIT_ACTIONS` says, so that nothing that somebody typed gets in (`checkAuditEntry`). It
+   * also fails when there is an entry with this id.
    */
   add(entry: NewAuditEntry): Promise<void>;
   /** Everything that is about this person, and nothing about another one. */
