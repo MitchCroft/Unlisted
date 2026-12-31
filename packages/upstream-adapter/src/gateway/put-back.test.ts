@@ -580,25 +580,29 @@ describe('[failure-contract] a mailbox check that leaves a record that can be us
 });
 
 describe('[failure-contract] a call of upstream other than the mailbox check', () => {
+  /** Every one that a job can begin with, and all of them do this. */
+  const firstCall = (does: (scripted: ScriptedUpstream) => void): Record<string, Answers> =>
+    Object.fromEntries(
+      ['fdb_setup', 'fdb_status', 'fdb_business', 'fdb_import_brokers', 'fdb_forms'].map((tool) => [
+        tool,
+        (_args, scripted) => {
+          does(scripted);
+          return { ok: true, value: {} };
+        },
+      ]),
+    );
+
   it.each(EVERY_JOB)('is never undone, and has no copy beside it: %s', async (_method, call) => {
     const seen: string[] = [];
-    const everyTool = new Proxy<Record<string, Answers>>(
-      {},
-      {
-        get: (_target, tool): Answers => {
-          return (_args, scripted) => {
-            if (tool === 'fdb_check_inbox') throw new Error('Not this one');
-            seen.push(...beside(scripted));
-            cutShort(scripted);
-            return { ok: true, value: {} };
-          };
-        },
-      },
-    );
-    const scripted = new ScriptedUpstream(onTestFinished, everyTool);
+    const tools = firstCall((scripted) => {
+      seen.push(...beside(scripted));
+      cutShort(scripted);
+    });
+    const scripted = new ScriptedUpstream(onTestFinished, tools);
     const before = bytesOf(scripted);
     await failureOf(call(scripted.gateway, person));
     expect(scripted.calls.length).toBeLessThan(2);
+    // No tool is missing above.
     if (scripted.calls.length === 1) expect(bytesOf(scripted)).not.toBe(before);
     expect([...seen, ...beside(scripted)]).toEqual([]);
     expect(scripted.logger.contains('RECORD-01')).toBe(false);
@@ -608,18 +612,12 @@ describe('[failure-contract] a call of upstream other than the mailbox check', (
     'does not count as undone because another process of the app has a copy: %s',
     async (_method, call) => {
       const runs = new RecordingRuns();
-      const everyTool = new Proxy<Record<string, Answers>>(
-        {},
-        {
-          get: (): Answers => (_args, scripted) => {
-            writeFileSync(copyOf(scripted), bytesOf(scripted));
-            saveBegins(scripted);
-            cutShort(scripted);
-            return { ok: true, value: {} };
-          },
-        },
-      );
-      const scripted = new ScriptedUpstream(onTestFinished, everyTool, runs);
+      const tools = firstCall((scripted) => {
+        writeFileSync(copyOf(scripted), bytesOf(scripted));
+        saveBegins(scripted);
+        cutShort(scripted);
+      });
+      const scripted = new ScriptedUpstream(onTestFinished, tools, runs);
       await failureOf(call(scripted.gateway, person));
       if (scripted.calls.length > 0) {
         expect(runs.events.at(-1)).toMatchObject({ error: { problem: 'unreadable-record' } });
