@@ -2,19 +2,14 @@ import { once } from 'node:events';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { connect, isIP, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
-import {
-  FakeAccessRepository,
-  FakeClock,
-  FakeUpstreamGateway,
-  RecordingLogger,
-  SequentialIdGenerator,
-} from '@unlisted/testing';
+import { RecordingLogger } from '@unlisted/testing';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 import { compose } from './compose.js';
 import { loadConfig } from './config.js';
-import { nobodySignedIn, type ActorSource } from './http/access/access-gate.js';
+import type { ActorSource } from './http/access/access-gate.js';
+import { fakeAdapters, nobodySignedIn } from './test-support.js';
 
 /** Every address is private, or from a range that is reserved for documentation. */
 const PROXY = '172.20.0.2';
@@ -38,11 +33,8 @@ function setup(trustedProxies?: string, actorSource: ActorSource = nobodySignedI
   });
   const app = buildApp(
     compose(config, {
-      clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
+      ...fakeAdapters(),
       logger,
-      ids: new SequentialIdGenerator(),
-      upstream: new FakeUpstreamGateway(),
-      accessRepository: new FakeAccessRepository(),
       actorSource,
     }),
   );

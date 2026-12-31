@@ -1,11 +1,16 @@
 import { stubUpstreamGateway } from '@unlisted/upstream-adapter';
-import { openDatabase } from '@unlisted/db';
 import { NodeTimers } from '@unlisted/jobs';
 import packageJson from '../package.json' with { type: 'json' };
-import { findJobLimitsHere, RandomUuidGenerator, SystemClock } from './compose.js';
+import {
+  findJobLimitsHere,
+  openRepositories,
+  RandomUuidGenerator,
+  SystemClock,
+} from './compose.js';
 import { loadConfig } from './config.js';
 import { ConsoleLogger } from './infrastructure/console-logger.js';
 import { placesInCode } from './infrastructure/places-in-code.js';
+import { setupCodeWriter } from './infrastructure/setup-code-writer.js';
 import { StandardOutput } from './infrastructure/standard-output.js';
 import { startServer, type RunningServer } from './start-server.js';
 import { whatWentWrong } from './what-went-wrong.js';
@@ -36,8 +41,9 @@ async function main(): Promise<void> {
     ids: new RandomUuidGenerator(),
     upstream: stubUpstreamGateway(),
     appVersion: packageJson.version,
-    openDatabase,
+    openDatabase: openRepositories,
     findJobLimits: findJobLimitsHere,
+    showSetupCode: setupCodeWriter(clock, output.write),
   });
 }
 

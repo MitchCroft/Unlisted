@@ -16,7 +16,11 @@ import { FakeClock, FakeTimers, RecordingLogger } from '@unlisted/testing';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 // By path, not by name: this package does not depend on it, only this test does.
-import { Argon2PasswordHasher, RandomTokenGenerator } from '../../../auth-local/src/index.js';
+import {
+  Argon2PasswordHasher,
+  RandomTokenGenerator,
+  SignedKnownBrowsers,
+} from '../../../auth-local/src/index.js';
 import { run, type TestDatabase } from '../audit/test-support.js';
 import { createAuditRepository } from '../audit/index.js';
 import { migrationsFolderFor, type Dialect } from '../migrations.js';
@@ -75,6 +79,7 @@ function partsOn(database: TestDatabase) {
     accounts: repository,
     sessions,
     hasher,
+    browsers: new SignedKnownBrowsers(Buffer.alloc(32, 9), clock),
     limits,
     failed,
     logger,
@@ -128,7 +133,12 @@ describe.each(['sqlite', 'postgres'] as const)('[local-accounts] what %s holds',
       });
       if (!added.ok) throw new Error('refused');
       const signIn = (address: string, password: string): ReturnType<typeof provider.signIn> =>
-        provider.signIn({ email: address, password: new Secret(password), from: '192.0.2.77' });
+        provider.signIn({
+          email: address,
+          password: new Secret(password),
+          from: '192.0.2.77',
+          browser: undefined,
+        });
       await signIn(email, 'marker wrong password');
       await signIn('marker@example.net', typed);
       await signIn(typed, 'marker wrong password');

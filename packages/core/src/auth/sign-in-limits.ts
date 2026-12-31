@@ -8,6 +8,8 @@ export const TRIES = {
   perVisitor: 20,
   /** With one address, by all visitors together who have not signed in with it from where they are. */
   perAddress: 50,
+  /** In one browser in which somebody has signed in with this address, wherever it is. */
+  perBrowser: 5,
 } as const;
 const IN_MS = 15 * 60_000;
 /** For so long, a visitor who has signed in counts as known. As long as a session can last. */
@@ -34,16 +36,17 @@ export type Try =
  *   the same visitor.
  * - Strangers at about a dozen places can use up the tries for one email address, for as long as they go
  *   on. One connection with very many IPv6 addresses can be that many. Then its owner has to wait too,
- *   unless they have signed in from where they are now. Open sessions go on.
+ *   unless they have signed in from where they are now, or in the browser that they use. Open sessions go on.
  *
  * It counts what was typed, whether or not somebody has that address, so a wait says nothing about it. All
  * of it is in the memory of this process: a restart clears it, also who has signed in from where, and two
- * processes count by themselves.
+ * processes count by themselves. Only a known browser stays known (`KnownBrowsers`).
  */
 export class SignInLimits {
   private readonly perLogin: Allowance;
   private readonly perVisitor: Allowance;
   private readonly perAddress: Allowance;
+  private readonly perBrowser: Allowance;
   /** When each known visitor last signed in. The oldest first. */
   private readonly known = new Map<string, number>();
 
@@ -51,18 +54,28 @@ export class SignInLimits {
     this.perLogin = new Allowance(TRIES.perLogin);
     this.perVisitor = new Allowance(TRIES.perVisitor);
     this.perAddress = new Allowance(TRIES.perAddress);
+    this.perBrowser = new Allowance(TRIES.perBrowser);
   }
 
-  /** Counts a try before the password is checked, so that many at the same moment do not get through. */
-  take(loginName: string, from: string | undefined): Try {
+  /**
+   * Counts a try before the password is checked, so that many at the same moment do not get through.
+   *
+   * `browser` is the number of a browser that is known for this address. It has tries of its own, so that
+   * strangers do not keep it waiting, also not one in the same network. Only the limit for all tries of a
+   * visitor counts for it as well. So whoever has copied its mark can try 5 times, and then once every 3
+   * minutes.
+   */
+  take(loginName: string, from: string | undefined, browser?: string): Try {
     const now = this.timers.now();
     const visitor = from ?? 'unknown';
     const login = JSON.stringify([visitor, loginName]);
-    const limits: readonly (readonly [Allowance, string])[] = [
-      [this.perLogin, login],
-      [this.perVisitor, visitor],
-      ...(this.isKnown(login, now) ? [] : ([[this.perAddress, loginName]] as const)),
-    ];
+    const limits: (readonly [Allowance, string])[] = [[this.perVisitor, visitor]];
+    if (browser === undefined) {
+      limits.push([this.perLogin, login]);
+      if (!this.isKnown(login, now)) limits.push([this.perAddress, loginName]);
+    } else {
+      limits.push([this.perBrowser, browser]);
+    }
     const waitMs = Math.max(...limits.map(([allowance, key]) => allowance.waitFor(key, now)));
     // A refused try counts nowhere, so trying on does not make anybody wait longer.
     if (waitMs > 0) return { ok: false, seconds: Math.ceil(waitMs / 1000) };

@@ -13,7 +13,6 @@ import {
 } from '@unlisted/core';
 import { openDatabase } from '@unlisted/db';
 import {
-  FakeAccessRepository,
   FakeClock,
   FakeTimers,
   FakeUpstreamGateway,
@@ -22,9 +21,11 @@ import {
 } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as App from './app.js';
+import { openRepositories, type OpenRepositories } from './compose.js';
 import { loadConfig, type AppConfig } from './config.js';
 import type { JobLimits } from './job-isolation/find-job-limits.js';
 import { startServer, type RunningServer, type ServerParts } from './start-server.js';
+import { fakeAdapters } from './test-support.js';
 
 /** All data is synthetic. */
 const NOW = new Date('2026-12-29T01:02:03Z');
@@ -60,7 +61,7 @@ function configFor(databaseUrl: string, port = 0, listenAddress?: string): AppCo
   return { ...config, port };
 }
 
-function parts(open: ServerParts['openDatabase'] = openDatabase): ServerParts {
+function parts(open: ServerParts['openDatabase'] = openRepositories): ServerParts {
   return {
     clock: new FakeClock(NOW),
     timers: new FakeTimers(),
@@ -70,7 +71,15 @@ function parts(open: ServerParts['openDatabase'] = openDatabase): ServerParts {
     appVersion: '0.0.0-test',
     openDatabase: open,
     findJobLimits: () => Promise.resolve({ kind: 'full' }),
+    showSetupCode: () => undefined,
   };
+}
+
+/** A database that closes in this way, and holds nothing. */
+function databaseThat(close: () => Promise<void>): OpenRepositories {
+  const { accessRepository, accountRepository, sessionRepository, auditRepository } =
+    fakeAdapters();
+  return { accessRepository, accountRepository, sessionRepository, auditRepository, close };
 }
 
 /** Starts a server that the test does not stop itself. */
@@ -152,7 +161,7 @@ describe('[deployment] the server and its database', () => {
     let given: unknown;
     const using = parts((options) => {
       given = options;
-      return openDatabase(options);
+      return openRepositories(options);
     });
     await start(configFor('sqlite::memory:'), using);
     expect(given).toEqual({
@@ -175,12 +184,11 @@ describe('[deployment] the server and its database', () => {
     const server = await startServer(
       configFor('sqlite::memory:'),
       parts(() =>
-        Promise.resolve({
-          accessRepository: new FakeAccessRepository(),
-          close: async () => {
+        Promise.resolve(
+          databaseThat(async () => {
             answers.push(await ask());
-          },
-        }),
+          }),
+        ),
       ),
     );
     address = server.address;
@@ -207,13 +215,12 @@ describe('[deployment] the server and its database', () => {
       const error = await failedStart(
         configFor('sqlite::memory:', port),
         parts(() =>
-          Promise.resolve({
-            accessRepository: new FakeAccessRepository(),
-            close: () => {
+          Promise.resolve(
+            databaseThat(() => {
               closed += 1;
               return Promise.reject(new Error('closing failed too'));
-            },
-          }),
+            }),
+          ),
         ),
       );
       expect(error).toMatchObject({ origin: { error: 'Error', code: 'EADDRINUSE' } });
@@ -482,13 +489,12 @@ describe('[deployment] a stop finishes within a fixed time', () => {
     ['half-finished', 'POST /healthz HTTP/1.1\r\nHost: localhost\r\nContent-Le'],
   ])('cuts a %s connection, then closes the database', async (_kind, sent) => {
     let closed = false;
-    const accessRepository = new FakeAccessRepository();
     const close = (): Promise<void> => {
       closed = true;
       return Promise.resolve();
     };
     const server = await startServer(configFor('sqlite::memory:'), {
-      ...parts(() => Promise.resolve({ accessRepository, close })),
+      ...withDatabase(close),
       stopLimits,
     });
     const socket = connect(Number(new URL(server.address).port), '127.0.0.1');
@@ -525,8 +531,7 @@ describe('[deployment] a stop finishes within a fixed time', () => {
 
 /** A server with a database that closes in this way. */
 function withDatabase(close: () => Promise<void>): ServerParts {
-  const accessRepository = new FakeAccessRepository();
-  return parts(() => Promise.resolve({ accessRepository, close }));
+  return parts(() => Promise.resolve(databaseThat(close)));
 }
 
 describe('[logging] a server that does not end cleanly', () => {
@@ -666,7 +671,7 @@ describe('[deployment] a start that may have to wait', () => {
       configFor('sqlite::memory:'),
       parts((options) => {
         said = JSON.stringify(logger.entries);
-        return openDatabase(options);
+        return openRepositories(options);
       }),
     );
     expect(said).toContain('Opening the database');

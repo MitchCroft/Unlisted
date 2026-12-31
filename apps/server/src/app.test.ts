@@ -1,14 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import {
-  FakeAccessRepository,
-  FakeClock,
-  FakeUpstreamGateway,
-  RecordingLogger,
-  SequentialIdGenerator,
-} from '@unlisted/testing';
+import { FakeClock } from '@unlisted/testing';
 import { buildApp } from './app.js';
 import { compose } from './compose.js';
 import { loadConfig } from './config.js';
+import { fakeAdapters } from './test-support.js';
 
 function testContainer() {
   const config = loadConfig({
@@ -17,11 +12,8 @@ function testContainer() {
     SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
   });
   return compose(config, {
+    ...fakeAdapters(),
     clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
-    logger: new RecordingLogger(),
-    ids: new SequentialIdGenerator(),
-    upstream: new FakeUpstreamGateway(),
-    accessRepository: new FakeAccessRepository(),
   });
 }
 
@@ -41,8 +33,12 @@ describe('[endpoint-coverage] routes open to anyone', () => {
     await app.ready();
     const open = app.declaredRoutes.filter((route) => route.access === 'public');
     expect(open.map((route) => `${route.method} ${route.url}`).sort()).toEqual([
+      'GET /api/door',
       'GET /healthz',
+      'HEAD /api/door',
       'HEAD /healthz',
+      'POST /api/first-admin',
+      'POST /api/session',
     ]);
   });
 });

@@ -219,6 +219,81 @@ describe('[local-accounts] signing in with a password', () => {
     expect(app.data.sessions.size).toBe(0);
   });
 
+  describe('in a browser that is known', () => {
+    /** Signs in, and gives the mark for the browser. */
+    async function known(email = ANN): Promise<Secret> {
+      const result = await app.signIn(email);
+      if (!result.ok) throw new Error('refused');
+      return result.browser;
+    }
+    /** Strangers at many places use up all tries for this address. */
+    async function guess(email = ANN): Promise<void> {
+      for (let index = 0; index < 60; index += 1) {
+        await app.signIn(email, 'marker wrong password', `198.51.100.${String(index)}`);
+      }
+    }
+    const elsewhere = '203.0.113.5';
+    const WAIT = { ok: false, reason: 'wait' };
+
+    it('works from a new place while strangers have used up the tries, also after a restart', async () => {
+      await app.addAccount(ANN);
+      const mark = await known();
+      await guess();
+      expect(await app.signIn(ANN, PASSWORD, elsewhere)).toMatchObject(WAIT);
+      expect((await app.signIn(ANN, PASSWORD, elsewhere, mark)).ok).toBe(true);
+
+      const restarted = app.restarted();
+      const from = (index: number) => `198.51.100.${String(index)}`;
+      const guessed = { email: ANN, password: new Secret('marker wrong password') };
+      for (let index = 0; index < 60; index += 1) {
+        await restarted.signIn({ ...guessed, from: from(index), browser: undefined });
+      }
+      const own = { email: ANN, password: new Secret(PASSWORD), from: elsewhere };
+      expect(await restarted.signIn({ ...own, browser: undefined })).toMatchObject(WAIT);
+      expect((await restarted.signIn({ ...own, browser: mark })).ok).toBe(true);
+    });
+
+    it('needs the password all the same, and gives 5 tries', async () => {
+      await app.addAccount(ANN);
+      const mark = await known();
+      await guess();
+      for (let index = 0; index < 5; index += 1) {
+        const from = `203.0.113.${String(index)}`;
+        expect(await app.signIn(ANN, 'marker wrong password', from, mark)).toEqual(REFUSED);
+      }
+      expect(await app.signIn(ANN, PASSWORD, elsewhere, mark)).toMatchObject(WAIT);
+      expect(await app.sessions.find(mark)).toBeUndefined();
+    });
+
+    it('is like any other one for another address, or with something that is no mark', async () => {
+      await app.addAccount(ANN);
+      await app.addAccount('ben@example.org');
+      const marks = [await known('ben@example.org'), new Secret('made up')];
+      await guess();
+      for (const mark of marks) {
+        const without = await app.signIn(ANN, PASSWORD, elsewhere);
+        expect(await app.signIn(ANN, PASSWORD, elsewhere, mark)).toStrictEqual(without);
+      }
+    });
+
+    it('stays known for 90 days, however the address is written', async () => {
+      await app.addAccount(ANN);
+      const mark = await known();
+      app.clock.advanceMs(90 * 24 * 60 * 60_000 - 1);
+      await guess();
+      const typed = ` ${ANN.toUpperCase()}`;
+      expect((await app.signIn(typed, PASSWORD, elsewhere, mark)).ok).toBe(true);
+      app.clock.advanceMs(1);
+      expect(await app.signIn(ANN, PASSWORD, '203.0.113.6', mark)).toMatchObject(WAIT);
+    });
+
+    it('gets a mark only when somebody has signed in', async () => {
+      await app.addAccount(ANN);
+      const failed = await app.signIn(ANN, 'marker wrong password');
+      expect(failed).toStrictEqual(REFUSED);
+    });
+  });
+
   it('says in the log which login is damaged, without what is stored there', async () => {
     const accountId = await app.addAccount(ANN);
     app.data.logins.set(ANN, { accountId, passwordHash: 'marker' });

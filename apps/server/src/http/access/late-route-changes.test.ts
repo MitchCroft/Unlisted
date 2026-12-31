@@ -1,16 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import Fastify, { type FastifyInstance, type HTTPMethods, type RouteOptions } from 'fastify';
 import { asAccountId, asPersonId, type Actor } from '@unlisted/core';
-import {
-  FakeAccessRepository,
-  FakeClock,
-  FakeUpstreamGateway,
-  RecordingLogger,
-  SequentialIdGenerator,
-} from '@unlisted/testing';
+import { FakeAccessRepository } from '@unlisted/testing';
 import { buildApp } from '../../app.js';
 import { compose } from '../../compose.js';
 import { loadConfig } from '../../config.js';
+import { as, fakeAdapters, origin, signedInByHeader } from '../../test-support.js';
 import { installAccessGate } from './access-gate.js';
 
 const PERSON = '3f0c1b52-7d7e-4a55-9a0e-1c2d3e4f5a6b';
@@ -33,23 +28,13 @@ function setup() {
     SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
   });
   const container = compose(config, {
-    clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
-    logger: new RecordingLogger(),
-    ids: new SequentialIdGenerator(),
-    upstream: new FakeUpstreamGateway(),
+    ...fakeAdapters(),
     accessRepository: new FakeAccessRepository().addPerson(asPersonId(PERSON), owner.accountId),
-    actorSource: {
-      actorFor: ({ headers }) =>
-        Promise.resolve(
-          [owner, stranger].find((actor) => actor.accountId === headers['x-test-account']),
-        ),
-    },
+    actorSource: signedInByHeader([owner, stranger]),
   });
   const app = buildApp(container);
   return { app, container, handler: vi.fn((_request: { body: unknown; query: unknown }) => 'x') };
 }
-
-const as = (actor: Actor) => ({ 'x-test-account': actor.accountId });
 
 async function startError(app: FastifyInstance): Promise<string> {
   try {
@@ -62,7 +47,7 @@ async function startError(app: FastifyInstance): Promise<string> {
 
 const listed = (app: FastifyInstance) =>
   app.declaredRoutes
-    .filter((route) => route.url !== '/healthz')
+    .filter(({ url }) => url !== '/healthz' && !url.startsWith('/api/'))
     .map((route) => `${route.method} ${route.url} ${JSON.stringify(route.access)}`)
     .sort();
 
@@ -195,7 +180,8 @@ describe('[isolation-rule-1] a route whose input check changed after it was adde
       done();
     });
     expect(await startError(app)).toBe('started');
-    const send = (payload: object) => app.inject({ method: 'POST', url: '/thing', payload });
+    const send = (payload: object) =>
+      app.inject({ method: 'POST', url: '/thing', headers: { origin }, payload });
     expect((await send({ name: 'a' })).statusCode).toBe(200);
     expect((await send({ path: 'x' })).statusCode).toBe(400);
   });
@@ -267,9 +253,10 @@ describe('[isolation-rule-1] a running route keeps the input check it was added 
       }),
     );
     app.post('/thing', { ...open, schema: {} }, handler);
-    expect((await app.inject({ method: 'POST', url: '/thing' })).statusCode).toBe(200);
+    const post = { method: 'POST', headers: { origin } } as const;
+    expect((await app.inject({ ...post, url: '/thing' })).statusCode).toBe(200);
     const response = await app.inject({
-      method: 'POST',
+      ...post,
       url: `/thing${query}`,
       ...(payload && { payload }),
     });
@@ -292,7 +279,12 @@ describe('[isolation-rule-1] a running route keeps the input check it was added 
     });
     app.post('/thing', { ...open, schema: { body: object({ name: text }) } }, handler);
     expect(await startError(app)).toBe('started');
-    const response = await app.inject({ method: 'POST', url: '/thing', payload: { path: 'x' } });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/thing',
+      headers: { origin },
+      payload: { path: 'x' },
+    });
     expect(response.statusCode).toBe(400);
     expect(handler).not.toHaveBeenCalled();
   });
@@ -334,7 +326,8 @@ describe('[isolation-rule-1] a running route keeps the input check it was added 
       { ...open, schema: { body: object(Object.fromEntries(names) as object) } },
       handler,
     );
-    const send = (payload: object) => app.inject({ method: 'POST', url: '/thing', payload });
+    const send = (payload: object) =>
+      app.inject({ method: 'POST', url: '/thing', headers: { origin }, payload });
     expect((await send({ field0: 'a' })).statusCode).toBe(200);
     expect((await send({ path: 'x' })).statusCode).toBe(400);
     expect((await send({ field0: 'a' })).statusCode).toBe(200);
@@ -501,7 +494,8 @@ describe('[isolation-rule-2] a route that Fastify refused, with the error swallo
     expect(swallow(() => app.post('/thing', open, handler))).toBe('refused');
     expect(await startError(app)).toBe('started');
     expect(listed(app)).toEqual(['POST /thing "admin"']);
-    expect((await app.inject({ method: 'POST', url: '/thing' })).statusCode).toBe(401);
+    const response = await app.inject({ method: 'POST', url: '/thing', headers: { origin } });
+    expect(response.statusCode).toBe(401);
   });
 
   // Fastify had added the first method by the time it refused the second, but none of its hooks.
@@ -516,7 +510,7 @@ describe('[isolation-rule-2] a route that Fastify refused, with the error swallo
     expect(swallow(() => app.route({ method, url, ...personRoute, handler }))).toBe('refused');
     await startError(app);
     for (const address of [`/people/${PERSON}/thing`, `/people/${PERSON}/thing/x`]) {
-      for (const headers of [{}, as(stranger)]) {
+      for (const headers of [{ origin }, as(stranger)]) {
         const response = await app.inject({ method: 'PUT', url: address, headers });
         expect(response.statusCode).toBeGreaterThanOrEqual(400);
       }
@@ -541,7 +535,11 @@ describe('[isolation-rule-2] a route that Fastify refused, with the error swallo
       { prefix: '/people/:personId' },
     );
     await startError(app);
-    const response = await app.inject({ method: 'PUT', url: `/people/${PERSON}/` });
+    const response = await app.inject({
+      method: 'PUT',
+      url: `/people/${PERSON}/`,
+      headers: { origin },
+    });
     expect(response.statusCode).toBeGreaterThanOrEqual(400);
     expect(handler).not.toHaveBeenCalled();
   });

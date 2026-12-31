@@ -1,16 +1,11 @@
 import { asAccountId, asPersonId } from '@unlisted/core';
 import { openDatabase } from '@unlisted/db';
-import {
-  FakeClock,
-  FakeTimers,
-  FakeUpstreamGateway,
-  RecordingLogger,
-  SequentialIdGenerator,
-} from '@unlisted/testing';
+import { FakeClock, FakeTimers, RecordingLogger } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { buildApp } from '../app.js';
 import { compose } from '../compose.js';
 import { loadConfig } from '../config.js';
+import { fakeAdapters, signedInAs } from '../test-support.js';
 
 /** Stands in for personal data. SQLite stores any text in any column. */
 const MARKER = 'mk5f1c';
@@ -55,12 +50,10 @@ async function setup() {
   });
   const app = buildApp(
     compose(config, {
-      clock,
+      ...fakeAdapters(),
       logger,
-      ids: new SequentialIdGenerator(),
-      upstream: new FakeUpstreamGateway(),
       accessRepository: database.accessRepository,
-      actorSource: { actorFor: () => Promise.resolve({ accountId: owner, role: 'user' }) },
+      actorSource: signedInAs({ accountId: owner, role: 'user' }),
     }),
   );
   app.get('/people/:personId', { config: { access: { person: 'view' } } }, () => 'x');
