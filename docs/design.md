@@ -412,7 +412,7 @@ Upstream's Australian letter relies on Australian Privacy Principle 7.6 (stop di
 
 1. **Sign in** by any enabled method.
 2. **Consent.** Plain-language screen: letters are sent in the person's own name from their own mailbox, they are responsible for them, and the app is not legal advice. It lists what is sent (name, email addresses, city, region, country) and what is never sent (street address, birthday, phone, ID). It tells everyone that a broker may send back a copy of what it holds about them, which can be more than the letter gave. When the person is a child, it shows the parent or guardian the sentence that upstream's English letters use, “This is my own request about my own personal information”, before they consent. The app stores who agreed, when, whether it is the person's own request or that of a parent or guardian, and the whole text that was shown.
-3. **Profile.** Full legal name, as the letters call it (upstream also accepts a single word), one or more emails, city, region, country. The jurisdiction is suggested from the country and can be changed.
+3. **Profile.** Full legal name, as the letters call it (upstream also accepts a single word), one or more emails, town or city, region, country. The town and the country are needed, because the letters state them (upstream needs neither). Somebody who was saved without a town stays as they are, and is asked for it the next time that their details are saved. The jurisdiction is suggested from the country and can be changed.
    - **Where the person lives.** The wizard asks for the place they live in now and says that the letter will state it. It stops when the country differs from the chosen place's country, or when the region is the name of another place on the list. If it cannot tell, it asks the person to confirm. Upstream itself refuses only some of these contradictions, and the wizard explains such a refusal in plain words.
    - **China, Hong Kong, Macao and Taiwan** are on the list, with an explanation that automatic letters are not available there yet. No job is started for them.
    - **Later changes.** Changing details later rewrites the letter or form text of each request of which nothing has gone yet. Once a letter or form of a request went, everything that still waits for it keeps the old details, because upstream does not rewrite it: a follow-up (an answer, reminder or notice), the text for a form that the broker asked for, and the letter when it has to go again to a new address. Letters already sent keep what they said. A consent stands only for the details it was given for, so the owner has to give it again after a change, and nothing is sent until then ([decision 0010](architecture/decisions/0010-people-and-consent.md)).
@@ -515,9 +515,9 @@ they say nothing is held\
 wants form\
 you submit\
 needs an answer\
-You act · Waiting on the broker · They say it is resolved · Needs escalation
+Needs you · Waiting for them · They say resolved · You can complain · Closed
 
-A broker bounce with no form on file ends as `bounced`. Replies classed `click_link` or `unclear` also need the user, but they are reply classes, not request states, so they appear as action cards (see Core workflows). Brokers that said done or nothing held are asked again after upstream's re-ask interval, so those two states are not permanent. A `sent` request may be a submitted form rather than an email, so the adapter must read `via` before saying “emailed”.
+A broker bounce with no form on file ends as `bounced`. Replies classed `click_link` or `unclear` also need the user, but they are reply classes, not request states, so they appear as action cards (see Core workflows), and their request is shown as “Reply to read” under “Needs you” until somebody has read the reply. Brokers that said done or nothing held are asked again after upstream's re-ask interval, so those two states are not permanent. A `sent` request may be a submitted form rather than an email, so the adapter must read `via` before saying “emailed”.
 
 ### State mapping
 
@@ -530,18 +530,18 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 | Needs you | `answered`, when no send takes the answer, for example because the broker has no address | Answer not sent | Answer the broker personally |
 | Needs you | `answered`, when upstream's record does not tell what became of the answer | Answer may not have gone | Look at the broker's reply, and answer it personally if needed |
 | Needs you | A waiting request whose reminder is written and still in the mail queue, unless autopilot will send it | Reminder ready | Review and approve the reminder, or send it where it goes by hand only |
-| Waiting on broker | `sent`, `acknowledged` | Sent and waiting, or Form submitted and waiting | None. See the notes below |
-| Waiting on broker | `answered`, once the answer went | Answer sent and waiting | None. See the notes below |
-| Waiting on broker | `answered`, when the answer was set aside, by the person or by upstream after a later reply | Answer set aside | None, but it says that the answer was not sent. See the notes below |
-| Waiting on broker | `suppressed`, for a request made by letter | They say you are opted out. Deletion not confirmed | None. See the notes below |
+| Waiting for them | `sent`, `acknowledged` | Sent and waiting, or Form submitted and waiting | None. See the notes below |
+| Waiting for them | `answered`, once the answer went | Answer sent and waiting | None. See the notes below |
+| Waiting for them | `answered`, when the answer was set aside, by the person or by upstream after a later reply | Answer set aside | None, but it says that the answer was not sent. See the notes below |
+| Waiting for them | `suppressed`, for a request made by letter | They say you are opted out. Deletion not confirmed | None. See the notes below |
 | They say resolved | `suppressed`, for a request made through a form | They say you are opted out. Deletion not confirmed | None. The form asked for deletion too, but upstream treats the request as settled and sends no reminder |
 | They say resolved | `suppressed`, from the person's own phone company | They say you are opted out | None. The opt-out was all that was asked |
 | They say resolved | `done` | They say deleted | None. Asked again later. |
 | They say resolved | `done`, from the person's own phone company | They say it is done | None. That letter asks the company to keep the account, so nobody claims a deletion |
 | They say resolved | `no_record` | They say they hold nothing | None. Asked again later. |
-| Needs escalation | `refused` | Refused twice | Approve the final notice, or send it where it goes by hand only, then follow the complaint guide |
-| Needs escalation | `id_wall` | Their only form demands ID | Follow the complaint guide |
-| Needs escalation | A waiting request, more than 14 days after its reminder went, where the place has a regulator | No result after the reminder | Follow the complaint guide |
+| You can complain | `refused` | Refused twice | Approve the final notice, or send it where it goes by hand only, then follow the complaint guide |
+| You can complain | `id_wall` | Their only form demands ID | Follow the complaint guide |
+| You can complain | A waiting request, more than 14 days after its reminder went, where the place has a regulator | No result after the reminder | Follow the complaint guide |
 | Closed | `bounced` | Your letter could not be delivered | Use the form if one exists, otherwise nothing more can be done |
 
 Each waiting request has a note that says what happens next. Upstream reminds **once**.
@@ -549,10 +549,11 @@ Each waiting request has a note that says what happens next. Upstream reminds **
 | Reminder | Note |
 | --- | --- |
 | Not written | “We wait N days before a reminder.” |
-| Written, and still in the mail queue | “A reminder is written and waits to be sent. You have to approve it first.” The request is under “Needs you”. If autopilot will send the reminder, the second sentence is left out, and the request stays under “Waiting on broker” |
+| Set aside by the person, where the app itself knows that ([#289](https://github.com/MitchCroft/Unlisted/issues/289)). Upstream's record does not tell who set it aside | “You set the reminder aside. A new one is written the next time Unlisted looks for replies.” |
+| Written, and still in the mail queue | “A reminder is written and waits to be sent. You have to approve it first.” The request is under “Needs you”. If autopilot will send the reminder, the second sentence is left out, and the request stays under “Waiting for them” |
 | Written, for a broker whose letters go by hand only | “A reminder is written. This one does not go by itself: you have to send it yourself.” The request is under “Needs you” |
 | Gone, up to 14 days ago | “The reminder has gone. We wait 14 days after it for a result, then tell you who to complain to: …” Where the place has no regulator: “The reminder has gone. We have no regulator to name for this place.”, however long ago it went |
-| Gone, more than 14 days ago, where the place has a regulator | “The reminder went more than 14 days ago. You can complain to …” The request is under “Needs escalation” |
+| Gone, more than 14 days ago, where the place has a regulator | “The reminder went more than 14 days ago. You can complain to …” The request is under “You can complain” |
 | None went and none will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this company.” |
 | Gone, and then the person skipped the broker, or upstream took it off its list. Upstream does no more then, and names no regulator | “No further reminder will go to this company.” |
 | Upstream's record does not tell whether it went | “We cannot tell whether a reminder went.” |

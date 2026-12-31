@@ -14,8 +14,10 @@ export interface PersonProblem {
 export class Problems {
   readonly list: PersonProblem[] = [];
 
+  constructor(private readonly names: typeof FIELD_NAMES = FIELD_NAMES) {}
+
   add(field: PersonField, what: keyof typeof PROBLEMS): void {
-    this.list.push({ field, message: `${FIELD_NAMES[field]}: ${PROBLEMS[what]}` });
+    this.list.push({ field, message: `${this.names[field]}: ${PROBLEMS[what]}` });
   }
 
   /** So that a text that was refused is not reported as missing too. */

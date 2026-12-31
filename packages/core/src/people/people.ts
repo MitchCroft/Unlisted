@@ -32,6 +32,7 @@ import type {
 } from './person.js';
 import { Problems, checkLine, type PersonProblem } from './problems.js';
 import { checkProfile, isSameProfile } from './profile.js';
+import { FIELD_NAMES_IN_SETTINGS } from './strings.js';
 
 export interface PeopleParts {
   readonly repository: PersonRepository;
@@ -291,7 +292,7 @@ export class People {
     const { access, repository } = this.parts;
     const decision = await access.authorise(actor, personId, 'manage');
     if (!decision.allowed) return refused(decision);
-    const checked = checkSettings(input);
+    const checked = checkSettings(input, FIELD_NAMES_IN_SETTINGS);
     if (!checked.ok) return invalid(checked);
     const current = await this.read(personId);
     if (!current.ok) return current;
@@ -494,8 +495,11 @@ type SettingsCheck =
   | { readonly ok: false; readonly problems: readonly PersonProblem[] };
 
 /** Returns only the settings that were given, and nothing else that came with them. */
-function checkSettings(given: Partial<PersonSettings>): SettingsCheck {
-  const problems = new Problems();
+function checkSettings(
+  given: Partial<PersonSettings>,
+  names?: typeof FIELD_NAMES_IN_SETTINGS,
+): SettingsCheck {
+  const problems = new Problems(names);
   const { displayName, startingSet, workContacts, reviewMode } = given;
   const name = checkLine(displayName, 'displayName', problems);
   if (displayName !== undefined && name === undefined && problems.list.length === 0) {
