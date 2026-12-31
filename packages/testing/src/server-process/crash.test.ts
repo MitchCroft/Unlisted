@@ -191,6 +191,10 @@ const jobLimits = expect.objectContaining({
   ) as unknown,
 }) as unknown;
 const started = expect.objectContaining({ message: 'Unlisted server started' }) as unknown;
+/** The database is new each time, so nobody is an admin yet. */
+const setupCode = expect.objectContaining({
+  setupCode: expect.stringMatching(/^[\w-]{43}$/) as unknown,
+}) as unknown;
 
 const stopped = { level: 'info', message: 'Unlisted server stopped' };
 
@@ -203,11 +207,11 @@ describe('[logging] an error that nothing catches', options, () => {
       const server = await ServerProcess.started();
       expect(await server.breakBy(what)).toEqual({ exitCode: 1, signal: null });
       const { stdout, stderr } = server.written;
-      expect(entriesIn(stdout)).toEqual([opening, jobLimits, started, broken]);
+      expect(entriesIn(stdout)).toEqual([opening, jobLimits, started, setupCode, broken]);
       expect(stderr).toBe('');
       expect(stdout).not.toContain(MARKER);
       // First the step that made the error, then the one that called it.
-      const { places } = entriesIn(stdout)[3] as { places: string[] };
+      const { places } = entriesIn(stdout)[4] as { places: string[] };
       const caller = what === 'throw' ? '// thrown here' : '// rejected here';
       expect(places.slice(0, 2)).toEqual([placeOf('new RangeError('), placeOf(caller)]);
     },
@@ -221,7 +225,7 @@ describe('[logging] an error that nothing catches', options, () => {
     const server = await ServerProcess.started();
     expect(await server.breakBy(what)).toEqual({ exitCode: 1, signal: null });
     const { stdout, stderr } = server.written;
-    expect(entriesIn(stdout).slice(3)).toEqual([crash({ ...fields, problemCode: 'APP-01' })]);
+    expect(entriesIn(stdout).slice(4)).toEqual([crash({ ...fields, problemCode: 'APP-01' })]);
     expect(stdout + stderr).not.toContain(MARKER);
     expect(stderr).toBe('');
   });
@@ -229,7 +233,7 @@ describe('[logging] an error that nothing catches', options, () => {
   it('keeps the words and the code of an error that is the app’s own', async () => {
     const server = await ServerProcess.started();
     expect(await server.breakBy('throw the app’s own')).toEqual({ exitCode: 1, signal: null });
-    expect(entriesIn(server.written.stdout).slice(3)).toEqual([
+    expect(entriesIn(server.written.stdout).slice(4)).toEqual([
       crash({
         error: 'Error',
         code: 'EIO',
@@ -243,7 +247,13 @@ describe('[logging] an error that nothing catches', options, () => {
   it('gives one entry also when a second one follows', async () => {
     const server = await ServerProcess.started();
     expect(await server.breakBy('throw twice')).toEqual({ exitCode: 1, signal: null });
-    expect(entriesIn(server.written.stdout)).toEqual([opening, jobLimits, started, broken]);
+    expect(entriesIn(server.written.stdout)).toEqual([
+      opening,
+      jobLimits,
+      started,
+      setupCode,
+      broken,
+    ]);
     expect(server.written.stderr).toBe('');
   });
 
@@ -253,7 +263,7 @@ describe('[logging] an error that nothing catches', options, () => {
       exitCode: 1,
       signal: null,
     });
-    expect(entriesIn(server.written.stdout)).toEqual([opening, jobLimits, started]);
+    expect(entriesIn(server.written.stdout)).toEqual([opening, jobLimits, started, setupCode]);
     expect(server.written.stderr).toBe('');
   });
 
@@ -290,7 +300,13 @@ describe('[logging] an error that nothing catches', options, () => {
       { timeout: 4_000 },
     );
     expect(await server.breakBy('reject')).toEqual({ exitCode: 1, signal: null });
-    expect(entriesIn(server.written.stdout)).toEqual([opening, jobLimits, started, broken]);
+    expect(entriesIn(server.written.stdout)).toEqual([
+      opening,
+      jobLimits,
+      started,
+      setupCode,
+      broken,
+    ]);
   });
 });
 
@@ -310,10 +326,16 @@ describe('[logging] a log that cannot be written', options, () => {
     async () => {
       const server = await ServerProcess.started({ stdout: fullDisk() });
       await vi.waitFor(() => {
-        expect(entriesIn(server.written.stderr)).toEqual([opening, jobLimits, started]);
+        expect(entriesIn(server.written.stderr)).toEqual([opening, jobLimits, started, setupCode]);
       });
       expect(await server.breakBy('throw')).toEqual({ exitCode: 1, signal: null });
-      expect(entriesIn(server.written.stderr)).toEqual([opening, jobLimits, started, broken]);
+      expect(entriesIn(server.written.stderr)).toEqual([
+        opening,
+        jobLimits,
+        started,
+        setupCode,
+        broken,
+      ]);
       expect(server.written.stderr).not.toContain(MARKER);
     },
   );
@@ -415,7 +437,13 @@ describe('[logging] a server that is told to stop', options, () => {
   it('says so in its last entry, and ends without an error', async () => {
     const server = await ServerProcess.started();
     expect(await server.stopped()).toEqual({ exitCode: 0, signal: null });
-    expect(entriesIn(server.written.stdout)).toEqual([opening, jobLimits, started, stopped]);
+    expect(entriesIn(server.written.stdout)).toEqual([
+      opening,
+      jobLimits,
+      started,
+      setupCode,
+      stopped,
+    ]);
     expect(server.written.stderr).toBe('');
   });
 });

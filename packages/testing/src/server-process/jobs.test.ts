@@ -239,7 +239,7 @@ describe.skipIf(isSkipped)('[job-cycle] the server does the jobs in the queue', 
 
   it('[isolation-rule-5] gives upstream only what it needs, and no secret of the app', async () => {
     const { settings, ann, notes, queue, ends } = await world();
-    const server = await startServer(settings);
+    const server = await startServer({ ...settings, SETUP_TOKEN: 'made-up-code-of-the-operator' });
     expect(await ends(ann, await queue(ann, 'update_profile'))).toEqual(['done']);
     const [started] = notes(ann).processes;
     const environment = started?.environment ?? {};

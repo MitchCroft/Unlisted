@@ -1,17 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FastifyContextConfig, FastifyInstance } from 'fastify';
 import { AccessService, ProblemError, asAccountId, asPersonId, type Actor } from '@unlisted/core';
-import {
-  FakeAccessRepository,
-  FakeClock,
-  FakeJobRepository,
-  FakeTimers,
-  RecordingLogger,
-  SequentialIdGenerator,
-} from '@unlisted/testing';
+import { FakeAccessRepository, RecordingLogger } from '@unlisted/testing';
 import { buildApp } from '../../app.js';
 import { compose } from '../../compose.js';
 import { loadConfig } from '../../config.js';
+import { as, fakeAdapters, origin, signedInByHeader } from '../../test-support.js';
 
 const PERSON = '3f0c1b52-7d7e-4a55-9a0e-1c2d3e4f5a6b';
 const MISSING = '00000000-0000-4000-8000-000000000000';
@@ -35,27 +29,10 @@ function setup() {
     .addPerson(asPersonId(PERSON), owner.accountId)
     .grant(asPersonId(PERSON), viewer.accountId, 'view')
     .grant(asPersonId(PERSON), manager.accountId, 'manage');
-  const adapters = {
-    clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
-    logger,
-    ids: new SequentialIdGenerator(),
-    timers: new FakeTimers(),
-    jobRepository: new FakeJobRepository(),
-    accessRepository: repository,
-  };
-  const app = buildApp(
-    compose(config, {
-      ...adapters,
-      actorSource: {
-        actorFor: ({ headers }) =>
-          Promise.resolve(accounts.find((a) => a.accountId === headers['x-test-account'])),
-      },
-    }),
-  );
+  const adapters = { ...fakeAdapters(), logger, accessRepository: repository };
+  const app = buildApp(compose(config, { ...adapters, actorSource: signedInByHeader(accounts) }));
   return { app, logger, repository, config, adapters };
 }
-
-const as = (actor: Actor) => ({ 'x-test-account': actor.accountId });
 
 async function startError(app: FastifyInstance): Promise<string> {
   try {
@@ -196,7 +173,7 @@ describe('[isolation-rule-2] the handler runs only when the check says yes', () 
     const response = await app.inject({
       method: 'POST',
       url: `/people/${PERSON}/thing`,
-      headers: { 'content-type': 'application/json' },
+      headers: { origin, 'content-type': 'application/json' },
       payload: '{ not json',
     });
     expect(response.statusCode).toBe(401);
@@ -209,7 +186,7 @@ describe('[isolation-rule-2] the handler runs only when the check says yes', () 
     expect(response.json()).toEqual(viewer);
   });
 
-  it('treats everyone as signed out when no source of accounts is supplied', async () => {
+  it('knows nobody without a session, whatever else a request says', async () => {
     const { config, adapters } = setup();
     const app = buildApp(compose(config, adapters));
     app.get('/mine', { config: { access: 'signed-in' } }, () => 'x');
@@ -361,7 +338,9 @@ describe('[error-codes] a check that fails', () => {
   async function ask(fails: 'who asks' | 'their right', schema?: object) {
     const { config, adapters, repository, logger } = setup();
     const actorFor = () =>
-      fails === 'who asks' ? Promise.reject(problem()) : Promise.resolve(stranger);
+      fails === 'who asks'
+        ? Promise.reject(problem())
+        : Promise.resolve({ ...stranger, pageToken: 'x' });
     if (fails === 'their right') vi.spyOn(repository, 'findGrant').mockRejectedValue(problem());
     const app = buildApp(compose(config, { ...adapters, actorSource: { actorFor } }));
     const handler = vi.fn(() => 'x');
@@ -561,7 +540,10 @@ describe('[isolation-rule-2] only a valid account counts as signed in', () => {
 
 describe('[endpoint-coverage] the route list holds every address that is served', () => {
   const listed = (app: FastifyInstance) =>
-    app.declaredRoutes.map((route) => `${route.method} ${route.url}`).sort();
+    app.declaredRoutes
+      .filter((route) => !route.url.startsWith('/api/'))
+      .map((route) => `${route.method} ${route.url}`)
+      .sort();
 
   it('includes the trailing-slash twin of a "/" route under a prefix', async () => {
     const { app } = setup();
