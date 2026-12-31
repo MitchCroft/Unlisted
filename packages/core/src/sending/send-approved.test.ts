@@ -555,6 +555,20 @@ describe('[review-approve] a change while letters go', () => {
     expect(signals[0]).toBe(stop);
   });
 
+  it('hides no refused password, which needs a new connection', async () => {
+    const it = await sendJob();
+    await it.approved();
+    const refuses: UpstreamGateway['sendQueued'] = async (_personId, _login, _options, hold) => {
+      await it.giveAway();
+      expect(await hold.confirm()).toBe(false);
+      const none = { sent: [], bounced: [], refused: [], waitingToRetry: [] };
+      const nor = { doubtfulBounces: [], heldForConsent: [] };
+      return { ...none, ...nor, mayHaveGone: 'none', stopped: 'wrong-password' };
+    };
+    const gateway = { ...bound(it.gateway), sendQueued: refuses };
+    expect(await it.run({ parts: { gateway } })).toMatchObject({ stopped: 'wrong-password' });
+  });
+
   it('goes on when nothing changed', async () => {
     const it = await sendJob();
     await it.approved();

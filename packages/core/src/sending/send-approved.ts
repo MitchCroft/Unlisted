@@ -149,7 +149,9 @@ class OneSend {
   async run(): Promise<JobResult> {
     try {
       const result = await this.send();
-      return this.over(result, this.ended ?? result.stopped);
+      // A refused password comes first: `AfterJobs` has to hear of it, so that nobody tries it again.
+      const isRefused = result.stopped === 'wrong-password';
+      return this.over(result, isRefused ? result.stopped : (this.ended ?? result.stopped));
     } catch (error) {
       if (error instanceof NotNow) return this.over(NOTHING, error.reason);
       return this.overAfter(error);
