@@ -11,6 +11,7 @@ import { migrationsFolderFor, type Dialect } from './migrations.js';
 import { preparePostgres } from './postgres.js';
 import { openSqlite } from './sqlite.js';
 import {
+  APP,
   OWN_DATABASE_ADVICE,
   START,
   addMigration,
@@ -84,7 +85,7 @@ async function postgresDatabase(): Promise<TestDatabase> {
         backups += 1;
         return Promise.resolve();
       };
-      await preparePostgres(connection, { migrationsFolder, clock, appVersion, backup });
+      await preparePostgres(connection, { ...APP, migrationsFolder, clock, appVersion, backup });
     },
     migrateWithoutCounter: (migrationsFolder) =>
       migratePglite(drizzlePglite(client), { migrationsFolder }),

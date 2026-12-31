@@ -287,23 +287,23 @@ describe('[reverse-proxy] what a proxy says about the host and the protocol', ()
   });
 });
 
-describe('[logging] a problem with a proxy', () => {
+describe('[logging] [error-codes] a problem with a proxy', () => {
   const NOT_TRUSTED = {
     level: 'warn',
     message: expect.stringMatching(/TRUSTED_PROXIES.*only once/s) as unknown,
-    fields: {},
+    fields: { problemCode: 'PROXY-01' },
   };
   const UNREADABLE = {
     level: 'warn',
     message: expect.stringMatching(/X-Forwarded-For.*only once/s) as unknown,
-    fields: {},
+    fields: { problemCode: 'PROXY-03' },
   };
   const MISSING = {
     level: 'warn',
     message: expect.stringMatching(
       /without .*X-Forwarded-For.*or the visitor did not come through the proxy.*nothing to do.*only once/s,
     ) as unknown,
-    fields: {},
+    fields: { problemCode: 'PROXY-02' },
   };
   const FROM_THE_REQUEST = [PROXY, VISITOR, OTHER_VISITOR, FORGED, 'made-up', 'example.org'];
   const nothingFromTheRequest = (logger: RecordingLogger) => {
