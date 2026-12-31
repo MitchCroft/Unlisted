@@ -1,4 +1,11 @@
-import type { Bucket, LetterName, RunAnswer, WhyNotSend } from '@unlisted/core';
+import type {
+  Bucket,
+  LetterName,
+  RequestLine,
+  RunAnswer,
+  WhatToDo,
+  WhyNotSend,
+} from '@unlisted/core';
 import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
 import { NOW, lineOf, nameOf, run, sameLetter, type PersonWorld, type World } from './world.js';
@@ -44,6 +51,20 @@ function takeOut(of: PersonWorld, letters: readonly LetterName[]): void {
   of.listVersion += 1;
 }
 
+/** The most urgent first. What needs nobody, but can be done, comes last. */
+const URGENCY: readonly (WhatToDo | undefined)[] = [
+  'check-letter',
+  'details',
+  'read-reply',
+  'fill-in-form',
+  'send-by-hand',
+  'look',
+  'identity',
+  'complain',
+  undefined,
+];
+const urgency = ({ toDo }: RequestLine): number => URGENCY.indexOf(toDo);
+
 const found = <T>(value: T | undefined): T => {
   if (value === undefined) throw new Refused(404);
   return value;
@@ -88,8 +109,10 @@ export const requestAnswers: Answers<
         closed: count('closed'),
       },
       unknown: count('unknown'),
-      toDo: lines.filter(({ toDo }) => toDo !== undefined),
-      next: lines.filter(({ next }) => next !== undefined),
+      toDo: lines.filter(({ toDo }) => toDo !== undefined).sort((a, b) => urgency(a) - urgency(b)),
+      next: lines
+        .filter(({ next }) => next !== undefined)
+        .sort((a, b) => (a.next?.at ?? '').localeCompare(b.next?.at ?? '')),
       running: undefined,
       stuck:
         of.person.details === undefined
@@ -99,6 +122,7 @@ export const requestAnswers: Answers<
             : undefined,
       hold: undefined,
       damaged: 0,
+      ...of.work,
     };
   },
 
@@ -108,12 +132,13 @@ export const requestAnswers: Answers<
       .filter((request) => bucket === undefined || bucketOf(request) === bucket)
       .filter(({ company }) => contains(company, search))
       .map(lineOf);
+    if (sort === undefined || sort === 'urgent') requests.sort((a, b) => urgency(a) - urgency(b));
     if (sort === 'company') requests.sort((a, b) => a.company.localeCompare(b.company));
     if (sort === 'newest' || sort === 'oldest') {
       requests.sort((a, b) => (a.sentAt ?? '').localeCompare(b.sentAt ?? ''));
       if (sort === 'newest') requests.reverse();
     }
-    return { requests, total: of.requests.length, damaged: 0, readAt: NOW };
+    return { requests, total: of.requests.length, damaged: of.work?.damaged ?? 0, readAt: NOW };
   },
 
   request: ({ of, asks: { params } }) => found(of.requests.find(({ ref }) => ref === params.ref)),
