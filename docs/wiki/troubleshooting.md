@@ -161,11 +161,11 @@ sudo sqlite3 -readonly /path/to/the/folder/backups/unlisted.db.v6.2026-12-27T09-
 - A damaged copy cannot be repaired. If you have a backup of the whole folder from an earlier day, the copy may still be good there. If not, stop the app and make a copy of the whole folder as it is now, because you cannot go back to this one. Then delete the damaged one, with the last command of BACKUP-01, and the warning is gone.
 - If it happens again, or to several copies, the disk itself may have a fault. DISK-01 says how to check it.
 
-## The list of brokers
+## The list of companies
 
-### BROKERS-01: The newest list of data brokers cannot be fetched
+### BROKERS-01: The newest list of companies cannot be fetched
 
-**What it means.** Before Unlisted writes letters, it asks a public registry in California, `cppa.ca.gov`, for its newest list of data brokers. The registry gave no answer in time. Nothing is lost, and nothing was sent. `reason` in the same entry says how it went on:
+**What it means.** Before Unlisted writes letters, it asks a public registry in California, `cppa.ca.gov`, for its newest list of companies that trade in personal details (data brokers). The registry gave no answer in time. Nothing is lost, and nothing was sent. `reason` in the same entry says how it went on:
 
 - `The job goes on with the list that is there`: letters and reminders are written all the same, although `message` says that a job failed. Only the part that waited was stopped. A company that was added to the registry only lately can be missing.
 - Without these words, that job has failed. This can happen to a new person, and to the first job after an update. You can start it again.
