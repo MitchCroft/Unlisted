@@ -21,6 +21,7 @@ import type {
   EventKind,
   EventSeverity,
   JobArguments,
+  JobFailure,
   JobKind,
   JobState,
   NoContentBecause,
@@ -287,10 +288,15 @@ export const job = pgTable(
     sequence: integer('sequence').notNull().default(0),
     mark: text('mark').notNull().default(''),
     beat: integer('beat').notNull().default(0),
+    failure: text('failure').$type<JobFailure>(),
+    toldAt: time('told_at'),
   },
   (table) => [
     index('job_person_idx').on(table.personId, table.createdAt),
     index('job_state_idx').on(table.state, table.createdAt),
+    index('job_untold_idx')
+      .on(table.finishedAt)
+      .where(sql`${table.failure} is not null and ${table.toldAt} is null`),
     uniqueIndex('job_one_running_per_person')
       .on(table.personId)
       .where(sql`${table.state} = 'running'`),

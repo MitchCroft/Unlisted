@@ -1,4 +1,5 @@
 import type { PersonId, RequestRef } from '../ids.js';
+import { asJobFailure, type JobFailure } from '../jobs/job-failure.js';
 
 export type EventSeverity = 'info' | 'warning' | 'critical';
 
@@ -31,7 +32,8 @@ const LETTERS = ['firstLetters', 'answers', 'reminders', 'finalNotices'] as cons
 /**
  * Everything that an event can say besides its kind: which requests it is about, in lists with these
  * names. A list holds upstream's references and nothing else. So no event can hold anything of a letter
- * or a reply, an address or a name, whatever a caller passes on by mistake.
+ * or a reply, an address or a name, whatever a caller passes on by mistake. Only `job_failed` has more: a
+ * `reason`, which is a word from `JOB_FAILURES`.
  *
  * Whoever may see the person finds the name of the company and what is to do now with the reference. A
  * feature that has to say more adds a name here, and never a form for text.
@@ -50,9 +52,16 @@ export const EVENT_REQUESTS = {
   weekly_digest: [],
 } as const satisfies Record<EventKind, readonly string[]>;
 
-export type EventPayload<Kind extends EventKind = EventKind> = Readonly<
+type Requests<Kind extends EventKind> = Readonly<
   Partial<Record<(typeof EVENT_REQUESTS)[Kind][number], readonly RequestRef[]>>
 >;
+interface Reason {
+  /** Left out in messages from before the app noted reasons. */
+  readonly reason?: JobFailure;
+}
+
+export type EventPayload<Kind extends EventKind = EventKind> = Requests<Kind> &
+  ('job_failed' extends Kind ? Reason : unknown);
 
 export interface AppEvent {
   readonly kind: EventKind;
@@ -78,12 +87,10 @@ export class EventError extends Error {
   constructor() {
     super(
       'An event can hold only references of requests, in the lists that EVENT_REQUESTS has for its ' +
-        'kind. If there are any, one has to have a request in it',
+        'kind, and why a job failed. If there are any lists, one has to have a request in it',
     );
   }
 }
-
-type Lists = Readonly<Record<string, readonly RequestRef[]>>;
 
 /** Such as `req-549c0580`. */
 const REFERENCE = /^req-[0-9a-f]{8}$/;
@@ -93,19 +100,21 @@ const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const namesFor = (kind: EventKind): readonly string[] => EVENT_REQUESTS[kind];
+const isReason = (kind: EventKind, name: string): boolean =>
+  kind === 'job_failed' && name === 'reason';
 
 /**
- * Throws an `EventError` for a payload with anything but references under the names of its kind, and for
- * one that names no request although its kind is about some. Every `EventRepository` calls it before it
- * saves an event, so no caller can go around it.
+ * Throws an `EventError` for a payload with anything but references under the names of its kind and the
+ * reason of a failed job, and for one that names no request although its kind is about some. Every
+ * `EventRepository` calls it before it saves an event, so no caller can go around it.
  */
 export function checkEvent(event: Pick<AppEvent, 'kind' | 'payload'>): void {
   // Whatever its type says.
   const { kind, payload }: Record<'kind' | 'payload', unknown> = event;
   if (!isEventKind(kind) || !isObject(payload)) throw new EventError();
   const names = namesFor(kind);
-  const isAllowed = Object.entries(payload).every(
-    ([name, list]) => names.includes(name) && isList(list),
+  const isAllowed = Object.entries(payload).every(([name, its]) =>
+    isReason(kind, name) ? asJobFailure(its) === its : names.includes(name) && isList(its),
   );
   const saysEnough = names.length === 0 || requestsIn(payload).length > 0;
   if (!isAllowed || !saysEnough) throw new EventError();
@@ -120,33 +129,41 @@ export function readPayload(kind: EventKind, stored: unknown): EventPayload | un
   const lists = namesFor(kind).flatMap((name) =>
     Object.hasOwn(stored, name) ? [[name, stored[name]] as const] : [],
   );
-  return lists.every(([, list]) => isList(list)) ? Object.fromEntries(lists) : undefined;
+  if (!lists.every(([, list]) => isList(list))) return undefined;
+  const requests: EventPayload = Object.fromEntries(lists);
+  return kind === 'job_failed' && Object.hasOwn(stored, 'reason')
+    ? { ...requests, reason: asJobFailure(stored['reason']) }
+    : requests;
 }
 
 /**
  * Both in one, each request once in its list. The result is the same in any order and however often it is
- * done, up to the order of the requests. `hasMore` when the second one has something that the first lacks.
+ * done, up to the order of the requests. A job has one reason, so the first one stays. `hasMore` when the
+ * second one has something that the first lacks.
  */
 export function joinPayloads(
   kind: EventKind,
   first: EventPayload,
   second: EventPayload,
 ): { readonly payload: EventPayload; readonly hasMore: boolean } {
-  const before: Lists = first;
-  const added: Lists = second;
-  let hasMore = false;
+  const { reason, ...before } = first;
+  const { reason: later, ...added } = second;
+  const [lists, more]: Readonly<Record<string, readonly RequestRef[]>>[] = [before, added];
   const payload: Record<string, readonly RequestRef[]> = {};
+  let hasMore = reason === undefined && later !== undefined;
   for (const name of namesFor(kind)) {
-    const all = new Set(before[name]);
+    const all = new Set(lists?.[name]);
     const known = all.size;
-    for (const ref of added[name] ?? []) all.add(ref);
+    for (const ref of more?.[name] ?? []) all.add(ref);
     if (all.size > known) hasMore = true;
     if (all.size > 0) payload[name] = [...all];
   }
-  return { payload, hasMore };
+  const kept = reason ?? later;
+  return { payload: kept === undefined ? payload : { ...payload, reason: kept }, hasMore };
 }
 
 /** Every request in it once. */
-export const requestsIn = (payload: EventPayload): readonly RequestRef[] => [
-  ...new Set(Object.values(payload).flat()),
-];
+export function requestsIn(payload: EventPayload): readonly RequestRef[] {
+  const lists: readonly unknown[] = Object.values(payload);
+  return [...new Set(lists.filter(isList).flat())];
+}

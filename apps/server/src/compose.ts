@@ -9,6 +9,7 @@ import {
 import {
   AccessService,
   Accounts,
+  Events,
   FailedSignIns,
   FirstAdmin,
   MailServerCheck,
@@ -26,6 +27,7 @@ import {
   type AllowedMailServers,
   type AuditRepository,
   type Clock,
+  type EventRepository,
   type FolderDetails,
   type IdGenerator,
   type JobRepository,
@@ -49,6 +51,7 @@ import {
 import {
   createAccountRepository,
   createAuditRepository,
+  createEventRepository,
   createFolderDetails,
   createJobRepository,
   createKnownPeople,
@@ -216,6 +219,7 @@ export interface Repositories {
   readonly openJobs: OpenJobs;
   readonly requests: RequestRepository;
   readonly replies: ReplyRepository;
+  readonly events: EventRepository;
 }
 
 /** Those that `compose` needs. The others are for the jobs. */
@@ -246,6 +250,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     openJobs: createOpenJobs(database),
     requests: createRequestRepository(database),
     replies: createReplyRepository(database),
+    events: createEventRepository(database),
     close: () => database.close(),
   };
 }
@@ -351,6 +356,15 @@ export function composeWorker(needs: WorkerNeeds): Worker {
     runner: new JobRunner({
       ...check.guard(handlers, repositories.jobRepository),
       access,
+      events: new Events({
+        repository: repositories.events,
+        access,
+        // There is no channel outside the app yet. #76 puts `OutsideMessages` here.
+        outside: { send: () => undefined },
+        clock,
+        ids,
+        logger,
+      }),
       clock,
       timers,
       ids,

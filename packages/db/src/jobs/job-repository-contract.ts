@@ -3,6 +3,7 @@ import type {
   AccountId,
   JobArguments,
   JobClaim,
+  JobFailure,
   JobId,
   JobRepository,
   JobStart,
@@ -198,7 +199,7 @@ export function describeJobRepositoryContract(
 
     it('records how a job ended, once', async () => {
       await add(newJob('job-1', ann));
-      const end = { state: 'failed', exitCode: 1, finishedAt: at(5) } as const;
+      const end = { state: 'failed', exitCode: 1, finishedAt: at(5), failure: 'upstream' } as const;
       expect(await jobs.finish(start('job-1'), end)).toBe(false);
       await claim();
       expect(await jobs.finish(start('job-1'), end)).toBe(true);
@@ -208,6 +209,7 @@ export function describeJobRepositoryContract(
         startedAt: at(1),
         finishedAt: at(5),
         exitCode: 1,
+        failure: 'upstream',
       });
       expect(await jobs.listRunning()).toEqual([]);
       expect(await claim()).toBeUndefined();
@@ -220,6 +222,7 @@ export function describeJobRepositoryContract(
       expect(await jobs.find(ann, id('job-1'))).toMatchObject({
         state: 'done',
         exitCode: undefined,
+        failure: undefined,
       });
     });
 
@@ -243,11 +246,14 @@ export function describeJobRepositoryContract(
     it('ends an abandoned job as failed, which lets the next one start', async () => {
       await add(newJob('job-1', ann), newJob('job-2', ann));
       await claim();
-      expect(await others.failAbandoned({ ...start('job-1'), beat: 0 }, at(7))).toBe(true);
+      expect(await others.failAbandoned({ ...start('job-1'), beat: 0 }, at(7), 'cut-off')).toBe(
+        true,
+      );
       expect(await jobs.find(ann, id('job-1'))).toMatchObject({
         state: 'failed',
         finishedAt: at(7),
         exitCode: undefined,
+        failure: 'cut-off',
       });
       // The app that ran it turns out to be there after all: what it says comes too late.
       expect(await jobs.beat(start('job-1'))).toBe(false);
@@ -296,7 +302,7 @@ export function describeJobRepositoryContract(
       const old = start('job-1', 'mark-old');
       expect(await jobs.beat(old)).toBe(false);
       expect(await jobs.finish(old, { state: 'done', exitCode: 0, finishedAt: at(5) })).toBe(false);
-      expect(await jobs.failAbandoned({ ...old, beat: 0 }, at(5))).toBe(false);
+      expect(await jobs.failAbandoned({ ...old, beat: 0 }, at(5), 'cut-off')).toBe(false);
       expect(await jobs.listRunning()).toEqual([{ ...start('job-1', 'mark-new'), beat: 0 }]);
       expect(await jobs.beat(start('job-1', 'mark-new'))).toBe(true);
     });
@@ -329,8 +335,10 @@ export function describeJobRepositoryContract(
       await claim();
       const [seen] = await others.listRunning();
       await jobs.beat(start('job-1'));
-      expect(seen && (await others.failAbandoned(seen, at(7)))).toBe(false);
-      expect(await others.failAbandoned({ ...start('job-2'), beat: 0 }, at(7))).toBe(false);
+      expect(seen && (await others.failAbandoned(seen, at(7), 'cut-off'))).toBe(false);
+      expect(await others.failAbandoned({ ...start('job-2'), beat: 0 }, at(7), 'cut-off')).toBe(
+        false,
+      );
       expect(await jobs.find(ann, id('job-1'))).toMatchObject({ state: 'running' });
       expect(await jobs.find(ann, id('job-2'))).toMatchObject({ state: 'queued' });
     });
@@ -340,7 +348,7 @@ export function describeJobRepositoryContract(
       await claim();
       const [seen] = await others.listRunning();
       await jobs.finish(start('job-1'), { state: 'done', exitCode: 0, finishedAt: at(5) });
-      expect(seen && (await others.failAbandoned(seen, at(7)))).toBe(false);
+      expect(seen && (await others.failAbandoned(seen, at(7), 'cut-off'))).toBe(false);
       expect(await jobs.find(ann, id('job-1'))).toMatchObject({ state: 'done', finishedAt: at(5) });
     });
 
@@ -357,6 +365,70 @@ export function describeJobRepositoryContract(
       expect(await jobs.beat(start('job-1'))).toBe(false);
       expect(await done(id('job-1'))).toBe(false);
       expect(await claimAll()).toEqual(['job-3']);
+    });
+
+    /** Lets a job fail that is added now. */
+    const failing = async (
+      jobId: string,
+      personId: PersonId,
+      failure: JobFailure,
+      minute = 5,
+    ): Promise<void> => {
+      await add(newJob(jobId, personId));
+      await claim();
+      const end = {
+        state: 'failed',
+        exitCode: undefined,
+        finishedAt: at(minute),
+        failure,
+      } as const;
+      expect(await jobs.finish(start(jobId), end)).toBe(true);
+    };
+
+    it('lists the jobs that failed until somebody was told, whoever asks', async () => {
+      await failing('job-1', ann, 'upstream', 6);
+      await failing('job-2', ann, 'folder', 5);
+      await add(newJob('job-3', ben), newJob('job-4', ben), newJob('job-5', cleo));
+      await claim();
+      await others.failAbandoned({ ...start('job-3'), beat: 0 }, at(7), 'not-started');
+      // Neither one that is done, nor one that runs or waits.
+      await claimAll();
+      await add(newJob('job-6', ann), newJob('job-7', ann));
+      await claim();
+      const all = [
+        { id: 'job-2', personId: ann, failure: 'folder' },
+        { id: 'job-1', personId: ann, failure: 'upstream' },
+        { id: 'job-3', personId: ben, failure: 'not-started' },
+      ];
+      expect(await jobs.listUntold()).toEqual(all);
+      expect(await others.listUntold()).toEqual(all);
+      await jobs.markTold(id('job-1'), at(8));
+      await others.markTold(id('job-1'), at(9));
+      await jobs.markTold(id('missing'), at(9));
+      expect(await others.listUntold()).toEqual([all[0], all[2]]);
+      // It says nothing about the job itself.
+      expect(await jobs.find(ann, id('job-1'))).toMatchObject({ failure: 'upstream' });
+      await harness?.removePerson(ann);
+      expect(await jobs.listUntold()).toEqual([all[2]]);
+    });
+
+    it('[isolation-rule-6] keeps no other reason than one from the list', async () => {
+      await failing('job-1', ann, 'marker of Ann' as JobFailure);
+      expect(await jobs.find(ann, id('job-1'))).toMatchObject({ failure: 'other' });
+      expect(await jobs.listUntold()).toEqual([{ id: 'job-1', personId: ann, failure: 'other' }]);
+      await add(newJob('job-2', ann));
+      await claim();
+      await jobs.failAbandoned({ ...start('job-2'), beat: 0 }, at(7), 'marker' as JobFailure);
+      expect(await jobs.find(ann, id('job-2'))).toMatchObject({ failure: 'other' });
+    });
+
+    it('has no reason for a job that is done, whatever is passed on', async () => {
+      await add(newJob('job-1', ann));
+      await claim();
+      const end = { state: 'done', exitCode: 0, finishedAt: at(5), failure: 'other' } as const;
+      await jobs.finish(start('job-1'), end);
+      expect((await jobs.find(ann, id('job-1')))?.failure).toBeUndefined();
+      expect(await jobs.listUntold()).toEqual([]);
     });
 
     it('does not share what it returns', async () => {

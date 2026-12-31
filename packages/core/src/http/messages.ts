@@ -22,6 +22,8 @@ export interface MessageAnswer {
   /** Of this account alone. It says nothing about whether the thing is done. */
   readonly isRead: boolean;
   readonly requests: readonly MessageRequest[];
+  /** Why the work failed, and what to do next (`whyJobFailed`). Undefined for every other kind. */
+  readonly why: string | undefined;
 }
 
 /** Where a message stood in the list. It moves to the top when something is added to it. */

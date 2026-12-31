@@ -8,7 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { asJobId, JOB_KINDS, type JobId, type JobKind, type PersonId } from '@unlisted/core';
 import { describe, expect, it, vi } from 'vitest';
 // By path, not by name: this package does not depend on the other ones, only these tests do.
-import { createJobRepository, openDatabase, type AppDatabase } from '../../../db/src/index.js';
+import {
+  createEventRepository,
+  createJobRepository,
+  openDatabase,
+  type AppDatabase,
+} from '../../../db/src/index.js';
 import { named, owner, seedOwner, startApp } from '../../../db/src/people/test-support.js';
 import { APP } from '../../../db/src/test-support.js';
 import {
@@ -260,7 +265,7 @@ describe.skipIf(isSkipped)('[job-cycle] the server does the jobs in the queue', 
 
 describe.skipIf(isSkipped)('[job-cycle] a job that is cut off', SLOW, () => {
   it('has ended when the server has stopped, and is not done again by itself', async () => {
-    const { settings, ann, ben, notes, queue, ends, stateOf } = await world();
+    const { settings, ann, ben, database, notes, queue, ends, stateOf } = await world();
     notes(ann).hang();
     const [cutOff, waits] = [await queue(ann, 'prepare'), await queue(ann, 'update_profile')];
     const server = await startServer(settings);
@@ -280,6 +285,17 @@ describe.skipIf(isSkipped)('[job-cycle] a job that is cut off', SLOW, () => {
     expect(notes(ann).processes).toHaveLength(before.length + 1);
     expect(notes(ann).calls.filter((tool) => tool === 'fdb_write_letters')).toHaveLength(1);
     expect(await stateOf(ann, cutOff)).toBe('failed');
+    // The server that stopped had no time for that, so the next one tells the owner.
+    const [look, events] = [
+      { onlyUnread: false, after: undefined, atMost: 10 },
+      createEventRepository(database),
+    ];
+    await vi.waitFor(async () => {
+      const page = await events.list(owner.accountId, [ann, ben], look);
+      expect(page?.messages).toMatchObject([
+        { personId: ann, kind: 'job_failed', payload: { reason: 'app-stopped' } },
+      ]);
+    });
     await next.end();
   });
 

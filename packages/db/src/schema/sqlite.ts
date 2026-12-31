@@ -18,6 +18,7 @@ import type {
   EventKind,
   EventSeverity,
   JobArguments,
+  JobFailure,
   JobKind,
   JobState,
   NoContentBecause,
@@ -354,10 +355,18 @@ export const job = sqliteTable(
     mark: text('mark').notNull().default(''),
     /** Signs of life of a running job. The number stands still when the app that ran it is gone. */
     beat: integer('beat').notNull().default(0),
+    /** A word from `JOB_FAILURES`. Null for a job that has not failed, or did before there were reasons. */
+    failure: text('failure').$type<JobFailure>(),
+    /** When everybody concerned had a message about it. Null until then. */
+    toldAt: time('told_at'),
   },
   (table) => [
     index('job_person_idx').on(table.personId, table.createdAt),
     index('job_state_idx').on(table.state, table.createdAt),
+    /** Nearly always empty, because the app asks for it every few seconds. */
+    index('job_untold_idx')
+      .on(table.finishedAt)
+      .where(sql`${table.failure} is not null and ${table.toldAt} is null`),
     /** The lock of isolation rule 4. It holds against every process that uses the database. */
     uniqueIndex('job_one_running_per_person')
       .on(table.personId)

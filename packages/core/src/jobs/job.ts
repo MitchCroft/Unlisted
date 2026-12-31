@@ -1,5 +1,6 @@
 import type { AccountId, JobId, PersonId } from '../ids.js';
 import type { JobArguments } from './job-arguments.js';
+import type { JobFailure } from './job-failure.js';
 
 /** What a job does (docs/design.md, Job cycle). `update_profile` hands changed details to upstream. */
 export const JOB_KINDS = [
@@ -18,7 +19,7 @@ export type JobKind = (typeof JOB_KINDS)[number];
  */
 export type JobState = 'queued' | 'running' | 'done' | 'failed';
 
-/** One run of upstream for one person, as it is recorded. The record says nothing about why it failed. */
+/** One run of upstream for one person, as it is recorded. */
 export interface Job {
   readonly id: JobId;
   readonly personId: PersonId;
@@ -31,4 +32,6 @@ export interface Job {
   readonly startedAt: Date | undefined;
   readonly finishedAt: Date | undefined;
   readonly exitCode: number | undefined;
+  /** Only of a failed job, and undefined when it failed before the app noted reasons. */
+  readonly failure: JobFailure | undefined;
 }
