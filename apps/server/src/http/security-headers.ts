@@ -18,19 +18,26 @@ const POLICY = [
 ].join('; ');
 
 /**
- * The headers of every answer, errors included. `Strict-Transport-Security` is left to the reverse proxy
- * on purpose, because it counts for the whole host name on every port (docs/design.md, Network and
- * reverse proxy).
+ * The headers of every answer, errors included.
+ *
+ * `Strict-Transport-Security` is left to the reverse proxy on purpose, because it counts for the whole host
+ * name on every port (docs/design.md, Network and reverse proxy).
  */
 export const SECURITY_HEADERS = {
   'content-security-policy': POLICY,
   // The browser goes by the type that the server names, and does not guess.
   'x-content-type-options': 'nosniff',
-  // No other website learns the address of the app from a link. With this, a form that the browser sends
-  // by itself says `Origin: null`. What a script sends with `fetch` has the right one.
-  'referrer-policy': 'no-referrer',
+  // No other website learns the address of the app from a link. Not `no-referrer`: a form that the browser
+  // sends by itself then says `Origin: null`, and the check for forged requests would refuse it.
+  'referrer-policy': 'same-origin',
   // As `frame-ancestors`, for what does not know that.
   'x-frame-options': 'DENY',
+  // No other website can hold on to a window of the app, or load an answer into a page of its own.
+  'cross-origin-opener-policy': 'same-origin',
+  'cross-origin-resource-policy': 'same-origin',
+  // Answers are about a person, so nothing keeps them. Only the files of the web app say otherwise, in
+  // web/serve-web-app.ts: they are the same for everybody.
+  'cache-control': 'no-store',
 } as const;
 
 /**

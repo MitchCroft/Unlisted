@@ -1,13 +1,13 @@
 import type { AddsCompanies } from '../people/index.js';
 import { PROBLEM_CODES, type ProblemCode } from '../problems/problems.js';
 import type { FieldProblem } from './shape.js';
-import type { SignInRefusal } from './signing-in.js';
+import type { PageRefusal, SignInRefusal } from './signing-in.js';
 
 /** Nothing more to know than the reason. */
 type NoDetails = Readonly<Record<string, never>>;
 
 type SignInRefusals = {
-  readonly [R in SignInRefusal as R['reason']]: R['details'];
+  readonly [R in SignInRefusal | PageRefusal as R['reason']]: R['details'];
 };
 
 /**
@@ -15,11 +15,6 @@ type SignInRefusals = {
  * on. A reason is never about how the app is run, and none tells a stranger that a person exists.
  */
 export interface Refusals extends SignInRefusals {
-  /**
-   * The page has the header `PAGE_HEADER` of another session, because somebody signed in again in another
-   * tab. Nothing was done.
-   */
-  'page-out-of-date': NoDetails;
   /** Somebody else changed it since it was on the screen. Load it again. */
   'changed-since': NoDetails;
   'only-the-owner': NoDetails;

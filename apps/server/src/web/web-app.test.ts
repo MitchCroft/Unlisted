@@ -3,18 +3,10 @@ import { request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import {
-  FakeAccessRepository,
-  FakeClock,
-  FakeJobRepository,
-  RecordingLogger,
-  SequentialIdGenerator,
-} from '@unlisted/testing';
+import { RecordingLogger } from '@unlisted/testing';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../app.js';
-import { compose } from '../compose.js';
-import { loadConfig } from '../config.js';
+import { fakeApp } from '../test-support.js';
 import { readWebApp } from './read-web-app.js';
 
 /** All data is synthetic. This stands for anything on the computer that is not part of the build. */
@@ -52,22 +44,8 @@ async function put(path: string, text: string): Promise<void> {
 }
 
 async function start(): Promise<FastifyInstance> {
-  const config = loadConfig({
-    BASE_URL: 'http://localhost:3000',
-    DATA_ROOT: folder,
-    SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
-  });
   const webApp = await readWebApp(build, logger);
-  const app = buildApp(
-    compose(config, {
-      clock: new FakeClock(new Date('2026-12-31T01:02:03Z')),
-      logger,
-      ids: new SequentialIdGenerator(),
-      jobRepository: new FakeJobRepository(),
-      accessRepository: new FakeAccessRepository(),
-      ...(webApp && { webApp }),
-    }),
-  );
+  const { app } = fakeApp({}, webApp && { webApp });
   apps.push(app);
   return app;
 }
@@ -191,7 +169,10 @@ describe('[deployment-web] the built web app', () => {
     app.get('/made-up', { config: { access: 'signed-in' } }, () => 'made-up');
     await app.ready();
     const open = app.declaredRoutes.filter(({ access }) => access === 'public');
-    expect(open.map(({ url }) => url)).toEqual(['/healthz', '/healthz']);
+    const without = fakeApp().app;
+    apps.push(without);
+    await without.ready();
+    expect(open).toEqual(without.declaredRoutes.filter(({ access }) => access === 'public'));
     for (const url of ['/api/made-up', '/made-up']) {
       expect((await app.inject(url)).statusCode).toBe(401);
     }

@@ -26,7 +26,7 @@ export class PostgresSessionRepository implements SessionRepository {
     passwordHash?: string,
     over?: SessionsOver,
   ): Promise<boolean> {
-    const { tokenHash, accountId, method } = added;
+    const { tokenHash, accountId, method, replaces } = added;
     return this.db.transaction(
       async (tx) => {
         // Whoever disables the account or replaces its password waits until this is over, and then ends
@@ -51,6 +51,11 @@ export class PostgresSessionRepository implements SessionRepository {
         await tx
           .insert(session)
           .values({ tokenHash, accountId, method, startedAt: now, lastSeenAt: now });
+        if (replaces !== undefined) {
+          await tx
+            .delete(session)
+            .where(and(eq(session.tokenHash, replaces), eq(session.accountId, accountId)));
+        }
         // Never the new one, whatever the times of the others are.
         const surplus = await tx
           .select({ tokenHash: session.tokenHash })

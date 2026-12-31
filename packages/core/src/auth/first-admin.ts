@@ -1,0 +1,125 @@
+import { Secret } from '../credentials/secret.js';
+import type { AccountId } from '../ids.js';
+import type { WaysToSignIn } from '../ports/account-repository.js';
+import type { Logger } from '../ports/logger.js';
+import { TooManyPasswordsError } from '../ports/password-hasher.js';
+import type { Timers } from '../ports/timers.js';
+import type { TokenGenerator } from '../ports/token-generator.js';
+import type { Accounts } from './accounts.js';
+import type { AccountProblem, NewLogin } from './new-login.js';
+import { OnceAnHour } from './once-an-hour.js';
+import { SECONDS_WHEN_BUSY } from './password-sign-in.js';
+import { SignInLimits } from './sign-in-limits.js';
+import { visitorOf } from './visitor.js';
+
+export interface SetUp extends NewLogin {
+  /** What was typed as the code. */
+  readonly code: Secret;
+  /** The IP address of the visitor, as in `TypedLogin`. */
+  readonly from: string | undefined;
+}
+
+export type SetUpResult =
+  | { readonly ok: true; readonly accountId: AccountId }
+  /** There is nothing to set up: an admin has a password, or nobody signs in with one. */
+  | { readonly ok: false; readonly reason: 'closed' }
+  | { readonly ok: false; readonly reason: 'wrong-code' }
+  | { readonly ok: false; readonly reason: 'wait'; readonly seconds: number }
+  | {
+      readonly ok: false;
+      readonly reason: 'invalid';
+      readonly problems: readonly AccountProblem[];
+    };
+
+export interface FirstAdminParts {
+  readonly accounts: Pick<Accounts, 'needsFirstAdmin' | 'addFirstAdmin'>;
+  readonly tokens: TokenGenerator;
+  readonly timers: Timers;
+  readonly logger: Logger;
+  readonly ways: WaysToSignIn;
+}
+
+const CLOSED = { ok: false, reason: 'closed' } as const;
+
+/**
+ * Lets whoever runs the app make the first admin. They show that the app is theirs with a code that only
+ * they can read: it stands in the log, or they chose it themselves. A stranger who finds a new copy of the
+ * app on the internet does not have it.
+ *
+ * The code is there only while no active admin has a password, and works once. The app keeps only its hash,
+ * in memory, so a restart makes another one. The same way leads back in when a sign-in service is broken
+ * that all admins came from.
+ */
+export class FirstAdmin {
+  private codeHash: string | undefined;
+  /** Of its own, so that nobody who tries passwords keeps the operator waiting here. */
+  private readonly limits: SignInLimits;
+  private readonly wrongCodes: OnceAnHour;
+
+  constructor(private readonly parts: FirstAdminParts) {
+    this.limits = new SignInLimits(parts.timers);
+    this.wrongCodes = new OnceAnHour(parts.timers);
+  }
+
+  /**
+   * For each start of the app. `chosen` is the code that the operator has set. Gives back a code only if it
+   * made one, for the operator to read, and never the chosen one, which they know.
+   */
+  async open(chosen: Secret | undefined): Promise<Secret | undefined> {
+    const { accounts, tokens, ways } = this.parts;
+    this.codeHash = undefined;
+    if (!ways.password || !(await accounts.needsFirstAdmin())) return undefined;
+    const code = chosen ?? tokens.newToken();
+    this.codeHash = this.hashOf(code);
+    return chosen === undefined ? code : undefined;
+  }
+
+  /** Whether somebody with the code can make an admin now. */
+  async isOpen(): Promise<boolean> {
+    if (this.codeHash === undefined) return false;
+    if (await this.parts.accounts.needsFirstAdmin()) return true;
+    // Another copy of the app has made one.
+    this.codeHash = undefined;
+    return false;
+  }
+
+  async setUp({ code, from, ...typed }: SetUp): Promise<SetUpResult> {
+    if (this.codeHash === undefined) return CLOSED;
+    // One key for both, so that each visitor counts alone. Together, strangers could use up all tries.
+    const visitor = visitorOf(from) ?? 'unknown';
+    const attempt = this.limits.take(visitor, visitor);
+    if (!attempt.ok) return { ok: false, reason: 'wait', seconds: attempt.seconds };
+    // Hashes are compared, so the time that it takes says nothing about the code.
+    if (this.hashOf(code) !== this.codeHash) {
+      this.logWrongCode();
+      return { ok: false, reason: 'wrong-code' };
+    }
+    // Whoever has the code guesses nothing.
+    attempt.notChecked();
+    try {
+      const added = await this.parts.accounts.addFirstAdmin(typed);
+      if (!added.ok && added.reason === 'invalid') return added;
+      // Only now, because a mistake in the form must not use the code up. Of two at the same moment, the
+      // database lets one through.
+      this.codeHash = undefined;
+      return added.ok ? added : CLOSED;
+    } catch (error) {
+      if (!(error instanceof TooManyPasswordsError)) throw error;
+      return { ok: false, reason: 'wait', seconds: SECONDS_WHEN_BUSY };
+    }
+  }
+
+  /** Without the spaces and line breaks that come along when a code is copied. */
+  private hashOf(code: Secret): string {
+    return this.parts.tokens.hashOf(new Secret(code.reveal().trim() || code.reveal()));
+  }
+
+  private logWrongCode(): void {
+    this.wrongCodes.run(() => {
+      this.parts.logger.warn(
+        'Somebody has entered a wrong code for the first admin. Without the right one, nobody gets in. ' +
+          'This is logged once an hour at most',
+      );
+    });
+  }
+}

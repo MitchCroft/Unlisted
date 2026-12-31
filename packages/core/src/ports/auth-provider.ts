@@ -21,6 +21,10 @@ export interface TypedLogin {
    * together, and so does anything that is no address.
    */
   readonly from: string | undefined;
+  /** What the browser has kept from the last time that somebody signed in there, see `KnownBrowsers`. */
+  readonly browser: Secret | undefined;
+  /** The token of the session that the browser has now. A sign-in that works takes its place. */
+  readonly session: Secret | undefined;
 }
 
 export type SignInResult =
@@ -29,6 +33,8 @@ export type SignInResult =
       readonly accountId: AccountId;
       /** For the cookie of the browser, and nothing else. The database has only a hash of it. */
       readonly token: Secret;
+      /** For a cookie that stays when the session is over, see `KnownBrowsers`. */
+      readonly browser: Secret;
     }
   /** One answer for a wrong password, an address that nobody signs in with, and a disabled account. */
   | { readonly ok: false; readonly reason: 'refused' }

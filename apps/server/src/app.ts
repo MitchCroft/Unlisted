@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { installVisitorAddress } from './app-visitor-address.js';
+import { installSignInRoutes } from './auth/sign-in-routes.js';
 import type { Container } from './compose.js';
 import { installAccessGate } from './http/access/access-gate.js';
 import { errorReplies } from './http/errors.js';
@@ -28,6 +29,7 @@ export function buildApp(container: Container): FastifyInstance {
     status: 'ok',
     time: container.clock.now().toISOString(),
   }));
+  installSignInRoutes(app, container);
 
   installWebApp(app, container.webApp);
   return app;

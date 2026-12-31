@@ -1,6 +1,4 @@
 import {
-  FakeAuditRepository,
-  FakeClock,
   FakeEventRepository,
   FakeFolderDetails,
   FakeJobRepository,
@@ -9,18 +7,22 @@ import {
   FakeReplyRepository,
   FakeRequestRepository,
   FakeSendingRepository,
+  SignInSetup,
 } from '@unlisted/testing';
 import type { OpenRepositories } from './compose.js';
 
-/** An empty database that closes in this way. */
+/** An empty database that closes in this way. The accounts and sessions are those of `setup`. */
 export function fakeRepositories(
   close: OpenRepositories['close'] = () => Promise.resolve(),
+  { accountRepository, sessionRepository, audit } = new SignInSetup(),
 ): OpenRepositories {
   const people = new FakePersonRepository();
   const [jobs, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
-  const audit = new FakeAuditRepository(new FakeClock());
   return {
     accessRepository: people,
+    accountRepository,
+    sessionRepository,
+    auditRepository: audit,
     people,
     knownPeople: people,
     folderDetails: new FakeFolderDetails(),

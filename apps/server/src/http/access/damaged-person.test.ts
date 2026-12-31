@@ -1,11 +1,5 @@
 import { asAccountId, asPersonId, type AccessRepository, type Actor } from '@unlisted/core';
-import {
-  FakeClock,
-  FakeJobRepository,
-  FakeTimers,
-  RecordingLogger,
-  SequentialIdGenerator,
-} from '@unlisted/testing';
+import { RecordingLogger } from '@unlisted/testing';
 import type { InjectOptions } from 'fastify';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 // The package keeps these to itself: only its own tests need a Postgres without a server.
@@ -21,6 +15,7 @@ import {
 import { buildApp } from '../../app.js';
 import { compose } from '../../compose.js';
 import { loadConfig } from '../../config.js';
+import { as, fakeAdapters, signedInByHeader } from '../../test-support.js';
 
 /** Stands in for a stored value that nobody may see. */
 const MARKER = 'mk5f1c';
@@ -94,18 +89,10 @@ async function setup(name: keyof typeof databases) {
   });
   const app = buildApp(
     compose(config, {
-      clock: new FakeClock(new Date('2026-12-31T00:00:00Z')),
+      ...fakeAdapters(),
       logger,
-      ids: new SequentialIdGenerator(),
-      timers: new FakeTimers(),
-      jobRepository: new FakeJobRepository(),
       accessRepository,
-      actorSource: {
-        actorFor: ({ headers }) =>
-          Promise.resolve(
-            Object.entries(accounts).find(([who]) => who === headers['x-test-account'])?.[1],
-          ),
-      },
+      actorSource: signedInByHeader(Object.values(accounts)),
     }),
   );
   const handler = vi.fn(() => ({ ok: true }));
@@ -128,7 +115,7 @@ async function setup(name: keyof typeof databases) {
     const response = await app.inject({
       ...request,
       url: `/people/${personId}`,
-      headers: { ...request.headers, 'x-test-account': who },
+      headers: { ...request.headers, ...as(accounts[who]) },
     });
     const { statusCode, statusMessage, rawPayload } = response;
     const headers = response.raw.res.getHeaders();

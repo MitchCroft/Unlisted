@@ -8,6 +8,7 @@ import {
   asSendId,
   JOB_KINDS,
   PersonFolderError,
+  SESSION_ADDRESS,
   whyJobFailed,
   type Actor,
   type JobKind,
@@ -21,13 +22,13 @@ import {
   FakeTimers,
   FakeUpstreamGateway,
   RecordingLogger,
-  SequentialIdGenerator,
 } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as App from './app.js';
-import type { OpenRepositories } from './compose.js';
+import { RandomUuidGenerator, type OpenRepositories } from './compose.js';
 import { loadConfig, type AppConfig, type Environment } from './config.js';
 import { fakeRepositories } from './fake-repositories.test-helper.js';
+import { Worker } from './worker/worker.js';
 import type { WritingGateway } from './worker/writing-gateway.js';
 import { startServer, type RunningServer, type ServerParts } from './start-server.js';
 
@@ -96,7 +97,10 @@ async function world(settings: Environment = {}) {
     clock: new FakeClock(),
     timers,
     logger,
-    ids: new SequentialIdGenerator(),
+    alwaysLogger: logger,
+    showSetupCode: () => undefined,
+    // As in the app, because the audit trail takes no others.
+    ids: new RandomUuidGenerator(),
     appVersion: '0.0.0-test',
     openDatabase: () => Promise.resolve(database),
     findJobLimits: () => Promise.resolve({ kind: 'full' }),
@@ -339,7 +343,75 @@ describe('[job-cycle] a start without jobs', () => {
   });
 });
 
+describe('[job-cycle] a start with everything else that it does', () => {
+  // Whatever fails after the first job has begun would close the database under it.
+  it('starts the jobs last, after the code for the first admin and the clean-up of the sessions', async () => {
+    const { config, database, parts, steps } = await world();
+    vi.spyOn(database.sessionRepository, 'removeOlder').mockImplementation(() => {
+      steps.push('the clean-up has begun');
+      return Promise.resolve(0);
+    });
+    vi.spyOn(Worker.prototype, 'start').mockImplementation(() => {
+      steps.push('the jobs have begun');
+    });
+    const showSetupCode = () => {
+      steps.push('the code is shown');
+    };
+    const server = await startServer(config, { ...parts, showSetupCode });
+    undo.push(server.stop);
+    expect(steps).toEqual(['the code is shown', 'the clean-up has begun', 'the jobs have begun']);
+  });
+});
+
 describe('[job-cycle] a stop with a job that runs', () => {
+  /** Says when the two that write last are done. Both take longer than the job. */
+  function noteLastWriters({ database, steps }: Awaited<ReturnType<typeof world>>): void {
+    vi.spyOn(database.sessionRepository, 'removeOlder').mockImplementation(async () => {
+      while (steps.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      steps.push('the clean-up ends');
+      return 0;
+    });
+    const add = database.auditRepository.add.bind(database.auditRepository);
+    vi.spyOn(database.auditRepository, 'add').mockImplementation(async (entry) => {
+      await add(entry);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      steps.push('the failed sign-ins are written down');
+    });
+  }
+
+  it.each(['', 'also when the rest of the server does not close'])(
+    'writes down the failed sign-ins after the job and before the database closes %s',
+    async (what) => {
+      const here = await world();
+      noteLastWriters(here);
+      if (what !== '') onClose.mockRejectedValue(new Error('made-up'));
+      const { holdUpstream, queue, start, steps } = here;
+      await queue('update_profile');
+      const held = holdUpstream();
+      const server = await start();
+      await held.hasBegun;
+      const refused = await fetch(server.address + SESSION_ADDRESS, {
+        method: 'POST',
+        headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'ann@example.org', password: 'made-up password' }),
+      });
+      expect(refused.status).toBe(401);
+      const stopped = server.stop().catch(() => undefined);
+      // Long enough for the requests, which are over by now.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(steps).toEqual([]);
+      held.end();
+      await stopped;
+      expect(steps[0]).toBe('the job has ended');
+      expect(steps.slice(1, 3).sort()).toEqual([
+        'the clean-up ends',
+        'the failed sign-ins are written down',
+      ]);
+      expect(steps.slice(3)).toEqual(['the database is closed']);
+    },
+  );
+
   it('tells it to stop at once, and closes the database only when it has ended', async () => {
     const { holdUpstream, queue, start, steps, timers, upstream } = await world();
     const setProfile = vi.spyOn(upstream, 'setProfile');
