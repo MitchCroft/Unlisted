@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { PAGE_HEADER, ROUTES, type Refusal } from '@unlisted/core';
+import { LONGEST_SETUP_CODE, PAGE_HEADER, ROUTES, type Refusal } from '@unlisted/core';
 import { WRONG } from '../server/pretend/account-answers.js';
 import { openApp, settled } from '../server/pretend/open-app.js';
 import { PretendServer, type Behaviour } from '../server/pretend/pretend-server.js';
@@ -34,6 +34,18 @@ const answers = (status: number, more: object = {}): Behaviour => ({
   status,
   body: { statusCode: status, error: 'Error', message: 'No', ...more },
 });
+
+/** What stands in the address bar. The browser of the tests lets no script change it to another host. */
+const openAt = (address: string) => {
+  const { jsdom } = globalThis as unknown as {
+    readonly jsdom: { readonly reconfigure: (to: { readonly url: string }) => void };
+  };
+  const before = window.location.href;
+  jsdom.reconfigure({ url: address });
+  onTestFinished(() => {
+    jsdom.reconfigure({ url: before });
+  });
+};
 
 describe('[sessions] the page to sign in', () => {
   it('sends what was typed, once, and goes on at the page that was asked for', async () => {
@@ -140,14 +152,31 @@ describe('[sessions] the page to sign in', () => {
   });
 
   it('takes no password where others could read it', async () => {
+    openAt('http://unlisted.example.org');
     const pretend = signedOut();
     pretend.world.needsHttps = true;
     pretend.world.needsFirstAdmin = true;
     await openApp('/', pretend);
     expect(heading('This address is not safe for a password')).toHaveFocus();
-    expect(document.body).toHaveTextContent('http://localhost:3000');
+    expect(document.body).toHaveTextContent('http://unlisted.example.org');
+    expect(document.body).toHaveTextContent('others in the network could read what you type');
     expect(document.querySelector('input')).toBeNull();
   });
+
+  it.each(['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000'])(
+    'takes none at %s either, and does not blame a network that it never goes through',
+    async (address) => {
+      openAt(address);
+      const pretend = signedOut();
+      pretend.world.needsHttps = true;
+      await openApp('/', pretend);
+      expect(heading('Signing in does not work at this address')).toHaveFocus();
+      expect(document.body).toHaveTextContent(address);
+      expect(document.body).toHaveTextContent('begins with https://');
+      expect(document.body).not.toHaveTextContent(/network|not safe/);
+      expect(document.querySelector('input')).toBeNull();
+    },
+  );
 
   it('says so when the server is away, and tries again', async () => {
     const pretend = signedOut();
@@ -314,6 +343,52 @@ describe('[first-run] the page to make the first admin', () => {
     await press('Make my account');
     expect(changes()).toHaveLength(3);
     expect(heading('Set up your requests')).toBeInTheDocument();
+  });
+
+  it('says at once that something too long is not the code, such as the whole line of the log', async () => {
+    const { changes } = await openApp('/', fresh());
+    await enterCode(`{"setupCode":"${'x'.repeat(LONGEST_SETUP_CODE)}"}`);
+    expect(heading('Welcome to Unlisted')).toBeInTheDocument();
+    expect(field('Code')).toHaveFocus();
+    expect(field('Code')).toHaveAccessibleDescription(/This is not the code/);
+    expect(screen.getByText('Where to find it').closest('details')).toHaveAttribute('open');
+    expect(changes()).toEqual([]);
+    // As the server counts: without the spaces around it, and each sign as one.
+    await enterCode(` ${'\u{1F511}'.repeat(LONGEST_SETUP_CODE)}\n`);
+    expect(heading('Your account')).toHaveFocus();
+  });
+
+  it.each<[string, object]>([
+    ['none', {}],
+    ['one that it does not know', { problems: [{ field: 'nickname', message: 'Nickname: No.' }] }],
+  ])('says that it did not work when the server names no field: %s', async (_, more) => {
+    const pretend = fresh();
+    pretend.behave(answers(400, more), 'makeFirstAdmin');
+    await openApp('/', pretend);
+    await enterCode('the-code');
+    await makeAccount();
+    expect(screen.getByRole('alert')).toHaveTextContent('Something went wrong');
+    // Nobody has an account yet that this could be about.
+    expect(document.body).not.toHaveTextContent('password is wrong');
+  });
+
+  it('says so when the browser does not keep the first sign-in', async () => {
+    const pretend = fresh();
+    await openApp('/', pretend);
+    pretend.behave(answers(401), 'whoIsSignedIn');
+    await enterCode('the-code');
+    await makeAccount();
+    expect(heading('Sign in')).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent('Your browser did not keep the sign-in');
+    expect(field('Email address')).toHaveValue(EMAIL);
+  });
+
+  it('says nothing that is wrong for an old Unlisted, whose sign-in service is broken', async () => {
+    await openApp('/', fresh());
+    expect(document.body).not.toHaveTextContent(/just installed/);
+    expect(screen.queryByRole('list', { name: 'First start' })).toBeNull();
+    await enterCode('the-code');
+    expect(document.body).not.toHaveTextContent(/first one/);
   });
 
   it('says how long to wait after too many wrong codes', async () => {
