@@ -12,7 +12,7 @@ import {
   type RecordSeen,
   type SendResult,
 } from '@unlisted/core';
-import { HELD, NEVER_STOPS } from '@unlisted/testing';
+import { EVERY_BROKER, HELD, NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { UpstreamMcpError } from '../mcp/index.js';
 import { EVERY_JOB, MAILBOX } from './every-method.test-helper.js';
@@ -105,7 +105,7 @@ async function send({ scripted }: Zoe, hold: JobHold = HELD): Promise<SendResult
   return scripted.gateway.sendQueued(
     person,
     MAILBOX,
-    { approved, acceptFirstLetterWarning: true },
+    { approved, acceptFirstLetterWarning: true, chosen: EVERY_BROKER },
     hold,
   );
 }
