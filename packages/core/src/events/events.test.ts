@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asPersonId, asRequestRef } from '../ids.js';
+import { JOB_FAILURES } from '../jobs/job-failure.js';
 import {
   EVENT_SEVERITY,
   EventError,
@@ -77,6 +78,12 @@ describe('[notify-privacy] what an event can hold', () => {
     }).not.toThrow();
   });
 
+  it('is why a job failed, in a word from the list', () => {
+    expect(() => {
+      for (const reason of JOB_FAILURES) checkEvent(eventWith('job_failed', { reason }));
+    }).not.toThrow();
+  });
+
   it.each([
     ['a name as a reference', 'reply_received', { requests: ['Pellworth Contacts'] }],
     ['an address as a reference', 'reply_received', { requests: ['privacy@broker.example.org'] }],
@@ -92,6 +99,11 @@ describe('[notify-privacy] what an event can hold', () => {
     ['a list', 'job_failed', ['Dear Ann']],
     ['nothing', 'job_failed', null],
     ['a kind that is none', 'constructor', {}],
+    ['a sentence as the reason', 'job_failed', { reason: 'Dear Ann' }],
+    ['a list of reasons', 'job_failed', { reason: ['cut-off'] }],
+    ['no reason under its name', 'job_failed', { reason: undefined }],
+    ['a reason and something else', 'job_failed', { reason: 'cut-off', text: 'Dear Ann' }],
+    ['a reason of another kind', 'reply_received', { requests: [one], reason: 'cut-off' }],
   ])('is not %s', (_what, kind, payload) => {
     let thrown: unknown;
     try {
@@ -127,6 +139,16 @@ describe('[notify-dedup] payloads of the same kind', () => {
       three,
     ]);
     expect(requestsIn({})).toEqual([]);
+    expect(requestsIn({ reason: 'cut-off' })).toEqual([]);
+  });
+
+  it('keep the first reason, and add one where there was none', () => {
+    const [first, later] = [{ reason: 'cut-off' }, { reason: 'other' }] as const;
+    expect(joinPayloads('job_failed', first, first)).toEqual({ payload: first, hasMore: false });
+    expect(joinPayloads('job_failed', first, later)).toEqual({ payload: first, hasMore: false });
+    expect(joinPayloads('job_failed', first, {})).toEqual({ payload: first, hasMore: false });
+    expect(joinPayloads('job_failed', {}, later)).toEqual({ payload: later, hasMore: true });
+    expect(joinPayloads('job_failed', {}, {})).toEqual({ payload: {}, hasMore: false });
   });
 });
 
@@ -139,6 +161,18 @@ describe('[data-model] a stored payload', () => {
   it('loses what another version of the app had in it', () => {
     const stored = { forms: [one], brokerName: 'Pellworth Contacts', requests: [two] };
     expect(readPayload('action_needed', stored)).toEqual({ forms: [one] });
+  });
+
+  it('can say why a job failed, and need not', () => {
+    expect(readPayload('job_failed', { reason: 'cut-off' })).toEqual({ reason: 'cut-off' });
+    expect(readPayload('job_failed', {})).toEqual({});
+    // Of another version, or damaged. The message is worth more than its reason.
+    for (const reason of ['a new reason', 5, null]) {
+      expect(readPayload('job_failed', { reason })).toEqual({ reason: 'other' });
+    }
+    expect(readPayload('reply_received', { requests: [one], reason: 'cut-off' })).toEqual({
+      requests: [one],
+    });
   });
 
   it.each([null, 'text', 5, [one], { forms: 'req-00000001' }, { forms: ['text'] }])(

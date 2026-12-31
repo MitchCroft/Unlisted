@@ -3,10 +3,22 @@ import { RecordingLogger } from '@unlisted/testing';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
+import { createEventRepository } from '../notifications/index.js';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
 import { APP } from '../test-support.js';
 import { createJobRepository } from './index.js';
-import { ann, ben, claimAs, inOrder, runTogether, seedPeople, waitingJob } from './test-support.js';
+import {
+  ann,
+  ben,
+  claimAs,
+  eventsOf,
+  inOrder,
+  owner,
+  runTogether,
+  runnerOn,
+  seedPeople,
+  waitingJob,
+} from './test-support.js';
 
 /**
  * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
@@ -80,6 +92,41 @@ describe.skipIf(serverUrl === undefined)('[isolation-rule-4] real Postgres serve
           );
         }
       }
+    });
+  });
+
+  it('[notify-dedup] gives one message for each failed job when three processes tell people', async () => {
+    await withThreeProcesses(async (...databases) => {
+      const [first] = databases;
+      const repository = createJobRepository(first);
+      const jobs = Array.from({ length: 20 }, (_, i) =>
+        waitingJob(`job-${String(i)}`, i % 2 ? ann : ben),
+      );
+      const sent: string[] = [];
+      const runners = databases.map((database) =>
+        runnerOn(
+          database,
+          { run: () => Promise.resolve({ outcome: 'failed', failure: 'upstream' }) },
+          { pollEveryMs: 2, beatEveryMs: 100 },
+          new RecordingLogger(),
+          {
+            events: eventsOf(database, new RecordingLogger(), {
+              send: ({ kind }) => void sent.push(kind),
+            }),
+          },
+        ),
+      );
+      for (const job of jobs) await repository.add(job);
+      for (const runner of runners) runner.start();
+      await expect.poll(() => sent.length, { timeout: 30_000 }).toBe(20);
+      await expect.poll(() => repository.listUntold(), { timeout: 30_000 }).toEqual([]);
+      for (const runner of runners) expect(await runner.stop()).toBe(true);
+      const all = { onlyUnread: false, after: undefined, atMost: 100 };
+      const page = await createEventRepository(first).list(owner, [ann, ben], all);
+      expect(page?.messages.map(({ payload }) => payload)).toEqual(
+        jobs.map(() => ({ reason: 'upstream' })),
+      );
+      expect(sent).toHaveLength(20);
     });
   });
 

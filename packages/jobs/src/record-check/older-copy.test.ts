@@ -136,6 +136,7 @@ async function world(time?: FakeTimers) {
   const runner = new JobRunner({
     ...check.guard({ prepare: writer, chase: writer }, repository),
     access,
+    events: { raise: () => Promise.resolve() },
     clock,
     timers,
     ids: new SequentialIdGenerator(),

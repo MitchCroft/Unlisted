@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { AccessService, asAccountId, asJobId, asPersonId } from '@unlisted/core';
-import type { JobClaim, JobHandler, JobId, JobRepository, NewJob, PersonId } from '@unlisted/core';
+import { AccessService, Events, asAccountId, asJobId, asPersonId } from '@unlisted/core';
+import type {
+  EventsParts,
+  JobClaim,
+  JobHandler,
+  JobId,
+  JobRepository,
+  NewJob,
+  PersonId,
+} from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 // By path, not by name: this package does not depend on the other one, only these tests do.
 import {
@@ -9,6 +17,7 @@ import {
   type JobLimits,
   type JobRunnerParts,
 } from '../../../jobs/src/index.js';
+import { createEventRepository } from '../notifications/index.js';
 import type { AppDatabase, SqliteAppDatabase } from '../open-database.js';
 import { APP, START, seedAccounts, seedPerson } from '../test-support.js';
 import { createJobRepository } from './index.js';
@@ -37,17 +46,33 @@ export const waitingJob = (id: string, personId: PersonId): NewJob => ({
 
 export const claimAs = (mark: string): JobClaim => ({ mark, startedAt: START, except: [] });
 
+/** The real events on this database. Nothing goes outside the app, unless a test wants to see it. */
+export const eventsOf = (
+  database: AppDatabase,
+  logger = new RecordingLogger(),
+  outside: EventsParts['outside'] = { send: () => undefined },
+): Events =>
+  new Events({
+    repository: createEventRepository(database),
+    access: new AccessService(database.accessRepository),
+    outside,
+    clock: APP.clock,
+    ids: { newId: randomUUID },
+    logger,
+  });
+
 export function runnerOn(
   database: AppDatabase,
   handler: JobHandler,
   limits: Partial<JobLimits>,
   logger = new RecordingLogger(),
-  inPlaceOf: Partial<Pick<JobRunnerParts, 'repository' | 'timers'>> = {},
+  inPlaceOf: Partial<Pick<JobRunnerParts, 'repository' | 'timers' | 'events'>> = {},
 ): JobRunner {
   return new JobRunner({
     repository: createJobRepository(database),
     access: new AccessService(database.accessRepository),
     handlers: { prepare: handler },
+    events: eventsOf(database, logger),
     clock: APP.clock,
     timers: new NodeTimers(),
     ids: { newId: randomUUID },

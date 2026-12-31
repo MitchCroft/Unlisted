@@ -2,9 +2,16 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { JobHandler, JobHold, JobId, JobRepository } from '@unlisted/core';
+import {
+  asJobId,
+  type JobHandler,
+  type JobHold,
+  type JobId,
+  type JobRepository,
+} from '@unlisted/core';
 import { FakeTimers, RecordingLogger } from '@unlisted/testing';
 import { afterEach, describe, expect, it } from 'vitest';
+import { createEventRepository } from '../notifications/index.js';
 import { preparePostgres } from '../postgres.js';
 import type { AppDatabase, SqliteAppDatabase } from '../open-database.js';
 import { openSqlite } from '../sqlite.js';
@@ -14,6 +21,7 @@ import {
   ann,
   ben,
   inOrder,
+  owner,
   people,
   runTogether,
   runnerOn,
@@ -134,7 +142,9 @@ describe('[job-cycle] a database that answers what only reads, and holds up ever
         tryToSave: (except) => held(real.tryToSave(except)),
         beat: (start) => held(real.beat(start)),
         finish: (start, result) => held(real.finish(start, result)),
-        failAbandoned: (job, at) => held(real.failAbandoned(job, at)),
+        failAbandoned: (job, at, failure) => held(real.failAbandoned(job, at, failure)),
+        listUntold: () => real.listUntold(),
+        markTold: (id, at) => held(real.markTold(id, at)),
       },
       release: () => (isHeldUp = false),
     };
@@ -233,7 +243,16 @@ describe('[isolation-rule-4] two processes of the app on one database', () => {
         await gone;
         await expect.poll(() => here, { timeout: 20_000 }).toEqual(['job-3', 'job-2']);
         await expect.poll(() => stateOf(repository, ann, 'job-2')).toBe('done');
-        expect(await stateOf(repository, ann, 'job-1')).toBe('failed');
+        expect(await repository.find(ann, asJobId('job-1'))).toMatchObject({
+          state: 'failed',
+          failure: 'cut-off',
+        });
+        await expect.poll(() => repository.listUntold(), { timeout: 20_000 }).toEqual([]);
+        const its = { onlyUnread: false, after: undefined, atMost: 5 };
+        const told = await createEventRepository(database).list(owner, [ann, ben], its);
+        expect(told?.messages.map(({ kind, payload }) => ({ kind, payload }))).toEqual([
+          { kind: 'job_failed', payload: { reason: 'cut-off' } },
+        ]);
         expect(await runner.stop()).toBe(true);
         await database.close();
       });

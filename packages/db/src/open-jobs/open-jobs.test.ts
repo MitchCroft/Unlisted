@@ -28,10 +28,16 @@ describe.each(testDatabases())('[isolation-rule-7] open jobs in %s', (_name, ope
       // One that ended as failed, and one behind it.
       for (const id of ['second', 'third']) await queue.add(waitingJob(id, ben));
       await queue.claimNext(claimAs('mark'));
-      await queue.finish({ id: asJobId('second'), mark: 'mark' }, { state: 'failed', ...end });
+      await queue.finish(
+        { id: asJobId('second'), mark: 'mark' },
+        { state: 'failed', failure: 'other', ...end },
+      );
       expect(await both()).toEqual([false, true]);
       await queue.claimNext(claimAs('mark'));
-      await queue.finish({ id: asJobId('third'), mark: 'mark' }, { state: 'failed', ...end });
+      await queue.finish(
+        { id: asJobId('third'), mark: 'mark' },
+        { state: 'failed', failure: 'other', ...end },
+      );
       expect(await both()).toEqual([false, false]);
       expect(await jobs.hasOpenJobs(asPersonId('nobody'))).toBe(false);
     } finally {

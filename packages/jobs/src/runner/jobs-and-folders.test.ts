@@ -64,6 +64,7 @@ describe('[isolation-rule-4] jobs of two people on a real disk', () => {
       repository,
       access,
       handlers: { prepare: writer },
+      events: { raise: () => Promise.resolve() },
       clock,
       timers: new NodeTimers(),
       ids: new SequentialIdGenerator(),

@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest';
+import { PersonFolderError, type PersonFolderProblem } from '../ports/person-folders.js';
+import { UpstreamError, type UpstreamProblem } from '../ports/upstream.js';
+import { OutsideGuardedJobError, RecordReplacedError } from '../record-check/run-records.js';
+import { JOB_FAILURES, asJobFailure, jobFailureOf, whyJobFailed } from './job-failure.js';
+
+const ONE_LETTER = 'If it was sending letters, one may arrive twice.';
+
+describe('[job-cycle] why a job failed', () => {
+  it('is told in a sentence of its own for each reason, with what to do next', () => {
+    expect(Object.fromEntries(JOB_FAILURES.map((each) => [each, whyJobFailed(each)]))).toEqual({
+      'not-started': 'This did not start, so nothing was sent. Start it again.',
+      'not-allowed':
+        'This did not start: whoever asked for it may not do that for this person any more. If it is ' +
+        'still needed, start it yourself.',
+      folder:
+        'Unlisted cannot use the folder of this person as it is. Starting this again does not help. ' +
+        'Ask whoever runs Unlisted.',
+      system:
+        'The computer that Unlisted runs on did not let it do this. Ask whoever runs Unlisted, and ' +
+        `then start it again. ${ONE_LETTER}`,
+      'cut-off': `This was cut off. Start it again. ${ONE_LETTER}`,
+      'took-too-long': `This took too long, so Unlisted stopped it. Start it again. ${ONE_LETTER}`,
+      'app-stopped': `Unlisted was stopped while it did this. Start it again. ${ONE_LETTER}`,
+      upstream:
+        `The removal tool did not finish this. Start it again. ${ONE_LETTER} If it fails again, ask ` +
+        'whoever runs Unlisted.',
+      other:
+        `Something went wrong, and nobody noted what. Start it again. ${ONE_LETTER} If it fails ` +
+        'again, ask whoever runs Unlisted.',
+    });
+  });
+
+  it('is not known for a job from before there were reasons, and that is all it says', () => {
+    expect(whyJobFailed(undefined)).toBe(whyJobFailed('other'));
+  });
+
+  it('says that nothing was sent only when the job never started', () => {
+    const saying = (words: string) =>
+      JOB_FAILURES.filter((each) => whyJobFailed(each).includes(words));
+    expect(saying('nothing was sent')).toEqual(['not-started']);
+    expect(saying('arrive twice')).toEqual(
+      JOB_FAILURES.filter((each) => !['not-started', 'not-allowed', 'folder'].includes(each)),
+    );
+  });
+
+  const folders: Record<PersonFolderProblem, string> = {
+    'unknown-person': 'folder',
+    'never-made': 'folder',
+    'already-made': 'folder',
+    'no-data': 'folder',
+    missing: 'folder',
+    unsafe: 'folder',
+    disk: 'system',
+  };
+  const upstream: Record<UpstreamProblem, string> = {
+    refused: 'upstream',
+    busy: 'upstream',
+    'unreadable-record': 'folder',
+    'other-mail-settings': 'folder',
+    disk: 'system',
+    'no-sandbox': 'system',
+    'not-finished': 'upstream',
+  };
+  it.each<readonly [string, unknown, string]>([
+    ...Object.entries(folders).map(
+      ([problem, reason]) =>
+        [
+          `a folder: ${problem}`,
+          new PersonFolderError(problem as PersonFolderProblem, 'marker', 'this-person'),
+          reason,
+        ] as const,
+    ),
+    ...Object.entries(upstream).map(
+      ([problem, reason]) =>
+        [
+          `upstream: ${problem}`,
+          new UpstreamError(problem as UpstreamProblem, 'marker'),
+          reason,
+        ] as const,
+    ),
+    ['another record', new RecordReplacedError(), 'folder'],
+    ['a mistake in the app', new OutsideGuardedJobError(), 'other'],
+    ['any other error', new Error('marker'), 'other'],
+    ['a text', 'marker', 'other'],
+    ['nothing', undefined, 'other'],
+  ])('comes from what was thrown: %s', (_what, thrown, reason) => {
+    expect(jobFailureOf(thrown)).toBe(reason);
+  });
+
+  it('is never anything that is not in the list', () => {
+    for (const each of JOB_FAILURES) expect(asJobFailure(each)).toBe(each);
+    for (const each of ['Dear Ann', '', 'toString', 5, null, undefined, ['cut-off']]) {
+      expect(asJobFailure(each)).toBe('other');
+    }
+  });
+});

@@ -1,5 +1,5 @@
 import type { JobHandler, JobId, PersonId } from '@unlisted/core';
-import { World, ann, ben, type AppProcess, type Method } from './test-support.js';
+import { TELLING, World, ann, ben, type AppProcess, type Method } from './test-support.js';
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -34,6 +34,8 @@ export interface Plan {
   readonly faults: readonly (Fault | undefined)[];
   /** One more, in the app that starts first. */
   readonly alsoInFirst?: Fault;
+  /** The handler of the first job says that it failed. */
+  readonly firstFails?: boolean;
 }
 
 export interface Result {
@@ -63,7 +65,12 @@ const CALL_ENDS_WITHIN = 5 * SECOND;
  * The handler does what `JobHold` asks for: it makes a call only after a yes from `confirm`. Says
  * which rules were broken on the way, and whether the queue still works afterwards.
  */
-export async function runWithFaults({ apps, faults, alsoInFirst }: Plan): Promise<Result> {
+export async function runWithFaults({
+  apps,
+  faults,
+  alsoInFirst,
+  firstFails = false,
+}: Plan): Promise<Result> {
   const world = new World();
   const broken: string[] = [];
   const reached = new Set<Fault>();
@@ -90,6 +97,11 @@ export async function runWithFaults({ apps, faults, alsoInFirst }: Plan): Promis
     'saved, crash after',
     'confirmed, then lost with the last start, and the app started again',
   );
+  const losesChanges = losesStart || has('confirmed, then lost by the database');
+  // Two apps can find it at the same moment, and an app cannot know what was saved without an answer. The
+  // database makes one message of them.
+  const mayBeToldAgain =
+    apps === 2 || planned.some((fault) => fault !== undefined && TELLING.includes(fault.method));
   const mayRunTwice = losesStart && (apps === 2 || startedAgain);
   const mayOverlap = apps === 2 && (losesStart || has('saved, frozen for 5 minutes'));
 
@@ -118,6 +130,7 @@ export async function runWithFaults({ apps, faults, alsoInFirst }: Plan): Promis
         });
         going.delete(entry);
       }
+      if (firstFails && id === 'job-1') return { outcome: 'failed', failure: 'upstream' };
       complete.add(id);
       return { outcome: 'done' };
     },
@@ -199,6 +212,12 @@ export async function runWithFaults({ apps, faults, alsoInFirst }: Plan): Promis
               return answer;
           }
         };
+        // Such a call is cut off in the end, as Postgres does after 60 seconds. The queue goes on without that.
+        app.whenTelling = (method, send) =>
+          Promise.race([
+            app.interference(method, send),
+            wait(MINUTE).then(() => Promise.reject(new Error('cut off'))),
+          ]);
       },
     });
   };
@@ -221,6 +240,21 @@ export async function runWithFaults({ apps, faults, alsoInFirst }: Plan): Promis
     }
     if (state === 'done' && !complete.has(id as JobId)) {
       broken.push(`${id} counts as done and did not do everything`);
+    }
+  }
+  for (const id of ['job-1', 'job-2', 'job-3']) {
+    const { saved, raised } = await world.reasons(id);
+    const isFailed = (await world.state(id)) === 'failed';
+    if (isFailed !== (saved !== undefined)) broken.push(`${id} has the reason ${String(saved)}`);
+    if (isFailed && raised.length === 0) broken.push(`nobody was told of ${id}`);
+    // Whatever such a database forgot was true for a while, and may have been told.
+    if (losesChanges) continue;
+    if (raised.some((reason) => reason !== saved))
+      broken.push(`${id} was told with another reason`);
+    if (raised.length > 1 && !mayBeToldAgain) broken.push(`${id} was told more than once`);
+    // This says to people that nothing was sent.
+    if (saved === 'not-started' && given.includes(id as JobId)) {
+      broken.push(`${id} ran and counts as never started`);
     }
   }
   await world.queue('job-8', ann);
