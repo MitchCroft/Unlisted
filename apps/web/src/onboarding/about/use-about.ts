@@ -13,6 +13,7 @@ import {
   type PlaceList,
   type PlacesAnswer,
 } from '@unlisted/core';
+import { versionIfSeen, versionOnPage } from '../../server/based-on.js';
 import type { Sent } from '../../server/send.js';
 import { useSaving, useServer } from '../../server/use-server.js';
 import type { Failure } from '../../ui/index.js';
@@ -46,7 +47,6 @@ export interface AboutProps {
   readonly forOther: boolean;
   readonly onSaved: (person: PersonAnswer) => void;
   readonly onWordingChanged: () => void;
-  readonly onLoadNewest: () => void;
 }
 
 /** What somebody has said yes to in a question before it was saved. */
@@ -87,9 +87,12 @@ export interface About {
   readonly startingSet: PersonAnswer['startingSet'];
   readonly workContacts: boolean;
   readonly saving: boolean;
+  /** The newest details are on their way. */
+  readonly loadingNewest: boolean;
   /** What came of saving. */
   readonly said: readonly string[];
-  readonly failure: { readonly failure: Failure; readonly title: string } | undefined;
+  readonly failure:
+    { readonly failure: Failure; readonly title: string; readonly text?: string } | undefined;
   readonly asking: Asking | undefined;
   readonly change: (part: Partial<Typed>) => void;
   readonly changeCountry: (country: string) => void;
@@ -98,14 +101,16 @@ export interface About {
   readonly agree: (yes: boolean) => void;
   readonly save: (yes?: Yes) => void;
   readonly stopAsking: () => void;
-  readonly loadNewest: () => void;
+  /** Puts them in place of what stands in the fields, and then does `onThere`. */
+  readonly loadNewest: (onThere: () => void) => void;
 }
 
 /** What the two parts "About you" and "Your agreement" hold, and how both are saved with one button. */
 export function useAbout(props: AboutProps): About {
   const { personId, person, places, wordings, forOther, onSaved } = props;
   const server = useServer();
-  const { saving, failure, save: work, forget } = useSaving();
+  const { saving: busy, failure, save: work, forget } = useSaving();
+  const [isLoad, setIsLoad] = useState(false);
   const list = useMemo(() => placeListOf(places), [places]);
   const [changed, setChanged] = useState<Typed>();
   const [errors, setErrors] = useState<Errors>({});
@@ -199,10 +204,20 @@ export function useAbout(props: AboutProps): About {
     const placeConfirmed = yes.place === true ? { placeConfirmed: true } : {};
     const outcome: string[] = [];
     let now = person;
-    /** The person is on the page as the server has them now, whatever comes next. */
-    const store = (saved: PersonAnswer) => {
+    /**
+     * The person is on the page as the server has them now, whatever comes next. Not if somebody else has
+     * changed the details: the next save would write over those, and a yes would be for them.
+     */
+    const store = (saved: PersonAnswer): boolean => {
+      if (versionIfSeen(saved, details) === undefined) {
+        // Somebody new has to be known from now on, or they would be added again.
+        if (personId === undefined) onSaved(saved);
+        setAsking({ what: 'changed-since' });
+        return false;
+      }
       now = saved;
       onSaved(saved);
+      return true;
     };
 
     if (now?.details === undefined || !isSameProfile(now.details, details)) {
@@ -214,10 +229,10 @@ export function useAbout(props: AboutProps): About {
             })
           : await server.send(ROUTES.saveDetails, {
               params: { personId: id },
-              body: { basedOn: now?.detailsVersion ?? 0, details, ...placeConfirmed },
+              body: { basedOn: versionOnPage(person), details, ...placeConfirmed },
             });
       if (!sent.ok) return refused(sent, texts.notSaved);
-      store(sent.answer.person);
+      if (!store(sent.answer.person)) return undefined;
       if (sent.answer.backToFewest.length > 0) outcome.push(texts.backToFewest);
       if (sent.answer.mustAgreeAgain && !mayAgree) outcome.unshift(texts.savedForOwner);
     }
@@ -226,17 +241,23 @@ export function useAbout(props: AboutProps): About {
     if (now.displayName !== displayName) {
       const sent = await server.send(ROUTES.saveChoices, { params, body: { displayName } });
       if (!sent.ok) return refused(sent, texts.notSaved);
-      store(sent.answer.person);
+      if (!store(sent.answer.person)) return undefined;
     }
 
     if (mayAgree && isAgreed && (!now.hasConsent || now.givenFor !== givenFor)) {
+      const basedOn = versionIfSeen(now, details);
+      // Without a tick on this page the box only shows an earlier yes, which somebody has ended since.
+      if (basedOn === undefined || tick === undefined) {
+        setAsking({ what: 'changed-since' });
+        return undefined;
+      }
       const wordingId = wordings[givenFor].id;
       const sent = await server.send(ROUTES.agree, {
         params,
-        body: { wordingId, givenFor, basedOn: now.detailsVersion },
+        body: { wordingId, givenFor, basedOn },
       });
       if (!sent.ok) return refused(sent, texts.notAgreedNow);
-      store(sent.answer);
+      if (!store(sent.answer)) return undefined;
       setNewWording(false);
     } else if (mayAgree && !isAgreed && now.hasConsent) {
       if (yes.takeBack !== true) {
@@ -245,7 +266,7 @@ export function useAbout(props: AboutProps): About {
       }
       const sent = await server.send(ROUTES.takeBackConsent, { params });
       if (!sent.ok) return refused(sent, texts.notTakenBack);
-      store(sent.answer);
+      if (!store(sent.answer)) return undefined;
     }
 
     // What was typed while this was going on stays.
@@ -258,6 +279,20 @@ export function useAbout(props: AboutProps): About {
       );
     }
     setSaid(outcome);
+    return undefined;
+  };
+
+  const askNewest = async (onThere: () => void): Promise<Failure | undefined> => {
+    if (personId === undefined) return undefined;
+    const sent = await server.send(ROUTES.person, { params: { personId } });
+    if (!sent.ok) return sent.failure;
+    startOver();
+    setErrors({});
+    setChanged(undefined);
+    setTick(undefined);
+    setChosenFor(undefined);
+    onSaved(sent.answer);
+    onThere();
     return undefined;
   };
 
@@ -283,9 +318,15 @@ export function useAbout(props: AboutProps): About {
     setUp: person?.setUp ?? 'details',
     startingSet: person?.startingSet ?? 'people-search',
     workContacts: person?.workContacts ?? false,
-    saving,
+    saving: busy && !isLoad,
+    loadingNewest: busy && isLoad,
     said,
-    failure: failure === undefined ? undefined : { failure, title: failed ?? texts.notSaved },
+    failure:
+      failure === undefined
+        ? undefined
+        : isLoad
+          ? { failure, title: texts.notLoaded, text: texts.notLoadedText }
+          : { failure, title: failed ?? texts.notSaved },
     asking,
     change,
     changeCountry: (country: string) => {
@@ -305,17 +346,19 @@ export function useAbout(props: AboutProps): About {
     save: (yes = {}) => {
       startOver();
       setErrors({});
-      work(() => saveAll(yes));
+      work(() => {
+        setIsLoad(false);
+        return saveAll(yes);
+      });
     },
     stopAsking: () => {
       setAsking(undefined);
     },
-    loadNewest: () => {
-      startOver();
-      setErrors({});
-      setChanged(undefined);
-      setTick(undefined);
-      props.onLoadNewest();
+    loadNewest: (onThere) => {
+      work(() => {
+        setIsLoad(true);
+        return askNewest(onThere);
+      });
     },
   };
 }

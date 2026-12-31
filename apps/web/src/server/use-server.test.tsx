@@ -10,7 +10,7 @@ import { Server } from './send.js';
 import { ServerContext, useAnswer, useSaving } from './use-server.js';
 import { WhenLoaded } from './when-loaded.js';
 
-function Person(): ReactElement {
+function Person({ onAgain }: { readonly onAgain: (failure?: Failure) => void }): ReactElement {
   const [personId, setPersonId] = useState<string>();
   const person = useAnswer(
     ROUTES.person,
@@ -34,7 +34,7 @@ function Person(): ReactElement {
       </button>
       <button
         onClick={() => {
-          if (person.state === 'there') person.again();
+          if (person.state === 'there') void person.again().then(onAgain);
         }}
       >
         Newest
@@ -51,10 +51,11 @@ async function show() {
   const pretend = new PretendServer(() => new Promise((resolve) => waiting.push(resolve)));
   const server = new Server({ fetch: pretend.fetch, onWhoChanged: vi.fn() });
   await server.send(ROUTES.whoIsSignedIn, {});
+  const onAgain = vi.fn<(failure?: Failure) => void>();
   render(
     <StrictMode>
       <ServerContext value={server}>
-        <Person />
+        <Person onAgain={onAgain} />
       </ServerContext>
     </StrictMode>,
   );
@@ -62,7 +63,7 @@ async function show() {
     fireEvent.click(screen.getByRole('button', { name }));
     await settled();
   };
-  return { pretend, press, waiting };
+  return { pretend, press, waiting, onAgain };
 }
 
 describe('[ui-loading] what a screen loads', () => {
@@ -110,15 +111,35 @@ describe('[ui-loading] what a screen loads', () => {
   });
 
   it('keeps what is there while it asks for the newest, and when that fails', async () => {
-    const { pretend, press } = await show();
+    const { pretend, press, onAgain } = await show();
     await press('Zoe');
     pretend.behave({ kind: 'no-connection' });
     await press('Newest');
+    // Whoever asked has to say it, because the page looks as before.
+    expect(onAgain.mock.calls).toEqual([[{ kind: 'no-answer' }]]);
     expect(screen.getByText('Zoe Example is here')).toBeInTheDocument();
     pretend.behave({ kind: 'works' });
     pretend.world.of(ZOE).person.displayName = 'Zoe Newer';
     await press('Newest');
     expect(screen.getByText('Zoe Newer is here')).toBeInTheDocument();
+    expect(onAgain).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it('keeps the newest when an older answer comes after it, and tells each who asked', async () => {
+    const { pretend, press, waiting, onAgain } = await show();
+    await press('Zoe');
+    pretend.behave({ kind: 'slow', ms: 1 });
+    await press('Newest');
+    await press('Newest');
+    const [older, newer] = waiting;
+    pretend.world.of(ZOE).person.displayName = 'Zoe Newer';
+    newer?.();
+    await settled();
+    pretend.world.of(ZOE).person.displayName = 'Zoe Older';
+    older?.();
+    await settled();
+    expect(screen.getByText('Zoe Newer is here')).toBeInTheDocument();
+    expect(onAgain.mock.calls).toEqual([[undefined], [undefined]]);
   });
 });
 

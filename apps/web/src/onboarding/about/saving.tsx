@@ -14,17 +14,24 @@ export function Saving(props: {
   const { about, top } = props;
   const { asking, failure, said, saving, typed, place, list, stopAsking } = about;
   const loadNewest = () => {
-    document.getElementById(top)?.focus();
-    about.loadNewest();
+    about.loadNewest(() => document.getElementById(top)?.focus());
   };
   return (
     <>
-      {failure === undefined ? null : <Problem failure={failure.failure} title={failure.title} />}
+      {failure === undefined ? null : (
+        <Problem failure={failure.failure} title={failure.title}>
+          {failure.text}
+        </Problem>
+      )}
       {asking?.what === 'changed-since' ? (
         <Note
           kind="warning"
           title={texts.changedSince}
-          actions={<Button onClick={loadNewest}>{texts.loadNewest}</Button>}
+          actions={
+            <Button onClick={loadNewest}>
+              {about.loadingNewest ? texts.loadingNewest : texts.loadNewest}
+            </Button>
+          }
         >
           {texts.changedSinceText}
         </Note>

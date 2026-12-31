@@ -3,7 +3,9 @@ export const texts = {
   loadingWho: 'Unlisted',
   loadingPeople: 'your people',
   signedOut: 'You are not signed in',
-  signedOutLead: 'Sign in to go on. Nothing that was saved is lost.',
+  signedOutLead: 'Sign in to go on.',
+  signedOutSince:
+    'You were signed out while this page was open. What you saved is kept. What was not saved before that is lost. Sign in to go on.',
   lookAgain: 'Look again',
 
   // Whose requests they are

@@ -12,6 +12,11 @@ export function useServer(): Server {
   return server;
 }
 
+/** Gives the failure if it did not work, as `useSaving` takes it, and nothing if it did. */
+export type Again = () => Promise<Failure | undefined>;
+
+const NOTHING_ASKED: Again = () => Promise.resolve(undefined);
+
 /** What a screen shows, and how it is doing. */
 export type Loaded<Answer> =
   | { readonly state: 'loading' }
@@ -20,13 +25,16 @@ export type Loaded<Answer> =
       readonly failure: Failure;
       /** What the server said, if it was the server. */
       readonly error: ErrorAnswer | undefined;
-      readonly again: () => void;
+      readonly again: Again;
     }
   | {
       readonly state: 'there';
       readonly answer: Answer;
-      /** Asks once more. This answer stays until there is a newer one, also when that fails. */
-      readonly again: () => void;
+      /**
+       * Asks once more. This answer stays until there is a newer one, also when that fails. The page then
+       * looks as before, so whoever shows a button for this has to show the failure that comes back.
+       */
+      readonly again: Again;
     };
 
 /**
@@ -40,26 +48,38 @@ export function useAnswer<R extends Route>(
   const server = useServer();
   // As text, because a screen makes a new object each time that it is drawn.
   const question = asks === undefined ? undefined : JSON.stringify(asks);
-  const [count, setCount] = useState(0);
   const [got, setGot] = useState<{ readonly to: string; readonly sent: Sent<AnswerOf<R>> }>();
+  /** Asks the question that the screen has now. */
+  const ask = useRef(NOTHING_ASKED);
   const again = useCallback(() => {
     setGot((before) => (before?.sent.ok === true ? before : undefined));
-    setCount((before) => before + 1);
+    return ask.current();
   }, []);
 
   useEffect(() => {
     if (question === undefined) return;
     const given = new AbortController();
-    void server.send(route, JSON.parse(question) as Asks<R>, given.signal).then((sent) => {
-      if (given.signal.aborted) return;
-      setGot((before) =>
-        !sent.ok && before?.to === question && before.sent.ok ? before : { to: question, sent },
-      );
-    });
+    let asked = 0;
+    let newest = 0;
+    ask.current = async () => {
+      asked += 1;
+      const turn = asked;
+      const sent = await server.send(route, JSON.parse(question) as Asks<R>, given.signal);
+      // An older answer can come after a newer one.
+      if (!given.signal.aborted && turn > newest) {
+        if (sent.ok) newest = turn;
+        setGot((before) =>
+          !sent.ok && before?.to === question && before.sent.ok ? before : { to: question, sent },
+        );
+      }
+      return sent.ok ? undefined : sent.failure;
+    };
+    void ask.current();
     return () => {
       given.abort();
+      ask.current = NOTHING_ASKED;
     };
-  }, [server, route, question, count]);
+  }, [server, route, question]);
 
   // What came for another question is not shown, not even for a moment.
   if (got === undefined || got.to !== question) return { state: 'loading' };

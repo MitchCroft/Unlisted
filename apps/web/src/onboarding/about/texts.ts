@@ -140,8 +140,12 @@ export const texts = {
   notTakenBack: 'Your agreement could not be taken back',
 
   changedSince: 'Somebody else has changed the details in the meantime',
-  changedSinceText: 'Nothing of yours was saved. Load the newest details to see what is there now.',
+  changedSinceText:
+    'This page still shows the older ones, so nothing was agreed to. Load the newest details to see what is there now. They take the place of what you typed here.',
   loadNewest: 'Load the newest details',
+  loadingNewest: 'Loading',
+  notLoaded: 'The newest details could not be loaded',
+  notLoadedText: 'What you typed is still here.',
   alreadyAdded: 'You have added this person already',
   alreadyAddedText: 'There is somebody with the same name and the same email address.',
   openThem: 'Open the set-up of that person',

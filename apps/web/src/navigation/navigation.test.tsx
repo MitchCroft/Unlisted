@@ -25,6 +25,7 @@ describe('[ui-frame] who is signed in', () => {
     await openApp(`/people/${BEN}`, pretend);
     expect(heading('You are not signed in')).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('Ben Example');
+    expect(document.body).not.toHaveTextContent('lost');
     pretend.world.signedIn = true;
     await press('Look again');
     expect(heading('The requests of Ben Example')).toHaveFocus();
@@ -50,6 +51,11 @@ describe('[ui-frame] who is signed in', () => {
     await press('Save');
     expect(heading('You are not signed in')).toBeInTheDocument();
     expect(document.body.innerHTML).not.toContain('Zoe Example');
+    expect(document.body).toHaveTextContent('What was not saved before that is lost.');
+    // Not for good: once somebody has signed in again, nothing is there to be lost.
+    pretend.world.signedIn = true;
+    await press('Look again');
+    expect(screen.getByLabelText('Town or city')).toHaveValue('York');
   });
 
   it('keeps what was typed when the same person has signed in again', async () => {

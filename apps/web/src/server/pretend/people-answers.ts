@@ -4,6 +4,7 @@ import {
   checkMailSettings,
   checkProfile,
   countMoreCompanies,
+  isSameProfile,
   placeListOf,
   wordingAsText,
   type AddsCompanies,
@@ -18,14 +19,25 @@ import { NOW, PLACES, newPerson, run, type PersonWorld } from './world.js';
 const placeOf = (details: PersonProfile | undefined) =>
   PLACES.places.find(({ place }) => place === details?.place);
 
-function saveDetails(of: PersonWorld, given: PersonProfile, placeConfirmed = false): SavedPerson {
+/** In the order of `People.changeProfile`: the same details change nothing, whatever the version. */
+function saveDetails(
+  of: PersonWorld,
+  given: PersonProfile,
+  basedOn: number,
+  placeConfirmed = false,
+): SavedPerson {
   const checked = checkProfile(given, placeListOf(PLACES));
   if (!checked.ok) throw new Refused(400, { problems: checked.problems });
+  const { person } = of;
+  const isDamaged = of.isDamaged === true;
+  if (!isDamaged && person.details && isSameProfile(person.details, checked.profile)) {
+    return { person, mustAgreeAgain: false, backToFewest: [] };
+  }
   if (checked.unclear !== undefined && !placeConfirmed) {
     const details = { unclear: checked.unclear };
     throw new Refused(409, { refusal: { reason: 'confirm-place', details } });
   }
-  const { person } = of;
+  if (basedOn !== (isDamaged ? 0 : person.detailsVersion)) throw refuse('changed-since');
   const mustAgreeAgain = person.hasConsent;
   const isMove = person.details?.place !== checked.profile.place;
   const backToFewest: AddsCompanies[] = [];
@@ -80,7 +92,7 @@ export const peopleAnswers: Answers<
 
   addPerson: ({ world, asks: { body } }) => {
     const of = newPerson(world.newId('person'), body.displayName);
-    const saved = saveDetails(of, body.details, body.placeConfirmed);
+    const saved = saveDetails(of, body.details, 0, body.placeConfirmed);
     world.people.set(of.person.id, of);
     return saved;
   },
@@ -91,9 +103,7 @@ export const peopleAnswers: Answers<
   },
 
   saveDetails: ({ of, asks: { body } }) => {
-    const version = of.isDamaged === true ? 0 : of.person.detailsVersion;
-    if (body.basedOn !== version) throw refuse('changed-since');
-    const saved = saveDetails(of, body.details, body.placeConfirmed);
+    const saved = saveDetails(of, body.details, body.basedOn, body.placeConfirmed);
     of.isDamaged = false;
     return saved;
   },

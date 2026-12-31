@@ -17,7 +17,7 @@ export function WhenLoaded<Answer>(props: {
     if (from.state !== 'failed') return;
     // The button goes away, and the keys have to go on from here.
     place.current?.focus();
-    from.again();
+    void from.again();
   };
   return (
     <div ref={place} tabIndex={-1}>

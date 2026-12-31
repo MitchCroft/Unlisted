@@ -93,12 +93,11 @@ function SetUp(props: {
   const { asked, forOther, title, canGoBack } = props;
   const { peopleChanged } = useAccount();
   const [saved, setSaved] = useState<PersonAnswer>();
-  const [toLoad, setToLoad] = useState(asked);
-  const personId = asked ?? toLoad ?? saved?.id;
+  const personId = asked ?? saved?.id;
 
   const loaded = useAnswer(
     ROUTES.person,
-    toLoad === undefined ? undefined : { params: { personId: toLoad } },
+    asked === undefined ? undefined : { params: { personId: asked } },
   );
   const places = useAnswer(ROUTES.places, {});
   const self = useAnswer(ROUTES.consentWording, { query: { givenFor: 'self' } });
@@ -106,7 +105,7 @@ function SetUp(props: {
 
   const isDamaged = loaded.state === 'failed' && loaded.error?.reason === 'unreadable';
   const needed = [
-    ...(toLoad === undefined || isDamaged || saved !== undefined ? [] : [loaded]),
+    ...(asked === undefined || isDamaged || saved !== undefined ? [] : [loaded]),
     places,
     self,
     guardian,
@@ -129,13 +128,8 @@ function SetUp(props: {
       peopleChanged();
     },
     onWordingChanged: () => {
-      if (self.state === 'there') self.again();
-      if (guardian.state === 'there') guardian.again();
-    },
-    onLoadNewest: () => {
-      setSaved(undefined);
-      setToLoad(personId);
-      if (loaded.state === 'there') loaded.again();
+      if (self.state === 'there') void self.again();
+      if (guardian.state === 'there') void guardian.again();
     },
   });
   const isLoaded = waitsFor === undefined;

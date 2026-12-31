@@ -152,6 +152,64 @@ describe('[consent] test 17: what somebody agrees to', () => {
     expect(outcome()).toBe('Saved, with your agreement.');
   });
 
+  describe('when somebody else changes something while the page is open', () => {
+    const open = async () => {
+      const opened = await openApp(`/people/${ZOE}/set-up`);
+      const { person } = opened.pretend.world.of(ZOE);
+      const consents = () => opened.changes().filter(({ url }) => url.endsWith('/consent'));
+      return { ...opened, person, consents };
+    };
+    const CHANGED = 'Somebody else has changed the details';
+
+    it('is not given for details that were never on the page', async () => {
+      const { person, consents, pretend } = await open();
+      const details = { ...person.details, city: 'Derby' };
+      Object.assign(person, { details, detailsVersion: 4, hasConsent: false });
+      type(NAMES.displayName, 'Zoe');
+      // The second time as well: the page still shows the old details.
+      for (const _ of [1, 2]) {
+        await press('Save');
+        expect(document.body).toHaveTextContent(CHANGED);
+        expect(outcome()).toBe('');
+        expect(consents()).toEqual([]);
+        expect(pretend.world.of(ZOE).person).toMatchObject({ details, hasConsent: false });
+        expect(field(NAMES.displayName)).toHaveValue('Zoe');
+      }
+      await press('Load the newest details');
+      expect(field(NAMES.city)).toHaveValue('Derby');
+      expect(screen.getByRole('checkbox', { name: YES })).not.toBeChecked();
+      await press(YES, 'checkbox');
+      await press('Save');
+      expect(consents().map(({ body }) => body)).toEqual([
+        { wordingId: 'self-1', givenFor: 'self', basedOn: 4 },
+      ]);
+    });
+
+    it('is not given again by a box that nobody ticked, after it was taken back', async () => {
+      const { person, consents } = await open();
+      Object.assign(person, { detailsVersion: 4, hasConsent: false });
+      type(NAMES.displayName, 'Zoe');
+      await press('Save');
+      expect(document.body).toHaveTextContent(CHANGED);
+      expect(consents()).toEqual([]);
+      expect(person.hasConsent).toBe(false);
+    });
+
+    it('a helper does not write over it with the next save either', async () => {
+      const { pretend } = await openApp(`/people/${BEN}/set-up`);
+      fillIn({ name: 'Ben Example' });
+      await press('Save');
+      const { person } = pretend.world.of(BEN);
+      const details = { ...person.details, city: 'Derby' };
+      Object.assign(person, { details, detailsVersion: 2 });
+      type(NAMES.displayName, 'Ben');
+      await press('Save');
+      expect(document.body).toHaveTextContent(CHANGED);
+      await press('Save');
+      expect(person.details).toEqual(details);
+    });
+  });
+
   it('is only for the owner: a helper sees the text, no box, and what happens next', async () => {
     const opened = await openApp(`/people/${BEN}/set-up`);
     expect(screen.queryByRole('checkbox', { name: /I agree/ })).toBeNull();
@@ -344,6 +402,72 @@ describe('[onboarding] saving the details', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it('says so when the newest details cannot be loaded, and keeps what was typed', async () => {
+    const { pretend } = await openApp(`/people/${ZOE}/set-up`);
+    const { person } = pretend.world.of(ZOE);
+    type(NAMES.name, 'Zoe Typed');
+    Object.assign(person, { detailsVersion: 9, details: { ...person.details, city: 'Derby' } });
+    await press('Save');
+    pretend.behave({ kind: 'no-connection' }, 'person');
+    await press('Load the newest details');
+    expect(document.body).toHaveTextContent('The newest details could not be loaded');
+    expect(document.body).toHaveTextContent('What you typed is still here.');
+    expect(field(NAMES.name)).toHaveValue('Zoe Typed');
+    expect(field(NAMES.city)).toHaveValue('York');
+    expect(person.details?.name).toBe('Zoe Example');
+    pretend.behave({ kind: 'works' }, 'person');
+    await press('Load the newest details');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(field(NAMES.name)).toHaveValue('Zoe Example');
+    expect(field(NAMES.city)).toHaveValue('Derby');
+    expect(document.body).not.toHaveTextContent('Somebody else has changed the details');
+  });
+
+  it('keeps the form until the newest details are there, also for somebody just added', async () => {
+    const waiting: (() => void)[] = [];
+    const pretend = new PretendServer(() => new Promise((resolve) => waiting.push(resolve)));
+    pretend.world.people.clear();
+    const opened = await openApp('/', pretend);
+    fillIn();
+    await press('Save');
+    Object.assign(newest(opened) ?? {}, { detailsVersion: 9, displayName: 'Tess Newer' });
+    type(NAMES.city, 'Perth');
+    await press('Save');
+    pretend.behave({ kind: 'slow', ms: 1 }, 'person');
+    await press('Load the newest details');
+    expect(field(NAMES.city)).toHaveValue('Perth');
+    expect(screen.getByRole('button', { name: 'Loading' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    waiting.forEach((go) => {
+      go();
+    });
+    await settled();
+    expect(field(NAMES.city)).toHaveValue('Hobart');
+    expect(field(NAMES.displayName)).toHaveValue('Tess Newer');
+  });
+
+  it('keeps what was typed while it was saving', async () => {
+    const waiting: (() => void)[] = [];
+    const pretend = new PretendServer(() => new Promise((resolve) => waiting.push(resolve)));
+    await openApp(`/people/${ZOE}/set-up`, pretend);
+    type(NAMES.city, 'Leeds');
+    pretend.behave({ kind: 'slow', ms: 1 }, 'saveDetails');
+    await press('Save');
+    type(NAMES.city, 'Leeds North');
+    waiting.forEach((go) => {
+      go();
+    });
+    await settled();
+    expect(pretend.world.of(ZOE).person.details?.city).toBe('Leeds');
+    expect(field(NAMES.city)).toHaveValue('Leeds North');
+    await press('Save');
+    waiting.forEach((go) => {
+      go();
+    });
+    await settled();
+    expect(pretend.world.of(ZOE).person.details?.city).toBe('Leeds North');
+  });
+
   it('leads to somebody who was added already', async () => {
     const { pretend } = await openApp('/people/new');
     pretend.behave(
@@ -399,6 +523,16 @@ describe('[onboarding] saving the details', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Go to the overview' }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(field(NAMES.city)).toHaveValue('Leeds');
+  });
+
+  it('asks before a yes is lost that was only ticked', async () => {
+    const pretend = new PretendServer();
+    pretend.world.of(ZOE).person.hasConsent = false;
+    await openApp(`/people/${ZOE}/set-up`, pretend);
+    await press(YES, 'checkbox');
+    fireEvent.click(screen.getByRole('link', { name: 'Go to the overview' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: YES, hidden: true })).toBeChecked();
   });
 
   it('[isolation-rule-1] offers nothing to change to somebody who may only look', async () => {

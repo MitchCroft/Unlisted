@@ -22,11 +22,13 @@ export function SignedIn(props: {
   };
   const [server] = useState(() => new Server({ fetch: props.fetch, onWhoChanged: askAgain }));
   const [got, setGot] = useState<Sent<WhoIsSignedIn>>();
+  const [wasSignedIn, setWasSignedIn] = useState(false);
 
   useEffect(() => {
     const given = new AbortController();
     void server.send(ROUTES.whoIsSignedIn, {}, given.signal).then((sent) => {
       if (given.signal.aborted) return;
+      if (sent.ok) setWasSignedIn(true);
       // Without an answer nobody knows whether anything has changed.
       setGot((before) => (before?.ok === true && !sent.ok && !isSignedOut(sent) ? before : sent));
     });
@@ -44,10 +46,14 @@ export function SignedIn(props: {
       </ServerContext>
     );
   }
-  if (got !== undefined && isSignedOut(got)) return <SignedOut lookAgain={askAgain} />;
+  if (got !== undefined && isSignedOut(got)) {
+    return <SignedOut wasSignedIn={wasSignedIn} lookAgain={askAgain} />;
+  }
   const again = () => {
     setGot(undefined);
     askAgain();
+    // What went wrong is on the page again if it does.
+    return Promise.resolve(undefined);
   };
   return (
     <DoorFrame>
@@ -74,7 +80,9 @@ function WithPeople(props: {
   const people = useAnswer(ROUTES.people, {});
   if (people.state === 'there') {
     return (
-      <AccountContext value={{ who: props.who, ...people.answer, peopleChanged: people.again }}>
+      <AccountContext
+        value={{ who: props.who, ...people.answer, peopleChanged: () => void people.again() }}
+      >
         {props.children}
       </AccountContext>
     );
@@ -89,11 +97,17 @@ function WithPeople(props: {
 }
 
 /** Stands where the page to sign in will be (#14). The address stays, so signing in leads back to it. */
-function SignedOut({ lookAgain }: { readonly lookAgain: () => void }): ReactElement {
+function SignedOut(props: {
+  /** Then there may have been something on the page that was not saved. */
+  readonly wasSignedIn: boolean;
+  readonly lookAgain: () => void;
+}): ReactElement {
   return (
     <DoorFrame>
-      <PageTitle lead={texts.signedOutLead}>{texts.signedOut}</PageTitle>
-      <Button onClick={lookAgain}>{texts.lookAgain}</Button>
+      <PageTitle lead={props.wasSignedIn ? texts.signedOutSince : texts.signedOutLead}>
+        {texts.signedOut}
+      </PageTitle>
+      <Button onClick={props.lookAgain}>{texts.lookAgain}</Button>
     </DoorFrame>
   );
 }
