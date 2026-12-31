@@ -12,7 +12,7 @@ import {
 import { networkInterfaces, tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { PackageFolderVersionReader } from './installed-version.js';
 import { UPSTREAM_LOCK } from './upstream-lock.js';
 
@@ -70,7 +70,7 @@ describe.skipIf(directory === undefined)(
 
     it(
       'are each missed when one is gone, and seen when one is changed',
-      { timeout: 60_000 },
+      { timeout: LIVE_TEST_LIMIT_MS },
       async () => {
         const files = readdirSync(folder, { recursive: true, withFileTypes: true })
           .filter((entry) => entry.isFile())
