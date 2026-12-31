@@ -57,6 +57,13 @@
       "when": 1798642693453,
       "tag": "0007_stored_replies",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798673064714,
+      "tag": "0008_audit_event_not_changed",
+      "breakpoints": true
     }
   ]
 }
