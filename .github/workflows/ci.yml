@@ -8,12 +8,35 @@ on:
 permissions:
   contents: read
 
+# The jobs run side by side, each on a machine of its own, and `check` at the end says whether all of
+# them passed. A new job belongs in its list, which a test in packages/repo-automation holds. No job keeps
+# a token on disk or saves an npm cache: some run upstream's code, and other workflows, with more rights,
+# would use that cache.
+#
+# Without timeout-minutes, GitHub stops a run that hangs only after 6 hours.
 jobs:
-  check:
+  static:
     runs-on: ubuntu-latest
-    # Without this, GitHub stops a run that hangs only after 6 hours. A run takes 6 to 12 minutes. The last
-    # step may take 30 by itself before its script ends it, and the steps before it take about 4.
-    timeout-minutes: 45
+    # Takes 2 to 3 minutes.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run build -w @unlisted/web
+
+  postgres:
+    runs-on: ubuntu-latest
+    # Takes 3 to 4 minutes.
+    timeout-minutes: 15
     services:
       postgres-16:
         # The digests decide which images run; the versions are for readers. Dependabot does not update them.
@@ -36,19 +59,6 @@ jobs:
           - 127.0.0.1:5433:5432
         options: *postgres-options
     steps:
-      # Only saves time. The last step searches the disk for socket files, which is slow the first time
-      # the disk is read. This reads the same folders in the background, 16 at a time, while the other
-      # steps run. Its output is thrown away, so it cannot change that search, and it does no harm if it
-      # fails or is still running then.
-      - name: Read the disk in advance
-        run: |
-          read_folders() {
-            find / -maxdepth 3 '(' -path /proc -o -path /var -o -path /snap -o -path /usr/local/lib/android ')' -prune \
-              -o -type d -regex '/[^/]*/[^/]*/[^/]*' -print0 | xargs -0 -n 1 -P 16 sh -c 'find "$0" -type s'
-          }
-          read_folders > /dev/null 2>&1 < /dev/null &
-      # The last step runs upstream's code, so this job keeps no token on disk and saves no npm cache:
-      # other workflows, with more rights, would use that cache.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -57,11 +67,7 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run format:check
-      - run: npm run build -w @unlisted/web
-      # These tests need a real server, so they cannot run in the last step, where the network is gone
+      # These tests need a real server, so they cannot run in the job below, where the network is gone
       # and they are skipped. Without a server address they would be skipped here too, so a skipped
       # test, or none at all, fails the step, and so does a server of another version. These are the
       # oldest and newest versions that docs/design.md says are supported: change them together.
@@ -82,6 +88,38 @@ jobs:
         env:
           POSTGRES_MAJOR: 19
           UNLISTED_TEST_POSTGRES_URL: postgres://postgres@127.0.0.1:5433/postgres
+
+  tests:
+    # Which files are in which part is in packages/repo-automation/src/ci/test-parts.ts.
+    strategy:
+      # The other parts go on after one has failed, so that one run shows everything that is wrong.
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    runs-on: ubuntu-latest
+    # Takes 5 to 9 minutes. The last step may take 30 by itself before its script ends it, and the steps
+    # before it take about 1.
+    timeout-minutes: 40
+    steps:
+      # Only saves time. The last step searches the disk for socket files, which is slow the first time
+      # the disk is read. This reads the same folders in the background, 16 at a time, while the other
+      # steps run. Its output is thrown away, so it cannot change that search, and it does no harm if it
+      # fails or is still running then.
+      - name: Read the disk in advance
+        run: |
+          read_folders() {
+            find / -maxdepth 3 '(' -path /proc -o -path /var -o -path /snap -o -path /usr/local/lib/android ')' -prune \
+              -o -type d -regex '/[^/]*/[^/]*/[^/]*' -print0 | xargs -0 -n 1 -P 16 sh -c 'find "$0" -type s'
+          }
+          read_folders > /dev/null 2>&1 < /dev/null &
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci
       # Downloads the exact file named in upstream.lock.json. pip refuses any other hash, and
       # installing a wheel runs none of its code.
       - name: Install the pinned upstream release
@@ -94,6 +132,25 @@ jobs:
       # something that upstream's code put there. (GitHub's own clean-up steps still follow, but use
       # none of them.)
       - name: Test without a network
-        run: bash .github/scripts/without-network.sh npm test
+        run: bash .github/scripts/without-network.sh npm test -- "--shard=$PART/$PARTS"
         env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
           UNLISTED_UPSTREAM_DIR: ${{ runner.temp }}/upstream
+
+  # The rule on the main branch asks for a check with this name. It runs always, because GitHub counts a
+  # skipped one as passed. It takes nothing for a success except the word itself, so a job that failed, was
+  # skipped or was cancelled makes it fail. A job with several parts has one result: a success only if
+  # each part was one.
+  check:
+    if: ${{ always() }}
+    needs: [static, postgres, tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job has passed
+        run: |
+          jq --raw-output 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq --exit-status 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS"
+        env:
+          JOBS: ${{ toJSON(needs) }}
