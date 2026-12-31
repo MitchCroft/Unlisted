@@ -29,6 +29,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** One folder. Messages are only ever added, so sequence numbers never change. */
 export class ImapFolder {
   readonly messages: StoredMessage[] = [];
+  /** A server never gives a number twice, also after its message is gone. */
+  private added = 0;
 
   constructor(
     readonly name: string,
@@ -36,7 +38,7 @@ export class ImapFolder {
   ) {}
 
   get nextUid(): number {
-    return FIRST_UID + this.messages.length;
+    return FIRST_UID + this.added;
   }
 
   get largestUid(): number {
@@ -51,6 +53,11 @@ export class ImapFolder {
       uid: this.nextUid,
       seen: false,
     });
+    this.added += 1;
+  }
+
+  empty(): void {
+    this.messages.length = 0;
   }
 }
 

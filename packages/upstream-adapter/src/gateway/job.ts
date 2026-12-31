@@ -24,6 +24,7 @@ import { codeOf } from '../state/state-file.js';
 import { MailStop } from './failures.js';
 import { mailServersIn } from './mail-servers.js';
 import { mailVariables } from './mail-variables.js';
+import { settleCopy } from './record-copy.js';
 import { WatchedCalls, type FolderSession } from './watched-calls.js';
 
 /** What the real gateway works with. */
@@ -146,6 +147,9 @@ export class PersonJob {
    * Upstream does not start from a record that the app cannot read. It refuses a damaged one itself,
    * but a file without its requests, or only the copy of an earlier save, is a new person to it.
    *
+   * What a mailbox check left behind that was cut off with the app is dealt with first, so no letter goes
+   * while there is a copy of the record from before it.
+   *
    * It is also never called while the folder has mail settings of upstream's own.
    *
    * `UpstreamRuns` is told of each call, and has heard of the last one when this settles.
@@ -161,6 +165,8 @@ export class PersonJob {
     this.calls = calls;
     try {
       if (!this.stop.aborted) {
+        const { failed } = await settleCopy(this.folder, this.logger);
+        if (failed !== undefined) throw failed;
         await readUpstreamRecord(home);
         await refuseOtherMailSettings(home);
       }

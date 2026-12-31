@@ -42,6 +42,7 @@ A job may start only by changing the value to its own, and only from the value t
 | The same, and the look right before a call finds it                                                                                                     | Fails, and that call is not made                 | Starts as soon as it is back                                            |
 | The same, after the last look                                                                                                                           | Ends as it would                                 | Starts as soon as it is back                                            |
 | The app goes on, and the job is told to stop, or upstream crashes or takes too long                                                                     | Counts as failed                                 | Starts                                                                  |
+| A mailbox check leaves a record that cannot be used, and the app puts back the one from before it ([decision 0016](0016-record-put-back.md))            | Ends, and says so                                | Starts                                                                  |
 | The person is deleted during the job                                                                                                                    | Is deleted with the person                       | There is none                                                           |
 
 **A call that is not made counts as one that was not made.** Sending and reading mail give most failures as a result, and that has to be right here too. Refused before the first letter, sending throws the reason, because nothing was tried. Refused later, the result has all that went until then and says that nothing else can have gone (`mayHaveGone: 'none'`). Reading throws the reason when the mailbox was not opened. What a call did is told from the record that the look right after it saw. A copy that is put there a moment later does not change it.
@@ -65,6 +66,8 @@ The rule of decision 0011 only chooses these words. Whether a job starts depends
 
 - It is refused while a job of the person waits or runs. Those that wait fail by themselves within seconds. So no approval from before is left when the folder is accepted. Every later send needs an approval of the letters that wait then (#178).
 - It also works when the record is gone. The person then starts again from nothing, and every company is written to again. The screen has to say so.
+
+**One older record is put back by the app itself:** the one from right before a mailbox check, when the check has left one that cannot be used. The app itself sends no letter between the two, and it puts nothing back when something else has saved the record in between. [Decision 0016](0016-record-put-back.md) has the rules, and one rare case that the owner has accepted.
 
 **What this does not see.** Both are in the list of what to look at again (#384).
 
