@@ -12,18 +12,12 @@ import {
   type RouteShorthandOptions,
 } from 'fastify';
 import { ProblemError, asAccountId } from '@unlisted/core';
-import {
-  FakeAccessRepository,
-  FakeClock,
-  FakeJobRepository,
-  FakeTimers,
-  RecordingLogger,
-  SequentialIdGenerator,
-} from '@unlisted/testing';
+import { RecordingLogger } from '@unlisted/testing';
 import { buildApp } from '../app.js';
 import { compose } from '../compose.js';
 import { loadConfig } from '../config.js';
-import { nobodySignedIn, type ActorSource } from './access/access-gate.js';
+import { fakeAdapters, nobodySignedIn, origin, signedInAs } from '../test-support.js';
+import type { ActorSource } from './access/access-gate.js';
 import { describeError } from './errors.js';
 
 /** Stands for anything private: a stored value, SQL, a secret or what the person sent. */
@@ -40,12 +34,8 @@ function setup(actorSource: ActorSource = nobodySignedIn, logger = new Recording
   });
   const app = buildApp(
     compose(config, {
-      clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
+      ...fakeAdapters(),
       logger,
-      ids: new SequentialIdGenerator(),
-      timers: new FakeTimers(),
-      jobRepository: new FakeJobRepository(),
-      accessRepository: new FakeAccessRepository(),
       actorSource,
     }),
   );
@@ -351,7 +341,12 @@ describe('[error-replies] input that fails its check', () => {
     async (_name, { schema }, sent, message) => {
       const { app, logger } = setup();
       app.post('/thing', { ...open, schema: { body: schema } }, () => 'x');
-      const response = await app.inject({ method: 'POST', url: '/thing', payload: sent });
+      const response = await app.inject({
+        method: 'POST',
+        url: '/thing',
+        headers: { origin },
+        payload: sent,
+      });
       expect(response.json()).toEqual({ statusCode: 400, error: 'Bad Request', message });
       expect(response.statusCode).toBe(400);
       expect(everythingIn(response)).not.toContain(MARKER);
@@ -407,7 +402,7 @@ describe('[error-replies] a request that cannot be read', () => {
     const response = await app.inject({
       method: 'POST',
       url: '/thing',
-      headers: { 'content-type': type },
+      headers: { origin, 'content-type': type },
       payload,
     });
     expect(response.statusCode).toBe(statusCode);
@@ -829,11 +824,11 @@ describe('[error-replies] a failure once the answer is on its way', () => {
 
   const get = `GET /thing/${MARKER} HTTP/1.1\r\nhost: localhost\r\n\r\n`;
   const post =
-    `POST /thing/${MARKER} HTTP/1.1\r\nhost: localhost\r\n` +
+    `POST /thing/${MARKER} HTTP/1.1\r\nhost: localhost\r\norigin: ${origin}\r\n` +
     'content-type: application/json\r\ncontent-length: 2\r\n\r\n""';
   /** The first part of an upload whose rest never comes. */
   const halfAnUpload =
-    `POST /thing/${MARKER} HTTP/1.1\r\nhost: localhost\r\n` +
+    `POST /thing/${MARKER} HTTP/1.1\r\nhost: localhost\r\norigin: ${origin}\r\n` +
     `content-type: application/octet-stream\r\ncontent-length: 100000\r\n\r\n${MARKER}`;
 
   /**
@@ -1535,6 +1530,7 @@ describe('[error-replies] a failure once the answer is on its way', () => {
     try {
       const response = await fetch(`${address}/thing/${MARKER}`, {
         method: 'POST',
+        headers: { origin },
         body: 'made-up',
       });
       expect([response.status, await response.json()]).toEqual([500, wentWrong]);
@@ -1768,7 +1764,7 @@ describe('[error-replies] a failure once the answer is on its way', () => {
     try {
       // In one piece, so that the limit cannot pass before the body is there.
       socket.write(
-        'POST /thing HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n' +
+        `POST /thing HTTP/1.1\r\nhost: localhost\r\norigin: ${origin}\r\nconnection: close\r\n` +
           'content-type: application/json\r\ncontent-length: 2\r\n\r\n""',
       );
       const answer = (await socket.toArray()).join('');
@@ -1812,7 +1808,8 @@ describe('[error-replies] a failure once the answer is on its way', () => {
           method === 'POST'
             ? 'content-type: application/json\r\ncontent-length: 2\r\n\r\n""'
             : '\r\n';
-        socket.write(`${method} /thing HTTP/1.1\r\nhost: localhost\r\n${body}`);
+        const start = `${method} /thing HTTP/1.1\r\nhost: localhost\r\norigin: ${origin}\r\n`;
+        socket.write(start + body);
         await new Promise((resolve) => socket.once('close', resolve));
         await closed;
         await wait(30);
@@ -1868,9 +1865,7 @@ describe('[error-replies] a failure once the answer is on its way', () => {
 });
 
 describe('[error-replies] the refusals of the access check', () => {
-  const user: ActorSource = {
-    actorFor: () => Promise.resolve({ accountId: asAccountId('someone'), role: 'user' }),
-  };
+  const user = signedInAs({ accountId: asAccountId('someone'), role: 'user' });
   const broken: ActorSource = { actorFor: () => Promise.reject(queryError()) };
   const person = '/people/00000000-0000-4000-8000-000000000000';
 
@@ -1895,9 +1890,7 @@ describe('[error-codes] a failure while the server answers', () => {
   /** Has a code of its own. Its message is for the log of a start, not for an answer. */
   const problem = (statusCode?: number) =>
     Object.assign(new ProblemError('START-07', MARKER), { statusCode });
-  const someone: ActorSource = {
-    actorFor: () => Promise.resolve({ accountId: asAccountId('someone'), role: 'user' }),
-  };
+  const someone = signedInAs({ accountId: asAccountId('someone'), role: 'user' });
   const signedIn = { config: { access: 'signed-in' } } as const;
 
   /** What the person and the log get to know. The status and the other words never change. */

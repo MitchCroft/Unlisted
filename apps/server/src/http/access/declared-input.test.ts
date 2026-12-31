@@ -1,16 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import {
-  FakeAccessRepository,
-  FakeClock,
-  FakeJobRepository,
-  FakeTimers,
-  RecordingLogger,
-  SequentialIdGenerator,
-} from '@unlisted/testing';
 import { buildApp } from '../../app.js';
 import { compose } from '../../compose.js';
 import { loadConfig } from '../../config.js';
+import { fakeAdapters, origin } from '../../test-support.js';
 
 const open = { config: { access: 'public' } } as const;
 const text = { type: 'string' };
@@ -29,12 +22,7 @@ function setup() {
   });
   const app = buildApp(
     compose(config, {
-      clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
-      logger: new RecordingLogger(),
-      ids: new SequentialIdGenerator(),
-      timers: new FakeTimers(),
-      jobRepository: new FakeJobRepository(),
-      accessRepository: new FakeAccessRepository(),
+      ...fakeAdapters(),
     }),
   );
   return { app, handler: vi.fn((_request: { body: unknown; query: unknown }) => 'x') };
@@ -81,6 +69,7 @@ describe('[isolation-rule-1] a request with input the route does not declare is 
     const response = await app.inject({
       method: 'POST',
       url: `/thing${query}`,
+      headers: { origin },
       ...(payload && { payload }),
     });
     expect(response.statusCode).toBe(400);
@@ -90,8 +79,13 @@ describe('[isolation-rule-1] a request with input the route does not declare is 
   it.each(['GET', 'HEAD', 'DELETE'] as const)('a query or a body on %s', async (method) => {
     const { app, handler } = setup();
     app.route({ method, url: '/thing', ...open, handler });
-    const query = await app.inject({ method, url: '/thing?path=x' });
-    const body = await app.inject({ method, url: '/thing', payload: { path: 'x' } });
+    const query = await app.inject({ method, url: '/thing?path=x', headers: { origin } });
+    const body = await app.inject({
+      method,
+      url: '/thing',
+      headers: { origin },
+      payload: { path: 'x' },
+    });
     expect([query.statusCode, body.statusCode]).toEqual([400, 400]);
     expect(handler).not.toHaveBeenCalled();
   });
@@ -104,7 +98,7 @@ describe('[isolation-rule-1] a request with input the route does not declare is 
     try {
       const response = await fetch(`${address}/thing`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { origin, 'content-type': 'application/json' },
         body: new Blob(['{ not json']).stream(),
         duplex: 'half',
       });
@@ -128,9 +122,10 @@ describe('[isolation-rule-1] a request with input the route does not declare is 
     const { app, handler } = setup();
     app.post('/none', open, handler);
     app.post('/both', { ...open, schema: withSchema }, handler);
-    expect((await app.inject({ method: 'POST', url: '/none' })).statusCode).toBe(200);
+    const post = { method: 'POST', headers: { origin } } as const;
+    expect((await app.inject({ ...post, url: '/none' })).statusCode).toBe(200);
     const url = '/both?page=1';
-    const both = await app.inject({ method: 'POST', url, payload: { name: 'a' } });
+    const both = await app.inject({ ...post, url, payload: { name: 'a' } });
     expect(both.statusCode).toBe(200);
     expect(handler.mock.calls[1]?.[0]).toMatchObject({ query: { page: '1' }, body: { name: 'a' } });
   });
@@ -191,7 +186,9 @@ describe('[isolation-rule-1] a route may ignore query fields it does not know', 
     };
     app.post('/thing', { ...ignoring, schema }, handler);
     const send = (url: string, body: object) =>
-      app.inject({ method: 'POST', url, payload: body }).then((response) => response.statusCode);
+      app
+        .inject({ method: 'POST', url, headers: { origin }, payload: body })
+        .then((response) => response.statusCode);
     expect(await send('/thing?page=1&other=x', { name: 'a' })).toBe(200);
     expect(await send(`/thing${query}`, payload ?? { name: 'a' })).toBe(400);
     expect(handler).toHaveBeenCalledOnce();
@@ -200,7 +197,12 @@ describe('[isolation-rule-1] a route may ignore query fields it does not know', 
   it('but still refuses any body if it declares none', async () => {
     const { app, handler } = setup();
     app.post('/thing', ignoring, handler);
-    const response = await app.inject({ method: 'POST', url: '/thing', payload: { path: 'x' } });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/thing',
+      headers: { origin },
+      payload: { path: 'x' },
+    });
     expect(response.statusCode).toBe(400);
     expect(handler).not.toHaveBeenCalled();
   });

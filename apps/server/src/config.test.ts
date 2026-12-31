@@ -1,4 +1,4 @@
-import { ProblemError } from '@unlisted/core';
+import { ProblemError, ROUTES, checkShape } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import { loadConfig, type Environment, type FileReader } from './config.js';
 
@@ -207,11 +207,16 @@ describe('[deployment] BASE_URL is a host name of its own', () => {
     ['https://unlisted.example.org:443', 'https://unlisted.example.org'],
     ['https://unlisted.example.org:8443/', 'https://unlisted.example.org:8443'],
     ['http://localhost:3000', 'http://localhost:3000'],
-    ['http://192.0.2.10:3000', 'http://192.0.2.10:3000'],
-    ['http://[2001:db8::10]:3000', 'http://[2001:db8::10]:3000'],
   ])('uses %j as %j', (written, used) => {
     expect(accepted({ BASE_URL: written }).baseUrl).toBe(used);
   });
+
+  it.each(['http://192.0.2.10:3000', 'http://[2001:db8::10]:3000', 'http://unlisted.example.org'])(
+    'uses %j as it is, when signing in over http is allowed',
+    (written) => {
+      expect(accepted({ BASE_URL: written, ALLOW_HTTP_SIGN_IN: 'true' }).baseUrl).toBe(written);
+    },
+  );
 
   it.each([
     'https://unlisted.example.org/made-up',
@@ -249,6 +254,151 @@ describe('[deployment] BASE_URL is a host name of its own', () => {
         'name of its own, so it cannot be under a path',
     );
   });
+});
+
+describe('[session-cookie] signing in without encryption', () => {
+  const NOT_SET = [undefined, '', '  ', 'false'];
+  const isWithout = (address: string, allowed?: string): boolean =>
+    loadConfig({ ...base, SECRET_KEY: key, BASE_URL: address, ALLOW_HTTP_SIGN_IN: allowed })
+      .isSignInWithoutEncryption;
+
+  it.each([
+    'https://unlisted.example.org',
+    'https://192.0.2.10:3000',
+    'https://localhost',
+    // What a browser sends to this computer itself goes over no network.
+    'http://localhost:3000',
+    'http://LOCALHOST',
+    'http://127.0.0.1:3000',
+    'http://127.8.9.10',
+    'http://127.1:3000',
+    'http://[::1]:3000',
+  ])('never happens at %s, whatever the setting says', (address) => {
+    for (const allowed of [...NOT_SET, 'true']) expect(isWithout(address, allowed)).toBe(false);
+  });
+
+  it.each([
+    'http://unlisted.example.org',
+    'http://192.0.2.10:3000',
+    // At home too, others can listen: a guest in the Wi-Fi, or a device that somebody has taken over.
+    'http://10.0.0.5',
+    'http://172.16.0.5:3000',
+    'http://192.168.1.20:3000',
+    'http://169.254.10.20',
+    'http://100.64.0.5',
+    'http://[fd00::10]:3000',
+    'http://[fe80::10]',
+    'http://unlisted.local',
+    'http://0.0.0.0:3000',
+    'http://[2001:db8::10]',
+    'http://localhost.example.org',
+    'http://127.0.0.1.example.org',
+    'http://localhost.',
+    'http://app.localhost',
+    'http://[::ffff:127.0.0.1]',
+  ])('happens at %s only when the operator has allowed it', (address) => {
+    for (const allowed of NOT_SET) {
+      expect(() => isWithout(address, allowed)).toThrow(
+        expect.objectContaining({
+          problemCode: 'START-25',
+          message: expect.stringContaining('ALLOW_HTTP_SIGN_IN') as unknown,
+        }) as Error,
+      );
+    }
+    expect(isWithout(address, 'true')).toBe(true);
+  });
+
+  it.each(['True', 'yes', '1', 'on', '"true"', 'true false', 'made-up'])(
+    'is refused with the setting %j, also with https',
+    (allowed) => {
+      const message =
+        'ALLOW_HTTP_SIGN_IN must be true or false, in small letters and without quotes. Leave it out ' +
+        'for false';
+      expectRefused({ ALLOW_HTTP_SIGN_IN: allowed }, message);
+      expectRefused({ ALLOW_HTTP_SIGN_IN: allowed, BASE_URL: 'http://192.0.2.10' }, message);
+    },
+  );
+});
+
+describe('[first-run] SETUP_TOKEN', () => {
+  const code = 'made-up-code-of-the-operator';
+
+  it('is not set unless somebody sets it', () => {
+    expect(accepted({}).setupToken).toBeUndefined();
+    expect(accepted({ SETUP_TOKEN: '', SETUP_TOKEN_FILE: '' }).setupToken).toBeUndefined();
+  });
+
+  it('comes from the setting or from a file, without the line break at the end', () => {
+    expect(accepted({ SETUP_TOKEN: code }).setupToken?.reveal()).toBe(code);
+    const env = { ...base, SECRET_KEY: key, SETUP_TOKEN_FILE: '/run/secrets/code' };
+    const config = loadConfig(env, (path) => {
+      expect(path).toBe('/run/secrets/code');
+      return `${code}\n`;
+    });
+    expect(config.setupToken?.reveal()).toBe(code);
+  });
+
+  it('shows nowhere when the settings are printed', () => {
+    const { setupToken } = accepted({ SETUP_TOKEN: code });
+    expect(JSON.stringify({ setupToken })).not.toContain(code);
+  });
+
+  it.each(['short', 'x'.repeat(15), `${'x'.repeat(15)}  `, '   '])(
+    'is refused when it is as short as %j, without repeating it',
+    (value) => {
+      expectRefused(
+        { SETUP_TOKEN: value },
+        'SETUP_TOKEN must have at least 16 characters, because whoever has it can make themselves the ' +
+          'admin. Leave it out, and the app makes one and shows it in its log',
+      );
+    },
+  );
+
+  it('is refused when it is longer than the page to set up takes, without repeating it', () => {
+    const page = { displayName: 'Ann Example', email: 'ann@example.org', password: 'made-up' };
+    const canBeTyped = (typed: string): boolean =>
+      checkShape(ROUTES.makeFirstAdmin.body, { ...page, code: typed }).ok;
+    // Counted as that check does: a letter that needs two places in memory is one.
+    for (const letter of ['x', '\u{1F600}']) {
+      const longest = letter.repeat(200);
+      expect(canBeTyped(longest)).toBe(true);
+      expect(accepted({ SETUP_TOKEN: ` ${longest}\n` }).setupToken?.reveal()).toBe(longest);
+      expect(canBeTyped(longest + letter)).toBe(false);
+      expectRefused(
+        { SETUP_TOKEN: longest + letter },
+        'SETUP_TOKEN can have at most 200 characters, because the page to make the first admin takes ' +
+          'no more. Leave it out, and the app makes one and shows it in its log',
+      );
+    }
+  });
+});
+
+describe('[sessions] how long somebody stays signed in', () => {
+  const HOUR = 60 * 60_000;
+
+  it('is 7 days without use and 30 days in all, unless it is set', () => {
+    expect(accepted({}).sessionLimits).toEqual({ idleMs: 168 * HOUR, absoluteMs: 720 * HOUR });
+    expect(accepted({ SESSION_IDLE_HOURS: '', SESSION_MAX_HOURS: ' ' }).sessionLimits).toEqual(
+      accepted({}).sessionLimits,
+    );
+  });
+
+  it('is what the two settings say, in hours', () => {
+    const { sessionLimits } = accepted({ SESSION_IDLE_HOURS: '1', SESSION_MAX_HOURS: ' 8760 ' });
+    expect(sessionLimits).toEqual({ idleMs: HOUR, absoluteMs: 8760 * HOUR });
+  });
+
+  it.each(['0', '-1', '1.5', '8761', '99999', '1e3', '012', '7 days', '"24"', 'never'])(
+    'is refused as %j',
+    (hours) => {
+      for (const name of ['SESSION_IDLE_HOURS', 'SESSION_MAX_HOURS']) {
+        expectRefused(
+          { [name]: hours },
+          `${name} must be a whole number of hours from 1 to 8760, without quotes`,
+        );
+      }
+    },
+  );
 });
 
 describe('[abuse-limits] TRUSTED_PROXIES', () => {
@@ -396,6 +546,12 @@ describe('[error-codes] a start with a wrong setting names its code', () => {
       'a file that a job could read',
       { JOB_ISOLATION: 'weaker', SECRET_KEY_FILE: '/x' },
     ],
+    ['START-25', 'an address without https', { BASE_URL: 'http://unlisted.example.org' }],
+    ['START-27', 'an unknown word for signing in', { ALLOW_HTTP_SIGN_IN: 'yes' }],
+    ['START-28', 'a code that is short', { SETUP_TOKEN: 'short' }],
+    ['START-28', 'a code that is long', { SETUP_TOKEN: 'x'.repeat(201) }],
+    ['START-02', 'a file for the code that is not there', { SETUP_TOKEN_FILE: '/x' }],
+    ['START-29', 'no number of hours', { SESSION_IDLE_HOURS: 'a week' }],
   ])('%s for %s', (problemCode, _what, env) => {
     let thrown: unknown;
     try {
@@ -451,6 +607,7 @@ describe('[isolation-rule-5] what jobs get from the environment of the app', () 
       SECRET_KEY: key,
       DATABASE_URL: databaseAddress,
       ...all,
+      SETUP_TOKEN: 'made-up-code-of-the-operator',
       PGPASSWORD: 'made-up',
       LD_PRELOAD: 'made-up',
     });
@@ -536,6 +693,12 @@ describe('[isolation-rule-6] with weaker protection, a job could read a file wit
       'the address of the database',
     ],
     ['both', { ...keyFile, ...databaseFile }, 'SECRET_KEY', 'the key'],
+    [
+      'the code for the first admin',
+      { SETUP_TOKEN_FILE: '/made-up-marker/code', SECRET_KEY: key },
+      'SETUP_TOKEN',
+      'the code for the first admin',
+    ],
   ])('so the app does not start with %s in one, and says what to change', (_, env, name, what) => {
     const refused = failure({ ...weaker, ...env }, inFiles);
     expect(refused).toMatchObject({ problemCode: 'START-23' });

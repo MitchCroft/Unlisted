@@ -1,4 +1,3 @@
-import { describe, expect, it } from 'vitest';
 import {
   ROUTES,
   asAccountId,
@@ -7,45 +6,31 @@ import {
   type Actor,
   type Route,
 } from '@unlisted/core';
-import {
-  FakeAccessRepository,
-  FakeClock,
-  FakeJobRepository,
-  FakeTimers,
-  RecordingLogger,
-  SequentialIdGenerator,
-} from '@unlisted/testing';
+import { FakeAccessRepository } from '@unlisted/testing';
+import { describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
 import { compose } from '../compose.js';
-import { loadConfig } from '../config.js';
+import { as, fakeAdapters, fakeApp, signedInAs } from '../test-support.js';
 
 const PERSON = '3f0c1b52-7d7e-4a55-9a0e-1c2d3e4f5a6b';
 const owner: Actor = { accountId: asAccountId('owner'), role: 'user' };
 
-/** The real app with every shared route, as a feature adds one. Each answers with what it was given. */
+/** The real app with every shared route. Those that no feature has added yet answer with what they were given. */
 async function started() {
-  const config = loadConfig({
-    BASE_URL: 'http://localhost:3000',
-    DATA_ROOT: '/tmp/unlisted-test',
-    SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
-  });
   const accessRepository = new FakeAccessRepository().addPerson(
     asPersonId(PERSON),
     owner.accountId,
   );
   const app = buildApp(
-    compose(config, {
-      clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
-      logger: new RecordingLogger(),
-      ids: new SequentialIdGenerator(),
-      timers: new FakeTimers(),
-      jobRepository: new FakeJobRepository(),
+    compose(fakeApp().container.config, {
+      ...fakeAdapters(),
       accessRepository,
-      actorSource: { actorFor: () => Promise.resolve(owner) },
+      actorSource: signedInAs(owner),
     }),
   );
   const routes: readonly Route[] = Object.values(ROUTES);
   for (const { method, url, access, body, query } of routes) {
+    if (app.hasRoute({ method, url })) continue;
     app.route({
       method,
       url,
@@ -64,7 +49,11 @@ async function started() {
 describe('[http-messages] the shared routes on the real server', () => {
   it('[isolation-rule-2] all pass the start-up check of routes', async () => {
     const app = await started();
-    expect(app.declaredRoutes.length).toBeGreaterThan(Object.keys(ROUTES).length);
+    // Also those that a feature has added by itself: anybody else who may call one is a mistake.
+    const declared = app.declaredRoutes.map(({ method, url, access }) => ({ method, url, access }));
+    for (const { method, url, access } of Object.values(ROUTES) as readonly Route[]) {
+      expect(declared).toContainEqual({ method, url, access });
+    }
     await app.close();
   });
 
@@ -76,7 +65,7 @@ describe('[http-messages] the shared routes on the real server', () => {
   ])('take or refuse %s as the check does', async (_, payload, statusCode) => {
     const app = await started();
     const url = `/api/people/${PERSON}/choices`;
-    const response = await app.inject({ method: 'PUT', url, payload });
+    const response = await app.inject({ method: 'PUT', url, payload, headers: as(owner) });
     expect(response.statusCode).toBe(statusCode);
     expect(checkShape(ROUTES.saveChoices.body, payload).ok).toBe(statusCode === 200);
     await app.close();

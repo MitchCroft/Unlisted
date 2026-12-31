@@ -4,6 +4,7 @@ import type { Secret } from '../credentials/secret.js';
 import { asAccountId, type AccountId } from '../ids.js';
 import type { AccountRole } from '../ports/access-repository.js';
 import type {
+  Account,
   AccountChanged,
   AccountRepository,
   WaysToSignIn,
@@ -64,6 +65,11 @@ const invalid = (problems: readonly AccountProblem[]): Invalid => ({
  */
 export class Accounts {
   constructor(private readonly parts: AccountsParts) {}
+
+  /** For somebody who is signed in, to show them their own account. It does not check who asks. */
+  find(accountId: AccountId): Promise<Account | undefined> {
+    return this.parts.repository.find(accountId);
+  }
 
   /** An account with a password. */
   async add(by: Actor, typed: NewLogin, role: AccountRole): Promise<AddAccountResult> {

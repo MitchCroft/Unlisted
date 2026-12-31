@@ -28,7 +28,7 @@ export class SqliteSessionRepository implements SessionRepository {
     passwordHash?: string,
     over?: SessionsOver,
   ): Promise<boolean> {
-    const { tokenHash, accountId, method } = added;
+    const { tokenHash, accountId, method, replaces } = added;
     return new Promise((resolve) => {
       // No other process can write in between, so the account is still as it was looked at.
       const isAdded = this.db.transaction(
@@ -53,6 +53,11 @@ export class SqliteSessionRepository implements SessionRepository {
           tx.insert(session)
             .values({ tokenHash, accountId, method, startedAt: now, lastSeenAt: now })
             .run();
+          if (replaces !== undefined) {
+            tx.delete(session)
+              .where(and(eq(session.tokenHash, replaces), eq(session.accountId, accountId)))
+              .run();
+          }
           // Never the new one, whatever the times of the others are.
           const surplus = tx
             .select({ tokenHash: session.tokenHash })

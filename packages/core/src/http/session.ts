@@ -3,6 +3,7 @@ import { object, text } from './shape.js';
 import {
   DOOR_ADDRESS,
   FIRST_ADMIN_ADDRESS,
+  LONGEST_SETUP_CODE,
   SESSION_ADDRESS,
   type Door,
   type WhoIsSignedIn,
@@ -32,6 +33,6 @@ export const sessionRoutes = {
     method: 'POST',
     url: FIRST_ADMIN_ADDRESS,
     access: 'public',
-    body: object({ code: text(200), displayName: text(200), email, password }),
+    body: object({ code: text(LONGEST_SETUP_CODE), displayName: text(200), email, password }),
   }),
 } as const;
