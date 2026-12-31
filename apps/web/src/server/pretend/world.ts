@@ -463,6 +463,8 @@ const channels = (): readonly ChannelAnswer[] => [
 export class World {
   signedIn = true;
   needsFirstAdmin = false;
+  takesPasswords = true;
+  needsHttps = false;
   accountId = 'account-1';
   displayName = 'Zoe';
   readonly people = new Map([

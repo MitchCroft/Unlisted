@@ -80,7 +80,7 @@ If `message` is `Unlisted server crashed, because nothing caught an error`, the 
 
 ### ADDRESS-01: Unlisted is opened at another address than the one in BASE_URL
 
-**What it means.** Somebody has tried to sign in, or to change something, from a page at another address than `BASE_URL`. Unlisted refuses that, because another website could be behind it. Looking at pages works at any address, so it can seem that only signing in is broken.
+**What it means.** Somebody has tried to sign in, or to change something, from a page at another address than `BASE_URL`. Unlisted refuses that, because another website could be behind it. Looking at pages works at any address, so it can seem that only signing in is broken. If `BASE_URL` begins with `https://` and the page was opened with `http://`, the page says so by itself and asks for no password.
 
 `https://` and `http://` are different here, and so are two ports, and a name and the IP address behind it. The log says it once an hour at most.
 

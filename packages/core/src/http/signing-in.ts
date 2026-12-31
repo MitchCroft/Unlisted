@@ -27,6 +27,11 @@ export interface Door {
   /** No admin has a password, so the first one is made with the code from the log. */
   readonly needsFirstAdmin: boolean;
   readonly takesPasswords: boolean;
+  /**
+   * The app is set to an https address. A page that was opened over http must not take a password then: the
+   * server would refuse it, but others in the network could have read it on its way.
+   */
+  readonly needsHttps: boolean;
 }
 
 export interface WhoIsSignedIn {
@@ -53,6 +58,8 @@ export type SignInRefusal =
   | { readonly reason: 'wrong-login'; readonly details: Readonly<Record<string, never>> }
   /** Too many tries. The header `Retry-After` has the same number. */
   | { readonly reason: 'wait'; readonly details: { readonly seconds: number } }
+  /** Nobody signs in with a password here. */
+  | { readonly reason: 'passwords-off'; readonly details: Readonly<Record<string, never>> }
   | { readonly reason: 'wrong-code'; readonly details: Readonly<Record<string, never>> }
   /** An admin has a password already, or nobody signs in with one. */
   | { readonly reason: 'nothing-to-set-up'; readonly details: Readonly<Record<string, never>> };

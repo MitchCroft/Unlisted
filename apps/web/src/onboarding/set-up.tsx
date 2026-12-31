@@ -6,6 +6,8 @@ import {
   type PersonAnswer,
   type PlacesAnswer,
 } from '@unlisted/core';
+import { ACCOUNT } from '../auth/address.js';
+import { texts as authTexts } from '../auth/texts.js';
 import { useAccount } from '../navigation/account.js';
 import { isOwner, ownPerson, pageOf } from '../navigation/people.js';
 import { PersonFrame } from '../navigation/person-frame.js';
@@ -162,7 +164,9 @@ function SetUp(props: {
   ];
   const back =
     personId === undefined
-      ? canGoBack && { href: '/', label: texts.goBackWithout }
+      ? canGoBack
+        ? { href: '/', label: texts.goBackWithout }
+        : { href: ACCOUNT, label: authTexts.account }
       : { href: pageOf.overview(personId), label: texts.toOverview };
 
   return (
@@ -183,7 +187,7 @@ function SetUp(props: {
       >
         {title}
       </PageTitle>
-      {back === false ? null : <AppLink href={back.href}>{back.label}</AppLink>}
+      <AppLink href={back.href}>{back.label}</AppLink>
       {isLoaded ? (
         <form
           ref={form}

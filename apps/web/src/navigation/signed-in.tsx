@@ -1,9 +1,15 @@
-import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { ROUTES, type WhoIsSignedIn } from '@unlisted/core';
-import { Server, type Fetch, type Sent } from '../server/send.js';
+import { DoorPage } from '../auth/door-page.js';
+import { Door } from '../auth/door.js';
+import { SignOut } from '../auth/sign-out.js';
+import type { OtherTabs } from '../auth/tabs.js';
+import { texts as authTexts } from '../auth/texts.js';
+import { SignedOutContext, useWho } from '../auth/use-who.js';
+import type { Fetch } from '../server/send.js';
 import { ServerContext, useAnswer } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
-import { Button, DoorFrame, PageTitle } from '../ui/index.js';
+import { DoorFrame } from '../ui/index.js';
 import { AccountContext } from './account.js';
 import { texts } from './texts.js';
 
@@ -14,64 +20,56 @@ import { texts } from './texts.js';
  */
 export function SignedIn(props: {
   readonly fetch: Fetch;
+  readonly tabs: OtherTabs;
   readonly children: ReactNode;
 }): ReactElement {
-  const [asked, setAsked] = useState(0);
-  const askAgain = () => {
-    setAsked((before) => before + 1);
-  };
-  const [server] = useState(() => new Server({ fetch: props.fetch, onWhoChanged: askAgain }));
-  const [got, setGot] = useState<Sent<WhoIsSignedIn>>();
-  const [wasSignedIn, setWasSignedIn] = useState(false);
-
-  useEffect(() => {
-    const given = new AbortController();
-    void server.send(ROUTES.whoIsSignedIn, {}, given.signal).then((sent) => {
-      if (given.signal.aborted) return;
-      if (sent.ok) setWasSignedIn(true);
-      // Without an answer nobody knows whether anything has changed.
-      setGot((before) => (before?.ok === true && !sent.ok && !isSignedOut(sent) ? before : sent));
-    });
-    return () => {
-      given.abort();
-    };
-  }, [server, asked]);
-
-  if (got?.ok === true) {
-    return (
-      <ServerContext value={server}>
-        <WithPeople key={got.answer.id} who={got.answer}>
-          {props.children}
-        </WithPeople>
-      </ServerContext>
-    );
-  }
-  if (got !== undefined && isSignedOut(got)) {
-    return <SignedOut wasSignedIn={wasSignedIn} lookAgain={askAgain} />;
-  }
-  const again = () => {
-    setGot(undefined);
-    askAgain();
-    // What went wrong is on the page again if it does.
-    return Promise.resolve(undefined);
+  const { server, who, startAgain, signedIn, signedOut } = useWho(props);
+  const page = () => {
+    switch (who.state) {
+      case 'in':
+        return (
+          <WithPeople key={who.who.id} who={who.who}>
+            {props.children}
+          </WithPeople>
+        );
+      case 'out':
+        return <Door why={who.why} onSignedIn={signedIn} />;
+      case 'no-access':
+        return (
+          <DoorPage title={authTexts.noAccess} lead={authTexts.noAccessText}>
+            <SignOut />
+          </DoorPage>
+        );
+      default:
+        return (
+          <DoorFrame>
+            <WhenLoaded
+              from={
+                who.state === 'asking'
+                  ? { state: 'loading' }
+                  : {
+                      ...who,
+                      again: () => {
+                        startAgain();
+                        // What went wrong is on the page again if it does.
+                        return Promise.resolve(undefined);
+                      },
+                    }
+              }
+              what={texts.loadingWho}
+            >
+              {() => null}
+            </WhenLoaded>
+          </DoorFrame>
+        );
+    }
   };
   return (
-    <DoorFrame>
-      <WhenLoaded
-        from={
-          got === undefined
-            ? { state: 'loading' }
-            : { state: 'failed', failure: got.failure, error: got.error, again }
-        }
-        what={texts.loadingWho}
-      >
-        {() => null}
-      </WhenLoaded>
-    </DoorFrame>
+    <ServerContext value={server}>
+      <SignedOutContext value={signedOut}>{page()}</SignedOutContext>
+    </ServerContext>
   );
 }
-
-const isSignedOut = (sent: Sent<unknown>): boolean => !sent.ok && sent.error?.statusCode === 401;
 
 function WithPeople(props: {
   readonly who: WhoIsSignedIn;
@@ -87,27 +85,20 @@ function WithPeople(props: {
       </AccountContext>
     );
   }
+  // The server has no such address before #171. This goes once it has.
+  if (people.state === 'failed' && people.error?.statusCode === 404) {
+    return (
+      <DoorPage title={authTexts.nothingYet} lead={authTexts.nothingYetText(props.who.displayName)}>
+        <SignOut />
+      </DoorPage>
+    );
+  }
   return (
     <DoorFrame>
       <WhenLoaded from={people} what={texts.loadingPeople}>
         {() => null}
       </WhenLoaded>
-    </DoorFrame>
-  );
-}
-
-/** Stands where the page to sign in will be (#14). The address stays, so signing in leads back to it. */
-function SignedOut(props: {
-  /** Then there may have been something on the page that was not saved. */
-  readonly wasSignedIn: boolean;
-  readonly lookAgain: () => void;
-}): ReactElement {
-  return (
-    <DoorFrame>
-      <PageTitle lead={props.wasSignedIn ? texts.signedOutSince : texts.signedOutLead}>
-        {texts.signedOut}
-      </PageTitle>
-      <Button onClick={props.lookAgain}>{texts.lookAgain}</Button>
+      {people.state === 'failed' ? <SignOut /> : null}
     </DoorFrame>
   );
 }
