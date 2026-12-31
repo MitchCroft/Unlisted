@@ -513,13 +513,16 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
     await withAppDatabase(version, async ({ admin, connectAsUser }) => {
       await admin.query(change);
       const shown = await refusal('START-18', admin, connectAsUser('own'));
-      expect(shown).toContain('does not find the tables that this upgrade changes: job');
+      expect(shown).toContain(
+        'does not find the tables that this upgrade changes: audit_event, job',
+      );
       expect(shown).toContain('Correct the search path');
       await preparePostgres(connectAsUser('own,public'), { ...APP, backup });
     });
   });
 
   const INSERT_RIGHTS = 'INSERT on drizzle.__drizzle_migrations, INSERT on database_version';
+  const OWNERSHIP = 'ownership of the table audit_event, ownership of the table job';
   it.each([
     ['may not create schemas', 0, 'REVOKE CREATE ON DATABASE', 'CREATE on the database'],
     ['may not create tables', 0, 'REVOKE CREATE ON SCHEMA public', 'CREATE on the schema public'],
@@ -529,13 +532,8 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
       'REVOKE CREATE ON SCHEMA public',
       'CREATE on the schema public',
     ],
-    [
-      'may only read',
-      2,
-      'read',
-      `CREATE on the schema drizzle, ${INSERT_RIGHTS}, ownership of the table job`,
-    ],
-    ['may do everything but does not own the tables', 2, 'all', 'ownership of the table job'],
+    ['may only read', 2, 'read', `CREATE on the schema drizzle, ${INSERT_RIGHTS}, ${OWNERSHIP}`],
+    ['may do everything but does not own the tables', 2, 'all', OWNERSHIP],
   ])('names the missing rights when its user %s', async (_case, version, rights, missing) => {
     await withAppDatabase(version, async ({ admin, connectAsUser, user }) => {
       const { rows } = await admin.query<{ name: string }>('SELECT current_database() AS name');
