@@ -286,9 +286,7 @@ export class JobRunner {
     const held = new HeldJob(parts, job, { id: job.id, mark });
     this.held.set(mark, held);
     this.run(async () => {
-      const outcome = isBusy
-        ? this.notStarted(held, 'an earlier job of the same person goes on in this app')
-        : await this.perform(job, held);
+      const outcome = await this.perform(job, held, isBusy);
       held.ended();
       const isSaved = await this.record(held.start, outcome);
       this.held.delete(mark);
@@ -310,7 +308,8 @@ export class JobRunner {
       ...(column === undefined ? {} : { column }),
       ...describeError(cause),
     });
-    this.run(() => this.record({ id: jobId, mark }, failed('not-started')));
+    const failure = this.startedBefore.has(jobId) ? 'cut-off' : 'not-started';
+    this.run(() => this.record({ id: jobId, mark }, failed(failure)));
   }
 
   private run(work: () => Promise<unknown>): void {
@@ -320,17 +319,10 @@ export class JobRunner {
     this.runs.add(run);
   }
 
-  private async perform(job: Job, held: HeldJob): Promise<Outcome> {
+  private async perform(job: Job, held: HeldJob, isBusy: boolean): Promise<Outcome> {
     const { timers, logger, handlers } = this.parts;
     const fields = held.logFields;
-    const handler = Object.hasOwn(handlers, job.kind) ? handlers[job.kind] : undefined;
-    if (this.stopping) return this.notStarted(held, 'the app is stopping');
-    if (handler === undefined) {
-      return this.notStarted(held, 'this version of the app has no handler for its kind');
-    }
-    if (!isKnownToThisVersion(job)) {
-      return this.notStarted(held, 'this version of the app does not know one of its arguments');
-    }
+    // First, so that nothing else says of such a job that it never started.
     if (this.startedBefore.has(job.id)) {
       logger.error(
         'A job did not start: it was started before, and the database has lost that. ' +
@@ -339,6 +331,17 @@ export class JobRunner {
       );
       // It is new to the database alone. Nobody knows how far it came the first time.
       return failed('cut-off');
+    }
+    if (isBusy) {
+      return this.notStarted(held, 'an earlier job of the same person goes on in this app');
+    }
+    if (this.stopping) return this.notStarted(held, 'the app is stopping');
+    const handler = Object.hasOwn(handlers, job.kind) ? handlers[job.kind] : undefined;
+    if (handler === undefined) {
+      return this.notStarted(held, 'this version of the app has no handler for its kind');
+    }
+    if (!isKnownToThisVersion(job)) {
+      return this.notStarted(held, 'this version of the app does not know one of its arguments');
     }
     const refused = await this.whyNotAllowed(job, held);
     if (refused !== undefined) return failed(refused);

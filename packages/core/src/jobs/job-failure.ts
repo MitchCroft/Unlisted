@@ -14,6 +14,8 @@ export const JOB_FAILURES = [
   'not-started',
   /** Nor did this one: whoever asked for it may not manage the person any more, or is gone. */
   'not-allowed',
+  /** Nobody has filled in the details of the person. Only for a job that has not used upstream yet. */
+  'no-details',
   /** The person's folder is gone or cannot be used, or it is not the one that the last job left. */
   'folder',
   /** The machine refused: its disk is full, or it cannot limit what the job can do. */
@@ -41,13 +43,15 @@ const WHY: Readonly<Record<JobFailure, string>> = {
   'not-allowed':
     'This did not start: whoever asked for it may not do that for this person any more. If it is ' +
     'still needed, start it yourself.',
+  'no-details': 'The details are not complete yet. Fill them in first.',
   folder:
     'Unlisted cannot use the folder of this person as it is. Starting this again does not help. Ask ' +
-    'whoever runs Unlisted.',
+    `whoever runs Unlisted. ${ONE_LETTER}`,
   system:
     'The computer that Unlisted runs on did not let it do this. Ask whoever runs Unlisted, and then ' +
     `start it again. ${ONE_LETTER}`,
-  'cut-off': `This was cut off. Start it again. ${ONE_LETTER}`,
+  // After a crash the next job can fail with `folder`, until an admin has looked (decision 0012).
+  'cut-off': `This was cut off. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
   'took-too-long': `This took too long, so Unlisted stopped it. Start it again. ${ONE_LETTER}`,
   'app-stopped': `Unlisted was stopped while it did this. Start it again. ${ONE_LETTER}`,
   upstream: `The removal tool did not finish this. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
@@ -60,7 +64,10 @@ const WHY: Readonly<Record<JobFailure, string>> = {
  */
 export const whyJobFailed = (reason: JobFailure | undefined): string => WHY[reason ?? 'other'];
 
-/** The reason for a job whose handler threw this. */
+/**
+ * The reason for a job whose handler threw this. `folder` does not mean that nothing was sent: the record
+ * can also be found unreadable after letters have gone.
+ */
 export function jobFailureOf(thrown: unknown): JobFailure {
   if (thrown instanceof RecordReplacedError) return 'folder';
   if (thrown instanceof PersonFolderError) return thrown.problem === 'disk' ? 'system' : 'folder';
