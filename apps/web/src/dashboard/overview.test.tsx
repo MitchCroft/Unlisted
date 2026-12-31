@@ -1,0 +1,373 @@
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Overview, RecordProblem, Stuck } from '@unlisted/core';
+import { giveRequests } from '../server/pretend/many-requests.js';
+import { openApp, settled } from '../server/pretend/open-app.js';
+import { PretendServer } from '../server/pretend/pretend-server.js';
+import { BEN, NOW, ZOE, run } from '../server/pretend/world.js';
+import { setNarrow } from '../ui/narrow.test-helper.js';
+
+beforeEach(() => {
+  setNarrow(false);
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: new Date(NOW) });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const heading = (name: string | RegExp, level = 1) =>
+  screen.queryByRole('heading', { name, level });
+const things = () =>
+  within(screen.getByRole('list', { name: 'To do' }))
+    .getAllByRole('link')
+    .map((link) => link.textContent.replace(/\s+/g, ' ').trim());
+const press = async (name: string | RegExp) => {
+  fireEvent.click(screen.getByRole('link', { name }));
+  await settled();
+};
+const pane = () => screen.getByRole('region', { name: 'What you chose' });
+const work = (more: Pick<Partial<Overview>, 'running' | 'stuck' | 'hold' | 'damaged'>) => {
+  const pretend = new PretendServer();
+  pretend.world.of(ZOE).work = more;
+  return pretend;
+};
+
+describe('[dashboard] what there is to do', () => {
+  it('comes first, the most urgent on top, in the order of the server', async () => {
+    await openApp(`/people/${ZOE}`);
+    expect(heading('6 things to do')).toHaveFocus();
+    expect(document.body).toHaveTextContent('For 6 of the 13 companies.');
+    expect(things()).toEqual([
+      expect.stringContaining('Check the letter to Example People Search'),
+      expect.stringContaining('See which details Northern Example Lists wants'),
+      expect.stringContaining('Read a reply from Test Address Book'),
+      expect.stringContaining('Fill in the form of Made-up Data'),
+      expect.stringContaining('Send a letter yourself, to Sample Directory'),
+      expect.stringContaining('Look at Unknown Example'),
+    ]);
+    const [first] = screen.getAllByRole('list', { name: 'To do' });
+    const rest = heading(/Nothing to do for/, 2);
+    expect(rest && first?.compareDocumentPosition(rest)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('shows the first one at once on a computer, and marks it', async () => {
+    await openApp(`/people/${ZOE}`);
+    expect(within(pane()).getByRole('heading', { level: 2 })).toHaveTextContent('Example People');
+    expect(screen.getByRole('link', { current: true })).toHaveTextContent('Check the letter');
+  });
+
+  it.each([
+    [/Read a reply from/, 'Test Address Book', /What they wrote on 20 December/],
+    [/Fill in the form of/, 'Made-up Data', /Fill in their form/],
+    [/Send a letter yourself/, 'Sample Directory', /Send this letter yourself/],
+    [/See which details/, 'Northern Example Lists', /They want more details/],
+    [/Look at Unknown Example/, 'Unknown Example', /Look at this request/],
+    [/identity document/, 'Placeholder Records', /They ask for an identity document/],
+    [/Complain about/, 'Specimen Contacts', /You can complain, if you like/],
+  ])('leads to the action in one press: %s', async (thing, company, action) => {
+    await openApp(`/people/${ZOE}`);
+    await press(thing);
+    expect(within(pane()).getByRole('heading', { name: company })).toHaveFocus();
+    expect(within(pane()).getByRole('heading', { name: action })).toBeInTheDocument();
+    // The list stays as it was.
+    expect(heading('6 things to do')).toBeInTheDocument();
+  });
+
+  it('puts letters to check together, and leads to the page that sends them', async () => {
+    const pretend = new PretendServer();
+    giveRequests(pretend.world.of(ZOE), 200);
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(things()[0]).toContain('Check the letters to 9 companies');
+    await press(/Check the letters/);
+    const title = within(pane()).getByRole('heading', { name: 'Check the letters to 9 companies' });
+    expect(title).toHaveFocus();
+    expect(within(pane()).getByRole('heading', { name: '9: Draft ready' })).toBeInTheDocument();
+    const send = within(pane()).getByRole('link', { name: 'Read and send them' });
+    expect(send).toHaveAttribute('href', `/people/${ZOE}/letters`);
+    expect(pane()).toHaveTextContent('This page is still being built.');
+    await press('Read and send them');
+    expect(heading('Check and send')).toHaveFocus();
+    expect(document.body).toHaveTextContent('Nothing goes');
+  });
+
+  it('keeps complaints apart, because nobody has to complain', async () => {
+    const pretend = new PretendServer();
+    giveRequests(pretend.world.of(ZOE), 200);
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(things().join()).not.toContain('Complain');
+    expect(heading('If you like', 2)).toBeInTheDocument();
+    await press(/Complain about 10 companies/);
+    const links = within(pane()).getAllByRole('link');
+    expect(links.filter((link) => link.getAttribute('href')?.includes('/req-'))).toHaveLength(10);
+  });
+
+  it('shows the first of very many, and the rest after a press', async () => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(ZOE);
+    giveRequests(of, 100);
+    of.requests = of.requests.map((request) => ({ ...request, toDo: 'fill-in-form' }));
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(heading('100 things to do')).toBeInTheDocument();
+    expect(things()).toHaveLength(12);
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 100' }));
+    expect(things()).toHaveLength(100);
+    // The button is gone, and the keys go on at the first that was not there before.
+    const list = within(screen.getByRole('list', { name: 'To do' }));
+    expect(list.getAllByRole('link')[12]).toHaveFocus();
+  });
+
+  it('says for how many companies that is, also where one thing is for several', async () => {
+    const pretend = new PretendServer();
+    giveRequests(pretend.world.of(ZOE), 60);
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(heading('4 things to do')).toBeInTheDocument();
+    expect(document.body).toHaveTextContent('For 12 of the 60 companies.');
+  });
+
+  it.each([
+    [1, 'For the only company here.'],
+    [3, 'For all 3 companies.'],
+  ])('has no part for the others where all %s have something to do', async (count, says) => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests.slice(0, count);
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(document.body).toHaveTextContent(says);
+    expect(document.body).not.toHaveTextContent(/Nothing to do for|Where the companies stand/);
+  });
+
+  it('says so when there is nothing to do, and what comes next', async () => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests.slice(10, 12);
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(heading('Nothing to do')).toBeInTheDocument();
+    expect(document.body).toHaveTextContent('The next date is 6 January, in 6 days.');
+    expect(within(pane()).getByRole('heading')).toHaveTextContent(
+      'Until 6 January nothing happens here',
+    );
+  });
+});
+
+describe('[dashboard] where the rest stands', () => {
+  it('has a line for each group, and says whose word it is', async () => {
+    await openApp(`/people/${ZOE}`);
+    const page = document.body;
+    expect(heading('Nothing to do for 5 companies', 2)).toBeInTheDocument();
+    expect(page).toHaveTextContent('2 have the letter and have time to answer.');
+    expect(page).toHaveTextContent('2 say it is settled. Unlisted cannot check that.');
+    expect(page).toHaveTextContent('1 is closed: the letter could not be delivered.');
+    expect(page.textContent).not.toMatch(/broker|(?<!say )deleted/i);
+    const next = screen.getAllByRole('link', { name: /January/ }).map((link) => link.textContent);
+    expect(next).toEqual([
+      expect.stringMatching(/6 January.*in 6 days.*1 company.*Then you can complain/),
+      expect.stringMatching(/9 January.*in 9 days.*1 company.*Then a reminder is due/),
+    ]);
+  });
+
+  it.each([
+    [/2 have the letter/, 'Waiting for them'],
+    [/2 say it is settled/, 'They say resolved'],
+    [/1 is closed/, 'Closed'],
+  ])('leads to the companies of the group: %s', async (row, group) => {
+    await openApp(`/people/${ZOE}`);
+    await press(row);
+    expect(heading(group)).toHaveFocus();
+  });
+
+  it('shows the first of many dates, and goes on at the next one after a press', async () => {
+    const pretend = new PretendServer();
+    giveRequests(pretend.world.of(ZOE), 200);
+    await openApp(`/people/${ZOE}`, pretend);
+    const dates = () => screen.getAllByRole('link', { name: /Then (a reminder|you can)/ });
+    expect(dates()).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 8 dates' }));
+    expect(dates()).toHaveLength(8);
+    expect(dates()[4]).toHaveFocus();
+  });
+
+  it('names nobody whom the account may only look at', async () => {
+    const pretend = new PretendServer();
+    Object.assign(pretend.world.of(BEN).person, { setUp: 'none', needsYou: 3, mayDo: 'view' });
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(heading('Other people', 2)).toBeNull();
+  });
+
+  it('names the other people who need something', async () => {
+    const pretend = new PretendServer();
+    Object.assign(pretend.world.of(BEN).person, { setUp: 'none', needsYou: 3 });
+    await openApp(`/people/${ZOE}`, pretend);
+    const part = heading('Other people', 2)?.parentElement;
+    if (!part) throw new Error('No such part');
+    expect(within(part).getByRole('link')).toHaveTextContent(/Ben Example.*3 companies need you/);
+  });
+
+  it('says that some requests cannot be read, and that they are in no number', async () => {
+    await openApp(`/people/${ZOE}`, work({ damaged: 2 }));
+    expect(document.body).toHaveTextContent('2 requests cannot be read');
+  });
+});
+
+describe('[dashboard] how the work goes', () => {
+  it('says when it was last updated', async () => {
+    await openApp(`/people/${ZOE}`);
+    expect(document.body).toHaveTextContent(/Last updated today, \d+:\d\d (am|pm)\./);
+  });
+
+  it('says that a job is running, looks again by itself, and stops when it has ended', async () => {
+    const running = {
+      ...run('run-9', 'read_replies'),
+      state: 'running',
+      outcome: undefined,
+    } as const;
+    const pretend = work({ running });
+    const { asked } = await openApp(`/people/${ZOE}`, pretend);
+    const looks = () => asked.filter(({ url }) => url.endsWith('/overview')).length;
+    const wait = async () => {
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      await settled();
+    };
+    expect(screen.getByText('Unlisted is looking for replies')).toBeInTheDocument();
+    expect(looks()).toBe(1);
+    await wait();
+    expect(looks()).toBe(2);
+    pretend.behave({ kind: 'no-connection' }, 'overview');
+    await wait();
+    expect(document.body).toHaveTextContent('Unlisted could not look again just now.');
+    pretend.behave({ kind: 'works' }, 'overview');
+    pretend.world.of(ZOE).work = {};
+    await wait();
+    expect(looks()).toBe(4);
+    expect(screen.queryByText('Unlisted is looking for replies')).toBeNull();
+    expect(document.body).not.toHaveTextContent('could not look again');
+    await wait();
+    expect(looks()).toBe(4);
+  });
+
+  it('says that nothing is there yet, and what happens then', async () => {
+    const pretend = work({
+      running: { ...run('run-9', 'prepare'), state: 'running', outcome: undefined },
+    });
+    pretend.world.of(ZOE).requests = [];
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(heading('The first letters are being written')).toBeInTheDocument();
+    expect(heading('What happens then', 2)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('Last updated');
+  });
+
+  it('does not say that letters are written while nothing is', async () => {
+    const pretend = new PretendServer();
+    pretend.world.of(ZOE).requests = [];
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(heading('No letters yet')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('being written');
+  });
+
+  it('shows what went wrong, and the page once it works again', async () => {
+    const pretend = new PretendServer();
+    pretend.behave({ kind: 'fails', problemCode: 'DATABASE-02' }, 'overview');
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not load the overview.*DATABASE-02/);
+    pretend.behave({ kind: 'works' }, 'overview');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await settled();
+    expect(heading('6 things to do')).toBeInTheDocument();
+  });
+});
+
+describe('[dashboard] why somebody cannot go on', () => {
+  it.each<[Stuck, RegExp, string | undefined]>([
+    ['no-details', /details are missing/i, `/people/${ZOE}/set-up`],
+    ['no-consent', /agreement is missing/i, `/people/${ZOE}/set-up`],
+    ['no-letters-here', /no letters yet for where/i, undefined],
+    ['no-mailbox', /No mailbox is connected/, `/people/${ZOE}/settings/mailbox`],
+    ['mailbox-refused', /no longer accepts/, `/people/${ZOE}/settings/mailbox`],
+    ['reconnect-mailbox', /has to be connected again/, `/people/${ZOE}/settings/mailbox`],
+    ['open-question', /Did these letters go/, `/people/${ZOE}/letters`],
+    ['mailbox-stops-reading', /stops the look for replies.*RECORD-01/, undefined],
+  ])('says it and leads to the way to fix it: %s', async (stuck, says, href) => {
+    await openApp(`/people/${ZOE}`, work({ stuck }));
+    const [note] = screen
+      .getAllByRole('status')
+      .filter(({ textContent }) => says.test(textContent));
+    if (note === undefined) throw new Error('Nothing says so');
+    const links = within(note).queryAllByRole('link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(
+      href === undefined ? [] : [href],
+    );
+  });
+
+  it('offers a helper no fix that only the owner can do', async () => {
+    const pretend = new PretendServer();
+    pretend.world.of(BEN).work = { stuck: 'no-consent' };
+    await openApp(`/people/${BEN}`, pretend);
+    expect(document.body).toHaveTextContent('Only whoever added Ben Example can agree.');
+    expect(screen.queryByRole('link', { name: 'Read it and agree' })).toBeNull();
+  });
+
+  it.each<[RecordProblem, RegExp]>([
+    ['cut-off', /was interrupted in the middle of its work/],
+    ['older', /An earlier version of the requests was put back/],
+    ['lost', /The requests cannot be found right now/],
+    ['other', /not as Unlisted left them/],
+    ['unknown', /not as Unlisted left them/],
+    ['damaged', /not as Unlisted left them/],
+  ])('says in plain words why the work is on hold: %s', async (why, says) => {
+    const hold = { why, since: '2026-12-31T08:12:00.000Z', adminsWereTold: true };
+    await openApp(`/people/${ZOE}`, work({ stuck: 'on-hold', hold }));
+    const page = document.body;
+    expect(page).toHaveTextContent(/The work for these requests is on hold since today, \d/);
+    expect(page).toHaveTextContent(says);
+    expect(page).toHaveTextContent('no letter goes and no replies are read');
+    expect(page).toHaveTextContent('Your admin has been told.');
+  });
+
+  it('asks to tell an admin where nobody has, and leaves out a time that nobody knows', async () => {
+    const hold = { why: 'cut-off', since: undefined, adminsWereTold: false } as const;
+    await openApp(`/people/${ZOE}`, work({ stuck: 'on-hold', hold }));
+    expect(document.body).toHaveTextContent('Please tell your admin.');
+    expect(document.body).toHaveTextContent(/The work for these requests is on hold\s*Unlisted/);
+  });
+});
+
+describe('[dashboard] for others', () => {
+  it('shows somebody who may only look everything, and asks nothing of them', async () => {
+    const pretend = new PretendServer();
+    pretend.world.of(ZOE).person.mayDo = 'view';
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(heading('The requests of Zoe Example')).toHaveFocus();
+    expect(document.body).toHaveTextContent('You can look at everything, and change nothing.');
+    expect(screen.queryByRole('list', { name: 'To do' })).toBeNull();
+    expect(screen.queryByText(/still being built/)).toBeNull();
+    expect(screen.getByRole('link', { name: /5 wait for somebody/ })).toBeInTheDocument();
+  });
+
+  it('[isolation-rule-1] asks nothing about somebody whom the account cannot see', async () => {
+    const { asked } = await openApp('/people/somebody-else/req-00000001');
+    expect(heading('This page does not exist')).toBeInTheDocument();
+    expect(asked.some(({ url }) => url.includes('somebody-else'))).toBe(false);
+  });
+
+  it('is no page for any other address below it', async () => {
+    await openApp(`/people/${ZOE}/something`);
+    expect(heading('This page does not exist')).toBeInTheDocument();
+  });
+});
+
+describe('[accessibility] the overview on a phone', () => {
+  it('shows the list first, then what was chosen with a way back', async () => {
+    setNarrow(true);
+    const { asked } = await openApp(`/people/${ZOE}`);
+    expect(heading('6 things to do')).toBeVisible();
+    // Nothing is loaded that nobody sees.
+    expect(asked.some(({ url }) => url.includes('/requests/'))).toBe(false);
+    await press(/Read a reply from/);
+    expect(heading('Test Address Book')).toHaveFocus();
+    expect(screen.queryByRole('heading', { name: '6 things to do' })).toBeNull();
+    fireEvent.click(within(pane()).getByRole('link', { name: 'Back to Overview' }));
+    await settled();
+    expect(heading('6 things to do')).toHaveFocus();
+  });
+});

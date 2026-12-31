@@ -1,7 +1,7 @@
 {
-  "upstreamVersion": "1.0.0.post202612281558",
-  "asOf": "2026-12-28",
-  "datesCheckedUntil": "2029-12-27",
+  "upstreamVersion": "1.0.0.post202612301158",
+  "asOf": "2026-12-31",
+  "datesCheckedUntil": "2029-12-30",
   "places": [
     {
       "key": "california",
@@ -599,14 +599,14 @@
         "SK"
       ],
       "localBrokers": {
-        "email": 73,
+        "email": 81,
         "form": 9,
-        "workContacts": 12
+        "workContacts": 15
       },
       "companies": {
         "peopleSearch": 43,
-        "all": 788,
-        "allWithWorkContacts": 804
+        "all": 796,
+        "allWithWorkContacts": 815
       }
     },
     {
@@ -624,14 +624,14 @@
       "letterChangesOn": [],
       "countries": ["ES"],
       "localBrokers": {
-        "email": 74,
+        "email": 82,
         "form": 9,
-        "workContacts": 12
+        "workContacts": 15
       },
       "companies": {
         "peopleSearch": 44,
-        "all": 793,
-        "allWithWorkContacts": 810
+        "all": 801,
+        "allWithWorkContacts": 821
       }
     },
     {
@@ -649,14 +649,14 @@
       "letterChangesOn": [],
       "countries": ["AT"],
       "localBrokers": {
-        "email": 73,
+        "email": 81,
         "form": 9,
-        "workContacts": 12
+        "workContacts": 15
       },
       "companies": {
         "peopleSearch": 43,
-        "all": 788,
-        "allWithWorkContacts": 805
+        "all": 796,
+        "allWithWorkContacts": 816
       }
     },
     {
@@ -674,14 +674,64 @@
       "letterChangesOn": [],
       "countries": ["NL"],
       "localBrokers": {
-        "email": 73,
+        "email": 81,
         "form": 9,
-        "workContacts": 12
+        "workContacts": 15
       },
       "companies": {
         "peopleSearch": 43,
-        "all": 789,
-        "allWithWorkContacts": 806
+        "all": 797,
+        "allWithWorkContacts": 817
+      }
+    },
+    {
+      "key": "sweden",
+      "name": "Sweden",
+      "law": "se_gdpr",
+      "lawName": "GDPR Article 17 erasure and Article 21 objection",
+      "lawInEffect": "se_gdpr",
+      "deadlineDays": 30,
+      "regulator": "the Swedish Authority for Privacy Protection (Integritetsskyddsmyndigheten, IMY)",
+      "regulatorRoute": "Under GDPR Article 77, complain to IMY about your own personal data. Attach your request (your letter) and any reply. If you got no answer, wait one month from your request. The online form is in Swedish; you can also file by email or post. You cannot be anonymous: the company can read your complaint, and it becomes a public document (allmän handling), checked for secrecy before it is given out. With protected identity (skyddade personuppgifter), file only by post and say so: Integritetsskyddsmyndigheten, Box 8114, 104 20 Stockholm. IMY aims to handle a complaint within three months and does not investigate every one. After three months you can ask in writing whether it will; it must answer within two weeks. A people-search site may say its publishing certificate (utgivningsbevis) puts it outside the GDPR. In November 2026 IMY decided that two such sites must follow the right to erasure. It judges other sites one by one, so complain anyway. See https://www.imy.se/en/individuals/forms-and-e-services/report-incorrect-processing-of-your-personal-data/ , https://www.imy.se/privatperson/dataskydd/imys-granskningar-av-soktjanster-ar-avslutade/ and https://www.riksdagen.se/sv/dokument-och-lagar/dokument/svensk-forfattningssamling/lag-2018218-med-kompletterande-bestammelser_sfs-2018-218/",
+      "letter": "written",
+      "letterSha256": "0125721bf3ed57de774b0358babc807edeedd0438c92892a47914a8b4b2e1761",
+      "dateDependent": false,
+      "letterChangesOn": [],
+      "countries": ["SE"],
+      "localBrokers": {
+        "email": 81,
+        "form": 9,
+        "workContacts": 15
+      },
+      "companies": {
+        "peopleSearch": 43,
+        "all": 799,
+        "allWithWorkContacts": 819
+      }
+    },
+    {
+      "key": "france",
+      "name": "France",
+      "law": "fr_gdpr",
+      "lawName": "GDPR Article 17 erasure and Article 21 objection",
+      "lawInEffect": "fr_gdpr",
+      "deadlineDays": 30,
+      "regulator": "the Commission nationale de l'informatique et des libertés (CNIL)",
+      "regulatorRoute": "Under GDPR Article 77 you can complain to the CNIL when the company has not answered within one month or did not respect your rights. If its reply is incomplete or wrong, contest it with the company first. Write the complaint in French, name the company, give your own name and contact details, and attach your request (your letter) and any reply. File online at https://www.cnil.fr/fr/plaintes , which needs an account, or by post: CNIL, Service des plaintes, 3 Place de Fontenoy, 75007 Paris. See https://www.cnil.fr/fr/adresser-une-plainte .",
+      "letter": "written",
+      "letterSha256": "0125721bf3ed57de774b0358babc807edeedd0438c92892a47914a8b4b2e1761",
+      "dateDependent": false,
+      "letterChangesOn": [],
+      "countries": ["FR"],
+      "localBrokers": {
+        "email": 82,
+        "form": 9,
+        "workContacts": 15
+      },
+      "companies": {
+        "peopleSearch": 44,
+        "all": 801,
+        "allWithWorkContacts": 821
       }
     },
     {
@@ -799,14 +849,14 @@
       "letterChangesOn": [],
       "countries": ["CH"],
       "localBrokers": {
-        "email": 7,
+        "email": 9,
         "form": 0,
-        "workContacts": 0
+        "workContacts": 4
       },
       "companies": {
         "peopleSearch": 41,
-        "all": 714,
-        "allWithWorkContacts": 719
+        "all": 716,
+        "allWithWorkContacts": 725
       }
     },
     {
@@ -1282,6 +1332,31 @@
         "peopleSearch": 39,
         "all": 709,
         "allWithWorkContacts": 717
+      }
+    },
+    {
+      "key": "vietnam",
+      "name": "Vietnam",
+      "law": "vn_pdpl",
+      "lawName": "Vietnam Personal Data Protection Law deletion, objection and access request (Law No. 91/2025/QH15)",
+      "lawInEffect": "vn_pdpl",
+      "deadlineDays": 30,
+      "regulator": "the specialised personal data protection agency under the Ministry of Public Security (Bộ Công an)",
+      "regulatorRoute": "Article 4(1)(dd) of Law No. 91/2025/QH15 gives you the right to complain, denounce a violation, sue and claim compensation. Under Article 23(3)(c) and (4) you can notify this agency that your rights were not respected, and it must receive the notice and handle the violation. No complaint form for individuals was confirmed, so ask the Ministry of Public Security for the current route. Keep your request, proof of delivery and any reply.",
+      "letter": "written",
+      "letterSha256": "622abfa52e97568f4eb5c4e9d5225de84721ef86f1674b29129e2ff05f9dd5a6",
+      "dateDependent": false,
+      "letterChangesOn": [],
+      "countries": ["VN"],
+      "localBrokers": {
+        "email": 2,
+        "form": 0,
+        "workContacts": 1
+      },
+      "companies": {
+        "peopleSearch": 39,
+        "all": 709,
+        "allWithWorkContacts": 715
       }
     },
     {
@@ -2929,7 +3004,7 @@
     {
       "code": "SE",
       "name": "Sweden",
-      "otherNames": []
+      "otherNames": ["sverige"]
     },
     {
       "code": "SG",

@@ -101,14 +101,66 @@ describe
       });
 
       it.for([
-        ['553 5.7.1 marker: Sender address rejected: not owned by user', 'sender-refused'],
-        ['554 5.7.1 marker: Relay access denied', 'sender-refused'],
-        ['550 5.7.1 marker: refused by policy', 'sender-refused'],
-        ['550 5.1.1 marker: no such user', 'addresses-refused'],
-        ['550 marker', 'addresses-refused'],
+        '553 5.7.1 marker: Sender address rejected: not owned by user',
+        '554 5.7.1 marker: Relay access denied',
+        '550 5.7.1 marker: refused by policy',
       ] as const)(
+        '[failure-contract] a mail server that refuses everyone by its rules with "%s" costs no letter, also when the person sends all the same',
+        async (answer, test) => {
+          const brokers = Array.from({ length: 12 }, (_, at) =>
+            broker(`Broker-${String(at + 10)}`),
+          );
+          const zoes = await personWith(test, brokers);
+          const { zoe, gateway, logger, problems } = zoes;
+          const ids = zoes.letters.map(({ ref }) => ({ ref }));
+          await zoe.replaceSmtp({ recipientAnswer: () => answer });
+          const before = zoe.savedState;
+          const first = await zoes.send();
+          // No address is named: the answer says nothing about one.
+          expect(first).toEqual({
+            ...NOTHING_WENT,
+            stopped: 'sender-refused',
+            mayHaveGone: 'none',
+          });
+          expect(zoe.savedState).toBe(before);
+
+          // One call with a single letter, and one that upstream ends after three in a row. What was
+          // refused goes last the next time.
+          const refused = [ids.slice(0, 4), ids.slice(4, 8)];
+          const results = [first];
+          for (const four of refused) {
+            const result = await zoes.sendAllTheSame();
+            expect(result).toEqual({
+              ...NOTHING_WENT,
+              refused: four,
+              stopped: 'interrupted',
+              mayHaveGone: 'none',
+            });
+            results.push(result);
+            expect((await gateway.readRecord(person)).waiting).toHaveLength(12);
+          }
+          expect(problems()).toMatchObject([
+            { message: 'Sending mail stopped', fields: { failure: 'sender-refused' } },
+            { message: 'Sending mail stopped', fields: { failure: 'interrupted' } },
+            { fields: { sent: 0, bounced: 0, doubtful: 0, refused: 4 } },
+            { message: 'Sending mail stopped', fields: { failure: 'interrupted' } },
+            { fields: { sent: 0, bounced: 0, doubtful: 0, refused: 4 } },
+          ]);
+          expect(JSON.stringify(results)).not.toContain('marker');
+          expect(logger.contains('marker')).toBe(false);
+
+          await zoe.replaceSmtp();
+          expect(await zoes.send()).toEqual({
+            ...NOTHING_WENT,
+            sent: [...ids.slice(8), ...ids.slice(0, 8)],
+            mayHaveGone: 'none',
+          });
+        },
+      );
+
+      it.for(['550 5.1.1 marker: no such user', '550 marker'] as const)(
         '[failure-contract] a mail server that refuses every address with "%s" gets no letter, and all of them once it takes them; it gets one when the person sends all the same',
-        async ([answer, stopped], test) => {
+        async (answer, test) => {
           const brokers = Array.from({ length: 12 }, (_, at) =>
             broker(`Broker-${String(at + 10)}`),
           );
@@ -121,12 +173,12 @@ describe
           expect(result).toEqual({
             ...NOTHING_WENT,
             refusedWhenAsked: ids.slice(0, 5),
-            stopped,
+            stopped: 'addresses-refused',
             mayHaveGone: 'none',
           });
           expect(zoe.savedState).toBe(before);
           expect(problems()).toMatchObject([
-            { message: 'Sending mail stopped', fields: { failure: stopped } },
+            { message: 'Sending mail stopped', fields: { failure: 'addresses-refused' } },
           ]);
 
           const lost = ids.slice(0, 1);
@@ -192,7 +244,7 @@ describe
           );
           await zoe.replaceSmtp({
             recipientAnswer: (_address, number) =>
-              number > 1 ? '550 5.7.1 marker: refused by policy' : undefined,
+              number > 1 ? '550 5.1.1 marker: no such user' : undefined,
             ...(quitAnswer === undefined ? {} : { quitAnswer }),
           });
           expect(await sendAllTheSame()).toEqual({
@@ -212,6 +264,22 @@ describe
           expect(logger.contains('marker')).toBe(false);
         },
       );
+
+      it('[failure-contract] a mail server that takes one letter and then refuses everyone by its rules costs no waiting reminder', async (test) => {
+        const { zoe, ids, gateway, sendAllTheSame } = await withReminders(test, 8);
+        await zoe.replaceSmtp({
+          recipientAnswer: (_address, number) =>
+            number > 1 ? '550 5.7.1 marker: refused by policy' : undefined,
+        });
+        expect(await sendAllTheSame()).toEqual({
+          ...NOTHING_WENT,
+          sent: ids.slice(0, 1),
+          refused: ids.slice(1, 4),
+          stopped: 'interrupted',
+          mayHaveGone: 'none',
+        });
+        expect((await gateway.readRecord(person)).waiting).toHaveLength(7);
+      });
 
       it('[consent] a batch ends in the pause after the letter during which the consent was taken back', async (test) => {
         const { zoe, ids, people, gateway, send, problems } = await withReminders(test, 20);
@@ -292,7 +360,7 @@ describe
           );
           const { zoe, letters, problems, logger, ...zoes } = await personWith(test, brokers);
           const ids = letters.map(({ ref }) => ({ ref }));
-          await zoe.replaceSmtp({ quitAnswer, recipientAnswer: () => '550 5.7.1 marker' });
+          await zoe.replaceSmtp({ quitAnswer, recipientAnswer: () => '550 5.1.1 marker' });
           expect(await zoes.sendAllTheSame()).toEqual({
             ...NOTHING_WENT,
             bounced: ids.slice(0, 1),
@@ -319,7 +387,7 @@ describe
         const { zoe, letters, sendAllTheSame, gateway } = await personWith(test, brokers);
         await zoe.replaceSmtp({
           recipientAnswer: (_address, number) =>
-            number > 4 ? '550 5.7.1 marker: refused by policy' : undefined,
+            number > 4 ? '550 5.1.1 marker: no such user' : undefined,
         });
         const ids = letters.map(({ ref }) => ({ ref }));
         expect(await sendAllTheSame()).toEqual({

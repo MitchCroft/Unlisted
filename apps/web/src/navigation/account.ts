@@ -15,3 +15,14 @@ export function useAccount(): Account {
   if (account === undefined) throw new Error('This has to be inside SignedIn');
   return account;
 }
+
+/**
+ * What a page asks the server about a person. Undefined for somebody whom this account cannot see, so that
+ * nothing is asked about them: `PersonFrame` says then that there is no such page.
+ */
+export function useAskAbout(
+  personId: string,
+): { readonly params: { readonly personId: string } } | undefined {
+  const { people } = useAccount();
+  return people.some(({ id }) => id === personId) ? { params: { personId } } : undefined;
+}

@@ -2,7 +2,17 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Showcase } from './showcase.js';
 
-const PAGES = ['fields', 'choices', 'notes', 'rows', 'states', 'dialogs', 'overview', 'door'];
+const PAGES = [
+  'fields',
+  'choices',
+  'notes',
+  'rows',
+  'states',
+  'dialogs',
+  'time',
+  'overview',
+  'door',
+];
 
 function open(page: string): void {
   window.location.hash = page;

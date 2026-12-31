@@ -28,6 +28,7 @@ const upstreamDirectory = liveUpstreamDirectory('the test of the reading of repl
 const person = asPersonId('11111111-1111-4111-8111-111111111111');
 const ALPHA = { name: 'Alpha Synthetic', email: 'privacy@alpha.example.org' };
 const BETA = { name: 'Beta Synthetic', email: 'privacy@beta.example.net' };
+const GAMMA = { name: 'Gamma Synthetic', email: 'privacy@gamma.example.org' };
 const SCRIPT = readFileSync(new URL('./read_replies.py', import.meta.url), 'utf8');
 
 describe.skipIf(upstreamDirectory === undefined)(
@@ -45,11 +46,23 @@ describe.skipIf(upstreamDirectory === undefined)(
     it('finds what upstream acted on, for the same request, and nothing of other mail', async ({
       onTestFinished,
     }) => {
-      const zoe = await Person.create(upstream, onTestFinished, { brokers: [ALPHA, BETA] });
+      const zoe = await Person.create(upstream, onTestFinished, { brokers: [ALPHA, BETA, GAMMA] });
       const alpha = await zoe.sendLetter();
       const letters = await zoe.recordLetters();
       const beta = letters.find(({ to }) => to === BETA.email);
-      if (beta === undefined) throw new Error('No letter to the second broker');
+      const gamma = letters.find(({ to }) => to === GAMMA.email);
+      if (beta === undefined || gamma === undefined) throw new Error('No letter to another broker');
+      const headers = [
+        'Authentication-Results: mx.example.org; dmarc=pass header.from=gamma.example.org',
+      ];
+      zoe.receive({
+        from: GAMMA.email,
+        subject: `Re: [${gamma.ref}]`,
+        body: 'We received it. Your reference number is PRV-7K2M9QXA4.',
+        messageId: '<number@gamma.example.org>',
+        headers,
+      });
+      await zoe.checkInbox();
       const from = `Alpha <${ALPHA.email}>`;
       const done = 'We have deleted all personal information that we held about you.';
       const alphaMail = { from, body: `${done} Alpha.` };
@@ -76,6 +89,13 @@ describe.skipIf(upstreamDirectory === undefined)(
         subject: 'Your request',
         body: `marker ${done} You wrote: [${alpha.ref}]`,
         messageId: '<quote@alpha.example.org>',
+      });
+      zoe.receive({
+        from: GAMMA.email,
+        subject: 'Your request, reference number PRV-7K2M9QXA4',
+        body: `marker ${done}`,
+        messageId: '<by-number@gamma.example.org>',
+        headers,
       });
       zoe.imap.deliver('[Gmail]/Spam', {
         raw: `From: ${BETA.email}\nSubject: Re: [${beta.ref}]\nDate: Thu, 31 Dec 2026 10:00:00 +0000\n\n${done} Beta.\n`,
@@ -129,12 +149,18 @@ describe.skipIf(upstreamDirectory === undefined)(
         '<receipt@alpha.example.org>': ['names-no-request', undefined],
         // Upstream acts on this one, and the rule of #169 does not give its text.
         '<quote@alpha.example.org>': ['only-in-text', alpha.ref],
+        '<number@gamma.example.org>': [
+          gamma.ref,
+          'We received it. Your reference number is PRV-7K2M9QXA4.',
+        ],
+        // Upstream acts on this one too, by the number that the company gave.
+        '<by-number@gamma.example.org>': ['names-no-request', undefined],
         'without an id': [beta.ref, `${done} Beta.`],
       });
       expect(JSON.stringify(mails)).not.toContain('marker');
-      // Each answer that upstream acted on is of a request for which something was found.
+      // Each answer that upstream acted on is of a request that is named here, or was by its number.
       const acted = replies.filter(({ kind }) => kind === 'done').map(({ ref }) => ref);
-      expect(new Set(acted)).toEqual(new Set([alpha.ref, beta.ref]));
+      expect(new Set(acted)).toEqual(new Set([alpha.ref, beta.ref, gamma.ref]));
     });
 
     it('agrees on the id and the request of random broken mail', async ({ onTestFinished }) => {

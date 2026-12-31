@@ -27,7 +27,8 @@ const TIME_LIMIT_MS = 10 * 60_000;
 
 /** What `fdb_check_inbox` answers, apart from what the record tells better. */
 interface Answer extends Pick<ReadRepliesResult, 'replies' | 'unconfirmed' | 'foldersNotFound'> {
-  readonly unreadable: number;
+  /** Those of `unconfirmed` that upstream could not read to the end. */
+  readonly unreadable: readonly UnconfirmedMail[];
 }
 
 /**
@@ -129,14 +130,19 @@ export async function readReplies(
   const { replies, unconfirmed, unreadable, foldersNotFound }: Answer = answer ?? {
     replies: [],
     unconfirmed: Array.from({ length: neverNamed }, () => ({})),
-    unreadable: 0,
+    unreadable: [],
     foldersNotFound: [],
   };
   const leftOut = without(changes.replies, replies);
-  if (answer !== undefined && unreadable + leftOut.length > 0) {
-    job.logger.warn('Upstream could not read some mail to the end', {
-      count: unreadable + leftOut.length,
-    });
+  // Upstream names one that it failed on after it had written it down. That is not mail that changed nothing.
+  const writtenDown = new Set<UnconfirmedMail>();
+  for (const { ref } of leftOut) {
+    const mail = unreadable.find((each) => each.ref === ref && !writtenDown.has(each));
+    if (mail !== undefined) writtenDown.add(mail);
+  }
+  const notRead = unreadable.length + leftOut.length - writtenDown.size;
+  if (answer !== undefined && notRead > 0) {
+    job.logger.warn('Upstream could not read some mail to the end', { count: notRead });
   }
   if (foldersNotFound.length > 0) {
     job.logger.warn('Some mailboxes in the settings do not exist', {
@@ -145,7 +151,7 @@ export async function readReplies(
   }
   return {
     replies: [...replies, ...leftOut],
-    unconfirmed,
+    unconfirmed: unconfirmed.filter((mail) => !writtenDown.has(mail)),
     takenAsSent: changes.takenAsSent,
     foldersNotFound,
     ...(stopped === undefined ? {} : { stopped }),
@@ -180,8 +186,8 @@ function changesBetween(before: UpstreamRecord, after: UpstreamRecord): Changes 
 }
 
 /**
- * The replies that upstream wrote down and did not name in its answer: all of them when there was none,
- * and one that it failed on after it had written it down.
+ * The replies that upstream wrote down and does not name as such in its answer: all of them when there was
+ * none, and one that it failed on after it had written it down.
  */
 function without(
   recorded: readonly BrokerReply[],
@@ -208,12 +214,15 @@ function toAnswer(value: unknown): Answer {
   }
   const replies: BrokerReply[] = [];
   const unconfirmed: UnconfirmedMail[] = [];
+  const unreadable: UnconfirmedMail[] = [];
   for (const mail of found) {
     const reply = toReply(mail);
     if (reply === undefined) throw unexpected(TOOL);
     if (NOT_ACTED_ON.includes(reply.kind)) {
       const subject = own(mail, 'subject');
-      unconfirmed.push({ ref: reply.ref, ...(isString(subject) ? { subject } : {}) });
+      const named = { ref: reply.ref, ...(isString(subject) ? { subject } : {}) };
+      unconfirmed.push(named);
+      if (reply.kind === 'unreadable') unreadable.push(named);
     } else {
       replies.push(reply);
     }
@@ -223,7 +232,6 @@ function toAnswer(value: unknown): Answer {
     const subject = / Subject: "(.*)"\.$/s.exec(text)?.[1];
     unconfirmed.push(subject === undefined ? {} : { subject });
   }
-  const unreadable = found.filter((mail) => own(mail, 'kind') === 'unreadable').length;
   return { replies, unconfirmed, unreadable, foldersNotFound };
 }
 

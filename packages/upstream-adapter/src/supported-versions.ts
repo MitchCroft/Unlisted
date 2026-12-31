@@ -4,7 +4,7 @@
  * is the identity. The app refuses to start jobs on an unsupported version.
  * See docs/upstream/versioning.md.
  */
-export const SUPPORTED_UPSTREAM_VERSIONS: readonly string[] = ['1.0.0.post202612281558'];
+export const SUPPORTED_UPSTREAM_VERSIONS: readonly string[] = ['1.0.0.post202612301158'];
 
 export function isSupportedUpstreamVersion(version: string): boolean {
   return SUPPORTED_UPSTREAM_VERSIONS.includes(version);

@@ -10,19 +10,21 @@
 
 **Why up to five companies.** One dead address says nothing about the person. Five in a row that are all refused most likely do. Each one more would be a name told to a mail server for nothing. A company with a full mailbox does not count, because upstream keeps such a letter.
 
+**Since the release of 30 December** ([#336](https://github.com/MitchCroft/Unlisted/issues/336)) upstream itself keeps a letter when the mail server says that the refusal is about the sender or its own rules. The script reads those words as upstream does. So such a stop is `sender-refused` and names no company: nothing is known against any of them, and nobody should set their letters aside. "Send all the same" then costs no letter, and stops after four. The check stays, because many servers give no reason, and then upstream still takes the letter off its list.
+
 **What it says.** Its answer is a result of the send like any other, with nothing gone and nothing lost.
 
 | The mail server                                                      | The send                                                               |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | takes one of the companies                                           | goes on                                                                |
 | refuses the sender, or all companies because of its rules            | stops with `sender-refused`                                            |
-| refuses all companies in another way                                 | stops with `addresses-refused`                                         |
+| refuses all companies, and not all because of its rules              | stops with `addresses-refused`                                         |
 | takes nothing for now                                                | stops with `sending-limit` or `refused-for-now`                        |
 | refuses the login, has a bad certificate, or cannot be reached       | stops with `wrong-password`, `bad-certificate` or `server-unreachable` |
 | gives an odd answer, or the script fails                             | stops with `sender-not-checked`, which is no refusal                   |
 | cannot be asked, because the person's address has special characters | goes on as it did before this decision, and the log says so            |
 
-After a stop the person can send all the same. Then nothing is asked, and the rules for the time after the first letter hold as before. Since #364 a mail server that refuses everyone then costs two reminders or answers, or one first letter, and no longer all that wait.
+After a stop the person can send all the same. Then nothing is asked, and the rules for the time after the first letter hold as before. Since #364 a mail server that refuses everyone without saying why then costs two reminders or answers, or one first letter, and no longer all that wait.
 
 ### What companies that are gone cost
 
@@ -36,11 +38,11 @@ The mail server says yes as soon as it takes one company. The careful rule from 
 
 Each press that sends takes one letter to a company that is gone off the list, and no other. Nobody is stuck for good. When the mail server says yes at the second to fifth company, the check knows which ones before it were refused, but the result does not name them. Naming them would make the short way work for four too. The screen should offer to set aside all named letters in one step (#178, #184). That has a price of its own: a company whose letter is set aside is left out from then on, while upstream keeps the page of a company, if it has one, for a letter that was refused.
 
-**The password.** One more program gets it: a script of about 190 lines, in the same sandbox as upstream, with an empty folder of its own. The sandbox allows it two ports: the one for sending, and 53 for looking up the name of the server. Port 443, which every job of upstream gets, is not for it. The password is in the environment of that one process, and nowhere else. The words of the mail server stay in the process too. Only numbers, yes or no, and words from the script come out.
+**The password.** One more program gets it: a script of about 240 lines, in the same sandbox as upstream, with an empty folder of its own. The sandbox allows it two ports: the one for sending, and 53 for looking up the name of the server. Port 443, which every job of upstream gets, is not for it. The password is in the environment of that one process, and nowhere else. The words of the mail server stay in the process too. Only numbers, yes or no, and words from the script come out.
 
 **Limits.** 120 seconds for the whole talk, 64 KB for all that the server says, and after 140 seconds the process is killed.
 
-**What it costs.** One more login for each send. A yes is no promise: a server can refuse the letter itself, or begin to refuse later. Then the send ends after two refusals in a row ([#364](https://github.com/MitchCroft/Unlisted/issues/364)). If companies that come first are really gone, the person has to send several times, as the table above says.
+**What it costs.** One more login for each send. A yes is no promise: a server can refuse the letter itself, or begin to refuse later. Then the send ends after two refusals in a row, or after three or four when the server says that it is because of its rules ([#364](https://github.com/MitchCroft/Unlisted/issues/364)). If companies that come first are really gone, the person has to send several times, as the table above says.
 
 **Not chosen.**
 
