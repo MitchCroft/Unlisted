@@ -28,7 +28,7 @@
 
 - Both are in the access check that every route goes through, before a body is read. A route cannot switch them off. A test goes through the list of all routes of the running server.
 - Signing in takes only JSON. A form of another website cannot send that.
-- A page that was open while somebody signed in again in another tab has an old token. It is told to load the page again.
+- A page that was open while somebody signed in again in another tab has an old token. The answer says so, with the reason `page-out-of-date`. The page can then ask who is signed in, which brings the right token, and go on, but only if it is still the same person. The answer itself does not have the token, and only a page at `BASE_URL` gets to see this reason.
 - If somebody opens the app at another address than `BASE_URL`, nothing that changes something works there. The answer and the log say so with `ADDRESS-01`.
 
 ## The code for the first admin

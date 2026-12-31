@@ -3,6 +3,7 @@ import {
   PAGE_HEADER,
   SESSION_ADDRESS,
   type ProblemCode,
+  type WhoIsSignedIn,
 } from '@unlisted/core';
 import type { SignInSetup } from '@unlisted/testing';
 import type { FastifyInstance } from 'fastify';
@@ -152,6 +153,38 @@ describe('[csrf] the token of the page', () => {
     expect((await other.ask('DELETE', SESSION_ADDRESS)).statusCode).toBe(204);
   });
 
+  it('of a session before says so, so that the page can get the new one and go on', async () => {
+    await signIn();
+    const old = browser.pageToken ?? '';
+    // The same person signs in again in another tab.
+    const now = (await signIn()).json<WhoIsSignedIn>();
+    const refused = await browser.ask('DELETE', SESSION_ADDRESS, undefined, { [PAGE_HEADER]: old });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toEqual({
+      statusCode: 403,
+      error: 'Forbidden',
+      message: 'This page is not up to date any more. Load it again',
+      reason: 'page-out-of-date',
+      details: {},
+    });
+    // The new token is not in the refusal. The page asks who is signed in now, which can be somebody else.
+    expect(refused.headers).not.toHaveProperty(PAGE_HEADER);
+    expect((await browser.ask('GET', SESSION_ADDRESS)).json()).toEqual(now);
+    expect((await browser.ask('DELETE', SESSION_ADDRESS)).statusCode).toBe(204);
+  });
+
+  it('is not what is wrong when a request comes from elsewhere, or nobody is signed in', async () => {
+    await signIn();
+    const cookie = cookieOf(browser);
+    const ask = async (headers: Record<string, string>): Promise<unknown> =>
+      (await app.inject({ method: 'DELETE', url: SESSION_ADDRESS, headers })).json();
+    for (const from of [{}, { origin: 'null' }, { origin: 'https://evil.example.net' }]) {
+      expect(await ask({ cookie, ...from })).not.toHaveProperty('reason');
+    }
+    expect(await ask({ origin })).toMatchObject({ statusCode: 401 });
+    expect(await ask({ origin })).not.toHaveProperty('reason');
+  });
+
   it('is refused for an actor source that gives none', async () => {
     const { container } = fakeApp();
     const { accountId } = setup.admin;
@@ -243,7 +276,7 @@ describe('[error-codes] the app is opened at another address', () => {
       expect((await ask(from)).json()).toEqual({
         statusCode: 403,
         error: 'Forbidden',
-        message: 'This did not come from a page of the app that is up to date. Load the page again',
+        message: 'This did not come from a page of the app. Load the page again',
       });
     }
     expect(setup.logger.entries).toEqual([]);

@@ -17,6 +17,7 @@ import {
   type AccessService,
   type Actor,
   type Logger,
+  type PageRefusal,
   type ProblemCode,
   type Timers,
 } from '@unlisted/core';
@@ -337,6 +338,9 @@ interface Refusal {
   readonly message: string;
   /** When the check itself failed, or when the operator can do something about it. */
   readonly problemCode?: ProblemCode;
+  /** When the page can do something about it. */
+  readonly reason?: PageRefusal['reason'];
+  readonly details?: PageRefusal['details'];
 }
 
 const REFUSALS = {
@@ -345,7 +349,15 @@ const REFUSALS = {
   forged: {
     statusCode: 403,
     error: 'Forbidden',
-    message: 'This did not come from a page of the app that is up to date. Load the page again',
+    message: 'This did not come from a page of the app. Load the page again',
+  },
+  // Only for somebody who is signed in, and for a request that says that it comes from the app.
+  outOfDate: {
+    statusCode: 403,
+    error: 'Forbidden',
+    message: 'This page is not up to date any more. Load it again',
+    reason: 'page-out-of-date',
+    details: {},
   },
   openedElsewhere: {
     statusCode: 403,
@@ -402,7 +414,7 @@ async function check(
   const answer: unknown = await actorSource.actorFor(request);
   const actor = parseActor(answer);
   if (actor === undefined) return REFUSALS.notSignedIn;
-  if (changesSomething(request) && !hasPageToken(request, answer)) return REFUSALS.forged;
+  if (changesSomething(request) && !hasPageToken(request, answer)) return REFUSALS.outOfDate;
   // Without the token, which no handler needs.
   request.actor = actor;
 

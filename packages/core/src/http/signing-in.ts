@@ -53,3 +53,14 @@ export type SignInRefusal =
   | { readonly reason: 'wrong-code'; readonly details: Readonly<Record<string, never>> }
   /** An admin has a password already, or nobody signs in with one. */
   | { readonly reason: 'nothing-to-set-up'; readonly details: Readonly<Record<string, never>> };
+
+/**
+ * Any request that changes something can get this, with status 403, when the token in `PAGE_HEADER` is not
+ * the one of the session. It is not there, or somebody has signed in again in another tab. Nothing was done.
+ * The page can ask who is signed in, which gives it the right token, and send the request once more. **Only if
+ * the `id` is still the same:** otherwise one person's change would be done in the name of another.
+ */
+export interface PageRefusal {
+  readonly reason: 'page-out-of-date';
+  readonly details: Readonly<Record<string, never>>;
+}
