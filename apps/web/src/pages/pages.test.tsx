@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode, useContext, useState, type ReactElement } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppLink, Button, Columns, DoorFrame, Frame, OpenPage, PageTitle } from '../ui/index.js';
 import { setNarrow } from '../ui/narrow.test-helper.js';
 import { Pages, type Screen } from './pages.js';
@@ -111,6 +111,7 @@ const go = async (steps: number) => {
 const type = (text: string) => {
   fireEvent.change(screen.getByLabelText('Text'), { target: { value: text } });
 };
+const content = () => screen.getByRole('main');
 const question = () => screen.queryByRole('dialog', { name: 'Leave without saving?' });
 const expectPage = (title: string, tab: string, path: string) => {
   expect(screen.getByRole('heading', { name: title })).toHaveFocus();
@@ -121,9 +122,6 @@ const expectPage = (title: string, tab: string, path: string) => {
 beforeEach(() => {
   setNarrow(false);
 });
-afterEach(() => {
-  document.documentElement.scrollTop = 0;
-});
 
 describe('[ui-pages] the page of an address', () => {
   it('is there when the address is opened directly, with the focus on its title', () => {
@@ -133,11 +131,11 @@ describe('[ui-pages] the page of an address', () => {
 
   it('opens by a click, without loading the app again, and at its top', () => {
     start('/');
-    document.documentElement.scrollTop = 300;
+    content().scrollTop = 300;
     const entries = window.history.length;
     click('Ben link');
     expectPage('Person ben', 'Person', '/people/ben');
-    expect(document.documentElement.scrollTop).toBe(0);
+    expect(content().scrollTop).toBe(0);
     expect(window.history.length).toBe(entries + 1);
   });
 
@@ -153,16 +151,20 @@ describe('[ui-pages] the page of an address', () => {
     expectPage('Form', 'Form', '/form');
   });
 
-  it('stays where the browser scrolled to on the way back, as on a phone', async () => {
+  it('comes back where somebody left it, and not where the page between was', async () => {
     start('/');
+    content().scrollTop = 300;
     click('Ben link');
+    content().scrollTop = 80;
     const focused = vi.spyOn(HTMLElement.prototype, 'focus');
-    document.documentElement.scrollTop = 300;
     await go(-1);
-    expect(focused).toHaveBeenLastCalledWith({ preventScroll: true });
+    expect(content().scrollTop).toBe(300);
+    await go(1);
+    expect(content().scrollTop).toBe(80);
+    // The focus alone would move the page to its title.
+    for (const call of focused.mock.calls) expect(call).toEqual([{ preventScroll: true }]);
     focused.mockRestore();
-    expectPage('Start', 'Start', '/');
-    expect(document.documentElement.scrollTop).toBe(300);
+    expectPage('Person ben', 'Person', '/people/ben');
   });
 
   it('gets the focus again when somebody opens it once more, and is once in the history', () => {
@@ -211,6 +213,20 @@ describe('[ui-pages] the title that gets the focus', () => {
     expectPage('Settings', 'Settings', '/settings');
     click('Mail link');
     expectPage('Mail', 'Mail', '/settings/mail');
+  });
+
+  it('does not move the list while something opens beside it', async () => {
+    start('/settings');
+    const list = screen.getByRole('heading', { name: 'Settings' }).closest('.ui-list');
+    const pane = screen.getByRole('region', { name: 'x' });
+    if (list === null) throw new Error('The list is missing');
+    list.scrollTop = 500;
+    pane.scrollTop = 200;
+    click('Mail link');
+    expect([list.scrollTop, pane.scrollTop]).toEqual([500, 0]);
+    await go(-1);
+    expect([list.scrollTop, pane.scrollTop]).toEqual([500, 200]);
+    expectPage('Settings', 'Settings', '/settings');
   });
 
   it('is never in the part that a phone does not show', async () => {
@@ -335,6 +351,20 @@ describe('[ui-pages] something that is not saved', () => {
     expect(window.location.hash).toBe('#more');
   });
 
+  it('is not left either on the way back to a place on another page', async () => {
+    start('/');
+    click('Ben link');
+    await act(async () => {
+      click('Mail link');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    click('Form link');
+    type('made-up text');
+    await go(-1);
+    expect(question()).toBeInTheDocument();
+    expectForm();
+  });
+
   it('asks nothing once it is saved, also if the next page opens at once', async () => {
     await typeInForm();
     press('Save');
@@ -350,16 +380,17 @@ describe('[ui-pages] something that is not saved', () => {
   });
 
   it('makes the browser ask before the tab closes, and only then', async () => {
-    const closes = () =>
-      window.dispatchEvent(new Event('beforeunload', { cancelable: true, bubbles: false }));
+    // The browser asks if this gives anything.
+    const asks = () => window.onbeforeunload?.(document.createEvent('BeforeUnloadEvent')) === true;
+    expect(window.onbeforeunload).toBeNull();
     await typeInForm();
-    expect(closes()).toBe(false);
+    expect(asks()).toBe(true);
     type('');
-    expect(closes()).toBe(true);
+    expect(asks()).toBe(false);
     type('again');
-    expect(closes()).toBe(false);
+    expect(asks()).toBe(true);
     click('Ben link');
     press('Leave without saving');
-    expect(closes()).toBe(true);
+    expect(asks()).toBe(false);
   });
 });
