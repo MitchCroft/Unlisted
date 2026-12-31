@@ -1,5 +1,6 @@
 export * from './ids.js';
 export * from './access/authorise.js';
+export * from './audit/index.js';
 export * from './credentials/index.js';
 export * from './errors/describe-error.js';
 export * from './events/events.js';
@@ -20,6 +21,7 @@ export type * from './ports/logger.js';
 export type * from './ports/id-generator.js';
 export type * from './ports/secret-box.js';
 export type * from './ports/access-repository.js';
+export type * from './ports/audit-repository.js';
 export type * from './ports/credential-repository.js';
 export type * from './ports/notify-channel.js';
 export type * from './ports/auth-provider.js';

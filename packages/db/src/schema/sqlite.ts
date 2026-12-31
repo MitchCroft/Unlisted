@@ -496,8 +496,9 @@ export const seenMail = sqliteTable(
 );
 
 /**
- * Append-only. It has no foreign keys on purpose, so an entry (including the tombstone for a deleted
- * person) outlives the account and person it names.
+ * Triggers refuse every change of a row (`0008_audit_event_not_changed.sql`), and Drizzle does not know
+ * them: a migration that makes this table anew has to make them again. It has no foreign keys on purpose,
+ * so an entry (including the tombstone for a deleted person) outlives the account and person it names.
  */
 export const auditEvent = sqliteTable(
   'audit_event',
@@ -508,7 +509,7 @@ export const auditEvent = sqliteTable(
     /** Null when no account is known, such as a failed login with an unknown name. */
     accountId: text('account_id'),
     action: text('action').notNull(),
-    /** Never letter text, reply text or secrets. */
+    /** Never letter text, reply text or secrets. See `checkAuditEntry` in the core package. */
     details: json('details').$type<AuditDetails>().notNull(),
     occurredAt: time('occurred_at').notNull(),
   },
