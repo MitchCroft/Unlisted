@@ -928,7 +928,7 @@ If `reason` names an `ownership` that is missing, or says that the user may not 
 psql "postgres://admin@127.0.0.1:6432/pgbouncer" -c "show pools"
 ```
 
-If several poolers share one address, look at each of them. When there are four or more, or only some are in the wrong mode, Unlisted often does not notice. Then there is no code, and a later start can wait for ever: the log stops at `Opening the database`.
+If several poolers share one address, look at each of them. When there are four or more, or only some are in the wrong mode, Unlisted often does not notice. Then this code does not come, and a later start can wait for ever, with START-24 in the log.
 
 **How to fix it.** Do one of these:
 
@@ -1032,6 +1032,42 @@ This does not depend on the system. The app also stops where it could limit jobs
 
 From now on, whoever manages Docker on this computer can see the key, for example with `docker inspect`. Do not show the output of that to anybody.
 
+### START-24: The start is still waiting for Postgres
+
+**What it means.** Unlisted has a connection to Postgres, but its start is not finished after 30 seconds. It goes on waiting, as a rule without a limit, because an upgrade can take long. Until it is over, nobody can open the app. When Postgres answers, the start goes on by itself. `message` says what it was waiting for after the 30 seconds:
+
+| In `message`            | What it usually means                                                                          |
+| ----------------------- | ---------------------------------------------------------------------------------------------- |
+| `an answer of Postgres` | Postgres is busy or stopped, or something between the two has lost the answer.                 |
+| `its turn`              | Another copy of Unlisted is starting on the same database, and may be upgrading it.            |
+| `the upgrade`           | The upgrade or the backup before it is at work, or another program uses a table that it needs. |
+
+This entry comes only once per start. SQLite never leads to it: there, START-17 comes after five minutes.
+
+**How to check.** If the log says `Unlisted server started` later on, it is over. Otherwise, see whether Unlisted runs twice. With Docker, `docker ps` shows everything that runs. Then ask Postgres, as an administrator and with the name of your database, what it is doing for Unlisted:
+
+```sh
+psql "postgres://postgres@127.0.0.1:5432/postgres" -c "select pid, client_addr, state, wait_event_type, now() - query_start as since, pg_blocking_pids(pid) as waits_for from pg_stat_activity where datname = 'unlisted'"
+```
+
+- No answer to this either: Postgres itself is stuck. Its own log can say why.
+- A number in `waits_for`: that connection waits for the one with this number under `pid`.
+- `active` and nothing in `waits_for`: Postgres is at work.
+- Every connection is `idle`, or there is none: Postgres has nothing left to do for Unlisted. So a question or an answer was lost on the way, for example in a pooler or a proxy.
+
+**How to fix it.** It is safe to stop Unlisted while it waits: Postgres undoes an upgrade that was not finished.
+
+- Postgres is at work: wait. If another copy of Unlisted is upgrading the database, let it finish.
+- Unlisted runs twice on one database: stop the copy that should not be there.
+- It waits for a connection of another program: end that program, or what it is doing.
+- It waits for a connection of Unlisted, but no other copy runs: that connection was left behind. End it, with its number in the place of `12345`. If a pooler is in between, START-21 says how it has to be set, so that this does not happen again.
+
+  ```sh
+  psql "postgres://postgres@127.0.0.1:5432/postgres" -c "select pg_terminate_backend(12345)"
+  ```
+
+- An answer was lost, or Postgres is stuck: restart what is in between, or Postgres, and then Unlisted.
+
 ## The record of a person's requests
 
 ### RECORD-01: Mail in the mailbox made the record of the requests unusable
@@ -1093,3 +1129,44 @@ The command does not show the keys. If the key is in `SECRET_KEY` itself and not
 - You have the old key: keep the present one under another name, and put the old one in its place. Give it the same owner and rights as the present one, or the app cannot read it: START-02 says how. Then make the app read it, with `docker compose up -d --force-recreate`. Everything that was saved with the old key works again, and nothing is lost. Only a password that somebody has entered since the change was saved with the other key. That one has to be entered once more.
 - The old key is gone: nobody can open what was saved with it. Everybody connects their mailbox again, and enters the tokens of their notification channels again. The requests and their history stay.
 - Only one is damaged: leave the key as it is. The person enters that password or token again.
+
+## The reverse proxy
+
+A reverse proxy, such as nginx, Traefik or Caddy, stands in front of Unlisted and passes the requests on. Unlisted has to know which address each visitor has, for example to slow down somebody who guesses passwords. Behind a proxy it only sees the address of the proxy, so the proxy has to add that of the visitor, in the header `X-Forwarded-For`. The app goes on with each of these problems. Each entry comes once per start, for the first request with that problem, and never holds an address.
+
+### PROXY-01: A reverse proxy is not named in TRUSTED_PROXIES
+
+**What it means.** A request had the headers of a reverse proxy, but came from an address that `TRUSTED_PROXIES` does not name. Anybody can write such headers, so Unlisted ignored them. If it was your proxy, all of its visitors count as one until you name it.
+
+**How to check.** If you use no reverse proxy, somebody else sent such a header, and there is nothing to do. If you use one, compare its address with the setting. With Docker, this shows the addresses of a container called `proxy`:
+
+```sh
+docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' proxy
+```
+
+If the right address is in the setting, the request did not come through your proxy. Then somebody can reach the app past it.
+
+**How to fix it.** Name the address of the proxy in `TRUSTED_PROXIES`, and start the app again. START-08 says how to write it, and how to give the proxy an address that stays the same. With several proxies in a row, name each of them. Do not name a network that people are in, because everybody in it could then pretend to have another address.
+
+If somebody can reach the app past the proxy, take the lines under `ports:` for Unlisted out of the compose file. The proxy does not need them when both are in the same network.
+
+### PROXY-02: A reverse proxy does not say who the visitor is
+
+**What it means.** A request came from an address in `TRUSTED_PROXIES`, but without `X-Forwarded-For`. If a visitor sent it, your proxy does not pass addresses on. All of its visitors then count as one, and they may be able to make up an address. If the proxy itself or a program on its computer sent it, such as a check whether the app is there, nothing is wrong.
+
+**How to check.** Look in the settings of the proxy for `X-Forwarded-For`. Traefik and Caddy add it by themselves. nginx and HAProxy do it only when they are told to. If yours adds it, look for a check that asks for another address than `/healthz`: Unlisted expects checks there, and does not log them.
+
+**How to fix it.** Let the proxy add the address of the visitor to every request, and let it read its settings again:
+
+- nginx, beside `proxy_pass`: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`
+- HAProxy: `option forwardfor`, without `if-none`. With `if-none`, visitors can make up an address.
+
+If it was a check, let it ask for `/healthz`, or leave it as it is.
+
+### PROXY-03: A reverse proxy gives something that is not an IP address
+
+**What it means.** A proxy in `TRUSTED_PROXIES` sent `X-Forwarded-For`, but where Unlisted looks for the visitor there was no plain IP address. It can be an address with a port, such as `192.0.2.10:51234`, a word such as `unknown`, or nothing. Unlisted then takes the address of the proxy, so visitors may count as one.
+
+**How to check.** Look in the settings of the proxy for what it writes into `X-Forwarded-For`. With several proxies in a row, look at each of them, because each adds an entry at the end.
+
+**How to fix it.** Let each proxy add the plain address, without a port, a name or quotes. PROXY-02 has the lines for nginx and HAProxy. If a service that you cannot change stands in front of your own proxy and adds a port, look in its guide for a setting that leaves the port out.

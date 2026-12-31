@@ -73,12 +73,18 @@ export const PROBLEM_CODES = {
   'START-21': 'A pooler shares the connections to Postgres in a way that Unlisted cannot work with',
   'START-22': 'JOB_ISOLATION is neither required nor weaker',
   'START-23': 'With weaker protection, a job could read a file that holds a secret',
+  'START-24': 'The start is still waiting for Postgres',
 
   // What the app keeps about the requests of a person, in their folder.
   'RECORD-01': 'Mail in the mailbox made the record of the requests unusable',
 
   // The saved passwords and tokens, and the key that protects them.
   'KEY-01': 'A saved password or token does not open with this SECRET_KEY',
+
+  // The reverse proxy in front of the app, while the app runs.
+  'PROXY-01': 'A reverse proxy is not named in TRUSTED_PROXIES',
+  'PROXY-02': 'A reverse proxy does not say who the visitor is',
+  'PROXY-03': 'A reverse proxy gives something that is not an IP address',
 } as const;
 
 export type ProblemCode = keyof typeof PROBLEM_CODES;
