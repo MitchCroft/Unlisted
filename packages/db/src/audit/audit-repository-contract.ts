@@ -55,7 +55,7 @@ export const entry = (name: string, more: Given = {}): NewAuditEntry =>
     details: { letters: 3 },
     ...more,
   }) as NewAuditEntry;
-/** One that nobody is named in, such as a login with a name that no account has. */
+/** Makes it one about nobody. */
 export const login = { personId: undefined, action: 'login', details: {} } as const;
 
 /** The behaviour every `AuditRepository` must have, whether a fake or a real database. */
