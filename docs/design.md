@@ -266,6 +266,8 @@ Rules that must hold:
 
 Server-side sessions in an HttpOnly, Secure, SameSite=Lax cookie, with CSRF tokens on state-changing requests and configurable idle and absolute timeouts. A session ends after 7 days without use and after 30 days in any case, unless the settings say otherwise. Disabling an account ends its sessions, and so does a new password. A new role counts at once in open sessions. The database holds only a hash of each session's token. Logout ends the local session, with optional provider logout.
 
+One account has at most 20 open sessions: with one more, the one that was not used for the longest time ends, in the same step as the sign-in.
+
 ### Later extensions
 
 Trusted-header login behind a forward-auth proxy, only from allow-listed proxy addresses. SCIM or similar deprovisioning.
@@ -606,7 +608,7 @@ The app holds mailbox credentials and personal details for several people, which
 | --- | --- |
 | Authorisation | One central check for (account, person, right), used by every handler and worker. Cross-user tests on every endpoint in CI. |
 | Secrets | Mail and notification secrets encrypted at rest with a key from an environment variable or secret file. Replacing the key means users reconnect their mailboxes. Secrets never appear in logs, job records, error pages or person folders. |
-| Transport | Run behind TLS. Secure, HttpOnly, SameSite cookies. HSTS and a strict content security policy. |
+| Transport | Run behind TLS. Secure, HttpOnly, SameSite cookies. A strict content security policy with every answer, errors included, and no guessing of types, no address of the app for other websites, and no frames (`apps/server/src/http/security-headers.ts`). The app sends no HSTS (`Strict-Transport-Security`), whatever `BASE_URL` is: that is left to the reverse proxy, see [Network and reverse proxy](#network-and-reverse-proxy). |
 | Outbound URLs | Destinations that a user can set (mail servers, ntfy, webhook, Apprise) may only have addresses on the internet (`isPublicAddress`). Everything else, such as private, loopback, link-local and cloud-metadata ranges, is refused by default. The admin can allow-list LAN targets such as a home mail or ntfy server. OIDC issuers on private addresses need the explicit per-provider switch. For mail servers, see [Rules](#rules) under the mailbox and [decision 0020](architecture/decisions/0020-checked-mail-servers.md). |
 | Untrusted content | Broker replies are untrusted input. Render as escaped plain text, cap sizes, never execute or auto-follow links, and show link domains in plain view. |
 | Abuse limits | Rate-limit logins, invite redemption, test-connection and run-now actions. Cap sends per person per day. |
@@ -804,6 +806,12 @@ The default install is one container image and one compose file, with no require
   - **The same check is a command**, `npx tsx apps/server/src/job-isolation/cli.ts`. It answers in plain words, and with the exit code 0 for yes and 1 for no.
 - **Runs as a non-root user.** The only writable path is the data volume.
 - **Database address:** `DATABASE_URL`, or `DATABASE_URL_FILE` because the address can hold a password. The server does not start if the database cannot be opened. It says why without repeating the address, a password or a path. If Postgres lets the app in, and the start is not finished 30 seconds later, one entry says what it waits for (`START-24`). The wait itself has no limit, because an upgrade by another copy of the app can take long. On `SIGTERM` or `SIGINT` it gives the requests in progress 5 seconds, cuts any connection that is left, closes the database and ends, within 8 seconds in all. A second signal ends it at once.
+- **The code runs as TypeScript, with `tsx`,** as `npm start` does everywhere (decided by the owner on 29 December 2026, [#77](https://github.com/MitchCroft/Unlisted/issues/77)). So `tsx` is a package that the app needs to run, and an install without the packages for development (`npm ci --omit=dev`) can start the server.
+- **The server gives the web app to the browser,** from `apps/web/dist`, where the build puts it. It reads the whole build into memory when it starts, so no address can reach another file.
+  - The page and its files need no sign-in, because the page has to come before it. They are no routes, so they open none.
+  - An address that no route has gives the page, so that every screen can be opened directly. Below `/api` the answer stays "not found", and so it does for a file that is missing.
+  - Files in `assets/` get a new name with each change, so a browser keeps them for a year. For all others it asks each time whether they have changed.
+  - Without a build the server starts all the same, and the log says so (`WEB-01`).
 - **Health:** a `/healthz` endpoint and a container health check.
 - **Scheduler** is built into the worker. No host cron is needed. Starts are jittered to avoid synchronised load.
 - **Migrations** are forward-only and run at start-up, after an automatic backup copy of the database. The database holds its own version: a whole number that goes up by one with each migration, the same for SQLite and Postgres, stored with the app version and time of each step. The number, the migration history and the data change in one transaction. A start refuses a database whose number and history disagree, or that is newer than the app supports, and names both versions. An upgrade from any older version runs each step in order, including steps that rewrite data.
@@ -814,6 +822,11 @@ The default install is one container image and one compose file, with no require
 ### Network and reverse proxy
 
 - **The app speaks plain HTTP and never handles certificates** (decided by the owner on 29 December 2026, [#327](https://github.com/MitchCroft/Unlisted/issues/327)). HTTPS is the job of a reverse proxy in front of it, such as nginx-proxy with a companion certificate container, Traefik or Caddy. The app works by itself or behind one.
+- **The app never sends `Strict-Transport-Security` (HSTS)** (decided by the owner on 31 December 2026, [#77](https://github.com/MitchCroft/Unlisted/issues/77)). Only whoever runs the reverse proxy may set it, because only they know what else has the same host name. Before setting it, know that:
+  - **It counts for the whole host name, on every port.** A browser that has seen it opens everything under that name with https only. Another service on the same machine that has only http, such as `http://nas.example.org:8080`, then stops opening. So give the app a host name that nothing else uses. With `includeSubDomains` it counts for every name below it too.
+  - **Nobody can go past a warning about the certificate.** If the certificate expires, the app cannot be opened until there is a new one. So the renewal has to work first.
+  - **It cannot simply be taken back.** Each browser remembers it for as long as `max-age` says. To end it, send `max-age=0` over https, which reaches a browser only at its next visit. Start with a short time, such as `max-age=300`, and make it longer when everything works.
+  - **What it gives:** after the first visit, a browser no longer opens the app over http, where somebody in the network could read along or change the page. Without it, let the proxy send http on to https.
 - **Where it listens.** `LISTEN_ADDRESS` is the IP address of an interface. The default, `0.0.0.0`, is every interface over IPv4, and `::` is every interface over IPv4 and IPv6. `PORT` is 3000 by default. In a container both are about the container itself: with `127.0.0.1`, nothing outside the container reaches the app, not even through a published port. The compose file decides on which address and port of the host the app can be reached.
 - **`BASE_URL` alone decides** links, cookies, the origin check and the return address of a sign-in service. It is the scheme, the host name and, if needed, the port, because the app needs a host name of its own. What a proxy says about the host and the protocol is ignored, also from a trusted one.
 - **`TRUSTED_PROXIES` names the reverse proxies** by IP address or range (CIDR), separated by commas, for example `172.20.0.2,10.0.0.0/24,fd00:20::/64`. By default nobody is trusted. Names of hosts or containers are not accepted.

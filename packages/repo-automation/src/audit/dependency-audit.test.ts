@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  alsoInTheApp,
   auditDependencies,
   knownFindings,
   problemsWithNotes,
@@ -159,46 +158,17 @@ describe('[dependency-audit] packages that the app runs with', () => {
     expect(summary).toContain('| pg | none yet |');
   });
 
-  it('counts what `npm start` runs as part of the app, although npm does not', () => {
-    const tsx = { name: 'tsx', severity: 'critical' };
-    const { failed, summary } = audit([], { development: [tsx] });
-    expect(failed).toBe(true);
-    expect(summary).toMatch(/### Has to be dealt with[^#]*\| tsx \| critical/);
-    expect(summary).not.toContain('Only used in development');
-  });
-
-  it('leaves another copy of such a package, which only a tool uses, with the tools', () => {
-    const nodes = ['node_modules/drizzle-kit/node_modules/esbuild'];
-    const copy = { name: 'esbuild', severity: 'critical', nodes };
-    expect(audit([], { development: [copy] }).failed).toBe(false);
-  });
-
-  it('knows everything that `npm start` runs, and nothing that npm counts itself', () => {
+  it('gets what `npm start` runs from npm itself, because it is no package for development', () => {
     const { packages } = JSON.parse(
       readFileSync(new URL('../../../../package-lock.json', import.meta.url), 'utf8'),
-    ) as {
-      packages: Record<
-        string,
-        {
-          dev?: boolean;
-          dependencies?: Record<string, string>;
-          optionalDependencies?: Record<string, string>;
-        }
-      >;
-    };
-    const needed = new Set(['node_modules/tsx']);
-    // A set can grow while it is read.
-    for (const path of needed) {
-      const { dependencies = {}, optionalDependencies = {} } = packages[path] ?? {};
-      for (const name of Object.keys({ ...dependencies, ...optionalDependencies })) {
-        needed.add(`node_modules/${name}`);
-      }
+    ) as { packages: Record<string, { dev?: boolean; dependencies?: Record<string, string> }> };
+    const needed = ['tsx', ...Object.keys(packages['node_modules/tsx']?.dependencies ?? {})];
+    expect(needed).toContain('esbuild');
+    for (const name of needed) {
+      const entry = packages[`node_modules/${name}`];
+      expect(entry, name).toBeDefined();
+      expect(entry?.dev, name).toBeUndefined();
     }
-    // When tsx moves to `dependencies`, npm counts it itself, and the list has to go.
-    expect([...needed].filter((path) => packages[path]?.dev !== true)).toEqual([]);
-    expect([...needed].filter((path) => !alsoInTheApp(path))).toEqual([]);
-    const other = Object.keys(packages).filter((path) => alsoInTheApp(path) && !needed.has(path));
-    expect(other).toEqual([]);
   });
 
   it('passes with nothing to say when nothing was found', () => {
