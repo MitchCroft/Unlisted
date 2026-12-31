@@ -1691,16 +1691,13 @@ describe.skipIf(serverUrl === undefined)('[logging] [error-codes] a start that h
       const logger = new RecordingLogger();
       const timers = new FakeTimers();
       const starting = openDatabase({ url, ...APP, timers, logger });
-      const waiting = connect();
+      const { db } = connect();
+      const waitingForLock = db
+        .select({ pid: sql`pid` })
+        .from(sql`pg_locks`)
+        .where(sql`locktype = 'advisory' and not granted`);
       try {
-        await expect
-          .poll(async () => {
-            const { rows } = await waiting.db.execute(
-              sql`select 1 from pg_locks where locktype = 'advisory' and not granted`,
-            );
-            return rows.length;
-          })
-          .toBe(1);
+        await expect.poll(async () => (await waitingForLock).length).toBe(1);
         await timers.advance(LONG);
       } finally {
         finish();
@@ -1864,7 +1861,7 @@ describe.skipIf(serverUrl === undefined)(
   () => {
     /** The parts of a start that make connections. The last one closes what is left of them. */
     async function start(connection: PostgresConnection): Promise<void> {
-      await connection.checkSessions();
+      await connection.checkSessions(() => undefined);
       await connection.exclusively(() => Promise.resolve());
     }
 

@@ -43,15 +43,20 @@ function gate(): {
   };
 }
 
-/** The same Postgres, except that it answers what holds this SQL only when the gate is open. */
-const holding = (client: PGlite, sql: string, wait: () => Promise<void>): PGlite =>
+/** The same Postgres, except that a method waits at the gate when its first value holds this text. */
+const holding = (
+  client: PGlite,
+  method: 'query' | 'transaction',
+  text: string,
+  wait: () => Promise<void>,
+): PGlite =>
   new Proxy(client, {
     get: (target, property) => {
       const value: unknown = Reflect.get(target, property);
       if (typeof value !== 'function') return value;
       return (...values: unknown[]): unknown => {
         const ask = (): unknown => Reflect.apply(value, target, values);
-        return property === 'query' && String(values[0]).includes(sql) ? wait().then(ask) : ask();
+        return property === method && String(values[0]).includes(text) ? wait().then(ask) : ask();
       };
     },
   });
@@ -113,7 +118,7 @@ describe('[logging] [error-codes] a start on Postgres that waits', () => {
 
   it('says that no answer comes to a question about what is in the database', async () => {
     const answer = gate();
-    const client = holding(await emptyPostgres(), 'to_regclass', answer.wait);
+    const client = holding(await emptyPostgres(), 'query', 'to_regclass', answer.wait);
     await startThatWaits(connectPglite(client), answer, 'an answer of Postgres');
   });
 
@@ -125,9 +130,7 @@ describe('[logging] [error-codes] a start on Postgres that waits', () => {
       await addMigration(migrationsFolder, '9999_long', ['SELECT 4711']);
       const end = gate();
       const isBackup = what !== 'the upgrade';
-      const using = isBackup
-        ? client
-        : holding(client, 'drizzle.__drizzle_migrations (id', end.wait);
+      const using = isBackup ? client : holding(client, 'transaction', '', end.wait);
       const backup = (): Promise<void> => (isBackup ? end.wait() : Promise.resolve());
       const connection = connectPglite(using);
       await startThatWaits(connection, end, 'the upgrade', { migrationsFolder, backup });
