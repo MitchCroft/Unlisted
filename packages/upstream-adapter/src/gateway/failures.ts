@@ -1,4 +1,5 @@
 import type { MailProblem } from '@unlisted/core';
+import type { ToolResult } from '../mcp/index.js';
 
 /** Why sending or reading mail stopped, for the result and for the log. */
 export interface MailFailure {
@@ -160,6 +161,21 @@ const READING: readonly Row[] = [
   [/^(?:The (?:read|write) operation|cannot read from) timed out/, 'server-unreachable', LOST],
   [NO_ROOM, 'disk-full', DISK],
 ];
+
+/** With each of these, upstream ends while it still waits for the folder or for the mailbox. */
+const BEFORE_IT_SAVES: ReadonlySet<MailProblem> = new Set([
+  'busy',
+  'bad-certificate',
+  'server-unreachable',
+  'wrong-password',
+]);
+
+/**
+ * Whether `fdb_check_inbox` ended before it saved, for sure. It saves once, after all mail. Any other
+ * failure can also come after that, for example from a page that it writes then.
+ */
+export const savedNothing = (result: ToolResult): boolean =>
+  !result.ok && BEFORE_IT_SAVES.has(readingFailure(result.reason).stopped);
 
 /** What it means that `fdb_check_inbox` did not get to the end. */
 export function readingFailure(reason: string): MailFailure {

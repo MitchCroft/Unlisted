@@ -14,7 +14,8 @@
 - a mark for each mail that was looked at (`seen_mail`, see below);
 - the app's copy of the request, in `request_view`: its state, such as "refused", the day and the meaning of each answer in `log` and `last_event`, and the reference number that the company gave, in `their_ref` and in `log`. The app copies them from upstream's record after each job;
 - the letters to the company, also those that answer what it wrote;
-- upstream's own record in the person's folder, which only upstream writes. It has the same about the request, the whole id of each mail that upstream has read, and a new address or the link of a form if the company named one. It goes with the folder.
+- upstream's own record in the person's folder, which only upstream writes. It has the same about the request, the whole id of each mail that upstream has read, and a new address or the link of a form if the company named one. It goes with the folder;
+- during a mailbox check, a copy of that record from right before it, beside the folder ([decision 0016](0016-record-put-back.md)). It has no text of a reply either. If the app was stopped in the middle, it stays until that person's next job.
 
 So the day and the meaning would still be there if the row went. Only the row has the exact time and whether somebody has read the answer.
 

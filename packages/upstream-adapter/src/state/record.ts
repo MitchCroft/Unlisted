@@ -6,17 +6,26 @@ import { decode, isRecord, isStrings, own, parseJsonRecord, type JsonRecord } fr
 import { waitingLetters } from './letters.js';
 import { viewState } from './parse-state.js';
 import { sentLetter } from './sent-letter.js';
-import { readStateFile } from './state-file.js';
+import { readRecordFile, readStateFile } from './state-file.js';
 import type { RequestView } from './state-view.js';
 import { asUpstreamUses } from './upstream-text.js';
 
 /** The record in one person's folder, or undefined when upstream has saved nothing there. */
 export async function readUpstreamRecord(home: string): Promise<UpstreamRecord | undefined> {
-  const bytes = await readStateFile(home);
-  if (bytes === undefined) return undefined;
-  const fingerprint = createHash('sha256').update(bytes).digest('hex');
-  return { fingerprint, ...parseUpstreamRecord(decode(bytes)) };
+  return toRecord(await readStateFile(home));
 }
+
+/** The record in this file, or undefined when there is no such file. */
+export async function readRecordAt(file: string): Promise<UpstreamRecord | undefined> {
+  return toRecord(await readRecordFile(file));
+}
+
+const toRecord = (bytes: Buffer | undefined): UpstreamRecord | undefined =>
+  bytes && { fingerprint: fingerprintOf(bytes), ...parseUpstreamRecord(decode(bytes)) };
+
+/** The `fingerprint` of a record, from the bytes of its file. */
+export const fingerprintOf = (bytes: Buffer): string =>
+  createHash('sha256').update(bytes).digest('hex');
 
 /** The text of `state.json` as the port gives it to the rest of the app. */
 export function parseUpstreamRecord(text: string): Omit<UpstreamRecord, 'fingerprint'> {
