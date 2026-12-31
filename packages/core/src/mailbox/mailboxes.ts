@@ -5,11 +5,12 @@ import { Secret } from '../credentials/secret.js';
 import { describeError } from '../errors/describe-error.js';
 import type { MailboxAnswer, MailboxTest } from '../http/mailbox.js';
 import type { FieldProblem } from '../http/shape.js';
-import type { PersonId } from '../ids.js';
+import type { AccountId, PersonId } from '../ids.js';
 import type { JobArguments } from '../jobs/job-arguments.js';
+import { OneAtATime } from '../limits/one-at-a-time.js';
 import { checkMailPassword } from '../mail/mail-password.js';
 import { presetForAddress } from '../mail/mail-presets.js';
-import type { MailServerCheck } from '../mail/mail-server-check.js';
+import type { MailServerAnswer, MailServerCheck } from '../mail/mail-server-check.js';
 import { checkMailSettings, type MailSettings } from '../mail/mail-settings.js';
 import { FIELD_NAMES, OWN_PORT } from '../mail/strings.js';
 import type { People } from '../people/people.js';
@@ -43,7 +44,7 @@ export interface MailboxesParts {
   /** Gets an entry for each change that was saved, and never what was changed. */
   readonly audit: Pick<AuditRepository, 'add'>;
   readonly ids: IdGenerator;
-  readonly timers: Pick<Timers, 'now'>;
+  readonly timers: Timers;
   readonly logger: Logger;
   /** Those of the app and its database. No mailbox may use them: a job could reach the app there. */
   readonly ownPorts: readonly number[];
@@ -78,6 +79,13 @@ export type MailboxRefusal =
 export type MailboxResult = { readonly ok: true; readonly mailbox: MailboxAnswer } | MailboxRefusal;
 
 /**
+ * Somebody who saves a mailbox gets the same words for a name that nobody knows and for a server that is not
+ * allowed, and could still tell them apart by how long the look took. So that answer comes only after a whole
+ * number of these.
+ */
+export const REFUSAL_STEP_MS = 3_000;
+
+/**
  * The mailbox of a person, for requests. Everything about it that somebody can ask or change goes through
  * here, and it asks who may do that first: those who manage a person see it, and only the owner changes it.
  *
@@ -86,6 +94,8 @@ export type MailboxResult = { readonly ok: true; readonly mailbox: MailboxAnswer
  */
 export class Mailboxes {
   private readonly tries: MailboxTries;
+  /** Names are looked up in few places, and one account must not take them all. */
+  private readonly lookups = new OneAtATime<AccountId>();
   /** Whose test is on its way into the queue at this moment. */
   private readonly starting = new Set<PersonId>();
 
@@ -116,7 +126,7 @@ export class Mailboxes {
     personId: PersonId,
     given: { readonly settings: unknown; readonly password: string },
   ): Promise<MailboxResult> {
-    const { mailServers, people, store } = this.parts;
+    const { people, store } = this.parts;
     const not = await this.whyNot(actor, personId);
     if (not !== undefined) return not;
     const checked = this.check(given);
@@ -135,10 +145,7 @@ export class Mailboxes {
     // From here on names are looked up and servers are asked, also when nothing is saved in the end.
     const tooOften = this.takeTry(actor, personId);
     if (tooOften !== undefined) return tooOften;
-    const usable = await mailServers.check([
-      { host: settings.sending.host, port: settings.sending.port, use: 'sending' },
-      { host: settings.reading.host, port: settings.reading.port, use: 'reading' },
-    ]);
+    const usable = await this.lookups.run(actor.accountId, () => this.look(settings));
     if (!usable.usable) {
       const { use: server, message } = usable;
       return { ok: false, reason: 'mail-server-unusable', server, message };
@@ -222,6 +229,24 @@ export class Mailboxes {
     for (const { id } of mailboxes) await this.parts.store.removeMailConnection(personId, id);
     if (mailboxes.length > 0) await this.note(actor, personId, 'mailbox-removed');
     return { ok: true };
+  }
+
+  /** The wait is a part of it, so that the next one of the same account does not tell how long this took. */
+  private async look({ sending, reading }: MailSettings): Promise<MailServerAnswer> {
+    const { mailServers, timers } = this.parts;
+    const from = timers.now();
+    const answer = await mailServers.check([
+      { host: sending.host, port: sending.port, use: 'sending' },
+      { host: reading.host, port: reading.port, use: 'reading' },
+    ]);
+    if (!answer.usable) {
+      const took = timers.now() - from;
+      const steps = Math.max(1, Math.ceil(took / REFUSAL_STEP_MS));
+      await new Promise<void>((resolve) => {
+        timers.after(steps * REFUSAL_STEP_MS - took, resolve);
+      });
+    }
+    return answer;
   }
 
   private async whyNot(actor: Actor, personId: PersonId): Promise<MailboxRefusal | undefined> {

@@ -10,6 +10,7 @@ export * from './events/index.js';
 export * from './http/index.js';
 export * from './jobs/index.js';
 export { Allowance } from './limits/allowance.js';
+export { OneAtATime } from './limits/one-at-a-time.js';
 export * from './mail/mail-password.js';
 export * from './mail/mail-presets.js';
 export * from './mail/mail-server-check.js';

@@ -1,3 +1,4 @@
+import { OneAtATime } from '@unlisted/core';
 import type {
   Actor,
   AccessService,
@@ -29,8 +30,8 @@ export type SetUpEndResult =
  * by hand. Then the first letters are written. They wait until somebody has looked at them, so nothing goes.
  */
 export class SetUpEnd {
-  /** One after the other for each person, so that a double press starts one job. */
-  private readonly last = new Map<PersonId, Promise<unknown>>();
+  /** So that a double press starts one job. */
+  private readonly turns = new OneAtATime<PersonId>();
 
   constructor(private readonly parts: SetUpEndParts) {}
 
@@ -38,17 +39,7 @@ export class SetUpEnd {
     // First, so that nobody else can hold up those who may.
     const decision = await this.parts.access.authorise(actor, personId, 'manage');
     if (!decision.allowed) return { ok: false, reason: decision.reason };
-    const before = this.last.get(personId) ?? Promise.resolve();
-    const own = before.then(
-      () => this.finishAlone(actor, personId, byHand),
-      () => this.finishAlone(actor, personId, byHand),
-    );
-    this.last.set(personId, own);
-    try {
-      return await own;
-    } finally {
-      if (this.last.get(personId) === own) this.last.delete(personId);
-    }
+    return this.turns.run(personId, () => this.finishAlone(actor, personId, byHand));
   }
 
   private async finishAlone(

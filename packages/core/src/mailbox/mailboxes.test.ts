@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { asPersonId } from '../ids.js';
 import { connectionFingerprint } from '../sending/fingerprints.js';
 import { MAILBOX_TRIES } from './mailbox-tries.js';
-import type { Mailboxes, MailboxResult } from './mailboxes.js';
+import { REFUSAL_STEP_MS, type Mailboxes, type MailboxResult } from './mailboxes.js';
 
 const { PASSWORD, SETTINGS, mailboxOf, manager, owner, stranger, viewer, zoe } = mailboxWorld;
 
@@ -19,6 +19,12 @@ beforeEach(async () => {
 const input = { settings: SETTINGS, password: PASSWORD };
 const save = (more: Partial<typeof input> = {}): Promise<MailboxResult> =>
   service.save(owner, zoe, { ...input, ...more });
+/** When a mail server cannot be used, the answer waits. */
+const saveAndWait = async (more: Partial<typeof input> = {}): Promise<MailboxResult> => {
+  const saving = save(more);
+  await world.timers.advance(REFUSAL_STEP_MS);
+  return saving;
+};
 /** Saved, and its first test has passed. */
 const connect = async (): Promise<void> => {
   mailboxOf(await save());
@@ -126,15 +132,52 @@ describe('[mail-connection] saving a mailbox', () => {
     'refuses a server for %s that is not on the internet, in the words for one that nobody knows',
     async (server, host) => {
       world.names.set(host, ['192.168.1.10']);
-      const inside = await save();
+      const inside = await saveAndWait();
       world.names.set(host, []);
-      const unknown = await save();
+      const unknown = await saveAndWait();
       expect(inside).toMatchObject({ ok: false, reason: 'mail-server-unusable', server });
       expect(unknown).toEqual(inside);
       expect(await stored()).toEqual([]);
       expect(world.queued).toEqual([]);
     },
   );
+
+  it.each([
+    [0, 1],
+    [1_700, 1],
+    [REFUSAL_STEP_MS, 1],
+    // Nobody waits longer than that for a name.
+    [60_000, 4],
+  ])('says so only at a whole step, when a name took %i ms', async (took, steps) => {
+    const { names, timers } = world;
+    names.addressesOf = () =>
+      new Promise((resolve) => {
+        timers.after(took, () => {
+          resolve(['192.168.1.10']);
+        });
+      });
+    let isAnswered = false;
+    const saving = save().finally(() => (isAnswered = true));
+    await timers.advance(steps * REFUSAL_STEP_MS - 1);
+    expect(isAnswered).toBe(false);
+    await timers.advance(1);
+    expect(isAnswered).toBe(true);
+    expect(reasonOf(await saving)).toBe('mail-server-unusable');
+  });
+
+  it('looks up the names of one account one after the other, and holds up nobody else', async () => {
+    const ben = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a07');
+    const { names, people, timers } = world;
+    people.addWithoutProfile(ben, stranger.accountId);
+    names.set('smtp.example.org', 'silent');
+    const [first, second] = [save(), save()];
+    await timers.advance(0);
+    expect(names.asked).toEqual(['smtp.example.org']);
+    names.set('smtp.example.org', ['198.17.0.1']);
+    expect(reasonOf(await service.save(stranger, ben, input))).toBe('ok');
+    await timers.advance(60_000);
+    expect([reasonOf(await first), reasonOf(await second)]).toEqual(['mail-server-unusable', 'ok']);
+  });
 
   it('takes a server at home once an admin allowed it', async () => {
     world.names.set('smtp.example.org', ['192.168.1.10']).set('imap.example.org', ['192.168.1.10']);
@@ -353,7 +396,7 @@ describe('[abuse-limits] how often a mail server can be asked', () => {
   it('counts a server that was refused, so that nobody can ask for one name after another', async () => {
     world.names.set('smtp.example.org', []);
     for (let index = 0; index < MAILBOX_TRIES.ofPerson.atOnce; index += 1) {
-      expect(reasonOf(await save())).toBe('mail-server-unusable');
+      expect(reasonOf(await saveAndWait())).toBe('mail-server-unusable');
     }
     expect(await save()).toEqual(TOO_OFTEN);
   });

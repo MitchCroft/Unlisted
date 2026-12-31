@@ -29,6 +29,8 @@ The test does not go through the checks around the other jobs (the copy of the f
 
 A save, a press on "Test" and a change of the mailboxes each take one try: 10 at once for a person, 20 for an account and 60 for everybody together, and each comes back within an hour. The plan had the first two. The third is there because one person can have many accounts, and without it the app could be used to try passwords on somebody else's mail server. They are counted in memory, as those of the sign-in are.
 
+**A server that cannot be used is refused only after a whole number of 3 seconds.** The words are the same for a name that nobody knows and for a server that is not allowed, and the time that the look took would have told them apart. The names of one account are looked up one after the other, so it cannot hold up the lookups of everybody.
+
 ## The end of the set-up
 
 It is kept in `person.status`, which was always `active` and is `set-up` from then on, so the database did not change. A finished set-up stays finished when the mailbox is taken away: what is missing then is the mailbox, and the page about a person says so.

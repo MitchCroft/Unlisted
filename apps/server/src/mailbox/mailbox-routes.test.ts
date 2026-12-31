@@ -1,4 +1,5 @@
 import {
+  REFUSAL_STEP_MS,
   asPersonId,
   storeMailTest,
   type ErrorAnswer,
@@ -6,7 +7,7 @@ import {
   type MailboxAnswer,
   type PersonAnswer,
 } from '@unlisted/core';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NOBODY,
   ZOE,
@@ -38,6 +39,16 @@ beforeEach(async () => {
 
 const save = (more: object = {}, who = owner) =>
   world.ask(who, 'PUT', URL, { settings: SETTINGS, password: PASSWORD, ...more });
+/** When a mail server cannot be used, the answer waits. */
+const refusedServer = async (more: object = {}) => {
+  const saving = save(more);
+  // The request itself does not wait for these timers.
+  await vi.waitFor(() => {
+    expect(world.timers.count).toBeGreaterThan(0);
+  });
+  await world.timers.advance(REFUSAL_STEP_MS);
+  return saving;
+};
 const show = async () => (await world.ask(owner, 'GET', URL)).json<MailboxAnswer>();
 /** As the worker does when the job has ended. */
 const endTest = async (result: MailTestResult): Promise<void> => {
@@ -125,9 +136,9 @@ describe('[isolation-rule-6] the password of a mailbox', () => {
     answers.push(await save({ password: { [PASSWORD]: PASSWORD } }));
     answers.push(await save({ [PASSWORD]: PASSWORD }));
     world.names.set('smtp.example.org', new Error(PASSWORD));
-    answers.push(await save());
+    answers.push(await refusedServer());
     world.credentialRepository.listMailConnections = () => Promise.reject(new Error(PASSWORD));
-    answers.push(await save(), await world.ask(owner, 'GET', URL));
+    answers.push(await refusedServer(), await world.ask(owner, 'GET', URL));
     expect(answers.map(({ statusCode }) => statusCode)).toEqual([
       200, 200, 400, 400, 400, 400, 400, 400, 409, 409, 500,
     ]);
@@ -185,13 +196,13 @@ describe('[mail-connection] what is refused about a mailbox', () => {
     });
     expect(provider.answer.message).toContain('Microsoft');
     world.names.set('imap.example.org', ['10.0.0.7']);
-    const server = await refusal(save());
+    const server = await refusal(refusedServer());
     expect(server).toMatchObject({
       statusCode: 409,
       answer: { reason: 'mail-server-unusable', details: { server: 'reading' } },
     });
     world.names.set('imap.example.org', []);
-    expect((await refusal(save())).answer).toEqual(server.answer);
+    expect((await refusal(refusedServer())).answer).toEqual(server.answer);
     expect((await show()).state).toBe('none');
   });
 
