@@ -41,6 +41,7 @@ export function Start(props: {
   const openPage = useContext(OpenPage);
   const { saving, failure, save } = useSaving();
   const [no, setNo] = useState<No>();
+  const [isUnknown, setIsUnknown] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const hasLetters = person?.hasLetters !== false;
   const isFinished = person?.setUp === 'none';
@@ -51,22 +52,37 @@ export function Start(props: {
       list.current?.focus();
       return;
     }
+    const params = { personId: person.id };
+    const goOn = (now: PersonAnswer) => {
+      onFinished(now);
+      openPage?.(pageOf.overview(now.id));
+    };
     save(async () => {
+      setIsUnknown(false);
       const sent = await server.send(ROUTES.finishSetUp, {
-        params: { personId: person.id },
+        params,
         body: { byHand },
       });
       if (sent.ok) {
-        onFinished(sent.answer);
-        openPage?.(pageOf.overview(person.id));
+        goOn(sent.answer);
         return undefined;
       }
       const { error } = sent;
-      if (error?.reason === 'no-consent') {
+      if (error === undefined) {
+        // Only the answer may have got lost, so the server says what is so.
+        const now = await server.send(ROUTES.person, { params });
+        if (now.ok && now.answer.setUp === 'none') {
+          goOn(now.answer);
+          return undefined;
+        }
+        setIsUnknown(!now.ok);
+        return sent.failure;
+      }
+      if (error.reason === 'no-consent') {
         setNo({ title: texts.notStarted, text: texts.noConsent });
-      } else if (error?.reason === 'set-up-not-finished') {
+      } else if (error.reason === 'set-up-not-finished') {
         setNo({ title: texts.notStarted, text: texts.notFinished });
-      } else if (error?.reason === 'wait' || error?.statusCode === 429) {
+      } else if (error.reason === 'wait' || error.statusCode === 429) {
         const seconds = error.reason === 'wait' ? error.details.seconds : undefined;
         setNo({ title: texts.tooMany, text: texts.wait(minutesOf(seconds)) });
       } else {
@@ -111,7 +127,9 @@ export function Start(props: {
               {no.text}
             </Note>
           )}
-          {failure === undefined ? null : <Problem failure={failure} title={texts.notStarted} />}
+          {failure === undefined ? null : (
+            <Problem failure={failure} title={isUnknown ? texts.notKnown : texts.notStarted} />
+          )}
         </>
       )}
     </StepPart>

@@ -121,6 +121,7 @@ export const peopleAnswers: Answers<
     if (wanted.startingSet === 'all' && person.startingSet !== 'all') settings.push('startingSet');
     if (wanted.workContacts === true && !person.workContacts) settings.push('workContacts');
     if (settings.length > 0) {
+      if (person.mayDo !== 'everything') throw refuse('only-the-owner', 403);
       const counts = placeOf(person.details)?.companies;
       const companies = counts === undefined ? 0 : countMoreCompanies(counts, person, wanted);
       const basedOn = person.detailsVersion;

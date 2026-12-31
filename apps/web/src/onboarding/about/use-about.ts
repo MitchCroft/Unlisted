@@ -241,9 +241,18 @@ export function useAbout(props: AboutProps): About {
             });
       if (!sent.ok) return refused(sent, texts.notSaved);
       if (!store(sent.answer.person)) return undefined;
-      if (sent.answer.backToFewest.length > 0) {
-        outcome.push(texts.backToFewest);
-        props.onBackToFewest(sent.answer.backToFewest);
+      const { backToFewest, person: moved } = sent.answer;
+      if (backToFewest.length > 0) {
+        // The sellers of work contacts add nobody without all the others, so nothing is asked about them.
+        const isMoreThere = moved.hasLetters && backToFewest.includes('startingSet');
+        outcome.push(
+          !mayAgree
+            ? texts.backToFewestForOwner
+            : isMoreThere
+              ? texts.backToFewest
+              : texts.backToFewestNoneThere,
+        );
+        props.onBackToFewest(backToFewest);
       }
       if (sent.answer.mustAgreeAgain && !mayAgree) outcome.unshift(texts.savedForOwner);
     }

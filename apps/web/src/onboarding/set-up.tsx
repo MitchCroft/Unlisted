@@ -187,7 +187,7 @@ function SetUp(props: {
       says:
         mailbox.mailbox?.test.state === 'running' && !mailbox.isDone
           ? texts.beingTested
-          : says(isLoaded && mailbox.isDone, mailbox.isUnsaved),
+          : says(isLoaded && mailbox.isDone, mailbox.isUnsaved || mailbox.isReady),
     },
     {
       id: COMPANIES,
@@ -255,6 +255,7 @@ function SetUp(props: {
             part={mailbox}
             forOther={forOther}
             isThere={isThere}
+            isFinished={person?.setUp === 'none'}
           />
           <WhichCompanies
             id={COMPANIES}

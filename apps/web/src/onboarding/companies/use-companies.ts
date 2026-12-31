@@ -8,7 +8,7 @@ import {
   type PlacesAnswer,
   type Reach,
 } from '@unlisted/core';
-import { versionOnPage } from '../../server/based-on.js';
+import { versionIfSeen, versionOnPage } from '../../server/based-on.js';
 import { useSaving, useServer } from '../../server/use-server.js';
 import type { Failure } from '../../ui/index.js';
 
@@ -36,11 +36,13 @@ export interface CompaniesPart {
         readonly isNewNumber: boolean;
       }
     | undefined;
-  /** How many the work contacts add now. Undefined while that is nobody. */
+  /** How many the work contacts add now. Undefined while only people-search sites get letters. */
   readonly addedByWorkContacts: number | undefined;
   readonly saving: boolean;
   readonly isSaved: boolean;
   readonly failure: Failure | undefined;
+  /** The answer got lost, and the server could not be asked what is so. */
+  readonly isUnknown: boolean;
   readonly changedSince: boolean;
   readonly choose: (wanted: Partial<Reach>) => void;
   readonly yes: () => void;
@@ -63,6 +65,7 @@ export function useCompanies(props: {
   const { saving, failure, save, forget } = useSaving();
   const [asks, setAsks] = useState<Asking>();
   const [isSaved, setIsSaved] = useState(false);
+  const [isUnknown, setIsUnknown] = useState(false);
   const [changedSince, setChangedSince] = useState(false);
 
   const place = places.places.find((known) => known.place === person?.details?.place);
@@ -76,20 +79,49 @@ export function useCompanies(props: {
   // From what the server has now, because a move changes the person and the number at once.
   const settings = asks === undefined ? [] : addsCompanies(now, asks.wanted);
   const companies = asks === undefined ? 0 : (asks.counted ?? more(asks.wanted));
-  // After a move to a place where it adds nobody there is nothing to ask.
+  // Only the owner can say yes. After a move to a place where it adds nobody there is nothing to ask.
   const isAsking =
-    asks !== undefined && settings.length > 0 && !(asks.isAfterMove && companies === 0);
+    asks !== undefined &&
+    mayChooseMore &&
+    settings.length > 0 &&
+    !(asks.isAfterMove && companies === 0);
 
   const startOver = () => {
     forget();
     setAsks(undefined);
     setIsSaved(false);
+    setIsUnknown(false);
     setChangedSince(false);
+  };
+
+  const store = (saved: PersonAnswer) => {
+    setAsks(undefined);
+    setIsSaved(true);
+    onSaved(saved);
+  };
+
+  /** Only the answer may have got lost, so the server says what is so. */
+  const lookWhatIsSo = async (
+    before: PersonAnswer,
+    wanted: Partial<Reach>,
+    lost: Failure,
+  ): Promise<Failure | undefined> => {
+    const sent = await server.send(ROUTES.person, { params: { personId: before.id } });
+    const { details } = before;
+    // Details that somebody else has changed must not come onto the page as if they had been there.
+    if (!sent.ok || details === undefined || versionIfSeen(sent.answer, details) === undefined) {
+      setIsUnknown(true);
+      return lost;
+    }
+    if (isAnother(sent.answer, wanted)) return lost;
+    store(sent.answer);
+    return undefined;
   };
 
   const send = (wanted: Partial<Reach>, isYes: boolean) => {
     if (person === undefined) return;
     save(async () => {
+      setIsUnknown(false);
       const sent = await server.send(ROUTES.saveChoices, {
         params: { personId: person.id },
         body: {
@@ -100,12 +132,11 @@ export function useCompanies(props: {
         },
       });
       if (sent.ok) {
-        setAsks(undefined);
-        setIsSaved(true);
-        onSaved(sent.answer.person);
+        store(sent.answer.person);
         return undefined;
       }
-      switch (sent.error?.reason) {
+      if (sent.error === undefined) return lookWhatIsSo(person, wanted, sent.failure);
+      switch (sent.error.reason) {
         case 'confirm-more-companies':
           setAsks({ wanted, isAfterMove: false, counted: sent.error.details.companies });
           return undefined;
@@ -139,6 +170,7 @@ export function useCompanies(props: {
     saving,
     isSaved,
     failure,
+    isUnknown,
     changedSince,
     choose: (wanted) => {
       // While a request is on its way, its answer decides what is there.

@@ -1,10 +1,5 @@
 import { useEffect, useRef, type ReactElement } from 'react';
-import {
-  MAIL_FIELD_NAMES,
-  MAIL_PRESETS,
-  presetForAddress,
-  type MailSecurity,
-} from '@unlisted/core';
+import { MAIL_FIELD_NAMES, MAIL_PRESETS, type MailSecurity } from '@unlisted/core';
 import {
   AppLink,
   Button,
@@ -17,7 +12,7 @@ import {
   SmallText,
   TextField,
 } from '../../ui/index.js';
-import { isSameAddress, mayChooseReadingSecurity } from './servers.js';
+import { hasServers, mayChooseReadingSecurity } from './servers.js';
 import { texts } from './texts.js';
 import type { MailboxPart } from './use-mailbox.js';
 
@@ -27,18 +22,10 @@ export function ConnectForm(props: {
   readonly microsoftText: string;
 }): ReactElement {
   const { part, microsoftText } = props;
-  const { typed, errors, change, refusals, address, busy } = part;
+  const { typed, errors, change, refusals, busy } = part;
   const preset = MAIL_PRESETS.find(({ id }) => id === typed.provider);
   const appPassword = preset?.status === 'supported' ? preset.appPassword : undefined;
-  const isFilledIn = preset?.status === 'supported' && preset.servers !== undefined;
-  // For an address of this very provider there is no question what to sign in with.
-  const isKnown =
-    isFilledIn &&
-    preset.domains.length > 0 &&
-    presetForAddress(address) === preset &&
-    preset.domains.some((domain) => address.toLowerCase().endsWith(`@${domain}`)) &&
-    isSameAddress(typed.username, address);
-
+  const isFilledIn = hasServers(typed.provider);
   // Whoever cannot see the page would not know which field is wrong, or that one is.
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -119,7 +106,7 @@ export function ConnectForm(props: {
               />
             </FieldPair>
           )}
-          {isKnown ? null : (
+          {part.isUsernameKnown ? null : (
             <TextField
               label={MAIL_FIELD_NAMES.username}
               hint={texts.usernameHint}

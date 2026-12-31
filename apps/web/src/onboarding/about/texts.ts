@@ -138,6 +138,10 @@ export const texts = {
   savedForOwner: 'Saved. Nothing is sent until the owner agrees to the new details.',
   backToFewest:
     'The place is another one, so letters go only to people-search sites again. “Which companies” asks whether to write to more again.',
+  backToFewestForOwner:
+    'The place is another one, so letters go only to people-search sites again. Only the owner of these requests can choose more.',
+  backToFewestNoneThere:
+    'The place is another one, so letters go only to people-search sites again.',
   notSaved: 'The details could not be saved',
   notAgreedNow: 'The details are saved, but your agreement is not',
   notTakenBack: 'Your agreement could not be taken back',

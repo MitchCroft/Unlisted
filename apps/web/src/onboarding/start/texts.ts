@@ -26,6 +26,7 @@ export const texts = {
   toOverview: 'See how the requests are doing',
 
   notStarted: 'The set-up could not be finished',
+  notKnown: 'Unlisted does not know whether the set-up is finished',
   noConsent: 'The agreement is missing. It may have been taken back since this page was opened.',
   notFinished:
     'The mailbox has not passed a test yet. It may have changed since this page was opened.',

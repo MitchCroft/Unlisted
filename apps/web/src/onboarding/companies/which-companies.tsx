@@ -48,6 +48,44 @@ export function WhichCompanies(props: {
     say();
   };
 
+  const question =
+    asking === undefined ? null : (
+      <Card look="soft" title={texts.askTitle}>
+        {asking.isNewNumber ? <p>{texts.newNumber}</p> : null}
+        <p>
+          {asking.companies === 0
+            ? isAboutAll
+              ? words.askAllLater
+              : shown.startingSet === 'all'
+                ? texts.askWorkLater
+                : texts.askNobody
+            : asking.isAfterMove && place !== undefined
+              ? words.moved(aboutTexts.inPlace(place.name), asking.companies)
+              : words.ask(asking.companies)}
+        </p>
+        <Buttons>
+          <Button
+            onClick={() => {
+              answer(part.yes);
+            }}
+          >
+            {!isAboutAll
+              ? texts.yesWork
+              : asking.companies === 0
+                ? texts.yesAllLater
+                : texts.yesAll}
+          </Button>
+          <Button
+            onClick={() => {
+              answer(part.no);
+            }}
+          >
+            {isAboutAll ? texts.noAll : texts.noWork}
+          </Button>
+        </Buttons>
+      </Card>
+    );
+
   return (
     <StepPart id={id} number={number} title={texts.title} lead={words.lead}>
       {person === undefined ? (
@@ -78,13 +116,17 @@ export function WhichCompanies(props: {
               part.choose({ startingSet });
             }}
           />
+          {/* Each question comes into a place that is there, so that a screen reader reads it out. */}
+          <div role="status">{isAboutAll ? question : null}</div>
           <Checkbox
             label={texts.workContacts}
             hint={words.workContactsHint}
             small={
               addedByWorkContacts === undefined
                 ? texts.addsNobody
-                : texts.addsSome(addedByWorkContacts)
+                : addedByWorkContacts === 0
+                  ? texts.addsNobodyYet
+                  : texts.addsSome(addedByWorkContacts)
             }
             checked={shown.workContacts}
             disabled={!mayChooseMore && !shown.workContacts}
@@ -92,38 +134,8 @@ export function WhichCompanies(props: {
               part.choose({ workContacts });
             }}
           />
+          <div role="status">{isAboutAll ? null : question}</div>
           {mayChooseMore ? null : <Note>{texts.onlyOwner}</Note>}
-          {/* The question comes into a place that is there, so that a screen reader reads it out. */}
-          <div role="status">
-            {asking === undefined ? null : (
-              <Card look="soft" title={texts.askTitle}>
-                {asking.isNewNumber ? <p>{texts.newNumber}</p> : null}
-                <p>
-                  {asking.companies === 0
-                    ? texts.askNobody
-                    : asking.isAfterMove && place !== undefined
-                      ? words.moved(aboutTexts.inPlace(place.name), asking.companies)
-                      : words.ask(asking.companies)}
-                </p>
-                <Buttons>
-                  <Button
-                    onClick={() => {
-                      answer(part.yes);
-                    }}
-                  >
-                    {isAboutAll ? texts.yesAll : texts.yesWork}
-                  </Button>
-                  <Button
-                    onClick={() => {
-                      answer(part.no);
-                    }}
-                  >
-                    {isAboutAll ? texts.noAll : texts.noWork}
-                  </Button>
-                </Buttons>
-              </Card>
-            )}
-          </div>
           <Outcome>
             {part.saving ? <p>{texts.saving}</p> : part.isSaved ? <p>{texts.saved}</p> : null}
           </Outcome>
@@ -151,7 +163,10 @@ export function WhichCompanies(props: {
             <Problem failure={props.notLoaded} title={texts.notLoaded} />
           ) : null}
           {part.failure === undefined ? null : (
-            <Problem failure={part.failure} title={texts.notSaved} />
+            <Problem
+              failure={part.failure}
+              title={part.isUnknown ? texts.notKnown : texts.notSaved}
+            />
           )}
         </div>
       )}

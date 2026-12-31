@@ -32,6 +32,7 @@ export const texts = {
   how: 'How the letters go',
   byHandNotYet:
     'The page where you copy the letters is still being built. Until it is there, the letters are written and wait.',
+  byHandCounts: 'This choice is saved when you finish the set-up under “Start”.',
   stillConnected: 'A mailbox is still connected. Disconnect it if Unlisted should not use it.',
   disconnect: 'Disconnect the mailbox',
   disconnecting: 'Disconnecting',
@@ -57,6 +58,7 @@ export const texts = {
   openPage: 'Open the page',
   usernameHint:
     'What you sign in to the mailbox with. For most providers it is the whole email address.',
+  wholeAddress: 'Enter the whole email address, with the part after the @.',
   serverHint:
     'The help pages of the mail provider name it, often as “SMTP” for sending and “IMAP” for reading. A server in your own network works only after your admin has allowed it.',
   serverExample: 'mail.example.org',
@@ -102,6 +104,11 @@ export const texts = {
     `The letters go out from ${from}, and Unlisted signs in as ${username}. That works only if the mail provider lets this mailbox send from the first address. If one of them changed since the last test, test again.`,
   notSaved: 'The mailbox could not be saved',
   notTested: 'The test could not be started',
+  notKnown: {
+    saving: 'Unlisted does not know whether the mailbox was saved',
+    testing: 'Unlisted does not know whether the test was started',
+    removing: 'Unlisted does not know whether the mailbox was disconnected',
+  },
   tooMany: 'Too many tries for now',
   wait: (time: string) => `Try again in ${time}. Nothing was changed.`,
   unreadable: 'The details cannot be read any more. Enter them again above first.',

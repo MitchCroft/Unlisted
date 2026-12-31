@@ -25,6 +25,8 @@ export function YourMailbox(props: {
   readonly forOther: boolean;
   /** The details are saved, so there is an address to connect. */
   readonly isThere: boolean;
+  /** The set-up is over, so nothing saves a choice any more. */
+  readonly isFinished: boolean;
 }): ReactElement {
   const { id, number, part, forOther, isThere } = props;
   const words = forOther ? mailboxTexts.them : mailboxTexts.you;
@@ -67,7 +69,11 @@ export function YourMailbox(props: {
           <WhenLoaded from={part.loaded} what={texts.theMailbox}>
             {() =>
               mailbox === undefined ? null : how === 'by-hand' ? (
-                <ByHand part={part} isConnected={mailbox.state !== 'none'} />
+                <ByHand
+                  part={part}
+                  isConnected={mailbox.state !== 'none'}
+                  isFinished={props.isFinished}
+                />
               ) : (
                 <>
                   {mayChange ? null : <Note>{texts.onlyOwner}</Note>}
@@ -147,11 +153,13 @@ function Saved({ settings }: { readonly settings: MailSettings }): ReactElement 
 function ByHand(props: {
   readonly part: MailboxPart;
   readonly isConnected: boolean;
+  readonly isFinished: boolean;
 }): ReactElement {
-  const { part, isConnected } = props;
+  const { part, isConnected, isFinished } = props;
   return (
     <>
       <Note>{texts.byHandNotYet}</Note>
+      {isFinished ? null : <SmallText>{texts.byHandCounts}</SmallText>}
       {isConnected ? (
         <>
           <SmallText>{texts.stillConnected}</SmallText>

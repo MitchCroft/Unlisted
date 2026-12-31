@@ -69,8 +69,34 @@ function providerOf({ sending, reading }: MailSettings): string {
   return known?.id ?? 'custom';
 }
 
+/** Whether both have the same servers and the same user name. */
+export const isSameMailbox = (one: MailSettings, other: MailSettings): boolean =>
+  one.username === other.username &&
+  isSameServer(one.sending, other.sending) &&
+  isSameServer(one.reading, other.reading);
+
 const isSameServer = (one: MailServer, other: MailServer): boolean =>
   one.host === other.host && one.port === other.port && one.security === other.security;
+
+/**
+ * For an address of this very provider there is no question what to sign in with, unless something else
+ * is saved. `saved` is that user name, and never what somebody is typing.
+ */
+export function signsInWithAddress(provider: string, address: string, saved: string): boolean {
+  const preset = MAIL_PRESETS.find(({ id }) => id === provider);
+  return (
+    hasServers(provider) &&
+    presetForAddress(address) === preset &&
+    preset.domains.some((domain) => address.toLowerCase().endsWith(`@${domain}`)) &&
+    isSameAddress(saved, address)
+  );
+}
+
+/** The page fills in the servers of this provider. */
+export function hasServers(provider: string): boolean {
+  const preset = MAIL_PRESETS.find(({ id }) => id === provider);
+  return preset?.status === 'supported' && preset.servers !== undefined;
+}
 
 /** For `checkMailSettings`, which says what is wrong with it. `mailboxes` are those that are saved. */
 export function settingsFrom(typed: Typed, mailboxes: MailSettings['mailboxes']): MailSettings {

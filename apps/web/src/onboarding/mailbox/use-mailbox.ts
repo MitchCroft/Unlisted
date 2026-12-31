@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ROUTES,
+  MAIL_PRESETS,
   checkMailPassword,
   checkMailSettings,
   presetForAddress,
@@ -9,6 +10,7 @@ import {
   type FieldProblem,
   type MailboxAnswer,
   type MailSecurity,
+  type MailSettings,
   type PersonAnswer,
 } from '@unlisted/core';
 import { minutesOf } from '../../auth/refusal.js';
@@ -17,7 +19,10 @@ import { useLookAgain } from '../../server/use-look-again.js';
 import { useAnswer, useSaving, useServer, type Loaded } from '../../server/use-server.js';
 import type { Failure, FieldError } from '../../ui/index.js';
 import {
+  hasServers,
+  isSameMailbox,
   settingsFrom,
+  signsInWithAddress,
   typedFrom,
   withReadingHost,
   withSecurity,
@@ -49,6 +54,8 @@ export interface MailboxPart {
   readonly how: How;
   readonly choose: (how: How) => void;
   readonly typed: Typed;
+  /** The address of the letters says what to sign in with. */
+  readonly isUsernameKnown: boolean;
   readonly errors: MailErrors;
   /** Goes up each time that a field turned out wrong after a press. */
   readonly refusals: number;
@@ -65,7 +72,9 @@ export interface MailboxPart {
   /** Asking how the test went has failed the last time. */
   readonly couldNotLook: boolean;
   readonly isUnsaved: boolean;
-  /** Letters can go: the test has passed, or somebody sends them by hand. */
+  /** Letters can go: the test has passed, or somebody chose here to send them by hand. */
+  readonly isReady: boolean;
+  /** The server has that too. Sending by hand is saved with the end of the set-up. */
   readonly isDone: boolean;
   readonly change: (part: Partial<Typed>) => void;
   readonly changeSecurity: (use: Use, security: MailSecurity) => void;
@@ -103,12 +112,14 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
   const [no, setNo] = useState<MailNo>();
   const [doing, setDoing] = useState<Busy>('saving');
   const [isEditing, setIsEditing] = useState(false);
+  const [isUnknown, setIsUnknown] = useState(false);
   const [passwordGone, setPasswordGone] = useState(false);
   const [wasRemoved, setWasRemoved] = useState(false);
 
   const address = person?.details?.email ?? '';
   const stored = typedFrom(mailbox?.settings, address);
   const typed: Typed = { ...stored, ...changed };
+  const isUsernameKnown = signsInWithAddress(typed.provider, address, stored.username);
   const isUnsaved = (Object.keys(changed) as (keyof Typed)[]).some(
     // A provider that was only looked at is nothing to lose.
     (name) => name !== 'provider' && typed[name] !== stored[name],
@@ -134,7 +145,10 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
   const change = (part: Partial<Typed>) => {
     forget();
     setNo(undefined);
-    setChanged((before) => ({ ...before, ...part }));
+    // Where no password is taken, none stays behind.
+    const isNoneTaken =
+      MAIL_PRESETS.find(({ id }) => id === part.provider)?.status === 'unsupported';
+    setChanged((before) => ({ ...before, ...part, ...(isNoneTaken ? { password: '' } : {}) }));
     const gone = Object.keys(part).map((name) => FIELD_OF[name as keyof Typed]);
     setErrors((before) =>
       'provider' in part
@@ -188,9 +202,33 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
     setPasswordGone(false);
   };
 
+  /**
+   * After an answer that did not come from the server, or none: it may have done what was asked all the
+   * same, so it says how the mailbox is now.
+   */
+  const lookWhatIsSo = async (
+    isDone: (now: MailboxAnswer) => boolean,
+    lost: Failure,
+  ): Promise<Failure | undefined> => {
+    const now = await server.send(ROUTES.mailbox, { params });
+    if (!now.ok) {
+      setIsUnknown(true);
+      return lost;
+    }
+    if (isDone(now.answer)) {
+      store(now.answer);
+      return undefined;
+    }
+    setSent({ answer: now.answer, after: asked });
+    return lost;
+  };
+  const isAnotherTest = (now: MailboxAnswer) =>
+    JSON.stringify(now.test) !== JSON.stringify(mailbox?.test);
+
   const start = (what: Busy, step: () => Promise<Failure | undefined>) => {
     work(() => {
       startOver();
+      setIsUnknown(false);
       setDoing(what);
       return step();
     });
@@ -199,10 +237,17 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
   const save = () => {
     start('saving', async () => {
       const { password } = typed;
-      const settings = checkMailSettings(settingsFrom(typed, mailbox?.settings?.mailboxes));
+      const username = isUsernameKnown ? address : typed.username;
+      const settings = checkMailSettings(
+        settingsFrom({ ...typed, username }, mailbox?.settings?.mailboxes),
+      );
       const secret = checkMailPassword(password);
-      if (!settings.ok || !secret.ok) {
+      // Such a provider wants all of it, and half of one is easily left behind.
+      const isHalf =
+        hasServers(typed.provider) && username.trim() !== '' && !username.includes('@');
+      if (!settings.ok || !secret.ok || isHalf) {
         const problems = [
+          ...(isHalf ? [{ field: 'username', message: texts.wholeAddress }] : []),
           ...(settings.ok ? [] : settings.problems),
           ...(secret.ok ? [] : secret.problems),
         ];
@@ -214,11 +259,18 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
       setPasswordGone(true);
       const body = { settings: settings.settings, password };
       const answer = await server.send(ROUTES.saveMailbox, { params, body });
-      if (!answer.ok) return refused(answer);
+      if (!answer.ok) {
+        return answer.error === undefined
+          ? lookWhatIsSo(isSavedNow(settings.settings), answer.failure)
+          : refused(answer);
+      }
       store(answer.answer);
       return undefined;
     });
   };
+  // Its test is another one too, because the same settings may have been there with another password.
+  const isSavedNow = (settings: MailSettings) => (now: MailboxAnswer) =>
+    now.settings !== undefined && isSameMailbox(now.settings, settings) && isAnotherTest(now);
 
   // Whoever adds somebody new is their owner.
   const isOwner = person === undefined || person.mayDo === 'everything';
@@ -237,6 +289,7 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
       setPasswordGone(false);
     },
     typed,
+    isUsernameKnown,
     errors,
     refusals,
     no,
@@ -249,6 +302,7 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
               saving: texts.notSaved,
               testing: texts.notTested,
               removing: texts.notDisconnected,
+              ...(isUnknown ? texts.notKnown : {}),
             }[doing],
           },
     busy: saving ? doing : undefined,
@@ -258,7 +312,8 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
     wasRemoved,
     couldNotLook,
     isUnsaved,
-    isDone: how === 'by-hand' ? isThere : test?.state === 'passed',
+    isReady: how === 'by-hand' ? isThere : test?.state === 'passed',
+    isDone: how === 'by-hand' ? isWithout : test?.state === 'passed',
     change,
     changeSecurity: (use, security) => {
       change(withSecurity(typed, use, security));
@@ -280,7 +335,11 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
     testAgain: () => {
       start('testing', async () => {
         const answer = await server.send(ROUTES.testMailbox, { params });
-        if (!answer.ok) return refused(answer);
+        if (!answer.ok) {
+          return answer.error === undefined
+            ? lookWhatIsSo(isAnotherTest, answer.failure)
+            : refused(answer);
+        }
         store(answer.answer);
         return undefined;
       });
@@ -288,7 +347,11 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
     readUsualFolders: () => {
       start('testing', async () => {
         const answer = await server.send(ROUTES.saveMailboxesToRead, { params, body: {} });
-        if (!answer.ok) return refused(answer);
+        if (!answer.ok) {
+          return answer.error === undefined
+            ? lookWhatIsSo(isAnotherTest, answer.failure)
+            : refused(answer);
+        }
         store(answer.answer);
         return undefined;
       });
@@ -296,7 +359,13 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
     remove: () => {
       start('removing', async () => {
         const answer = await server.send(ROUTES.removeMailbox, { params });
-        if (!answer.ok) return refused(answer);
+        const isGone = (now: MailboxAnswer) => now.state === 'none';
+        if (!answer.ok && answer.error !== undefined) return refused(answer);
+        if (!answer.ok) {
+          const failed = await lookWhatIsSo(isGone, answer.failure);
+          setWasRemoved(failed === undefined);
+          return failed;
+        }
         store({ state: 'none', settings: undefined, test: { state: 'never' } });
         setWasRemoved(true);
         return undefined;

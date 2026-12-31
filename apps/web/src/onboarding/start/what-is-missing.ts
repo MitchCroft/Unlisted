@@ -30,7 +30,7 @@ export function whatIsMissing(props: {
       label: about.mayAgree ? texts.agree : texts.ownerAgrees,
     });
   }
-  if (!mailbox.isDone) missing.push({ part: parts.mailbox, label: mailboxMissing(mailbox) });
+  if (!mailbox.isReady) missing.push({ part: parts.mailbox, label: mailboxMissing(mailbox) });
   if (companies.asking !== undefined) {
     missing.push({ part: parts.companies, label: texts.companies });
   }

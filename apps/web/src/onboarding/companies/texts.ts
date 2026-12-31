@@ -12,6 +12,8 @@ const you = {
     'They sell names, jobs, work email addresses and phone numbers to sales teams. Useful if a work address of yours could be in such a list.',
   moved: (place: string, count: number) =>
     `You moved to ${place}, so letters go to people-search sites only again. Write to about ${more(count)} there? They will get your name, your email addresses and your town.`,
+  askAllLater:
+    'This adds nobody for now. Later, your name, your email addresses and your town can go to all companies on the list, and not only to people-search sites. Is that right?',
 };
 
 const them: typeof you = {
@@ -22,6 +24,8 @@ const them: typeof you = {
     'They sell names, jobs, work email addresses and phone numbers to sales teams. Useful if a work address of theirs could be in such a list.',
   moved: (place, count) =>
     `They moved to ${place}, so letters go to people-search sites only again. Write to about ${more(count)} there? They will get their name, their email addresses and their town.`,
+  askAllLater:
+    'This adds nobody for now. Later, their name, their email addresses and their town can go to all companies on the list, and not only to people-search sites. Is that right?',
 };
 
 export const companiesTexts = { you, them } as const;
@@ -42,13 +46,17 @@ export const texts = {
   workContacts: 'Also companies that sell work contact details',
   addsNobody:
     'With the people-search sites alone this adds nobody. It counts once all companies are chosen.',
+  addsNobodyYet: 'This adds nobody for now.',
   addsSome: (count: number) => `About ${more(count)}.`,
 
   askTitle: 'One question first',
   askNobody:
     'This adds nobody for now. Once all companies are chosen, those that sell work contact details get letters as well. Is that right?',
+  askWorkLater:
+    'This adds nobody for now. Later, companies that sell work contact details can get letters as well. Is that right?',
   newNumber: 'The number has changed since it was on this page, so please look at it once more.',
   yesAll: 'Yes, write to all',
+  yesAllLater: 'Yes, choose all',
   noAll: 'No, start small',
   yesWork: 'Yes, write to them too',
   noWork: 'No, leave them out',
@@ -58,6 +66,7 @@ export const texts = {
   saving: 'Saving',
   saved: 'Saved.',
   notSaved: 'The choice could not be saved',
+  notKnown: 'Unlisted does not know whether the choice was saved',
   changedSince: 'Somebody else has changed the details in the meantime',
   changedSinceText:
     'So nothing was chosen. Load the newest details, and choose again. They take the place of what you typed on this page.',
