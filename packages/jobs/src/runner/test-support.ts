@@ -2,6 +2,7 @@ import { AccessService, asAccountId, asJobId, asPersonId } from '@unlisted/core'
 import type {
   AccessRepository,
   AccountId,
+  Happened,
   Job,
   JobHandler,
   JobHandlers,
@@ -72,7 +73,9 @@ export class ControlledHandler implements JobHandler {
   }
 }
 
-export type Method = keyof JobRepository | keyof AccessRepository;
+export type Method = keyof JobRepository | keyof AccessRepository | 'raise';
+/** What the runner does to tell people of failed jobs. The queue goes on without it. */
+export const TELLING: readonly Method[] = ['listUntold', 'raise', 'markTold'];
 /** Stands between a process and the database. It can fail, wait, or answer something else. */
 export type Interference = <T>(method: Method, call: () => Promise<T>) => Promise<T>;
 
@@ -85,6 +88,8 @@ export class AppProcess {
   readonly timers: Timers;
   /** What the database does to this process's calls. */
   interference: Interference = (_method, call) => call();
+  /** The same for those that tell people of failed jobs (`TELLING`). */
+  whenTelling: Interference = (_method, call) => call();
   private alive = true;
   private frozen = false;
   private thawed: Promise<void> = Promise.resolve();
@@ -113,11 +118,12 @@ export class AppProcess {
         };
       },
     };
-    const { repository, rights } = this.connect(world);
+    const { repository, rights, events } = this.connect(world);
     this.runner = new JobRunner({
       repository,
       access: new AccessService(rights),
       handlers: handlersOf?.(this) ?? handlers,
+      events,
       clock: world.clock,
       timers: this.timers,
       ids: { newId: () => `mark-${name}-${String((this.marks += 1))}` },
@@ -149,11 +155,16 @@ export class AppProcess {
     return this.alive;
   }
 
-  private connect(world: World): { repository: JobRepository; rights: AccessRepository } {
-    const { repository: database } = world;
+  private connect(world: World): {
+    repository: JobRepository;
+    rights: AccessRepository;
+    events: World['events'];
+  } {
+    const database: JobRepository = world.repository;
     const call = async <T>(method: Method, run: () => Promise<T>): Promise<T> => {
       if (!this.isAlive()) return never();
-      const answer = await this.interference(method, run).then(
+      const interfere = TELLING.includes(method) ? this.whenTelling : this.interference;
+      const answer = await interfere(method, run).then(
         (value) => () => value,
         (error: unknown) => () => {
           throw error;
@@ -171,13 +182,17 @@ export class AppProcess {
         listRunning: () => call('listRunning', () => database.listRunning()),
         beat: (start) => call('beat', () => database.beat(start)),
         finish: (start, end) => call('finish', () => database.finish(start, end)),
-        failAbandoned: (job, at) => call('failAbandoned', () => database.failAbandoned(job, at)),
+        failAbandoned: (job, at, failure) =>
+          call('failAbandoned', () => database.failAbandoned(job, at, failure)),
+        listUntold: () => call('listUntold', () => database.listUntold()),
+        markTold: (job, at) => call('markTold', () => database.markTold(job, at)),
       },
       rights: {
         findOwner: (person) => call('findOwner', () => world.rights.findOwner(person)),
         findGrant: (person, account) =>
           call('findGrant', () => world.rights.findGrant(person, account)),
       },
+      events: { raise: (...given) => call('raise', () => world.events.raise(...given)) },
     };
   }
 }
@@ -198,6 +213,18 @@ export class World {
   readonly timers = new FakeTimers();
   readonly logger = new RecordingLogger();
   readonly handler = new ControlledHandler();
+  /** What was raised, and how often. The real events are in the tests of `packages/db`. */
+  readonly raised: {
+    readonly job: string;
+    readonly person: PersonId;
+    readonly happened: Happened;
+  }[] = [];
+  readonly events = {
+    raise: (person: PersonId, job: JobId | undefined, all: readonly Happened[]): Promise<void> => {
+      for (const happened of all) this.raised.push({ job: job ?? 'none', person, happened });
+      return Promise.resolve();
+    },
+  };
   /** Who may manage whom. A test replaces it to take rights away. */
   rights: AccessRepository = everybodyManagedBy(owner);
   private apps = 0;
@@ -232,6 +259,15 @@ export class World {
 
   async state(jobId: string): Promise<Job['state'] | undefined> {
     return (await this.job(jobId))?.state;
+  }
+
+  /** The reasons in the record of the job, and in all that was raised about it. */
+  async reasons(jobId: string): Promise<{ readonly saved: unknown; readonly raised: unknown[] }> {
+    const raised = this.raised.filter(({ job }) => job === jobId).map(({ happened }) => happened);
+    return {
+      saved: (await this.job(jobId))?.failure,
+      raised: raised.map((each) => (each.kind === 'job_failed' ? each.payload.reason : each)),
+    };
   }
 
   /** Lets time pass, for the timers and the clock. */

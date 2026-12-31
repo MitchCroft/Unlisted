@@ -2,19 +2,31 @@ import type {
   Job,
   JobClaim,
   JobEnd,
+  JobFailure,
   JobId,
   JobRepository,
   JobStart,
   NewJob,
   PersonId,
   RunningJob,
+  UntoldJob,
 } from '@unlisted/core';
-import { UnreadableJobError, asJobId } from '@unlisted/core';
+import { UnreadableJobError, asJobFailure, asJobId, asPersonId } from '@unlisted/core';
 import { and, eq, sql, type Column, type SQL } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
 import { SqliteQueryError } from '../sqlite-errors.js';
-import { counted, ended, fromRow, nextInTurn, queued, started, unchanged } from './job-row.js';
+import {
+  counted,
+  ended,
+  fromRow,
+  nextInTurn,
+  oneMore,
+  queued,
+  started,
+  unchanged,
+  untold,
+} from './job-row.js';
 
 const { job } = schema;
 
@@ -71,7 +83,7 @@ export class SqliteJobRepository implements JobRepository {
   async beat(start: JobStart): Promise<boolean> {
     const updated = await this.db
       .update(job)
-      .set({ beat: sql`${counted(job.beat)} + 1` })
+      .set({ beat: oneMore(job.beat) })
       .where(running(start))
       .returning({ id: job.id });
     return updated.length > 0;
@@ -81,8 +93,12 @@ export class SqliteJobRepository implements JobRepository {
     return this.end(running(start), end);
   }
 
-  async failAbandoned(abandoned: RunningJob, finishedAt: Date): Promise<boolean> {
-    const end = { state: 'failed', exitCode: undefined, finishedAt } as const;
+  async failAbandoned(
+    abandoned: RunningJob,
+    finishedAt: Date,
+    failure: JobFailure,
+  ): Promise<boolean> {
+    const end = { state: 'failed', exitCode: undefined, finishedAt, failure } as const;
     // Not `running`, which would never find a job whose id or mark is damaged.
     const which = and(
       eq(job.state, 'running'),
@@ -91,6 +107,26 @@ export class SqliteJobRepository implements JobRepository {
       eq(counted(job.beat), abandoned.beat),
     );
     return this.end(which, end);
+  }
+
+  async listUntold(): Promise<readonly UntoldJob[]> {
+    const rows = await this.db
+      .select({ id: readable(job.id), personId: job.personId, failure: readable(job.failure) })
+      .from(job)
+      .where(untold(job))
+      .orderBy(job.finishedAt);
+    return rows.map(({ id, personId, failure }) => ({
+      id: asJobId(id),
+      personId: asPersonId(personId),
+      failure: asJobFailure(failure),
+    }));
+  }
+
+  async markTold(jobId: JobId, at: Date): Promise<void> {
+    await this.db
+      .update(job)
+      .set({ toldAt: at })
+      .where(and(untold(job), eq(readable(job.id), jobId)));
   }
 
   private async end(which: SQL | undefined, end: JobEnd): Promise<boolean> {

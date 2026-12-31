@@ -33,7 +33,11 @@ export class AbandonedJobs {
       const looks = before?.beat === job.beat ? before.looks + 1 : 0;
       this.seen.set(job.mark, { beat: job.beat, looks });
       if (looks < ABANDONED_AFTER_LOOKS) continue;
-      const fail = (): Promise<boolean> => this.repository.failAbandoned(job, this.clock.now());
+      // No job begins before a sign of life was saved for it. So without any, it is certain that it never
+      // did. With one, it may only have been about to.
+      const failure = job.beat === 0 ? 'not-started' : 'cut-off';
+      const fail = (): Promise<boolean> =>
+        this.repository.failAbandoned(job, this.clock.now(), failure);
       if (await this.answers.ask(fail)) {
         this.logger.warn(
           'A job was cut off: the app that ran it gave no sign of life any more. It counts as failed',

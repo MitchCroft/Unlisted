@@ -42,6 +42,7 @@ export function createJobHandlers(
 const DONE: JobResult = { outcome: 'done' };
 /** The log has the reason: from here, or from the runner when the job was told to stop. */
 const FAILED: JobResult = { outcome: 'failed' };
+const NO_DETAILS: JobResult = { outcome: 'failed', failure: 'no-details' };
 
 type PersonWithDetails = Person & { readonly profile: PersonProfile };
 
@@ -51,20 +52,20 @@ class WritingJobs {
 
   async updateProfile(job: Job, hold: JobHold): Promise<JobResult> {
     const person = await this.findPerson(job);
-    if (person === undefined) return FAILED;
+    if ('outcome' in person) return person;
     return (await this.handOver(person, hold)) ? DONE : FAILED;
   }
 
   async prepare(job: Job, hold: JobHold): Promise<JobResult> {
     const { folderDetails, gateway, logger } = this.parts;
     let person = await this.findPerson(job);
-    if (person === undefined) return FAILED;
+    if ('outcome' in person) return person;
     // An `update_profile` job that failed has left the old details there, and new letters would get them.
     if ((await folderDetails.versionIn(person.id)) !== person.profileVersion) {
       if (!(await this.handOver(person, hold))) return FAILED;
       // That can take minutes. Going back to fewer companies in between counts at once.
       person = await this.findPerson(job);
-      if (person === undefined) return FAILED;
+      if ('outcome' in person) return person;
     }
     if (!(await hold.confirm())) return FAILED;
     // Nothing is sent yet, so there is no letter that may have gone (#178).
@@ -88,7 +89,8 @@ class WritingJobs {
     return true;
   }
 
-  private async findPerson({ id, kind, personId }: Job): Promise<PersonWithDetails | undefined> {
+  /** Or how the job ends without them. */
+  private async findPerson({ id, kind, personId }: Job): Promise<PersonWithDetails | JobResult> {
     const person = await this.parts.people.find(personId);
     if (person?.profile !== undefined) return { ...person, profile: person.profile };
     const why =
@@ -96,6 +98,6 @@ class WritingJobs {
         ? 'the person is not in the app any more'
         : 'nobody has filled in the details of the person yet';
     this.parts.logger.warn(`A job cannot be done: ${why}`, { jobId: id, kind });
-    return undefined;
+    return person === undefined ? FAILED : NO_DETAILS;
   }
 }
