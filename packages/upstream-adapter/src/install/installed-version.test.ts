@@ -1,11 +1,16 @@
 import type * as ChildProcess from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   appendFileSync,
   chmodSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
@@ -14,7 +19,7 @@ import { open, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { PersonId } from '@unlisted/core';
+import { describeError, type PersonId } from '@unlisted/core';
 import { FakeUpstreamGateway, NEVER_STOPS } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PackageFolderVersionReader } from './installed-version.js';
@@ -50,8 +55,10 @@ beforeEach(() => {
   file = join(distInfo, 'METADATA');
   code = join(packages, 'fuck_data_brokers');
   mkdirSync(join(packages, 'bin'), { recursive: true });
+  writeFileSync(join(packages, 'bin', 'fuck-data-brokers'), '#!/usr/bin/python3\n');
   writeMetadata();
   writeCode();
+  writeList();
 });
 
 afterEach(() => {
@@ -68,6 +75,35 @@ function writeMetadata(folder = distInfo, content: string | Buffer = METADATA): 
 function writeCode(version = VERSION): void {
   mkdirSync(code, { recursive: true });
   writeFileSync(join(code, '__init__.py'), `"""Synthetic – ü."""\n\nVERSION = '${version}'\n\n`);
+  writeFileSync(join(code, 'replies.py'), 'def read():\n    return 0\n');
+  mkdirSync(join(code, 'data'), { recursive: true });
+  writeFileSync(join(code, 'data', 'brokers.json'), '[]\n');
+  writeFileSync(join(code, 'py.typed'), '');
+}
+
+/** The lines of pip's list, `RECORD`, for what is in the two folders now. */
+function listLines(folder = distInfo): string[] {
+  const rows = [code, folder].flatMap((one) =>
+    readdirSync(one, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name)),
+  );
+  return rows
+    .filter((path) => path !== join(folder, 'RECORD'))
+    .map((path) => {
+      const content = readFileSync(path);
+      const hash = createHash('sha256').update(content).digest('base64url');
+      return `${relative(packages, path)},sha256=${hash},${String(content.length)}`;
+    })
+    .concat(`${relative(packages, join(folder, 'RECORD'))},,`);
+}
+
+/** pip's own line for the start script, which names a place beside the folder. */
+const START_SCRIPT = `../../bin/fuck-data-brokers,sha256=${'A'.repeat(43)},229`;
+
+/** Writes the list as pip does. */
+function writeList(lines = [START_SCRIPT, ...listLines()], folder = distInfo): void {
+  writeFileSync(join(folder, 'RECORD'), lines.map((line) => `${line}\r\n`).join(''));
 }
 
 /** Replaces the installed release by another. */
@@ -76,6 +112,7 @@ function replaceWith(version: string): void {
   const folder = join(packages, `fuck_data_brokers-${version}.dist-info`);
   writeMetadata(folder, metadata({ version }));
   writeCode(version);
+  writeList(listLines(folder), folder);
 }
 
 function read(folder = packages): Promise<string | undefined> {
@@ -148,9 +185,9 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
 
   it('fails, rather than reporting nothing installed, when the package folder is not there', async () => {
     renameSync(packages, join(root, 'elsewhere'));
-    await expectRefused(/^Could not read the installed upstream version in .*ENOENT/);
+    await expectRefused(/: its folder cannot be read \(ENOENT\)\. /);
     writeFileSync(packages, METADATA);
-    await expectRefused(/^Could not read the installed upstream version in .*ENOTDIR/);
+    await expectRefused(/: its folder cannot be read \(ENOTDIR\)\. /);
   });
 
   it.each([
@@ -281,6 +318,7 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
 
     it('reads a METADATA file of exactly 1 MiB', async () => {
       writeFileSync(file, METADATA.padEnd(1024 * 1024 - 3, 'x'));
+      writeList();
       expect(await read()).toBe(VERSION);
     });
   });
@@ -322,6 +360,325 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
       mkdirSync(code);
       symlinkSync(join(elsewhere, '__init__.py'), join(code, '__init__.py'));
       await expectRefused(/ELOOP/);
+    });
+  });
+
+  describe('what the operator reads', () => {
+    it('says what is wrong and what to do, without the path of the folder', async () => {
+      appendFileSync(join(code, 'replies.py'), '# changed\n');
+      const error: unknown = await startJob().catch((reason: unknown) => reason);
+      expect(describeError(error)).toEqual({
+        error: 'UpstreamError',
+        failure: 'not-finished',
+        reason:
+          'Upstream was not started, because something is wrong with its installation: fuck_data_brokers/replies.py is not the file that was installed. Install it again, into an empty folder',
+      });
+    });
+
+    it.each<[string, () => void]>([
+      [
+        'its folder is missing',
+        () => {
+          rmSync(packages, { recursive: true });
+        },
+      ],
+      [
+        'a file is missing',
+        () => {
+          rmSync(file);
+        },
+      ],
+      [
+        'a file is a link',
+        () => {
+          rmSync(file);
+          symlinkSync(join(root, 'nowhere'), file);
+        },
+      ],
+      [
+        'the list is missing',
+        () => {
+          rmSync(join(distInfo, 'RECORD'));
+        },
+      ],
+      [
+        'the list names a file somewhere else',
+        () => {
+          writeList([...listLines(), `${root}/other,,`]);
+        },
+      ],
+    ])('never holds that path (%s)', async (_what, change) => {
+      change();
+      const error: unknown = await read().catch((reason: unknown) => reason);
+      expect(describeError(error)).toMatchObject({ failure: 'not-finished' });
+      expect(JSON.stringify(describeError(error))).not.toContain(root);
+    });
+
+    it('leaves out a name that upstream would not have', async () => {
+      writeFileSync(join(code, 'Zoë\n.txt'), '');
+      await expectRefused(/: a file in its folder was not installed with it\. /);
+    });
+
+    // A damaged list can hold a name of any length, and each refused job writes one entry.
+    it('leaves out a name that is longer than any that upstream has', async () => {
+      const lines = listLines();
+      const listed = (name: string) => {
+        writeList([...lines, `fuck_data_brokers/${name},sha256=${'a'.repeat(43)},1`]);
+      };
+      const longest = 'x'.repeat(200 - 'fuck_data_brokers/'.length);
+      listed(longest);
+      await expectRefused(new RegExp(`: fuck_data_brokers/${longest} is missing\\. `));
+      for (const name of [`${longest}x`, 'x'.repeat(900_000)]) {
+        listed(name);
+        await expectRefused(/: a file in its folder is missing\. /);
+      }
+
+      const path = join(code, `${longest}x`);
+      listed(`${longest}x`);
+      symlinkSync(join(root, 'nowhere'), path);
+      await expectRefused(/: a file in its folder is not an ordinary file\. /);
+      rmSync(path);
+      writeFileSync(path, 'x');
+      await expectRefused(/: a file in its folder is not the file that was installed\. /);
+      truncateSync(path, 1024 * 1024 + 1);
+      await expectRefused(/: a file in its folder is too large\. /);
+      writeList(lines);
+      await expectRefused(/: a file in its folder was not installed with it\. /);
+    });
+
+    // To install it again in the same way would not help. Root may read everything.
+    it.skipIf(process.getuid?.() === 0)(
+      'says who has to read the files when the app may not',
+      async () => {
+        const long = join(code, 'x'.repeat(200));
+        writeFileSync(long, '');
+        writeList();
+        for (const [path, what] of [
+          [packages, 'its folder'],
+          [join(code, 'data'), 'fuck_data_brokers/data'],
+          [join(code, 'replies.py'), 'fuck_data_brokers/replies.py'],
+          [long, 'a file in its folder'],
+        ] as const) {
+          const { mode } = statSync(path);
+          chmodSync(path, 0o000);
+          const error: unknown = await read().catch((reason: unknown) => reason);
+          chmodSync(path, mode);
+          expect(describeError(error)).toMatchObject({
+            reason:
+              'Upstream was not started, because something is wrong with its installation: ' +
+              `${what} cannot be read (EACCES). Let the user that the app runs as read the folder of ` +
+              'the installation and everything in it',
+          });
+        }
+        expect(await read()).toBe(VERSION);
+      },
+    );
+
+    // The text of any other error can hold a path.
+    it('passes on an error of another kind as it is, and the log gets nothing from its text', async () => {
+      const problem = new RangeError(`something about ${root}`);
+      const handle = await open(file);
+      vi.spyOn(Object.getPrototypeOf(handle) as FileHandle, 'read').mockRejectedValueOnce(problem);
+      await handle.close();
+      const error: unknown = await read().catch((reason: unknown) => reason);
+      expect(error).toBe(problem);
+      expect(describeError(error)).toEqual({ error: 'RangeError' });
+    });
+  });
+
+  describe('when it compares the files with the list of the installation', () => {
+    /** Files of each kind that the list has. */
+    const LISTED = [
+      'fuck_data_brokers/__init__.py',
+      'fuck_data_brokers/replies.py',
+      'fuck_data_brokers/data/brokers.json',
+      `fuck_data_brokers-${VERSION}.dist-info/licenses/LICENSE`,
+    ];
+
+    beforeEach(() => {
+      mkdirSync(join(distInfo, 'licenses'));
+      writeFileSync(join(distInfo, 'licenses', 'LICENSE'), 'Synthetic licence\n');
+      writeList();
+    });
+
+    it.each<[string, (lines: string[]) => string]>([
+      ['pip and --target', (lines) => `${[START_SCRIPT, ...lines].join('\r\n')}\r\n`],
+      [
+        'pip and a virtual environment',
+        (lines) => `${[`../${START_SCRIPT}`, ...lines].join('\r\n')}\r\n`,
+      ],
+      ['uv', (lines) => `${[START_SCRIPT.replace('../../', ''), ...lines].join('\n')}\n`],
+    ])('accepts the list of %s', async (_what, list) => {
+      writeFileSync(join(distInfo, 'RECORD'), list(listLines()));
+      expect(await read()).toBe(VERSION);
+    });
+
+    it.each(['in the list', 'not in the list'])(
+      'does not mind compiled files, %s, which pip lists without a hash',
+      async (kind) => {
+        mkdirSync(join(code, 'data', '__pycache__'), { recursive: true });
+        mkdirSync(join(code, '__pycache__'));
+        const lines = listLines();
+        writeFileSync(join(code, '__pycache__', 'replies.cpython-313.pyc'), 'compiled');
+        // What Python leaves behind when it is stopped while it writes one.
+        writeFileSync(join(code, '__pycache__', 'replies.cpython-313.pyc.140234'), 'comp');
+        const compiled = ['replies.cpython-313.pyc', 'gone.cpython-313.pyc'];
+        const more = compiled.map((name) => `fuck_data_brokers/__pycache__/${name},,`);
+        writeList(kind === 'in the list' ? [...lines, ...more] : lines);
+        expect(await read()).toBe(VERSION);
+      },
+    );
+
+    it.each(LISTED)('refuses the job when %s is not as it was installed', async (path) => {
+      const listed = join(packages, path);
+      const content = readFileSync(listed);
+      const elsewhere = join(root, 'elsewhere');
+      const problem = (what: string) =>
+        new RegExp(`installation: ${path.replaceAll('.', '\\.')} ${what}\\. `);
+
+      // The same length and, in `__init__.py`, still the right version.
+      const changed = Buffer.from(content);
+      changed[1] = 'x'.charCodeAt(0);
+      writeFileSync(listed, changed);
+      await expectRefused(problem('is not the file that was installed'));
+      for (const other of [Buffer.concat([content, content]), Buffer.from(`${String(content)}#`)]) {
+        writeFileSync(listed, other);
+        await expectRefused(problem('is not the file that was installed'));
+      }
+
+      rmSync(listed);
+      if (path.endsWith('__init__.py'))
+        await expectRefused(/__init__\.py cannot be read \(ENOENT\)/);
+      else await expectRefused(problem('is missing'));
+
+      writeFileSync(elsewhere, content);
+      symlinkSync(elsewhere, listed);
+      if (path.endsWith('__init__.py'))
+        await expectRefused(/__init__\.py cannot be read \(ELOOP\)/);
+      else await expectRefused(problem('is not an ordinary file'));
+
+      rmSync(listed);
+      writeFileSync(listed, content);
+      expect(await read()).toBe(VERSION);
+    });
+
+    it('refuses the job when a folder with listed files is a link', async () => {
+      const elsewhere = join(root, 'elsewhere');
+      for (const [folder, path] of [
+        [join(code, 'data'), 'fuck_data_brokers/data'],
+        [join(distInfo, 'licenses'), 'LICENSE'],
+      ] as const) {
+        renameSync(folder, elsewhere);
+        symlinkSync(elsewhere, folder);
+        await expectRefused(new RegExp(path));
+        rmSync(folder);
+        renameSync(elsewhere, folder);
+      }
+      expect(await read()).toBe(VERSION);
+    });
+
+    // Python takes a folder with that name before the module, and compiled C code before both.
+    it.each([
+      'removed_since.py',
+      'replies/__init__.py',
+      'replies.cpython-313-x86_64-linux-gnu.so',
+      'data/more.json',
+    ])(
+      'refuses the job when the code has a file that was not installed with it: %s',
+      async (name) => {
+        mkdirSync(join(code, name, '..'), { recursive: true });
+        writeFileSync(join(code, name), '');
+        await expectRefused(
+          new RegExp(
+            `installation: fuck_data_brokers/${name.replaceAll('.', '\\.')} was not installed with it`,
+          ),
+        );
+      },
+    );
+
+    it('does not mind what jobs never load', async () => {
+      writeFileSync(join(distInfo, 'notes.txt'), 'x');
+      mkdirSync(join(code, 'empty'));
+      mkdirSync(join(packages, 'other'));
+      writeFileSync(join(packages, 'other', '__init__.py'), 'x');
+      rmSync(join(packages, 'bin'), { recursive: true });
+      expect(await read()).toBe(VERSION);
+    });
+
+    it.each<[string, (lines: string[]) => string]>([
+      ['is empty', () => ''],
+      ['ends in the middle of a line', (lines) => lines.join('\n').slice(0, -5)],
+      ['has no last line break', (lines) => lines.join('\n')],
+      ['has an empty line', (lines) => `\n${lines.join('\n')}\n`],
+      ['names a file twice', (lines) => `${[...lines, lines[0]].join('\n')}\n`],
+      [
+        'has a file without a hash',
+        (lines) => `${lines.join('\n').replace(/(replies\.py),.*/, '$1,,')}\n`,
+      ],
+      ['has another kind of hash', (lines) => `${lines.join('\n').replace('sha256', 'md5')}\n`],
+      [
+        'has a hash that is too short',
+        (lines) => `${lines.join('\n').replace(/.,(\d+)/, ',$1')}\n`,
+      ],
+      ['has no sizes', (lines) => `${lines.join('\n').replace(/,\d+$/gm, ',')}\n`],
+      [
+        'has a size that is no number',
+        (lines) => `${lines.join('\n').replace(/,\d+$/m, ',1e3')}\n`,
+      ],
+      ['has more fields', (lines) => `${lines.join(',\n')},\n`],
+      ['is a list of names', () => 'fuck_data_brokers/__init__.py\n'],
+      ['has a name in quotes', (lines) => `"a,b",,\n${lines.join('\n')}\n`],
+      ['is not text', (lines) => `${lines.join('\n')}\n\0,,\n`],
+    ])('refuses the job when the list %s', async (_what, change) => {
+      writeFileSync(join(distInfo, 'RECORD'), change(listLines()));
+      await expectRefused(/: the list of its files, RECORD, is damaged\. /);
+    });
+
+    it('refuses the job when the list is not in the right character set', async () => {
+      const lines = Buffer.from(`${listLines().join('\n')}\n`);
+      writeFileSync(
+        join(distInfo, 'RECORD'),
+        Buffer.concat([lines, Buffer.from('\xff,,\n', 'latin1')]),
+      );
+      await expectRefused(/RECORD, is damaged/);
+    });
+
+    it('refuses the job when only the size in the list is another one', async () => {
+      writeList(listLines().map((line) => line.replace(/(replies\.py,.*),\d+$/, '$1,1')));
+      await expectRefused(/replies\.py is not the file that was installed/);
+    });
+
+    it('refuses the job when the list was cut off between two lines', async () => {
+      writeList(listLines().filter((line) => !line.startsWith('fuck_data_brokers/replies.py')));
+      await expectRefused(/fuck_data_brokers\/replies\.py was not installed with it/);
+    });
+
+    it('refuses the job when the list is missing', async () => {
+      rmSync(join(distInfo, 'RECORD'));
+      await expectRefused(/RECORD cannot be read \(ENOENT\)/);
+    });
+
+    it.each([
+      ['beside the folder', () => '../elsewhere'],
+      ['by an absolute path', () => join(root, 'elsewhere')],
+      ['by a way through the code', () => 'fuck_data_brokers/../../elsewhere'],
+      ['by a way back into the code', () => 'fuck_data_brokers/../fuck_data_brokers/__init__.py'],
+      ['with an empty part', () => 'fuck_data_brokers//__init__.py'],
+      ['with a dot', () => './fuck_data_brokers/__init__.py'],
+      ['with a dot in the middle', () => 'fuck_data_brokers/./__init__.py'],
+      ['by the name of a folder', () => 'fuck_data_brokers'],
+      ['in another package', () => 'other/__init__.py'],
+      ['at the top', () => 'elsewhere'],
+      ['by a start script that is none', () => '../../bin/../elsewhere'],
+      ['under a compiled name outside', () => '../__pycache__/x.pyc'],
+    ])('looks for no file that the list names %s, and refuses the job', async (_what, name) => {
+      cpSync(join(code, '__init__.py'), join(root, 'elsewhere'));
+      const content = readFileSync(join(code, '__init__.py'));
+      const hash = createHash('sha256').update(content).digest('base64url');
+      writeList([...listLines(), `${name()},sha256=${hash},${String(content.length)}`]);
+      await expectRefused(/RECORD, is damaged/);
+      rmSync(join(root, 'elsewhere'));
+      await expectRefused(/RECORD, is damaged/);
     });
   });
 
