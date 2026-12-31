@@ -360,7 +360,7 @@ export interface SendOptions {
   readonly limit?: number;
   /**
    * The person saw that the mail server refuses, or that nobody can tell, and sends all the same. Then it
-   * is not asked first. One that does refuse can use up every follow-up that waits, and one first letter.
+   * is not asked first. One that does refuse uses up two of the follow-ups that wait, or one first letter.
    */
   readonly sendAllTheSame?: boolean;
 }

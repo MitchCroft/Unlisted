@@ -22,7 +22,7 @@
 | gives an odd answer, or the script fails                             | stops with `sender-not-checked`, which is no refusal                   |
 | cannot be asked, because the person's address has special characters | goes on as it did before this decision, and the log says so            |
 
-After a stop the person can send all the same. Then nothing is asked, and the rules for the time after the first letter hold as before.
+After a stop the person can send all the same. Then nothing is asked, and the rules for the time after the first letter hold as before. Since #364 a mail server that refuses everyone then costs two reminders or answers, or one first letter, and no longer all that wait.
 
 ### What companies that are gone cost
 
