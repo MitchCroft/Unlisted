@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { chmodSync, cpSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +25,7 @@ import {
   peopleWhoAgreed,
   RecordingLogger,
   asUpstream,
+  nobodyIsTold,
   nothingInDoubt,
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -186,6 +188,9 @@ describe.skipIf(upstreamDirectory === undefined)(
         jobs: new FakeOpenJobs(),
         runs,
         folderDetails: new FakeFolderDetails(),
+        holds: nobodyIsTold,
+        clock: new FakeClock(),
+        ids: { newId: randomUUID },
         logger,
       });
       let number = 0;
@@ -226,7 +231,10 @@ describe.skipIf(upstreamDirectory === undefined)(
       const call = (work: () => Promise<unknown>) => () =>
         asUpstream(runs, person, () => readRecordOf(zoe), work);
       const writeLetters = call(() => zoe.writeLetters());
-      const admin = { accountId: asAccountId('account-admin'), role: 'admin' } as const;
+      const admin = {
+        accountId: asAccountId('0c6d3b1e-5f0a-4b7e-9d53-0000000000ad'),
+        role: 'admin',
+      } as const;
       const useWhatIsThere = async (): Promise<unknown> => {
         const seen = await check.look(admin, person);
         const shown = seen.ok && seen.problem !== undefined ? seen.fingerprint : undefined;

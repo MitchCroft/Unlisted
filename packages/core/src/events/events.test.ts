@@ -30,7 +30,7 @@ describe('newEvent', () => {
     expect(event.severity).toBe('critical');
   });
 
-  it('defines the ten event kinds from the design', () => {
+  it('defines the eleven event kinds from the design', () => {
     expect(Object.keys(EVENT_SEVERITY).sort()).toEqual(
       [
         'action_needed',
@@ -43,6 +43,7 @@ describe('newEvent', () => {
         'reply_received',
         'request_overdue',
         'weekly_digest',
+        'work_on_hold',
       ].sort(),
     );
   });
@@ -57,6 +58,7 @@ describe('[notify-routing] what goes outside when nobody chose', () => {
       'job_failed',
       'reminder_ready',
       'request_overdue',
+      'work_on_hold',
     ]);
     const important = Object.entries(EVENT_SEVERITY).filter(([, severity]) => severity !== 'info');
     expect(important.map(([kind]) => kind).sort()).toEqual([...KINDS_SENT_OUTSIDE].sort());
@@ -103,6 +105,9 @@ describe('[notify-privacy] what an event can hold', () => {
     ['a list of reasons', 'job_failed', { reason: ['cut-off'] }],
     ['no reason under its name', 'job_failed', { reason: undefined }],
     ['a reason and something else', 'job_failed', { reason: 'cut-off', text: 'Dear Ann' }],
+    ['that a hold is not over', 'work_on_hold', { over: false }],
+    ['a hold with text', 'work_on_hold', { over: true, text: 'Dear Ann' }],
+    ['an end of another kind', 'job_failed', { over: true }],
     ['a reason of another kind', 'reply_received', { requests: [one], reason: 'cut-off' }],
   ])('is not %s', (_what, kind, payload) => {
     let thrown: unknown;

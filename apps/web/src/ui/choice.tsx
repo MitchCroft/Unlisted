@@ -8,6 +8,8 @@ interface Answer<Value extends string> {
   readonly label: string;
   /** Only in `Segments`. */
   readonly icon?: IconName;
+  /** Only in `Choices`: it cannot be chosen now. The screen says why. */
+  readonly disabled?: boolean;
 }
 
 interface QuestionProps<Value extends string, Option extends Answer<Value>> {
@@ -32,7 +34,7 @@ export function Choices<Value extends string>(
   const id = useId();
   return (
     <div className="ui-choices" role="radiogroup" aria-label={props.question}>
-      {props.options.map(({ value, label, small, more }) => (
+      {props.options.map(({ value, label, small, more, disabled }) => (
         <div key={value}>
           <Tick
             id={`${id}-${value}`}
@@ -40,6 +42,7 @@ export function Choices<Value extends string>(
             name={id}
             label={label}
             small={small}
+            disabled={disabled}
             checked={value === props.value}
             onChange={() => {
               props.onChange(value);
@@ -83,6 +86,7 @@ interface TickProps {
   readonly label: string;
   readonly small?: string | undefined;
   readonly checked: boolean;
+  readonly disabled?: boolean | undefined;
   readonly error?: FieldError | undefined;
   readonly onChange: (checked: boolean) => void;
 }
@@ -133,6 +137,7 @@ function Tick(
           name={name}
           role={isSwitch ? 'switch' : undefined}
           checked={checked}
+          disabled={props.disabled}
           onChange={(event) => {
             props.onChange(event.target.checked);
           }}

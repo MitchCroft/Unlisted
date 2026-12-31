@@ -271,7 +271,7 @@
   grid-template: minmax(0, 1fr) / 254px minmax(0, 1.12fr) minmax(0, 1fr);
   min-height: 0;
 }
-.ui-steps ol {
+.ui-steps > nav ol {
   display: grid;
   gap: 2px;
 }
@@ -331,6 +331,8 @@
   color: var(--colour-text-quiet);
 }
 .ui-steps > main {
+  /* Or text that only a screen reader gets, deep in it, makes the whole page longer, and that scrolls. */
+  position: relative;
   overflow: auto;
   box-shadow: inset -1px 0 var(--colour-rule);
 }

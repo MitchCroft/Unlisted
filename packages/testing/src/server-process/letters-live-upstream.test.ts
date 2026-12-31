@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { cpSync, mkdirSync, readFileSync } from 'node:fs';
@@ -34,6 +35,7 @@ import {
   Person,
   type Installation,
 } from '../../../upstream-adapter/src/person.test-helper.js';
+import { nobodyIsTold } from '../nobody-is-told.js';
 import { textOf } from './mail-text.test-helper.js';
 import type { SendingProcess } from './sending-in-own-process.test-helper.js';
 import { cleanUp, emptyFolder } from './server-process.test-helper.js';
@@ -162,7 +164,7 @@ async function world({ onTestFinished }: TestContext, which: 'all' | 'people-sea
   const readModel = new RequestReadModel({ gateway, repository, sendings, clock, logger });
   const check = new RecordCheck({
     ...{ gateway, repository, readModel, jobs: openJobs, folderDetails },
-    ...{ runs: new RunRecords(), logger },
+    ...{ runs: new RunRecords(), logger, clock, ids: { newId: randomUUID }, holds: nobodyIsTold },
   });
   const admin = {
     accountId: asAccountId('9f0c1b52-7d7e-4a55-9a0e-1c2d3e4f5a6b'),

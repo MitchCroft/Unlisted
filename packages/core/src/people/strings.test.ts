@@ -48,5 +48,7 @@ describe('[status-labels] a problem at its field', () => {
     expect(problems.list[0]?.message).toBe(`Town or city: ${people.PROBLEMS.noCity}`);
     expect(withoutFieldName(problems.list[0]?.message ?? '')).toBe(people.PROBLEMS.noCity);
     expect(withoutFieldName('This is too long')).toBe('This is too long');
+    const host = mail.FIELD_NAMES['sending.host'];
+    expect(withoutFieldName(`${host}: ${mail.PROBLEMS.host}`)).toBe(mail.PROBLEMS.host);
   });
 });

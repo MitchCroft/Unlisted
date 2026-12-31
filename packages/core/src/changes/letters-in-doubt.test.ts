@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   FakeEventRepository,
   FakeFolderDetails,
@@ -6,6 +7,7 @@ import {
   SequentialIdGenerator,
   asUpstream,
   sendingWorld,
+  nobodyIsTold,
 } from '@unlisted/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { Events } from '../events/raise-events.js';
@@ -72,6 +74,9 @@ async function around() {
       ...{ gateway, repository: requests, readModel, runs, logger },
       jobs: new FakeOpenJobs(),
       folderDetails: new FakeFolderDetails(),
+      holds: nobodyIsTold,
+      clock,
+      ids: { newId: randomUUID },
     });
     const upToDate = new UpToDate({
       ...{ readModel, repository: requests, ids, timers, logger },

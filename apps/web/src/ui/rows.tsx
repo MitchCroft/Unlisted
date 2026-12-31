@@ -21,6 +21,28 @@ export function Section(props: {
 }
 
 /**
+ * The one thing that a page is about, right below its title and larger than every other heading. For pages
+ * that look the same but for this.
+ */
+export function Topic(props: {
+  readonly icon: IconName;
+  readonly title: string;
+  readonly children: ReactNode;
+}): ReactElement {
+  const id = useId();
+  const { Section: Heading } = useHeadings();
+  return (
+    <section className="ui-topic" aria-labelledby={id}>
+      <Heading id={id}>
+        <Icon name={props.icon} />
+        {props.title}
+      </Heading>
+      {props.children}
+    </section>
+  );
+}
+
+/**
  * Something that stands out from the page: `paper` holds a thing, `soft` is where something is to do, and
  * `outlined` is what nobody may miss.
  */
@@ -97,6 +119,28 @@ export function Points(props: {
         <li key={first}>
           <b>{first}</b> {rest}
         </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What to do, one step after the other. */
+export function Numbered({ steps }: { readonly steps: readonly ReactNode[] }): ReactElement {
+  return (
+    <ol className="ui-numbered">
+      {steps.map((step, at) => (
+        <li key={at}>{step}</li>
+      ))}
+    </ol>
+  );
+}
+
+/** Short points within a text, without a box. */
+export function PlainList({ points }: { readonly points: readonly string[] }): ReactElement {
+  return (
+    <ul className="ui-plain-list">
+      {points.map((point) => (
+        <li key={point}>{point}</li>
       ))}
     </ul>
   );
@@ -203,14 +247,16 @@ function patternOf(words: readonly string[]): RegExp | undefined {
   return new RegExp(`(?<![\\p{L}\\p{N}])(${any})(?![\\p{L}\\p{N}])`, 'u');
 }
 
-/** Short links below each other, in two columns where there is room. */
+/** Links below each other. Short ones are in two columns where there is room. */
 export function LinkList(props: {
+  /** One below the other in any case. */
+  readonly long?: boolean;
   readonly links: readonly { readonly href: string; readonly label: string }[];
 }): ReactElement {
   return (
-    <ul className="ui-links">
+    <ul className={props.long === true ? 'ui-links ui-links-long' : 'ui-links'}>
       {props.links.map(({ href, label }) => (
-        <li key={href}>
+        <li key={label}>
           <AppLink href={href}>{label}</AppLink>
         </li>
       ))}
@@ -338,6 +384,8 @@ interface RowProps {
   readonly out?: boolean;
   /** Low and without lines between, for a list to go through quickly. */
   readonly compact?: boolean;
+  /** What stands below the title is what counts, so it is as large as other text and gets a line of its own. */
+  readonly told?: boolean;
   /** It is what the page shows beside the list. */
   readonly current?: boolean;
 }
@@ -358,6 +406,7 @@ export function Row(
     icon,
     needsYou = false,
     compact = false,
+    told = false,
     out = false,
     quiet = false,
     endIcon,
@@ -366,7 +415,7 @@ export function Row(
     onPress,
   } = props;
   const leads = href !== undefined || onPress !== undefined;
-  const className = `ui-row${compact ? ' ui-row-compact' : ''}${leads ? ' ui-row-leads' : ''}${needsYou ? ' ui-row-needs-you' : ''}${out ? ' ui-row-out' : ''}${quiet ? ' ui-row-quiet' : ''}`;
+  const className = `ui-row${compact ? ' ui-row-compact' : ''}${leads ? ' ui-row-leads' : ''}${needsYou ? ' ui-row-needs-you' : ''}${out ? ' ui-row-out' : ''}${told ? ' ui-row-told' : ''}${quiet ? ' ui-row-quiet' : ''}`;
   const inside = (
     <>
       {icon === undefined ? null : <Icon name={icon} />}

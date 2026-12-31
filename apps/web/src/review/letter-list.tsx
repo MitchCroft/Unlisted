@@ -9,7 +9,7 @@ import type {
 import { KINDS, didNotWorkText, partOf } from '../letters/letters.js';
 import { texts as letterTexts } from '../letters/texts.js';
 import { isOwner, pageOf } from '../navigation/people.js';
-import { LeadsTo } from '../navigation/planned.js';
+import { LeadsTo } from '../navigation/leads-to.js';
 import { AppLink, Button, Buttons, Note, Row, RowGroup } from '../ui/index.js';
 import { HeldBack } from './send-question.js';
 import { identityOf, kindTexts, type Plan } from './plan.js';

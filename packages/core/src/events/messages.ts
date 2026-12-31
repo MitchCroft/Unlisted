@@ -40,12 +40,14 @@ export type MessageResult =
 
 /** How many messages a page has, as in the approved mock-ups. */
 const PAGE = 20;
+const isAdmin = ({ role }: Actor): boolean => role === 'admin';
 const NO_SUCH_MESSAGE: NoSuchMessage = { ok: false, reason: 'no-such-message' };
 
 /**
  * The message centre of an account. Everything that a request does with a message goes through here. Each
  * method asks the one access check about the people whom the messages are about (docs/design.md, isolation
- * rule 2). So a message is gone as soon as the account may not see the person any more.
+ * rule 2). So a message is gone as soon as the account may not see the person any more. What is for admins
+ * goes by the role alone.
  *
  * Reading a message says nothing about the thing that it is about, and finishes nothing.
  *
@@ -70,7 +72,7 @@ export class Messages {
     const page = await this.parts.repository.list(
       actor.accountId,
       await this.peopleWhomItSees(actor),
-      { onlyUnread, after, atMost: PAGE },
+      { onlyUnread, after, atMost: PAGE, forAdmins: isAdmin(actor) },
     );
     if (page === undefined) return undefined;
     const { damaged } = page;
@@ -130,6 +132,7 @@ export class Messages {
       await this.peopleWhomItSees(actor),
       newest,
       this.readAt(as),
+      isAdmin(actor),
     );
     return isMarked ? { ok: true } : NO_SUCH_MESSAGE;
   }
@@ -139,8 +142,10 @@ export class Messages {
   }
 
   private async sees(actor: Actor, id: EventId): Promise<boolean> {
-    const personId = await this.parts.repository.personOf(actor.accountId, id);
-    return personId !== undefined && (await this.whomItSees(actor, [personId])).length > 0;
+    const about = await this.parts.repository.aboutOf(actor.accountId, id);
+    if (about === undefined) return false;
+    if (about.isForAdmins) return isAdmin(actor);
+    return (await this.whomItSees(actor, [about.personId])).length > 0;
   }
 
   private async peopleWhomItSees(actor: Actor): Promise<readonly PersonId[]> {

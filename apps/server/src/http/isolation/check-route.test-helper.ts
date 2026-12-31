@@ -47,6 +47,8 @@ export interface Entry {
   readonly showsNothing?: string;
   /** Why the request rightly changes nothing, when it is not one for reading. */
   readonly changesNothing?: string;
+  /** Why an admin rightly gets the names and the ids of people whom they cannot see, and nothing else. */
+  readonly adminSeesNames?: string;
 }
 
 type Method = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'DELETE';
@@ -208,7 +210,7 @@ async function problemsFor(caller: Caller, asked: Asked): Promise<readonly strin
   const { response, changes } = await send(caller, withThese([], NOTHING), asked);
   const problems = [
     ...wrongStatus(response, expected === 'yes' ? (entry.answer ?? 'yes') : expected),
-    ...notForThem(response, changes, notFor(caller, who)),
+    ...notForThem(response, changes, mayHaveNames(notFor(caller, who), caller, entry)),
   ];
   if (expected !== 'yes') {
     if (changes.length > 0) {
@@ -331,6 +333,13 @@ function notFor(caller: Caller, who: Who): NotFor {
     inAnswer: [...secrets, ...ofPeople, ...accountMarks(toSee)],
     inChanges: [...secrets, ...ofPeople, ...accountMarks(toChange)],
   };
+}
+
+function mayHaveNames(its: NotFor, { kind }: Caller, { who, adminSeesNames }: Entry): NotFor {
+  if (kind !== 'admin' || who !== 'admin' || adminSeesNames === undefined) return its;
+  // A name and a company have the same mark, so the tests of the route have to say what is in the answer.
+  const names = HOUSEHOLDS.flatMap(({ things, marks }) => [marks.person[0], things.personId]);
+  return { ...its, inAnswer: its.inAnswer.filter((word) => !names.includes(word)) };
 }
 
 const NOT_ABOUT_A_PERSON: readonly Who[] = [

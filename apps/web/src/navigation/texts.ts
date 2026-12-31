@@ -24,14 +24,11 @@ export const texts = {
   companies: 'Companies',
   unknownGroup: 'State not known',
   start: 'Start',
+  onHold: 'On hold',
+  nobodyYet: 'Nobody added yet',
 
   checkAndSend: 'Check and send',
   checkShort: 'Check',
   sentLetters: 'Sent letters',
   sentShort: 'Sent',
-
-  // Pages that are not built yet
-  stillBuilt: 'This page is still being built.',
-  mailbox: 'Mailbox',
-  notHereYet: 'This page is still being built.',
 } as const;

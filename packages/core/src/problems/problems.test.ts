@@ -73,6 +73,7 @@ const KNOWN = [
   'START-31: In the container, a job could read the key',
   'START-32: LETTERS_A_DAY is not a number of letters',
   'RECORD-01: Mail in the mailbox made the record of the requests unusable',
+  'RECORD-02: The work for a person is on hold, because their folder is not as Unlisted left it',
   'KEY-01: A saved password or token does not open with this SECRET_KEY',
   'PROXY-01: A reverse proxy is not named in TRUSTED_PROXIES',
   'PROXY-02: A reverse proxy does not say who the visitor is',

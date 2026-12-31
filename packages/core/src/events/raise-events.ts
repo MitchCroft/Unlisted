@@ -25,10 +25,11 @@ export interface EventsParts {
   readonly logger: Logger;
 }
 
-/** Something that happened, of one of the kinds that there are. */
+/** Something that happened, of one of the kinds that there are. `HoldMessages` tells the admins of theirs. */
 export type Happened = {
-  readonly [Kind in EventKind]: { readonly kind: Kind; readonly payload: EventPayload<Kind> };
-}[EventKind];
+  readonly [Kind in ForPeople]: { readonly kind: Kind; readonly payload: EventPayload<Kind> };
+}[ForPeople];
+type ForPeople = Exclude<EventKind, 'work_on_hold'>;
 
 interface Told {
   /** Whoever finds the message in the app. */

@@ -33,7 +33,9 @@ import {
   Loading,
   MailLink,
   Note,
+  Numbered,
   PageTitle,
+  PlainList,
   PlainText,
   Problem,
   Progress,
@@ -262,6 +264,13 @@ function Fields(): ReactElement {
         onChange={() => undefined}
         error={{ sentence: 'The mailbox did not accept this password.', code: 'APP-01' }}
       />
+      <Numbered
+        steps={[
+          'Open the page for app passwords.',
+          'Copy the code.',
+          'Paste it into the field above.',
+        ]}
+      />
       <Section title="Finding something">
         <SearchField label="Find a company" value={find} onChange={setFind} />
       </Section>
@@ -409,6 +418,9 @@ function RowsPage(): ReactElement {
             },
           ]}
         />
+      </Section>
+      <Section title="Then">
+        <PlainList points={['Letters that wait have to be checked again.', 'Nothing is lost.']} />
       </Section>
       <Section title="Sign-in service">
         <Facts
@@ -696,8 +708,12 @@ function Dialogs(): ReactElement {
           Copy
         </Button>
         <Button disabled>Later</Button>
+        <Button offBecause="town-missing">Finish</Button>
         <Button look="link">Check now</Button>
       </Buttons>
+      <p id="town-missing" tabIndex={-1}>
+        “Finish” is off, because the town is missing.
+      </p>
       <Section title="Links">
         <AppLink href="https://example.org/" outside>
           Their form

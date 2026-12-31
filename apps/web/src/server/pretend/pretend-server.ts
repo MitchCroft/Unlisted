@@ -22,7 +22,9 @@ export type Behaviour =
   | { readonly kind: 'refuses'; readonly refusal: Refusal }
   /** Anything else, such as what a proxy in between says. */
   | { readonly kind: 'answers'; readonly status: number; readonly body: unknown }
-  | { readonly kind: 'no-connection' };
+  | { readonly kind: 'no-connection' }
+  /** Does what was asked, and the page never hears of it. */
+  | { readonly kind: 'loses-answer' };
 
 const ANSWERS: Answers<RouteName> = { ...accountAnswers, ...peopleAnswers, ...requestAnswers };
 const FROM_THIS_PAGE = 'made-up-for-this-page';
@@ -73,7 +75,9 @@ export class PretendServer {
       }
       if (behaviour.kind === 'refuses') throw new Refused(409, { refusal: behaviour.refusal });
       if (found === undefined) throw new Refused(404);
-      return this.answer(found, init, searchParams);
+      const answer = this.answer(found, init, searchParams);
+      if (behaviour.kind === 'loses-answer') throw new TypeError('Failed to fetch');
+      return answer;
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
       return new Response(JSON.stringify(error.toBody()), { status: error.statusCode });
@@ -84,6 +88,7 @@ export class PretendServer {
     const { world } = this;
     const isPublic = route.access === 'public';
     if (!isPublic && !world.signedIn) throw new Refused(401);
+    if (route.access === 'admin' && world.role !== 'admin') throw new Refused(403);
     const of = world.people.get(params['personId'] ?? '');
     if (typeof route.access === 'object' && of === undefined) throw new Refused(404);
     const shown = new Headers(init.headers).get(PAGE_HEADER);

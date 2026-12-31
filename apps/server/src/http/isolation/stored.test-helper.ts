@@ -171,6 +171,16 @@ async function storeHousehold(
     settings: mailSettingsOf(text),
     secret: new Secret(secret),
   });
+  // Their folder is empty now, so they are on hold.
+  const left = { kind: 'left', fingerprint: 'made-up' } as const;
+  await createRequestRepository(database).replaceMark(personId, { kind: 'none' }, left);
+  // For the page of the admins. Nobody else is told.
+  const admins = CALLERS.flatMap((caller) => (caller.kind === 'admin' ? [caller.accountId] : []));
+  const held = newEvent('work_on_hold', personId, NOW);
+  await createEventRepository(database).add(
+    { ...held, id: asEventId(`hold-of-${name}`), jobId },
+    admins,
+  );
   const repository = credentialRepositoryFor(database);
   const [saved] = await repository.listMailConnections(personId);
   const passed = storeMailTest({ state: 'passed', refused: 0 }, NOW);

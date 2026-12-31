@@ -213,6 +213,15 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     return Promise.resolve(this.idsWhere(({ hasFolder }) => !hasFolder));
   }
 
+  listWithFolder(): ReturnType<PersonRepository['listWithFolder']> {
+    return Promise.resolve(
+      this.idsWhere(({ hasFolder }) => hasFolder).map((id) => ({
+        id,
+        displayName: this.people.get(id)?.person.displayName,
+      })),
+    );
+  }
+
   removeWithoutFolder(personId: PersonId): Promise<boolean> {
     if (this.people.get(personId)?.hasFolder === true) return Promise.resolve(false);
     this.people.delete(personId);
