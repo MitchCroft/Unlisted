@@ -18,7 +18,7 @@ import {
   RecordingRuns,
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient, type CallOptions } from '../mcp/index.js';
 import {
   installUpstream,
@@ -137,7 +137,7 @@ describe
   .skipIf(upstreamDirectory === undefined)
   .concurrent(
     '[review-approve] decisions on real upstream (skipped unless UNLISTED_UPSTREAM_DIR is set)',
-    { timeout: 120_000 },
+    { timeout: LIVE_TEST_LIMIT_MS },
     () => {
       let upstream: Installation;
       let onFullDisk: Installation;
