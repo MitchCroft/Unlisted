@@ -111,6 +111,42 @@ describe('[audit-trail] what an entry may hold', () => {
     );
   });
 
+  it.each(Object.entries(AUDIT_ACTIONS))('has no place for typed text in %s', (action, forms) => {
+    const allowed = {
+      count: 3,
+      'yes-or-no': true,
+      'app-id': OTHER_ID,
+      'request-ref': 'req-549c0580',
+    };
+    const details = Object.fromEntries(
+      Object.entries<keyof typeof allowed | readonly string[]>(forms).map(([name, form]) => [
+        name,
+        typeof form === 'string' ? allowed[form] : form[0],
+      ]),
+    );
+    expect(() => {
+      check({ action, details });
+    }).not.toThrow();
+    for (const name of Object.keys(details)) {
+      for (const [, value] of TYPED)
+        expectRefused({ action, details: { ...details, [name]: value } });
+    }
+  });
+
+  it('is the account that a refused login was meant for, where there is one', () => {
+    const [counts, account] = [{ times: 3, minutes: 60 }, OTHER_ID];
+    const [known, unknown] = [
+      { ...counts, why: 'wrong-password' },
+      { ...counts, why: 'unknown-address' },
+    ];
+    check({ action: 'login-refused-to-account', details: { ...known, account } });
+    check({ action: 'login-refused', details: unknown });
+    expectRefused({ action: 'login-refused-to-account', details: known });
+    expectRefused({ action: 'login-refused-to-account', details: { ...unknown, account } });
+    expectRefused({ action: 'login-refused', details: { ...unknown, account } });
+    expectRefused({ action: 'login-refused', details: known });
+  });
+
   it('is nothing but the actions of the list', () => {
     const texts = TYPED.map(([, value]) => value).filter((value) => value !== 'batch-approved');
     // The last ones are there in every object, and a list of one word is a word to JavaScript.
