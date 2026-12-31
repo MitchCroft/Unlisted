@@ -1,0 +1,91 @@
+import type { NewAuditEntry } from '../audit/audit-entry.js';
+import type { AccountId } from '../ids.js';
+import type { AccountRole } from './access-repository.js';
+
+/** Somebody can sign in only while their account is `active`. Any other word that is stored keeps them out. */
+export type AccountStatus = 'active' | 'disabled';
+
+export interface Account {
+  readonly id: AccountId;
+  readonly displayName: string;
+  /** To write to, as it was typed. Not unique: it never says by itself whose account it is. */
+  readonly email: string;
+  readonly role: AccountRole;
+  readonly status: AccountStatus;
+}
+
+/** Somebody who signs in with a password. */
+export interface NewLocalAccount extends Omit<Account, 'status'> {
+  /** See `loginNameOf`. No two people who sign in with a password have the same one. */
+  readonly loginName: string;
+  /** From `PasswordHasher`, never the password. */
+  readonly passwordHash: string;
+}
+
+export interface LocalLogin {
+  readonly accountId: AccountId;
+  readonly passwordHash: string;
+}
+
+/**
+ * With what people can sign in as the app is set up now. An admin counts as one who can sign in only if
+ * they have one of these.
+ */
+export interface WaysToSignIn {
+  readonly password: boolean;
+  /** The issuer of the sign-in service. Undefined when none is set up. */
+  readonly service: string | undefined;
+}
+
+export type AccountAdded =
+  | 'added'
+  /** Nothing was added: somebody signs in with this address already. */
+  | 'login-name-taken'
+  /** Nothing was added, because there is an admin. Only from `addFirstAdmin`. */
+  | 'has-admin';
+
+export type AccountChanged =
+  | 'changed'
+  /** It was like that before, so nothing was done or written down. */
+  | 'unchanged'
+  | 'no-such-account'
+  /** Nothing was changed: nobody could manage the app any more. */
+  | 'last-admin';
+
+/**
+ * Accounts and the passwords of those who have one. A change and its entry in the audit trail are one step,
+ * so there is never one without the other. The time of both comes from the app's clock. An entry that
+ * `checkAuditEntry` refuses undoes the change as well.
+ *
+ * It does not check who may do something: that is for `Accounts`.
+ */
+export interface AccountRepository {
+  find(accountId: AccountId): Promise<Account | undefined>;
+  /** Fails with a `DatabaseError` that names the place when the login of this address is damaged. */
+  findLogin(loginName: string): Promise<LocalLogin | undefined>;
+
+  addLocal(account: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded>;
+  /** Whether there is an active admin with a password. */
+  hasLocalAdmin(): Promise<boolean>;
+  /** The same as `addLocal`, only while `hasLocalAdmin` says no. Of several at once, one gets through. */
+  addFirstAdmin(account: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded>;
+
+  /**
+   * Refuses to take the right from the last admin who can sign in, also when two are asked for at the same
+   * moment, by two processes too. The new role counts at once in all sessions.
+   */
+  setRole(
+    accountId: AccountId,
+    role: AccountRole,
+    ways: WaysToSignIn,
+    entry: NewAuditEntry,
+  ): Promise<AccountChanged>;
+  /** Refuses the last admin like `setRole`, and ends all sessions of the account. */
+  disable(accountId: AccountId, ways: WaysToSignIn, entry: NewAuditEntry): Promise<AccountChanged>;
+  enable(accountId: AccountId, entry: NewAuditEntry): Promise<AccountChanged>;
+  /**
+   * Replaces the password of an account that has one, and ends all its sessions. A sign-in with the old
+   * password that is still going on gets none. False when the account has no password.
+   */
+  setPassword(accountId: AccountId, passwordHash: string, entry: NewAuditEntry): Promise<boolean>;
+}

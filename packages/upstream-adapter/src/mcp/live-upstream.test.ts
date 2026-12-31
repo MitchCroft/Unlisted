@@ -16,7 +16,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { FakeSmtpServer, NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
 import { PackageFolderVersionReader } from '../install/index.js';
 import type { MailEnvironment } from '../job-environment.js';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { installUpstream, type Installation } from '../person.test-helper.js';
 import { readUpstreamState } from '../state/index.js';
 import { SUPPORTED_UPSTREAM_VERSIONS } from '../supported-versions.js';
@@ -42,7 +42,7 @@ const PROFILE = {
 
 describe.skipIf(upstreamDirectory === undefined)(
   '[contract-tests] MCP client on the real upstream (skipped unless UNLISTED_UPSTREAM_DIR is set)',
-  { timeout: 120_000 },
+  { timeout: LIVE_TEST_LIMIT_MS },
   () => {
     let upstream: Installation;
     let home: string;

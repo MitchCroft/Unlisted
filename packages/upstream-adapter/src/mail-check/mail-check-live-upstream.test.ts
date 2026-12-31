@@ -7,9 +7,16 @@ import {
   type SendOptions,
   type UpstreamGateway,
 } from '@unlisted/core';
-import { HELD, RecordingLogger, RecordingRuns } from '@unlisted/testing';
+import {
+  EVERY_BROKER,
+  FakeTimers,
+  HELD,
+  peopleWhoAgreed,
+  RecordingLogger,
+  RecordingRuns,
+} from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
@@ -31,7 +38,7 @@ describe
   .skipIf(upstreamDirectory === undefined)
   .concurrent(
     '[contract-tests] the check of a mail server and the pinned release (skipped unless UNLISTED_UPSTREAM_DIR is set)',
-    { timeout: 120_000 },
+    { timeout: LIVE_TEST_LIMIT_MS },
     () => {
       let upstream: Installation;
       beforeAll(() => {
@@ -57,6 +64,8 @@ describe
           logger,
           mailCertificates: zoe.certificates,
           mailCheck: upstream.mailCheck(zoe.certificates),
+          people: peopleWhoAgreed(person),
+          timers: new FakeTimers(),
         });
         return { zoe, gateway, logger };
       }
@@ -67,7 +76,7 @@ describe
         more: Partial<SendOptions> = {},
       ): Promise<unknown> => {
         const { waiting: approved } = await gateway.readRecord(person);
-        const options = { approved, acceptFirstLetterWarning: true, ...more };
+        const options = { approved, acceptFirstLetterWarning: true, chosen: EVERY_BROKER, ...more };
         return gateway.sendQueued(person, mailbox, options, HELD);
       };
 
@@ -225,7 +234,12 @@ print(json.dumps(mailsettings.FREE_MAIL['outlook.com']))
         const reasons: unknown[] = [];
         for (const sendAllTheSame of [false, true]) {
           const { waiting: approved } = await gateway.readRecord(person);
-          const options = { approved, acceptFirstLetterWarning: true, sendAllTheSame };
+          const options = {
+            approved,
+            acceptFirstLetterWarning: true,
+            chosen: EVERY_BROKER,
+            sendAllTheSame,
+          };
           reasons.push(await gateway.sendQueued(person, mailbox, options, HELD));
         }
         expect(reasons).toMatchObject([refused, refused]);

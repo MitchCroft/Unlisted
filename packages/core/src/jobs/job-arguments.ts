@@ -4,10 +4,11 @@
  * person's name, birth date, phone number or password does not have.
  *
  * Text that a job needs, such as a reply that somebody pasted, has to be stored in a place of its own.
+ *
+ * Which companies are written to is not here on purpose. `prepare` and `send_approved` ask the person for
+ * it when they run (`whatToPrepare`, `chosenCompanies`).
  */
 export interface JobArguments {
-  /** `prepare`: which brokers to write to. */
-  readonly brokers?: 'people-search' | 'all';
   /** `prepare` and `send_approved`: at most this many first letters. */
   readonly atMostLetters?: number;
   /** `prepare`: at most this many new forms. */
@@ -76,7 +77,6 @@ const isCount = (value: unknown): boolean =>
 
 const CHECKS = new Map<string, (value: unknown) => boolean>(
   Object.entries({
-    brokers: oneOf('people-search', 'all'),
     atMostLetters: isCount,
     atMostForms: isCount,
     approved: matches(SHA_256),
