@@ -84,7 +84,4 @@ export const texts = {
   signOut: 'Sign out',
   notOut: 'You are not signed out yet',
   toStart: 'Go to the start page',
-  nothingYet: 'You are signed in',
-  nothingYetText: (name: string) =>
-    `Hello ${name}. The pages for your requests are still being built, so there is nothing more here in this version.`,
 } as const;
