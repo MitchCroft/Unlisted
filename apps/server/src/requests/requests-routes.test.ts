@@ -1,12 +1,16 @@
 import {
+  UnreadableSendingError,
+  asEventId,
   asJobId,
   asReplyId,
   asRequestRef,
   asSendId,
   fingerprintOf,
+  newEvent,
   storeMailTest,
   type Actor,
   type AnswerOf,
+  type EventPayload,
   type Hold,
   type JobEnd,
   type JobKind,
@@ -20,6 +24,8 @@ import {
   type RequestsAnswer,
   type ROUTES,
   type RunAnswer,
+  type SendingLetter,
+  type StoredSending,
   type WaitingLetter,
 } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
@@ -652,7 +658,105 @@ describe('[failure-contract] stored requests that are damaged', () => {
   });
 });
 
+describe('[dashboard] replies that are damaged', () => {
+  it('are counted wherever there are numbers, and their request waits for somebody', async () => {
+    const it = await ready();
+    await store(it, { changed: [request('a'), request('b')] });
+    await addReply(it, 'a', 'unclear');
+    await addReply(it, 'b', 'unclear');
+    it.replies.damage(asReplyId('reply-a'));
+    const whole = await overview(it);
+    expect(whole).toMatchObject({ damagedReplies: 1, damaged: 0, counts: { needs_you: 2 } });
+    expect(whole.toDo.map(({ ref, toDo }) => [ref, toDo])).toEqual([
+      [ref('b'), 'read-reply'],
+      [ref('a'), 'reply-damaged'],
+    ]);
+    expect(await list(it)).toMatchObject({ damagedReplies: 1, damaged: 0, total: 2 });
+    expect(await one(it, 'a')).toMatchObject({ toDo: 'reply-damaged', damagedReplies: 1 });
+    expect(await one(it, 'b')).toMatchObject({ toDo: 'read-reply', damagedReplies: 0 });
+  });
+});
+
 describe('[job-cycle] what the app did for a person', () => {
+  const lettersReady = (it: World, jobId: string, payload: EventPayload<'letters_ready'>) =>
+    it.events.add(
+      {
+        ...newEvent('letters_ready', ZOE, at(6), payload),
+        id: asEventId(jobId),
+        jobId: asJobId(jobId),
+      },
+      [],
+    );
+
+  it('names the letters that a job wrote, and claims nothing when none is known', async () => {
+    const it = await ready();
+    it.events.addPerson(ZOE);
+    await job(it, 'prepare', 1, done(1));
+    await lettersReady(it, await job(it, 'prepare', 2, done(2)), { firstLetters: [ref('a')] });
+    const several = { firstLetters: [ref('a'), ref('b')], answers: [ref('c')] };
+    await lettersReady(it, await job(it, 'prepare', 3, done(3)), several);
+    expect((await runs(it)).map(({ outcome }) => outcome)).toEqual([
+      '3 new letters were written.',
+      '1 new letter was written.',
+      'Unlisted has looked which letters to write.',
+    ]);
+  });
+
+  type Letter = Partial<SendingLetter> & Pick<SendingLetter, 'state'>;
+  const outcomeOf = async (letters: readonly Letter[] | 'unreadable' | undefined) => {
+    const it = await ready();
+    const id = asJobId(await job(it, 'send_approved', 3, done(4)));
+    it.sendings.findByJob = (personId, jobId) => {
+      expect([personId, jobId]).toEqual([ZOE, id]);
+      if (letters === 'unreadable') {
+        return Promise.reject(new UnreadableSendingError(ZOE, 'sending.began_at'));
+      }
+      return Promise.resolve(
+        letters && ({ letters: letters.map((one) => ({ part: 'send', ...one })) } as StoredSending),
+      );
+    };
+    return (await runs(it))[0]?.outcome;
+  };
+
+  it('says what came of the letters of a send', async () => {
+    const went = { state: 'went' } as const;
+    expect(await outcomeOf([went])).toBe('1 letter went.');
+    expect(await outcomeOf([went, went, { state: 'set-aside', part: 'set-aside' }])).toBe(
+      '2 letters went.',
+    );
+    expect(await outcomeOf([{ state: 'refused' }, { state: 'refused-when-asked' }])).toBe(
+      'No letter went. 2 letters did not go.',
+    );
+    expect(
+      await outcomeOf([
+        went,
+        went,
+        { state: 'not-delivered' },
+        { state: 'doubtful' },
+        { state: 'waits' },
+        { state: 'open' },
+      ]),
+    ).toBe(
+      '2 letters went. 2 letters could not be delivered. 1 letter did not go. ' +
+        'Unlisted cannot tell whether 1 letter went.',
+    );
+    // Somebody said that these went, or did not. Unlisted itself does not know.
+    expect(
+      await outcomeOf([
+        { state: 'went', said: 'count-as-sent' },
+        { state: 'waits', said: 'did-not-go' },
+        { state: 'to-mark', said: 'went' },
+      ]),
+    ).toBe('Unlisted cannot tell whether 3 letters went.');
+  });
+
+  it('claims nothing of a send about which nothing is known', async () => {
+    const nothing = 'Sending has ended. The letters say what became of each.';
+    expect(await outcomeOf(undefined)).toBe(nothing);
+    expect(await outcomeOf('unreadable')).toBe(nothing);
+    expect(await outcomeOf([])).toBe(nothing);
+  });
+
   it('is the newest first, with a sentence for what has ended', async () => {
     const it = await ready();
     await job(it, 'read_replies', 3, failed(4, 'wrong-password'));

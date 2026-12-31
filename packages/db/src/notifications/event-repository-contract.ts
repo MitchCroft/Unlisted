@@ -103,6 +103,32 @@ export function describeEventRepositoryContract(
       });
     });
 
+    describe('[job-cycle] what a job brought', () => {
+      it('is there by the job, only of this person, this kind and these jobs', async () => {
+        const letters = { firstLetters: [ref(1), ref(2)], answers: [ref(3)] };
+        const ready = (name: string, job: string, personId = ann): NewEvent => ({
+          ...newEvent('letters_ready', personId, START, letters),
+          id: id(name),
+          jobId: asJobId(job),
+        });
+        await repository.add(ready('e1', 'job-1'), [alma]);
+        // Also when nobody was told.
+        await repository.add(ready('e2', 'job-2'), []);
+        await repository.add(ready('e3', 'job-3'), [alma]);
+        await repository.add(ready('e4', 'job-4', ben), [alma]);
+        await repository.add(event('e5', 0, { job: 'job-5' }), [alma]);
+        const jobs = ['job-1', 'job-2', 'job-4', 'job-5', 'job-6'].map(asJobId);
+        expect([...(await repository.broughtBy(ann, 'letters_ready', jobs))]).toEqual([
+          ['job-1', letters],
+          ['job-2', letters],
+        ]);
+        expect(await repository.broughtBy(ann, 'letters_ready', [])).toEqual(new Map());
+        await harness.damage(id('e1'));
+        const left = await repository.broughtBy(ann, 'letters_ready', jobs);
+        expect([...left.keys()]).toEqual(['job-2']);
+      });
+    });
+
     describe('[isolation-rule-7] work that is on hold', () => {
       const hold = (name: string, minutes: number, job: string, personId = ann): NewEvent => ({
         ...newEvent('work_on_hold', personId, minutesLater(minutes)),
