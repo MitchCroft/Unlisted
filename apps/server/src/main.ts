@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { stubUpstreamGateway } from '@unlisted/upstream-adapter';
 import { openDatabase } from '@unlisted/db';
 import { NodeTimers } from '@unlisted/jobs';
@@ -8,7 +9,11 @@ import { ConsoleLogger } from './infrastructure/console-logger.js';
 import { placesInCode } from './infrastructure/places-in-code.js';
 import { StandardOutput } from './infrastructure/standard-output.js';
 import { startServer, type RunningServer } from './start-server.js';
+import { readWebApp } from './web/read-web-app.js';
 import { whatWentWrong } from './what-went-wrong.js';
+
+/** Where `npm run build -w @unlisted/web` puts the web app. */
+const WEB_APP = fileURLToPath(new URL('../../web/dist', import.meta.url));
 
 const clock = new SystemClock();
 const output = new StandardOutput();
@@ -38,6 +43,7 @@ async function main(): Promise<void> {
     appVersion: packageJson.version,
     openDatabase,
     findJobLimits: findJobLimitsHere,
+    webApp: await readWebApp(WEB_APP, logger),
   });
 }
 
