@@ -1,0 +1,87 @@
+import type { ReactElement } from 'react';
+import type { WaitingLetterAnswer } from '@unlisted/core';
+import { longDay } from '../time/dates.js';
+import { Button, MailLink, Note, Steps, ToCopy } from '../ui/index.js';
+import { didNotWorkText } from './letters.js';
+import { texts } from './texts.js';
+import { useSentByHand } from './use-sent-by-hand.js';
+
+/**
+ * How somebody sends a letter from their own mail. The app sends nothing here, and never says that it went
+ * before the person does.
+ */
+export function ByHandSteps(props: {
+  readonly personId: string;
+  readonly letter: WaitingLetterAnswer;
+  /** The server has noted that it went. */
+  readonly onSent: () => void;
+  /** The letter is another one by now, or not there any more, or still waits because that did not work. */
+  readonly onChanged: () => void;
+}): ReactElement {
+  const { personId, letter, onSent, onChanged } = props;
+  const { iSentIt, problem, saving } = useSentByHand({ personId, onSent, onChanged });
+  const { byHandOnly, subject, text, to, wentAlready } = letter;
+  const undone = didNotWorkText(letter);
+
+  return (
+    <>
+      {undone === undefined || problem !== undefined ? null : (
+        <Note kind="warning" title={undone.title}>
+          <p>
+            {undone.text(letter.company)}
+            {letter.didNotWork === 'set-aside' ? ` ${texts.doNotSend}` : null}
+          </p>
+        </Note>
+      )}
+      <Steps
+        steps={[
+          ...(byHandOnly ? [{ title: texts.look, children: <p>{texts.lookText}</p> }] : []),
+          {
+            title: texts.sendIt,
+            children: (
+              <>
+                {wentAlready === undefined ? null : (
+                  <p>
+                    <b>
+                      {wentAlready.at === undefined
+                        ? texts.wentBeforeNoDay
+                        : texts.wentBefore(longDay(wentAlready.at))}
+                    </b>
+                  </p>
+                )}
+                <MailLink to={to} subject={subject} text={text}>
+                  {texts.open}
+                </MailLink>
+                <p>{texts.orCopy}</p>
+                <ToCopy
+                  pieces={[
+                    { name: texts.address, text: to },
+                    { name: texts.subject, text: subject },
+                    { name: texts.letter, text, long: true },
+                  ]}
+                />
+              </>
+            ),
+          },
+          {
+            title: texts.sayIt,
+            children: (
+              <>
+                <p>{texts.sayItText}</p>
+                <Button
+                  look="main"
+                  onClick={() => {
+                    iSentIt(letter);
+                  }}
+                >
+                  {saving ? texts.noting : texts.iSentIt}
+                </Button>
+                {problem?.says}
+              </>
+            ),
+          },
+        ]}
+      />
+    </>
+  );
+}

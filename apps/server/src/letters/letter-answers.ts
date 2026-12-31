@@ -30,6 +30,7 @@ import {
   type ProblemCode,
   type RefusedLetter,
   type RequestRepository,
+  type SaidToHaveGone,
   type Sending,
   type SendingEnded,
   type SendingLetter,
@@ -127,6 +128,7 @@ export class LetterAnswers {
       stored.waiting.some((letter) => isAbout(each, letter)),
     );
     const mayApprove = decision.via === 'owner';
+    const maySeeMailbox = (await access.authorise(actor, personId, 'manage')).allowed;
     const { consent } = person;
     const laws = new Map(stored.requests.map(({ law, ref }) => [ref, law]));
     const answer: LettersToCheck = {
@@ -134,6 +136,7 @@ export class LetterAnswers {
       detailsVersion: person.profileVersion,
       consent: mayApprove && consent ? consentFingerprint(consent, hash) : undefined,
       mailbox: mayApprove && mailbox ? connectionFingerprint(mailbox, hash) : undefined,
+      ...(maySeeMailbox ? { hasMailbox: mailbox !== undefined } : {}),
       letters: stored.waiting.map((letter) =>
         waitingLetterAnswer(
           this.parts,
@@ -352,8 +355,19 @@ const named = ({
   kind,
 });
 
+/** Whether a letter went only because somebody said so. */
+const wentAsSaid = (letter: SendingLetter): readonly SaidToHaveGone[] => {
+  const { said } = letter;
+  return said === 'went' || said === 'count-as-sent' || said === 'close-anyway'
+    ? [{ ...named(letter), said }]
+    : [];
+};
+
 const questionsAbout = (
-  letters: readonly Pick<SendingLetter, 'brokerName' | 'followUp' | 'kind' | 'ref' | 'state'>[],
+  letters: readonly Pick<
+    SendingLetter,
+    'brokerName' | 'followUp' | 'kind' | 'ref' | 'state' | 'said'
+  >[],
 ): Pick<SendingEnded, 'open' | 'toTell'> => ({
   open: letters
     .filter(({ state }) => state === 'open' || state === 'cannot-tell')
@@ -361,7 +375,13 @@ const questionsAbout = (
       ...named(letter),
       said: letter.state === 'open' ? 'nothing' : 'cannot-tell',
     })),
-  toTell: letters.filter(({ state }) => state === 'to-mark').map(named),
+  toTell: letters
+    .filter(({ state }) => state === 'to-mark')
+    .map((letter) =>
+      letter.said === 'went' || letter.said === 'count-as-sent'
+        ? { ...named(letter), said: letter.said }
+        : named(letter),
+    ),
 });
 
 function endedAnswer(
@@ -391,6 +411,8 @@ function endedAnswer(
     id,
     at: at.toISOString(),
     went: those('went').map(named),
+    saidToHaveGone: those('went').flatMap(wentAsSaid),
+    of: letters.filter(({ part, state }) => part !== 'by-hand' && state !== 'set-aside').length,
     notDelivered: those('not-delivered', 'doubtful').map(named),
     doubtful: those('doubtful').map(named),
     refused: those('refused').filter(waitsStill).map(withPrint),

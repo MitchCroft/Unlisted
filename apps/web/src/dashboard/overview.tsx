@@ -128,6 +128,9 @@ export function Overview(props: {
                 overview={overview}
                 things={all}
                 now={now}
+                onChanged={() => {
+                  if (loaded.state === 'there') void loaded.again();
+                }}
               />
             )}
           </Columns>

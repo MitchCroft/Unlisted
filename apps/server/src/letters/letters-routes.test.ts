@@ -3,6 +3,7 @@ import {
   type NamedLetter,
   type ROUTES,
   type RunAnswer,
+  type SendAnswer,
   type Sending,
   type SendingEnded,
   type SendStop,
@@ -86,7 +87,7 @@ describe('[review-approve] the letters that wait', () => {
     const print = expect.stringMatching(/^[0-9a-f]{64}$/) as string;
     expect(rest).toEqual({
       ...{ listVersion: (await it.requests.load(ZOE))?.lettersVersion, detailsVersion: 1 },
-      ...{ consent: print, mailbox: print, hasLetters: true, damaged: 0 },
+      ...{ consent: print, mailbox: print, hasLetters: true, damaged: 0, hasMailbox: true },
       today: { limit: 50, left: 50, isOneMoreUsed: false },
     });
   });
@@ -145,6 +146,14 @@ describe('[review-approve] why "Send" is off', () => {
       expect(answer.whyNotSend).toBe('only-the-owner');
       expect([answer.consent, answer.mailbox]).toEqual([undefined, undefined]);
     }
+  });
+
+  it('has whether a mailbox is connected beside it, for whoever may look at the mailbox', async () => {
+    const it = await ready();
+    const has = async (who = owner) => (await page(it, who)).hasMailbox;
+    expect([await has(), await has(manager), await has(viewer)]).toEqual([true, true, undefined]);
+    await it.credentialRepository.removeMailConnection(ZOE, 'mailbox-1');
+    expect([await has(), await has(manager), await has(viewer)]).toEqual([false, false, undefined]);
   });
 
   it('is the agreement, the mailbox, or its test', async () => {
@@ -347,6 +356,12 @@ describe('[review-approve] approving', () => {
     const answers = await Promise.all([send(it, first), send(it, first), send(it, second)]);
     answers.push(await send(it, first), await send(it, second));
     expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 200, 200, 200, 200]);
+    // Whoever did not start it learns that, because the letters can be others than theirs.
+    expect(answers.map((each) => each.json<SendAnswer>().startedBefore)).toEqual([
+      undefined,
+      ...[true, true, true, true],
+    ]);
+    expect(await sending(it)).not.toHaveProperty('startedBefore');
     const { id } = await last(it);
     for (const answer of answers) expect(answer.json()).toMatchObject({ state: 'waiting', id });
     expect(sends(it)).toBe(1);
@@ -598,6 +613,47 @@ describe('[review-approve] what became of a send', () => {
     expect((await ended(it)).refusedWhenAsked).toHaveLength(1);
     await store(it, [BY_HAND]);
     expect(await ended(it)).toMatchObject({ refusedWhenAsked: [], stillWait: [] });
+  });
+
+  it('says of how many letters it was, also of those that somebody has taken out since', async () => {
+    const it = await ready();
+    await approve(it, 1);
+    await over(it, { 1: 'refused', 2: 'set-aside', 3: 'went' });
+    expect(await ended(it)).toMatchObject({ of: 2, saidToHaveGone: [] });
+    // Somebody sent it by hand.
+    await store(it, [BY_HAND]);
+    const answer = await ended(it);
+    expect(answer).toMatchObject({ of: 2, refused: [], stillWait: [] });
+    expect(digits(answer.went)).toBe('3');
+  });
+
+  it('tells apart what the mail server took and what somebody says went', async () => {
+    const it = await ready();
+    const { id } = await approve(it);
+    const more = { stopped: 'interrupted', mayHaveGone: 'any' } as const;
+    await over(it, { 1: 'open', 2: 'open', 3: 'went' }, more);
+    const [one, two] = [[{ ref: ref('1') }], [{ ref: ref('2') }]];
+    await say(it, 'went', one, id);
+    await say(it, 'cannot-tell', two, id);
+    await say(it, 'count-as-sent', two, id);
+    // Until the removal tool knows it, they are no letters that went.
+    expect(await ended(it)).toMatchObject({
+      went: [{ ref: ref('3') }],
+      saidToHaveGone: [],
+      toTell: [
+        { ref: ref('1'), said: 'went' },
+        { ref: ref('2'), said: 'count-as-sent' },
+      ],
+    });
+    // Each of the two answers has started a job.
+    await finish(it, await begin(it), 'upstream');
+    await finish(it, await begin(it), 'upstream');
+    expect((await say(it, 'close-anyway', one, id)).statusCode).toBe(200);
+    const answer = await ended(it);
+    expect(digits(answer.went)).toBe('31');
+    expect(answer.saidToHaveGone).toEqual([
+      { ref: ref('1'), company: 'Company 1', kind: 'first-letter', said: 'close-anyway' },
+    ]);
   });
 
   it.each([
@@ -902,6 +958,16 @@ describe('[review-approve] [manual-send] setting aside, and "I sent this myself"
       undefined,
       'letters-stayed',
     ]);
+  });
+});
+
+describe('[review-approve] setting every letter aside', () => {
+  it('is done without a send', async () => {
+    const it = await ready();
+    const all = (await page(it)).letters.filter(({ byHandOnly }) => !byHandOnly).map(named);
+    const answer = await it.ask(owner, 'POST', url('/set-aside'), { letters: all });
+    expect(answer.json()).toMatchObject({ kind: 'act', state: 'queued' });
+    expect(sends(it)).toBe(0);
   });
 });
 

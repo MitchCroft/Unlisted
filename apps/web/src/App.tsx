@@ -6,6 +6,9 @@ import { texts as authTexts } from './auth/texts.js';
 import { Companies } from './dashboard/companies.js';
 import { Overview } from './dashboard/overview.js';
 import { texts as dashboardTexts } from './dashboard/texts.js';
+import { LettersByHand } from './letters/by-hand.js';
+import { SentLetters } from './letters/sent.js';
+import { texts as letterTexts } from './letters/texts.js';
 import { useAccount } from './navigation/account.js';
 import { CHECK_LETTERS, COMPLAIN, GROUPS, ownPerson, pageOf } from './navigation/people.js';
 import { nameOfGroup } from './navigation/places.js';
@@ -18,6 +21,8 @@ import { Pages, type Screen } from './pages/pages.js';
 import { UnknownPage } from './pages/unknown-page.js';
 import { Runs } from './request/runs.js';
 import { texts as requestTexts } from './request/texts.js';
+import { CheckLetters } from './review/check.js';
+import { texts as reviewTexts } from './review/texts.js';
 import type { Fetch } from './server/send.js';
 
 /** The address of every screen. If two fit, the one that comes first is shown. */
@@ -41,6 +46,39 @@ const screens: readonly Screen[] = [
     show: ({ person = '' }) => <Runs personId={person} />,
   },
   ...plannedScreens,
+  {
+    address: pageOf.letters(':person'),
+    title: reviewTexts.tab,
+    show: ({ person = '' }) => <CheckLetters personId={person} />,
+  },
+  {
+    address: pageOf.lettersByHand(':person'),
+    title: letterTexts.byHandTab,
+    show: ({ person = '' }) => <LettersByHand personId={person} />,
+  },
+  {
+    address: pageOf.letterByHand(':person', ':letter'),
+    title: letterTexts.byHandTab,
+    beside: true,
+    show: ({ person = '', letter = '' }) => <LettersByHand personId={person} open={letter} />,
+  },
+  {
+    address: pageOf.letter(':person', ':letter'),
+    title: reviewTexts.tab,
+    beside: true,
+    show: ({ person = '', letter = '' }) => <CheckLetters personId={person} open={letter} />,
+  },
+  {
+    address: pageOf.sent(':person'),
+    title: letterTexts.sentTab,
+    show: ({ person = '' }) => <SentLetters personId={person} />,
+  },
+  {
+    address: pageOf.sentLetter(':person', ':letter'),
+    title: letterTexts.sentTab,
+    beside: true,
+    show: ({ person = '', letter = '' }) => <SentLetters personId={person} open={letter} />,
+  },
   {
     address: '/people/:person/companies',
     title: frameTexts.companies,
