@@ -34,7 +34,8 @@ async function sendOnce(): Promise<void> {
   const { result } = await sendings.approve(approvalOf(number, listVersion), jobOf(number), entry);
   if (result === 'approved') {
     await jobs.claimNext({ mark: 'mark', startedAt: APP.clock.now(), except: [] });
-    if (!(await sendings.begin(ann, send(number), beginOf(number)))) throw new Error('No begin');
+    if (!(await sendings.begin(ann, send(number), await beginOf(sendings, number))))
+      throw new Error('No begin');
     // Nothing keeps a process without work alive.
     setInterval(() => undefined, 60_000);
   }

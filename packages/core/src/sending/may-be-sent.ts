@@ -1,12 +1,15 @@
 import type { AccessDecision } from '../access/authorise.js';
+import type { SendId } from '../ids.js';
 import type { Person } from '../people/person.js';
 import type { TextHash } from '../ports/text-hash.js';
 import type { WaitingLetter } from '../ports/upstream.js';
+import { storedLetter } from '../requests/stored-text.js';
 import { approvalFingerprint, consentFingerprint, fingerprintOf } from './fingerprints.js';
 import {
   letterName,
   type ApprovedLetter,
   type LetterInDoubt,
+  type LetterPart,
   type StoredSending,
   type WhyNotNow,
 } from './sending.js';
@@ -35,7 +38,40 @@ export interface SendingNow {
   readonly waiting: readonly WaitingLetter[];
 }
 
-export type MayBeSent = { readonly ok: true } | { readonly ok: false; readonly reason: WhyNotNow };
+/** A letter that may go, with the fingerprint of what it says now. */
+export interface CheckedLetter extends WaitingLetter {
+  readonly fingerprint: string;
+}
+
+/**
+ * A yes of `mayBeSent`, for one approval and for the letters that it looked at. `SendingRepository.begin`
+ * needs it. Only the type is exported, and `#letters` keeps everything else from passing for one, so
+ * nothing can begin without that look.
+ */
+class Yes {
+  readonly #letters: readonly CheckedLetter[];
+
+  constructor(
+    readonly sendId: SendId,
+    /** Of the approval. */
+    readonly fingerprint: string,
+    letters: readonly CheckedLetter[],
+    /** A letter still waits that the person set aside. Nothing begins before it is gone. */
+    readonly isAnyToSetAside: boolean,
+  ) {
+    this.#letters = letters;
+  }
+
+  /** Those that are to go and still wait, as they are stored and shown. */
+  get letters(): readonly CheckedLetter[] {
+    return this.#letters;
+  }
+}
+export type SendingYes = Yes;
+
+export type MayBeSent =
+  | { readonly ok: true; readonly yes: SendingYes }
+  | { readonly ok: false; readonly reason: WhyNotNow };
 
 /**
  * Whether what somebody approved may be sent now. Everything has to be as it was when the page was built.
@@ -46,7 +82,19 @@ export type MayBeSent = { readonly ok: true } | { readonly ok: false; readonly r
  */
 export function mayBeSent(sending: StoredSending, now: SendingNow, hash: TextHash): MayBeSent {
   const reason = whyNot(sending, now, hash);
-  return reason === undefined ? { ok: true } : { ok: false, reason };
+  if (reason !== undefined) return { ok: false, reason };
+  const waiting = new Map(now.waiting.map((each) => [letterName(each), each]));
+  const stillWaiting = (part: LetterPart): readonly CheckedLetter[] =>
+    sending.letters
+      .filter((each) => each.part === part)
+      .flatMap((each) => {
+        const letter = waiting.get(letterName(each));
+        if (letter === undefined) return [];
+        return [{ ...storedLetter(letter), fingerprint: fingerprintOf(letter, hash) }];
+      });
+  const isAnyToSetAside = stillWaiting('set-aside').length > 0;
+  const yes = new Yes(sending.id, sending.fingerprint, stillWaiting('send'), isAnyToSetAside);
+  return { ok: true, yes };
 }
 
 function whyNot(sending: StoredSending, now: SendingNow, hash: TextHash): WhyNotNow | undefined {

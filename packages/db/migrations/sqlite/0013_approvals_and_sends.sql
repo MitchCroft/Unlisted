@@ -14,6 +14,7 @@ CREATE TABLE `sending` (
 	`began_at` integer,
 	`kept_before` integer DEFAULT 0 NOT NULL,
 	`tries` integer DEFAULT 0 NOT NULL,
+	`is_one_more` integer DEFAULT false NOT NULL,
 	`ended_at` integer,
 	`stopped` text,
 	`stopped_at_ref` text,

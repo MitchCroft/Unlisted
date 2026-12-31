@@ -1,6 +1,5 @@
 import {
   UnreadableSendingError,
-  areThoseToSend,
   changesAtEnd,
   changesByAnswer,
   changesBySettling,
@@ -10,6 +9,7 @@ import {
   keepOnce,
   keptOf,
   letterName,
+  isYesFor,
 } from '@unlisted/core';
 import type {
   Answer,
@@ -76,6 +76,7 @@ import {
 
 const { auditEvent, job, letter, person, sending, sendingLetter } = schema;
 
+const APPROVAL = { id: sending.id, fingerprint: sending.fingerprint };
 const LETTER = { ...getTableColumns(sendingLetter), state: anyState(sendingLetter.state) };
 
 export class SqliteSendingRepository implements SendingRepository {
@@ -147,7 +148,7 @@ export class SqliteSendingRepository implements SendingRepository {
   begin(
     personId: PersonId,
     sendId: SendId,
-    { at, jobId, letters, tries }: SendingBegin,
+    { at, isOneMore, jobId, tries, yes }: SendingBegin,
   ): Promise<boolean> {
     return this.alone(personId, (tx) => {
       const its = and(
@@ -157,22 +158,23 @@ export class SqliteSendingRepository implements SendingRepository {
         isNull(sending.beganAt),
         isNull(sending.endedAt),
       );
-      if (tx.select({ id: sending.id }).from(sending).where(its).get() === undefined) return false;
+      const free = tx.select(APPROVAL).from(sending).where(its).get();
+      if (free === undefined) return false;
       const running = and(eq(job.id, jobId), eq(job.state, 'running'));
       if (tx.select({ id: job.id }).from(job).where(running).get() === undefined) return false;
       const approved = lettersOf(tx, sendId);
-      if (!areThoseToSend(approved, letters)) return false;
+      if (!isYesFor(free, approved, yes)) return false;
       const kept = tx
         .select({ keptBefore: count() })
         .from(letter)
         .where(and(eq(letter.personId, personId), eq(letter.status, 'sent')))
         .get();
       tx.update(sending)
-        .set({ beganAt: at, tries, keptBefore: kept?.keptBefore ?? 0 })
+        .set({ beganAt: at, tries, isOneMore, keptBefore: kept?.keptBefore ?? 0 })
         .where(its)
         .run();
       const numbers = new Map(approved.map((each) => [letterName(each), each.number]));
-      for (const each of letters) {
+      for (const each of yes.letters) {
         const { subject, text, to: recipient } = each;
         tx.update(sendingLetter)
           .set({ state: 'open', recipient, subject, text })
@@ -197,7 +199,7 @@ export class SqliteSendingRepository implements SendingRepository {
       if (hasEnded && changes.length === 0) return true;
       if (!hasEnded || found.stopped === 'cut-off') {
         tx.update(sending)
-          .set({ ...endedColumns(end), tries: end.tries })
+          .set({ ...endedColumns(end), tries: end.tries, isOneMore: end.isOneMore })
           .where(eq(sending.id, sendId))
           .run();
       }

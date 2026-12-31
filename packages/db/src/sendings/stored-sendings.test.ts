@@ -1,4 +1,4 @@
-import { fork, type ChildProcess } from 'node:child_process';
+import { fork, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -40,6 +40,24 @@ import {
   send,
 } from './sending-repository-contract.js';
 
+/** What a process says next. Fails when it ends without a word, so that nothing waits for it for good. */
+async function saidBy(child: ChildProcess): Promise<unknown> {
+  const done = new AbortController();
+  const { signal } = done;
+  const ended = async (): Promise<never> => {
+    if (child.exitCode === null && child.signalCode === null) await once(child, 'exit', { signal });
+    throw new Error(`A process ended early (${String(child.exitCode ?? child.signalCode)})`);
+  };
+  try {
+    return await Promise.race([
+      once(child, 'message', { signal }).then(([message]: unknown[]) => message),
+      ended(),
+    ]);
+  } finally {
+    done.abort();
+  }
+}
+
 /** What the shared contract suite cannot check, because it depends on how sends are stored. */
 
 /** Two people with letters that wait. */
@@ -67,8 +85,6 @@ describe('[review-approve] several processes on one SQLite file', () => {
           { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
         ),
       );
-      const saidBy = async (child: ChildProcess): Promise<unknown> =>
-        (await once(child, 'message'))[0];
       try {
         expect(await Promise.all(children.map(saidBy))).toEqual(numbers.map(() => 'ready'));
         const said = children.map(saidBy);
@@ -109,6 +125,22 @@ describe('[review-approve] several processes on one SQLite file', () => {
   }, 60_000);
 });
 
+describe('[review-approve] waiting for a process', () => {
+  const start = (code: string): ChildProcess =>
+    spawn(process.execPath, ['-e', code], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+
+  it('fails when that process fails, whether it says something first or not', async () => {
+    const silent = start('process.exit(3)');
+    await expect(saidBy(silent)).rejects.toThrow('A process ended early (3)');
+    await expect(saidBy(silent)).rejects.toThrow('A process ended early (3)');
+    const talks = start("process.on('message', () => process.exit(4)); process.send('ready')");
+    expect(await saidBy(talks)).toBe('ready');
+    const next = saidBy(talks);
+    talks.send('go');
+    await expect(next).rejects.toThrow('A process ended early (4)');
+  });
+});
+
 describe.each(testDatabases())('[review-approve] sends stored in %s', (_name, open) => {
   it('are unfinished once for a person, whatever writes to the database', async () => {
     const database = await open();
@@ -141,7 +173,7 @@ describe.each(testDatabases())('[review-approve] sends stored in %s', (_name, op
         );
       expect(await texts()).toEqual([null, null, null, null, null]);
       await jobs.claimNext({ mark: 'mark', startedAt: APP.clock.now(), except: [] });
-      await sendings.begin(ann, send(1), beginOf(1));
+      await sendings.begin(ann, send(1), await beginOf(sendings, 1));
       expect(await texts()).toEqual([...TO_SEND.map(({ text }) => text), null, null]);
       const end = endedWith([
         [FIRST, 'open'],
@@ -149,6 +181,34 @@ describe.each(testDatabases())('[review-approve] sends stored in %s', (_name, op
       ]);
       await sendings.end(ann, send(1), end, []);
       expect(await texts()).toEqual([FIRST.text, null, null, null, null]);
+    } finally {
+      await database.close();
+    }
+  });
+
+  it('do not begin when a letter was replaced after somebody looked', async () => {
+    const database = await open();
+    try {
+      const version = await withLetters(database);
+      const sendings = createSendingRepository(database, APP.clock);
+      await sendings.approve(approvalOf(1, version), jobOf(1), approvedEntry());
+      const claim = { mark: 'mark', startedAt: APP.clock.now(), except: [] };
+      await createJobRepository(database).claimNext(claim);
+      const begin = await beginOf(sendings, 1);
+      const { db, schema } = database;
+      const { fingerprint, number } = schema.sendingLetter;
+      const set = async (value: string): Promise<void> => {
+        await db.update(schema.sendingLetter).set({ fingerprint: value }).where(eq(number, 2));
+      };
+      const [second] = await db
+        .select({ fingerprint })
+        .from(schema.sendingLetter)
+        .where(eq(number, 2));
+      await set('another');
+      expect(await sendings.begin(ann, send(1), begin)).toBe(false);
+      expect(await sendings.listInDoubt(ann)).toEqual([]);
+      await set(second?.fingerprint ?? '');
+      expect(await sendings.begin(ann, send(1), begin)).toBe(true);
     } finally {
       await database.close();
     }

@@ -3,9 +3,10 @@ import type { NewAuditEntry } from '../audit/audit-entry.js';
 import type { ApprovalDecision, SettledLetter } from '../sending/changes.js';
 import type { Tries } from '../sending/daily-limit.js';
 import type { SendingEnd } from '../sending/end-of-send.js';
+import type { SendingYes } from '../sending/may-be-sent.js';
 import type { Approval, LetterInDoubt, Said, StoredSending } from '../sending/sending.js';
 import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
-import type { LetterId, WaitingLetter } from './upstream.js';
+import type { LetterId } from './upstream.js';
 
 /** What is stored about a send is damaged. Holds no stored value. */
 export class UnreadableSendingError extends DatabaseError {
@@ -36,10 +37,12 @@ export type ApproveResult =
 export interface SendingBegin {
   readonly jobId: JobId;
   readonly at: Date;
-  /** Exactly the letters that the approval lets go, each with all of its text. */
-  readonly letters: readonly WaitingLetter[];
+  /** From `mayBeSent`, right before. The letters in it are the ones that are saved. */
+  readonly yes: SendingYes;
   /** From `mostTries`. */
   readonly tries: number;
+  /** From `lettersToday`: one first letter goes above the limit, and the day has no other one. */
+  readonly isOneMore: boolean;
 }
 
 export interface Answer {
@@ -86,8 +89,8 @@ export interface SendingRepository {
    * Uses up the approval: every letter that is to go may have gone from now on. **Call it right before the
    * first letter, and send only after a yes.** Whatever happens then, the question stays open until `end`.
    *
-   * False, with nothing changed, when it has begun before or is over, when its job is not running, or when
-   * these are not the letters that it lets go.
+   * False, with nothing changed, when it has begun before or is over, when its job is not running, when the
+   * yes is for another approval, or when its letters are not word for word those that this one lets go.
    */
   begin(personId: PersonId, sendId: SendId, begin: SendingBegin): Promise<boolean>;
   /**

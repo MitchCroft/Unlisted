@@ -132,6 +132,8 @@ export type SendStop =
   | WhyNotNow
   /** Upstream could not leave out what the person set aside, so nothing went. */
   | 'not-set-aside'
+  /** Nothing may go any more today (`lettersToday`), so nothing went. */
+  | 'daily-limit'
   /** The job ended or was lost without a result. */
   | 'cut-off';
 
@@ -159,6 +161,8 @@ export interface StoredSending extends Approval {
   readonly beganAt: Date | undefined;
   /** How often the mail server was given a letter. At the most, until the send has ended. */
   readonly tries: number;
+  /** One first letter goes above the limit of the day, or went (`Today.isOneMore`). */
+  readonly isOneMore: boolean;
   readonly ended: SendEnded | undefined;
 }
 

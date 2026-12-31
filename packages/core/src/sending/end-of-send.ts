@@ -9,6 +9,8 @@ export interface LetterOutcome extends LetterId {
 /** What `SendingRepository.end` saves in one step. */
 export interface SendingEnd extends SendEnded {
   readonly tries: number;
+  /** The one more letter of the day was tried. Then the day has no other one. */
+  readonly isOneMore: boolean;
   /** Letters that are not here wait, as if nothing had happened. */
   readonly outcomes: readonly LetterOutcome[];
 }
@@ -31,12 +33,13 @@ export function mostTries(
 
 /**
  * What to save about a send that has given a result. A letter of which nobody knows whether it went is
- * `open`: the one that upstream was at, if that is known, and otherwise each that is not told of.
+ * `open`: the one that upstream was at, if that is known and it was to go, and otherwise each that is not
+ * told of.
  *
  * `setAside` are those that upstream has left out before.
  */
 export function endOf(
-  sending: Pick<StoredSending, 'letters' | 'tries'>,
+  sending: Pick<StoredSending, 'letters' | 'tries' | 'isOneMore'>,
   result: SendResult,
   { at, setAside }: { readonly at: Date; readonly setAside: readonly LetterId[] },
 ): SendingEnd {
@@ -50,29 +53,38 @@ export function endOf(
   note(refused, 'refused');
   note(bounced, 'not-delivered');
   note(doubtfulBounces, 'doubtful');
-  if (mayHaveGone === 'any' || (mayHaveGone === 'one' && stoppedAt === undefined)) {
+  const toSend = sending.letters.filter(({ part }) => part === 'send');
+  const isNamed =
+    mayHaveGone === 'one' &&
+    stoppedAt !== undefined &&
+    toSend.some((each) => letterName(each) === letterName(stoppedAt));
+  if (mayHaveGone !== 'none' && !isNamed) {
     // `bounced` names all that waited for a request. Where that was one letter, it is the refused one.
     const refs = sending.letters.map(({ ref }) => ref);
     const isAlone = ({ ref }: LetterId): boolean => refs.indexOf(ref) === refs.lastIndexOf(ref);
     const told = new Set(bounced.filter(isAlone).map(letterName));
     note(
-      sending.letters.filter((each) => each.part === 'send' && !told.has(letterName(each))),
+      toSend.filter((each) => !told.has(letterName(each))),
       'open',
     );
   }
-  if (mayHaveGone === 'one' && stoppedAt !== undefined) note([stoppedAt], 'open');
+  if (isNamed) note([stoppedAt], 'open');
   note(sent, 'went');
   note(setAside, 'set-aside');
+  const outcomes = sending.letters.flatMap((letter): LetterOutcome[] => {
+    const state = states.get(letterName(letter));
+    return state === undefined ? [] : [{ ...idOf(letter), state }];
+  });
   return {
     at,
     mayHaveGone,
     ...(stopped === undefined ? {} : { stopped }),
     ...(stoppedAt === undefined ? {} : { stoppedAt }),
     tries: triesOf(result, sending.tries),
-    outcomes: sending.letters.flatMap((letter) => {
-      const state = states.get(letterName(letter));
-      return state === undefined ? [] : [{ ...idOf(letter), state }];
-    }),
+    isOneMore:
+      sending.isOneMore &&
+      outcomes.some(({ followUp, state }) => followUp === undefined && state !== 'set-aside'),
+    outcomes,
   };
 }
 

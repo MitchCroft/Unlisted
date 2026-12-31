@@ -123,6 +123,7 @@ export function toSending(row: SendingRow, letters: readonly LetterRow[]): Store
     jobId: asJobId(row.jobId),
     beganAt: row.beganAt ?? undefined,
     tries: row.tries,
+    isOneMore: row.isOneMore,
     ended: endedOf(row),
   };
 }
@@ -228,15 +229,18 @@ function toDoubt(jobId: string, row: LetterRow, isWithFirst: boolean): LetterInD
   return [{ ...rest, sendId, jobId: asJobId(jobId), state: doubt, isWithFirst, letter }];
 }
 
-type TriedRow = Pick<SendingRow, 'personId' | 'beganAt' | 'endedAt' | 'tries'>;
-export function toTries(since: Date, { beganAt, endedAt, personId, tries }: TriedRow): Tries[] {
+type TriedRow = Pick<SendingRow, 'personId' | 'beganAt' | 'endedAt' | 'tries' | 'isOneMore'>;
+export function toTries(
+  since: Date,
+  { beganAt, endedAt, isOneMore, personId, tries }: TriedRow,
+): Tries[] {
   if (beganAt === null) return [];
   // The limit would not hold with one that nobody can count.
   if (!isTime(beganAt)) throw new UnreadableSendingError(personId as PersonId, 'sending.began_at');
   if (!isTime(endedAt)) throw new UnreadableSendingError(personId as PersonId, 'sending.ended_at');
   if (!(tries >= 0)) throw new UnreadableSendingError(personId as PersonId, 'sending.tries');
   if ((endedAt ?? beganAt) < since) return [];
-  return [{ beganAt, endedAt: endedAt ?? undefined, count: tries }];
+  return [{ beganAt, endedAt: endedAt ?? undefined, count: tries, isOneMore }];
 }
 
 /** A letter that is kept, as `keepOnce` compares it. */

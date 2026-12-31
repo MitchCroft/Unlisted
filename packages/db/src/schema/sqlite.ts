@@ -545,6 +545,7 @@ export const sending = sqliteTable(
     /** How many letters were kept as sent when it began. Those after it can be of this send. */
     keptBefore: integer('kept_before').notNull().default(0),
     tries: integer('tries').notNull().default(0),
+    isOneMore: flag('is_one_more').notNull().default(false),
     endedAt: time('ended_at'),
     stopped: text('stopped').$type<SendStop>(),
     stoppedAtRef: text('stopped_at_ref'),

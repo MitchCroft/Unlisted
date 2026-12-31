@@ -3,6 +3,7 @@ import { asAuditEntryId } from '../audit/audit-entry.js';
 import { asJobId, asSendId, type PersonId, type SendId } from '../ids.js';
 import type { Clock } from '../ports/clock.js';
 import type { IdGenerator } from '../ports/id-generator.js';
+import type { MailConnectionDetails } from '../ports/credential-repository.js';
 import type { PersonRepository } from '../ports/person-repository.js';
 import type { RequestRepository } from '../ports/request-repository.js';
 import type {
@@ -14,13 +15,23 @@ import type {
 } from '../ports/sending-repository.js';
 import type { TextHash } from '../ports/text-hash.js';
 import type { LetterId, WaitingLetter } from '../ports/upstream.js';
-import { approvalFingerprint, consentFingerprint, fingerprintOf } from './fingerprints.js';
+import {
+  approvalFingerprint,
+  connectionFingerprint,
+  consentFingerprint,
+  fingerprintOf,
+  isFingerprint,
+} from './fingerprints.js';
 import { idOf } from './end-of-send.js';
 import { letterName, type ApprovedLetter, type LetterPart } from './sending.js';
 
 export interface SendingsParts {
   readonly access: AccessService;
   readonly people: Pick<PersonRepository, 'find'>;
+  /** `CredentialStore` has it. */
+  readonly mailboxes: {
+    listMailConnections(personId: PersonId): Promise<readonly MailConnectionDetails[]>;
+  };
   readonly requests: Pick<RequestRepository, 'load'>;
   readonly sendings: Pick<SendingRepository, 'approve' | 'answer' | 'find'>;
   readonly hash: TextHash;
@@ -42,7 +53,9 @@ export interface WhatWasShown {
   /** `letters` and `setAside` together are every letter but those with `byHandOnly`. */
   readonly letters: readonly ShownOnPage[];
   readonly setAside: readonly ShownOnPage[];
-  /** From `mailboxFingerprint`. */
+  /** The agreement that counted then, from `consentFingerprint`. */
+  readonly consent: string;
+  /** The mailbox that was connected then, from `connectionFingerprint`. */
   readonly mailbox: string;
   readonly sendAllTheSame: boolean;
 }
@@ -91,6 +104,12 @@ export class Sendings {
       lettersVersion === shown.listVersion &&
       person.profileVersion === shown.profileVersion;
     if (letters === undefined || !isSame) return { ok: false, reason: 'look-again' };
+    // One that was given again since is another one. The person has not seen what it is about.
+    const consent = consentFingerprint(person.consent, hash);
+    const isKnown = isFingerprint(shown.mailbox) && shown.consent === consent;
+    if (!isKnown || !(await this.isConnected(personId, shown.mailbox))) {
+      return { ok: false, reason: 'look-again' };
+    }
 
     const sendId = asSendId(ids.newId());
     const approval = {
@@ -99,7 +118,7 @@ export class Sendings {
       letters,
       listVersion: shown.listVersion,
       profileVersion: shown.profileVersion,
-      consent: consentFingerprint(person.consent, hash),
+      consent,
       mailbox: shown.mailbox,
       sendAllTheSame: shown.sendAllTheSame,
       approvedBy: actor.accountId,
@@ -155,6 +174,12 @@ export class Sendings {
       },
     );
     return result === 'answered' ? { ok: true } : { ok: false, reason: result };
+  }
+
+  /** Whether this mailbox is still there as it was shown. */
+  private async isConnected(personId: PersonId, mailbox: string): Promise<boolean> {
+    const connections = await this.parts.mailboxes.listMailConnections(personId);
+    return connections.some((each) => connectionFingerprint(each, this.parts.hash) === mailbox);
   }
 
   private async refusal(actor: Actor, personId: PersonId): Promise<WhoMayNot | undefined> {

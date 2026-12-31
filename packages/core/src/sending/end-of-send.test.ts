@@ -38,7 +38,11 @@ const nothing: SendResult = {
   mayHaveGone: 'none',
 };
 const end = (result: Partial<SendResult>): ReturnType<typeof endOf> =>
-  endOf({ letters, tries: 5 }, { ...nothing, ...result }, { at: NOW, setAside: [id(LEFT_OUT)] });
+  endOf(
+    { letters, tries: 5, isOneMore: true },
+    { ...nothing, ...result },
+    { at: NOW, setAside: [id(LEFT_OUT)] },
+  );
 const states = (result: Partial<SendResult>): (readonly [string, LetterState])[] =>
   end(result).outcomes.map(({ ref, followUp, state }) => [
     [ref.at(-1), followUp?.split('-')[0]].filter(Boolean).join('-'),
@@ -113,6 +117,41 @@ describe('[review-approve] what came of a send', () => {
       ]);
     },
   );
+
+  it.each([
+    ['is not in the approval', id(letter(8))],
+    ['is another letter of an approved request', { ref: FIRST.ref, followUp: 'reminder' }],
+    ['was only for sending by hand', id(BY_HAND)],
+    ['was set aside', id(LEFT_OUT)],
+  ])('leaves every letter open when the one that it was at %s', (_name, stoppedAt) => {
+    const cut = { mayHaveGone: 'one', stoppedAt, stopped: 'interrupted' } as const;
+    expect(states({ ...cut, sent: [id(FIRST)] })).toEqual([
+      ['1-answer', 'open'],
+      ['3-reminder', 'open'],
+      ['1', 'went'],
+      ['2', 'open'],
+      ['5', 'open'],
+      ['6', 'set-aside'],
+    ]);
+  });
+
+  it('uses up the one more letter of the day only when a first letter was tried', () => {
+    expect(end({ sent: [id(FIRST)] }).isOneMore).toBe(true);
+    for (const more of [
+      { refused: [id(FIRST)] },
+      { bounced: [id(FIRST)] },
+      { refusedWhenAsked: [id(FIRST)] },
+      { mayHaveGone: 'one', stoppedAt: id(FIRST) },
+      { mayHaveGone: 'any' },
+    ] as const) {
+      expect(end(more).isOneMore).toBe(true);
+    }
+    expect(end({ stopped: 'wrong-password' }).isOneMore).toBe(false);
+    expect(end({ sent: [id(REMINDER)], refused: [id(ANSWER)] }).isOneMore).toBe(false);
+    const before = { letters, tries: 5, isOneMore: false };
+    const result = { ...nothing, sent: [id(FIRST)] };
+    expect(endOf(before, result, { at: NOW, setAside: [] }).isOneMore).toBe(false);
+  });
 
   it('counts every try for the day, rather too many than too few', () => {
     expect(end({ sent: [FIRST, SECOND].map(id) }).tries).toBe(2);

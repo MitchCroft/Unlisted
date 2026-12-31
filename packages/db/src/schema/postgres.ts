@@ -432,6 +432,7 @@ export const sending = pgTable(
     beganAt: time('began_at'),
     keptBefore: integer('kept_before').notNull().default(0),
     tries: integer('tries').notNull().default(0),
+    isOneMore: flag('is_one_more').notNull().default(false),
     endedAt: time('ended_at'),
     stopped: text('stopped').$type<SendStop>(),
     stoppedAtRef: text('stopped_at_ref'),

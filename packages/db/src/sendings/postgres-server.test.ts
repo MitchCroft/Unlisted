@@ -94,8 +94,11 @@ describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server'
         const claim = { mark: 'mark', startedAt: APP.clock.now(), except: [] };
         const { id } = jobOf(number);
         expect((await jobs.claimNext(claim))?.id).toBe(id);
+        const [some] = each;
+        if (some === undefined) throw new Error('No storage');
+        const begin = await beginOf(some, number);
         const begun = await Promise.all(
-          each.map((sendings) => sendings.begin(ann, send(number), beginOf(number))),
+          each.map((sendings) => sendings.begin(ann, send(number), begin)),
         );
         expect(begun.filter(Boolean)).toHaveLength(1);
         const end = {

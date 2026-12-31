@@ -12,6 +12,11 @@ const tries = (beganAt: string, count: number, endedAt = beganAt): Tries => ({
   beganAt: new Date(beganAt),
   endedAt: new Date(endedAt),
   count,
+  isOneMore: false,
+});
+const withOneMore = (...given: Parameters<typeof tries>): Tries => ({
+  ...tries(...given),
+  isOneMore: true,
 });
 const firstLetters = (count: number): TodayNeeds['letters'] =>
   Array.from({ length: count }, () => ({ byHandOnly: false }));
@@ -32,7 +37,7 @@ describe('[review-approve] at most 50 letters in a day', () => {
   it('holds back the first letters above that, and says how many wait', () => {
     expect(today({ letters: firstLetters(60) })).toEqual({
       ...{ limit: 50, tried: 0, left: 50 },
-      ...{ firstLetters: 50, heldBack: 10, isOneMore: false },
+      ...{ firstLetters: 50, heldBack: 10, isOneMore: false, followUpsHeldBack: 0 },
     });
     expect(today({ letters: firstLetters(50) })).toMatchObject({ firstLetters: 50, heldBack: 0 });
   });
@@ -59,11 +64,61 @@ describe('[review-approve] at most 50 letters in a day', () => {
     const full = [tries('2026-12-31T08:00:00Z', 50)];
     const letters = [...answers(1), ...firstLetters(10)];
     expect(today({ tries: full, letters })).toMatchObject({
-      ...{ left: 0, firstLetters: 1, heldBack: 9, isOneMore: true },
+      ...{ left: 0, firstLetters: 1, heldBack: 9, isOneMore: true, followUpsHeldBack: 0 },
     });
     expect(today({ tries: full, letters: firstLetters(10) })).toMatchObject({
       ...{ firstLetters: 0, heldBack: 10, isOneMore: false },
     });
+  });
+
+  it('does that once a day: then answers wait too, as long as a first letter waits', () => {
+    const before = [tries('2026-12-31T08:00:00Z', 50), withOneMore('2026-12-31T09:00:00Z', 2)];
+    const letters = [...answers(3), ...firstLetters(10)];
+    expect(today({ tries: before, letters })).toMatchObject({
+      ...{ firstLetters: 0, heldBack: 10, isOneMore: false, followUpsHeldBack: 3 },
+    });
+    // Nothing keeps these.
+    expect(today({ tries: before, letters: answers(3) })).toMatchObject({
+      ...{ firstLetters: 0, heldBack: 0, isOneMore: false, followUpsHeldBack: 0 },
+    });
+    // The next day all of it can go, and one more is there again.
+    const now = new Date('2027-01-01T00:00:00Z');
+    expect(today({ now, tries: before, letters })).toMatchObject({
+      ...{ firstLetters: 10, heldBack: 0, followUpsHeldBack: 0 },
+    });
+    const full = [...before, tries('2027-01-01T00:00:00Z', 50)];
+    expect(today({ now: new Date('2027-01-01T12:00:00Z'), tries: full, letters })).toMatchObject({
+      ...{ firstLetters: 1, isOneMore: true, followUpsHeldBack: 0 },
+    });
+  });
+
+  it('never lets more than 51 first letters go, however often somebody presses', () => {
+    const before: Tries[] = [];
+    let first = 0;
+    for (let press = 0; press < 12; press += 1) {
+      // The first time only first letters wait. Then a new answer is there each time.
+      const followUps = press === 0 ? 0 : 1;
+      const letters = [...answers(followUps), ...firstLetters(60)];
+      const { firstLetters: go, followUpsHeldBack, isOneMore } = today({ tries: before, letters });
+      expect(followUpsHeldBack).toBe(press < 2 ? 0 : 1);
+      if (go === 0) continue;
+      first += go;
+      const at = new Date(NOW.getTime() - 60_000 + press);
+      before.push({ beganAt: at, endedAt: at, count: go + followUps, isOneMore });
+    }
+    expect(first).toBe(51);
+  });
+
+  it('counts the one more letter for both days when that send was over midnight, or cut off', () => {
+    const letters = [...answers(1), ...firstLetters(1)];
+    const full = tries('2026-12-31T00:20:00Z', 50);
+    const overMidnight = withOneMore('2026-12-30T23:50:00Z', 1, '2026-12-31T00:10:00Z');
+    const cutOff = { ...withOneMore('2026-12-31T01:00:00Z', 1), endedAt: undefined };
+    for (const before of [overMidnight, cutOff]) {
+      expect(today({ tries: [full, before], letters }).followUpsHeldBack).toBe(1);
+    }
+    const yesterday = withOneMore('2026-12-30T22:00:00Z', 1);
+    expect(today({ tries: [full, yesterday], letters }).isOneMore).toBe(true);
   });
 
   it('leaves out letters that the person sends by hand', () => {

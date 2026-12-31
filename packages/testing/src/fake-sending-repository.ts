@@ -1,6 +1,5 @@
 import {
   UnreadableSendingError,
-  areThoseToSend,
   changesAtEnd,
   changesByAnswer,
   changesBySettling,
@@ -8,6 +7,7 @@ import {
   cutOff,
   decideApproval,
   inDoubt,
+  isYesFor,
   keptOf,
   letterName,
 } from '@unlisted/core';
@@ -115,6 +115,7 @@ export class FakeSendingRepository implements SendingRepository {
           jobId: job.id,
           beganAt: undefined,
           tries: 0,
+          isOneMore: false,
           ended: undefined,
         }),
         texts: new Map(),
@@ -140,7 +141,7 @@ export class FakeSendingRepository implements SendingRepository {
   begin(
     personId: PersonId,
     sendId: SendId,
-    { at, jobId, letters, tries }: SendingBegin,
+    { at, isOneMore, jobId, tries, yes }: SendingBegin,
   ): Promise<boolean> {
     return this.alone(async () => {
       const entry = this.entry(personId, sendId);
@@ -152,17 +153,18 @@ export class FakeSendingRepository implements SendingRepository {
         job?.state === 'running' &&
         sending.beganAt === undefined &&
         sending.ended === undefined &&
-        areThoseToSend(sending.letters, letters);
+        isYesFor(sending, sending.letters, yes);
       if (!mayBegin) return false;
       entry.sending = {
         ...sending,
         beganAt: at,
         tries,
+        isOneMore,
         letters: sending.letters.map((letter) =>
           letter.part === 'send' ? { ...letter, state: 'open' } : letter,
         ),
       };
-      entry.texts = new Map(structuredClone(letters).map((each) => [letterName(each), each]));
+      entry.texts = new Map(structuredClone(yes.letters).map((each) => [letterName(each), each]));
       entry.keptBefore = this.parts.requests.countSent(personId);
       return true;
     });
@@ -182,8 +184,8 @@ export class FakeSendingRepository implements SendingRepository {
       const changes = changesAtEnd(sending.letters, end, sending.ended !== undefined);
       if (sending.ended !== undefined && changes.length === 0) return true;
       if (sending.ended === undefined || sending.ended.stopped === 'cut-off') {
-        const { outcomes: _outcomes, tries, ...ended } = structuredClone(end);
-        entry.sending = { ...sending, tries, ended };
+        const { isOneMore, outcomes: _outcomes, tries, ...ended } = structuredClone(end);
+        entry.sending = { ...sending, tries, isOneMore, ended };
       }
       this.save(entry, changes, end.at);
       for (const each of entries) await this.parts.audit.add(each);
@@ -236,10 +238,10 @@ export class FakeSendingRepository implements SendingRepository {
 
   listTries(personId: PersonId, since: Date): Promise<readonly Tries[]> {
     return Promise.resolve(
-      this.of(personId).flatMap(({ sending: { beganAt, ended, tries } }) =>
+      this.of(personId).flatMap(({ sending: { beganAt, ended, isOneMore, tries } }) =>
         beganAt === undefined || (ended?.at ?? beganAt) < since
           ? []
-          : [{ beganAt, endedAt: ended?.at, count: tries }],
+          : [{ beganAt, endedAt: ended?.at, count: tries, isOneMore }],
       ),
     );
   }

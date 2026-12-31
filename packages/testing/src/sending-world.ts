@@ -3,18 +3,25 @@ import {
   asAccountId,
   asPersonId,
   asRequestRef,
+  consentFingerprint,
   fingerprintOf,
+  letterName,
+  mailboxFingerprint,
+  mayBeSent,
   Sendings,
   type Actor,
   type IdGenerator,
+  type MailSettings,
   type Person,
   type SendId,
+  type SendingNow,
   type ShownOnPage,
   type WaitingLetter,
   type WhatWasShown,
 } from '@unlisted/core';
 import { FakeAuditRepository } from './fake-audit-repository.js';
 import { FakeClock } from './fake-clock.js';
+import { FakeCredentialRepository } from './fake-credential-repository.js';
 import { FakeJobRepository } from './fake-job-repository.js';
 import { FakePersonRepository } from './fake-person-repository.js';
 import { FakeRequestRepository } from './fake-request-repository.js';
@@ -64,11 +71,19 @@ class UuidsInOrder implements IdGenerator {
   }
 }
 
-export const MAILBOX = testHash.sha256('mailbox');
+export const MAIL_SETTINGS: MailSettings = {
+  username: 'zoe@example.org',
+  sending: { host: 'smtp.example.org', port: 465, security: 'ssl' },
+  reading: { host: 'imap.example.org', port: 993, security: 'ssl' },
+};
+export const MAILBOX_ID = 'mailbox-1';
+/** Of the one mailbox that is connected. */
+export const MAILBOX = mailboxFingerprint(MAILBOX_ID, MAIL_SETTINGS, testHash);
 
 export interface World {
   readonly clock: FakeClock;
   readonly people: FakePersonRepository;
+  readonly mailboxes: FakeCredentialRepository;
   readonly jobs: FakeJobRepository;
   readonly logger: RecordingLogger;
   readonly requests: FakeRequestRepository;
@@ -80,6 +95,8 @@ export interface World {
   /** What a page that is built now shows, with nothing set aside. */
   readonly page: (more?: Partial<WhatWasShown>) => Promise<WhatWasShown>;
   readonly approved: (more?: Partial<WhatWasShown>) => Promise<SendId>;
+  /** Everything as the job reads it now, before it does anything. All letters still wait. */
+  readonly now: (more?: Partial<SendingNow>) => Promise<SendingNow>;
   /** The job of this send begins, and the app is killed. */
   readonly cutOff: (sendId: SendId) => Promise<void>;
 }
@@ -103,6 +120,11 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
     profile: { name: 'Zoë Example', email: 'zoe@example.org', place: 'uk' },
     consent: { givenBy: owner.accountId, givenAt: NOW, givenFor: 'self', wording: 'I agree' },
   });
+  const mailboxes = new FakeCredentialRepository();
+  await mailboxes.addMailConnection({
+    ...{ id: MAILBOX_ID, personId: zoe, kind: 'smtp', preset: undefined, settings: MAIL_SETTINGS },
+    ...{ lastTest: undefined, sealedSecret: 'sealed' },
+  });
   people.grant(zoe, helper.accountId, 'manage');
   await requests.save(zoe, '', {
     readAt: NOW,
@@ -114,32 +136,58 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
   const sendings = new FakeSendingRepository({ people, jobs, requests, audit });
   const access = new AccessService(people);
   const ids = new UuidsInOrder();
-  const service = new Sendings({ access, people, requests, sendings, hash: testHash, clock, ids });
+  const service = new Sendings({
+    ...{ access, people, mailboxes, requests, sendings, clock, ids },
+    hash: testHash,
+  });
 
   const person = async (): Promise<Person> => {
     const found = await people.find(zoe);
     if (found === undefined) throw new Error('There is no such person');
     return found;
   };
-  const page = async (more: Partial<WhatWasShown> = {}): Promise<WhatWasShown> => ({
-    listVersion: (await requests.load(zoe))?.lettersVersion ?? '',
-    profileVersion: (await person()).profileVersion,
-    letters: (await requests.listWaiting(zoe)).filter((each) => !each.byHandOnly).map(shown),
-    setAside: [],
-    mailbox: MAILBOX,
-    sendAllTheSame: false,
-    ...more,
-  });
+  const page = async (more: Partial<WhatWasShown> = {}): Promise<WhatWasShown> => {
+    const { consent, profileVersion } = await person();
+    return {
+      listVersion: (await requests.load(zoe))?.lettersVersion ?? '',
+      profileVersion,
+      letters: (await requests.listWaiting(zoe)).filter((each) => !each.byHandOnly).map(shown),
+      setAside: [],
+      consent: consent === undefined ? '' : consentFingerprint(consent, testHash),
+      mailbox: MAILBOX,
+      sendAllTheSame: false,
+      ...more,
+    };
+  };
   const approved = async (more: Partial<WhatWasShown> = {}): Promise<SendId> => {
     const answer = await service.approve(owner, zoe, await page(more));
     if (!answer.ok) throw new Error(`Not approved: ${answer.reason}`);
     return answer.sendId;
   };
+  const now = async (more: Partial<SendingNow> = {}): Promise<SendingNow> => ({
+    stage: 'start',
+    person: await people.find(zoe),
+    access: await access.authorise(owner, zoe, 'manage'),
+    folderVersion: 1,
+    mailbox: MAILBOX,
+    listVersion: (await requests.load(zoe))?.lettersVersion ?? '',
+    inDoubt: await sendings.listInDoubt(zoe),
+    waiting: await requests.listWaiting(zoe),
+    ...more,
+  });
   const cutOff = async (sendId: SendId): Promise<void> => {
     const job = await jobs.claimNext({ mark: 'mark', startedAt: NOW, except: [] });
     if (job === undefined) throw new Error('No job waits');
-    const letters = (await requests.listWaiting(zoe)).filter((each) => !each.byHandOnly);
-    const begin = { jobId: job.id, at: NOW, letters, tries: letters.length };
+    const sending = await sendings.find(zoe, sendId);
+    if (sending === undefined) throw new Error('There is no such send');
+    const setAside = sending.letters.filter(({ part }) => part === 'set-aside').map(letterName);
+    const waiting = (await requests.listWaiting(zoe)).filter(
+      (each) => !setAside.includes(letterName(each)),
+    );
+    const answer = mayBeSent(sending, await now({ stage: 'set-aside', waiting }), testHash);
+    if (!answer.ok) throw new Error(`It may not be sent: ${answer.reason}`);
+    const { yes } = answer;
+    const begin = { jobId: job.id, at: NOW, yes, tries: yes.letters.length, isOneMore: false };
     if (!(await sendings.begin(zoe, sendId, begin))) throw new Error('It did not begin');
     const end = {
       state: 'failed',
@@ -150,7 +198,7 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
     await jobs.finish({ id: job.id, mark: 'mark' }, end);
   };
   return {
-    ...{ clock, people, jobs, logger, requests, audit, sendings, access, service },
-    ...{ person, page, approved, cutOff },
+    ...{ clock, people, mailboxes, jobs, logger, requests, audit, sendings, access, service },
+    ...{ person, page, approved, now, cutOff },
   };
 }

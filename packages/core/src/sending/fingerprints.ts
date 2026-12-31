@@ -1,5 +1,6 @@
-import type { MailSettings } from '../mail/mail-settings.js';
+import { checkMailSettings, type MailSettings } from '../mail/mail-settings.js';
 import type { Consent } from '../people/person.js';
+import type { MailConnectionDetails } from '../ports/credential-repository.js';
 import type { TextHash } from '../ports/text-hash.js';
 import type { WaitingLetter } from '../ports/upstream.js';
 import { stableText, storedLetter } from '../requests/stored-text.js';
@@ -34,6 +35,19 @@ export const mailboxFingerprint = (
   { username, sending }: Pick<MailSettings, 'username' | 'sending'>,
   hash: TextHash,
 ): string => hash.sha256(stableText({ connectionId, username, sending }));
+
+/** The same of a mailbox as it is stored. Undefined when nothing can be sent with its settings. */
+export function connectionFingerprint(
+  { id, settings }: Pick<MailConnectionDetails, 'id' | 'settings'>,
+  hash: TextHash,
+): string | undefined {
+  const checked = checkMailSettings(settings);
+  return checked.ok ? mailboxFingerprint(id, checked.settings, hash) : undefined;
+}
+
+/** What a page sends back can be anything. */
+export const isFingerprint = (value: unknown): value is string =>
+  typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 
 /** Of all that an approval says, so that one with a damaged part is told. The order says nothing. */
 export const approvalFingerprint = (

@@ -2,6 +2,7 @@ import type { LetterId, UpstreamRecord } from '../ports/upstream.js';
 import type { KeptLetter } from '../requests/request.js';
 import { storable } from '../requests/stored-text.js';
 import type { SendingEnd } from './end-of-send.js';
+import type { SendingYes } from './may-be-sent.js';
 import {
   inDoubt,
   letterName,
@@ -165,10 +166,10 @@ export function settledBy(
     if (each.state === 'to-mark') return 'went';
     const [request, letter] = [byRef.get(each.ref), each.letter];
     if (request === undefined || letter === undefined) return undefined;
-    if (request.bouncedTo !== undefined && storable(request.bouncedTo) === letter.to) {
-      return 'not-delivered';
-    }
     if (each.followUp === undefined) {
+      if (request.bouncedTo !== undefined && storable(request.bouncedTo) === letter.to) {
+        return 'not-delivered';
+      }
       const { sentLetter, state } = request;
       const isIt =
         sentLetter !== undefined &&
@@ -176,7 +177,9 @@ export function settledBy(
         storable(sentLetter.text) === letter.text;
       return state !== 'draft' && isIt ? 'went' : undefined;
     }
-    // When a first letter goes, upstream also counts the follow-ups of its request as sent.
+    // A refused address says nothing about a follow-up: it can be about another letter of the request, and
+    // this one may have gone before. When a first letter goes, upstream also counts the follow-ups of its
+    // request as sent.
     if (each.isWithFirst) return undefined;
     const progress =
       each.kind === 'answer'
@@ -257,16 +260,23 @@ export const keptOf = (
   ...(sentAt === undefined ? {} : { sentAt }),
 });
 
-/** Whether these are the letters that an approval lets go, each once. */
-export function areThoseToSend(
-  approved: readonly SendingLetter[],
-  letters: readonly LetterId[],
+/**
+ * Whether this is the yes for this approval, with exactly the letters that it lets go, each once and word
+ * for word. `approved` are its letters as they are stored now.
+ */
+export function isYesFor(
+  { fingerprint, id }: { readonly id: string; readonly fingerprint: string },
+  approved: readonly Pick<SendingLetter, 'ref' | 'followUp' | 'part' | 'fingerprint'>[],
+  yes: SendingYes,
 ): boolean {
-  const names = new Set(letters.map(letterName));
+  const looked = new Map(yes.letters.map((each) => [letterName(each), each.fingerprint]));
   const toSend = approved.filter(({ part }) => part === 'send');
   return (
-    names.size === letters.length &&
-    names.size === toSend.length &&
-    toSend.every((letter) => names.has(letterName(letter)))
+    yes.sendId === id &&
+    yes.fingerprint === fingerprint &&
+    !yes.isAnyToSetAside &&
+    looked.size === yes.letters.length &&
+    looked.size === toSend.length &&
+    toSend.every((letter) => looked.get(letterName(letter)) === letter.fingerprint)
   );
 }

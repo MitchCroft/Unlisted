@@ -1,5 +1,4 @@
 import {
-  areThoseToSend,
   changesAtEnd,
   changesByAnswer,
   changesBySettling,
@@ -9,6 +8,7 @@ import {
   keepOnce,
   keptOf,
   letterName,
+  isYesFor,
 } from '@unlisted/core';
 import type {
   Answer,
@@ -76,6 +76,7 @@ import {
 
 const { auditEvent, job, letter, person, sending, sendingLetter } = schema;
 
+const APPROVAL = { id: sending.id, fingerprint: sending.fingerprint };
 const LETTER = { ...getTableColumns(sendingLetter), state: anyState(sendingLetter.state) };
 
 export class PostgresSendingRepository implements SendingRepository {
@@ -146,7 +147,7 @@ export class PostgresSendingRepository implements SendingRepository {
   begin(
     personId: PersonId,
     sendId: SendId,
-    { at, jobId, letters, tries }: SendingBegin,
+    { at, isOneMore, jobId, tries, yes }: SendingBegin,
   ): Promise<boolean> {
     return this.alone(personId, async (tx) => {
       const its = and(
@@ -156,23 +157,23 @@ export class PostgresSendingRepository implements SendingRepository {
         isNull(sending.beganAt),
         isNull(sending.endedAt),
       );
-      const [free] = await tx.select({ id: sending.id }).from(sending).where(its);
+      const [free] = await tx.select(APPROVAL).from(sending).where(its);
       if (free === undefined) return false;
       const running = and(eq(job.id, jobId), eq(job.state, 'running'));
       const [atWork] = await tx.select({ id: job.id }).from(job).where(running);
       if (atWork === undefined) return false;
       const approved = await lettersOf(tx, sendId);
-      if (!areThoseToSend(approved, letters)) return false;
+      if (!isYesFor(free, approved, yes)) return false;
       const [kept] = await tx
         .select({ keptBefore: count() })
         .from(letter)
         .where(and(eq(letter.personId, personId), eq(letter.status, 'sent')));
       await tx
         .update(sending)
-        .set({ beganAt: at, tries, keptBefore: kept?.keptBefore ?? 0 })
+        .set({ beganAt: at, tries, isOneMore, keptBefore: kept?.keptBefore ?? 0 })
         .where(its);
       const numbers = new Map(approved.map((each) => [letterName(each), each.number]));
-      for (const each of letters) {
+      for (const each of yes.letters) {
         const { subject, text, to: recipient } = each;
         await tx
           .update(sendingLetter)
@@ -198,7 +199,7 @@ export class PostgresSendingRepository implements SendingRepository {
       if (!hasEnded || found.stopped === 'cut-off') {
         await tx
           .update(sending)
-          .set({ ...endedColumns(end), tries: end.tries })
+          .set({ ...endedColumns(end), tries: end.tries, isOneMore: end.isOneMore })
           .where(eq(sending.id, sendId));
       }
       await save(tx, personId, found, changes, { sentAt: end.at });

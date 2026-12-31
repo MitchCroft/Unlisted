@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { asAccountId, asPersonId, asRequestRef } from '@unlisted/core';
 import { Table, eq, getTableColumns, is, type Column } from 'drizzle-orm';
@@ -135,6 +135,23 @@ describe('[migrations] migration files', () => {
       expect(times).toEqual([...new Set(times)].sort((a, b) => a - b));
     },
   );
+
+  // The first migration made its tables in `public`. An upgrade makes new ones in the first schema of the
+  // search path of the database, which can be another one, and a wrong name there stops the upgrade.
+  it('name the schema "public" only for tables of the first one, as drizzle-kit does not', async () => {
+    const folder = migrationsFolderFor('postgres');
+    const files = (await readdir(folder)).filter((name) => name.endsWith('.sql')).sort();
+    const [first = '', ...later] = await Promise.all(
+      files.map((name) => readFile(join(folder, name), 'utf8')),
+    );
+    const made = new Set([...first.matchAll(/CREATE TABLE "(\w+)"/g)].map(([, table]) => table));
+    expect(made).toContain('person');
+    const named = later.flatMap((text) =>
+      [...text.matchAll(/"public"\."(\w+)"/g)].map(([, table]) => table),
+    );
+    expect(named).toContain('person');
+    expect(named.filter((table) => !made.has(table))).toEqual([]);
+  });
 });
 
 const alice = asAccountId('account-alice');

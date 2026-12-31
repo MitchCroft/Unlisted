@@ -1,7 +1,8 @@
 import { testHash, sendingWorld } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import type { FolderDetails } from '../ports/folder-details.js';
-import { fingerprintOf, mailboxFingerprint } from './fingerprints.js';
+import type { SendingBegin } from '../ports/sending-repository.js';
+import { connectionFingerprint, fingerprintOf, mailboxFingerprint } from './fingerprints.js';
 import { mayBeSent, type SendingNow } from './may-be-sent.js';
 import type { StoredSending } from './sending.js';
 
@@ -22,26 +23,14 @@ async function approvedWorld() {
 }
 
 /** Everything as it is now, as the job reads it. */
-async function nowIn(
-  { access, people, requests, sendings }: World,
+const nowIn = async (
+  { now }: World,
   more: Partial<SendingNow> = {},
   versionIn: Awaited<ReturnType<FolderDetails['versionIn']>> = 1,
-): Promise<SendingNow> {
-  return {
-    stage: 'start',
-    person: await people.find(zoe),
-    access: await access.authorise(owner, zoe, 'manage'),
-    folderVersion: versionIn,
-    mailbox: MAILBOX,
-    listVersion: (await requests.load(zoe))?.lettersVersion ?? '',
-    inDoubt: await sendings.listInDoubt(zoe),
-    waiting: [FIRST, SECOND, REMINDER, BY_HAND],
-    ...more,
-  };
-}
+): Promise<SendingNow> => now({ folderVersion: versionIn, ...more });
 
 const begun = (sending: StoredSending): StoredSending => ({ ...sending, beganAt: NOW });
-const OK = { ok: true };
+const OK = { ok: true, yes: expect.anything() as unknown };
 const no = (reason: string): object => ({ ok: false, reason });
 
 describe('[review-approve] whether an approval may be sent now', () => {
@@ -219,6 +208,50 @@ describe('[review-approve] whether an approval may be sent now', () => {
   });
 });
 
+describe('[review-approve] the yes that a send needs to begin', () => {
+  it('has exactly the letters that go, as they were looked at, and names the approval', async () => {
+    const it = await approvedWorld();
+    const waiting = [BY_HAND, { ...FIRST }, REMINDER];
+    const answer = mayBeSent(
+      it.sending,
+      await nowIn(it, { stage: 'set-aside', waiting }),
+      testHash,
+    );
+    if (!answer.ok) throw new Error('Expected a yes');
+    const { yes } = answer;
+    expect(yes).toMatchObject({
+      sendId: it.sending.id,
+      fingerprint: it.sending.fingerprint,
+      isAnyToSetAside: false,
+    });
+    const goes = [FIRST, REMINDER].map((each) => ({ ...each, ...shown(each) }));
+    expect(yes.letters).toEqual(goes);
+    // What happens to the list afterwards does not change what was looked at.
+    Object.assign(waiting[1] ?? {}, { text: 'Something else' });
+    expect(yes.letters).toEqual(goes);
+  });
+
+  it('says when a letter still waits that the person set aside', async () => {
+    const it = await approvedWorld();
+    const answer = mayBeSent(it.sending, await nowIn(it), testHash);
+    expect(answer).toMatchObject({ ok: true, yes: { isAnyToSetAside: true } });
+  });
+
+  it('cannot be left out or made by hand', async () => {
+    const it = await approvedWorld();
+    const answer = mayBeSent(it.sending, await nowIn(it), testHash);
+    if (!answer.ok) throw new Error('Expected a yes');
+    const { yes } = answer;
+    const begin = { jobId: it.sending.jobId, at: NOW, tries: 1, isOneMore: false };
+    const right: SendingBegin = { ...begin, yes };
+    // @ts-expect-error Without the yes nothing begins.
+    const without: SendingBegin = begin;
+    // @ts-expect-error A yes with other letters is none.
+    const changed: SendingBegin = { ...begin, yes: { ...yes, letters: [] } };
+    expect([right, without, changed]).toHaveLength(3);
+  });
+});
+
 describe('[review-approve] the fingerprint of a mailbox', () => {
   it('is another one for another mailbox, account or server, and says nothing about the reading', () => {
     const server = { host: 'smtp.example.org', port: 465, security: 'ssl' } as const;
@@ -235,5 +268,12 @@ describe('[review-approve] the fingerprint of a mailbox', () => {
     expect(new Set(all).size).toBe(4);
     const reading = { reading: server, mailboxes: ['INBOX'] };
     expect(of('one', reading as Partial<typeof settings>)).toBe(of('one'));
+  });
+
+  it('is the one of a stored mailbox, and there is none when its settings cannot be used', () => {
+    const { MAIL_SETTINGS, MAILBOX_ID } = sendingWorld;
+    const stored = { id: MAILBOX_ID, settings: { ...MAIL_SETTINGS } };
+    expect(connectionFingerprint(stored, testHash)).toBe(MAILBOX);
+    expect(connectionFingerprint({ ...stored, settings: {} }, testHash)).toBeUndefined();
   });
 });

@@ -2074,6 +2074,13 @@
           "notNull": true,
           "default": 0
         },
+        "is_one_more": {
+          "name": "is_one_more",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "ended_at": {
           "name": "ended_at",
           "type": "timestamp (3) with time zone",

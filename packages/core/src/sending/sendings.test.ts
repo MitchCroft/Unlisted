@@ -1,10 +1,11 @@
-import { sendingWorld } from '@unlisted/testing';
+import { sendingWorld, testHash } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { asRequestRef } from '../ids.js';
 
 const {
   BY_HAND,
   FIRST,
+  MAIL_SETTINGS,
   NOW,
   REMINDER,
   SECOND,
@@ -91,6 +92,9 @@ describe('[review-approve] approving what is on the page', () => {
     ],
     ['it was another list', { listVersion: 'list-0' }],
     ['they were other details', { profileVersion: 7 }],
+    ['it was another agreement', { consent: testHash.sha256('other') }],
+    ['the page says nothing about the agreement', { consent: '' }],
+    ['it was another mailbox', { mailbox: testHash.sha256('other') }],
   ])('does not count when %s', async (_name, more) => {
     const { service, sendings, page } = await world();
     expect(await service.approve(owner, zoe, await page(more))).toEqual({
@@ -99,6 +103,62 @@ describe('[review-approve] approving what is on the page', () => {
     });
     expect(await sendings.findLast(zoe)).toBeUndefined();
   });
+
+  it('does not count when the person agreed again while the page was open', async () => {
+    const { service, people, sendings, page, person } = await world();
+    const seen = await page();
+    const { consent } = await person();
+    if (consent === undefined) throw new Error('Expected a consent');
+    // The same words for the same details, a minute later.
+    const find = people.find.bind(people);
+    people.find = async (id) => {
+      const found = await find(id);
+      const again = { ...consent, givenAt: new Date(NOW.getTime() + 60_000) };
+      return found && { ...found, consent: again };
+    };
+    expect(await service.approve(owner, zoe, seen)).toEqual({ ok: false, reason: 'look-again' });
+    expect(await sendings.findLast(zoe)).toBeUndefined();
+    expect(await service.approve(owner, zoe, await page())).toMatchObject({ ok: true });
+  });
+
+  it('does not count when another mailbox is connected by then, or none', async () => {
+    const { service, mailboxes, sendings, page } = await world();
+    const seen = await page();
+    const [stored] = await mailboxes.listMailConnections(zoe);
+    if (stored === undefined) throw new Error('Expected a mailbox');
+    const press = (): Promise<unknown> => service.approve(owner, zoe, seen);
+    const lookAgain = { ok: false, reason: 'look-again' };
+    const sending = { host: 'other.example.org', port: 465, security: 'ssl' };
+    await mailboxes.replaceMailConnection({ ...stored, settings: { ...MAIL_SETTINGS, sending } });
+    expect(await press()).toEqual(lookAgain);
+    await mailboxes.removeMailConnection(zoe, stored.id);
+    expect(await press()).toEqual(lookAgain);
+    expect(await sendings.findLast(zoe)).toBeUndefined();
+    // The password typed in again is no other mailbox.
+    await mailboxes.addMailConnection({ ...stored, sealedSecret: 'sealed again' });
+    expect(await press()).toMatchObject({ ok: true });
+  });
+
+  it.each(['', 'mailbox', 'F'.repeat(64), `${'a'.repeat(64)}\n`, undefined, 7])(
+    'stores nothing of a page that sends %j instead of a fingerprint',
+    async (value) => {
+      const { service, mailboxes, sendings, page } = await world();
+      const looked: unknown[] = [];
+      mailboxes.listMailConnections = (id) => {
+        looked.push(id);
+        return Promise.resolve([]);
+      };
+      for (const field of ['mailbox', 'consent']) {
+        const seen = await page({ [field]: value });
+        expect(await service.approve(owner, zoe, seen)).toEqual({
+          ok: false,
+          reason: 'look-again',
+        });
+      }
+      expect(looked).toEqual([]);
+      expect(await sendings.findLast(zoe)).toBeUndefined();
+    },
+  );
 
   it('does not count when a letter in the database is damaged', async () => {
     const { service, requests, page } = await world();

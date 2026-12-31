@@ -7,8 +7,8 @@
 ## What an approval says
 
 - **Every letter that waited,** each with a fingerprint of all that was shown of it: company, address, subject, text, and whether approving sends it. The page gets the fingerprints with the letters and sends them back, so they say what was on the screen and not what is stored by then. Each letter has a part: it goes, it is set aside, or it is for sending by hand. A page that leaves out a letter without a word is out of date.
-- **The version of the list, the version of the details, and the agreement.** An agreement that was given again is another one, also with the same words, because its time is another.
-- **The mailbox** that the letters go from: which one, the account and the server. Not the password, so typing it in again needs no new approval.
+- **The version of the list, the version of the details, and the agreement.** An agreement that was given again is another one, also with the same words, because its time is another. The page sends back which one it showed. If another one counts when the person presses, nothing is approved.
+- **The mailbox** that the letters go from: which one, the account and the server. Not the password, so typing it in again needs no new approval. The page sends this back too, and it is compared with the mailbox that is connected when the person presses.
 - Whether the person sends although the mail server refuses. That counts for this one time.
 - Who approved, and when. Only the owner of the person can (until #356).
 
@@ -21,6 +21,8 @@ A fingerprint of all of that is stored too and is what the job names. If somethi
 ## May it be sent now?
 
 `mayBeSent` compares the approval with everything as it is now, and gives one of twelve reasons when the answer is no. The job asks before it does anything, again when upstream has left out what was set aside, and before each batch. Before the first letter, what waits has to be exactly what was shown. Between batches some have gone, so there it is enough that nothing new waits.
+
+**A send cannot begin without that yes.** `begin` takes it instead of the letters, and nothing but `mayBeSent` can make one: leaving it out does not compile. What is saved as open is what was looked at, and `begin` compares it once more with the stored approval, letter by letter. A yes from while a letter that was set aside still waited does not count.
 
 It does not look at the companies that are chosen. The adapter does that before it sends (#398).
 
@@ -39,7 +41,9 @@ It does not look at the companies that are chosen. The adapter does that before 
 
 **This is in one place that every job passes:** `OpenQuestions.guard`, around all handlers and inside the check for another copy of the folder. A new kind of job is stopped by everything in doubt until somebody decides otherwise.
 
-**Upstream's record is looked at first.** If it says that exactly this text went, or that this address was refused, nobody has to be asked. A letter that is only gone from the list says nothing, because it can also have been left out. A follow-up says nothing either when its first letter was in the same send, because upstream counts both as sent with the first one.
+**Upstream's record is looked at first.** If it says that exactly this text went, or that this address was refused, nobody has to be asked. A letter that is only gone from the list says nothing, because it can also have been left out. A follow-up says nothing either when its first letter was in the same send, because upstream counts both as sent with the first one. And a refused address says nothing about a follow-up: upstream then takes all letters of the request off its list, and one of them may have gone before.
+
+**If the result names a letter that was not to go** as the one that it was at, it is not known which one it was, so all that it does not tell of stay open.
 
 **A result that comes late still counts,** for the letters that nobody has said anything about. What the person said is never changed by it.
 
@@ -53,11 +57,13 @@ The text of a letter in doubt is deleted from `sending_letter` as soon as it is 
 
 ## At most 50 letters in a day
 
-`lettersToday` says how many first letters may go now, and how many wait. **Answers and reminders are never held back,** because they can be about a deadline, but they count. So do letters that the mail server refused. A day begins at midnight in the time zone of the operator.
+`lettersToday` says how many first letters may go now, and how many wait. **Answers and reminders are not held back by the number,** because they can be about a deadline, but they count. So do letters that the mail server refused. A day begins at midnight in the time zone of the operator.
 
-- **One first letter can go above the limit.** Upstream cannot send answers alone while a first letter waits. If no first letter is left for today, one goes along, and the result says so.
+- **One first letter a day can go above the limit** (the owner's decision of 31 December 2026). Upstream cannot send answers and reminders alone while a first letter waits. So if none is left for today, one approved first letter goes along with them. That makes at most 51 first letters in a day.
+- **After that, an answer or reminder waits for the next day if it cannot go without another first letter.** `followUpsHeldBack` says how many, so that the screen can tell the person. It may then miss a deadline. If no first letter waits, for example because the person sets those aside, all of them still go.
+- **The one more letter is stored with the send** when it begins, and counts like the tries: also for a send that was cut off, and for both days when it was over midnight. If the result says that no first letter was tried, it can be used again.
 - **It counts rather too many than too few:** a send over midnight counts for both days, one that was cut off counts with all its letters, and refused letters count for each try that they may have had.
-- First letters that are held back need another approval. Nothing goes by itself the next day.
+- What is held back needs another approval. Nothing goes by itself the next day.
 
 ## What it costs
 
@@ -65,6 +71,7 @@ The text of a letter in doubt is deleted from `sending_letter` as soon as it is 
 - Whoever has a letter in doubt cannot change their details at upstream until they have said something. New letters wait then too, because they would have the old details.
 - After a crash, two things have to be said: an admin says that the folder can be used ([0012](0012-no-job-on-another-copy.md)), and the owner of the person says what became of the letters.
 - A damaged row of a send stops the jobs of this person until it is repaired.
+- The person is also asked about an answer or reminder whose address may have been refused. They may find a message about it in their mailbox.
 - The time of a letter that went is the time at which its send ended. Upstream has only the day.
 - The database and the folders of the people have to be restored from the same moment, as before ([0012](0012-no-job-on-another-copy.md)).
 
@@ -75,3 +82,4 @@ The text of a letter in doubt is deleted from `sending_letter` as soon as it is 
 - **Asking nothing and never sending such a letter again.** A company would then not be written to, and nobody would know.
 - **Sending it again by itself.** It could arrive twice, which the owner has ruled out since #12.
 - **Holding back everything above the limit.** An answer that is a day late can cost the person their request.
+- **One more first letter with each press.** With a new answer each time, any number could go in a day.

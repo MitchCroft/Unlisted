@@ -222,6 +222,28 @@ describe('[review-approve] what the record tells about letters in doubt', () => 
     expect(await sendings.listInDoubt(zoe)).toMatchObject([{ followUp: answer.followUp }]);
   });
 
+  // Upstream takes all letters of a request off its list when one of them is refused, and names only the
+  // address. So the answer may have gone before that.
+  it.each([
+    ['the first letter to the same company', FIRST],
+    ['another answer', letter(1, { followUp: 'reminder', kind: 'reminder' })],
+    ['nothing else', undefined],
+  ])('never takes an answer for not delivered when it went with %s', async (_name, other) => {
+    const answer = letter(1, { followUp: 'answer-wants_id', kind: 'answer', text: 'My answer' });
+    const it = await world([...(other === undefined ? [] : [other]), answer]);
+    await it.cutOff(await it.approved());
+    const { clock, logger, requests, sendings } = it;
+    const now = record([requestOf(FIRST, { state: 'bounced', bouncedTo: FIRST.to })], []);
+    const gateway = { readRecord: () => Promise.resolve(now) };
+    await new RequestReadModel({ gateway, repository: requests, sendings, clock, logger }).rebuild(
+      zoe,
+    );
+    const inDoubt = await sendings.listInDoubt(zoe);
+    expect(inDoubt.map(({ followUp }) => followUp)).toContain(answer.followUp);
+    // The first letter is another matter: either it was refused, or it never had its turn.
+    expect(inDoubt.map(({ followUp }) => followUp)).not.toContain(undefined);
+  });
+
   it('leaves all of them open after an admin accepted an older copy, where they wait', async () => {
     const it = await afterCrash();
     const before = await it.requests.load(zoe);

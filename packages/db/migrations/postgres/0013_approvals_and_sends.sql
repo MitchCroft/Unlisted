@@ -14,6 +14,7 @@ CREATE TABLE "sending" (
 	"began_at" timestamp (3) with time zone,
 	"kept_before" integer DEFAULT 0 NOT NULL,
 	"tries" integer DEFAULT 0 NOT NULL,
+	"is_one_more" boolean DEFAULT false NOT NULL,
 	"ended_at" timestamp (3) with time zone,
 	"stopped" text,
 	"stopped_at_ref" text,
@@ -40,7 +41,10 @@ CREATE TABLE "sending_letter" (
 --> statement-breakpoint
 ALTER TABLE "read_model" ADD COLUMN "letters_version" text DEFAULT '' NOT NULL;--> statement-breakpoint
 ALTER TABLE "sending" ADD CONSTRAINT "sending_person_id_person_id_fk" FOREIGN KEY ("person_id") REFERENCES "public"."person"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "sending_letter" ADD CONSTRAINT "sending_letter_send_id_sending_id_fk" FOREIGN KEY ("send_id") REFERENCES "public"."sending"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "sending_letter" ADD CONSTRAINT "sending_letter_send_id_sending_id_fk" FOREIGN KEY ("send_id") REFERENCES "sending"("id") ON DELETE cascade ON UPDATE no action;
+-- Changed by hand: without "public". This upgrade made "sending" in the first schema of the search path of
+-- that database, which can be another one, so it has to be found the way the app finds it (as in 0005).
+--> statement-breakpoint
 CREATE UNIQUE INDEX "sending_number_unique" ON "sending" USING btree ("person_id","number");--> statement-breakpoint
 CREATE UNIQUE INDEX "sending_one_unfinished_per_person" ON "sending" USING btree ("person_id") WHERE "sending"."ended_at" is null;--> statement-breakpoint
 UPDATE "read_model" SET "letters_version" = gen_random_uuid()::text;
