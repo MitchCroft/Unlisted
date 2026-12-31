@@ -6,21 +6,41 @@ Upstream is [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_bro
 
 Upstream publishes every broker-list update as a PyPI post-release (for example `1.0.0.post202612281558`) while the code's own `VERSION` stays `1.0.0`. There are no git tags. The identity of a release is the **full post-release string**, and the lock file, [`upstream.lock.json`](../../upstream.lock.json), records that exact string and the hash of its wheel.
 
-The verified version is listed in `packages/upstream-adapter/src/supported-versions.ts`. The app refuses to start jobs on any other version: `VersionCheckedGateway` reads the installed version from the files of the package before every job, without running any of it. A test keeps the lock file and that list in agreement, so change both together.
+The verified version is listed in `packages/upstream-adapter/src/supported-versions.ts`. The app refuses to start jobs on any other version: `VersionCheckedGateway` reads the installed version from the files of the package before every job, without running any of it, and compares all these files with the list of the installation ([below](#a-damaged-or-mixed-installation)). A test keeps the lock file and that list in agreement, so change both together.
 
 ## Installing the pinned version
 
 ```
 npx tsx packages/upstream-adapter/src/install/cli.ts requirement > upstream-requirements.txt
-pip install --require-hashes --only-binary :all: --no-deps --target <package folder> -r upstream-requirements.txt
+pip install --require-hashes --only-binary :all: --no-deps --no-compile --target <package folder> -r upstream-requirements.txt
 ```
 
-pip refuses a file whose hash differs. The app needs two paths, and both have to be absolute:
+pip refuses a file whose hash differs. `--no-compile` leaves out the compiled files, which no job uses ([below](#a-damaged-or-mixed-installation)). The app needs two paths, and both have to be absolute:
 
 - **The package folder**, which holds `fuck_data_brokers` and its `.dist-info`. That is the `--target` above, or the `site-packages` of a virtual environment. Give `PackageFolderVersionReader` and the sandbox the same folder, so that the version that was checked is the one that runs. A job can read everything in it, so nothing else should be there.
 - **The system's own Python**, such as `/usr/bin/python3`, and not the one of a virtual environment. The launcher starts it with nothing but its standard library, limits it, and only then lets it load the package folder.
 
 **Start with an empty folder each time.** pip leaves an older version in a `--target` folder and says all the same that it has installed the new one. The app refuses such a folder.
+
+### A damaged or mixed installation
+
+pip and uv write a list of all files with their sizes and hashes, `RECORD`, into the `.dist-info` folder. Before every job the app compares the files with it. It refuses the job if one is missing, is a link or has other content, if the code folder has a file that the list does not have, or if the list itself is not what pip or uv writes. This takes 0.05 to 0.1 seconds, and more on a slow computer. The log then says:
+
+> Upstream was not started, because something is wrong with its installation: fuck_data_brokers/replies.py is not the file that was installed. Install it again, into an empty folder
+
+To fix it, stop the app, take the package folder away and install the pinned version again as above.
+
+Two cases need something else:
+
+- **A file "cannot be read (EACCES)".** The app may not read it, for example because root installed it with a closed `umask`. Installing it again gives the same error. Let the user that the app runs as read the folder and everything in it.
+- **A file that "was not installed with it" comes back.** Some systems add files of their own to every folder: `.DS_Store` and `._…` (macOS), `desktop.ini` and `Thumbs.db` (Windows), `@eaDir` (Synology), `.nfs…` and `.fuse_hidden…` (network and other drives). Put the package folder in a place where that does not happen, such as a disk of this computer that is not shared.
+
+What this does not cover:
+
+- **Somebody who changes the list as well.** Only the hash that pip checks when it installs shows that the release is the real one. The folder should belong to another user than the one that the app runs as, or be read-only.
+- **A change after the check.** It is made before a job, not during it, and upstream reads some of its files only while it works. So stop the app before you install again.
+- **Compiled files** in `__pycache__`. pip lists them without a hash, and Python makes more of them. No job uses them: the launcher has Python read the code itself each time.
+- **Other packages in the same folder.** Upstream loads nothing but itself and Python's own library.
 
 ## Tests that run the real release
 
