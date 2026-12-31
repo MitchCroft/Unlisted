@@ -67,8 +67,10 @@ describe('[local-accounts] signing in with a password', () => {
     await app.signIn(ANN);
     await app.signIn(ANN, 'marker wrong password');
     await app.signIn('marker@example.org', 'marker wrong password');
-    // Some type the password where the address goes.
-    await app.signIn(PASSWORD, ANN);
+    // Some type the password where the address goes. It is the one of the account, written out.
+    const typedAsAddress = 'marker horse battery staple';
+    expect(typedAsAddress).toBe(PASSWORD);
+    await app.signIn(typedAsAddress, ANN);
     await app.signIn('disabled@example.org');
     for (let index = 0; index < 5; index += 1) await app.signIn('marker@example.org');
     await app.failed.stop();
