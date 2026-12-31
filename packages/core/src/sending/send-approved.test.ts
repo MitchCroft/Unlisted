@@ -482,13 +482,24 @@ describe('[review-approve] a change while letters go', () => {
     await it.approved();
     let hasPerson = true;
     const hold: JobHold = { ...HELD, confirm: () => Promise.resolve(hasPerson) };
+    const reads = () => it.gateway.calls.filter(({ method }) => method === 'readRecord').length;
+    let [before, after] = [0, 0];
     const loses = (): Promise<void> => {
       hasPerson = false;
+      before = reads();
       return Promise.resolve();
     };
-    const gateway = { ...bound(it.gateway), sendQueued: oneByOne(it, loses) };
+    const sendQueued: UpstreamGateway['sendQueued'] = async (...given) => {
+      const result = await oneByOne(it, loses)(...given);
+      after = reads();
+      return result;
+    };
+    const gateway = { ...bound(it.gateway), sendQueued };
     await it.run({ hold, parts: { gateway } });
     expect(it.delivered()).toHaveLength(1);
+    // Nor does it look into a folder that somebody else may work in by now.
+    expect(before).toBeGreaterThan(0);
+    expect(after).toBe(before);
     expect((await it.last()).ended).toMatchObject({ stopped: 'interrupted', mayHaveGone: 'none' });
   });
 
@@ -562,7 +573,7 @@ describe('[review-approve] a change while letters go', () => {
       await it.giveAway();
       expect(await hold.confirm()).toBe(false);
       const none = { sent: [], bounced: [], refused: [], waitingToRetry: [] };
-      const nor = { doubtfulBounces: [], heldForConsent: [] };
+      const nor = { doubtfulBounces: [], heldForConsent: 0 };
       return { ...none, ...nor, mayHaveGone: 'none', stopped: 'wrong-password' };
     };
     const gateway = { ...bound(it.gateway), sendQueued: refuses };
