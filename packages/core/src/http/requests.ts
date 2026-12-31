@@ -55,7 +55,10 @@ export interface RunAnswer {
   readonly state: JobState;
   /** When it ended, or began, or was asked for: the last of them that has happened. */
   readonly at: IsoTime;
-  /** In a sentence, without anything of the company or of the mail. Undefined until it has ended. */
+  /**
+   * In a sentence, without anything of the company or of the mail. Undefined until it has ended. When it
+   * failed, `whyJobFailed` has it.
+   */
   readonly outcome: string | undefined;
   readonly problemCode: ProblemCode | undefined;
   /** Why it changed nothing, or not all of it, and what the person has to say first. */

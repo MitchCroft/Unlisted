@@ -186,6 +186,7 @@ const jobOf = (id: string, personId: PersonId): Job => ({
   startedAt: new Date(0),
   finishedAt: undefined,
   exitCode: undefined,
+  failure: undefined,
 });
 
 const HOLD: JobHold = {
@@ -253,7 +254,10 @@ describe('[isolation-rule-7] a job for a person whose folder is as the last job 
     const methods = repository as unknown as Record<string, (...given: unknown[]) => unknown>;
     const expected: unknown[] = [];
     for (const [name, call] of Object.entries(methods)) {
-      const given = [{ id: `first of ${name}` }, `second of ${name}`].slice(0, call.length);
+      const given = [{ id: `first of ${name}` }, `second of ${name}`, `third of ${name}`].slice(
+        0,
+        call.length,
+      );
       expect(await call(...given)).toBe(`answer to ${name}`);
       expected.push([name, ...given]);
     }
@@ -298,6 +302,12 @@ describe('[isolation-rule-7] a job for a person whose folder is another one', ()
 
     it.put(ALL_SENT);
     expect(await it.starts()).toBe(true);
+  });
+
+  it('[job-cycle] says that only the operator can help, and that it is not about one start', async () => {
+    const it = await withHistory();
+    it.put(HALF);
+    expect(await it.leave(ALL_SENT)).toEqual({ outcome: 'failed', failure: 'folder' });
   });
 
   it('is in the log once, and again when it happens again', async () => {

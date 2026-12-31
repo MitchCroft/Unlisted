@@ -1,4 +1,5 @@
 import {
+  FakeEventRepository,
   FakeFolderDetails,
   FakeJobRepository,
   FakeOpenJobs,
@@ -27,6 +28,7 @@ export function fakeRepositories(
     openJobs: new FakeOpenJobs(),
     requests: new FakeRequestRepository(),
     replies: new FakeReplyRepository(),
+    events: new FakeEventRepository(people, []),
     close,
   };
 }

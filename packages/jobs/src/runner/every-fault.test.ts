@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FAULTS, runWithFaults, type Exception, type Fault, type Plan } from './fault-model.js';
+import { TELLING } from './test-support.js';
 
 const METHODS = [
   'claimNext',
@@ -9,7 +10,7 @@ const METHODS = [
   'listRunning',
   'failAbandoned',
 ] as const;
-type Tested = (typeof METHODS)[number] | 'tryToSave';
+type Tested = (typeof METHODS)[number] | 'tryToSave' | (typeof TELLING)[number];
 
 interface Tried {
   readonly broken: string[];
@@ -101,6 +102,20 @@ describe('[isolation-rule-4] a database call that is', { timeout: 60_000 }, () =
       const expected: Expected =
         apps === 1 ? {} : { [LOST]: [TWICE, OVERLAP], [LOST_AND_AGAIN]: [TWICE, OVERLAP] };
       expect([...tried.exceptions].sort()).toEqual(expected[what] ?? []);
+    },
+  );
+
+  /** `runWithFaults` checks after each of these runs that people were told of what failed, and rightly. */
+  it.each(FAULTS.flatMap((what) => ([1, 2] as const).map((apps) => [what, apps] as const)))(
+    '[job-cycle] %s: while people are told of a failed job, with %d app(s) on one database',
+    async (what, apps) => {
+      const tried = await tryAll(
+        what,
+        (fault) => ({ apps, faults: [fault], firstFails: true }),
+        TELLING,
+      );
+      expect([...new Set(tried.broken)]).toEqual([]);
+      expect([...tried.methods]).toEqual([...TELLING]);
     },
   );
 

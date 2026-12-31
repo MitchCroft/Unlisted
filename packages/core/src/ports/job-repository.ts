@@ -1,5 +1,6 @@
 import type { AccountId, JobId, PersonId } from '../ids.js';
 import type { JobArguments } from '../jobs/job-arguments.js';
+import type { JobFailure } from '../jobs/job-failure.js';
 import type { Job, JobKind } from '../jobs/job.js';
 
 export interface NewJob {
@@ -31,15 +32,22 @@ export interface JobStart {
   readonly mark: string;
 }
 
-/** A running job, and how many signs of life it has given. */
+/**
+ * A running job, and how many signs of life it has given. 0 means that it was claimed and that nobody has
+ * asked since whether it is still theirs, which is what has to come before the work begins.
+ */
 export interface RunningJob extends JobStart {
   readonly beat: number;
 }
 
-export interface JobEnd {
-  readonly state: 'done' | 'failed';
+export type JobEnd = {
   readonly exitCode: number | undefined;
   readonly finishedAt: Date;
+} & ({ readonly state: 'done' } | { readonly state: 'failed'; readonly failure: JobFailure });
+
+/** A failed job about which nobody was told yet. */
+export interface UntoldJob extends Pick<Job, 'id' | 'personId'> {
+  readonly failure: JobFailure;
 }
 
 /**
@@ -62,8 +70,10 @@ export class UnreadableJobError extends Error {
  * the database itself refuses the second (docs/design.md, isolation rule 4).
  *
  * A call that fails may still have been saved, if only its answer was lost. Repeating `tryToSave`,
- * `beat`, `finish` or `failAbandoned` is harmless. A job whose claim got no answer is running with
+ * `beat`, `finish`, `failAbandoned` or `markTold` is harmless. A job whose claim got no answer is running with
  * nobody to run it, and is found by its missing signs of life.
+ *
+ * The reason of a failed job is a word from `JOB_FAILURES`. Whatever else is passed on or stored is `other`.
  *
  * Errors never repeat a stored value.
  */
@@ -102,5 +112,12 @@ export interface JobRepository {
    */
   finish(start: JobStart, end: JobEnd): Promise<boolean>;
   /** Ends a running job as failed, if it has given no sign of life since it was listed. */
-  failAbandoned(job: RunningJob, finishedAt: Date): Promise<boolean>;
+  failAbandoned(job: RunningJob, finishedAt: Date, failure: JobFailure): Promise<boolean>;
+  /**
+   * Failed jobs until `markTold` is called for them, the one that ended first in front. Those from before
+   * the app noted reasons are never among them.
+   */
+  listUntold(): Promise<readonly UntoldJob[]>;
+  /** Harmless when it was called before, and for a job that is gone. */
+  markTold(jobId: JobId, at: Date): Promise<void>;
 }

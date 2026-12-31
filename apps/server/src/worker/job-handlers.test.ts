@@ -91,6 +91,7 @@ const jobOf = (kind: JobKind, about: JobArguments): Job => ({
   startedAt: new Date(0),
   finishedAt: undefined,
   exitCode: undefined,
+  failure: undefined,
 });
 
 /** Says yes so many times, and then that the job has lost its person. */
@@ -112,7 +113,7 @@ describe('[job-cycle] the jobs that this version of the app can do', () => {
   it.each(both)('%s fails for somebody whose details nobody has filled in', async (kind) => {
     const { people, asked, logger, run } = await world();
     people.addWithoutProfile(ann, owner);
-    expect(await run(kind)).toEqual({ outcome: 'failed' });
+    expect(await run(kind)).toEqual({ outcome: 'failed', failure: 'no-details' });
     expect(asked).toEqual([]);
     expect(logger.entries).toEqual([
       {

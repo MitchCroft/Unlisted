@@ -692,7 +692,7 @@ describe('[isolation-rule-4] asking whether a job is still ours', () => {
     const [, run] = await running(world);
     expect(await run.confirm()).toBe(true);
     const [job] = await world.repository.listRunning();
-    if (job !== undefined) await world.repository.failAbandoned(job, world.clock.now());
+    if (job !== undefined) await world.repository.failAbandoned(job, world.clock.now(), 'cut-off');
     expect(await run.confirm()).toBe(false);
     expect(run.stop.aborted).toBe(true);
   });
@@ -890,7 +890,7 @@ describe('[job-cycle] a database call that is never answered', () => {
     await world.pass(MINUTE);
     expect(world.handler.started).toEqual(['job-1']);
     const [job] = await world.repository.listRunning();
-    if (job !== undefined) await world.repository.failAbandoned(job, world.clock.now());
+    if (job !== undefined) await world.repository.failAbandoned(job, world.clock.now(), 'cut-off');
     await world.queue('job-2', ann);
     await world.pass(10 * MINUTE);
     expect(world.handler.of('job-1').stop.aborted).toBe(true);
@@ -1069,7 +1069,7 @@ describe('[job-cycle] the end of a job that cannot be saved', () => {
     world.startApp();
     await world.pass(SECOND);
     const [job] = await world.repository.listRunning();
-    if (job !== undefined) await world.repository.failAbandoned(job, world.clock.now());
+    if (job !== undefined) await world.repository.failAbandoned(job, world.clock.now(), 'cut-off');
     world.handler.of('job-1').end();
     await world.pass(0);
     expect(world.logger.entries).toEqual([
@@ -1933,6 +1933,7 @@ describe('[isolation-rule-6] nothing private gets into the record or the log', (
       startedAt: record?.startedAt,
       finishedAt: record?.finishedAt,
       exitCode: undefined,
+      failure: 'other',
     });
     expect(world.logger.contains('req-')).toBe(false);
     expect(world.logger.entries).toEqual([
