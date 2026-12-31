@@ -133,14 +133,22 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   ): Promise<PrepareResult> {
     const person = await this.begin('prepare', personId, stop);
     const profile = profileOf(person);
-    const takenOut = person.requests.filter(
+    const others = person.requests.filter(
       (request) => isUnsent(request) && !isChosen(request.broker, what),
     );
+    const inDoubt = others.filter(({ ref }) => what.mayHaveGone.includes(ref));
+    const takenOut = others.filter((request) => !inDoubt.includes(request));
+    // Upstream can keep one to a seller only as long as it would write to other sellers too.
+    const writesToSellers =
+      what.brokers === 'all' && inDoubt.some(({ broker }) => broker.workContacts);
     for (const request of takenOut) this.takeOut(person, request);
     const known = new Set(person.requests.map(({ broker }) => broker.key));
     const next = this.brokers.filter(
       (broker) =>
-        !known.has(broker.key) && !person.leftOut.has(broker.key) && isChosen(broker, what),
+        !writesToSellers &&
+        !known.has(broker.key) &&
+        !person.leftOut.has(broker.key) &&
+        isChosen(broker, what),
     );
     const letters = next.filter(({ email }) => email !== undefined).slice(0, what.letters);
     const forms = next.filter(({ email }) => email === undefined).slice(0, what.forms);
@@ -165,7 +173,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       forms: forms.length,
       reminders: late.length,
       takenOut: takenOut.length,
-      notTakenOut: [],
+      notTakenOut: inDoubt.map(({ ref }) => ref),
     };
   }
 

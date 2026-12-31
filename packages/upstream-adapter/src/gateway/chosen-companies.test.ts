@@ -166,7 +166,9 @@ describe('[contract-tests] what waits for companies that are not chosen any more
     const others = Array.from({ length: 12 }, (_, at) => ({ name: nameAt(at, 'Marketer') }));
     const companies = [...others, ...small];
     const scripted = upstreamWith(companies);
-    expect(await prepare(scripted)).toEqual({ ...NOTHING_NEW, takenOut: 12 });
+    // The switch for sellers adds nobody to these sites.
+    const chosen = { ...PEOPLE_SEARCH, workContacts: true };
+    expect(await prepare(scripted, chosen)).toEqual({ ...NOTHING_NEW, takenOut: 12 });
     expect((await companiesThatWait(scripted)).sort()).toEqual(
       small.map(({ name }) => name).sort(),
     );

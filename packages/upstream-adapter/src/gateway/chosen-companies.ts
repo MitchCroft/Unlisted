@@ -1,4 +1,4 @@
-import type { ChosenCompanies, UpstreamRecord, UpstreamRequest } from '@unlisted/core';
+import type { ChosenCompanies, RequestRef, UpstreamRequest } from '@unlisted/core';
 import type { McpSession } from '../mcp/index.js';
 import { readListedBrokers } from '../state/index.js';
 import { isRecord, isString, isStrings, own } from '../state/json.js';
@@ -27,10 +27,23 @@ export async function notChosen(
     const small = await peopleSearch(upstream, unsent);
     return unsent.filter(({ ref }) => !small.has(ref));
   }
-  if (workContacts || unsent.length === 0) return [];
-  const listed = await readListedBrokers(home);
-  return unsent.filter(({ brokerKey }) => listed.get(brokerKey)?.sellsWorkContacts !== false);
+  return workContacts ? [] : sellersAmong(home, unsent);
 }
+
+/** Those of these requests whose company sells work contact details, or is not on the list any more. */
+async function sellersAmong(
+  home: string,
+  requests: readonly UpstreamRequest[],
+): Promise<readonly UpstreamRequest[]> {
+  if (requests.length === 0) return [];
+  const listed = await readListedBrokers(home);
+  return requests.filter(({ brokerKey }) => listed.get(brokerKey)?.sellsWorkContacts !== false);
+}
+
+export const isSellerAmong = async (
+  home: string,
+  requests: readonly UpstreamRequest[],
+): Promise<boolean> => (await sellersAmong(home, requests)).length > 0;
 
 /** `fdb_find_brokers` finds what has a text in its name. These find each of about 1,800 in a few calls. */
 const TEXTS = ['', ...'e a o i n r s t l c d u p m h g b f y k v w z x j q'.split(' ')];
@@ -72,17 +85,22 @@ async function peopleSearch(
 /**
  * Takes out what `notChosen` finds, one after the other. Upstream can only leave out a company for good,
  * so this takes the company back at once: once it is chosen again, it gets a new letter.
+ *
+ * Leaves those that are `inDoubt`, because a new letter could be their second one, and gives them back.
  */
 export async function takeOutNotChosen(
   job: PersonJob,
   upstream: McpSession,
-  record: UpstreamRecord,
   chosen: ChosenCompanies,
-): Promise<void> {
+  inDoubt: ReadonlySet<RequestRef>,
+): Promise<readonly RequestRef[]> {
   const { logger } = job;
   const { home } = job.folder;
-  const out = await notChosen(upstream, home, record.requests.filter(isUnsent), chosen);
-  if (out.length === 0) return;
+  const record = job.leftRecord();
+  const others = await notChosen(upstream, home, record.requests.filter(isUnsent), chosen);
+  const left = others.map(({ ref }) => ref).filter((ref) => inDoubt.has(ref));
+  const out = others.filter(({ ref }) => !inDoubt.has(ref));
+  if (out.length === 0) return left;
   const leftOut = [...(await readListedBrokers(home)).values()]
     .filter(({ isLeftOut }) => isLeftOut)
     .flatMap(({ names }) => names.map((name) => name.toLowerCase()));
@@ -123,6 +141,7 @@ export async function takeOutNotChosen(
       { letters: stays },
     );
   }
+  return left;
 }
 
 const SKIP = 'fdb_skip_brokers';
