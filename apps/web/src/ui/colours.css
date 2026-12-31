@@ -45,8 +45,12 @@
   --colour-bad: light-dark(#9c2411, #ffae9e);
   /* Behind an error */
   --colour-bad-soft: light-dark(#fbe6e0, #4d271f);
-  /* Over the page while a dialog is open. The same in light and dark. */
-  --colour-veil: rgb(10 10 12 / 0.55);
+}
+
+/* Over the page while a dialog is open. The same in light and dark. It has no name, because the oldest
+   browsers that the app supports know no variables here. */
+.ui-dialog::backdrop {
+  background: rgb(10 10 12 / 0.55);
 }
 
 /* The browser follows the system by itself, unless somebody has chosen. See theme.tsx. */

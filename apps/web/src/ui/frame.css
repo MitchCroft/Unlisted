@@ -190,6 +190,9 @@
 .ui-list > .ui-rows .ui-row:not(.ui-row-compact) .ui-row-main span {
   font-size: var(--text);
 }
+.ui-columns-wide > .ui-list .ui-row[aria-current] b {
+  color: var(--colour-accent);
+}
 .ui-list > .ui-rows .ui-row > .ui-icon-right {
   align-self: center;
 }
@@ -379,6 +382,9 @@
   /* Nothing is open beside the list, so no row stands out. */
   .ui-list .ui-row[aria-current] {
     background: none;
+  }
+  .ui-columns-wide > .ui-list .ui-row[aria-current] b {
+    color: inherit;
   }
   .ui-list .ui-row-compact[aria-current] {
     border-color: transparent;

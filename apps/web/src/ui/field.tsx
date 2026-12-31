@@ -8,8 +8,12 @@ import { Hint } from './hint.js';
 import { Icon } from './icon.js';
 import { WithCode, type SentenceWithCode } from './problem.js';
 
-/** One or two sentences for the hint, or the reason why the field needs none. That reason is not shown. */
-export type FieldHint = string | { readonly noneBecause: string };
+/**
+ * One or two sentences for the hint, with the address in the guide that says more if there is one. Or the
+ * reason why the field needs none. That reason is not shown.
+ */
+export type FieldHint =
+  string | { readonly text: string; readonly learnMore: string } | { readonly noneBecause: string };
 
 /** What is wrong and what to type. A code is needed only where the answer comes from outside. */
 export type FieldError = string | SentenceWithCode;
@@ -66,10 +70,11 @@ function Around(
   },
 ): ReactElement {
   const { id, label, hint, error, below, children } = props;
+  const texts = typeof hint === 'string' ? { text: hint } : 'text' in hint ? hint : undefined;
   const name = <label htmlFor={id}>{label}</label>;
   return (
     <div className="ui-field">
-      {typeof hint === 'string' ? <Hint label={name} about={label} text={hint} /> : name}
+      {texts === undefined ? name : <Hint label={name} about={label} {...texts} />}
       {children}
       {error === undefined ? null : <ErrorText id={`${id}-error`} error={error} />}
       {below === undefined ? null : (

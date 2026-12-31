@@ -667,9 +667,6 @@ select.ui-input {
 .ui-dialog-wide {
   width: min(600px, 100% - 28px);
 }
-.ui-dialog::backdrop {
-  background: var(--colour-veil);
-}
 .ui-dialog > div {
   padding: 26px;
 }
