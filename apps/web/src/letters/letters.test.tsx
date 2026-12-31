@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Refusal, RunAnswer, SentLine } from '@unlisted/core';
+import type { PersonAnswer, Refusal, RunAnswer, SentLine } from '@unlisted/core';
 import { openApp, settled } from '../server/pretend/open-app.js';
 import { PretendServer } from '../server/pretend/pretend-server.js';
 import { BEN, NOW, ZOE, day, refOf, run } from '../server/pretend/world.js';
@@ -361,6 +361,18 @@ describe('[sent-log] what went', () => {
     pretend.behave({ kind: 'answers', status: 200, body }, 'sentLetters');
     await openApp(sentPage, pretend);
     expect(main()).toHaveTextContent('2 more letters went and cannot be shown');
+  });
+
+  it.each<[string, Partial<PersonAnswer>, 'you' | 'the person']>([
+    ['the person themselves', {}, 'you'],
+    ['a helper', { mayDo: 'manage' }, 'the person'],
+    ['somebody who may only look', { mayDo: 'view' }, 'the person'],
+    ['whoever answers for the person', { givenFor: 'guardian' }, 'the person'],
+  ])('says whom the letter is about to %s', async (_who, more, whom) => {
+    const pretend = withSent([went(1)]);
+    Object.assign(pretend.world.of(ZOE).person, more);
+    await openApp(sentPage, pretend);
+    expect(pane().getByRole('switch', { name: `Mark what it says about ${whom}` })).toBeVisible();
   });
 
   it('[accessibility] opens on a phone in place of the list, with the way back', async () => {

@@ -152,6 +152,17 @@ describe('[review-approve] the letters that wait', () => {
     expect(marks()).toEqual([]);
   });
 
+  it('say whom they are about to somebody who is not that person', async () => {
+    const { pretend, of } = withLetters();
+    of.person.mayDo = 'manage';
+    await openApp(page(), pretend);
+    expect(
+      screen.getByRole('switch', { name: 'Mark what it says about the person' }),
+    ).toBeVisible();
+    expect(main()).not.toHaveTextContent('where you live');
+    expect(main()).not.toHaveTextContent('about you');
+  });
+
   it('go one by one with the two buttons, which keep the focus', async () => {
     const { pretend } = withLetters();
     await openApp(page(), pretend);

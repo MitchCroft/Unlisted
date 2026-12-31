@@ -240,6 +240,13 @@ describe('[dashboard] the history of a request', () => {
     expect(pane()).toHaveTextContent('2 letters are there and cannot be read');
   });
 
+  it('says that a reply is there and cannot be read', async () => {
+    const pretend = changed(10, { toDo: 'reply-damaged', damagedReplies: 1 });
+    await openApp(address(10), pretend);
+    expect(pane()).toHaveTextContent('1 reply is there and cannot be read');
+    expect(pane()).toHaveTextContent('It may still be in the mailbox.');
+  });
+
   it.each([
     ['done', 'They say it is done'],
     ['no_record', 'They say they hold nothing'],
