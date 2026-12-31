@@ -14,7 +14,7 @@ import { NOW, ZOE, onHold, run, type PersonWorld } from './world.js';
  * `out` begins signed out, and `first` before there is an admin. Any password and code but "wrong" is right.
  * `companies=900` gives Zoe so many, none of them with `companies=0`. `work` is `running`, `held`, or a
  * reason why nothing goes on, such as `no-mailbox`. `on-hold` is the reason on the page of the admins, such as
- * `cut-off`.
+ * `cut-off`, or several with commas between, each of another person.
  * Loading the page again leads to the real app, because the address is that of a page then.
  */
 const asked = new URLSearchParams(window.location.search);
@@ -30,13 +30,16 @@ const work = asked.get('work');
 if (work !== null && zoe !== undefined) zoe.work = workLike(work, companies === '0');
 const why = asked.get('on-hold');
 if (why !== null) {
-  const isNothing = why === 'lost' || why === 'cannot-read' || why === 'jobs-left';
-  pretend.world.onHold = [
-    onHold({
-      why: why as OnHoldAnswer['why'],
+  pretend.world.onHold = why.split(',').map((each, at) => {
+    const isNothing = each === 'lost' || each === 'cannot-read' || each === 'jobs-left';
+    return onHold({
+      why: each as OnHoldAnswer['why'],
       ...(isNothing ? { fingerprint: undefined, lastEntryOn: undefined } : {}),
-    }),
-  ];
+      ...(at === 0
+        ? {}
+        : { id: `made-up-${String(at)}`, name: `Person ${String(at + 1)} Example` }),
+    });
+  });
 }
 window.history.replaceState(null, '', asked.get('at') ?? '/');
 

@@ -21,6 +21,28 @@ export function Section(props: {
 }
 
 /**
+ * The one thing that a page is about, right below its title and larger than every other heading. For pages
+ * that look the same but for this.
+ */
+export function Topic(props: {
+  readonly icon: IconName;
+  readonly title: string;
+  readonly children: ReactNode;
+}): ReactElement {
+  const id = useId();
+  const { Section: Heading } = useHeadings();
+  return (
+    <section className="ui-topic" aria-labelledby={id}>
+      <Heading id={id}>
+        <Icon name={props.icon} />
+        {props.title}
+      </Heading>
+      {props.children}
+    </section>
+  );
+}
+
+/**
  * Something that stands out from the page: `paper` holds a thing, `soft` is where something is to do, and
  * `outlined` is what nobody may miss.
  */
@@ -286,6 +308,8 @@ interface RowProps {
   readonly icon?: IconName;
   /** Low and without lines between, for a list to go through quickly. */
   readonly compact?: boolean;
+  /** What stands below the title is what counts, so it is as large as other text and gets a line of its own. */
+  readonly told?: boolean;
   /** It is what the page shows beside the list. */
   readonly current?: boolean;
 }
@@ -306,12 +330,13 @@ export function Row(
     icon,
     needsYou = false,
     compact = false,
+    told = false,
     current = false,
     href,
     onPress,
   } = props;
   const leads = href !== undefined || onPress !== undefined;
-  const className = `ui-row${compact ? ' ui-row-compact' : ''}${leads ? ' ui-row-leads' : ''}${needsYou ? ' ui-row-needs-you' : ''}`;
+  const className = `ui-row${compact ? ' ui-row-compact' : ''}${leads ? ' ui-row-leads' : ''}${needsYou ? ' ui-row-needs-you' : ''}${told ? ' ui-row-told' : ''}`;
   const inside = (
     <>
       {icon === undefined ? null : <Icon name={icon} />}

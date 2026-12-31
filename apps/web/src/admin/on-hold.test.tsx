@@ -44,6 +44,40 @@ describe('[isolation-rule-7] the page "On hold" of an admin', () => {
     expect(title()).toHaveTextContent('Ben Example');
   });
 
+  it.each(Object.keys(texts.cases) as Why[])(
+    'has the reason right under the name, then what to do, and then the rest: %s',
+    async (why) => {
+      await openApp(PAGE, holding(onHold({ why })));
+      const { title: reason, check, text } = texts.cases[why];
+      const [name, first, ...others] = within(page()).getAllByRole('heading');
+      expect([name?.tagName, name?.textContent]).toEqual(['H1', 'Ben Example']);
+      expect([first?.tagName, first?.textContent]).toEqual(['H2', reason]);
+      // No level is left out, and no other heading looks like the reason.
+      expect(others.map(({ tagName }) => tagName)).toEqual(others.map(() => 'H2'));
+      expect(first?.parentElement).toHaveClass('ui-topic');
+      expect(document.querySelectorAll('.ui-topic')).toHaveLength(1);
+      expect(first?.nextElementSibling).toHaveTextContent(`${texts.checkFirst}: ${check}`);
+      const words = page().textContent;
+      const places = [reason, check, text, texts.folder, 'Noticed on'].map((part) =>
+        words.indexOf(part),
+      );
+      expect(places).not.toContain(-1);
+      expect(places).toEqual([...places].sort((a, b) => a - b));
+    },
+  );
+
+  it('shows in the list why for each of several people, as what counts there', async () => {
+    const why = Object.keys(texts.cases) as Why[];
+    const id = (at: number) => `8a1d2c63-1b2c-4d3e-8f90-2d3e4f5a6b0${String(at)}`;
+    await openApp(LIST, holding(...why.map((each, at) => onHold({ why: each, id: id(at) }))));
+    const rows = within(page()).getAllByRole('link');
+    expect(rows).toHaveLength(why.length);
+    for (const [at, each] of why.entries()) {
+      expect(rows[at]).toHaveTextContent(`Ben Example ${texts.cases[each].title} Since`);
+      expect(rows[at]).toHaveClass('ui-row-told');
+    }
+  });
+
   it('says where the copy belongs, how old the one there is, and what follows, before any press', async () => {
     await openApp(PAGE);
     expect(page()).toHaveTextContent(`/data/people/${BEN}`);

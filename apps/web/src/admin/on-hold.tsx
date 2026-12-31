@@ -14,7 +14,6 @@ import {
   Columns,
   Empty,
   Facts,
-  Icon,
   Note,
   Outcome,
   PageTitle,
@@ -24,6 +23,7 @@ import {
   Row,
   Rows,
   Section,
+  Topic,
   WithCode,
 } from '../ui/index.js';
 import { texts } from './texts.js';
@@ -62,6 +62,7 @@ export function PeopleOnHold(): ReactElement {
                         icon="stopped"
                         title={nameOf(held)}
                         text={texts.cases[held.why].title}
+                        told
                         end={
                           held.since === undefined
                             ? texts.notNoticed
@@ -210,17 +211,22 @@ function Held(props: {
         )}
         {failure === undefined ? null : <Problem failure={failure} />}
       </div>
-      <div ref={reason} tabIndex={-1} className="ui-status">
-        <p>
-          <Icon name="stopped" />
-          <b>{title}</b>
-        </p>
-        <p className="ui-below">
-          {text}{' '}
-          {since === undefined
-            ? `${texts.notNoticed}.`
-            : texts.noticed(`${pastDay(since, now)}, ${clock(since)}`)}
-        </p>
+      {/* What differs from reason to reason comes first, and what is the same for all of them below it. */}
+      <div ref={reason} tabIndex={-1}>
+        <Topic icon="stopped" title={title}>
+          <p>
+            <b>{texts.checkFirst}:</b> {check}
+          </p>
+          <p className="ui-below">{text}</p>
+        </Topic>
+      </div>
+      <Buttons>
+        <Button onClick={look} disabled={saving}>
+          {texts.lookAgain}
+        </Button>
+      </Buttons>
+      <div ref={looked} tabIndex={-1}>
+        <Outcome>{said === 'looked' ? texts.looked : undefined}</Outcome>
       </div>
       <Facts
         facts={[
@@ -230,22 +236,16 @@ function Held(props: {
             : [{ name: texts.newest, value: thereNow(fingerprint, lastEntryOn, now) }]),
         ]}
       />
-      <Section title={texts.checkFirst}>
-        <p>{check}</p>
-        {why === 'jobs-left' ? null : (
-          <p>
-            <WithCode sentence={why === 'cut-off' ? texts.more : texts.howTo} code="RECORD-02" />
-          </p>
-        )}
-        <Buttons>
-          <Button onClick={look} disabled={saving}>
-            {texts.lookAgain}
-          </Button>
-        </Buttons>
-        <div ref={looked} tabIndex={-1}>
-          <Outcome>{said === 'looked' ? texts.looked : undefined}</Outcome>
-        </div>
-      </Section>
+      <p className="ui-below">
+        {since === undefined
+          ? `${texts.notNoticed}.`
+          : texts.noticed(`${pastDay(since, now)}, ${clock(since)}`)}
+      </p>
+      {why === 'jobs-left' ? null : (
+        <p className="ui-below">
+          <WithCode sentence={why === 'cut-off' ? texts.more : texts.howTo} code="RECORD-02" />
+        </p>
+      )}
       {then.length === 0 ? null : (
         <Section title={newest === 'goes-on' ? texts.noOther : texts.lastStep}>
           <p>{texts.goOnThen}</p>
