@@ -46,6 +46,7 @@ const REQUESTS = [
   ['saves details', 'PUT', '/details', { basedOn: 1, details: { ...DETAILS, city: 'Leeds' } }],
   ['saves choices', 'PUT', '/choices', { displayName: 'Mum' }],
   ['agrees', 'POST', '/consent', agreeTo(1)],
+  ['agrees to an older wording', 'POST', '/consent', { ...agreeTo(1), wordingId: 'self-0' }],
   ['takes the consent back', 'DELETE', '/consent', undefined],
 ] as const;
 
