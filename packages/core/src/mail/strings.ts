@@ -34,6 +34,10 @@ export const PROBLEMS = {
   noInbox: 'Add INBOX to the list. Without it, most replies would not be read.',
 } as const;
 
+/** Behind the name of the field. The code MAILBOX-01 stands beside it. */
+export const OWN_PORT =
+  'Unlisted or its database uses this port itself, so no mail server can be used there. Look at the page of your mail provider for the right one.';
+
 /** The same for a server that nobody knows and for one that is not allowed. Approved in #346. */
 export const SERVER_NOT_USABLE =
   'Unlisted cannot use this server. Check the name. If it is in your own network, your admin has to allow it.';
@@ -41,6 +45,7 @@ export const SERVER_NOT_USABLE =
 export const PASSWORD_PROBLEMS = {
   noPassword:
     'Enter the password of your mailbox. Some mail providers, such as Gmail, need an app password here instead of your usual one.',
+  passwordTooLong: 'Enter at most 1000 characters. Something else may have been pasted here.',
   passwordCharacters:
     'The app cannot log in with this password. Only the letters a to z, small or capital, digits, spaces and common signs such as ! and @ work. ' +
     'If you pasted it, a hidden character may have come along, so clear the field and type it. ' +

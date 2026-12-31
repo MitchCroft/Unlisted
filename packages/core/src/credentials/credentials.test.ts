@@ -150,6 +150,33 @@ describe('[isolation-rule-6] reading a mailbox', () => {
     expect(await repository.listMailConnections(first)).toEqual(stored);
   });
 
+  it('refuses everything that is no password, also when somebody goes around the types', async () => {
+    const { store, repository } = setUp();
+    const input = { ...mailbox, personId: first };
+    const { id } = await store.saveMailConnection({ ...input, secret: new Secret(PASSWORD) });
+    const stored = await repository.listMailConnections(first);
+    for (const secret of [null, '', undefined]) {
+      const given = { ...input, secret: secret as unknown as Secret };
+      await expect(store.saveMailConnection({ ...given, id })).rejects.toThrow(SecretRequiredError);
+      await expect(store.saveOnlyMailbox(given)).rejects.toThrow(SecretRequiredError);
+    }
+    expect(await repository.listMailConnections(first)).toEqual(stored);
+  });
+
+  it('asks to connect again when the stored text is damaged and empty, on both sides', async () => {
+    const { store, reader, repository } = setUp();
+    await repository.addMailConnection({
+      ...mailbox,
+      id: 'mailbox-1',
+      personId: first,
+      lastTest: undefined,
+      sealedSecret: '',
+    });
+    expect((await store.findMailConnection(first, 'mailbox-1'))?.secretState).toBe('reconnect');
+    const opened = await reader.openMailConnection(first, 'mailbox-1');
+    expect(opened).toMatchObject({ credential: { state: 'reconnect' }, version: undefined });
+  });
+
   it('takes the password away only when asked to', async () => {
     const { store } = setUp();
     const input = { ...mailbox, personId: first, secret: new Secret(PASSWORD) };
@@ -181,6 +208,107 @@ describe('[isolation-rule-6] reading a mailbox', () => {
     });
     await store.removeMailConnection(first, id);
     expect(await repository.listMailConnections(first)).toEqual([]);
+  });
+});
+
+describe('[mail-connection] the one mailbox of a person', () => {
+  const input = { kind: 'imap', preset: undefined, settings, personId: first };
+  const save = (store: CredentialStore, password: string, user = 'one@example.org') =>
+    store.saveOnlyMailbox({ ...input, settings: { user }, secret: new Secret(password) });
+
+  it('is added once and replaced after that, with the password that belongs to it', async () => {
+    const { store, reader } = setUp();
+    const added = await save(store, 'marker-1');
+    expect(added).toMatchObject({ isNew: true, mailbox: { settings, secretState: 'stored' } });
+    const changed = await save(store, 'marker-2', 'two@example.org');
+    expect(changed).toMatchObject({
+      isNew: false,
+      mailbox: { id: added.mailbox.id, settings: { user: 'two@example.org' }, lastTest: undefined },
+    });
+    const opened = await reader.openMailConnection(first, added.mailbox.id);
+    expect(opened?.credential.state === 'stored' && opened.credential.secret.reveal()).toBe(
+      'marker-2',
+    );
+  });
+
+  it('stays one when two are saved at once, and none is mixed with the other', async () => {
+    const { store, reader } = setUp();
+    const saved = await Promise.all(
+      [1, 2, 3].map((each) => save(store, `marker-${String(each)}`, String(each))),
+    );
+    expect(saved.filter(({ isNew }) => isNew)).toHaveLength(1);
+    const [only, ...more] = await store.listMailConnections(first);
+    expect(more).toEqual([]);
+    const opened = await reader.openMailConnection(first, only?.id ?? '');
+    expect(opened?.credential.state === 'stored' && opened.credential.secret.reveal()).toBe(
+      `marker-${String(only?.settings['user'])}`,
+    );
+  });
+
+  it('is added again when it is removed in the middle of a change', async () => {
+    const { store, repository } = setUp();
+    const { mailbox: old } = await save(store, 'marker-1');
+    const replace = repository.replaceMailConnection.bind(repository);
+    repository.replaceMailConnection = async (...given) => {
+      await repository.removeMailConnection(first, old.id);
+      return replace(...given);
+    };
+    const saved = await save(store, 'marker-2');
+    expect(saved.isNew).toBe(true);
+    expect(saved.mailbox.id).not.toBe(old.id);
+    expect(await store.listMailConnections(first)).toHaveLength(1);
+  });
+
+  const untested = { at: new Date(5), result: 'made-up' };
+
+  it('changes the folders alone, with everything else as it was, and ends the test that runs', async () => {
+    const { store, reader } = setUp();
+    const { mailbox: saved } = await save(store, PASSWORD);
+    const tested = await reader.openMailConnection(first, saved.id);
+    if (tested === undefined) throw new Error('expected a mailbox');
+    const next = { mailboxes: ['INBOX', 'Junk'], lastTest: untested };
+    expect(await store.changeMailboxesToRead(saved, next)).toBe(true);
+    expect(await store.listMailConnections(first)).toEqual([
+      { ...saved, settings: { ...settings, mailboxes: ['INBOX', 'Junk'] }, lastTest: untested },
+    ]);
+    // The password is the same, and yet what began before does not count.
+    expect(await store.recordMailTest(tested, { at: new Date(9), result: 'passed' })).toBe(false);
+    const again = await reader.openMailConnection(first, saved.id);
+    expect(again?.credential.state === 'stored' && again.credential.secret.reveal()).toBe(PASSWORD);
+    await store.changeMailboxesToRead(saved, { mailboxes: undefined, lastTest: undefined });
+    expect((await store.findMailConnection(first, saved.id))?.settings).toEqual(settings);
+  });
+
+  it('changes no folders of a mailbox that was saved again or removed at that moment', async () => {
+    const { store, repository } = setUp();
+    const { mailbox: saved } = await save(store, PASSWORD);
+    const find = repository.findMailConnection.bind(repository);
+    repository.findMailConnection = async (...given) => {
+      const found = await find(...given);
+      await save(store, 'marker-new', 'two@example.org');
+      return found;
+    };
+    const next = { mailboxes: ['INBOX'], lastTest: undefined };
+    expect(await store.changeMailboxesToRead(saved, next)).toBe(false);
+    repository.findMailConnection = find;
+    expect((await store.findMailConnection(first, saved.id))?.settings).toEqual({
+      user: 'two@example.org',
+    });
+    await store.removeMailConnection(first, saved.id);
+    expect(await store.changeMailboxesToRead(saved, next)).toBe(false);
+    expect(await store.listMailConnections(first)).toEqual([]);
+  });
+
+  it('leaves a password that does not open as it is when the folders change', async () => {
+    const { store, repository } = setUp();
+    const { mailbox: saved } = await save(store, PASSWORD);
+    const [before] = await repository.listMailConnections(first);
+    const other = new CredentialStore(repository, new TestBox(), new SequentialIdGenerator());
+    const next = { mailboxes: ['INBOX'], lastTest: undefined };
+    expect(await other.changeMailboxesToRead(saved, next)).toBe(true);
+    const [after] = await repository.listMailConnections(first);
+    expect(after?.sealedSecret).toBe(before?.sealedSecret);
+    expect(after?.settings).toEqual({ ...settings, mailboxes: ['INBOX'] });
   });
 });
 

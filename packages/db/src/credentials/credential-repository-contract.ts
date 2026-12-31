@@ -154,6 +154,52 @@ export function describeCredentialRepositoryContract(
       expect(await repository.listMailConnections(first)).toEqual([]);
     });
 
+    it('adds the only mailbox of a person, and no second one, also when two come at once', async () => {
+      const other = { ...mailbox, id: 'mailbox-2', sealedSecret: 'sealed-2' };
+      const added = await Promise.all([
+        repository.addOnlyMailConnection(mailbox),
+        repository.addOnlyMailConnection(other),
+      ]);
+      expect([...added].sort()).toEqual([false, true]);
+      expect(await repository.listMailConnections(first)).toEqual([added[0] ? mailbox : other]);
+      // That is about each person by themselves.
+      const ofSecond = { ...mailbox, id: 'mailbox-3', personId: second };
+      expect(await repository.addOnlyMailConnection(ofSecond)).toBe(true);
+      expect(await repository.listMailConnections(second)).toEqual([ofSecond]);
+      expect(await repository.addOnlyMailConnection({ ...ofSecond, id: 'mailbox-4' })).toBe(false);
+    });
+
+    it('replaces a mailbox only while it holds the sealed value that was read', async () => {
+      const changed = {
+        ...mailbox,
+        settings: { user: 'two@example.org' },
+        sealedSecret: 'sealed-2',
+      };
+      await repository.addMailConnection(mailbox);
+      expect(await repository.replaceMailConnection(changed, { sealedSecret: 'sealed-0' })).toBe(
+        false,
+      );
+      expect(await repository.replaceMailConnection(changed, { sealedSecret: undefined })).toBe(
+        false,
+      );
+      expect(await repository.listMailConnections(first)).toEqual([mailbox]);
+      expect(await repository.replaceMailConnection(changed, { sealedSecret: 'sealed-1' })).toBe(
+        true,
+      );
+      expect(await repository.listMailConnections(first)).toEqual([changed]);
+      await repository.removeMailSecret(first, 'mailbox-1');
+      expect(await repository.replaceMailConnection(changed, { sealedSecret: 'sealed-2' })).toBe(
+        false,
+      );
+      expect(await repository.replaceMailConnection(changed, { sealedSecret: undefined })).toBe(
+        true,
+      );
+      const ofSecond = { ...changed, personId: second };
+      expect(await repository.replaceMailConnection(ofSecond, { sealedSecret: 'sealed-2' })).toBe(
+        false,
+      );
+    });
+
     it('lists mailboxes in the order of their ids', async () => {
       for (const id of ['mailbox-2', 'mailbox-3', 'mailbox-1']) {
         await repository.addMailConnection({ ...mailbox, id });

@@ -156,7 +156,11 @@ async function storeHousehold(
     personId,
     kind: 'smtp',
     preset: undefined,
-    settings: { user: text },
+    settings: {
+      username: text,
+      sending: { host: 'smtp.example.org', port: 465, security: 'ssl' },
+      reading: { host: 'imap.example.org', port: 993, security: 'ssl' },
+    },
     secret: new Secret(secret),
   });
   await createChannelRepository(database).add({

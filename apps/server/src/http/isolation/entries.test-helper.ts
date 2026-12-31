@@ -9,6 +9,12 @@ const DETAILS = {
   place: 'uk',
 };
 
+const MAIL_SETTINGS = {
+  username: 'zoe@example.org',
+  sending: { host: 'smtp.example.org', port: 465, security: 'ssl' },
+  reading: { host: 'imap.example.org', port: 993, security: 'ssl' },
+};
+
 /**
  * Every route of the server, with who may use it and a request that works. The matrix sends that request as
  * everybody who can be different for an access check. A route that is missing here fails the tests.
@@ -52,4 +58,18 @@ export const ENTRIES: Entries = {
     body: { wordingId: CONSENT_WORDINGS.self.id, givenFor: 'self', basedOn: 1 },
   },
   'DELETE /api/people/:personId/consent': { who: 'take-back-consent' },
+  // Without a mailbox, because a test of one needs a job.
+  'POST /api/people/:personId/set-up': { who: 'manage', body: { byHand: true } },
+
+  'GET /api/people/:personId/mailbox': { who: 'manage' },
+  'PUT /api/people/:personId/mailbox': {
+    who: 'owner',
+    body: { settings: MAIL_SETTINGS, password: 'made-up' },
+  },
+  'PUT /api/people/:personId/mailbox/mailboxes': {
+    who: 'owner',
+    body: { mailboxes: ['INBOX', 'Junk'] },
+  },
+  'POST /api/people/:personId/mailbox/test': { who: 'owner' },
+  'DELETE /api/people/:personId/mailbox': { who: 'owner' },
 };

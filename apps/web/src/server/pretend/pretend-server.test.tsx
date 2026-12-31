@@ -1,7 +1,13 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { ROUTES, type AnswerOf, type Route, type RouteName } from '@unlisted/core';
+import {
+  CONSENT_WORDINGS,
+  ROUTES,
+  type AnswerOf,
+  type Route,
+  type RouteName,
+} from '@unlisted/core';
 import { Problem } from '../../ui/index.js';
 import { Server, type Sent } from '../send.js';
 import { PretendPage } from './page.js';
@@ -52,6 +58,12 @@ describe('[pretend-server] a screen against it', () => {
     expect(await screen.findByText(/^Zoe Example/)).toBeInTheDocument();
   });
 });
+
+const answered = async <T,>(sent: Promise<Sent<T>>): Promise<T> => {
+  const result = await sent;
+  if (!result.ok) throw new Error(`Refused: ${JSON.stringify(result.failure)}`);
+  return result.answer;
+};
 
 describe('[pretend-server] what it can do', () => {
   it('is slow for as long as it is told', async () => {
@@ -105,12 +117,6 @@ describe('[pretend-server] what it can do', () => {
 });
 
 describe('[pretend-server] what it answers', () => {
-  const answered = async <T,>(sent: Promise<Sent<T>>): Promise<T> => {
-    const result = await sent;
-    if (!result.ok) throw new Error(`Refused: ${JSON.stringify(result.failure)}`);
-    return result.answer;
-  };
-
   it('[isolation-rule-6] has something for every question, and never a password, token or key', async () => {
     const { server, pretend } = await signedIn();
     const { requests, replies } = pretend.world.of(ZOE);
@@ -306,6 +312,46 @@ describe('[pretend-server] what it answers', () => {
     const tested = await answered(server.send(ROUTES.mailbox, { params }));
     expect(tested.test).toMatchObject({ state: 'passed' });
     expect(JSON.stringify([saved, tested])).not.toContain(password);
+  });
+});
+
+describe('[pretend-server] [onboarding] the set-up from the mailbox on', () => {
+  const settings = {
+    username: 'lin@example.org',
+    sending: { host: 'smtp.example.org', port: 465, security: 'ssl' },
+    reading: { host: 'imap.example.org', port: 993, security: 'ssl' },
+  } as const;
+
+  it('goes on once a test has passed, and is finished once', async () => {
+    const { server } = await signedIn();
+    const from = { city: 'Leeds', country: 'United Kingdom', place: 'uk' };
+    const details = { name: 'Lin Example', email: 'lin@example.org', ...from };
+    const body = { displayName: 'Lin', details };
+    const { person } = await answered(server.send(ROUTES.addPerson, { body }));
+    const its = { params: { personId: person.id } };
+    const { id: wordingId } = CONSENT_WORDINGS.self;
+    const yes = { wordingId, givenFor: 'self', basedOn: person.detailsVersion } as const;
+    await answered(server.send(ROUTES.agree, { ...its, body: yes }));
+    const setUp = async () => (await answered(server.send(ROUTES.person, its))).setUp;
+
+    const wrong = { settings: { ...settings, username: '' }, password: '' };
+    expect(await server.send(ROUTES.saveMailbox, { ...its, body: wrong })).toMatchObject({
+      error: { problems: [{ field: 'settings.username' }, { field: 'password' }] },
+    });
+    const typed = { ...its, body: { settings, password: 'made-up' } };
+    await answered(server.send(ROUTES.saveMailbox, typed));
+    expect(await setUp()).toBe('mailbox');
+    await answered(server.send(ROUTES.mailbox, its));
+    expect(await setUp()).toBe('reply-texts');
+    await answered(server.send(ROUTES.saveMailbox, typed));
+    expect(await setUp()).toBe('mailbox');
+    const finish = () => server.send(ROUTES.finishSetUp, { ...its, body: { byHand: false } });
+    expect(await finish()).toMatchObject({ error: { reason: 'set-up-not-finished' } });
+
+    await answered(server.send(ROUTES.mailbox, its));
+    expect(await answered(finish())).toMatchObject({ setUp: 'none' });
+    await answered(finish());
+    expect((await answered(server.send(ROUTES.runs, its))).runs).toHaveLength(1);
   });
 });
 

@@ -10,6 +10,8 @@ import {
   type PersonProfile,
 } from '@unlisted/core';
 import {
+  FakeCredentialRepository,
+  FakeNameLookup,
   type FakeClock,
   FakeFolderDetails,
   FakeJobRepository,
@@ -17,6 +19,7 @@ import {
   FakePersonRepository,
   FakeReplyRepository,
   FakeRequestRepository,
+  type FakeTimers,
   type RecordingLogger,
   SignInSetup,
 } from '@unlisted/testing';
@@ -68,9 +71,13 @@ export interface World {
   readonly folders: FakePersonFolders;
   readonly folderDetails: FakeFolderDetails;
   readonly jobRepository: RecordingJobs;
+  readonly credentialRepository: FakeCredentialRepository;
+  /** `smtp.example.org` and `imap.example.org` are on the internet. Nothing connects to them. */
+  readonly names: FakeNameLookup;
   readonly requests: FakeRequestRepository;
   readonly replies: FakeReplyRepository;
   readonly clock: FakeClock;
+  readonly timers: FakeTimers;
   readonly logger: RecordingLogger;
   readonly ask: (
     who: Actor,
@@ -95,6 +102,10 @@ export async function world(): Promise<World> {
     folders,
     folderDetails: new FakeFolderDetails(),
     jobRepository: new RecordingJobs(),
+    credentialRepository: new FakeCredentialRepository(),
+    names: new FakeNameLookup()
+      .set('smtp.example.org', ['198.17.0.1'])
+      .set('imap.example.org', ['198.17.0.2']),
     requests: new FakeRequestRepository(),
     replies: new FakeReplyRepository(),
   };
@@ -123,6 +134,7 @@ export async function world(): Promise<World> {
   const container = compose(config, {
     ...fakeAdapters(setup),
     ...parts,
+    openJobs: parts.jobRepository,
     knownPeople: people,
     accessRepository: people,
     actorSource: signedInByHeader([owner, manager, viewer, stranger, admin]),
@@ -155,6 +167,6 @@ export async function world(): Promise<World> {
   };
   const written = () => setup.audit.written.splice(0).map(({ id: _, ...entry }) => entry);
   written();
-  const { clock, logger } = setup;
-  return { ...parts, clock, logger, ask, addPerson, written };
+  const { clock, logger, timers } = setup;
+  return { ...parts, clock, timers, logger, ask, addPerson, written };
 }

@@ -17,6 +17,8 @@ export type MailboxTest =
       readonly about: 'sending' | 'reading';
       readonly problem: MailProblem;
       readonly problemCode: ProblemCode;
+      /** Those of `settings.mailboxes` that are not there. Left out when that is not what is wrong. */
+      readonly mailboxesNotFound?: readonly string[];
     };
 
 export interface MailboxAnswer {
@@ -26,7 +28,10 @@ export interface MailboxAnswer {
    */
   readonly state: 'none' | 'saved' | 'reconnect';
   readonly settings: MailSettings | undefined;
-  /** Of what is saved now. A test from before a change is gone. */
+  /**
+   * Of what is saved now. A test from before a change is gone. `never` also after a test that broke off,
+   * for example because the app stopped: ask for another one.
+   */
   readonly test: MailboxTest;
 }
 
@@ -55,7 +60,8 @@ export const mailboxRoutes = {
     url,
     access: { person: 'manage' },
     ownerOnly: true,
-    body: object({ settings, password: text(1000, 0) }),
+    // More than `checkMailPassword` takes, so that it can say what is wrong.
+    body: object({ settings, password: text(5000, 0) }),
   }),
   /** Which mailboxes are read. That is all that can change without the password. */
   saveMailboxesToRead: route<MailboxAnswer>()({

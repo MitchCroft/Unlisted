@@ -27,4 +27,8 @@ const CODES: Readonly<Record<MailProblem, ProblemCode>> = {
   interrupted: 'APP-01',
 };
 
+/** For what comes from the database, which can be anything. */
+export const isMailProblem = (value: unknown): value is MailProblem =>
+  typeof value === 'string' && Object.hasOwn(CODES, value);
+
 export const mailProblemCode = (problem: MailProblem): ProblemCode => CODES[problem];

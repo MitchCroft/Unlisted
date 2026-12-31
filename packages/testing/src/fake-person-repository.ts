@@ -52,7 +52,13 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
   addWithoutProfile(id: PersonId, owner: AccountId): this {
     this.people.set(id, {
       owner,
-      person: { id, ...newSettings('Synthetic'), profile: undefined, profileVersion: 0 },
+      person: {
+        id,
+        ...newSettings('Synthetic'),
+        profile: undefined,
+        profileVersion: 0,
+        isSetUp: false,
+      },
       consents: [],
       hasFolder: false,
     });
@@ -70,7 +76,13 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     if (this.people.has(id)) return Promise.reject(new Error('This id is already taken'));
     const same = this.sameAs(id, profile, owner);
     if (same !== undefined) return Promise.resolve(same);
-    const person = structuredClone({ id, ...settings, profile, profileVersion: 1 });
+    const person = structuredClone({
+      id,
+      ...settings,
+      profile,
+      profileVersion: 1,
+      isSetUp: false,
+    });
     this.people.set(id, {
       owner,
       person,
@@ -139,6 +151,7 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
           ...newSettings(profile.name),
           profile: structuredClone(profile),
           profileVersion,
+          isSetUp: person.isSetUp,
         },
         consents: withConsent(consents, consent, profileVersion),
       };
@@ -161,6 +174,13 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     return this.change(personId, basedOn, (known) => ({
       ...known,
       person: { ...known.person, ...settings },
+    }));
+  }
+
+  noteSetUpFinished(personId: PersonId): Promise<boolean> {
+    return this.change(personId, undefined, (known) => ({
+      ...known,
+      person: { ...known.person, isSetUp: true },
     }));
   }
 

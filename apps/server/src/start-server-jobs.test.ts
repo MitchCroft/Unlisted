@@ -18,7 +18,10 @@ import {
 import {
   FakeClock,
   FakeEventRepository,
+  FakeMailCheck,
+  FakeNameLookup,
   FakePersonFolders,
+  FakeReplyTextReader,
   FakeTimers,
   FakeUpstreamGateway,
   RecordingLogger,
@@ -83,6 +86,7 @@ async function world(settings: Environment = {}) {
     new RecordingLogger(),
   ];
   const folders = new FakePersonFolders(database.knownPeople);
+  const [mailCheck, reader] = [new FakeMailCheck(), new FakeReplyTextReader()];
   const config: AppConfig = {
     ...loadConfig({
       BASE_URL: 'http://localhost:3000',
@@ -98,6 +102,9 @@ async function world(settings: Environment = {}) {
     timers,
     logger,
     alwaysLogger: logger,
+    names: new FakeNameLookup()
+      .set('smtp.example.org', ['198.17.0.1'])
+      .set('imap.example.org', ['198.17.0.2']),
     showSetupCode: () => undefined,
     // As in the app, because the audit trail takes no others.
     ids: new RandomUuidGenerator(),
@@ -122,6 +129,7 @@ async function world(settings: Environment = {}) {
         readRecord: (id) => upstream.readRecord(id),
       } satisfies WritingGateway);
     },
+    createMailboxTester: () => ({ mailCheck, reader }),
     stopLimits: { requestsMs: 100, closeMs: 100 },
   };
   const start = async (): Promise<RunningServer> => {
@@ -164,6 +172,8 @@ async function world(settings: Environment = {}) {
     folders,
     holdUpstream,
     logger,
+    mailCheck,
+    reader,
     messages,
     parts,
     queue,
@@ -173,6 +183,41 @@ async function world(settings: Environment = {}) {
     upstream,
   };
 }
+
+describe('[mail-connection] the mailbox of a person and the jobs', () => {
+  const settings = {
+    username: 'ann@example.org',
+    sending: { host: 'smtp.example.org', port: 465, security: 'ssl' },
+    reading: { host: 'imap.example.org', port: 993, security: 'ssl' },
+  };
+
+  it('is tested by the worker, and asks for a new password once a job was refused with this one', async () => {
+    const { database, folders, messages, start, timers, upstream } = await world();
+    // Somebody whose folder cannot be used can connect a mailbox all the same.
+    const open = vi.spyOn(folders, 'open').mockRejectedValue(new Error('no job may open it'));
+    const { mailboxes } = (await start()).container;
+    const find = async () => {
+      const found = await mailboxes.find(owner, ann);
+      return found.ok ? found.mailbox : undefined;
+    };
+    await mailboxes.save(owner, ann, { settings, password: 'marker' });
+    expect(await find()).toMatchObject({ state: 'saved', test: { state: 'running' } });
+    await timers.advance(POLL_MS);
+    expect(await find()).toMatchObject({ state: 'saved', test: { state: 'passed' } });
+    expect(open).not.toHaveBeenCalled();
+    expect(upstream.calls).toEqual([]);
+
+    // As a job leaves it that read the mail, for whoever tells people of it.
+    await database.requests.addNews(ann, {
+      jobId: asJobId('job-of-mail'),
+      startedAt: new Date(8_640_000_000_000_000),
+      happened: [{ kind: 'credentials_failed', payload: {} }],
+    });
+    await timers.advance(120_000);
+    expect(await find()).toMatchObject({ state: 'reconnect' });
+    expect(await messages()).toEqual([['credentials_failed', {}]]);
+  });
+});
 
 describe('[job-cycle] the server does the jobs in the queue', () => {
   it('makes the missing folders first, and then does what waits', async () => {

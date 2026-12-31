@@ -98,6 +98,26 @@ const noSubprocesses = {
   ],
 };
 
+/** What leads to the stored password of a mailbox or a channel, opened or still sealed. */
+const LEADS_TO_PASSWORDS =
+  '/^(CredentialReader|SecretBox|AesGcmSecretBox|secretBox|sealedSecret|credentialRepository|credentialRepositoryFor)$/';
+const storedPasswords = {
+  selector: `Identifier[name=${LEADS_TO_PASSWORDS}], Literal[value=${LEADS_TO_PASSWORDS}]`,
+  message:
+    'What answers a request must not get at stored passwords. Only a background job opens one: see composeWorker.',
+};
+const readablePassword = {
+  selector: "MemberExpression[property.name='reveal'], MemberExpression[property.value='reveal']",
+  message:
+    'What answers a request must not make a password readable. Pass the Secret on, as Mailboxes does.',
+};
+
+/** A later entry for a rule replaces an earlier one, so this has the rules about processes in it as well. */
+const noSubprocessesAnd = (...more) => ({
+  ...noSubprocesses,
+  'no-restricted-syntax': [...noSubprocesses['no-restricted-syntax'], ...more],
+});
+
 /**
  * The purity rules for the TypeScript files in the folders that match `folders`, which are `depth`
  * folders below packages/core/src. The depth decides how many `../` a relative path needs to leave
@@ -219,6 +239,22 @@ export default tseslint.config(
   {
     files: ['apps/**/src/**/*.{ts,tsx,mts,cts}'],
     rules: noSubprocesses,
+  },
+  // Everything of the server but what puts it together, so that a new folder with routes is in it too.
+  {
+    files: ['apps/server/src/**/*.{ts,tsx,mts,cts}'],
+    ignores: [
+      'apps/server/src/{compose,start-server,test-support}.ts',
+      'apps/server/src/infrastructure/**',
+      '**/*.{test,test-helper}.ts',
+    ],
+    rules: noSubprocessesAnd(storedPasswords, readablePassword),
+  },
+  {
+    // Whoever signs in gets the secret of their own session.
+    files: ['apps/server/src/auth/**/*.{ts,tsx,mts,cts}'],
+    ignores: ['**/*.{test,test-helper}.ts'],
+    rules: noSubprocessesAnd(storedPasswords),
   },
   {
     files: ['packages/**/src/**/*.{ts,tsx,mts,cts}'],

@@ -14,6 +14,7 @@ import {
 } from '@unlisted/core';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { optionsOf, refuse } from '../http/shared-route.js';
+import { askToWait } from '../http/ask-to-wait.js';
 import type { SessionActorSource } from './session-actor-source.js';
 import type { SignInCookies } from './sign-in-cookies.js';
 
@@ -159,18 +160,3 @@ export function installSignInRoutes(
     return { id, displayName, email, role };
   }
 }
-
-/** The same for everybody, also for an address that nobody has. */
-function askToWait(reply: FastifyReply, seconds: number): FastifyReply {
-  return refuse(reply.header('retry-after', seconds), {
-    statusCode: 429,
-    message: `There were too many tries. Try again ${inWords(seconds)}`,
-    reason: 'wait',
-    details: { seconds },
-  });
-}
-
-const inWords = (seconds: number): string => {
-  const minutes = Math.ceil(seconds / 60);
-  return minutes <= 1 ? 'in a minute' : `in ${String(minutes)} minutes`;
-};

@@ -11,6 +11,12 @@ export type MailPasswordCheck =
   { readonly ok: true } | { readonly ok: false; readonly problems: readonly MailPasswordProblem[] };
 
 /**
+ * Far more than any mail provider takes. The system gives a program at most 128 KiB in one variable, and a
+ * job with more than that does not start (docs/research/upstream-findings.md).
+ */
+export const MOST_PASSWORD_CHARACTERS = 1000;
+
+/**
  * Checks a mailbox password from a request. Save it exactly as it was typed: a space at either end
  * is part of it.
  *
@@ -20,6 +26,7 @@ export type MailPasswordCheck =
  */
 export function checkMailPassword(input: unknown): MailPasswordCheck {
   if (typeof input !== 'string' || input === '') return refuse('noPassword');
+  if (input.length > MOST_PASSWORD_CHARACTERS) return refuse('passwordTooLong');
   // One answer for every such character, so that it does not tell what is in the password.
   return /^[ -~]+$/.test(input) ? { ok: true } : refuse('passwordCharacters');
 }

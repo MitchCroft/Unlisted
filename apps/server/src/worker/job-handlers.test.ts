@@ -111,7 +111,8 @@ describe('[job-cycle] the jobs that this version of the app can do', () => {
     const { handlers } = await world();
     expect(Object.keys(handlers).sort()).toEqual(['prepare', 'update_profile']);
     const without = JOB_KINDS.filter((kind) => !Object.hasOwn(handlers, kind));
-    expect(without).toEqual(['send_approved', 'read_replies', 'chase', 'act']);
+    // The worker adds the last one, which only signs in: see `MailboxTests`.
+    expect(without).toEqual(['send_approved', 'read_replies', 'chase', 'act', 'test_mailbox']);
   });
 
   it.each(both)('%s fails for somebody whose details nobody has filled in', async (kind) => {

@@ -2,7 +2,10 @@ import type { AccountId, JobId, PersonId } from '../ids.js';
 import type { JobArguments } from './job-arguments.js';
 import type { JobFailure } from './job-failure.js';
 
-/** What a job does (docs/design.md, Job cycle). `update_profile` hands changed details to upstream. */
+/**
+ * What a job does (docs/design.md, Job cycle). `update_profile` hands changed details to upstream.
+ * `test_mailbox` signs in to a mailbox and leaves. It does not touch upstream or the person's folder.
+ */
 export const JOB_KINDS = [
   'update_profile',
   'prepare',
@@ -10,6 +13,7 @@ export const JOB_KINDS = [
   'read_replies',
   'chase',
   'act',
+  'test_mailbox',
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 

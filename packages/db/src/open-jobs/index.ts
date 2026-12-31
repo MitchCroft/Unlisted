@@ -1,4 +1,4 @@
-import type { JobState, OpenJobs, PersonId } from '@unlisted/core';
+import type { JobKind, JobState, OpenJobs, PersonId } from '@unlisted/core';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import type { AppDatabase } from '../open-database.js';
@@ -11,9 +11,13 @@ const OPEN: JobState[] = ['queued', 'running'];
 class SqliteOpenJobs implements OpenJobs {
   constructor(private readonly db: BetterSQLite3Database<typeof sqliteSchema>) {}
 
-  async hasOpenJobs(personId: PersonId): Promise<boolean> {
+  async hasOpenJobs(personId: PersonId, kind?: JobKind): Promise<boolean> {
     const { job } = sqliteSchema;
-    const its = and(eq(job.personId, personId), inArray(job.state, OPEN));
+    const its = and(
+      eq(job.personId, personId),
+      inArray(job.state, OPEN),
+      kind && eq(job.kind, kind),
+    );
     return (await this.db.select({ id: job.id }).from(job).where(its).limit(1)).length > 0;
   }
 }
@@ -21,9 +25,13 @@ class SqliteOpenJobs implements OpenJobs {
 class PostgresOpenJobs implements OpenJobs {
   constructor(private readonly db: PostgresDatabase) {}
 
-  async hasOpenJobs(personId: PersonId): Promise<boolean> {
+  async hasOpenJobs(personId: PersonId, kind?: JobKind): Promise<boolean> {
     const { job } = postgresSchema;
-    const its = and(eq(job.personId, personId), inArray(job.state, OPEN));
+    const its = and(
+      eq(job.personId, personId),
+      inArray(job.state, OPEN),
+      kind && eq(job.kind, kind),
+    );
     return (await this.db.select({ id: job.id }).from(job).where(its).limit(1)).length > 0;
   }
 }
