@@ -1,4 +1,4 @@
-import { ProblemError, type Clock, type Logger } from '@unlisted/core';
+import { ProblemError, type Clock, type Logger, type Timers } from '@unlisted/core';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from './postgres.js';
 import { openSqlite, type SqliteAppDatabase } from './sqlite.js';
 
@@ -10,6 +10,8 @@ export interface DatabaseOptions {
   /** The `DATABASE_URL` setting. It may hold a password, so it is never logged or put in an error. */
   readonly url: string;
   readonly clock: Clock;
+  /** For the entry about a start that waits for Postgres. */
+  readonly timers: Timers;
   /** The version of the app, which the database records with each migration. */
   readonly appVersion: string;
   readonly logger: Logger;
@@ -20,7 +22,7 @@ export interface DatabaseOptions {
 /** Opens the configured database, migrated and ready to use. For the composition root only. */
 export async function openDatabase(options: DatabaseOptions): Promise<AppDatabase> {
   const target = parseDatabaseUrl(options.url);
-  const { clock, appVersion, logger } = options;
+  const { clock, timers, appVersion, logger } = options;
   if (target.dialect === 'sqlite') {
     return openSqlite({ path: target.path, clock, appVersion, logger });
   }
@@ -28,6 +30,7 @@ export async function openDatabase(options: DatabaseOptions): Promise<AppDatabas
   try {
     return await preparePostgres(connection, {
       clock,
+      timers,
       appVersion,
       logger,
       ...(options.backupPostgres === undefined ? {} : { backup: options.backupPostgres }),

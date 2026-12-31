@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type { Logger } from '@unlisted/core';
+import type { Logger, ProblemCode } from '@unlisted/core';
 import { isInRanges, parseAddress, type IpAddress } from './config-addresses.js';
 import type { AppConfig } from './config.js';
 
@@ -59,15 +59,13 @@ export function installVisitorAddress(
   { config, logger }: VisitorAddressDependencies,
 ): void {
   const { trustedProxies } = config;
-  const warnAboutUntrusted = once(() => {
-    logger.warn(NOT_TRUSTED);
-  });
-  const warnAboutMissing = once(() => {
-    logger.warn(MISSING);
-  });
-  const warnAboutUnreadable = once(() => {
-    logger.warn(UNREADABLE);
-  });
+  const warnOnce = (message: string, problemCode: ProblemCode) =>
+    once(() => {
+      logger.warn(message, { problemCode });
+    });
+  const warnAboutUntrusted = warnOnce(NOT_TRUSTED, 'PROXY-01');
+  const warnAboutMissing = warnOnce(MISSING, 'PROXY-02');
+  const warnAboutUnreadable = warnOnce(UNREADABLE, 'PROXY-03');
   app.decorateRequest('visitorAddress');
   // No limit on the number of header lines. Older versions of Node 22, such as 22.12, leave out those
   // after about the first 1,000 and say nothing. The last one, which the proxy wrote, would then be

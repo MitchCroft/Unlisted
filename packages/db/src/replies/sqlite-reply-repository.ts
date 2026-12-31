@@ -71,7 +71,11 @@ const SWITCH = { keeps: asStored(person.keepsReplies) };
 const ROWID = sql<number>`rowid`;
 
 export class SqliteReplyRepository implements ReplyRepository {
-  constructor(private readonly db: Database) {}
+  constructor(
+    private readonly db: Database,
+    /** Takes what was deleted out of the files of the database. It never throws. */
+    private readonly takeOutDeleted: () => void,
+  ) {}
 
   notLookedAt(personId: PersonId, mailIds: readonly string[]): Promise<readonly string[]> {
     return answered(() => {
@@ -170,18 +174,18 @@ export class SqliteReplyRepository implements ReplyRepository {
   }
 
   stopKeeping(personId: PersonId, atMost: number): Promise<StoppedKeeping | undefined> {
-    return this.alone((tx) => {
+    return this.deleting((tx): Deletion<StoppedKeeping | undefined> => {
       const its = and(eq(reply.personId, personId), CONTENT);
       const replies = tx.select({ replies: count() }).from(reply).where(its).get()?.replies ?? 0;
-      if (replies > atMost) return { stopped: false, replies };
-      if (!setSwitch(tx, personId, false)) return undefined;
+      if (replies > atMost) return { result: { stopped: false, replies }, deleted: 0 };
+      if (!setSwitch(tx, personId, false)) return { result: undefined, deleted: 0 };
       tx.update(reply).set(contentColumns('switched-off')).where(its).run();
-      return { stopped: true };
+      return { result: { stopped: true }, deleted: replies };
     });
   }
 
   removeOld(look: RetentionLook): Promise<number> {
-    return this.alone((tx) => {
+    return this.deleting((tx) => {
       const { storedAt, oldNotedAt } = reply;
       const rows = tx
         .select({ row: ROWID, storedAt: asStored(storedAt), oldNotedAt: asStored(oldNotedAt) })
@@ -215,7 +219,8 @@ export class SqliteReplyRepository implements ReplyRepository {
       set('note', { oldNotedAt: look.now });
       set('forget-note', { oldNotedAt: null });
       set('start-again', { storedAt: look.now, oldNotedAt: null });
-      return set('delete', contentColumns('too-old'));
+      const deleted = set('delete', contentColumns('too-old'));
+      return { result: deleted, deleted };
     });
   }
 
@@ -223,10 +228,24 @@ export class SqliteReplyRepository implements ReplyRepository {
   private alone<Result>(work: (tx: Transaction) => Result): Promise<Result> {
     return answered(() => this.db.transaction(work, { behavior: 'immediate' }));
   }
+
+  /** As `alone`, for work that deletes texts. Once that is saved, they leave the files too. */
+  private deleting<Result>(work: (tx: Transaction) => Deletion<Result>): Promise<Result> {
+    return answered(() => {
+      const { result, deleted } = this.db.transaction(work, { behavior: 'immediate' });
+      if (deleted > 0) this.takeOutDeleted();
+      return result;
+    });
+  }
 }
 
 type Database = BetterSQLite3Database<typeof schema>;
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+interface Deletion<Result> {
+  readonly result: Result;
+  /** How many texts are gone. */
+  readonly deleted: number;
+}
 type Changes = Partial<typeof reply.$inferInsert>;
 
 /** The driver answers at once. What it throws in here becomes a rejection. */
