@@ -5,7 +5,7 @@ export * from './auth/index.js';
 export * from './credentials/index.js';
 export * from './errors/describe-error.js';
 export * from './events/events.js';
-export * from './http/signing-in.js';
+export * from './http/index.js';
 export * from './jobs/index.js';
 export * from './mail/mail-password.js';
 export * from './mail/mail-presets.js';

@@ -1,16 +1,16 @@
 import {
-  DOOR_ADDRESS,
-  FIRST_ADMIN_ADDRESS,
   PAGE_HEADER,
-  SESSION_ADDRESS,
+  ROUTES,
   Secret,
   type Account,
   type AccountProblem,
   type Accounts,
   type Door,
+  type ErrorAnswer,
   type FirstAdmin,
   type FirstAdminRequest,
   type PasswordAuthProvider,
+  type Route,
   type Sessions,
   type SignInRefusal,
   type SignInRequest,
@@ -30,17 +30,17 @@ export interface SignInRoutesDependencies {
   readonly sessionActors: Pick<SessionActorSource, 'pageTokenOf'>;
 }
 
-const text = (maxLength: number) => ({ type: 'string', minLength: 1, maxLength }) as const;
-const login = { email: text(254), password: text(256) };
-const fields = <T extends object>(properties: T) => ({
-  type: 'object',
-  additionalProperties: false,
-  required: Object.keys(properties),
-  properties,
-});
-
 /** Strangers can send to these, and nobody types that much. */
 const bodyLimit = 16 * 1024;
+
+/** The address, who may call it and what goes in, from the one list that the pages of the app use as well. */
+const optionsOf = ({ method, url, access, body }: Route) => ({
+  method,
+  url,
+  config: { access },
+  bodyLimit,
+  ...(body === undefined ? {} : { schema: { body: body.schema } }),
+});
 
 const NO_DETAILS = {} as const;
 const WRONG_LOGIN = {
@@ -78,23 +78,28 @@ export function installSignInRoutes(
   const { accounts, sessions, firstAdmin, passwordSignIn, signInCookies, sessionActors } =
     dependencies;
 
-  app.get(DOOR_ADDRESS, { config: { access: 'public' } }, async (): Promise<Door> => ({
-    needsFirstAdmin: await firstAdmin.isOpen(),
-    takesPasswords: passwordSignIn !== undefined,
-  }));
-
-  app.get(SESSION_ADDRESS, { config: { access: 'signed-in' } }, async (request, reply) => {
-    const token = signInCookies.sessionOf(request);
-    const account = request.actor && (await accounts.find(request.actor.accountId));
-    // Only when the session ended a moment ago, after the access check.
-    if (!token || !account) return refuse(reply, { statusCode: 401, message: 'Sign in first' });
-    return greet(reply, token, account);
+  app.route({
+    ...optionsOf(ROUTES.door),
+    handler: async (): Promise<Door> => ({
+      needsFirstAdmin: await firstAdmin.isOpen(),
+      takesPasswords: passwordSignIn !== undefined,
+    }),
   });
 
-  app.post<{ Body: SignInRequest }>(
-    SESSION_ADDRESS,
-    { config: { access: 'public' }, bodyLimit, schema: { body: fields(login) } },
-    async (request, reply) => {
+  app.route({
+    ...optionsOf(ROUTES.whoIsSignedIn),
+    handler: async (request, reply) => {
+      const token = signInCookies.sessionOf(request);
+      const account = request.actor && (await accounts.find(request.actor.accountId));
+      // Only when the session ended a moment ago, after the access check.
+      if (!token || !account) return refuse(reply, { statusCode: 401, message: 'Sign in first' });
+      return greet(reply, token, account);
+    },
+  });
+
+  app.route<{ Body: SignInRequest }>({
+    ...optionsOf(ROUTES.signIn),
+    handler: async (request, reply) => {
       if (passwordSignIn === undefined) return refuse(reply, NO_PASSWORDS);
       const { email, password } = request.body;
       const result = await passwordSignIn.signIn({
@@ -116,23 +121,21 @@ export function installSignInRoutes(
       signInCookies.keep(reply, result);
       return greet(reply, result.token, account);
     },
-  );
-
-  app.delete(SESSION_ADDRESS, { config: { access: 'signed-in' } }, async (request, reply) => {
-    const token = signInCookies.sessionOf(request);
-    if (token !== undefined) await sessions.end(token);
-    signInCookies.dropSession(reply);
-    return reply.code(204).send();
   });
 
-  app.post<{ Body: FirstAdminRequest }>(
-    FIRST_ADMIN_ADDRESS,
-    {
-      config: { access: 'public' },
-      bodyLimit,
-      schema: { body: fields({ code: text(200), displayName: text(200), ...login }) },
+  app.route({
+    ...optionsOf(ROUTES.signOut),
+    handler: async (request, reply) => {
+      const token = signInCookies.sessionOf(request);
+      if (token !== undefined) await sessions.end(token);
+      signInCookies.dropSession(reply);
+      return reply.code(204).send();
     },
-    async (request, reply) => {
+  });
+
+  app.route<{ Body: FirstAdminRequest }>({
+    ...optionsOf(ROUTES.makeFirstAdmin),
+    handler: async (request, reply) => {
       const { code, displayName, email, password } = request.body;
       const result = await firstAdmin.setUp({
         code: new Secret(code),
@@ -156,7 +159,7 @@ export function installSignInRoutes(
         }
       }
     },
-  );
+  });
 
   /** Says who is signed in, and gives the page what it has to bring along with each change. */
   function greet(reply: FastifyReply, token: Secret, account: Account): WhoIsSignedIn {
@@ -181,7 +184,8 @@ type Refusal = {
 } & (SignInRefusal | { readonly reason?: undefined });
 
 function refuse(reply: FastifyReply, { statusCode, ...rest }: Refusal): FastifyReply {
-  return reply.code(statusCode).send({ statusCode, error: NAMES[statusCode], ...rest });
+  const answer: ErrorAnswer = { statusCode, error: NAMES[statusCode], ...rest };
+  return reply.code(statusCode).send(answer);
 }
 
 /** The same for everybody, also for an address that nobody has. */

@@ -1,0 +1,129 @@
+import type { ChannelAnswer, MessageAnswer, WhoIsSignedIn } from '@unlisted/core';
+import type { Answers } from './answers.js';
+import { Refused, refuse } from './refused.js';
+import type { World } from './world.js';
+
+const who = ({ displayName }: World): WhoIsSignedIn => ({
+  id: 'account-1',
+  displayName,
+  email: 'zoe@example.org',
+  role: 'admin',
+});
+
+function changeMessage(world: World, id: string, isRead: boolean): MessageAnswer {
+  const found = world.messages.find((message) => message.id === id);
+  if (found === undefined) throw new Refused(404);
+  const changed = { ...found, isRead };
+  world.messages = world.messages.map((message) => (message === found ? changed : message));
+  return changed;
+}
+
+function channel(world: World, id: string): ChannelAnswer {
+  const found = world.channels.find((one) => one.id === id);
+  if (found === undefined) throw new Refused(404);
+  return found;
+}
+
+/** The password and the code that are always wrong here. Every other one is right. */
+export const WRONG = 'wrong';
+
+export const accountAnswers: Answers<
+  | 'door'
+  | 'whoIsSignedIn'
+  | 'signIn'
+  | 'signOut'
+  | 'makeFirstAdmin'
+  | 'messages'
+  | 'openMessage'
+  | 'markMessage'
+  | 'markAllMessages'
+  | 'channels'
+  | 'addChannel'
+  | 'chooseForChannel'
+  | 'removeChannel'
+  | 'testChannel'
+> = {
+  door: ({ world }) => ({ needsFirstAdmin: world.needsFirstAdmin, takesPasswords: true }),
+
+  whoIsSignedIn: ({ world }) => who(world),
+
+  signIn: ({ world, asks: { body } }) => {
+    if (body.password === WRONG) throw refuse('wrong-login', 401);
+    world.signedIn = true;
+    return who(world);
+  },
+
+  signOut: ({ world }) => {
+    world.signedIn = false;
+    return undefined;
+  },
+
+  makeFirstAdmin: ({ world, asks: { body } }) => {
+    if (!world.needsFirstAdmin) throw refuse('nothing-to-set-up');
+    if (body.code === WRONG) throw refuse('wrong-code', 403);
+    world.needsFirstAdmin = false;
+    world.displayName = body.displayName;
+    return undefined;
+  },
+
+  messages: ({ world, asks: { query } }) => {
+    const [newest] = world.messages;
+    return {
+      messages: world.messages.filter(({ isRead }) => query?.show !== 'unread' || !isRead),
+      unread: world.messages.filter(({ isRead }) => !isRead).length,
+      damaged: 0,
+      newest: newest && { id: newest.id, at: newest.at },
+      after: undefined,
+    };
+  },
+
+  openMessage: ({ world, asks: { params } }) => changeMessage(world, params.messageId, true),
+
+  markMessage: ({ world, asks: { params, body } }) => {
+    changeMessage(world, params.messageId, body.as === 'read');
+    return undefined;
+  },
+
+  markAllMessages: ({ world, asks: { body } }) => {
+    world.messages = world.messages.map((message) =>
+      message.at > body.newest.at ? message : { ...message, isRead: body.as === 'read' },
+    );
+    return undefined;
+  },
+
+  channels: ({ world }) => ({ channels: world.channels, appServer: world.appServer, damaged: 0 }),
+
+  addChannel: ({ world, asks: { body } }) => {
+    const server = body.server ?? world.appServer;
+    if (server === undefined) throw refuse('no-channel-server');
+    const added: ChannelAnswer = {
+      id: world.newId('channel'),
+      kind: body.kind,
+      isEnabled: true,
+      kinds: ['action_needed'],
+      server,
+      topic: body.topic ?? 'made-up-topic',
+      signsIn: body.token !== undefined,
+      failure: undefined,
+    };
+    world.channels = [...world.channels, added];
+    return added;
+  },
+
+  chooseForChannel: ({ world, asks: { params, body } }) => {
+    const found = channel(world, params.channelId);
+    const changed = { ...found, ...body };
+    world.channels = world.channels.map((one) => (one === found ? changed : one));
+    return changed;
+  },
+
+  removeChannel: ({ world, asks: { params } }) => {
+    const found = channel(world, params.channelId);
+    world.channels = world.channels.filter((one) => one !== found);
+    return undefined;
+  },
+
+  testChannel: ({ world, asks: { params } }) => ({
+    problem: channel(world, params.channelId).failure?.problem,
+  }),
+};

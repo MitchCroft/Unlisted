@@ -1,0 +1,121 @@
+import type { AddsCompanies } from '../people/index.js';
+import { PROBLEM_CODES, type ProblemCode } from '../problems/problems.js';
+import type { FieldProblem } from './shape.js';
+import type { PageRefusal, SignInRefusal } from './signing-in.js';
+
+/** Nothing more to know than the reason. */
+type NoDetails = Readonly<Record<string, never>>;
+
+type SignInRefusals = {
+  readonly [R in SignInRefusal | PageRefusal as R['reason']]: R['details'];
+};
+
+/**
+ * Why the server refused something that was asked in the right form, and what a screen has to know to go
+ * on. A reason is never about how the app is run, and none tells a stranger that a person exists.
+ */
+export interface Refusals extends SignInRefusals {
+  /** Somebody else changed it since it was on the screen. Load it again. */
+  'changed-since': NoDetails;
+  'only-the-owner': NoDetails;
+  /** What is stored cannot be read. Entering it again repairs it. */
+  unreadable: NoDetails;
+  /** This account has the person already. */
+  'already-added': { readonly id: string };
+  /** Ask whether the place is right, then send the same again with `placeConfirmed`. */
+  'confirm-place': { readonly unclear: 'country' | 'region' };
+  /** Ask, with the number, then send the same again with these as `moreCompanies`. */
+  'confirm-more-companies': {
+    readonly settings: readonly AddsCompanies[];
+    readonly companies: number;
+    readonly basedOn: number;
+  };
+  /** The text that was agreed to is not the newest one. Show that one, and ask again. */
+  'wording-changed': NoDetails;
+  /** Ask, with the number, then send the same again with it as `deletes`. */
+  'confirm-delete-replies': { readonly texts: number };
+  /** The app does not work with this email address, for the reason that its preset has. */
+  'mail-provider-unsupported': NoDetails;
+  /** The app has no ntfy server of its own, so a channel needs one. */
+  'no-channel-server': NoDetails;
+  /** Not found, or not allowed. Which of them is not said, because that would tell what is in a network. */
+  'mail-server-unusable': { readonly server: 'sending' | 'reading' };
+  /** A good test of the mailbox, or the choice to send by hand, is missing. */
+  'set-up-not-finished': NoDetails;
+  'no-consent': NoDetails;
+  /** Sending is on, or somebody has to say first what became of letters. See `Sending`. */
+  'letters-on-their-way': NoDetails;
+  /** What waits is not what was on the screen. Nothing went: load it again. */
+  'letters-changed': NoDetails;
+}
+export type Reason = keyof Refusals;
+
+/** Fails to compile when a reason is not here. */
+const REASONS: Readonly<Record<Reason, true>> = {
+  'wrong-login': true,
+  wait: true,
+  'wrong-code': true,
+  'nothing-to-set-up': true,
+  'page-out-of-date': true,
+  'no-channel-server': true,
+  'changed-since': true,
+  'only-the-owner': true,
+  unreadable: true,
+  'already-added': true,
+  'confirm-place': true,
+  'confirm-more-companies': true,
+  'wording-changed': true,
+  'confirm-delete-replies': true,
+  'mail-provider-unsupported': true,
+  'mail-server-unusable': true,
+  'set-up-not-finished': true,
+  'no-consent': true,
+  'letters-on-their-way': true,
+  'letters-changed': true,
+};
+
+export type Refusal = {
+  readonly [R in Reason]: { readonly reason: R; readonly details: Refusals[R] };
+}[Reason];
+
+/** Every answer that is not a yes. The first three are what the server's own errors have as well. */
+export type ErrorAnswer = {
+  readonly statusCode: number;
+  /** The usual name of the status. */
+  readonly error: string;
+  /** A sentence for the person. It never repeats what was sent. */
+  readonly message: string;
+  /** To look up. Always there when something went wrong in the app, from 500 on. */
+  readonly problemCode?: ProblemCode;
+  /** What is wrong with what was typed, field by field, by the names that were sent. */
+  readonly problems?: readonly FieldProblem[];
+} & (Refusal | { readonly reason?: undefined });
+
+/**
+ * What an answer says about why it is no yes. It can come from something in between, such as a proxy with
+ * a page of its own, so nothing is taken from it that is not known. Undefined when it is not from the app.
+ */
+export function readError(body: unknown): ErrorAnswer | undefined {
+  if (!isObject(body)) return undefined;
+  const { statusCode, error, message, problemCode, problems, reason, details } = body;
+  if (typeof statusCode !== 'number' || typeof error !== 'string' || typeof message !== 'string') {
+    return undefined;
+  }
+  return {
+    statusCode,
+    error,
+    message,
+    ...(isKeyOf(PROBLEM_CODES, problemCode) ? { problemCode } : {}),
+    ...(Array.isArray(problems) ? { problems: problems.filter(isFieldProblem) } : {}),
+    ...(isKeyOf(REASONS, reason) && isObject(details) ? ({ reason, details } as Refusal) : {}),
+  };
+}
+
+const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isKeyOf = <T extends object>(names: T, value: unknown): value is keyof T =>
+  typeof value === 'string' && Object.hasOwn(names, value);
+
+const isFieldProblem = (value: unknown): value is FieldProblem =>
+  isObject(value) && typeof value['field'] === 'string' && typeof value['message'] === 'string';
