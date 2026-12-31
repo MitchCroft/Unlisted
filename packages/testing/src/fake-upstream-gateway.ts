@@ -504,8 +504,18 @@ function checkShown(person: FakePerson, shown: ShownLetter): void {
   if (!areSameLetters(waiting, [shown])) throw refused();
 }
 
+/**
+ * One `@` with something in front of it, and a dot inside what follows. It looks in steps, because one
+ * expression for all of it can take seconds for a long text.
+ */
+function isAddress(text: string): boolean {
+  const [name, domain = '', ...more] = text.split('@');
+  return (
+    name !== '' && domain.slice(1, -1).includes('.') && more.length === 0 && !/[\s,]/.test(text)
+  );
+}
+
 function checkProfile({ otherEmails = [], ...profile }: PersonProfile): void {
-  const isAddress = (text: string): boolean => /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(text);
   const { name, email, city = '', region = '', country = '' } = profile;
   const isGood =
     /\p{L}/u.test(name) &&
