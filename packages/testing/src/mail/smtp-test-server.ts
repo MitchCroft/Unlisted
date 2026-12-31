@@ -33,6 +33,8 @@ export interface SmtpTestServerOptions {
   readonly login?: MailLogin;
   /** When set, every login gets this one-line refusal, for example "454 4.7.0 Try again later". */
   readonly loginAnswer?: `${4 | 5}${string}`;
+  /** It hangs up at this try to sign in, in place of an answer. Counted from 1 in each connection. */
+  readonly hangUpAtLogin?: number;
   /** The one-line answer to `QUIT`, for example "421 4.3.2 Closing". By default it is a 221. */
   readonly quitAnswer?: `${2 | 4 | 5}${string}`;
   /** When set, each accepted letter is also written here as 001.eml, 002.eml and so on. */

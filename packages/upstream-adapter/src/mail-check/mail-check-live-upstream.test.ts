@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import {
   asPersonId,
+  Secret,
   type MailboxLogin,
   type SendOptions,
   type UpstreamGateway,
@@ -50,6 +51,7 @@ describe
       async function personWith({ onTestFinished }: TestContext): Promise<{
         readonly zoe: Person;
         readonly gateway: UpstreamGateway;
+        readonly logger: RecordingLogger;
       }> {
         const zoe = await Person.create(upstream, onTestFinished, { brokers: [ALPHA] });
         await zoe.writeLetters();
@@ -65,7 +67,7 @@ describe
           people: peopleWhoAgreed(person),
           timers: new FakeTimers(),
         });
-        return { zoe, gateway };
+        return { zoe, gateway, logger };
       }
 
       const sendAll = async (
@@ -149,6 +151,27 @@ print(json.dumps({'differ': differ, 'seen': len(seen)}))
         expect(told).toEqual({ differ: [], seen: 3 });
       });
 
+      // It waits a minute for each answer, which is too long for a test, so the connection is made up.
+      it('takes a server that is silent during the sign-in for slow, and not for one that hangs up', async () => {
+        const told = await upstream.ask(`
+import json, smtplib, types
+from unittest import mock
+check = types.ModuleType('check')
+exec(${JSON.stringify(SCRIPT)}, check.__dict__)
+kinds = []
+for heard in (TimeoutError('timed out'), [b'']):
+    server = smtplib.SMTP()
+    server.sock = mock.Mock()
+    server.file = mock.Mock(readline=mock.Mock(side_effect=heard))
+    try:
+        server.docmd('AUTH', 'PLAIN marker')
+    except smtplib.SMTPServerDisconnected as error:
+        kinds.append(check.failure_of(error, 'login')['kind'])
+print(json.dumps({'kinds': kinds}))
+`);
+        expect(told).toEqual({ kinds: ['slow', 'lost'] });
+      });
+
       it.for(['starttls', 'ssl'] as const)(
         'both refuse a server with a trusted certificate for another name, and give it no password, with %s',
         async (security, test) => {
@@ -171,6 +194,29 @@ print(json.dumps({'differ': differ, 'seen': len(seen)}))
             expect(talk.filter((line) => line === '(connected)')).toHaveLength(connections);
             expect(talk.filter((line) => /^auth/i.test(line))).toEqual([]);
           }
+        },
+      );
+
+      it.for([
+        [1, 'server-unreachable', 'MAILBOX-03', 'most likely because of a wrong password'],
+        [2, 'wrong-password', 'MAILBOX-02', 'refused the login'],
+      ] as const)(
+        'end a send with a wrong password at a server that hangs up at the login number %i, and every letter waits',
+        async ([hangUpAtLogin, stopped, problemCode, words], test) => {
+          const { zoe, gateway, logger } = await personWith(test);
+          await zoe.replaceSmtp({ hangUpAtLogin });
+          const { waiting } = await gateway.readRecord(person);
+          const marker = 'synthetic-marker-wrong-password';
+          const mailbox = { ...zoe.mailbox, password: new Secret(marker) };
+          const result = await sendAll(gateway, mailbox);
+          expect(result).toMatchObject({ sent: [], bounced: [], stopped, mayHaveGone: 'none' });
+          expect((await gateway.readRecord(person)).waiting).toEqual(waiting);
+          // Upstream was not started, so the password was tried no more often than that.
+          expect(zoe.smtp.talk.filter((line) => /^auth/i.test(line))).toHaveLength(hangUpAtLogin);
+          const entries = JSON.stringify(logger.entries);
+          expect(entries).toContain(words);
+          expect(entries).toContain(problemCode);
+          expect(entries + JSON.stringify(result)).not.toContain(marker);
         },
       );
 

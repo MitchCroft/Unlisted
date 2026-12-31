@@ -134,7 +134,7 @@ Other commands in current code: `update` (checks PyPI for a newer version), `pas
 ### Unverified
 
 - Gmail and Microsoft OAuth sending and reading, and the access-token variables. Both need an app registration of the person’s own, and neither was exercised.
-- Gmail with an app password: sending limits for a new account, and whether Gmail accepts the per-broker From address that `alias_domain` produces. Gmail may rewrite or refuse a From address that is not an alias on the account; this is an expectation, not a test. The owner's check is issue #117.
+- Gmail with an app password: how many letters a new account may send, and whether Gmail accepts the per-broker From address that `alias_domain` produces. Gmail may rewrite or refuse a From address that is not an alias on the account; this is an expectation, not a test. The rest works, as the owner's check showed ([findings](research/upstream-findings.md#gmail-with-an-app-password)). An address for each company is [#434](https://github.com/MitchCroft/Unlisted/issues/434).
 - What the file lock does on a particular network drive. On a drive without locks upstream goes on without one (tested), and a bind mount is safe.
 - Whether state written by a future upstream version loads in the pinned version (only older states were tried), and whether upstream will ever add a state version field.
 
@@ -302,7 +302,9 @@ The wizard detects the preset from the profile email's domain and preselects it.
 
 **Decided by the owner ([#162](https://github.com/MitchCroft/Unlisted/issues/162)):** STARTTLS for reading mail is offered only when the mail server is on the same machine. For every other server, reading mail uses SSL/TLS from the start. The app decides this from the server name as written (`localhost`, an address starting with 127, or `::1`) and never looks the name up.
 
-**Gmail setup guide** (the default path): turn on two-step verification, create an app password, copy the 16-character code, paste it into the app. Each step has a screenshot and a link to the right Google page. This is the highest-friction part of onboarding and deserves the most design effort.
+**Gmail setup guide** (the default path): turn on two-step verification, create an app password, copy the 16-character code, paste it into the app. Each step has a screenshot and a link to the right Google page. This is the highest-friction part of onboarding and deserves the most design effort. The code can be pasted with its spaces.
+
+**What a real Gmail account does** (the owner's check of 31 December 2026, [#117](https://github.com/MitchCroft/Unlisted/issues/117)): sending works on ports 587 and 465, and replies are found in the inbox and in spam without a setting for folders. With a wrong password, Gmail hangs up on port 587, and no refusal could be seen. Port 465 was not tried with a wrong one. So when a mail server hangs up right after it got the password, the app names a wrong password as the most likely reason, and does not claim it. If the server had refused one way to sign in before that, the app says that the password was not accepted. Letters from a new account can land in spam ([#433](https://github.com/MitchCroft/Unlisted/issues/433)).
 
 **Unsupported:** Outlook.com, Hotmail and Live over SMTP and IMAP (Microsoft allows only its own sign-in). The wizard shows a plain explanation and offers three choices: use a different address, create a free Gmail address for this purpose, or use the manual send page. Upstream’s Microsoft Graph mode needs an app registration of the person’s own, so it is left to advanced users and to the later OAuth extension.
 
@@ -959,7 +961,7 @@ Run these in a scratch folder, with a test mail server, before any app code is w
 - [x] Confirm what `auto`, `auto --send` and `send` do with queued answers. They send the whole queue, answers included, and nothing selects items. The app needs its own pause rule or an upstream option.
 - [x] Run two `FDB_HOME` folders concurrently and confirm no cross-effects. A lock held on one folder did not delay the other.
 - [x] Find where reply text is stored. It is not stored; `reply` reads a file or pasted text.
-- [ ] Test Gmail with an app password: SMTP on 465 and 587, IMAP login, which folders are read, and observed sending limits.
+- [x] Test Gmail with an app password: SMTP on 465 and 587, IMAP login, and which folders are read. Done by the owner on 31 December 2026 (#117). No sending limit was reached.
 - [x] Finish the failure modes. Dead address and refused letters are done (`form` or `bounced`, other letters continue). An interrupted batch is done too (one letter can go twice). A wrong password or a server that is down changes nothing.
 - [x] Record every network destination. Done per command with outside network blocked: only `cppa.ca.gov`, PyPI, Have I Been Pwned, broker form pages and the mail servers.
 - [x] Check performance and file size with several hundred requests. 719 requests gave a 2.0 MB state file, 10 ms saves and 0.2 s `status`.
