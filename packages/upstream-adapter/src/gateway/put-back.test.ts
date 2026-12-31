@@ -230,7 +230,8 @@ describe('[failure-contract] a folder that somebody changes during a mailbox che
   it('is not checked when it has another record than the one that upstream left', async () => {
     const runs = new RecordingRuns();
     const scripted = checkThat(cutShort, DONE, {}, runs);
-    const other = bytesOf(scripted).replace('{', '{ ');
+    // The same requests, and yet not the bytes that upstream left.
+    const other = `${bytesOf(scripted)} `;
     const ended = runs.ended.bind(runs);
     runs.ended = (...told) => {
       ended(...told);
