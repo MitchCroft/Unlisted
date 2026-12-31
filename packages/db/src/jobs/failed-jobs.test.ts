@@ -7,6 +7,7 @@ import {
   asJobId,
   type Actor,
   type EventsParts,
+  type JobFailure,
   type JobHandler,
   type JobRepository,
 } from '@unlisted/core';
@@ -140,6 +141,39 @@ describe.each(DIALECTS)('[notify-dedup] a job that failed, on %s', (_name, datab
       );
       expect(messages).toHaveLength(7);
       expect(sent).toHaveLength(7);
+    });
+  });
+
+  it('[isolation-rule-6] leaves nothing of what a handler said in the database but a word from the list', async () => {
+    await withTwo(async (one, _two, jobs) => {
+      const text = 'marker: Dear Ann, ann@example.org';
+      await jobs.add(waitingJob('job-1', ann));
+      await jobs.add(waitingJob('job-2', ben));
+      const logger = new RecordingLogger();
+      const saysTooMuch: JobHandler = {
+        run: ({ personId }) =>
+          personId === ann
+            ? Promise.resolve({ outcome: 'failed', failure: text as JobFailure })
+            : Promise.reject(Object.assign(new Error(text), { failure: text })),
+      };
+      const runner = runnerOn(one, saysTooMuch, LIMITS, logger);
+      runner.start();
+      await expect.poll(async () => (await messagesOf(one)).length, { timeout: 20_000 }).toBe(2);
+      await allTold(jobs);
+      expect(await runner.stop()).toBe(true);
+      // The columns as they are: what reads them would hide a wrong word.
+      const { job, event } = one.schema;
+      const stored = {
+        jobs: await one.db.select().from(job),
+        events: await one.db.select().from(event),
+      };
+      expect(stored.jobs.map(({ failure }) => failure)).toEqual(['other', 'other']);
+      expect(stored.events.map(({ payload }) => payload)).toEqual([
+        { reason: 'other' },
+        { reason: 'other' },
+      ]);
+      expect(JSON.stringify(stored)).not.toContain('marker');
+      expect(logger.contains('marker')).toBe(false);
     });
   });
 
