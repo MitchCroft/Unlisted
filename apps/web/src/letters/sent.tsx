@@ -245,8 +245,6 @@ function OneSent(props: {
           ) : (
             <WholeLetter
               letter={{ ...line, text }}
-              // The address of today would be wrong for one that went from elsewhere.
-              from={how === 'mail' ? person : undefined}
               sentAt={at === undefined ? texts.noDay : withYear(new Date(at))}
               marks={marks}
               told={person?.details}

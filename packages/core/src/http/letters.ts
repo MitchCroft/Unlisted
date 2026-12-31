@@ -1,7 +1,7 @@
 import type { SendResult, WaitingLetter } from '../ports/upstream.js';
 import type { ProblemCode } from '../problems/problems.js';
 import type { LeftToday } from '../sending/daily-limit.js';
-import { ANSWERS, type SendStop } from '../sending/sending.js';
+import { ANSWERS, type Said, type SendStop } from '../sending/sending.js';
 import type { LetterAction } from '../sending/undone-decisions.js';
 import type { RunAnswer } from './requests.js';
 import { route, type IsoTime } from './route.js';
@@ -95,6 +95,11 @@ export interface RefusedLetter extends NamedLetter {
   readonly fingerprint: string;
 }
 
+/** One that somebody says went, and what exactly they said. */
+export interface SaidToHaveGone extends NamedLetter {
+  readonly said: Extract<Said, 'went' | 'count-as-sent' | 'close-anyway'>;
+}
+
 /** The last time that somebody pressed "Send". */
 export type Sending =
   | { readonly state: 'none' }
@@ -117,6 +122,16 @@ export interface SendingEnded {
   /** Undefined when that cannot be read. */
   readonly at: IsoTime | undefined;
   readonly went: readonly NamedLetter[];
+  /**
+   * Those of `went` of which only somebody said so. The mail server took all others of `went`. After
+   * `count-as-sent` and `close-anyway`, nobody knows whether the company got it.
+   */
+  readonly saidToHaveGone?: readonly SaidToHaveGone[];
+  /**
+   * How many letters this send was about, without those that were set aside. When the lists here name fewer,
+   * the others did not go with it and do not wait any more: they were sent by hand, set aside or taken out.
+   */
+  readonly of?: number;
   readonly notDelivered: readonly NamedLetter[];
   /** Those of `notDelivered` whose address may well be right. */
   readonly doubtful: readonly NamedLetter[];
@@ -146,9 +161,9 @@ export interface SendingEnded {
   readonly open: readonly (NamedLetter & { readonly said: 'nothing' | 'cannot-tell' })[];
   /**
    * Somebody has said that these went, and the removal tool does not know it yet. Nothing is sent before it
-   * does.
+   * does. Try it again with the same `said`.
    */
-  readonly toTell: readonly NamedLetter[];
+  readonly toTell: readonly (NamedLetter & Partial<Pick<SaidToHaveGone, 'said'>>)[];
   /**
    * No job is telling it any more, so it did not work. Offer to try it again, with the same answer as before,
    * or to close the question with `close-anyway`. The letter then comes up for review again.
@@ -156,6 +171,12 @@ export interface SendingEnded {
   readonly canCloseAnyway: boolean;
   readonly mayHaveGone: SendResult['mayHaveGone'];
 }
+
+/** What a press on "Send" gets. */
+export type SendAnswer = Sending & {
+  /** Letters were on their way already, so this press sent nothing. They can be others than those shown. */
+  readonly startedBefore?: true;
+};
 
 export interface SentLetterAnswer extends LetterName, Pick<WaitingLetter, 'kind' | 'text'> {
   /** Undefined where the app was not there when it went. */
@@ -206,7 +227,7 @@ export const letterRoutes = {
    * those with `byHandOnly`, which the page shows apart. If anything is different by now, nothing goes. A
    * second press starts nothing, and gets the same answer.
    */
-  sendLetters: route<Sending>()({
+  sendLetters: route<SendAnswer>()({
     method: 'POST',
     url: '/api/people/:personId/letters/send',
     access: { person: 'manage' },

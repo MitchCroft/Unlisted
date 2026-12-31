@@ -2,7 +2,17 @@ import type { ReactElement } from 'react';
 import type { NamedLetter, Sending } from '@unlisted/core';
 import { partOf } from '../letters/letters.js';
 import { pageOf } from '../navigation/people.js';
-import { AppLink, Buttons, PageTitle, Progress, Row, Rows, SmallText, Words } from '../ui/index.js';
+import {
+  AppLink,
+  Buttons,
+  Note,
+  PageTitle,
+  Progress,
+  Row,
+  Rows,
+  SmallText,
+  Words,
+} from '../ui/index.js';
 import { texts } from './texts.js';
 
 type OnItsWay = Extract<Sending, { state: 'waiting' | 'running' }>;
@@ -12,14 +22,17 @@ export function GoingList(props: {
   readonly now: OnItsWay;
   /** What this page has sent. Undefined when it was opened later: then only those that went are known. */
   readonly approved: readonly NamedLetter[] | undefined;
+  /** They were on their way already when somebody pressed "Send" here. */
+  readonly isOther: boolean;
   readonly hasNoConnection: boolean;
 }): ReactElement {
-  const { now, approved, hasNoConnection } = props;
+  const { now, approved, isOther, hasNoConnection } = props;
   const gone = new Set(now.went.map(partOf));
   const others = (approved ?? []).filter((letter) => !gone.has(partOf(letter)));
   return (
     <>
       <PageTitle>{texts.sending(now.of)}</PageTitle>
+      {isOther ? <Note>{texts.wasOnItsWay}</Note> : null}
       <Progress label={texts.progress} done={now.went.length} of={now.of} />
       <p role="status">{texts.haveGone(now.went.length, now.of)}</p>
       {hasNoConnection ? <SmallText>{texts.noConnection}</SmallText> : null}

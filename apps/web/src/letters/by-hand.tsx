@@ -1,4 +1,4 @@
-import { useContext, useState, type ReactElement } from 'react';
+import { useContext, type ReactElement } from 'react';
 import { ROUTES, type LettersToCheck, type WaitingLetterAnswer } from '@unlisted/core';
 import { useAccount, useAskAbout } from '../navigation/account.js';
 import { pageOf } from '../navigation/people.js';
@@ -14,6 +14,7 @@ import {
   Said,
   SmallText,
   useNarrow,
+  useSaid,
 } from '../ui/index.js';
 import { ByHandSteps } from './by-hand-steps.js';
 import { didNotWorkText, partOf } from './letters.js';
@@ -30,7 +31,7 @@ export function LettersByHand(props: {
   const narrow = useNarrow();
   const { peopleChanged } = useAccount();
   const loaded = useAnswer(ROUTES.letters, useAskAbout(personId));
-  const [said, setSaid] = useState<string>();
+  const [said, say] = useSaid();
   const list = loaded.state === 'there' ? loaded.answer : undefined;
   const { only, others } = inTwo(list);
   const count = only.length + others.length;
@@ -108,7 +109,7 @@ export function LettersByHand(props: {
                   personId={personId}
                   letter={letter}
                   onSent={() => {
-                    setSaid(texts.noted(letter.company));
+                    say(texts.noted(letter.company));
                     openPage?.(pageOf.lettersByHand(personId));
                     again();
                     peopleChanged();

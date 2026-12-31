@@ -169,8 +169,18 @@
 /* The list, and below it what stays in sight */
 .ui-list-side {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto auto;
   min-height: 0;
+}
+/* Above what stays in sight, whatever its height is */
+.ui-list-side > .ui-said {
+  position: relative;
+  z-index: 15;
+  height: 0;
+}
+.ui-list-side > .ui-said > div {
+  position: absolute;
+  bottom: 12px;
 }
 .ui-list-foot {
   padding: 13px 20px 15px;

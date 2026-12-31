@@ -4,6 +4,7 @@ import {
   type MayGoToday,
   type NamedLetter,
   type RefusedLetter,
+  type SaidToHaveGone,
   type SendingEnded,
   type WaitingLetterAnswer,
 } from '@unlisted/core';
@@ -19,6 +20,24 @@ export const identityOf = (
 /** Those that "Send" is about, in the order of the list. The others go only by hand. */
 export const toCheck = (letters: LettersToCheck['letters']): readonly WaitingLetterAnswer[] =>
   KINDS.flatMap((kind) => letters.filter((letter) => letter.kind === kind && !letter.byHandOnly));
+
+/** What somebody set aside on this page: the name of each letter, and the words that it had then. */
+export type Aside = ReadonlyMap<string, string>;
+
+/** One that says something else by now stays set aside, because nobody has said that it may go. */
+export const asideIn = (aside: Aside, letters: LettersToCheck['letters']): ReadonlySet<string> =>
+  new Set(letters.filter((letter) => aside.has(partOf(letter))).map(identityOf));
+
+/** Those that somebody set aside with other words. */
+export const rewordedIn = (aside: Aside, letters: LettersToCheck['letters']): ReadonlySet<string> =>
+  new Set(
+    letters
+      .filter((letter) => {
+        const words = aside.get(partOf(letter));
+        return words !== undefined && words !== letter.fingerprint;
+      })
+      .map(identityOf),
+  );
 
 export interface Plan {
   /** Every letter that was not set aside. All of them are approved together. */
@@ -93,6 +112,8 @@ export interface Ending {
   /** Every letter that was to go. */
   readonly all: number;
   readonly waits: number;
+  /** Did not go, and do not wait any more. The server does not name them. */
+  readonly elsewhere: number;
   /** Above the list. */
   readonly title: string;
   /** Above what to do now. */
@@ -104,50 +125,82 @@ export interface Ending {
   readonly reasonTitle: string;
 }
 
-/** How a send ended, in words. It says "went" only for those of which the server says so. */
+/** Somebody could not tell whether these went, or closed the question. They count as sent. */
+export const onlyCounted = ({ saidToHaveGone = [] }: SendingEnded): readonly SaidToHaveGone[] =>
+  saidToHaveGone.filter(({ said }) => said !== 'went');
+
+/**
+ * How a send ended, in words. It says "went" only for those of which the server says so, and that the mail
+ * server took every letter only when it took all that were to go.
+ */
 export function endingOf(ended: SendingEnded): Ending {
   const { notDelivered, open, refused, refusedWhenAsked, stillWait, stopped, toTell } = ended;
-  const went = ended.went.length;
+  const counted = onlyCounted(ended).length;
+  const went = ended.went.length - counted;
+  const asSaid = (ended.saidToHaveGone ?? []).length - counted;
   const waits = refused.length + refusedWhenAsked.length + stillWait.length;
   const doubts = open.length + toTell.length;
-  const all = went + waits + doubts + notDelivered.length;
+  const known = ended.went.length + waits + doubts + notDelivered.length;
+  const all = Math.max(ended.of ?? known, known);
+  const elsewhere = all - known;
+  const didNotGo = waits + notDelivered.length + elsewhere;
   const reason = stopped && stopTextOf(stopped.why);
-  const everythingWent = went === all && stopped === undefined;
-  const nothingWent = went === 0 && doubts === 0 && notDelivered.length === 0;
+  // Without the number from the server, some can be missing.
+  const serverTookAll = ended.of !== undefined && went === all && asSaid === 0;
+  const nothingWent = ended.went.length === 0 && doubts === 0 && notDelivered.length === 0;
+  const isEveryOneWaiting = waits === all;
+  const more = [
+    ...(asSaid === 0 ? [] : [texts.asSaid(asSaid)]),
+    ...(counted === 0 ? [] : [texts.onlyCounted(counted)]),
+    ...(toTell.length === 0 ? [] : [texts.beingNoted(toTell.length)]),
+    ...(elsewhere === 0 ? [] : [texts.elsewhere(elsewhere)]),
+  ];
+  const lead = (...first: readonly string[]) => [...first, ...more].join(' ');
   const says = (): Pick<Ending, 'headline' | 'lead' | 'reasonTitle'> => {
     const reasonTitle = reason?.title ?? '';
-    if (everythingWent) {
+    if (serverTookAll && reason === undefined) {
       return { headline: texts.wentTitle(went), lead: texts.wentLead(went), reasonTitle };
     }
     if (nothingWent && reason !== undefined) {
+      const still = waits === 0 ? [] : [texts.someWait(waits)];
       return NOTHING_FIRST.has(stopped?.why ?? '')
-        ? { headline: texts.nothingWent, lead: texts.nothingLead(waits), reasonTitle }
-        : { headline: reason.title, lead: texts.soNothing(waits), reasonTitle: texts.aboutStop };
+        ? {
+            headline: isEveryOneWaiting ? texts.nothingWent : texts.noneWent,
+            lead: isEveryOneWaiting ? texts.nothingLead(waits) : lead(...still, texts.notAgain),
+            reasonTitle,
+          }
+        : {
+            headline: reason.title,
+            lead: isEveryOneWaiting ? texts.soNothing(waits) : lead(texts.soNone, ...still),
+            reasonTitle: texts.aboutStop,
+          };
     }
     if (reason !== undefined || open.length > 0) {
-      return { headline: texts.halfway, lead: texts.sums(went, waits, open.length), reasonTitle };
+      const sums = texts.sums(went, waits, open.length);
+      return { headline: texts.halfway, lead: lead(sums), reasonTitle };
     }
-    return {
-      headline: texts.didNotGo(all - went),
-      lead: texts.othersWent(went),
-      reasonTitle,
-    };
+    if (didNotGo > 0) {
+      const others = doubts + counted === 0 ? texts.othersWent(went) : texts.theseWent(went);
+      return { headline: texts.didNotGo(didNotGo), lead: lead(others), reasonTitle };
+    }
+    return { headline: title, lead: lead(), reasonTitle };
   };
-  return {
-    all,
-    waits,
-    title:
-      went === 0
-        ? open.length > 0
-          ? texts.notSaid
-          : toTell.length > 0
-            ? texts.lastTime
-            : texts.noneWent
+  const title =
+    went === 0
+      ? open.length > 0
+        ? texts.notSaid
+        : toTell.length + counted > 0
+          ? texts.lastTime
+          : texts.noneWent
+      : serverTookAll
+        ? texts.allWent(went)
         : went === all
-          ? texts.allWent(went)
-          : texts.someWent(went, all),
+          ? texts.onlyWent(went)
+          : texts.someWent(went, all);
+  return {
+    ...{ all, waits, elsewhere, title },
     ...says(),
-    everythingWent,
+    everythingWent: went === all && stopped === undefined,
     reason,
   };
 }

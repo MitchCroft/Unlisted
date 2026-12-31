@@ -23,8 +23,8 @@ export function WholeLetter(props: {
     readonly law?: string | undefined;
     readonly text: string;
   };
-  /** Undefined where nobody knows from which address it went. */
-  readonly from: PersonAnswer | undefined;
+  /** Only for one that waits. Of one that went, nobody knows from which address: today's can be another. */
+  readonly from?: PersonAnswer;
   readonly sentAt?: string | undefined;
   readonly marks: boolean;
   readonly told: PersonAnswer['details'];

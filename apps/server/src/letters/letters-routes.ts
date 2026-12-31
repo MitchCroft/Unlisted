@@ -56,7 +56,11 @@ export function installLettersRoutes(
       sendAllTheSame: sendAllTheSame ?? false,
     });
     if (!result.ok) return no(reply, result);
-    return answer(reply, await letterAnswers.sending(actor, personId, wentSoFar));
+    const now = await letterAnswers.sending(actor, personId, wentSoFar);
+    return answer(
+      reply,
+      now.ok && result.startedBefore ? { ok: true, answer: { ...now.answer, ...BEFORE } } : now,
+    );
   });
 
   addRoute(app, ROUTES.sayWhatWent, async ({ actor, personId, body, reply }) => {
@@ -79,6 +83,8 @@ export function installLettersRoutes(
     run(reply, await letterDecisions.takeOutNotChosen(actor, personId)),
   );
 }
+
+const BEFORE = { startedBefore: true } as const;
 
 const asLetterId = ({ followUp, ref }: LetterName): LetterId => ({
   ref: asRequestRef(ref),

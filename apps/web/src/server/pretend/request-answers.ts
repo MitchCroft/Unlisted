@@ -1,8 +1,10 @@
 import type {
   Bucket,
   LetterName,
+  NamedLetter,
   RequestLine,
   RunAnswer,
+  SaidToHaveGone,
   SendingEnded,
   SentLine,
   WhatToDo,
@@ -227,7 +229,7 @@ export const requestAnswers: Answers<
 
   sendLetters: ({ world, of, asks: { body } }) => {
     // A second press starts nothing.
-    if (of.sending.state === 'running') return of.sending;
+    if (of.sending.state === 'running') return { ...of.sending, startedBefore: true };
     const why = whyNotSend(of);
     if (why === 'only-the-owner') throw refuse(why, 403);
     if (why === 'no-consent') throw refuse(why);
@@ -294,17 +296,25 @@ export const requestAnswers: Answers<
         toTell: [],
         canCloseAnyway: false,
         mayHaveGone: 'none',
+        saidToHaveGone: [],
+        of: of.sending.of,
         ...result,
       };
+      of.answers = [];
     } else if (of.sending.state === 'ended' && of.sending.toTell.length > 0) {
       const { toTell, went } = of.sending;
       if (of.cannotBeTold === true) of.sending = { ...of.sending, canCloseAnyway: true };
       else {
         takeOut(of, toTell);
-        of.sending = { ...of.sending, went: [...went, ...toTell], toTell: [] };
+        of.sending = {
+          ...of.sending,
+          went: [...went, ...toTell],
+          saidToHaveGone: answersAbout(of, [...went, ...toTell]),
+          toTell: [],
+        };
       }
     }
-    return of.sending;
+    return onlyWaiting(of);
   },
 
   sayWhatWent: ({ world, of, asks: { body } }) => {
@@ -315,7 +325,8 @@ export const requestAnswers: Answers<
     // Said once more about one that the removal tool still has to be told of, it is only tried again.
     if ((said === 'went' || said === 'count-as-sent') && toTell.some(isNamed)) {
       start(world, of, 'act');
-      of.sending = { ...of.sending, canCloseAnyway: false };
+      note(of, toTell.filter(isNamed), said);
+      of.sending = { ...of.sending, toTell: answersAbout(of, toTell), canCloseAnyway: false };
       return of.sending;
     }
     const about = said === 'close-anyway' ? toTell.filter(isNamed) : open.filter(isNamed);
@@ -337,7 +348,12 @@ export const requestAnswers: Answers<
       case 'went':
       case 'count-as-sent':
         start(world, of, 'act');
-        of.sending = { ...of.sending, open: others, toTell: [...toTell, ...names] };
+        note(of, names, said);
+        of.sending = {
+          ...of.sending,
+          open: others,
+          toTell: answersAbout(of, [...toTell, ...names]),
+        };
         break;
       case 'did-not-go':
       case 'send-again':
@@ -345,8 +361,11 @@ export const requestAnswers: Answers<
         break;
       case 'close-anyway':
         of.mayArriveTwice = [...(of.mayArriveTwice ?? []), ...names];
+        note(of, names, said);
         of.sending = {
           ...of.sending,
+          went: [...of.sending.went, ...names],
+          saidToHaveGone: answersAbout(of, [...of.sending.went, ...names]),
           toTell: toTell.filter((letter) => !isNamed(letter)),
           canCloseAnyway: toTell.length > names.length,
         };
@@ -449,6 +468,32 @@ export const requestAnswers: Answers<
     return start(world, of, 'act');
   },
 };
+
+function note(
+  of: PersonWorld,
+  letters: readonly NamedLetter[],
+  said: SaidToHaveGone['said'],
+): void {
+  const others = (of.answers ?? []).filter((one) => !isAmong(letters, one));
+  of.answers = [...others, ...letters.map((letter) => ({ ...nameOf(letter), said }))];
+}
+const answersAbout = (
+  { answers = [] }: PersonWorld,
+  letters: readonly LetterName[],
+): readonly SaidToHaveGone[] => answers.filter((one) => isAmong(letters, one));
+
+/** The last send, without the letters that somebody has taken out since. */
+function onlyWaiting({ letters, sending }: PersonWorld): PersonWorld['sending'] {
+  if (sending.state !== 'ended') return sending;
+  const { refused, refusedWhenAsked, stillWait } = sending;
+  const waits = (one: LetterName) => isAmong(letters, one);
+  return {
+    ...sending,
+    refused: refused.filter(waits),
+    refusedWhenAsked: refusedWhenAsked.filter(waits),
+    stillWait: stillWait.filter(waits),
+  };
+}
 
 const FOLDER_BEHIND = {
   why: 'folder-behind',

@@ -12,23 +12,25 @@ import { LeadsTo } from '../navigation/planned.js';
 import { AppLink, Button, Buttons, Note, Row, RowGroup } from '../ui/index.js';
 import { HeldBack } from './send-question.js';
 import { identityOf, kindTexts, type Plan } from './plan.js';
-import { texts } from './texts.js';
+import { texts, whyNot } from './texts.js';
 
 /** Every letter that waits, by kind. A list of 700 is drawn whole, because all of them go together. */
 export const LetterRows = memo(function LetterRows(props: {
   readonly personId: string;
   readonly letters: readonly WaitingLetterAnswer[];
   readonly isAside: ReadonlySet<string>;
+  /** Those of `isAside` that say something else since. */
+  readonly isReworded: ReadonlySet<string>;
   /** What was there before the page looked again. Undefined while it has not. */
   readonly seen: ReadonlySet<string> | undefined;
   readonly notTaken: ReadonlySet<string>;
   /** The letter that is open. */
   readonly open: string | undefined;
 }): ReactElement {
-  const { personId, letters, isAside, seen, notTaken, open } = props;
+  const { personId, letters, isAside, isReworded, seen, notTaken, open } = props;
   const says = (letter: WaitingLetterAnswer): string | undefined => {
     const identity = identityOf(letter);
-    if (isAside.has(identity)) return texts.isAside;
+    if (isAside.has(identity)) return isReworded.has(identity) ? texts.isReworded : texts.isAside;
     const undone = didNotWorkText(letter);
     if (undone !== undefined) return undone.end;
     if (seen !== undefined && !seen.has(identity)) return texts.isNew;
@@ -94,12 +96,19 @@ export function ByHandRows(props: {
 
 const endOf = (end: string | undefined) => (end === undefined ? {} : { end });
 
+/** While the work is on hold, or something else has to be done first, the server would not do it. */
+const canSetAside = (why: WhyNotSend | undefined): boolean =>
+  why === undefined ||
+  ['no-consent', 'no-mailbox', 'mailbox-not-ready', 'folder-behind', 'not-chosen'].includes(why);
+
 /** Below the list: what goes, and the button, or why nothing can go and the way to repair it. */
 export function SendFoot(props: {
   readonly person: PersonLine;
   readonly details: PersonAnswer['details'];
   readonly list: LettersToCheck;
   readonly plan: Plan;
+  /** How many of those that are set aside say something else since. */
+  readonly reworded: number;
   /** Somebody has said that letters went, and what came of them says how far that is. */
   readonly hasToTell: boolean;
   /** What is missing before a send is being done. Undefined while nobody knows. */
@@ -108,15 +117,32 @@ export function SendFoot(props: {
   readonly onSee: () => void;
   readonly onTakeOut: () => void;
   readonly isTakingOut: boolean;
+  /** Sets all of them aside at once, without a send. */
+  readonly onSetAside: () => void;
+  readonly isSettingAside: boolean;
 }): ReactElement {
   const { person, details, list, plan, onSend, onSee, onTakeOut, isTakingOut } = props;
-  const { hasToTell, isAtWork } = props;
+  const { hasToTell, isAtWork, isSettingAside, onSetAside, reworded } = props;
   const { aside, firstTime, goes, stay, today } = plan;
   const { id } = person;
+  const isOut = stay.length === 0 && aside.length > 0;
+  // Only "Send" keeps what was set aside. Without a letter that goes, this does.
+  const setAside =
+    isOut && isOwner(person) && canSetAside(list.whyNotSend) ? (
+      <>
+        <strong>{texts.allAside(aside.length)}</strong>
+        <p>{texts.notKept}</p>
+        <Button look="main" size="big" wide disabled={isSettingAside} onClick={onSetAside}>
+          {isSettingAside
+            ? aside.length === 1
+              ? texts.settingOneAside
+              : texts.settingAside
+            : texts.asideAll(aside.length)}
+        </Button>
+      </>
+    ) : null;
+  const changed = reworded === 0 ? null : <p>{texts.reworded(reworded)}</p>;
   if (list.whyNotSend !== undefined) {
-    // A newer server can have a reason that this page does not know.
-    const known: Readonly<Record<string, string>> = texts.why;
-    const why = known[list.whyNotSend] ?? texts.whyUnknown;
     const ways: Partial<Record<WhyNotSend, ReactNode>> = {
       'on-hold': (
         <AppLink href={pageOf.overview(id)} className="ui-button">
@@ -169,9 +195,19 @@ export function SendFoot(props: {
     const way = isOwner(person) ? ways[list.whyNotSend] : undefined;
     return (
       <>
-        <strong>{why}</strong>
+        <strong>{whyNot(list.whyNotSend)}</strong>
         {more === undefined ? null : <p>{more}</p>}
         {way === undefined ? null : <Buttons>{way}</Buttons>}
+        {changed}
+        {setAside}
+      </>
+    );
+  }
+  if (setAside !== null) {
+    return (
+      <>
+        {changed}
+        {setAside}
       </>
     );
   }
@@ -179,6 +215,7 @@ export function SendFoot(props: {
   return (
     <>
       {aside.length === 0 ? null : <strong>{texts.aside(aside.length)}</strong>}
+      {changed}
       {held === 0 ? null : (
         <p>
           <HeldBack plan={plan} limit={list.today.limit} />

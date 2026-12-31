@@ -12,6 +12,8 @@ const NAMED = 5;
 /** The last question before letters go: how many, to whom, what that tells, and that nobody can stop it. */
 export function SendQuestion(props: {
   readonly plan: Plan;
+  /** How many of those that are set aside say something else since. */
+  readonly reworded: number;
   readonly today: LettersToCheck['today'];
   readonly person: PersonAnswer;
   /** Without asking the mail server first. */
@@ -20,7 +22,7 @@ export function SendQuestion(props: {
   readonly onYes: () => void;
   readonly onClose: () => void;
 }): ReactElement {
-  const { plan, today, person, allTheSame, busy, onYes, onClose } = props;
+  const { plan, reworded, today, person, allTheSame, busy, onYes, onClose } = props;
   const { aside, companies, firstTime, goes, kinds, stay } = plan;
   const { displayName, details } = person;
   const again = stay.filter(({ wentAlready }) => wentAlready !== undefined);
@@ -90,6 +92,7 @@ export function SendQuestion(props: {
                         .map(({ kind, company }) => texts.asideShort[kind](company))
                         .join(' ')}
                       {aside.length > NAMED ? ` ${texts.moreAside(aside.length - NAMED)}` : null}
+                      {reworded === 0 ? null : ` ${texts.reworded(reworded)}`}
                     </b>
                   ),
                 },

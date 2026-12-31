@@ -76,10 +76,13 @@ export type DecisionRefusal =
 type WhyNoJob = 'no_such_person' | 'letters-on-their-way' | 'open-question' | 'still-telling';
 
 export type Decided = { readonly ok: true } | DecisionRefusal;
+/** With `startedBefore`, letters were on their way already, and this press let none go. */
+export type Pressed = { readonly ok: true; readonly startedBefore?: true } | DecisionRefusal;
 export type Started = { readonly ok: true; readonly run: RunAnswer } | DecisionRefusal;
 
 /** As many as `RequestAnswers` shows. Those that wait or run are among the newest. */
 const MOST_RUNS = 100;
+const BEFORE = { ok: true, startedBefore: true } as const;
 const ON_THEIR_WAY = { ok: false, reason: 'letters-on-their-way' } as const;
 const LETTERS_CHANGED = { ok: false, reason: 'letters-changed' } as const;
 /** Takes out what is not chosen, and writes nothing new. */
@@ -103,13 +106,16 @@ export class LetterDecisions {
 
   constructor(private readonly parts: LetterDecisionsParts) {}
 
-  /** Lets exactly these letters go. `sending` then says how far they are, also after a second press. */
-  async send(actor: Actor, personId: PersonId, shown: WhatWasShown): Promise<Decided> {
+  /**
+   * Lets exactly these letters go. `sending` then says how far they are, also after a second press. That one
+   * can come from another page, where somebody has chosen other letters.
+   */
+  async send(actor: Actor, personId: PersonId, shown: WhatWasShown): Promise<Pressed> {
     const refusal = await this.unlessOwner(actor, personId);
     if (refusal !== undefined) return refusal;
     return this.turns.run(personId, async () => {
       // Before the limit: whoever pressed twice gets the answer of the first press.
-      if ((await lastSend(this.parts, personId)).isAtWork) return { ok: true };
+      if ((await lastSend(this.parts, personId)).isAtWork) return BEFORE;
       const answer = await this.limited(this.sends, personId, async () => {
         const result = await this.parts.decide.approve(actor, personId, shown);
         if (result.ok) return { ok: true };
@@ -125,7 +131,7 @@ export class LetterDecisions {
         }
       });
       // Another process was faster. That is a second press too, and has not counted.
-      return !answer.ok && answer.reason === 'letters-on-their-way' ? { ok: true } : answer;
+      return !answer.ok && answer.reason === 'letters-on-their-way' ? BEFORE : answer;
     });
   }
 

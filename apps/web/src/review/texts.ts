@@ -51,6 +51,7 @@ export const texts = {
   noLettersWrong: 'If the place is wrong, change it in the details.',
   toDetails: 'Look at the details',
   isAside: 'Set aside',
+  isReworded: 'Set aside, new text',
   isNew: 'New since you looked',
   wentBefore: 'Went before',
   notTaken: 'Not taken last time',
@@ -66,6 +67,17 @@ export const texts = {
 
   // Below the list
   aside: (count: number) => `${letters(count)} ${count === 1 ? 'is' : 'are'} set aside.`,
+  reworded: (count: number) =>
+    count === 1
+      ? 'It says something else since you set it aside. It still does not go.'
+      : `${String(count)} of them say something else since you set them aside. They still do not go.`,
+  isRewordedTitle: 'It says something else now',
+  isRewordedText:
+    'You set it aside before that, so it still does not go. Read it, and decide again.',
+  allAside: (count: number) =>
+    count === 1 ? 'The only letter is set aside.' : `All ${letters(count)} are set aside.`,
+  notKept:
+    'So there is nothing to send, and this is not saved yet. One press saves it, and nothing goes to anybody.',
   facts: (name: string, email: string) => `In ${name}’s name, from ${email}.`,
   firstTime: (count: number) =>
     `${companies(count)} ${count === 1 ? 'gets' : 'get'} these details for the first time.`,
@@ -120,7 +132,12 @@ export const texts = {
   goesAlong: 'It goes with the others when they are sent.',
   asideNow: 'Set it aside…',
   asideNotOne: 'It was not set aside this time either',
-  saidAsideNow: (names: string) => `${names} is set aside.`,
+  saidAsideNow: (names: readonly string[]) =>
+    names.length === 1
+      ? `${names[0] ?? ''} is set aside.`
+      : names.length > 3
+        ? `${letters(names.length)} are set aside.`
+        : `${names.join(', ')} are set aside.`,
 
   // One letter
   letter: 'The letter',
@@ -205,12 +222,18 @@ export const texts = {
     `Somebody has said that they sent this letter themselves. If it goes now, ${name} may get it twice.`,
   ifYouSentIt: 'If you sent it, go back, open it, and press “I sent it” beside the letter.',
   arriveTwiceNo: 'If you leave it out:',
+  thenOthers: (count: number) =>
+    `This is the last question. As soon as you answer it, the other ${count === 1 ? 'letter goes' : `${String(count)} letters go`}.`,
+  noTwiceOthers: (count: number) =>
+    `Leave it out, and send the other ${count === 1 ? 'one' : String(count)}`,
   yesTwice: 'Send it, even if it arrives twice',
   noTwice: 'Leave it out',
   ofSeveral: (at: number, count: number) => `Question ${String(at)} of ${String(count)}.`,
 
   // When it did not go
   nothingSent: 'Nothing was sent',
+  isOnItsWay:
+    'Your press is on its way already, so letters can go. This page shows what comes of it.',
   notKnownSent: 'Unlisted does not know whether sending has begun',
   notKnownSentText: 'Open this page again in a moment before you press anything.',
   loadAgain: 'Look again',
@@ -223,10 +246,17 @@ export const texts = {
     `This letter was set aside or sent by somebody, and that did not work: ${what}. So it still waits. Look at it, then press Send again.`,
   changedSomeUndone: (count: number) =>
     `${letters(count)} still wait, because setting them aside or noting that somebody sent them did not work. They are marked in the list. Look at them, then press Send again.`,
+  changedAside: (what: string) =>
+    `One that you set aside says something else now: ${what}. It is still set aside.`,
+  changedSomeAside: (count: number) =>
+    `${letters(count)} that you set aside say something else now. They are still set aside.`,
+  thenAgain: 'Look at what is here, then press Send again.',
   changedElse:
     'A letter is not there any more, or the details, the agreement or the mailbox are not the same. This page shows it as it is now. Look at it, then press Send again.',
 
   // While they go
+  wasOnItsWay:
+    'These letters were on their way already when you pressed Send, so your press sent nothing. Somebody pressed before you, perhaps in another window, and these can be others than the ones you chose.',
   sending: (count: number) => `Sending ${letters(count)}`,
   progress: 'Letters that have gone',
   haveGone: (went: number, of: number) => `${String(went)} of ${String(of)} have gone`,
@@ -246,16 +276,16 @@ export const texts = {
   whatHappened: 'What happened, and what now',
   allWent: (count: number) => (count === 1 ? 'The letter went' : `All ${letters(count)} went`),
   someWent: (went: number, of: number) => `${String(went)} of ${letters(of)} went`,
+  onlyWent: (count: number) => `${letters(count)} went`,
   noneWent: 'No letter went',
   notSaid: 'Nobody knows whether they went',
-  when: (moment: string, email: string | undefined) =>
-    email === undefined ? moment : `${moment}, from ${email}`,
   group: {
     open: 'Nobody knows',
-    toTell: 'Went, as somebody said',
+    toTell: 'Being noted, as somebody said',
     notDelivered: 'Not delivered',
     refused: 'Not taken, still waits',
     stillWait: 'Still wait',
+    counted: 'Counted as sent',
     went: 'Went',
     setAside: 'Set aside',
   },
@@ -276,6 +306,25 @@ export const texts = {
     count === 0
       ? 'Nothing is sent again by itself.'
       : `The other ${count === 1 ? 'one' : String(count)} went. Nothing is sent again by itself.`,
+  theseWent: (count: number) =>
+    `${count === 0 ? 'No letter' : letters(count)} went. Nothing is sent again by itself.`,
+  asSaid: (count: number) =>
+    `Of ${letters(count)}, somebody said that ${count === 1 ? 'it' : 'they'} went.`,
+  onlyCounted: (count: number) =>
+    count === 1
+      ? '1 counts as sent, because somebody said so, and the company may never have got it.'
+      : `${String(count)} count as sent, because somebody said so, and the companies may never have got them.`,
+  beingNoted: (count: number) =>
+    `What somebody said about ${count === 1 ? 'one' : String(count)} is still being noted.`,
+  elsewhere: (count: number) =>
+    count === 1
+      ? '1 letter did not go with these, and does not wait any more: it was sent by hand, set aside or taken out.'
+      : `${letters(count)} did not go with these, and do not wait any more: they were sent by hand, set aside or taken out.`,
+  notNamed: (count: number) =>
+    `Not in this list: ${letters(count)} that did not go and ${count === 1 ? 'does' : 'do'} not wait any more.`,
+  someWait: (count: number) => `${wait(count)}.`,
+  notAgain: 'Nothing is sent again by itself.',
+  soNone: 'So nothing went.',
   halfway: 'Sending stopped halfway',
   sums: (went: number, waits: number, open: number) =>
     [
@@ -316,6 +365,7 @@ export const texts = {
   asideAllDone: 'They are set aside.',
   asideStayed: (names: string) =>
     `These say something else now, so they were not set aside: ${names}. Look at them once more.`,
+  asideNotOneYet: 'It was not set aside',
   asideNot: 'They were not set aside',
   tryLater: 'Try again in a moment.',
 
@@ -510,3 +560,9 @@ export const texts = {
     text: 'This page does not know the reason. Load it again, or ask your admin.',
   },
 } as const;
+
+/** A newer server can have a reason that this page does not know. */
+export const whyNot = (why: WhyNotSend): string => {
+  const known: Readonly<Record<string, string>> = texts.why;
+  return known[why] ?? texts.whyUnknown;
+};

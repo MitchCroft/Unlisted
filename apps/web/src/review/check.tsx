@@ -6,6 +6,7 @@ import {
   type NamedLetter,
   type PersonAnswer,
   type PersonLine,
+  type RefusedLetter,
   type RequestsAnswer,
   type Sending,
   type WaitingLetterAnswer,
@@ -35,19 +36,19 @@ import {
   OpenPage,
   PageTitle,
   Question,
-  Said,
   SmallText,
   useNarrow,
+  useSaid,
 } from '../ui/index.js';
 import { GoingList, GoingPane } from './going.js';
 import { ByHandRows, DamagedLetters, LetterRows, SendFoot } from './letter-list.js';
 import { LetterPane } from './letter-pane.js';
 import { OutcomeList, OutcomePane } from './outcome.js';
-import { identityOf, planOf, toCheck, within } from './plan.js';
+import { asideIn, identityOf, planOf, rewordedIn, toCheck, within, type Aside } from './plan.js';
 import { SendQuestion } from './send-question.js';
 import { StillWaits } from './still-waits.js';
 import { texts } from './texts.js';
-import { useSetAside } from './use-set-aside.js';
+import { NotSetAside, useSetAside } from './use-set-aside.js';
 
 /** What the page asks before it does something. */
 type Asking =
@@ -75,7 +76,15 @@ type Nothing =
   | { readonly why: 'not-known' }
   | { readonly why: 'refused'; readonly no: No; readonly title: string };
 
-const EMPTY: ReadonlySet<string> = new Set();
+const NONE_ASIDE: Aside = new Map();
+
+const alsoAside = (aside: Aside, letter: WaitingLetterAnswer): Aside =>
+  new Map(aside).set(partOf(letter), letter.fingerprint);
+
+const without = (aside: Aside, letters: readonly LetterName[]): Aside => {
+  const names = new Set(letters.map(partOf));
+  return new Map([...aside].filter(([name]) => !names.has(name)));
+};
 
 /** What the page waits for before letters can go, unless somebody has to do something first. */
 function awaitedWork(list: LettersToCheck, hasToTell: boolean): AwaitedWork | undefined {
@@ -217,13 +226,17 @@ function Whole(props: {
   const { peopleChanged } = useAccount();
   const { saving, save } = useSaving();
   const taking = useSaving();
-  const [isAside, setIsAside] = useState(EMPTY);
+  const [aside, setAsideHere] = useState(NONE_ASIDE);
   /** What was there before the page looked again. */
   const [seen, setSeen] = useState<ReadonlySet<string>>();
   const [marks, setMarks] = useState(true);
   const [asking, setAsking] = useState<Asking>();
   const [nothing, setNothing] = useState<Nothing>();
-  const [said, setSaid] = useState<string>();
+  const [words, setWords] = useSaid();
+  /** How often the page has said something, and for which list that counts. Undefined for any. */
+  const [told, setTold] = useState<{ readonly times: number; readonly of?: string }>({ times: 0 });
+  /** Letters that were on their way already when somebody pressed here. */
+  const [others, setOthers] = useState<string>();
   /** The send that this page has seen going. Its end is shown at once. */
   const [watched, setWatched] = useState<string>();
   const [approved, setApproved] = useState<readonly NamedLetter[]>();
@@ -276,9 +289,23 @@ function Whole(props: {
   });
 
   const letters = useMemo(() => toCheck(list.letters), [list]);
+  const isAside = useMemo(() => asideIn(aside, letters), [aside, letters]);
+  const isReworded = useMemo(() => rewordedIn(aside, letters), [aside, letters]);
   const plan = useMemo(() => planOf(list, isAside), [list, isAside]);
+  // Another one that comes later at the same place was never set aside.
+  const doneAside = (ended?.setAside ?? []).filter(
+    (one) => aside.has(partOf(one)) && !letters.some((it) => partOf(it) === partOf(one)),
+  );
+  if (doneAside.length > 0) setAsideHere(without(aside, doneAside));
+
+  // How many go is only true for the list that it was said about.
+  const stamp = JSON.stringify([list.listVersion, list.today]);
+  const said = told.of === undefined || told.of === stamp ? words : undefined;
+  const say = (says: string, of?: string) => {
+    setWords(says);
+    setTold({ times: told.times + 1, ...(of === undefined ? {} : { of }) });
+  };
   const owner = isOwner(line);
-  const email = person.details?.email;
   const refused = useMemo(
     () => new Set([...(ended?.refused ?? []), ...(ended?.refusedWhenAsked ?? [])].map(identityOf)),
     [ended],
@@ -297,19 +324,23 @@ function Whole(props: {
     await Promise.all([reload(), requests.state === 'there' ? requests.again() : undefined]);
     peopleChanged();
   };
-  const setAside = useSetAside(personId, async (done) => {
+  const onSetAside = async (done?: readonly RefusedLetter[]) => {
     if (done === undefined) return reload();
     toLetters();
     await hasFewer();
-    setSaid(texts.saidAsideNow(done.map(({ company }) => company).join(', ')));
-  });
+    setAsideHere((before) => without(before, done));
+    say(texts.saidAsideNow(done.map(({ company }) => company)));
+  };
+  const setAside = useSetAside(personId, onSetAside);
+  /** For the button below the list, so that what comes of it is said there. */
+  const setAllAside = useSetAside(personId, onSetAside);
   const byHandNow = useSentByHand({
     personId,
     onBegun: () => void reload(),
     onSent: async (one) => {
       toLetters();
       await hasFewer();
-      setSaid(letterTexts.noted(one.company));
+      say(letterTexts.noted(one.company));
     },
     onChanged: reload,
   });
@@ -321,22 +352,20 @@ function Whole(props: {
     await reload();
   });
   // Whoever pressed something here is told what came of that.
-  const isBusy = taking.saving || setAside.saving || byHandNow.saving;
+  const isBusy = taking.saving || setAside.saving || setAllAside.saving || byHandNow.saving;
   const isWaiting = awaited !== undefined;
-  /** What the page had said when it began to wait. */
-  const [before, setBefore] = useState<{ readonly said: string | undefined } | undefined>(
-    isWaiting ? { said } : undefined,
-  );
+  /** How often the page had said something when it began to wait. */
+  const [before, setBefore] = useState<number | undefined>(isWaiting ? told.times : undefined);
   if (isWaiting !== (before !== undefined)) {
-    setBefore(isWaiting ? { said } : undefined);
-    const isToldAlready = isBusy || nothing !== undefined || before?.said !== said;
-    if (!isWaiting && list.whyNotSend === undefined && !isToldAlready) setSaid(texts.isDoneNow);
+    setBefore(isWaiting ? told.times : undefined);
+    const isToldAlready = isBusy || nothing !== undefined || before !== told.times;
+    if (!isWaiting && list.whyNotSend === undefined && !isToldAlready) say(texts.isDoneNow);
   }
 
   /** Sends exactly what was on the page, with the values that came with it. */
   const send = (
     { list: shown, allTheSame }: Extract<Asking, { list: LettersToCheck }>,
-    aside: ReadonlySet<string>,
+    aside: Aside,
     twice: readonly LetterName[],
   ) => {
     save(async () => {
@@ -356,7 +385,8 @@ function Whole(props: {
       }
       const every = toCheck(shown.letters);
       const isTwice = new Set(twice.map(partOf));
-      const stay = every.filter((letter) => !aside.has(identityOf(letter)));
+      const isOut = asideIn(aside, every);
+      const stay = every.filter((letter) => !isOut.has(identityOf(letter)));
       const sent = await server.send(ROUTES.sendLetters, {
         params: { personId },
         body: {
@@ -365,13 +395,18 @@ function Whole(props: {
             ...asShown(letter),
             ...(isTwice.has(partOf(letter)) ? { mayArriveTwice: true } : {}),
           })),
-          setAside: every.filter((letter) => aside.has(identityOf(letter))).map(asShown),
+          setAside: every.filter((letter) => isOut.has(identityOf(letter))).map(asShown),
           ...(allTheSame ? { sendAllTheSame: true } : {}),
         },
       });
       if (sent.ok) {
-        if (sent.answer.state !== 'none') setWatched(sent.answer.id);
-        setApproved(stay);
+        const isOther = sent.answer.startedBefore === true;
+        if (sent.answer.state !== 'none') {
+          setWatched(sent.answer.id);
+          if (isOther) setOthers(sent.answer.id);
+        }
+        // Another page can have chosen other letters, and nobody knows here which.
+        setApproved(isOther ? undefined : stay);
         setSeen(undefined);
         setChosen(undefined);
         await again.sending();
@@ -396,7 +431,8 @@ function Whole(props: {
         }
         if (is.answer.state !== 'none' && is.answer.id !== before) {
           setWatched(is.answer.id);
-          setApproved(stay);
+          // It is most likely this one, and it can be one of another page.
+          setApproved(undefined);
           setChosen(undefined);
           await again.sending();
           setAsking(undefined);
@@ -426,7 +462,7 @@ function Whole(props: {
       const run = await follow(sent.answer);
       await lookAgain();
       if (run?.state === 'done') {
-        setSaid(done);
+        say(done);
         toLetters();
       } else {
         const no = {
@@ -448,34 +484,50 @@ function Whole(props: {
   };
 
   const putAside = (letter: WaitingLetterAnswer, is: boolean) => {
-    const next = new Set(isAside);
-    if (is) next.add(identityOf(letter));
-    else next.delete(identityOf(letter));
-    setIsAside(next);
-    const left = planOf(list, next).goes;
-    setSaid((is ? texts.saidAside : texts.saidBack)(letter.company, left));
+    const next = is ? alsoAside(aside, letter) : without(aside, [letter]);
+    setAsideHere(next);
+    const left = planOf(list, asideIn(next, list.letters)).goes;
+    say((is ? texts.saidAside : texts.saidBack)(letter.company, left), stamp);
   };
 
   if (shows === 'going' && isOn) {
     return (
-      <Columns
-        foot={null}
-        list={<GoingList now={sending} approved={approved} hasNoConnection={hasNoConnection} />}
-        pane={paneOf(personId, texts.aboutSending, texts.toLetters, false)}
-      >
-        <GoingPane personId={personId} now={sending} />
-      </Columns>
+      <>
+        <Columns
+          foot={null}
+          said={said}
+          list={
+            <GoingList
+              now={sending}
+              approved={approved}
+              isOther={others === sending.id}
+              hasNoConnection={hasNoConnection}
+            />
+          }
+          pane={paneOf(personId, texts.aboutSending, texts.toLetters, false)}
+        >
+          <GoingPane personId={personId} now={sending} />
+        </Columns>
+      </>
     );
   }
 
   const failed = (
-    <NothingSent
-      nothing={nothing}
-      letters={letters}
-      seen={seen}
-      isWaiting={isWaiting}
-      again={lookAgain}
-    />
+    <>
+      <NothingSent
+        nothing={nothing}
+        letters={letters}
+        isAside={isAside}
+        isReworded={isReworded}
+        seen={seen}
+        isWaiting={isWaiting}
+        again={lookAgain}
+      />
+      <NotSetAside
+        last={setAllAside.last}
+        title={setAllAside.last?.letters.length === 1 ? texts.asideNotOneYet : texts.asideNot}
+      />
+    </>
   );
 
   if (shows === 'outcome' && ended !== undefined) {
@@ -490,50 +542,54 @@ function Whole(props: {
       ...ended.setAside,
     ].find((one) => partOf(one) === open);
     return (
-      <Columns
-        foot={null}
-        list={
-          <>
-            <OutcomeList
-              personId={personId}
+      <>
+        <Columns
+          foot={null}
+          said={said}
+          list={
+            <>
+              <OutcomeList
+                personId={personId}
+                ended={ended}
+                isOther={others === ended.id}
+                open={letter === undefined ? undefined : open}
+                now={now}
+              />
+              {failed}
+            </>
+          }
+          pane={paneOf(personId, texts.whatHappened, texts.each, open !== undefined)}
+        >
+          {letter === undefined ? (
+            <OutcomePane
+              person={line}
               ended={ended}
-              email={email}
-              open={letter === undefined ? undefined : open}
+              isOther={others === ended.id}
+              list={list}
+              requests={requests.state === 'there' ? requests.answer.requests : undefined}
               now={now}
+              onLetters={toLetters}
+              onAllTheSame={() => {
+                toLetters();
+                setAsking({ what: 'send', list, allTheSame: true });
+              }}
+              onTakeOut={takeOut}
+              isTakingOut={taking.saving}
+              again={again.sending}
+              onChanged={hasFewer}
             />
-            {failed}
-          </>
-        }
-        pane={paneOf(personId, texts.whatHappened, texts.each, open !== undefined)}
-      >
-        {letter === undefined ? (
-          <OutcomePane
-            person={line}
-            ended={ended}
-            list={list}
-            requests={requests.state === 'there' ? requests.answer.requests : undefined}
-            now={now}
-            onLetters={toLetters}
-            onAllTheSame={() => {
-              toLetters();
-              setAsking({ what: 'send', list, allTheSame: true });
-            }}
-            onTakeOut={takeOut}
-            isTakingOut={taking.saving}
-            again={again.sending}
-            onChanged={hasFewer}
-          />
-        ) : (
-          <RequestPane
-            key={open}
-            person={line}
-            request={letter.ref}
-            company={letter.company}
-            now={now}
-            onChanged={() => void again.letters()}
-          />
-        )}
-      </Columns>
+          ) : (
+            <RequestPane
+              key={open}
+              person={line}
+              request={letter.ref}
+              company={letter.company}
+              now={now}
+              onChanged={() => void again.letters()}
+            />
+          )}
+        </Columns>
+      </>
     );
   }
 
@@ -556,28 +612,30 @@ function Whole(props: {
         </Button>
       </SmallText>
     );
-  const message = <Said>{said}</Said>;
 
   if (letters.length === 0) {
     return (
-      <Columns
-        foot={null}
-        list={
-          <>
-            <NoLetters list={list} line={line} requests={requests} />
-            {lastTime}
-            {failed}
-            <DamagedLetters count={list.damaged} />
-            {byHand}
-            {message}
-          </>
-        }
-      />
+      <>
+        <Columns
+          foot={null}
+          said={said}
+          list={
+            <>
+              <NoLetters list={list} line={line} requests={requests} />
+              {lastTime}
+              {failed}
+              <DamagedLetters count={list.damaged} />
+              {byHand}
+            </>
+          }
+        />
+      </>
     );
   }
   return (
     <>
       <Columns
+        said={said}
         list={
           <>
             <PageTitle lead={owner ? texts.lead : texts.leadHelper(line.displayName)}>
@@ -590,12 +648,12 @@ function Whole(props: {
               personId={personId}
               letters={letters}
               isAside={isAside}
+              isReworded={isReworded}
               seen={seen}
               notTaken={refused}
               open={letter === undefined ? undefined : partOf(letter)}
             />
             {byHand}
-            {message}
           </>
         }
         foot={
@@ -604,9 +662,11 @@ function Whole(props: {
             details={person.details}
             list={list}
             plan={plan}
+            reworded={isReworded.size}
             hasToTell={hasToTell}
             isAtWork={isAtWork}
             onSend={() => {
+              setWords();
               setNothing(undefined);
               setAsking({ what: 'send', list, allTheSame: false });
             }}
@@ -617,6 +677,11 @@ function Whole(props: {
             }}
             onTakeOut={takeOut}
             isTakingOut={taking.saving}
+            onSetAside={() => {
+              setWords();
+              setAllAside.ask(plan.aside);
+            }}
+            isSettingAside={setAllAside.saving}
           />
         }
         pane={paneOf(
@@ -641,12 +706,19 @@ function Whole(props: {
             marks={marks}
             onMarks={setMarks}
             isAside={isAside.has(identityOf(letter))}
+            isReworded={isReworded.has(identityOf(letter))}
             onAside={
-              // `StillWaits` has the button for one that could not be set aside.
-              owner && (letter.didNotWork !== 'set-aside' || isAside.has(identityOf(letter)))
+              // `StillWaits` has the button for one that could not be set aside. Once "Send" is pressed,
+              // it is too late to choose.
+              owner &&
+              !saving &&
+              (letter.didNotWork !== 'set-aside' || isAside.has(identityOf(letter)))
                 ? () => {
                     if (isAside.has(identityOf(letter))) putAside(letter, false);
-                    else setAsking({ what: 'aside', letter });
+                    else {
+                      setWords();
+                      setAsking({ what: 'aside', letter });
+                    }
                   }
                 : undefined
             }
@@ -662,6 +734,7 @@ function Whole(props: {
         )}
       </Columns>
       {setAside.question}
+      {setAllAside.question}
       {asking?.what === 'aside' ? (
         <Question
           title={texts.asideTitle(within(asking.letter))}
@@ -680,16 +753,18 @@ function Whole(props: {
       ) : null}
       {asking?.what === 'send' ? (
         <SendQuestion
-          plan={planOf(asking.list, isAside)}
+          plan={planOf(asking.list, asideIn(aside, asking.list.letters))}
+          reworded={rewordedIn(aside, asking.list.letters).size}
           today={asking.list.today}
           person={person}
           allTheSame={asking.allTheSame}
           busy={saving}
           onYes={() => {
-            send(asking, isAside, []);
+            send(asking, aside, []);
           }}
           onClose={() => {
             setAsking(undefined);
+            if (saving) say(texts.isOnItsWay);
           }}
         />
       ) : null}
@@ -697,25 +772,25 @@ function Whole(props: {
         <TwiceQuestion
           key={asking.at}
           asking={asking}
+          others={othersAfter(asking, aside)}
           busy={saving}
           onAnswer={(letter, isYes) => {
             const yes = isYes ? [...asking.yes, letter] : asking.yes;
             const no = asking.list.letters.find((one) => partOf(one) === partOf(letter));
-            const aside =
-              isYes || no === undefined ? isAside : new Set([...isAside, identityOf(no)]);
-            setIsAside(aside);
+            const next = isYes || no === undefined ? aside : alsoAside(aside, no);
+            setAsideHere(next);
             if (asking.at + 1 < asking.letters.length) {
               setAsking({ ...asking, at: asking.at + 1, yes });
-            } else if (planOf(asking.list, aside).stay.length === 0) {
+            } else if (planOf(asking.list, asideIn(next, asking.list.letters)).stay.length === 0) {
               setAsking(undefined);
-              setSaid(texts.nothingSent);
+              say(texts.nothingSent);
             } else {
-              send(asking, aside, yes);
+              send(asking, next, yes);
             }
           }}
           onClose={() => {
             setAsking(undefined);
-            setSaid(texts.nothingSent);
+            say(saving ? texts.isOnItsWay : texts.nothingSent);
           }}
         />
       ) : null}
@@ -723,14 +798,24 @@ function Whole(props: {
   );
 }
 
+/** How many go as soon as the last question is answered with "Leave it out". */
+function othersAfter({ at, letters, list }: Extract<Asking, { what: 'twice' }>, aside: Aside) {
+  const last = letters.at(-1);
+  if (last === undefined || at < letters.length - 1) return undefined;
+  const it = list.letters.find((one) => partOf(one) === partOf(last));
+  return planOf(list, asideIn(it === undefined ? aside : alsoAside(aside, it), list.letters)).goes;
+}
+
 /** Asks about one letter that somebody has said went. Each has a question of its own. */
 function TwiceQuestion(props: {
   readonly asking: Extract<Asking, { what: 'twice' }>;
+  /** Undefined while there are more questions. */
+  readonly others: number | undefined;
   readonly busy: boolean;
   readonly onAnswer: (letter: NamedLetter, isYes: boolean) => void;
   readonly onClose: () => void;
 }): ReactElement | null {
-  const { asking, busy, onAnswer, onClose } = props;
+  const { asking, others = 0, busy, onAnswer, onClose } = props;
   const letter = asking.letters[asking.at];
   if (letter === undefined) return null;
   const isByHand = asking.list.letters.some(
@@ -744,7 +829,7 @@ function TwiceQuestion(props: {
         onAnswer(letter, true);
       }}
       other={{
-        label: texts.noTwice,
+        label: others === 0 ? texts.noTwice : texts.noTwiceOthers(others),
         onPress: () => {
           onAnswer(letter, false);
         },
@@ -762,6 +847,7 @@ function TwiceQuestion(props: {
       <p>
         {texts.arriveTwiceNo} {texts.asideMeans[letter.kind](letter.company)}
       </p>
+      {others === 0 ? null : <p>{texts.thenOthers(others)}</p>}
     </Question>
   );
 }
@@ -769,12 +855,14 @@ function TwiceQuestion(props: {
 function NothingSent(props: {
   readonly nothing: Nothing | undefined;
   readonly letters: readonly WaitingLetterAnswer[];
+  readonly isAside: ReadonlySet<string>;
+  readonly isReworded: ReadonlySet<string>;
   readonly seen: ReadonlySet<string> | undefined;
   /** The page looks by itself whether something is done. */
   readonly isWaiting: boolean;
   readonly again: () => Promise<void>;
 }): ReactElement | null {
-  const { nothing, letters, seen, isWaiting, again } = props;
+  const { nothing, letters, isAside, isReworded, seen, isWaiting, again } = props;
   if (nothing === undefined) return null;
   if (nothing.why === 'refused' && nothing.no.error?.reason === 'still-telling') {
     return (
@@ -795,7 +883,10 @@ function NothingSent(props: {
       </Note>
     );
   }
-  const fresh = letters.filter((letter) => seen?.has(identityOf(letter)) === false);
+  const news = letters.filter((letter) => seen?.has(identityOf(letter)) === false);
+  const fresh = news.filter((letter) => !isAside.has(identityOf(letter)));
+  const reworded = news.filter((letter) => isReworded.has(identityOf(letter)));
+  const [firstReworded] = reworded;
   const [first] = fresh;
   const undone = letters.filter(
     (letter) => letter.didNotWork !== undefined && !nothing.undone.has(identityOf(letter)),
@@ -803,10 +894,19 @@ function NothingSent(props: {
   const [firstUndone] = undone;
   return (
     <Note kind="error" title={texts.changedTitle}>
+      {firstReworded === undefined ? null : (
+        <p>
+          {reworded.length === 1
+            ? texts.changedAside(within(firstReworded))
+            : texts.changedSomeAside(reworded.length)}
+        </p>
+      )}
       <p>
         {first === undefined
           ? firstUndone === undefined
-            ? texts.changedElse
+            ? firstReworded === undefined
+              ? texts.changedElse
+              : texts.thenAgain
             : undone.length === 1
               ? texts.changedUndone(within(firstUndone))
               : texts.changedSomeUndone(undone.length)

@@ -1,10 +1,19 @@
-import { useState, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import { ROUTES, type PersonLine, type RequestAnswer } from '@unlisted/core';
 import { useAccount } from '../navigation/account.js';
 import { useAnswer } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import { fullDay, longDay } from '../time/dates.js';
-import { Details, EventNotes, Facts, PageTitle, Said, Section, StatusLabel } from '../ui/index.js';
+import {
+  Details,
+  EventNotes,
+  Facts,
+  PageTitle,
+  Said,
+  Section,
+  StatusLabel,
+  useSaid,
+} from '../ui/index.js';
 import { notesIn } from './events.js';
 import { ReplyWords } from './reply.js';
 import { Timeline } from './timeline.js';
@@ -27,7 +36,7 @@ export function RequestPane(props: {
 }): ReactElement {
   const { person, request, company, now, onChanged } = props;
   const { peopleChanged } = useAccount();
-  const [said, setSaid] = useState<string>();
+  const [said, say] = useSaid();
   const loaded = useAnswer(ROUTES.request, { params: { personId: person.id, ref: request } });
   if (
     loaded.state === 'failed' &&
@@ -48,7 +57,7 @@ export function RequestPane(props: {
             request={answer}
             now={now}
             onChanged={(says) => {
-              setSaid(says);
+              say(says);
               if (loaded.state === 'there') void loaded.again();
               onChanged?.();
               peopleChanged();

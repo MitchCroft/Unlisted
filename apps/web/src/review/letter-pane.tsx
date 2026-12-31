@@ -19,12 +19,14 @@ export function LetterPane(props: {
   readonly marks: boolean;
   readonly onMarks: (marks: boolean) => void;
   readonly isAside: boolean;
+  /** It says something else than when it was set aside. */
+  readonly isReworded: boolean;
   /** Left out for somebody who may not decide about it. */
   readonly onAside: (() => void) | undefined;
   /** `StillWaits`. */
   readonly children?: ReactNode;
 }): ReactElement {
-  const { letter, person, at, count, onStep, marks, onMarks, isAside, onAside } = props;
+  const { letter, person, at, count, onStep, marks, onMarks, isAside, isReworded, onAside } = props;
   const { company, kind, wentAlready } = letter;
   return (
     <>
@@ -38,6 +40,11 @@ export function LetterPane(props: {
           <Button onClick={onAside}>{isAside ? texts.putBack : texts.setAside}</Button>
         )}
       </LetterTools>
+      {isReworded ? (
+        <Note kind="warning" title={texts.isRewordedTitle}>
+          <p>{texts.isRewordedText}</p>
+        </Note>
+      ) : null}
       {props.children}
       {wentAlready === undefined ? null : (
         <Note kind="warning">

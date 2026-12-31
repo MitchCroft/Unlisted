@@ -4,6 +4,7 @@ import { Question } from './dialog.js';
 import { TitleLevel } from './heading-level.js';
 import { Brand, Icon, type IconName } from './icon.js';
 import { useNarrow } from './narrow.js';
+import { Said } from './note.js';
 import { Row, Rows } from './rows.js';
 import { texts } from './texts.js';
 
@@ -206,13 +207,18 @@ export interface ColumnsProps {
    * can have one and has none now, so that the list stays the same and keeps the focus.
    */
   readonly foot?: ReactNode;
+  /**
+   * For a page with `foot`: a short message from `useSaid`. It stands above the foot, so that it never covers
+   * a button there, and on a phone it is in whichever of the two is shown.
+   */
+  readonly said?: string | undefined;
   /** What the pane shows. */
   readonly children?: ReactNode;
 }
 
 /** The content of a page: a list, and what is open beside it. A phone shows one of the two. */
 export function Columns(props: ColumnsProps): ReactElement {
-  const { list, width = 'normal', pane, foot, children } = props;
+  const { list, width = 'normal', pane, foot, said, children } = props;
   const narrow = useNarrow();
   const alone = narrow && pane?.open === true;
   return (
@@ -224,6 +230,7 @@ export function Columns(props: ColumnsProps): ReactElement {
       ) : (
         <div className="ui-list-side" hidden={alone}>
           <div className="ui-list">{list}</div>
+          <Said>{said}</Said>
           {foot === null ? null : <div className="ui-list-foot">{foot}</div>}
         </div>
       )}
@@ -238,6 +245,7 @@ export function Columns(props: ColumnsProps): ReactElement {
           <div className="ui-pane-inside">
             <TitleLevel value={alone ? 1 : 2}>{children}</TitleLevel>
           </div>
+          {foot !== undefined && narrow ? <Said>{said}</Said> : null}
         </section>
       )}
     </div>

@@ -16,6 +16,7 @@ import type {
   RequestAnswer,
   RequestLine,
   RunAnswer,
+  SaidToHaveGone,
   Sending,
   SendingEnded,
   SentLine,
@@ -66,6 +67,8 @@ export interface PersonWorld {
   /** The removal tool does not have the details of now. */
   folderBehind?: boolean;
   sending: Sending;
+  /** What somebody said about letters of the last send. */
+  answers?: readonly SaidToHaveGone[];
   sent: readonly SentLine[];
   requests: readonly RequestAnswer[];
   replies: readonly ReplyAnswer[];

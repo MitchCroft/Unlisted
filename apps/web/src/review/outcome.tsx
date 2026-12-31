@@ -23,17 +23,19 @@ import {
   Buttons,
   Card,
   Days,
+  Note,
   Outcome,
   PageTitle,
   Row,
   RowGroup,
+  SmallText,
   WithCode,
   Words,
   useNarrow,
   type IconName,
 } from '../ui/index.js';
-import { endingOf, kindTexts, stillThere, within } from './plan.js';
-import { texts } from './texts.js';
+import { endingOf, kindTexts, onlyCounted, stillThere, within } from './plan.js';
+import { texts, whyNot } from './texts.js';
 import { NotSetAside, useSetAside } from './use-set-aside.js';
 
 type Said = keyof typeof texts.noted;
@@ -44,6 +46,7 @@ const GROUPS: readonly (readonly [keyof typeof texts.group, IconName])[] = [
   ['notDelivered', 'warning'],
   ['refused', 'warning'],
   ['stillWait', 'waiting'],
+  ['counted', 'waiting'],
   ['went', 'check'],
   ['setAside', 'cross'],
 ];
@@ -52,15 +55,20 @@ const GROUPS: readonly (readonly [keyof typeof texts.group, IconName])[] = [
 export function OutcomeList(props: {
   readonly personId: string;
   readonly ended: SendingEnded;
-  readonly email: string | undefined;
+  /** It was on its way already when somebody pressed "Send" here. */
+  readonly isOther: boolean;
   readonly open: string | undefined;
   readonly now: Date;
 }): ReactElement {
-  const { personId, ended, email, open, now } = props;
+  const { personId, ended, isOther, open, now } = props;
   const narrow = useNarrow();
-  const { title } = endingOf(ended);
+  const { elsewhere, title } = endingOf(ended);
+  const counted = onlyCounted(ended);
+  const isCounted = new Set(counted.map(partOf));
   const groups: Readonly<Record<keyof typeof texts.group, readonly NamedLetter[]>> = {
     ...ended,
+    counted,
+    went: ended.went.filter((letter) => !isCounted.has(partOf(letter))),
     refused: [...ended.refusedWhenAsked, ...ended.refused],
   };
   return (
@@ -68,7 +76,7 @@ export function OutcomeList(props: {
       <PageTitle
         lead={
           <>
-            {ended.at === undefined ? null : texts.when(capital(moment(ended.at, now)), email)}
+            {ended.at === undefined ? null : capital(moment(ended.at, now))}
             {/* A phone shows one of the two, and a computer shows both. */}
             {narrow || open !== undefined ? (
               <>
@@ -83,6 +91,7 @@ export function OutcomeList(props: {
       >
         {title}
       </PageTitle>
+      {isOther ? <Note>{texts.wasOnItsWay}</Note> : null}
       {GROUPS.map(([name, icon]) => {
         const letters = groups[name];
         return letters.length === 0 ? null : (
@@ -111,6 +120,7 @@ export function OutcomeList(props: {
           </RowGroup>
         );
       })}
+      {elsewhere === 0 ? null : <SmallText>{texts.notNamed(elsewhere)}</SmallText>}
     </>
   );
 }
@@ -119,6 +129,8 @@ export function OutcomeList(props: {
 export function OutcomePane(props: {
   readonly person: PersonLine;
   readonly ended: SendingEnded;
+  /** As for `OutcomeList`. A phone shows only one of the two. */
+  readonly isOther: boolean;
   readonly list: LettersToCheck;
   /** Every request, for what comes next. Undefined while they are loading. */
   readonly requests: readonly RequestLine[] | undefined;
@@ -133,7 +145,8 @@ export function OutcomePane(props: {
   /** Letters were set aside, or that did not work. */
   readonly onChanged: () => Promise<unknown>;
 }): ReactElement {
-  const { person, ended, list, requests, now, onLetters, onAllTheSame } = props;
+  const { person, ended, isOther, list, requests, now, onLetters, onAllTheSame } = props;
+  const narrow = useNarrow();
   const { open, setAside, stopped, toTell } = ended;
   const ending = endingOf(ended);
   const owner = isOwner(person);
@@ -158,6 +171,7 @@ export function OutcomePane(props: {
   return (
     <>
       <PageTitle lead={lead}>{ending.headline}</PageTitle>
+      {isOther && narrow ? <Note>{texts.wasOnItsWay}</Note> : null}
       <div ref={place} tabIndex={-1}>
         <Outcome>{noted === undefined ? null : <p>{noted}</p>}</Outcome>
       </div>
@@ -208,7 +222,11 @@ export function OutcomePane(props: {
               <LeadsTo personId={person.id} page={pageOf.setUp} label={texts.agree} />
             </Buttons>
           ) : way === 'all-the-same' && waiting > 0 ? (
-            <Button onClick={onAllTheSame}>{texts.allTheSame}</Button>
+            list.whyNotSend === undefined ? (
+              <Button onClick={onAllTheSame}>{texts.allTheSame}</Button>
+            ) : (
+              <p>{whyNot(list.whyNotSend)}</p>
+            )
           ) : way === 'take-out' && list.whyNotSend === 'not-chosen' ? (
             <Button look="main" onClick={props.onTakeOut}>
               {props.isTakingOut ? texts.takingOut : texts.takeOut}
@@ -444,6 +462,7 @@ function OpenQuestion(
 /** Somebody has said that it went, and the removal tool has to learn it before anything else goes. */
 function Telling(
   props: Parameters<typeof useSaying>[0] & {
+    readonly letter: SendingEnded['toTell'][number];
     /** Nothing tells it any more. */
     readonly hasFailed: boolean;
   },
@@ -467,7 +486,7 @@ function Telling(
             look="main"
             disabled={saving}
             onClick={() => {
-              say('went');
+              say(letter.said ?? 'went');
             }}
           >
             {texts.tryAgain}
