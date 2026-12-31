@@ -45,8 +45,9 @@ async function saidBy(child: ChildProcess): Promise<unknown> {
   const done = new AbortController();
   const { signal } = done;
   const ended = async (): Promise<never> => {
-    if (child.exitCode === null && child.signalCode === null) await once(child, 'exit', { signal });
-    throw new Error(`A process ended early (${String(child.exitCode ?? child.signalCode)})`);
+    // Not 'exit', which can come before the last message does.
+    if (child.connected) await once(child, 'disconnect', { signal });
+    throw new Error('A process ended without a word');
   };
   try {
     return await Promise.race([
@@ -131,13 +132,13 @@ describe('[review-approve] waiting for a process', () => {
 
   it('fails when that process fails, whether it says something first or not', async () => {
     const silent = start('process.exit(3)');
-    await expect(saidBy(silent)).rejects.toThrow('A process ended early (3)');
-    await expect(saidBy(silent)).rejects.toThrow('A process ended early (3)');
+    await expect(saidBy(silent)).rejects.toThrow('without a word');
+    await expect(saidBy(silent)).rejects.toThrow('without a word');
     const talks = start("process.on('message', () => process.exit(4)); process.send('ready')");
     expect(await saidBy(talks)).toBe('ready');
     const next = saidBy(talks);
     talks.send('go');
-    await expect(next).rejects.toThrow('A process ended early (4)');
+    await expect(next).rejects.toThrow('without a word');
   });
 });
 
