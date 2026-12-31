@@ -168,7 +168,13 @@ describe('[pretend-server] what it answers', () => {
       throw new Error('No question');
     const { companies, basedOn } = asked.error.details;
     const yes = { settings: ['startingSet' as const], companies, basedOn };
-    expect(await save({ ...yes, companies: companies + 1 })).toMatchObject({ ok: false });
+    expect(await save({ ...yes, companies: companies + 1 })).toMatchObject({
+      error: { reason: 'confirm-more-companies' },
+    });
+    // As the real one: the yes was for details that are other ones by now.
+    expect(await save({ ...yes, basedOn: basedOn - 1 })).toMatchObject({
+      error: { reason: 'changed-since' },
+    });
     expect(await save(yes)).toMatchObject({ ok: true, answer: { person: { startingSet: 'all' } } });
   });
 
@@ -186,6 +192,7 @@ describe('[pretend-server] what it answers', () => {
       ok: true,
       answer: { mustAgreeAgain: true },
     });
+    expect(pretend.world.of(ZOE).person.wordingId).toBeUndefined();
     expect(await answered(server.send(ROUTES.letters, { params }))).toMatchObject({
       whyNotSend: 'no-consent',
     });
@@ -195,7 +202,7 @@ describe('[pretend-server] what it answers', () => {
     const body = { wordingId, givenFor: 'self', basedOn: detailsVersion + 1 } as const;
     expect(await server.send(ROUTES.agree, { params, body })).toMatchObject({
       ok: true,
-      answer: { hasConsent: true },
+      answer: { hasConsent: true, wordingId },
     });
   });
 

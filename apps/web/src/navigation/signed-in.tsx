@@ -85,14 +85,6 @@ function WithPeople(props: {
       </AccountContext>
     );
   }
-  // The server has no such address before #171. This goes once it has.
-  if (people.state === 'failed' && people.error?.statusCode === 404) {
-    return (
-      <DoorPage title={authTexts.nothingYet} lead={authTexts.nothingYetText(props.who.displayName)}>
-        <SignOut />
-      </DoorPage>
-    );
-  }
   return (
     <DoorFrame>
       <WhenLoaded from={people} what={texts.loadingPeople}>

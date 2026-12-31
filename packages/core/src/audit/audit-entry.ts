@@ -53,6 +53,7 @@ export const AUDIT_ACTIONS = {
   'mailbox-connected': {},
   'mailbox-changed': {},
   'mailbox-removed': {},
+  'person-added': {},
   'profile-changed': {},
   /** Also to what the consent screen says about first letters. What it was stands in the consent itself. */
   'consent-given': {},
