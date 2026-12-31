@@ -92,6 +92,7 @@ export const texts = {
   subject: 'Subject',
   law: 'Law',
   lawHint: 'The law that this letter quotes. It follows from where you live.',
+  lawHintOther: 'The law that this letter quotes. It follows from where the person lives.',
 
   // Sending one from the own mailbox
   byHandTab: 'Letters that you send yourself',

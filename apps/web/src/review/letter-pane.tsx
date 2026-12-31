@@ -2,6 +2,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { ROUTES, type PersonAnswer, type WaitingLetterAnswer } from '@unlisted/core';
 import { MarkSwitch, WholeLetter } from '../letters/letter-sheet.js';
 import { texts as letterTexts } from '../letters/texts.js';
+import { useIsOwn } from '../navigation/account.js';
 import { ReplyWords } from '../request/reply.js';
 import { useAnswer } from '../server/use-server.js';
 import { longDay } from '../time/dates.js';
@@ -28,13 +29,14 @@ export function LetterPane(props: {
 }): ReactElement {
   const { letter, person, at, count, onStep, marks, onMarks, isAside, isReworded, onAside } = props;
   const { company, kind, wentAlready } = letter;
+  const isOwn = useIsOwn(person.id);
   return (
     <>
       <TitleWithSteps at={at} count={count} onStep={onStep}>
         <PageTitle>{letterTexts.letterTo(kindTexts(kind).one, company)}</PageTitle>
       </TitleWithSteps>
       <LetterTools>
-        <MarkSwitch isOwn={person.givenFor !== 'guardian'} marks={marks} onMarks={onMarks} />
+        <MarkSwitch isOwn={isOwn} marks={marks} onMarks={onMarks} />
         {isAside ? <Note>{texts.asideMeans[kind](company)}</Note> : null}
         {onAside === undefined ? null : (
           <Button onClick={onAside}>{isAside ? texts.putBack : texts.setAside}</Button>
@@ -54,7 +56,13 @@ export function LetterPane(props: {
         </Note>
       )}
       {kind === 'answer' ? <WhatTheyWrote personId={person.id} request={letter.ref} /> : null}
-      <WholeLetter letter={letter} from={person} marks={marks} told={person.details} />
+      <WholeLetter
+        letter={letter}
+        from={person}
+        isOwn={isOwn}
+        marks={marks}
+        told={person.details}
+      />
     </>
   );
 }

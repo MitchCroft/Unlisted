@@ -153,7 +153,7 @@ export const texts = {
     'final-notice': (name) => `${name} gets no final notice this time.`,
     other: (name) => `${name} does not get this letter.`,
     'first-letter': (name) =>
-      `Unlisted does not write to ${name} from then on. The company keeps whatever it holds about you.`,
+      `Unlisted does not write to ${name} from then on. The company keeps whatever details it holds.`,
   } as Record<LetterKind, (name: string) => string>,
   asideShort: {
     answer: (name) => `${name} gets no answer.`,
@@ -177,7 +177,7 @@ export const texts = {
     `${kinds}, to ${companies(count)}, from ${email}.`,
   and: ' and ',
   whoLearns: 'Who learns something new',
-  firstTimeMore: 'Some of them may have had nothing about you until now.',
+  firstTimeMore: 'Some of them may have had no details until now.',
   whatAside: 'What you set aside',
   moreAside: (count: number) =>
     `${letters(count)} more ${count === 1 ? 'is' : 'are'} set aside too.`,

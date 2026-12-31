@@ -543,7 +543,7 @@ you submit\
 needs an answer\
 Needs you · Waiting for them · They say resolved · You can complain · Closed
 
-A broker bounce with no form on file ends as `bounced`. Replies classed `click_link` or `unclear` also need the user, but they are reply classes, not request states, so they appear as action cards (see Core workflows), and their request is shown as “Reply to read” under “Needs you” until somebody has read the reply. That comes before anything else that the request asks for, because a letter that is written already may not fit any more after it. Brokers that said done or nothing held are asked again after upstream's re-ask interval, so those two states are not permanent. A `sent` request may be a submitted form rather than an email, so the adapter must read `via` before saying “emailed”.
+A broker bounce with no form on file ends as `bounced`. Replies classed `click_link` or `unclear` also need the user, but they are reply classes, not request states, so they appear as action cards (see Core workflows), and their request is shown as “Reply to read” under “Needs you” until somebody has read the reply. That comes before anything else that the request asks for, because a letter that is written already may not fit any more after it. A stored reply that is damaged keeps its request under “Needs you” too, as “Reply cannot be read”, until somebody has read it, but only where nothing else of the request needs somebody: it may never be repaired, and must not hide a letter that waits. The pages also say how many replies cannot be read. Brokers that said done or nothing held are asked again after upstream's re-ask interval, so those two states are not permanent. A `sent` request may be a submitted form rather than an email, so the adapter must read `via` before saying “emailed”.
 
 ### State mapping
 
@@ -606,8 +606,8 @@ Upstream marks a reminder as made when it writes it, and a request as `answered`
 1. **Per-person overview** with a person switcher. A "Needs you" list sits at the top, ordered by urgency, with a one-tap path to each action. Below it are counts per bucket.
 2. **Request table:** broker, plain-language status, sent date, reminder date, last event. Sortable and filterable by bucket, with search by broker name.
 3. **Request detail:** a timeline built from upstream's dated `log` lines, the letter as sent, any stored replies, and the actions available.
-4. **Run history:** recent jobs per person with outcome, so a stalled person is obvious without reading logs.
-5. **Empty and error states** that explain what is happening and what to do. A paused person shows why and offers the fix.
+4. **Run history:** recent jobs per person with outcome, so a stalled person is obvious without reading logs. It says what a job brought only where that is stored, such as how many letters it wrote and what came of the letters that were to go. Otherwise it claims nothing.
+5. **Empty and error states** that explain what is happening and what to do. A paused person shows why and offers the fix. A set-up that is not finished is named with one link, to whoever may finish it, where no other note says what is missing.
 6. **Plain wording.** Upstream state names appear only in a details view.
 7. **Freshness.** The read model updates after every job, and the page shows when it was last updated. If that fails, the app tries again every 15 seconds. A record that is missing, damaged or older than what the app read before never empties or changes the list: the log says why, and the page keeps its earlier date.
 8. **Sent log:** for each person, every letter and notice actually sent, with recipient, date, subject and full text, taken from upstream's request records and the mail queue, so the user can see exactly what went out in their name.
