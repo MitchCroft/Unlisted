@@ -8,8 +8,8 @@ import type { EventKind } from '../events/events.js';
 const WORDS: Readonly<Record<EventKind, readonly [one: string, many?: (n: string) => string]>> = {
   letters_ready: ['A letter is ready to check.', (n) => `${n} letters are ready to check.`],
   action_needed: [
-    'A reply came, and it needs you.',
-    (n) => `${n} replies came, and they need you.`,
+    'A company needs something from you.',
+    (n) => `${n} companies need something from you.`,
   ],
   reminder_ready: ['A reminder is ready to check.', (n) => `${n} reminders are ready to check.`],
   reply_received: [
