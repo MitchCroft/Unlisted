@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from 'react';
+import { useEffect, useRef, type ReactElement, type ReactNode } from 'react';
 import { useHeadings } from './heading-level.js';
 import { Icon } from './icon.js';
 import { Sign, Track, type TrackProps, type TrackSign } from './track.js';
@@ -87,11 +87,24 @@ export type EventLineItem =
     };
 
 /** Everything that happened along one line, the oldest first, then today, then what comes next. */
-export function EventLine({ items }: { readonly items: readonly EventLineItem[] }): ReactElement {
+export function EventLine(props: {
+  readonly items: readonly EventLineItem[];
+  /** It took the place of the button that asked for it, so the focus goes to its first event. */
+  readonly startHere?: boolean;
+}): ReactElement {
+  const { items, startHere = false } = props;
+  const first = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (startHere) first.current?.focus();
+  }, [startHere]);
   return (
     <ol className="ui-measured ui-event-line">
-      {items.map((item) => (
-        <li key={item.key} className={`ui-event-line-${item.what}`}>
+      {items.map((item, at) => (
+        <li
+          key={item.key}
+          className={`ui-event-line-${item.what}`}
+          {...(startHere && at === 0 ? { ref: first, tabIndex: -1 } : {})}
+        >
           {item.what === 'pause' ? null : <time>{item.date}</time>}{' '}
           <span className="ui-event-line-sign">
             {item.what === 'pause' ? null : item.what === 'today' ? (

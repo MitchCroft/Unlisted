@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import type { RequestLine } from '@unlisted/core';
 import { nameOfGroup } from '../navigation/places.js';
-import { shortDay, longDay } from '../time/dates.js';
+import { longDay, pastDay, shortDay } from '../time/dates.js';
 import {
   Row,
   RowGroup,
@@ -45,6 +45,7 @@ export function CompanyLines({ groups, hrefOf, open, isSearch, now }: GroupsProp
       >
         {groups.map(({ group, lines }) => {
           const tracks = together(byNextDate(lines), trackKey);
+          const wordsOf = wordsApart(tracks, now);
           const isCut = tracks.length > MANY && !whole.has(group);
           return (
             <RowGroup
@@ -60,7 +61,7 @@ export function CompanyLines({ groups, hrefOf, open, isSearch, now }: GroupsProp
                   const [first] = those;
                   const track = trackOf(those, span, now);
                   const inside = {
-                    text: dueOf(first) ?? labelOf(first),
+                    text: wordsOf(those),
                     track: track === undefined ? undefined : { ...track, label: labelAt(first) },
                     noTrack: texts.notSent,
                   };
@@ -99,15 +100,14 @@ export function CompanyLines({ groups, hrefOf, open, isSearch, now }: GroupsProp
                   );
                 })}
               </Rows>
-              {isCut ? (
-                <ShowAll
-                  onPress={() => {
-                    setWhole(new Set([...whole, group]));
-                  }}
-                >
-                  {texts.showAll(lines.length)}
-                </ShowAll>
-              ) : null}
+              <ShowAll
+                isCut={isCut}
+                onPress={() => {
+                  setWhole(new Set([...whole, group]));
+                }}
+              >
+                {texts.showAll(lines.length)}
+              </ShowAll>
             </RowGroup>
           );
         })}
@@ -118,6 +118,37 @@ export function CompanyLines({ groups, hrefOf, open, isSearch, now }: GroupsProp
 
 /** "Jan". */
 const monthName = (first: Date): string => longDay(first).replace(/^\d+ /, '').slice(0, 3);
+
+type Those = readonly [RequestLine, ...RequestLine[]];
+
+/**
+ * What a line says beside its drawing. Where several would read the same, they also say when the letters
+ * went, and then when the reminders did: only the drawing shows it otherwise, and nobody can hear that.
+ */
+function wordsApart(
+  tracks: readonly { readonly lines: Those }[],
+  now: Date,
+): (those: Those) => string {
+  const shared = tracks.map(({ lines }) => lines).filter(({ length }) => length > 1);
+  const ways: readonly ((those: Those) => string)[] = [
+    ([first]) => dueOf(first) ?? labelOf(first),
+    ([{ sentAt }]) => (sentAt === undefined ? '' : texts.lettersWent(pastDay(sentAt, now))),
+    ([{ remindedAt }]) =>
+      remindedAt === undefined ? '' : texts.remindersWent(pastDay(remindedAt, now)),
+  ];
+  const upTo = (count: number) => (those: Those) =>
+    ways
+      .slice(0, count)
+      .map((words) => words(those))
+      .filter((words) => words !== '')
+      .join(', ');
+  return (those) => {
+    const isAlone = (words: (those: Those) => string) =>
+      shared.every((others) => others === those || words(others) !== words(those));
+    const enough = those.length === 1 ? 1 : ways.findIndex((_, at) => isAlone(upTo(at + 1))) + 1;
+    return upTo(enough === 0 ? ways.length : enough)(those);
+  };
+}
 
 const labelOf = ({ status }: RequestLine): string =>
   status.kind === 'mapped' ? status.label : texts.unknownState;

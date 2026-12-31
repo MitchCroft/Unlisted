@@ -38,7 +38,9 @@ export function Timeline(props: {
   readonly now: Date;
 }): ReactElement {
   const { person, request, above, now } = props;
-  const [isComplete, setComplete] = useState(false);
+  /** `rest` is the same as `complete`, asked for with the button that leads to the events before. */
+  const [shown, setShown] = useState<'short' | 'complete' | 'rest'>('short');
+  const isComplete = shown !== 'short';
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const events = happenedIn(request);
 
@@ -75,9 +77,7 @@ export function Timeline(props: {
               { value: 'short', label: texts.short },
               { value: 'complete', label: texts.complete },
             ]}
-            onChange={(value) => {
-              setComplete(value === 'complete');
-            }}
+            onChange={setShown}
           />
         )}
       </HistoryHead>
@@ -88,14 +88,17 @@ export function Timeline(props: {
       )}
       {events.length === 0 ? <p>{texts.nothingYet}</p> : null}
       {isComplete ? (
-        <EventLine items={lineOf(person, request, events, card, now)} />
+        <EventLine
+          items={lineOf(person, request, events, card, now)}
+          startHere={shown === 'rest'}
+        />
       ) : (
         <>
           <Life request={request} now={now} />
           {hidden === 0 ? null : (
             <Earlier
               onPress={() => {
-                setComplete(true);
+                setShown('rest');
               }}
             >
               {texts.earlier(

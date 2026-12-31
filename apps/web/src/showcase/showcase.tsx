@@ -521,6 +521,7 @@ function Time(): ReactElement {
           />
         </Rows>
         <ShowAll
+          isCut
           onPress={() => {
             setOpen(true);
           }}

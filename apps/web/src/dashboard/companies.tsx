@@ -18,6 +18,7 @@ import {
   SearchField,
   Segments,
   SmallText,
+  useFocusOnNew,
   useNarrow,
 } from '../ui/index.js';
 import { CompanyLines } from './company-lines.js';
@@ -138,6 +139,7 @@ function Found(props: {
 }): ReactElement {
   const { answer, counts, group, onGroup, hrefOf, shown, onShown, open, now } = props;
   const [typed, setTyped] = useState('');
+  const focusOnNew = useFocusOnNew();
   // The letters that somebody types come first, and the list follows as soon as it can.
   const search = useDeferredValue(typed).trim().toLowerCase();
   const inGroup =
@@ -186,7 +188,8 @@ function Found(props: {
           <Empty
             action={
               <Button
-                onClick={() => {
+                onClick={({ currentTarget }) => {
+                  focusOnNew(currentTarget.closest('.ui-list'));
                   setTyped('');
                   onGroup('all');
                 }}

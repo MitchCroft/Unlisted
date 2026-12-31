@@ -304,6 +304,7 @@
   color: var(--colour-text-quiet);
   font-size: var(--text-small);
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 .ui-event time {
   flex: none;

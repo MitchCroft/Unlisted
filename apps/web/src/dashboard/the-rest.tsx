@@ -18,7 +18,7 @@ export function TheRest(props: {
   readonly overview: Overview;
   readonly hasThings: boolean;
   readonly now: Date;
-}): ReactElement {
+}): ReactElement | null {
   const { person, overview, hasThings, now } = props;
   const onlyLooks = person.mayDo === 'view';
   const busy = onlyLooks ? [] : overview.toDo;
@@ -45,6 +45,7 @@ export function TheRest(props: {
         {...(text === undefined ? {} : { text })}
       />
     );
+  if (total === 0) return null;
   return (
     <ListPart title={hasThings ? texts.nothingFor(total) : texts.whereAllStand}>
       <Rows>
@@ -92,15 +93,14 @@ function NextDates(props: {
           );
         })}
       </Rows>
-      {listed.length === dates.length ? null : (
-        <ShowAll
-          onPress={() => {
-            setAll(true);
-          }}
-        >
-          {texts.showAllDates(dates.length)}
-        </ShowAll>
-      )}
+      <ShowAll
+        isCut={listed.length < dates.length}
+        onPress={() => {
+          setAll(true);
+        }}
+      >
+        {texts.showAllDates(dates.length)}
+      </ShowAll>
     </li>
   );
 }

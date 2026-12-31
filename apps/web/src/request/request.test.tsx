@@ -155,6 +155,39 @@ describe('[dashboard] the history of a request', () => {
     fireEvent.click(inPane().getByRole('button', { name: '1 earlier, since 5 December' }));
     expect(inPane().getByRole('radio', { name: 'Complete' })).toBeChecked();
     expect(events()).toHaveLength(3);
+    // The button is gone, and the keys go on at the first of those that were not there.
+    const [first] = inPane().getAllByRole('listitem');
+    expect(first).toHaveFocus();
+    expect(first).toHaveTextContent('The first letter went');
+  });
+
+  it('leaves the focus where it is when somebody chooses how much to see', async () => {
+    await openApp(address(5));
+    fireEvent.click(inPane().getByRole('button', { name: /1 earlier/ }));
+    const short = inPane().getByRole('radio', { name: 'Compact' });
+    fireEvent.click(short);
+    const complete = inPane().getByRole('radio', { name: 'Complete' });
+    complete.focus();
+    fireEvent.click(complete);
+    expect(events()).toHaveLength(3);
+    expect(complete).toHaveFocus();
+  });
+
+  it('has the words of a reply only once, above, where somebody has to act on them', async () => {
+    const content = {
+      sender: 'privacy@example.org',
+      subject: 'About you',
+      text: 'A made-up answer.',
+      isCut: false,
+      hasAttachments: false,
+    };
+    await openApp(address(5), changed(5, {}, { content }));
+    everything();
+    const reply = inPane().getAllByRole('listitem')[1];
+    if (reply === undefined) throw new Error('No reply');
+    expect(reply).toHaveTextContent('Their words stand above.');
+    expect(reply.querySelector('details')).toBeNull();
+    expect(pane().textContent.split('A made-up answer.')).toHaveLength(2);
   });
 
   it('says what comes next, and leaves long pauses in sight', async () => {

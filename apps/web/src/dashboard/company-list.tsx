@@ -64,15 +64,14 @@ export function CompanyList({ groups, hrefOf, open, isSearch }: GroupsProps): Re
             />
           ))}
         </Rows>
-        {isCut ? (
-          <ShowAll
-            onPress={() => {
-              setWhole(new Set([...whole, key]));
-            }}
-          >
-            {texts.showAll(lines.length)}
-          </ShowAll>
-        ) : null}
+        <ShowAll
+          isCut={isCut}
+          onPress={() => {
+            setWhole(new Set([...whole, key]));
+          }}
+        >
+          {texts.showAll(lines.length)}
+        </ShowAll>
       </>
     );
   };

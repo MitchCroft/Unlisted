@@ -1,5 +1,6 @@
 import { useId, type ReactElement, type ReactNode } from 'react';
 import { AppLink } from './app-link.js';
+import { useFocusOnNew } from './focus-on-new.js';
 import { useHeadings } from './heading-level.js';
 import { Hint } from './hint.js';
 import { Icon, type IconName } from './icon.js';
@@ -203,14 +204,28 @@ export function RowPart(props: {
   );
 }
 
-/** Below a list that is not shown whole. */
+/**
+ * Shows the rest of a list. Put it directly below the `Rows`, also where they are whole: it then shows
+ * nothing, and moves the focus to the first row that a press has added.
+ */
 export function ShowAll(props: {
+  /** Whether some rows are left out now. */
+  readonly isCut: boolean;
   readonly children: ReactNode;
   readonly onPress: () => void;
-}): ReactElement {
+}): ReactElement | null {
+  const focusOnNew = useFocusOnNew();
+  if (!props.isCut) return null;
   return (
     <p className="ui-show-all">
-      <button type="button" className="ui-link" onClick={props.onPress}>
+      <button
+        type="button"
+        className="ui-link"
+        onClick={({ currentTarget }) => {
+          focusOnNew(currentTarget.parentElement?.previousElementSibling ?? null);
+          props.onPress();
+        }}
+      >
         {props.children}
       </button>
     </p>

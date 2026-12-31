@@ -51,15 +51,14 @@ export function ThingRows(props: {
           />
         ))}
       </Rows>
-      {listed.length === things.length ? null : (
-        <ShowAll
-          onPress={() => {
-            setAll(true);
-          }}
-        >
-          {texts.showAll(things.length)}
-        </ShowAll>
-      )}
+      <ShowAll
+        isCut={listed.length < things.length}
+        onPress={() => {
+          setAll(true);
+        }}
+      >
+        {texts.showAll(things.length)}
+      </ShowAll>
     </>
   );
 }

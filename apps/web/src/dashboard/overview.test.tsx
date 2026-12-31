@@ -111,6 +111,29 @@ describe('[dashboard] what there is to do', () => {
     expect(things()).toHaveLength(12);
     fireEvent.click(screen.getByRole('button', { name: 'Show all 100' }));
     expect(things()).toHaveLength(100);
+    // The button is gone, and the keys go on at the first that was not there before.
+    const list = within(screen.getByRole('list', { name: 'To do' }));
+    expect(list.getAllByRole('link')[12]).toHaveFocus();
+  });
+
+  it('says for how many companies that is, also where one thing is for several', async () => {
+    const pretend = new PretendServer();
+    giveRequests(pretend.world.of(ZOE), 60);
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(heading('4 things to do')).toBeInTheDocument();
+    expect(document.body).toHaveTextContent('For 12 of the 60 companies.');
+  });
+
+  it.each([
+    [1, 'For the only company here.'],
+    [3, 'For all 3 companies.'],
+  ])('has no part for the others where all %s have something to do', async (count, says) => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests.slice(0, count);
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(document.body).toHaveTextContent(says);
+    expect(document.body).not.toHaveTextContent(/Nothing to do for|Where the companies stand/);
   });
 
   it('says so when there is nothing to do, and what comes next', async () => {
@@ -150,6 +173,24 @@ describe('[dashboard] where the rest stands', () => {
     await openApp(`/people/${ZOE}`);
     await press(row);
     expect(heading(group)).toHaveFocus();
+  });
+
+  it('shows the first of many dates, and goes on at the next one after a press', async () => {
+    const pretend = new PretendServer();
+    giveRequests(pretend.world.of(ZOE), 200);
+    await openApp(`/people/${ZOE}`, pretend);
+    const dates = () => screen.getAllByRole('link', { name: /Then (a reminder|you can)/ });
+    expect(dates()).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 8 dates' }));
+    expect(dates()).toHaveLength(8);
+    expect(dates()[4]).toHaveFocus();
+  });
+
+  it('names nobody whom the account may only look at', async () => {
+    const pretend = new PretendServer();
+    Object.assign(pretend.world.of(BEN).person, { setUp: 'none', needsYou: 3, mayDo: 'view' });
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(heading('Other people', 2)).toBeNull();
   });
 
   it('names the other people who need something', async () => {

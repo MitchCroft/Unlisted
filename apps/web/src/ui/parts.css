@@ -275,8 +275,9 @@ select.ui-input {
   padding-block: 5px;
   font-size: var(--text);
 }
-.ui-small > a + a {
-  margin-left: 12px;
+/* At the end of the first, so that the second begins at the edge where it wraps. */
+.ui-small > a:has(+ a) {
+  margin-right: 12px;
 }
 .ui-small {
   margin-top: 4px;

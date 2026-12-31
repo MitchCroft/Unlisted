@@ -16,8 +16,12 @@ export const texts = {
   things: (count: number) => (count === 1 ? '1 thing to do' : `${String(count)} things to do`),
   nothing: 'Nothing to do',
   requestsOf: (name: string) => `The requests of ${name}`,
-  leadThings: (busy: number, all: number) =>
-    `For ${String(busy)} of the ${companies(all)}.${busy === all ? '' : ` The other ${String(all - busy)} need nothing now.`}`,
+  leadThings: (busy: number, all: number) => {
+    if (busy === all)
+      return all === 1 ? 'For the only company here.' : `For all ${companies(all)}.`;
+    const others = all - busy === 1 ? 'one needs' : `${String(all - busy)} need`;
+    return `For ${String(busy)} of the ${companies(all)}. The other ${others} nothing now.`;
+  },
   leadNothing: (all: number) =>
     `Nothing is waiting for you at ${all === 1 ? 'the company' : `the ${companies(all)}`}.`,
   nextDate: (day: string, until: string) => `The next date is ${day}, ${until}.`,
@@ -244,6 +248,8 @@ export const texts = {
     reminder: 'Reminder is due',
     complain: 'You can complain',
   },
+  lettersWent: (day: string) => `letters went ${day}`,
+  remindersWent: (day: string) => `reminders went ${day}`,
   today: 'Today',
   notSent: 'not sent yet',
   yourTurn: 'your turn',

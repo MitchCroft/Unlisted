@@ -84,6 +84,35 @@ describe('[dashboard] the list of companies', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show all companies' }));
     expect(heading('13 companies')).toBeInTheDocument();
     expect(rowsIn(/^Needs you/)).toHaveLength(5);
+    expect(within(group(/^Needs you/)).getAllByRole('link')[0]).toHaveFocus();
+  });
+
+  it('keeps what is open in sight in a list that is cut, and goes on after "Show all"', async () => {
+    const open = 'req-00000199';
+    await openApp(`${AT}/waiting/${open}`, many(200));
+    const row = screen.getByRole('link', { current: true });
+    expect(row).toHaveTextContent('Junipermoor');
+    const part = row.closest<HTMLElement>('.ui-row-part');
+    if (part === null) throw new Error('No such part');
+    const links = () => within(part).getAllByRole('link');
+    expect(links()).toHaveLength(7);
+    fireEvent.click(within(part).getByRole('button', { name: /^Show all/ }));
+    expect(links().length).toBeGreaterThan(12);
+    expect(links()[6]).toHaveFocus();
+    expect(links()[6]).not.toBe(row);
+  });
+
+  it('goes on at the first new one also where the open one is in between', async () => {
+    const pretend = many(200);
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests
+      .filter(({ status }) => status.kind === 'mapped' && status.label === 'Sent and waiting')
+      .slice(0, 40);
+    of.requests = of.requests.map((one) => ({ ...one, next: undefined }));
+    const names = [...of.requests].sort((a, b) => a.company.localeCompare(b.company));
+    await openApp(`${AT}/waiting/${names[6]?.ref ?? ''}`, pretend);
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 40' }));
+    expect(within(group(/^Waiting/)).getAllByRole('link')[7]).toHaveFocus();
   });
 
   it('is quick with 900: one question to the server, and only some rows at first', async () => {
@@ -196,6 +225,57 @@ describe('[dashboard] the companies as lines in time', () => {
     if (first !== undefined) fireEvent.click(first);
     expect(first).toHaveAttribute('aria-expanded', 'true');
     expect(waiting.getAllByRole('link').length).toBeGreaterThan(1);
+  });
+
+  const several = (name: RegExp) =>
+    within(group(name))
+      .getAllByRole('button', { name: /companies/ })
+      .map(({ textContent }) => textContent);
+
+  it('says when the letters went where lines would read the same', async () => {
+    await openApp(AT, many(200));
+    lines();
+    const settled = several(/^They say resolved/);
+    expect(settled.filter((text) => text.includes('They say deleted')).sort()).toEqual([
+      expect.stringMatching(/^6 companies They say deleted, letters went 19 December/),
+      expect.stringMatching(/^6 companies They say deleted, letters went 26 December/),
+      expect.stringMatching(/^9 companies They say deleted, letters went 12 December/),
+      expect.stringMatching(/^9 companies They say deleted, letters went 5 December/),
+    ]);
+    // These have a date of their own already.
+    expect(several(/^Waiting for them/).join()).not.toContain('letters went');
+  });
+
+  it('says when the reminders went where the letters went on one day', async () => {
+    const pretend = many(200);
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests
+      .filter(({ toDo }) => toDo === 'complain')
+      .slice(0, 6)
+      .map((one, at) => ({ ...one, remindedAt: `2026-12-0${at < 3 ? '1' : '8'}T10:00:00.000Z` }));
+    await openApp(AT, pretend);
+    lines();
+    expect(several(/^You can complain/).sort()).toEqual([
+      expect.stringMatching(/^3 companies .*, letters went 22 October, reminders went 1 December/),
+      expect.stringMatching(/^3 companies .*, letters went 22 October, reminders went 8 December/),
+    ]);
+  });
+
+  it('goes on at the first new line after "Show all"', async () => {
+    const pretend = many(200);
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests.map((one, at) => ({
+      ...one,
+      status: { kind: 'mapped', bucket: 'closed', label: `Made-up state ${String(at)}` },
+      next: undefined,
+    }));
+    await openApp(AT, pretend);
+    lines();
+    const links = () => within(group(/^Closed/)).getAllByRole('link');
+    expect(links()).toHaveLength(30);
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 200' }));
+    expect(links()).toHaveLength(200);
+    expect(links()[30]).toHaveFocus();
   });
 
   it('explains its signs, and says in words what a line shows', async () => {
