@@ -1,9 +1,9 @@
 import { testHash, sendingWorld } from '@unlisted/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { FolderDetails } from '../ports/folder-details.js';
 import type { SendingBegin } from '../ports/sending-repository.js';
 import { connectionFingerprint, fingerprintOf, mailboxFingerprint } from './fingerprints.js';
-import { mayBeSent, type SendingNow } from './may-be-sent.js';
+import { mayBeSent, type SendingNow, type SendingYes } from './may-be-sent.js';
 import type { StoredSending } from './sending.js';
 
 const { BY_HAND, FIRST, MAILBOX, NOW, REMINDER, SECOND, helper, letter, owner, shown, world, zoe } =
@@ -246,9 +246,9 @@ describe('[review-approve] the yes that a send needs to begin', () => {
     const right: SendingBegin = { ...begin, yes };
     // @ts-expect-error Without the yes nothing begins.
     const without: SendingBegin = begin;
-    // @ts-expect-error A yes with other letters is none.
-    const changed: SendingBegin = { ...begin, yes: { ...yes, letters: [] } };
-    expect([right, without, changed]).toHaveLength(3);
+    // The same fields with other letters are no yes.
+    expectTypeOf<Pick<SendingYes, keyof SendingYes>>().not.toExtend<SendingYes>();
+    expect([right, without]).toHaveLength(2);
   });
 });
 
