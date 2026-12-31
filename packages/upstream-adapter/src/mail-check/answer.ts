@@ -16,11 +16,11 @@ export type Meaning =
 export function meaningOf(output: string, asked: readonly string[]): Meaning {
   const told = read(output);
   if (told === undefined) return NOT_UNDERSTOOD;
-  const { step, sender, addresses, failure } = told;
+  const { step, logins, sender, addresses, failure } = told;
   if (failure !== undefined) {
     // A server that hangs up after its answer has still given it. That is never a yes.
     const answer = failure.kind === 'lost' ? ofAddresses(addresses, asked) : undefined;
-    return answer?.outcome === 'stopped' ? answer : ofFailure(step, failure);
+    return answer?.outcome === 'stopped' ? answer : ofFailure(step, failure, logins);
   }
   if (step !== 'ask' || sender === undefined) return NOT_UNDERSTOOD;
   if (sender.code !== 250) {
@@ -78,6 +78,8 @@ const BY_RULES = /^5\.(?:7\.\d+|1\.[78])$/;
 
 const isYes = ({ code }: Reply): boolean => code === 250 || code === 251;
 const isRefusal = ({ code }: Reply): boolean => code >= 500 && code < 600;
+const isRefusedLogin = (reply: Reply): boolean =>
+  isRefusal(reply) && !NOT_KNOWN.includes(reply.code);
 /** Any other yes, or a no. The rest is no answer to a question about an address. */
 const isAnswer = (reply: Reply): boolean =>
   (reply.code >= 200 && reply.code < 300) || reply.limit || isRefusal(reply);
@@ -103,14 +105,24 @@ function ofAddresses(replies: readonly Reply[], asked: readonly string[]): Meani
   return { ...stop('addresses-refused', reason, first), refused };
 }
 
-function ofFailure(step: Step, failure: Failure): Meaning {
+/** Gmail does this with a wrong password. A lost connection looks the same, so it is only likely. */
+const HUNG_UP =
+  'the mail server hung up during the sign-in, most likely because of a wrong password';
+
+function ofFailure(step: Step, failure: Failure, logins: readonly Reply[]): Meaning {
+  const isLogin = step === 'login';
+  if (isLogin && (failure.kind === 'lost' || failure.kind === 'slow')) {
+    // It refused one way to sign in, and is gone at the next one. The refusal still holds.
+    const refusal = logins.find((reply) => reply.limit || isRefusedLogin(reply));
+    if (refusal !== undefined) return ofRefusal(step, refusal);
+  }
   switch (failure.kind) {
     case 'certificate':
       return stop('bad-certificate', MAIL_WORDS.certificate);
     case 'no-connection':
       return stop('server-unreachable', MAIL_WORDS.noConnection, failure.number);
     case 'lost':
-      return stop('server-unreachable', MAIL_WORDS.lost, failure.number);
+      return stop('server-unreachable', isLogin ? HUNG_UP : MAIL_WORDS.lost, failure.number);
     case 'not-offered':
       return stop('server-unreachable', MAIL_WORDS.notOffered);
     case 'slow':
@@ -135,7 +147,7 @@ function ofRefusal(step: Step, reply: Reply): Meaning {
   }
   // Some give 550 for an account that is closed. During a send that is `interrupted`, because upstream's
   // words do not say then that it was about the login.
-  return step === 'login' && isRefusal(reply) && !NOT_KNOWN.includes(reply.code)
+  return step === 'login' && isRefusedLogin(reply)
     ? stop('wrong-password', MAIL_WORDS.login, reply)
     : stop('server-unreachable', MAIL_WORDS.goOn, reply);
 }
@@ -170,6 +182,8 @@ const ODD = stop('sender-not-checked', 'the mail server gave an answer that make
 
 interface Told {
   readonly step: Step;
+  /** Its answer to each way to sign in that it did not take, in order. */
+  readonly logins: readonly Reply[];
   readonly sender: Reply | undefined;
   readonly addresses: readonly Reply[];
   readonly failure: Failure | undefined;
@@ -185,21 +199,27 @@ function read(output: string): Told | undefined {
   }
   if (!isRecord(told)) return undefined;
   const step = STEPS.find((each) => each === own(told, 'step'));
-  const [sender, addresses, failure] = [
+  const [logins, sender, addresses, failure] = [
+    own(told, 'logins'),
     own(told, 'sender'),
     own(told, 'addresses'),
     own(told, 'failure'),
   ];
-  if (step === undefined || !Array.isArray(addresses)) return undefined;
-  const replies = (addresses as readonly unknown[]).map(readReply);
-  const isRead = (reply: Reply | undefined): reply is Reply => reply !== undefined;
+  const refusals = readReplies(logins);
+  const replies = readReplies(addresses);
   const bySender = sender === null ? undefined : readReply(sender);
   const failed = failure === null ? undefined : readFailure(failure);
-  if (!replies.every(isRead)) return undefined;
+  if (step === undefined || !refusals || !replies) return undefined;
   if ((sender !== null && bySender === undefined) || (failure !== null && failed === undefined)) {
     return undefined;
   }
-  return { step, sender: bySender, addresses: replies, failure: failed };
+  return { step, logins: refusals, sender: bySender, addresses: replies, failure: failed };
+}
+
+function readReplies(value: unknown): readonly Reply[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const replies = (value as readonly unknown[]).map(readReply);
+  return replies.every((reply) => reply !== undefined) ? replies : undefined;
 }
 
 function readReply(value: unknown): Reply | undefined {

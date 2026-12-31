@@ -68,6 +68,14 @@ class Limited:
             self.file = Counted(self.sock.makefile('rb'), self)
         return super().getreply()
 
+    def auth(self, *way, **more):
+        # `login` tries each way that the server offers once, and tells only how the last one ended.
+        try:
+            return super().auth(*way, **more)
+        except smtplib.SMTPAuthenticationError as error:
+            self.logins.append(in_numbers(error.smtp_code, error.smtp_error))
+            raise
+
 
 class Plain(Limited, smtplib.SMTP):
     """Encrypted later, with STARTTLS."""
@@ -103,7 +111,9 @@ def failure_of(error, step):
     if isinstance(error, smtplib.SMTPResponseException):
         return {'kind': 'refused', 'reply': in_numbers(error.smtp_code, error.smtp_error)}
     if isinstance(error, smtplib.SMTPServerDisconnected):
-        return {'kind': 'lost'}
+        # smtplib says the same of a server that is silent, which is no sign of a wrong password.
+        is_silent = step == 'login' and isinstance(error.__context__, TimeoutError)
+        return {'kind': 'slow' if is_silent else 'lost'}
     if isinstance(error, smtplib.SMTPNotSupportedError) or type(error) is smtplib.SMTPException:
         # The second one is for a server that offers no way of signing in that smtplib knows.
         return {'kind': 'not-offered'}
@@ -134,7 +144,10 @@ def ask(question, told):
     try:
         if settings['FDB_SMTP_SECURITY'] != 'ssl':
             server.starttls(context=context)
+        # `login` would do it too. Until here the server knows nothing about the password.
+        server.ehlo_or_helo_if_needed()
         told['step'] = 'login'
+        server.logins = told['logins']
         server.login(settings['FDB_SMTP_USER'], settings['FDB_SMTP_PASS'])
         told['step'] = 'ask'
         told['sender'] = in_numbers(*server.mail(question['sender']))
@@ -168,7 +181,7 @@ def too_slow(*_):
 
 def main():
     question = json.load(sys.stdin)
-    told = {'step': 'connect', 'sender': None, 'addresses': [], 'failure': None}
+    told = {'step': 'connect', 'logins': [], 'sender': None, 'addresses': [], 'failure': None}
     server = None
     # The limit of 60 seconds is for each piece of an answer. This one is for the whole talk.
     signal.signal(signal.SIGALRM, too_slow)
