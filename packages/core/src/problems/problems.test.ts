@@ -67,6 +67,7 @@ const KNOWN = [
   'PROXY-01: A reverse proxy is not named in TRUSTED_PROXIES',
   'PROXY-02: A reverse proxy does not say who the visitor is',
   'PROXY-03: A reverse proxy gives something that is not an IP address',
+  'WEB-01: The pages of Unlisted are missing or cannot be read',
 ];
 
 describe('[error-codes] the list of codes', () => {

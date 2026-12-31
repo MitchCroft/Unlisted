@@ -1,69 +1,22 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { networkInterfaces, tmpdir } from 'node:os';
+import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { asPersonId, Secret, type PersonId, type RequestRef } from '@unlisted/core';
-import {
-  FakeKnownPeople,
-  FakePersonFolders,
-  RecordingLogger,
-  RecordingRuns,
-  NEVER_STOPS,
-  peopleWhoAgreed,
-} from '@unlisted/testing';
+import { NEVER_STOPS } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
-import { UpstreamMcpClient } from '../mcp/index.js';
+import { LIVE_TEST_LIMIT_MS } from '../live-upstream.test-helper.js';
+import { installUpstream, Person, type Installation } from '../person.test-helper.js';
 import {
-  installUpstream,
-  Person,
-  type Broker,
-  type Installation,
-  type RawState,
-} from '../person.test-helper.js';
-import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
-import { LARGEST_RECORD } from '../state/state-file.js';
-import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
-import { endingConsent } from './ending-consent.test-helper.js';
-import {
-  BROKER_MAILS,
-  BROKER_WRITES,
-  describeGatewayContract,
-  type GatewayHarness,
-} from './gateway-contract.js';
-import type { GatewayParts } from './job.js';
-import { REAL_TIMERS } from './real-timers.test-helper.js';
-
-// The gateway on the real pinned release: the same suite that the fake passes, and what a fake
-// cannot show (docs/research/upstream-findings.md, sections 3 and 5).
-const upstreamDirectory = liveUpstreamDirectory('the gateway contract test', {
-  environment: process.env,
-  networkInterfaces: networkInterfaces(),
-  warn: console.warn,
-});
-
-const ALPHA: Broker = {
-  name: 'Alpha Synthetic',
-  email: 'privacy@alpha.example.org',
-  website: 'https://alpha.example.org',
-};
-const BRAVO: Broker = { name: 'Bravo Synthetic', email: 'privacy@bravo.example.org' };
-const CHARLIE: Broker = { name: 'Charlie Synthetic', email: 'privacy@charlie.example.org' };
-const DELTA: Broker = { name: 'Delta Synthetic', email: 'privacy@delta.example.org' };
-const ECHO: Broker = { name: 'Echo Synthetic', email: 'privacy@echo.example.org' };
-
-const person = asPersonId('11111111-1111-4111-8111-111111111111');
-const newPerson = asPersonId('22222222-2222-4222-8222-222222222222');
-const personWithoutFolder = asPersonId('33333333-3333-4333-8333-333333333333');
-const PROFILE = { name: 'Zoë Newname', email: 'zoe@example.net', place: 'australia' };
+  ALPHA,
+  BRAVO,
+  CHARLIE,
+  DELTA,
+  ECHO,
+  person,
+  PROFILE,
+  upstreamDirectory,
+  useLiveGateway,
+} from './live-gateway.test-helper.js';
+// The gateway on the real pinned release: what a fake cannot show (docs/research/upstream-findings.md,
+// sections 3 and 5). The suite that the fake passes too is in `contract-*-live-upstream.test.ts`.
 
 /** A disk without room: the state is written beside the old one and then moved over it. */
 const DISK_FULL = `
@@ -91,224 +44,21 @@ mail = email.message_from_bytes(raw, policy=email.policy.default)
 print(json.dumps({'to': mail['To'], 'subject': mail['Subject'], 'text': mail.get_content()}))
 `;
 
-type Cleanup = Parameters<Parameters<typeof describeGatewayContract>[0]>[0];
-
 describe
   .skipIf(upstreamDirectory === undefined)
   .concurrent(
     '[contract-tests] the gateway on real upstream (skipped unless UNLISTED_UPSTREAM_DIR is set)',
     { timeout: LIVE_TEST_LIMIT_MS },
     () => {
-      let upstream: Installation;
+      const live = useLiveGateway();
+      const { personWith, gatewayFor } = live;
       let onFullDisk: Installation;
-      /** What the pinned release says that each broker on its list does. */
-      let brokerTypes: Readonly<Record<string, string>>;
 
       beforeAll(() => {
-        const types = join(upstreamDirectory ?? '', 'fuck_data_brokers/data/broker_types.json');
-        ({ types: brokerTypes } = JSON.parse(readFileSync(types, 'utf8')) as {
-          types: Record<string, string>;
-        });
-        upstream = installUpstream(upstreamDirectory ?? '');
         onFullDisk = installUpstream(upstreamDirectory ?? '', DISK_FULL);
       });
       afterAll(() => {
-        upstream.remove();
         onFullDisk.remove();
-      });
-
-      const personWith = (cleanUp: Cleanup, ...brokers: Broker[]): Promise<Person> =>
-        Person.create(upstream, cleanUp, { brokers });
-
-      function gatewayFor(
-        paths: Partial<Record<PersonId, string>>,
-        folders: { open(personId: PersonId): Promise<unknown> } = {
-          open: () => Promise.resolve(),
-        },
-        installation = upstream,
-        whenStarted: () => void = () => undefined,
-        mailCertificates = '/etc/ssl/certs/ca-certificates.crt',
-        people: GatewayParts['people'] = peopleWhoAgreed(person, newPerson),
-      ): SubprocessUpstreamGateway {
-        const client = new UpstreamMcpClient({
-          command: installation.mcp,
-          logger: new RecordingLogger(),
-        });
-        return new SubprocessUpstreamGateway({
-          folders: {
-            open: async (personId) => {
-              await folders.open(personId);
-              return paths[personId] ?? '';
-            },
-          },
-          client: {
-            withSession: (job, work, stop) =>
-              client.withSession(
-                job,
-                (session) => {
-                  whenStarted();
-                  return work(session);
-                },
-                stop,
-              ),
-          },
-          inherited: { PATH: '/usr/bin:/bin' },
-          runs: new RecordingRuns(),
-          logger: new RecordingLogger(),
-          mailCertificates,
-          mailServers: mailServersOnLoopback(),
-          mailCheck: installation.mailCheck(mailCertificates),
-          people,
-          timers: REAL_TIMERS,
-        });
-      }
-
-      describeGatewayContract(async (cleanUp): Promise<GatewayHarness> => {
-        const zoe = await personWith(cleanUp, ALPHA, BRAVO);
-        const root = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-people-')));
-        cleanUp(() => {
-          rmSync(root, { recursive: true });
-        });
-        const paths: Record<PersonId, string> = {
-          [person]: zoe.home,
-          [newPerson]: join(root, 'new'),
-          [personWithoutFolder]: join(root, 'none'),
-        };
-        mkdirSync(join(root, 'new'), { mode: 0o700 });
-        const folders = new FakePersonFolders(
-          new FakeKnownPeople().add(person, newPerson, personWithoutFolder),
-        );
-        await folders.setUp();
-        await folders.create(person);
-        await folders.create(newPerson);
-        const reply = (ref: RequestRef, text: string): Promise<unknown> =>
-          zoe.call('fdb_read_reply', { ref, text });
-        const domainOf = (ref: RequestRef): string => {
-          const { requests, brokers } = zoe.rawState();
-          const { email } = brokers[String(requests[ref]?.['broker'])] ?? {};
-          return String(email).split('@')[1] ?? '';
-        };
-        let login = zoe.mailbox;
-        let onStart: (() => void) | undefined;
-        const { people, consentEndsAfter } = endingConsent([person, newPerson], () => {
-          return zoe.delivered.length;
-        });
-        return {
-          gateway: gatewayFor(
-            paths,
-            folders,
-            undefined,
-            () => {
-              onStart?.();
-              onStart = undefined;
-            },
-            zoe.certificates,
-            people,
-          ),
-          consentEndsAfter,
-          whileNextJobRuns: (doThis) => {
-            onStart = doThis;
-          },
-          person,
-          newPerson,
-          personWithoutFolder,
-          loseFolder: () => {
-            folders.lose(person);
-            rmSync(zoe.home, { recursive: true });
-          },
-          hasFolder: (personId) => existsSync(paths[personId] ?? ''),
-          writeLetters: async () => {
-            await zoe.writeLetters();
-          },
-          letterWent: async (ref) => {
-            await zoe.call('fdb_mark_sent', { refs: ref });
-          },
-          brokerAsksFor: async (what, ref) => {
-            const domain = domainOf(ref);
-            await reply(
-              ref,
-              {
-                'an ID': BROKER_WRITES['asks for an ID'],
-                'their form': BROKER_WRITES['asks for its form'],
-                'another address': `Please send your request to dpo@${domain} instead.`,
-              }[what],
-            );
-          },
-          addBroker: (name) => {
-            const domain = `${name.toLowerCase().replaceAll(' ', '-')}.example.org`;
-            return zoe.addBroker({ name, email: `privacy@${domain}` });
-          },
-          publishBrokerList: () => undefined,
-          isPeopleSearch: (brokerKey) => brokerTypes[brokerKey] === 'people-search',
-          sellersOfWorkContacts: () => {
-            const saved = readFileSync(join(root, 'new', 'state.json'), 'utf8');
-            const { brokers } = JSON.parse(saved) as RawState;
-            return new Set(
-              Object.keys(brokers).filter((key) => brokers[key]?.['business'] === true),
-            );
-          },
-          waitingTimeIsOver: () => {
-            zoe.editState(({ requests }) => {
-              for (const request of Object.values(requests)) {
-                for (const time of ['sent_at', 'due_at', 'reminded', 'notice_due']) {
-                  if (request[time]) request[time] = Number(request[time]) - 40 * 24 * 60 * 60;
-                }
-              }
-            });
-          },
-          sendAll: async () => {
-            const before = zoe.delivered.length;
-            await zoe.call('fdb_send', { accept_warning: 'yes' });
-            return zoe.delivered.slice(before).map(String);
-          },
-          mailbox: () => login,
-          mailFails: async (how) => {
-            if (how === 'wrong-password') login = { ...login, password: new Secret('an old one') };
-            else await Promise.all([zoe.smtp.stop(), zoe.imap.stop()]);
-          },
-          mailServerRefuses: async (containing) => {
-            await zoe.replaceSmtp({
-              recipientAnswer: (address) =>
-                address.includes(containing) ? '550 5.1.1 No such address' : undefined,
-            });
-            login = zoe.mailbox;
-          },
-          mailServerRefusesSender: async () => {
-            await zoe.replaceSmtp({ senderAnswer: '553 5.7.1 Sender address rejected' });
-            login = zoe.mailbox;
-          },
-          mailServerIsWell: async () => {
-            await zoe.replaceSmtp({});
-            login = zoe.mailbox;
-          },
-          delivered: () => zoe.delivered.map(String),
-          brokerWrites: (what, ref) => {
-            const domain = domainOf(ref);
-            zoe.receive({
-              from: `privacy@${domain}`,
-              subject: `Re: ${ref}`,
-              body: BROKER_MAILS[what],
-            });
-          },
-          brokerSpoilsRecord: async (ref) => {
-            // Almost as large as the app reads, as after many years. Upstream itself has no limit.
-            zoe.editState((state) => {
-              const room = LARGEST_RECORD - JSON.stringify(state).length - 200_000;
-              Object.assign(state, { read: [`<${'m'.repeat(room)}@example.com>`] });
-            });
-            // It writes the record its own way, which is another one for the app.
-            await zoe.call('fdb_status');
-            zoe.receive({
-              from: `privacy@${domainOf(ref)}`,
-              subject: `Re: ${ref}`,
-              body: BROKER_MAILS.done,
-              messageId: `<${'n'.repeat(400_000)}@example.com>`,
-            });
-            return () => {
-              zoe.imap.empty('INBOX');
-            };
-          },
-        };
       });
 
       it('[state-contract] what is read is what the mail server gets, in the same order', async (test) => {
@@ -339,7 +89,7 @@ describe
         await zoe.call('fdb_send', { accept_warning: 'yes' });
 
         const went = await Promise.all(
-          zoe.smtp.messages.map(({ raw }) => upstream.ask(readMail(raw))),
+          zoe.smtp.messages.map(({ raw }) => live.upstream.ask(readMail(raw))),
         );
         expect(waiting.map(({ ref }) => ref)).toEqual([
           alpha.ref,

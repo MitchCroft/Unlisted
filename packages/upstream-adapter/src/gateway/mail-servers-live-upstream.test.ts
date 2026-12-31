@@ -22,6 +22,7 @@ import { ANOTHER_NAME, reachableAtAnotherName } from '../mail-check/another-name
 import { LOOPBACK, mailServersOnLoopback } from '../mail-servers.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Installation } from '../person.test-helper.js';
+import { onAFreePort } from '../sandbox/free-port.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import type { GatewayParts } from './job.js';
 import { REAL_TIMERS } from './real-timers.test-helper.js';
@@ -93,16 +94,19 @@ describe
       it('is the address that the app has checked, and not the one that the name has by then', async (test) => {
         const zoe = await Person.create(upstream, test.onTestFinished, { brokers: [ALPHA] });
         const [letter] = await zoe.writeLetters();
-        const sending = await reachableAtAnotherName(zoe.smtp.port, test.onTestFinished);
-        const reading = await reachableAtAnotherName(zoe.imap.port, test.onTestFinished);
-        const decoys = [await decoyAt(sending, test), await decoyAt(reading, test)];
+        const elsewhere = (server: number): Promise<{ port: number; visits: () => number }> =>
+          onAFreePort(async () => {
+            const port = await reachableAtAnotherName(server, test.onTestFinished);
+            return { port, visits: await decoyAt(port, test) };
+          });
+        const [sending, reading] = [await elsewhere(zoe.smtp.port), await elsewhere(zoe.imap.port)];
         const { settings, password } = zoe.mailbox;
         const mailbox = {
           password,
           settings: {
             ...settings,
-            sending: { ...settings.sending, port: sending },
-            reading: { ...settings.reading, port: reading },
+            sending: { ...settings.sending, port: sending.port },
+            reading: { ...settings.reading, port: reading.port },
           },
         };
         const gateway = gatewayFor(zoe, mailServersOnLoopback({ localhost: ANOTHER_NAME }));
@@ -116,7 +120,7 @@ describe
         const read = await gateway.readReplies(person, mailbox, HELD);
         expect(read).not.toHaveProperty('stopped');
         expect(read.replies).toHaveLength(1);
-        expect(decoys.map((visits) => visits())).toEqual([0, 0]);
+        expect([sending.visits(), reading.visits()]).toEqual([0, 0]);
       });
 
       it('has to have a certificate for the name, wherever the name leads', async (test) => {

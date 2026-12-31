@@ -89,6 +89,9 @@ export const PROBLEM_CODES = {
   'PROXY-01': 'A reverse proxy is not named in TRUSTED_PROXIES',
   'PROXY-02': 'A reverse proxy does not say who the visitor is',
   'PROXY-03': 'A reverse proxy gives something that is not an IP address',
+
+  // The pages that the browser shows.
+  'WEB-01': 'The pages of Unlisted are missing or cannot be read',
 } as const;
 
 export type ProblemCode = keyof typeof PROBLEM_CODES;
