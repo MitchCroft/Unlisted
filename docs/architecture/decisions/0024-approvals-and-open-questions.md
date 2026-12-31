@@ -16,7 +16,7 @@ A fingerprint of all of that is stored too and is what the job names. If somethi
 
 **It counts once.** A person has one unfinished send at most, which a unique index keeps, also when two processes ask at the same moment. The second press gets the answer "on their way" and the id of the first send. The approval, its job and the entry of the audit trail are saved in one step.
 
-**The version of the list** (`read_model.letters_version`) is random. It changes when the letters that wait are replaced by others, when an admin says "use what is there", and whenever something is done with a send. A look for replies that finds nothing new does not change it, so nobody loses the page they are reading. No version is used twice, so an approval of an older list cannot fit by chance.
+**The version of the list** (`read_model.letters_version`) is random. It changes when the letters that wait are replaced by others, when an admin says "use what is there", and whenever something comes of a send. A look for replies that finds nothing new does not change it, so nobody loses the page they are reading. No version is used twice, so an approval of an older list cannot fit by chance.
 
 ## May it be sent now?
 

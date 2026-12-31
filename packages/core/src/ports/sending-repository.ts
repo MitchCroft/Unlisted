@@ -65,7 +65,7 @@ export type AnswerResult =
  * when several processes ask at once. Everything here goes when the person is deleted. Errors never repeat
  * a stored value.
  *
- * Whatever happens to a send gives the person's stored requests another `version` and `lettersVersion`.
+ * Whatever comes of a send gives the person's stored requests another `version` and `lettersVersion`.
  * So a page from before that cannot be approved.
  */
 export interface SendingRepository {
