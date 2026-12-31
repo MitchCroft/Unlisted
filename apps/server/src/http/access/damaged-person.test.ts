@@ -130,7 +130,7 @@ async function setup(name: keyof typeof databases) {
     });
     const { statusCode, statusMessage, rawPayload } = response;
     const headers = response.raw.res.getHeaders();
-    delete headers['date'];
+    delete headers.date;
     return {
       answer: { statusCode, statusMessage, headers, body: rawPayload.toString('latin1') },
       asked: lookups.map((lookup) => lookup.mock.calls.length),
