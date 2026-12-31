@@ -98,6 +98,12 @@ export const ANSWERS = [
   'send-again',
   /** After "I cannot tell". */
   'count-as-sent',
+  /**
+   * After "It went" or "Count it as sent", when the job that tells upstream has failed: the letter counts
+   * as gone all the same. Upstream still has it waiting, so it comes up for review again, and only a new
+   * approval could send it.
+   */
+  'close-anyway',
 ] as const;
 export type Said = (typeof ANSWERS)[number];
 

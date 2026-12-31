@@ -22,6 +22,7 @@ export const TEST_PARTS: readonly (readonly string[])[] = [
     'packages/upstream-adapter/src/gateway/contract-prepare-live-upstream.test.ts', // 44
   ],
   [
+    'packages/testing/src/server-process/sending-live-upstream.test.ts', // 130
     'packages/upstream-adapter/src/gateway/mail-refused-live-upstream.test.ts', // 122
     'packages/upstream-adapter/src/mailbox/live-upstream.test.ts', // 87
     'packages/upstream-adapter/src/send-path/live-upstream.test.ts', // 84
@@ -35,6 +36,7 @@ export const TEST_PARTS: readonly (readonly string[])[] = [
   ],
   [
     // And every file that is not named above.
+    'packages/testing/src/server-process/killed-while-sending.test.ts', // 95
     'packages/db/src/people/taken-back-consents.test.ts', // 44
     'packages/upstream-adapter/src/mcp/live-upstream.test.ts', // 39
     'packages/testing/src/server-process/crash.test.ts', // 30

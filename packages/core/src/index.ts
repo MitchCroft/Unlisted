@@ -33,6 +33,7 @@ export type * from './ports/id-generator.js';
 export type * from './ports/allowed-mail-servers.js';
 export type * from './ports/mail-check.js';
 export type * from './ports/mailbox-connections.js';
+export type * from './ports/mailboxes-to-send-from.js';
 export type * from './ports/name-lookup.js';
 export type * from './ports/secret-box.js';
 export type * from './ports/access-repository.js';

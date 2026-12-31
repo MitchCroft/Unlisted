@@ -24,7 +24,7 @@ const LATER = 'The next job that writes letters hands them over first';
  * takes the details as they are when it starts, so it does no harm when there are two.
  *
  * It never fails, because the details are saved by then. Nothing goes wrong without the job either: no
- * letter is written before the folder has the newest details (`createJobHandlers`).
+ * letter is written before the folder has the newest details (`createWritingHandlers`).
  */
 export class DetailsHandOver {
   constructor(private readonly parts: DetailsHandOverParts) {}

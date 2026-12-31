@@ -119,6 +119,8 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       createGateway,
       access: container.access,
       mailServers: container.mailServers,
+      secretBox: container.secretBox,
+      daily: config.daily,
       repositories: database,
     });
     await worker.setUp();

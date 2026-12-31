@@ -119,7 +119,7 @@ const AFTER_ANSWER: Readonly<Record<InDoubt, Readonly<Partial<Record<Said, Lette
     'count-as-sent': 'to-mark',
   },
   // Once more, when the job that tells upstream has failed.
-  'to-mark': { went: 'to-mark', 'count-as-sent': 'to-mark' },
+  'to-mark': { went: 'to-mark', 'count-as-sent': 'to-mark', 'close-anyway': 'went' },
 };
 
 /**

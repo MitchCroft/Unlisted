@@ -1,6 +1,6 @@
 # 0024. An approval counts once, for exactly what was shown, and a letter in doubt stops the others
 
-**Status:** accepted, 31 Dec 2026 (#178, part one). The plan is the owner's. This says how it is stored and checked. Part one sends nothing: the job that sends is part two.
+**Status:** accepted, 31 Dec 2026 (#178, part one). The plan is the owner's. This says how it is stored and checked. Part one sends nothing: the job that sends is part two ([0028](0028-the-job-that-sends.md)).
 
 **Decision.** Pressing "Send" stores one row in `sending` and one row in `sending_letter` for each letter that was on the page. Both stay for good, until the person is deleted. All rules are pure functions in `packages/core/src/sending`, and both databases decide with them, inside one transaction.
 

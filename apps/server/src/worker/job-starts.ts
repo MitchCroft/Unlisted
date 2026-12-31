@@ -3,11 +3,17 @@ import {
   type AccessService,
   type Actor,
   type JobArguments,
+  type JobKind,
   type PersonId,
   type Timers,
 } from '@unlisted/core';
 import type { JobQueue, QueueResult } from '@unlisted/jobs';
-import type { HandledKind } from './job-handlers.js';
+
+/**
+ * What a request can start by itself. `send_approved` is not among them: only an approval queues it, in one
+ * step with what was approved (`Sendings.approve`), and one that comes from elsewhere sends nothing.
+ */
+export type StartableKind = Extract<JobKind, 'update_profile' | 'prepare' | 'act'>;
 
 /** So many jobs of a person at once, and then one more every 5 minutes. */
 export const STARTS = { atOnce: 12, inMs: 60 * 60_000 } as const;
@@ -36,7 +42,7 @@ export class JobStarts {
   async add(
     actor: Actor,
     personId: PersonId,
-    kind: HandledKind,
+    kind: StartableKind,
     about: JobArguments = {},
   ): Promise<StartResult> {
     // First, although the queue asks again: a wait would tell a stranger that somebody is at work there.

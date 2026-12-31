@@ -9,7 +9,9 @@ import {
 import {
   AccessService,
   Accounts,
+  ActOnLetters,
   AfterJobs,
+  CredentialReader,
   Events,
   FailedSignIns,
   FirstAdmin,
@@ -24,14 +26,18 @@ import {
   ReplyKeeper,
   RequestReadModel,
   RunRecords,
+  SendApproved,
   Sessions,
   SignInLimits,
+  StoredMailboxes,
   UpToDate,
   type AccessRepository,
   type AccountRepository,
   type AllowedMailServers,
   type AuditRepository,
   type Clock,
+  type CredentialRepository,
+  type DailyLimit,
   type EventRepository,
   type FolderDetails,
   type IdGenerator,
@@ -58,6 +64,7 @@ import {
 import {
   createAccountRepository,
   createAuditRepository,
+  credentialRepositoryFor,
   createEventRepository,
   createFolderDetails,
   createJobRepository,
@@ -87,6 +94,7 @@ import {
 import { SessionActorSource } from './auth/session-actor-source.js';
 import { SignInCookies } from './auth/sign-in-cookies.js';
 import { AesGcmSecretBox } from './infrastructure/aes-gcm-secret-box.js';
+import { NodeTextHash } from './infrastructure/node-text-hash.js';
 import { SystemNameLookup } from './infrastructure/system-name-lookup.js';
 import type { AppConfig, JobSettings } from './config.js';
 import type { ActorSource } from './http/access/access-gate.js';
@@ -96,10 +104,10 @@ import { DetailsHandOver } from './people/details-hand-over.js';
 import { KnownPlaces } from './people/known-places.js';
 import { PersonAnswers } from './people/person-answers.js';
 import type { WebApp } from './web/read-web-app.js';
-import { createJobHandlers } from './worker/job-handlers.js';
+import { createWritingHandlers } from './worker/job-handlers.js';
 import { JobStarts } from './worker/job-starts.js';
 import { Worker } from './worker/worker.js';
-import { onlyWriting, type WritingGateway } from './worker/writing-gateway.js';
+import { onlyWriting, withoutReadingMail, type ServerGateway } from './worker/writing-gateway.js';
 
 /** Everything the application needs, built once. Services receive these through constructors. */
 export interface Container {
@@ -266,6 +274,8 @@ export interface Repositories {
   readonly replies: ReplyRepository;
   readonly sendings: SendingRepository;
   readonly events: EventRepository;
+  /** The passwords in it are sealed. */
+  readonly credentials: CredentialRepository;
 }
 
 /** Those that `compose` needs. The others are for the jobs. */
@@ -303,6 +313,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     replies: createReplyRepository(database),
     sendings: createSendingRepository(database, options.clock),
     events: createEventRepository(database),
+    credentials: credentialRepositoryFor(database),
     close: () => database.close(),
   };
 }
@@ -322,7 +333,7 @@ export interface GatewayNeeds {
 /** What the people and the jobs need besides the database. Tests supply fakes. */
 export interface JobAdapters {
   readonly createFolders: (people: KnownPeople) => PersonFolders;
-  readonly createGateway: (needs: GatewayNeeds) => WritingGateway;
+  readonly createGateway: (needs: GatewayNeeds) => ServerGateway;
 }
 
 /** The folders on the disk, and upstream in its sandbox. */
@@ -358,7 +369,7 @@ export function jobAdaptersFor(config: AppConfig): JobAdapters {
       });
       // The version that was checked is the one that runs, because both look into the same folder.
       const installed = new PackageFolderVersionReader(upstream.packageFolder);
-      return onlyWriting(new VersionCheckedGateway(gateway, installed));
+      return withoutReadingMail(new VersionCheckedGateway(gateway, installed));
     },
   };
 }
@@ -376,9 +387,11 @@ export interface WorkerNeeds extends Pick<JobAdapters, 'createGateway'> {
   readonly timers: Timers;
   readonly logger: Logger;
   readonly ids: IdGenerator;
-  /** `access` and `mailServers` are the ones of the `Container`. */
+  /** `access`, `mailServers` and `secretBox` are the ones of the `Container`. */
   readonly access: AccessService;
   readonly mailServers: MailServerCheck;
+  readonly secretBox: SecretBox;
+  readonly daily: DailyLimit;
   readonly repositories: Repositories;
 }
 
@@ -388,7 +401,8 @@ export interface WorkerNeeds extends Pick<JobAdapters, 'createGateway'> {
  */
 export function composeWorker(needs: WorkerNeeds): Worker {
   const { access, clock, folders, ids, logger, mailServers, repositories, timers } = needs;
-  const { folderDetails, people, requests, sendings } = repositories;
+  const { auditRepository: audit, credentials, folderDetails, people } = repositories;
+  const { requests, sendings } = repositories;
   const runs = new RunRecords();
   const gateway = needs.createGateway({ folders, people, runs, mailServers, logger, timers });
   const readModel = new RequestReadModel({
@@ -425,12 +439,26 @@ export function composeWorker(needs: WorkerNeeds): Worker {
     timers,
     logger,
   });
+  const hash = new NodeTextHash();
+  // One for all jobs, because it remembers what it has logged.
+  const reader = new CredentialReader(credentials, needs.secretBox, logger);
   const questions = new OpenQuestions({ sendings, readModel, logger });
   const afterJobs = new AfterJobs({ upToDate, repository: requests, timers });
   // `AfterJobs` is around the questions: the look at the record that they take tells nobody what is new.
   // Both are inside the check, so that the person is still held, and only a folder that was checked is read.
   const handlers = afterJobs.around(
-    questions.guard(createJobHandlers({ people, folderDetails, gateway, questions, logger })),
+    questions.guard({
+      ...createWritingHandlers({
+        ...{ people, folderDetails, questions, logger },
+        gateway: onlyWriting(gateway),
+      }),
+      send_approved: new SendApproved({
+        ...{ access, clock, folderDetails, gateway, hash, ids, logger, people, requests, sendings },
+        mailboxes: new StoredMailboxes(credentials, reader, hash),
+        daily: needs.daily,
+      }),
+      act: new ActOnLetters({ access, audit, gateway, hash, ids, logger, requests, sendings }),
+    }),
   );
   return new Worker({
     folders,
