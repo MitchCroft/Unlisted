@@ -6,6 +6,7 @@ import type {
   UpstreamRequest,
   WaitingLetter,
 } from '@unlisted/core';
+import { describeChosenCompaniesContract } from './chosen-companies-contract.js';
 import { describeDecisionsContract } from './decisions-contract.js';
 import { describeFolderContract } from './folder-contract.js';
 import { describePrepareContract } from './prepare-contract.js';
@@ -44,6 +45,8 @@ export interface GatewayHarness {
   readonly publishBrokerList: () => void;
   /** Whether the list says that this broker shows people's details to anyone. */
   readonly isPeopleSearch: (brokerKey: string) => boolean;
+  /** The brokers on the list of `newPerson` that sell the contact details of people at work. */
+  readonly sellersOfWorkContacts: () => ReadonlySet<string>;
   /** 40 days pass, which is more than a broker gets to answer. */
   readonly waitingTimeIsOver: () => void;
   /** Sends what waits, and gives who got a letter, in that order. */
@@ -58,6 +61,11 @@ export interface GatewayHarness {
   readonly mailServerRefusesSender: () => Promise<void>;
   /** From now on the mail server takes everything again. */
   readonly mailServerIsWell: () => Promise<void>;
+  /**
+   * The owner of the person takes the consent back once the mail server took this many more letters, and
+   * agrees again at once when `again` is set.
+   */
+  readonly consentEndsAfter: (letters: number, again?: 'and is given again') => void;
   /** Who got a letter until now, in that order. */
   readonly delivered: () => readonly string[];
   /** The broker of this request writes to the person's mailbox. */
@@ -94,6 +102,7 @@ export function describeGatewayContract(create: CreateGatewayHarness): void {
   describeSetProfileContract(create);
   describeReadRecordContract(create);
   describePrepareContract(create);
+  describeChosenCompaniesContract(create);
   describeDecisionsContract(create);
   describeSendContract(create);
   describeReadRepliesContract(create);

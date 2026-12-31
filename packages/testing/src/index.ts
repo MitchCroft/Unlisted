@@ -1,5 +1,6 @@
 export * from './fake-clock.js';
 export * from './fake-access-repository.js';
+export * from './fake-audit-repository.js';
 export * from './fake-credential-repository.js';
 export * from './fake-job-repository.js';
 export * from './fake-mail-check.js';
@@ -10,8 +11,10 @@ export * from './fake-reply-repository.js';
 export * from './fake-request-repository.js';
 export * from './fake-timers.js';
 export * from './never-stops.js';
+export * from './people-who-agreed.js';
 export * from './recording-logger.js';
 export * from './recording-runs.js';
 export * from './sequential-id-generator.js';
 export * from './fake-upstream-gateway.js';
 export * from './mail/index.js';
+export * from './auth/index.js';

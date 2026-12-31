@@ -36,7 +36,7 @@ export function isSameMachine(host: string): boolean {
 }
 
 /** Four plain decimal numbers. A zero in front is refused, because some programs then read octal. */
-function isIpv4(labels: readonly string[]): boolean {
+export function isIpv4(labels: readonly string[]): boolean {
   return (
     labels.length === 4 &&
     labels.every((label) => /^(?:0|[1-9][0-9]{0,2})$/.test(label) && Number(label) <= 255)
@@ -44,7 +44,7 @@ function isIpv4(labels: readonly string[]): boolean {
 }
 
 /** The eight groups of an IPv6 address. Undefined when it is none, or has an IPv4 address in it. */
-function readIpv6(address: string): readonly number[] | undefined {
+export function readIpv6(address: string): readonly number[] | undefined {
   const [start = [], end, ...more] = address
     .split('::')
     .map((half) => (half === '' ? [] : half.split(':')));
