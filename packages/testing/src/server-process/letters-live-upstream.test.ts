@@ -236,6 +236,7 @@ async function world({ onTestFinished }: TestContext, which: 'all' | 'people-sea
   return {
     ...app,
     zoe,
+    personId,
     letters: of<LettersToCheck>('/letters'),
     sending: of<Sending>('/letters/sending'),
     sent: of<SentLetters>('/letters/sent'),
@@ -373,6 +374,25 @@ describe.skipIf(upstreamFolder === undefined)(
       expect((await post('send', approval(now))).statusCode).toBe(200);
       const second = await untilItEnded(its);
       expect(companies(second.ended.went)).toEqual(companies(now.letters));
+      expect(recipients(got())).toEqual(recipients(now.letters));
+    });
+
+    it('are taken out right after somebody chooses fewer companies, and the first press sends the rest', async (test) => {
+      const its = await world(test);
+      const { ask, got, idle, letters, personId, post } = its;
+      expect((await letters()).letters).toHaveLength(4);
+      const fewer = { startingSet: 'people-search', workContacts: false };
+      expect((await ask('PUT', `/api/people/${personId}/choices`, fewer)).statusCode).toBe(200);
+      expect((await idle())[0]).toMatchObject({ kind: 'prepare', state: 'done' });
+      const now = await letters();
+      expect([now.letters.map(({ kind }) => kind), now.whyNotSend]).toEqual([
+        ['answer'],
+        undefined,
+      ]);
+      expect(got()).toEqual([]);
+      expect((await post('send', approval(now))).statusCode).toBe(200);
+      const { ended } = await untilItEnded(its);
+      expect([companies(ended.went), ended.stopped]).toEqual([companies(now.letters), undefined]);
       expect(recipients(got())).toEqual(recipients(now.letters));
     });
 

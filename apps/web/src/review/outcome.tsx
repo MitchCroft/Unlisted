@@ -13,7 +13,7 @@ import { thingsToDo } from '../dashboard/things.js';
 import { nameOnly, partOf } from '../letters/letters.js';
 import { Refused, type No } from '../letters/refused.js';
 import { isOwner, pageOf, WHAT_HAPPENED } from '../navigation/people.js';
-import { LeadsTo } from '../navigation/planned.js';
+import { LeadsTo } from '../navigation/leads-to.js';
 import type { Again } from '../server/use-server.js';
 import { useSaving, useServer } from '../server/use-server.js';
 import { capital, longDay, moment, startOfDay, until } from '../time/dates.js';

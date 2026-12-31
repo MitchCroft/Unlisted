@@ -121,6 +121,7 @@ export const peopleAnswers: Answers<
     if (wanted.startingSet === 'all' && person.startingSet !== 'all') settings.push('startingSet');
     if (wanted.workContacts === true && !person.workContacts) settings.push('workContacts');
     if (settings.length > 0) {
+      if (person.mayDo !== 'everything') throw refuse('only-the-owner', 403);
       const counts = placeOf(person.details)?.companies;
       const companies = counts === undefined ? 0 : countMoreCompanies(counts, person, wanted);
       const basedOn = person.detailsVersion;
@@ -175,8 +176,10 @@ export const peopleAnswers: Answers<
   mailbox: ({ of }) => {
     // A test takes until somebody asks how it went.
     if (of.mailbox.test.state === 'running') {
-      of.mailbox = { ...of.mailbox, test: { state: 'passed', at: NOW } };
-      if (of.person.setUp === 'mailbox') of.person.setUp = 'reply-texts';
+      const test = of.testEnds ?? ({ state: 'passed', at: NOW } as const);
+      of.mailbox = { ...of.mailbox, test };
+      const isPassed = test.state === 'passed';
+      if (isPassed && of.person.setUp === 'mailbox') of.person.setUp = 'reply-texts';
     }
     return of.mailbox;
   },

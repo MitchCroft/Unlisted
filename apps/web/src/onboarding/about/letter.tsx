@@ -8,8 +8,12 @@ import type { About } from './use-about.js';
  * What the letters will tell about the person, while it is typed. The marked words are what companies learn.
  * It is a picture of the letter and not the letter: upstream writes that, and somebody reads it first.
  */
-export function LetterSoFar({ about }: { readonly about: About }): ReactElement {
-  const { typed, place, setUp, isAgreed, forOther } = about;
+export function LetterSoFar(props: {
+  readonly about: About;
+  readonly from: 'connected' | 'notConnected' | 'byHand';
+}): ReactElement {
+  const { about, from } = props;
+  const { typed, place, isAgreed, forOther } = about;
   const words = forOther ? aboutTexts.them : aboutTexts.you;
   const [name, email, city, region, country] = [
     typed.name,
@@ -22,7 +26,6 @@ export function LetterSoFar({ about }: { readonly about: About }): ReactElement 
   const isApart = typed.replyOnly && others.length > 0;
   const addresses = isApart ? others : [email, ...others];
   const where = city === '' ? '' : [city, region, country].filter((part) => part !== '').join(', ');
-  const isConnected = !['details', 'consent', 'mailbox'].includes(setUp);
   const count = place?.hasLetters === true ? countOf(about, place.companies) : undefined;
   return (
     <>
@@ -32,8 +35,7 @@ export function LetterSoFar({ about }: { readonly about: About }): ReactElement 
             name: texts.from,
             value: (
               <>
-                <Told value={email} missing={words.letterAddress} />{' '}
-                {isConnected ? null : <small>{texts.notConnected}</small>}
+                <Told value={email} missing={words.letterAddress} /> <small>{texts[from]}</small>
               </>
             ),
           },
@@ -42,7 +44,7 @@ export function LetterSoFar({ about }: { readonly about: About }): ReactElement 
             value: (
               <>
                 <b>{count === undefined ? texts.someCompanies : texts.aboutCompanies(count)}</b>{' '}
-                <small>{texts.perWeek}</small>
+                <small>{texts.oneEach}</small>
               </>
             ),
           },

@@ -124,6 +124,17 @@ export function Points(props: {
   );
 }
 
+/** What to do, one step after the other. */
+export function Numbered({ steps }: { readonly steps: readonly ReactNode[] }): ReactElement {
+  return (
+    <ol className="ui-numbered">
+      {steps.map((step, at) => (
+        <li key={at}>{step}</li>
+      ))}
+    </ol>
+  );
+}
+
 /** Short points within a text, without a box. */
 export function PlainList({ points }: { readonly points: readonly string[] }): ReactElement {
   return (
@@ -236,14 +247,16 @@ function patternOf(words: readonly string[]): RegExp | undefined {
   return new RegExp(`(?<![\\p{L}\\p{N}])(${any})(?![\\p{L}\\p{N}])`, 'u');
 }
 
-/** Short links below each other, in two columns where there is room. */
+/** Links below each other. Short ones are in two columns where there is room. */
 export function LinkList(props: {
+  /** One below the other in any case. */
+  readonly long?: boolean;
   readonly links: readonly { readonly href: string; readonly label: string }[];
 }): ReactElement {
   return (
-    <ul className="ui-links">
+    <ul className={props.long === true ? 'ui-links ui-links-long' : 'ui-links'}>
       {props.links.map(({ href, label }) => (
-        <li key={href}>
+        <li key={label}>
           <AppLink href={href}>{label}</AppLink>
         </li>
       ))}

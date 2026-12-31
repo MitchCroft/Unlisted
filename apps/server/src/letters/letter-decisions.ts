@@ -9,6 +9,7 @@ import {
   type AccessService,
   type Actor,
   type Answer,
+  type Job,
   type JobArguments,
   type JobRepository,
   type LetterId,
@@ -88,6 +89,11 @@ const ON_THEIR_WAY = { ok: false, reason: 'letters-on-their-way' } as const;
 const LETTERS_CHANGED = { ok: false, reason: 'letters-changed' } as const;
 /** Takes out what is not chosen, and writes nothing new. */
 const ONLY_TAKE_OUT: JobArguments = { atMostLetters: 0, atMostForms: 0 };
+export const onlyTakesOut = ({
+  arguments: about,
+  kind,
+}: Pick<Job, 'arguments' | 'kind'>): boolean =>
+  kind === 'prepare' && isDeepStrictEqual({ ...about }, { ...ONLY_TAKE_OUT });
 
 /**
  * What a person decides about letters, as a page sends it. Who may do it is asked first, so that a wait and
@@ -179,15 +185,41 @@ export class LetterDecisions {
     if (!decision.allowed) return { ok: false, reason: decision.reason };
     return this.turns.run(personId, async () => {
       const again = await this.openRun(personId, 'prepare', ONLY_TAKE_OUT);
-      if (again !== undefined) return again;
-      const { inDoubt, isAtWork } = await lastSend(this.parts, personId);
-      if (isAtWork) return ON_THEIR_WAY;
-      // As `OpenQuestions` has it: once the person has said something, the job is told of the others.
-      if (inDoubt.some(({ state }) => state === 'open')) {
-        return { ok: false, reason: 'open-question' };
-      }
-      return this.start(actor, personId, 'prepare', ONLY_TAKE_OUT);
+      return again ?? this.takeOut(actor, personId);
     });
+  }
+
+  /**
+   * Right after somebody chose fewer companies: the same job, if it can find anything. The choice has to be
+   * saved by then, because a job reads it when it begins.
+   */
+  async takeOutAfterChoice(actor: Actor, personId: PersonId): Promise<Started | 'not-needed'> {
+    return this.turns.run(personId, async () => {
+      const { jobs, requests } = this.parts;
+      const writing = (await jobs.listNewest(personId, MOST_RUNS)).filter(
+        (job) => job.kind === 'prepare' && isOpen(job),
+      );
+      if (writing.some(({ state }) => state === 'queued')) return 'not-needed';
+      // One that runs may have the choice from before, and what it writes is not among those that wait yet.
+      if (writing.length === 0) {
+        const stored = await requests.load(personId);
+        const mayWait =
+          stored?.waiting.some(({ kind }) => kind === 'first-letter') === true ||
+          (stored?.damaged.waiting.length ?? 0) > 0;
+        if (!mayWait) return 'not-needed';
+      }
+      return this.takeOut(actor, personId);
+    });
+  }
+
+  private async takeOut(actor: Actor, personId: PersonId): Promise<Started> {
+    const { inDoubt, isAtWork } = await lastSend(this.parts, personId);
+    if (isAtWork) return ON_THEIR_WAY;
+    // As `OpenQuestions` has it: once the person has said something, the job is told of the others.
+    if (inDoubt.some(({ state }) => state === 'open')) {
+      return { ok: false, reason: 'open-question' };
+    }
+    return this.start(actor, personId, 'prepare', ONLY_TAKE_OUT);
   }
 
   private act(

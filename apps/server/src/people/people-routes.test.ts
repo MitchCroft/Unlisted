@@ -676,7 +676,7 @@ describe('[consent] more companies', () => {
     let looks = 0;
     it.people.find = async (id) => {
       looks += 1;
-      if (looks === 3) await act();
+      if (looks === 4) await act();
       return find(id);
     };
   };

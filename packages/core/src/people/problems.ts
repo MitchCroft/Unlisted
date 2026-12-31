@@ -1,4 +1,5 @@
 import { FIELD_NAMES as ACCOUNT_FIELD_NAMES } from '../auth/strings.js';
+import { FIELD_NAMES as MAIL_FIELD_NAMES } from '../mail/strings.js';
 import type { PersonProfile } from '../ports/upstream.js';
 import type { PersonSettings } from './person.js';
 import { FIELD_NAMES, PROBLEMS } from './strings.js';
@@ -29,7 +30,9 @@ export class Problems {
 
 /** What a problem says without the name of its field in front, for a screen that shows it at the field. */
 export function withoutFieldName(message: string): string {
-  const names = [...Object.values(FIELD_NAMES), ...Object.values(ACCOUNT_FIELD_NAMES)];
+  const names = [FIELD_NAMES, ACCOUNT_FIELD_NAMES, MAIL_FIELD_NAMES].flatMap((names) =>
+    Object.values<string>(names),
+  );
   const name = names.find((known) => message.startsWith(`${known}: `));
   return name === undefined ? message : message.slice(name.length + 2);
 }

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { SyntheticEvent } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { AppLink, OpenPage } from './app-link.js';
 import { Button } from './button.js';
@@ -14,6 +15,33 @@ import parts from './parts.css?raw';
 import timeline from './timeline.css?raw';
 
 describe('[ui-parts] buttons and links', () => {
+  it('leads to the reason when it is off because of something, and does nothing else', () => {
+    const [pressed, sent] = [
+      vi.fn(),
+      vi.fn((event: SyntheticEvent) => {
+        event.preventDefault();
+      }),
+    ];
+    render(
+      <form onSubmit={sent}>
+        <div id="why" tabIndex={-1}>
+          The town is missing.
+        </div>
+        <Button type="submit" onClick={pressed} offBecause="why">
+          Finish
+        </Button>
+      </form>,
+    );
+    const button = screen.getByRole('button', { name: 'Finish' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveAccessibleDescription('The town is missing.');
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(pressed).not.toHaveBeenCalled();
+    expect(sent).not.toHaveBeenCalled();
+    expect(screen.getByText('The town is missing.')).toHaveFocus();
+  });
+
   it('press only what is not switched off, and send no form by accident', () => {
     const pressed = vi.fn();
     render(

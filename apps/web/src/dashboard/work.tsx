@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import type { Overview, PersonLine, RunAnswer, Stuck } from '@unlisted/core';
 import { isOwner, pageOf } from '../navigation/people.js';
-import { LeadsTo } from '../navigation/planned.js';
+import { LeadsTo } from '../navigation/leads-to.js';
 import { moment } from '../time/dates.js';
 import { Note, WithCode } from '../ui/index.js';
 import { texts, type StuckText } from './texts.js';
@@ -15,6 +15,7 @@ const FIXED_AT: Partial<Record<Repairable, (personId: string) => string>> = {
   'no-mailbox': pageOf.mailbox,
   'mailbox-refused': pageOf.mailbox,
   'reconnect-mailbox': pageOf.mailbox,
+  'mailbox-not-ready': pageOf.mailbox,
   'open-question': pageOf.letters,
 };
 

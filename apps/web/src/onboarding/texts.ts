@@ -19,6 +19,7 @@ export const texts = {
   toDo: 'To do',
   notSaved: 'Not saved yet',
   done: 'Done',
+  beingTested: 'Being tested',
   foot: 'You can stop at any time and in any order. What you saved is kept.',
 
   letter: 'What every letter will say',

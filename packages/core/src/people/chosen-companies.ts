@@ -15,6 +15,10 @@ export const chosenCompanies = ({
   workContacts,
 });
 
+/** Whether somebody went back to fewer, also when another choice adds some at the same time. */
+export const areFewerCompanies = (now: ChosenCompanies, before: ChosenCompanies): boolean =>
+  (now.brokers !== 'all' && before.brokers === 'all') || (!now.workContacts && before.workContacts);
+
 /**
  * What a `prepare` job writes. The job itself only has the limits. `mayHaveGone` comes from the sends
  * before it, and `remindersWait` from the last look for replies: see `PrepareOptions`.

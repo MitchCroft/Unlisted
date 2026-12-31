@@ -9,7 +9,7 @@ import type {
 import { KINDS, didNotWorkText, partOf } from '../letters/letters.js';
 import { texts as letterTexts } from '../letters/texts.js';
 import { isOwner, pageOf } from '../navigation/people.js';
-import { LeadsTo } from '../navigation/planned.js';
+import { LeadsTo } from '../navigation/leads-to.js';
 import { AppLink, Button, Buttons, Note, Row, RowGroup } from '../ui/index.js';
 import { HeldBack } from './send-question.js';
 import { identityOf, kindTexts, type Plan } from './plan.js';
@@ -120,6 +120,8 @@ export function SendFoot(props: {
   readonly hasToTell: boolean;
   /** What is missing before a send is being done. Undefined while nobody knows. */
   readonly isAtWork: boolean | undefined;
+  /** The last work of that kind did not work, and nothing else on the page says so. */
+  readonly hasFailed: boolean;
   readonly onSend: () => void;
   readonly onSee: () => void;
   readonly onTakeOut: () => void;
@@ -129,7 +131,7 @@ export function SendFoot(props: {
   readonly isSettingAside: boolean;
 }): ReactElement {
   const { person, details, list, plan, onSend, onSee, onTakeOut, isTakingOut } = props;
-  const { hasToTell, isAtWork, isSettingAside, onSetAside, reworded } = props;
+  const { hasFailed, hasToTell, isAtWork, isSettingAside, onSetAside, reworded } = props;
   const { aside, firstTime, goes, stay, today } = plan;
   const { id } = person;
   const isOut = stay.length === 0 && aside.length > 0;
@@ -185,11 +187,15 @@ export function SendFoot(props: {
             ),
           }
         : {}),
-      'not-chosen': (
-        <Button look="main" onClick={onTakeOut}>
-          {isTakingOut ? texts.takingOut : texts.takeOut}
-        </Button>
-      ),
+      ...(isAtWork === true && !isTakingOut
+        ? {}
+        : {
+            'not-chosen': (
+              <Button look="main" onClick={onTakeOut}>
+                {isTakingOut ? texts.takingOut : texts.takeOut}
+              </Button>
+            ),
+          }),
     };
     const more =
       list.whyNotSend === 'still-telling' && !hasToTell
@@ -198,11 +204,20 @@ export function SendFoot(props: {
           ? isAtWork
             ? texts.puttingIn
             : texts.putInText
-          : undefined;
+          : list.whyNotSend === 'not-chosen' && isAtWork === true
+            ? texts.areTakenOut
+            : undefined;
+    const notDone: Partial<Record<WhyNotSend, string>> = {
+      'folder-behind': texts.notPutIn,
+      'not-chosen': texts.notTakenOut,
+    };
+    const failed =
+      hasFailed && isAtWork === false && !isTakingOut ? notDone[list.whyNotSend] : undefined;
     const way = isOwner(person) ? ways[list.whyNotSend] : undefined;
     return (
       <>
         <strong>{whyNot(list.whyNotSend)}</strong>
+        {failed === undefined ? null : <p>{failed}.</p>}
         {more === undefined ? null : <p>{more}</p>}
         {way === undefined ? null : <Buttons>{way}</Buttons>}
         {changed}

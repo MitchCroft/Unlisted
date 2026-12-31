@@ -61,7 +61,11 @@ export type WhyNotSend =
    * The last send stopped because a first letter waits for a company that is not chosen any more. Another
    * one would stop as well. `takeOutNotChosen` takes such letters out. Then load the letters again.
    *
-   * The app cannot say which letters these are, and it learns only from a send that there are any.
+   * Also while the job that takes them out is open, such as right after somebody chose fewer companies. Then
+   * `takeOutNotChosen` answers with that job, or with the one that waits behind it.
+   * And after that job failed, until a later `prepare` is done.
+   *
+   * The app cannot say which letters these are, and otherwise learns only from a send that there are any.
    */
   | 'not-chosen';
 

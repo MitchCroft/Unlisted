@@ -27,6 +27,26 @@ describe('[ui-parts] choices and switches', () => {
     expect(chosen).toHaveBeenCalledWith('mine');
   });
 
+  it('can have an answer that cannot be chosen now', () => {
+    render(
+      <>
+        <Choices
+          question="How many"
+          value="few"
+          options={[
+            { value: 'few', label: 'Few' },
+            { value: 'all', label: 'All', disabled: true },
+          ]}
+          onChange={vi.fn()}
+        />
+        <Checkbox label="More" checked={false} disabled onChange={vi.fn()} />
+      </>,
+    );
+    expect(screen.getByRole('radio', { name: 'Few' })).toBeEnabled();
+    expect(screen.getByRole('radio', { name: 'All' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'More' })).toBeDisabled();
+  });
+
   it('show what belongs to the chosen answer', () => {
     render(
       <Choices
