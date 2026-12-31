@@ -5,6 +5,7 @@ import {
   type ErrorFields,
   type Logger,
   type ProblemCode,
+  type Timers,
 } from '@unlisted/core';
 import type { DatabaseOptions } from '@unlisted/db';
 import type { FastifyInstance } from 'fastify';
@@ -23,6 +24,7 @@ export interface OpenDatabase {
 }
 
 export interface ServerParts extends Omit<Adapters, 'accessRepository'> {
+  readonly timers: Timers;
   /** Recorded in the database with each migration. */
   readonly appVersion: string;
   readonly openDatabase: (options: DatabaseOptions) => Promise<OpenDatabase>;
@@ -52,7 +54,14 @@ export interface RunningServer {
 
 /** Opens the database, then answers requests. If any step fails, nothing is left open. */
 export async function startServer(config: AppConfig, parts: ServerParts): Promise<RunningServer> {
-  const { openDatabase, findJobLimits, appVersion, stopLimits = STOP_LIMITS, ...adapters } = parts;
+  const {
+    openDatabase,
+    findJobLimits,
+    timers,
+    appVersion,
+    stopLimits = STOP_LIMITS,
+    ...adapters
+  } = parts;
   const { clock, logger } = adapters;
   // Said beforehand, because waiting for a SQLite file blocks the process, timers included.
   logger.info(
@@ -62,6 +71,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
   const database = await openDatabase({
     url: config.databaseUrl,
     clock,
+    timers,
     appVersion,
     logger,
   }).catch((error: unknown) => {
