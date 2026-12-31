@@ -66,8 +66,26 @@ class UuidsInOrder implements IdGenerator {
 
 export const MAILBOX = testHash.sha256('mailbox');
 
+export interface World {
+  readonly clock: FakeClock;
+  readonly people: FakePersonRepository;
+  readonly jobs: FakeJobRepository;
+  readonly logger: RecordingLogger;
+  readonly requests: FakeRequestRepository;
+  readonly audit: FakeAuditRepository;
+  readonly sendings: FakeSendingRepository;
+  readonly access: AccessService;
+  readonly service: Sendings;
+  readonly person: () => Promise<Person>;
+  /** What a page that is built now shows, with nothing set aside. */
+  readonly page: (more?: Partial<WhatWasShown>) => Promise<WhatWasShown>;
+  readonly approved: (more?: Partial<WhatWasShown>) => Promise<SendId>;
+  /** The job of this send begins, and the app is killed. */
+  readonly cutOff: (sendId: SendId) => Promise<void>;
+}
+
 /** Zoë, who agreed, with three letters that approving sends and one that it does not. */
-export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]) {
+export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promise<World> {
   const clock = new FakeClock(NOW);
   const [people, jobs, logger] = [
     new FakePersonRepository(),
@@ -103,7 +121,6 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]) {
     if (found === undefined) throw new Error('There is no such person');
     return found;
   };
-  /** What a page that is built now shows, with nothing set aside. */
   const page = async (more: Partial<WhatWasShown> = {}): Promise<WhatWasShown> => ({
     listVersion: (await requests.load(zoe))?.lettersVersion ?? '',
     profileVersion: (await person()).profileVersion,
@@ -118,7 +135,6 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]) {
     if (!answer.ok) throw new Error(`Not approved: ${answer.reason}`);
     return answer.sendId;
   };
-  /** The job of this send begins, and the app is killed. */
   const cutOff = async (sendId: SendId): Promise<void> => {
     const job = await jobs.claimNext({ mark: 'mark', startedAt: NOW, except: [] });
     if (job === undefined) throw new Error('No job waits');
@@ -138,4 +154,3 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]) {
     ...{ person, page, approved, cutOff },
   };
 }
-export type World = Awaited<ReturnType<typeof world>>;

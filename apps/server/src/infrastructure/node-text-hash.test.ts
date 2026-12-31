@@ -1,11 +1,14 @@
+import type { TextHash } from '@unlisted/core';
 import { testHash } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { NodeTextHash } from './node-text-hash.js';
 
-describe.each([
+const hashes: readonly (readonly [string, TextHash])[] = [
   ['the app', new NodeTextHash()],
   ['the tests', testHash],
-])('[review-approve] the fingerprints of %s', (_name, hash) => {
+];
+
+describe.each(hashes)('[review-approve] the fingerprints of %s', (_name, hash) => {
   it('are SHA-256 sums of the text in UTF-8', () => {
     // The examples of the standard (FIPS 180-4) and one with letters outside ASCII.
     expect(hash.sha256('abc')).toBe(
