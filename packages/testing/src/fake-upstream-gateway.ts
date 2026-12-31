@@ -51,8 +51,8 @@ export interface FakeBroker {
  *
  * What it cannot know, a test tells it: which brokers there are, what a broker answers (`receive`),
  * how a pasted text reads (`classify`), that a mail server fails (`mailProblem`) or refuses an address
- * (`refusesAddress`), that a send is cut off (`cutOff`), and what happens while a job runs
- * (`whileRunning`).
+ * (`refusesAddress`) or the person (`refusesSender`), that a send is cut off (`cutOff`), and what happens
+ * while a job runs (`whileRunning`).
  */
 export class FakeUpstreamGateway implements UpstreamGateway {
   /** Every call, in order. Never holds the mailbox password. */
@@ -77,10 +77,14 @@ export class FakeUpstreamGateway implements UpstreamGateway {
    */
   mailProblem: MailProblem | undefined;
   /**
-   * Whether the mail server refuses this address. As with upstream, the letter then counts as bounced. A
-   * send ends when two addresses in a row are refused, or the first one is.
+   * Whether the mail server refuses this address. It is asked about the first five before a letter goes,
+   * and nothing goes when it refuses all of them, unless the person sends all the same. After that, as with
+   * upstream, a letter that it refuses counts as bounced, and a send ends when two addresses in a row are
+   * refused, or the first one is.
    */
   refusesAddress: (to: string) => boolean = () => false;
+  /** Whether the mail server says no to the person, whomever they write to. */
+  refusesSender = false;
   /**
    * While it is set, a send ends right after the mail server took the first letter, before that is
    * recorded, and this is what the gateway can say about it.
@@ -253,7 +257,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   async sendQueued(
     personId: PersonId,
     _mailbox: MailboxLogin,
-    { approved, acceptFirstLetterWarning, limit = Infinity }: SendOptions,
+    { approved, acceptFirstLetterWarning, limit = Infinity, sendAllTheSame = false }: SendOptions,
     hold: JobHold,
   ): Promise<SendResult> {
     const person = await this.arrive('sendQueued', personId);
@@ -287,6 +291,19 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       ...waiting.filter(({ followUp }) => followUp !== undefined),
       ...first.slice(0, limit),
     ];
+    if (going.length > 0 && this.refusesSender) {
+      return { ...nothing, stopped: 'sender-refused', mayHaveGone: 'none' };
+    }
+    const sendable = waiting.filter(({ byHandOnly }) => !byHandOnly);
+    const asked = [...new Set(sendable.map(({ to }) => to))].slice(0, 5);
+    if (going.length > 0 && !sendAllTheSame && asked.every((to) => this.refusesAddress(to))) {
+      return {
+        ...nothing,
+        refusedWhenAsked: sendable.filter(({ to }) => asked.includes(to)).map(idOf),
+        stopped: 'addresses-refused',
+        mayHaveGone: 'none',
+      };
+    }
     const [sent, bounced]: [WaitingLetter[], WaitingLetter[]] = [[], []];
     /** Since the last letter that the mail server took. */
     let inARow: WaitingLetter[] = [];

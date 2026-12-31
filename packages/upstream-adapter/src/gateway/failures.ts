@@ -34,13 +34,28 @@ export class MailStop extends Error {
   }
 }
 
+/** Reasons that sending mail and the check before it share, so that both say the same. */
+export const MAIL_WORDS = {
+  certificate: 'the certificate of the mail server cannot be verified',
+  login: 'the mail server refused the login',
+  loginForNow: 'the mail server does not take the login for now',
+  notOffered: 'the mail server does not offer the encryption or the login that upstream uses',
+  noConnection: 'there is no connection to the mail server',
+  lost: 'the connection to the mail server was lost',
+  limit: 'the mail server takes no more letters for now',
+  sender: 'the mail server does not take letters from this person',
+  goOn: 'the mail server refused to go on',
+} as const;
+
 const BUSY = "another run of upstream holds the person's folder";
-const CERTIFICATE = 'the certificate of the mail server cannot be verified';
-const LOGIN = 'the mail server refused the login';
-const LOGIN_FOR_NOW = 'the mail server does not take the login for now';
-const NOT_OFFERED = 'the mail server does not offer the encryption or the login that upstream uses';
-const NO_CONNECTION = 'there is no connection to the mail server';
-const LOST = 'the connection to the mail server was lost';
+const {
+  certificate: CERTIFICATE,
+  login: LOGIN,
+  loginForNow: LOGIN_FOR_NOW,
+  notOffered: NOT_OFFERED,
+  noConnection: NO_CONNECTION,
+  lost: LOST,
+} = MAIL_WORDS;
 const DISK = 'upstream could not save: the disk is full or read-only';
 const OWN_ERROR = 'upstream stopped with an error of its own';
 
@@ -76,19 +91,21 @@ const SENDING: readonly (readonly [...Row, letter: SendingFailure['letter']])[] 
   // Upstream says this only when the server's answer to the login was a temporary one or named a limit.
   [/^Your email provider refused that password/, 'sending-limit', LOGIN_FOR_NOW, 'untouched'],
   [POSTPONED, 'refused-for-now', FOR_NOW, 'not-taken'],
-  [
-    /^Your email provider stopped sending/,
-    'sending-limit',
-    'the mail server takes no more letters for now',
-    'not-taken',
-  ],
+  [/^Your email provider stopped sending/, 'sending-limit', MAIL_WORDS.limit, 'not-taken'],
   [
     /^One or more source or delivery addresses require internationalized email support/,
     'address-not-supported',
     "the mail server cannot send to the address of a letter, or from the person's own",
     'not-taken',
   ],
-  [/^\(5\d\d, b['"]/, 'interrupted', 'the mail server refused to go on', 'untouched'],
+  // Only the refusal of a sender has a third part: that address.
+  [
+    /^\(5\d\d, b(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"), ['"]/s,
+    'sender-refused',
+    MAIL_WORDS.sender,
+    'untouched',
+  ],
+  [/^\(5\d\d, b['"]/, 'interrupted', MAIL_WORDS.goOn, 'untouched'],
   [
     /^(?:(?:STARTTLS|SMTP AUTH) extension not supported|No suitable authentication method)/,
     'server-unreachable',

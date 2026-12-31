@@ -63,6 +63,7 @@ core ──► nothing
 | `KnownPeople`          | Whose folder was made: asked and recorded by person folders | `SqliteKnownPeople`, `PostgresKnownPeople` (db)                   | `FakeKnownPeople`           |
 | `PersonRepository`     | People with their details, settings and consents            | `SqlitePersonRepository`, `PostgresPersonRepository` (db)         | `FakePersonRepository`      |
 | `UpstreamGateway`      | Run upstream for a person, and read what it recorded        | `SubprocessUpstreamGateway`                                       | `FakeUpstreamGateway`       |
+| `MailCheck`            | Ask a mail server whether it takes letters from a person    | `SubprocessMailCheck` (upstream-adapter)                          | `FakeMailCheck`             |
 | `AuthProvider`         | Login method: a password, or a sign-in service              | `PasswordSignIn` (core); the service is planned (#158)            | Planned fake IdP            |
 | `AccountRepository`    | Accounts, their passwords, and that an admin is left        | `SqliteAccountRepository`, `PostgresAccountRepository` (db)       | `FakeAccountRepository`     |
 | `SessionRepository`    | Who is signed in                                            | `SqliteSessionRepository`, `PostgresSessionRepository` (db)       | `FakeSessionRepository`     |
@@ -76,7 +77,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 
 - `core`: branded ids, ports, `AccessService.authorise` (isolation rule 2), `mapStatus` (the state-mapping table, with `unmapped` for a state nobody has placed yet), event kinds and severities.
 - `core/src/mail`: `checkMailSettings`, `checkMailPassword` (kept apart, because the password is), and the mail presets as plain data (`preset-data.ts`). They are in `core` because the browser needs them too.
-- `upstream-adapter`: `buildJobEnvironment` (isolation rule 5), the supported-version list, the read-only `state.json` reader (`src/state`), the client that runs upstream's MCP server for one job (`src/mcp`), the sandbox that each job runs in (`src/sandbox`), and the gateway (`src/gateway`, one file per method). The server has a stub until #170.
+- `upstream-adapter`: `buildJobEnvironment` (isolation rule 5), the supported-version list, the read-only `state.json` reader (`src/state`), the client that runs upstream's MCP server for one job (`src/mcp`), the sandbox that each job runs in (`src/sandbox`), the check that asks a mail server before the first letter of a send (`src/mail-check`, [decision 0014](decisions/0014-ask-the-mail-server-first.md)), and the gateway (`src/gateway`, one file per method). The server has a stub until #170.
 - `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`, and `startServer`, which opens the database, says what limits the jobs on this system (`src/job-isolation`, also as a command), listens and stops cleanly. `main.ts` also logs an error that nothing caught, and ends the process.
 - `web`: a placeholder shell that proves the shared types reach the browser.
 - `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories.
