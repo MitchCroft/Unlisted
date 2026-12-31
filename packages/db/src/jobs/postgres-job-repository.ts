@@ -20,6 +20,7 @@ import {
   counted,
   ended,
   fromRow,
+  newestFirst,
   nextInTurn,
   oneMore,
   queued,
@@ -43,6 +44,16 @@ export class PostgresJobRepository implements JobRepository {
       .from(job)
       .where(and(eq(job.id, jobId), eq(job.personId, personId)));
     return row === undefined ? undefined : fromRow(row);
+  }
+
+  async listNewest(personId: PersonId, atMost: number): Promise<readonly Job[]> {
+    const rows = await this.db
+      .select()
+      .from(job)
+      .where(eq(job.personId, personId))
+      .orderBy(...newestFirst(job))
+      .limit(atMost);
+    return rows.map(fromRow);
   }
 
   async claimNext(claim: JobClaim): Promise<Job | undefined> {

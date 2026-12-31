@@ -20,6 +20,7 @@ import {
   FakeReplyRepository,
   FakeRequestRepository,
   type FakeTimers,
+  FakeSendingRepository,
   type RecordingLogger,
   SignInSetup,
 } from '@unlisted/testing';
@@ -76,6 +77,7 @@ export interface World {
   readonly names: FakeNameLookup;
   readonly requests: FakeRequestRepository;
   readonly replies: FakeReplyRepository;
+  readonly sendings: FakeSendingRepository;
   readonly clock: FakeClock;
   readonly timers: FakeTimers;
   readonly logger: RecordingLogger;
@@ -92,22 +94,30 @@ export interface World {
   readonly written: () => readonly Written[];
 }
 
-export async function world(): Promise<World> {
+/** `holdOf` is what the jobs would say. */
+export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Promise<World> {
   const setup = new SignInSetup();
   const people = new FakePersonRepository();
   const folders = new FakePersonFolders(people);
   await folders.setUp();
+  const [jobRepository, requests] = [new RecordingJobs(), new FakeRequestRepository()];
   const parts = {
     people,
     folders,
     folderDetails: new FakeFolderDetails(),
-    jobRepository: new RecordingJobs(),
+    jobRepository,
     credentialRepository: new FakeCredentialRepository(),
     names: new FakeNameLookup()
       .set('smtp.example.org', ['198.17.0.1'])
       .set('imap.example.org', ['198.17.0.2']),
-    requests: new FakeRequestRepository(),
+    requests,
     replies: new FakeReplyRepository(),
+    sendings: new FakeSendingRepository({
+      people,
+      jobs: jobRepository,
+      requests,
+      audit: setup.audit,
+    }),
   };
   for (const [who, displayName] of [
     [owner, 'Olga Example'],
@@ -139,7 +149,7 @@ export async function world(): Promise<World> {
     accessRepository: people,
     actorSource: signedInByHeader([owner, manager, viewer, stranger, admin]),
   });
-  const app = buildApp(container);
+  const app = buildApp(container, jobParts);
   await app.ready();
 
   const ask: World['ask'] = (who, method, url, payload, headers = {}) =>

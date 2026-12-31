@@ -72,4 +72,9 @@ export const ENTRIES: Entries = {
   },
   'POST /api/people/:personId/mailbox/test': { who: 'owner' },
   'DELETE /api/people/:personId/mailbox': { who: 'owner' },
+
+  'GET /api/people/:personId/overview': { who: 'view' },
+  'GET /api/people/:personId/requests': { who: 'view' },
+  'GET /api/people/:personId/requests/:ref': { who: 'view' },
+  'GET /api/people/:personId/runs': { who: 'view' },
 };

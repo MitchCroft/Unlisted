@@ -7,6 +7,7 @@ import {
   FakePersonRepository,
   FakeReplyRepository,
   FakeRequestRepository,
+  FakeSendingRepository,
   SignInSetup,
   type RecordingLogger,
 } from '@unlisted/testing';
@@ -28,22 +29,28 @@ export function fakeAdapters(
 ): Adapters & { readonly logger: RecordingLogger } {
   const { clock, timers, logger, ids, accountRepository, sessionRepository, hasher } = setup;
   const people = new FakePersonRepository();
-  const jobs = new FakeJobRepository();
+  const [jobRepository, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
   return {
     clock,
     timers,
     logger,
     ids,
-    jobRepository: jobs,
-    openJobs: jobs,
-    credentialRepository: new FakeCredentialRepository(),
+    jobRepository,
+    openJobs: jobRepository,
     accessRepository: people,
     people,
     knownPeople: people,
     folders: new FakePersonFolders(people),
     folderDetails: new FakeFolderDetails(),
-    requests: new FakeRequestRepository(),
+    requests,
     replies: new FakeReplyRepository(),
+    credentialRepository: new FakeCredentialRepository(),
+    sendings: new FakeSendingRepository({
+      people,
+      jobs: jobRepository,
+      requests,
+      audit: setup.audit,
+    }),
     accountRepository,
     sessionRepository,
     auditRepository: setup.audit,

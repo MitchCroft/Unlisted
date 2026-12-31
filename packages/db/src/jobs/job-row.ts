@@ -1,6 +1,6 @@
 import { asAccountId, asJobFailure, asJobId, asPersonId, checkJobArguments } from '@unlisted/core';
 import type { Job, JobClaim, JobEnd, JobFailure, NewJob } from '@unlisted/core';
-import { and, isNotNull, isNull, sql, type Column, type SQL } from 'drizzle-orm';
+import { and, desc, isNotNull, isNull, sql, type Column, type SQL } from 'drizzle-orm';
 import type * as schema from '../schema/sqlite.js';
 
 /** The same in both databases; a test keeps their schemas in step. */
@@ -96,6 +96,17 @@ export const untold = ({
   toldAt,
 }: Readonly<Record<'failure' | 'toldAt', Column>>): SQL | undefined =>
   and(isNotNull(failure), isNull(toldAt));
+
+/** The newest first. What was asked for at the same moment is in the order in which it goes. */
+export const newestFirst = ({
+  createdAt,
+  sequence,
+  id,
+}: Readonly<Record<'createdAt' | 'sequence' | 'id', Column>>): SQL[] => [
+  desc(createdAt),
+  desc(sequence),
+  desc(id),
+];
 
 export function fromRow(row: Row): Job {
   return {

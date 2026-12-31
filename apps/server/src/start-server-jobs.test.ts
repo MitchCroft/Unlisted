@@ -13,6 +13,7 @@ import {
   type Actor,
   type JobKind,
   type LetterInDoubt,
+  type Overview,
   type PersonId,
 } from '@unlisted/core';
 import {
@@ -31,6 +32,7 @@ import type * as App from './app.js';
 import { RandomUuidGenerator, type OpenRepositories } from './compose.js';
 import { loadConfig, type AppConfig, type Environment } from './config.js';
 import { fakeRepositories } from './fake-repositories.test-helper.js';
+import { as, signedInByHeader } from './test-support.js';
 import { Worker } from './worker/worker.js';
 import type { WritingGateway } from './worker/writing-gateway.js';
 import { startServer, type RunningServer, type ServerParts } from './start-server.js';
@@ -44,8 +46,8 @@ const POLL_MS = 2_000;
 const onClose = vi.hoisted(() => vi.fn<() => Promise<void>>());
 vi.mock('./app.js', async (importOriginal) => {
   const real = await importOriginal<typeof App>();
-  const buildApp: typeof real.buildApp = (container) => {
-    const app = real.buildApp(container);
+  const buildApp: typeof real.buildApp = (...given) => {
+    const app = real.buildApp(...given);
     app.addHook('onClose', () => onClose());
     return app;
   };
@@ -132,8 +134,8 @@ async function world(settings: Environment = {}) {
     createMailboxTester: () => ({ mailCheck, reader }),
     stopLimits: { requestsMs: 100, closeMs: 100 },
   };
-  const start = async (): Promise<RunningServer> => {
-    const server = await startServer(config, parts);
+  const start = async (its = parts): Promise<RunningServer> => {
+    const server = await startServer(config, its);
     let stopped: Promise<void> | undefined;
     const stop = () => (stopped ??= server.stop());
     undo.push(() => stop().catch(() => undefined));
@@ -373,6 +375,23 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
     expect(logger.entries.map(({ message }) => message)).toContainEqual(
       expect.stringMatching(/^No job starts for a person/),
     );
+  });
+
+  it('[dashboard] says on the overview of the person that their work is on hold, and why', async () => {
+    const { parts, queue, start, timers, upstream } = await world();
+    const { address } = await start({ ...parts, actorSource: signedInByHeader([owner]) });
+    const stuck = async (): Promise<unknown[]> => {
+      const url = `${address}/api/people/${ann}/overview`;
+      const answer = await fetch(url, { headers: as(owner) });
+      const { stuck: why, hold } = (await answer.json()) as Overview;
+      return [why, hold];
+    };
+    await queue('update_profile');
+    await timers.advance(POLL_MS);
+    expect(await stuck()).toEqual(['no-consent', undefined]);
+    const record = { ...(await upstream.readRecord(ann)), fingerprint: 'made-up' };
+    vi.spyOn(upstream, 'readRecord').mockResolvedValue(record);
+    expect(await stuck()).toEqual(['on-hold', { why: 'other', adminsWereTold: false }]);
   });
 });
 

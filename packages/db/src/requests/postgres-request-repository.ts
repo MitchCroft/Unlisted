@@ -28,6 +28,7 @@ import {
   markText,
   numbersAfter,
   readKept,
+  readNote,
   readRequest,
   readSaved,
   readSummary,
@@ -54,6 +55,7 @@ const {
   ...SUMMARY
 } = DETAILS;
 const { personId: _sentFor, number: _number, ...LETTER } = getTableColumns(letter);
+const { recipient: _to, subject: _subject, text: _text, brokerName: _name, ...NOTE } = LETTER;
 
 const VERSION = sql<string>`${readModel.version}::text`;
 /** Always another one, whatever a damaged one is. */
@@ -82,7 +84,12 @@ export class PostgresRequestRepository implements RequestRepository {
         .from(requestView)
         .where(eq(requestView.personId, personId))
         .orderBy(requestView.requestRef);
-      return toList(model, rows.map(readSummary));
+      const waiting = await tx
+        .select(NOTE)
+        .from(letter)
+        .where(and(eq(letter.personId, personId), eq(letter.status, 'waiting')))
+        .orderBy(letter.number);
+      return toList(model, rows.map(readSummary), waiting.map(readNote));
     }, AT_ONCE);
   }
 

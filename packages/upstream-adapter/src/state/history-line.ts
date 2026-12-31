@@ -1,0 +1,21 @@
+/** What the app does with a line of a request's history. */
+export interface HistoryLine {
+  /** Such as `2026-12-29`. Undefined when the line does not begin with a day. */
+  readonly day: string | undefined;
+  /** The line without its day, as upstream wrote it. */
+  readonly text: string;
+  /** The line says that a reply was read, and what upstream took it to mean. */
+  readonly replyKind: string | undefined;
+  /** The line says that the person submitted a form. */
+  readonly isForm: boolean;
+}
+
+const LINE = /^(\d{4}-\d{2}-\d{2}) {2}(.*)$/s;
+/** Upstream writes this line for each reply that it reads, and nothing else in it. */
+const REPLY = /^Reply: (\w+)\.$/;
+const FORM = /^(?:Form|Reminder form) submitted\. /;
+
+export function readHistoryLine(line: string): HistoryLine {
+  const [, day, text = line] = LINE.exec(line) ?? [];
+  return { day, text, replyKind: REPLY.exec(text)?.[1], isForm: FORM.test(text) };
+}

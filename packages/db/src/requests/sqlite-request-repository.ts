@@ -30,6 +30,7 @@ import {
   markText,
   numbersAfter,
   readKept,
+  readNote,
   readRequest,
   readSaved,
   readSummary,
@@ -57,6 +58,7 @@ const {
   ...SUMMARY
 } = DETAILS;
 const { personId: _sentFor, number: _number, ...LETTER } = getTableColumns(letter);
+const { recipient: _to, subject: _subject, text: _text, brokerName: _name, ...NOTE } = LETTER;
 
 /** Whatever is stored there, also when it is no number. */
 const VERSION = sql<string>`quote(${readModel.version})`;
@@ -87,6 +89,7 @@ export class SqliteRequestRepository implements RequestRepository {
           rows: () => requestIds(tx, its),
           one: (rowid) => from(isRow(rowid)).all(),
         }),
+        notesOf(tx, personId),
       );
     });
   }
@@ -344,28 +347,47 @@ function lettersOf<Item>(
   read: (row: LetterRow) => Read<Item>,
   ref?: RequestRef,
 ): readonly Read<Item>[] {
-  const its = and(
+  const its = ofStatus(personId, status, ref);
+  const from = (which: SQL | undefined) =>
+    tx.select(LETTER).from(letter).where(which).orderBy(letter.number);
+  return eachRow(() => from(its).all(), read, {
+    rows: () => letterIds(tx, its),
+    one: (rowid) => from(isRow(rowid)).all(),
+  });
+}
+
+function notesOf(tx: Transaction, personId: PersonId): readonly ReturnType<typeof readNote>[] {
+  const its = ofStatus(personId, 'waiting');
+  const from = (which: SQL | undefined) =>
+    tx.select(NOTE).from(letter).where(which).orderBy(letter.number);
+  return eachRow(() => from(its).all(), readNote, {
+    rows: () => letterIds(tx, its),
+    one: (rowid) => from(isRow(rowid)).all(),
+  });
+}
+
+const ofStatus = (
+  personId: PersonId,
+  status: 'waiting' | 'sent',
+  ref?: RequestRef,
+): SQL | undefined =>
+  and(
     eq(letter.personId, personId),
     eq(letter.status, status),
     ref === undefined ? undefined : eq(letter.requestRef, ref),
   );
-  const from = (which: SQL | undefined) =>
-    tx.select(LETTER).from(letter).where(which).orderBy(letter.number);
-  return eachRow(() => from(its).all(), read, {
-    rows: () =>
-      tx
-        .select({
-          ...ROW,
-          ref: sql<unknown>`${letter.requestRef}`,
-          sentAt: sql<unknown>`${letter.sentAt}`,
-        })
-        .from(letter)
-        .where(its)
-        .orderBy(letter.number)
-        .all(),
-    one: (rowid) => from(isRow(rowid)).all(),
-  });
-}
+
+const letterIds = (tx: Transaction, its: SQL | undefined): ReturnType<OneByOne<never>['rows']> =>
+  tx
+    .select({
+      ...ROW,
+      ref: sql<unknown>`${letter.requestRef}`,
+      sentAt: sql<unknown>`${letter.sentAt}`,
+    })
+    .from(letter)
+    .where(its)
+    .orderBy(letter.number)
+    .all();
 type LetterRow = Parameters<typeof readKept>[0];
 
 /** SQLite's own number of a row. Nothing that is stored can damage it. */
