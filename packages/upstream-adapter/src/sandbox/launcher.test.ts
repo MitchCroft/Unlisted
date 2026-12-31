@@ -880,7 +880,10 @@ ctypes.CDLL = AnotherLibrary`);
       ['no JSON', () => ['{']],
       ['no object', () => ['[]']],
       ['a part missing', (job: string) => [job.replace('"ports"', '"port"')]],
-      ['a part too many', (job: string) => [job.replace('{', '{"more":1,')]],
+      [
+        'a part too many',
+        (job: string) => [JSON.stringify({ more: 1, ...(JSON.parse(job) as object) })],
+      ],
       ['a part of another type', (job: string) => [job.replace('false', '0')]],
       ['a port that is none', (job: string) => [job.replace('443', '0')]],
       ['a port that is yes or no', (job: string) => [job.replace('443', 'true')]],

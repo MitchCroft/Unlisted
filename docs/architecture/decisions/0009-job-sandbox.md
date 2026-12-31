@@ -71,9 +71,9 @@ The kernel ends a job as soon as the app ends, even if the app is killed. Withou
 
 | System                                                                                          | What happens                                                                                                                                                                      |
 | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Linux 6.7 or newer with Landlock                                                                | Every limit                                                                                                                                                                       |
+| Linux 6.7 or newer with Landlock                                                                | Every limit on files, and ports with TCP. UDP is limited only from version 10 of Landlock on, which few systems have yet. The check says which it is                              |
 | Linux 5.13 to 6.6 with Landlock                                                                 | Limits on files, but a job can connect to any port. This counts as protected, and the check says that the port limits are missing. `LOWEST_LANDLOCK` in the launcher changes that |
-| Linux without Landlock                                                                          | No job starts. If the operator has accepted weaker protection, jobs run with the filter alone, which does not limit files or ports                                                |
+| Linux without Landlock                                                                          | No job starts. If the operator has accepted weaker protection (`JOB_ISOLATION=weaker`), jobs run with the filter alone, which does not limit files or ports                       |
 | No filter, not Linux, not a 64-bit Intel, AMD or ARM processor, or another C library than glibc | No job starts, whatever was accepted                                                                                                                                              |
 
 Alpine Linux is the usual example of another C library. The filter fits how glibc works; with Alpine's musl, a job could not look up a name.
@@ -82,7 +82,9 @@ Up to Linux 5.18, a job also cannot move a file from one folder to another insid
 
 Weaker protection is used only where Landlock is missing. Where the system has it, a job gets every limit, and a limit that fails to work there stops the job.
 
-`checkSandbox` starts a job that does nothing and says which limits hold, or what is missing.
+`checkSandbox` starts a job that does nothing and says which limits hold, or what is missing. The app does this at every start, and a command does the same (`apps/server/src/job-isolation`). The result goes into the log in words for an operator. It never stops the start, because people have to be able to read what is there.
+
+**With weaker protection, the app's own secrets are not protected from a job.** It has the same user as the app, so it can read every file that the app can. That is why `SECRET_KEY` must be a variable then. But Linux shows the variables and the memory of a program to every program of the same user, and lets it change that memory, so with an ordinary Node.js a job can take the key from there and take over the app. Tried on Linux 6.18: this is closed only if the user of the app may not read the file of Node.js itself (mode 0711, owned by root), every program above it that has the key is closed too, and whoever started it had no more rights than the app at that moment. Started by a program that still had them, Node.js stayed open in spite of the mode. So the app tries it at every start with weaker protection, and says when the key is open. The image has to see to the rest ([#23](https://github.com/MitchCroft/Unlisted/issues/23)). Even then a job can change the data that the app trusts.
 
 **A job that cannot be limited is a failure of its own**, `no-sandbox`. It is never reported as a problem of upstream or of the mailbox. The log has the reason and a code: `JOB-01` if the system lacks something, `JOB-02` for anything else.
 

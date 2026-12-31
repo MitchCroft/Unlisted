@@ -54,10 +54,38 @@ The last two differ because nobody wrote a letter with upstream before 2026, so 
 
 **Damaged rows.** As in decision 0011, one damaged row hides no other. The list names it, and the reply itself is refused. The error has the table and the column, and never the value. Its content can still be deleted. If nobody can tell whether the person wants content to be kept, no reply is saved until somebody sets the switch again. The next look then brings what was left out. If the time of storing is damaged, the 12 months begin again.
 
+**Where a deleted text can still be.** "Deleted" means that the app cannot show it any more. Whoever gets hold of the disk can still find it in these places (#409, #384):
+
+| Where                                                                            | For how long                                                                                                                                                                                           |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The SQLite file                                                                  | Until SQLite moves the change from its log into the file. It does that after about 4 MB of changes, and when the app stops in the ordinary way. An app with little to do can take days or weeks (#422) |
+| The log of SQLite (`-wal`)                                                       | Until the next change after that, or until the app stops in the ordinary way. A text is in the log only if it was stored or changed not long before it was deleted                                     |
+| The SQLite file, if the text was deleted by a version that did not overwrite yet | Until the place is used again, or somebody rebuilds the file (`VACUUM`). The app does not do that by itself                                                                                            |
+| The copies that the app makes before an upgrade                                  | Until the app removes them (#384, point 3)                                                                                                                                                             |
+| Postgres                                                                         | It has no setting for this. The text stays in its files until it has cleaned up (`VACUUM`) and written something else to the place, and in its own log, copies and archives                            |
+| The disk itself, and backups of the machine                                      | Nobody can say. File systems and SSDs keep old blocks, and no app can reach them. An encrypted disk helps                                                                                              |
+
+SQLite only marks deleted data as free, so `openSqlite` changes three of its settings at each start, before an upgrade:
+
+- `secure_delete = ON` overwrites the place with zeros. `FAST` is not enough: it leaves the pages that long texts have for themselves. In a trial with texts of up to 12,000 characters, 201 of 300 deleted ones were still there with it.
+- `temp_store = MEMORY`. To be able to undo a change, SQLite sets the old pages aside, in a temporary file outside the data folder. When it overwrites texts, those are the very texts that are deleted.
+- `journal_size_limit = 0` cuts off the old end of the log when SQLite begins it again. After a long change, such as an upgrade, that end would stay until the app stops.
+
+If SQLite does not take one of them, the app does not start. Tests look for deleted texts in the bytes of all these files. That is no proof for every order of changes: only a rebuilt file has nothing left for certain.
+
+It was measured with five people who have 1,000 requests and 3,000 replies of 5 KB each (106 MB), on a machine with 4 cores that was busy with other work. The time is the median, in milliseconds.
+
+| What                                      | Before   | With the three settings                |
+| ----------------------------------------- | -------- | -------------------------------------- |
+| Save the requests after a job, or a reply | 3 to 39  | The same, as far as it can be measured |
+| Switch the storing off, for 3,000 replies | 43 to 44 | 81 to 105                              |
+| Delete a person                           | 58 to 67 | 119 to 125                             |
+
+An upgrade that builds the table of the replies again, with 141 MB in it, took 1.9 seconds instead of 1.1. For that moment it needed 140 MB more memory, and a log of 282 MB instead of 141. Both grow with the table (#384, point 27).
+
 **Consequences.**
 
 - A reply does not point to `request_view`, whose rows come and go. Both go with the person.
-- "Deleted" means that the app cannot show it any more. The database overwrites the place on the disk only later, and older copies and backups still have the text (#384).
 - An older backup brings back what was deleted since: the text, and the switch as it was. The guide to restoring has to say so (#26).
 - Looking for what is too old reads every row, because damaged times have to be found too. The times have no index for that reason: with 30,000 replies of 5 KB on SQLite it took 15 milliseconds.
 - A text that could not be fetched stays missing. To fetch it later, the mark would have to lead to the reply. A column can be added for that.
@@ -68,3 +96,4 @@ The last two differ because nobody wrote a letter with upstream before 2026, so 
 - **Keeping the ids of the mails in the replies themselves.** Then the mails that are no reply would be fetched again with each look.
 - **A status "waits to be read".** It would be wrong as soon as the list of understood classes changes.
 - **Deleting at once when the time is over.** A computer that starts with the wrong year would delete every text.
+- **Rebuilding the SQLite file after each deletion.** Nothing would be left in it for certain. But for a file of 141 MB it takes about a second in which the app does nothing else, and as much room again on the disk.

@@ -22,6 +22,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as App from './app.js';
 import { loadConfig, type AppConfig } from './config.js';
+import type { JobLimits } from './job-isolation/find-job-limits.js';
 import { startServer, type RunningServer, type ServerParts } from './start-server.js';
 
 /** All data is synthetic. */
@@ -66,6 +67,7 @@ function parts(open: ServerParts['openDatabase'] = openDatabase): ServerParts {
     upstream: new FakeUpstreamGateway(),
     appVersion: '0.0.0-test',
     openDatabase: open,
+    findJobLimits: () => Promise.resolve({ kind: 'full' }),
   };
 }
 
@@ -216,6 +218,107 @@ describe('[deployment] the server and its database', () => {
     } finally {
       await new Promise((resolve) => other.close(resolve));
     }
+  });
+});
+
+describe('[isolation-rule-5] the start says what limits the jobs', () => {
+  const reason = 'Landlock, which limits files, is not part of this kernel';
+  const PAGE = 'The troubleshooting page says more, under';
+
+  /** Starts with a system that has these limits, and gives what the log says about the jobs. */
+  async function startOn(
+    found: JobLimits,
+    jobIsolation: AppConfig['jobIsolation'],
+  ): Promise<{ status: number; entry: unknown }> {
+    const asked: unknown[] = [];
+    const server = await start(
+      { ...configFor('sqlite::memory:'), jobIsolation },
+      {
+        ...parts(),
+        findJobLimits: (setting) => {
+          asked.push(setting);
+          return Promise.resolve(found);
+        },
+      },
+    );
+    expect(asked).toEqual([jobIsolation]);
+    expect(logger.entries.map(({ message }) => message)).toEqual([
+      expect.stringContaining('Opening the database'),
+      expect.stringMatching(/^(Jobs|No job|The check of the limits for jobs) /),
+      'Unlisted server started',
+    ]);
+    const { status } = await fetch(`${server.address}/healthz`);
+    return { status, entry: logger.entries[1] };
+  }
+
+  it('answers only once the log has said it', async () => {
+    let found: (limits: JobLimits) => void = () => undefined;
+    let isAsked = false;
+    const findJobLimits = () => {
+      isAsked = true;
+      return new Promise<JobLimits>((resolve) => (found = resolve));
+    };
+    let hasStarted = false;
+    const starting = start(configFor('sqlite::memory:'), { ...parts(), findJobLimits }).then(() => {
+      hasStarted = true;
+    });
+    await vi.waitFor(() => {
+      expect(isAsked).toBe(true);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(hasStarted).toBe(false);
+    expect(logger.entries).toHaveLength(1);
+    found({ kind: 'none', reason });
+    await starting;
+    expect(logger.entries).toHaveLength(3);
+  });
+
+  it('starts all the same without any, and says what is missing and where to read on', async () => {
+    expect(await startOn({ kind: 'none', reason }, 'required')).toEqual({
+      status: 200,
+      entry: {
+        level: 'error',
+        message: expect.stringMatching(/^No job can start, .*under JOB-01$/) as unknown,
+        fields: { reason, problemCode: 'JOB-01' },
+      },
+    });
+  });
+
+  it('starts all the same when the check fails', async () => {
+    const failed = { kind: 'check-failed', reason: 'Python could not be started' } as const;
+    expect(await startOn(failed, 'required')).toMatchObject({
+      status: 200,
+      entry: { level: 'error', fields: { reason: failed.reason, problemCode: 'JOB-02' } },
+    });
+  });
+
+  it('warns at every start with weaker protection', async () => {
+    const found = { kind: 'weaker', reason, isKeyOpen: true } as const;
+    for (const _start of ['the first', 'the second']) {
+      logger.entries.length = 0;
+      expect(await startOn(found, 'weaker')).toEqual({
+        status: 200,
+        entry: {
+          level: 'warn',
+          message: expect.stringMatching(
+            /^Jobs run with weaker protection, .*It can also read SECRET_KEY.*under JOB-03$/,
+          ) as unknown,
+          fields: { reason, problemCode: 'JOB-03' },
+        },
+      });
+    }
+  });
+
+  it('says that the limits on ports are missing, with the page to read', async () => {
+    const { entry } = await startOn({ kind: 'no-port-limits' }, 'required');
+    expect(entry).toMatchObject({ level: 'info', fields: { problemCode: 'JOB-04' } });
+    expect(entry).toHaveProperty('message', expect.stringContaining(`${PAGE} JOB-04`));
+  });
+
+  it('names no page when there is nothing to do', async () => {
+    const { entry } = await startOn({ kind: 'full' }, 'required');
+    expect(entry).toMatchObject({ level: 'info', fields: {} });
+    expect(entry).toHaveProperty('message', expect.not.stringContaining(PAGE));
   });
 });
 
