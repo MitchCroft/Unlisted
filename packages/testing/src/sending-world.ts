@@ -125,7 +125,12 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]) {
     const letters = (await requests.listWaiting(zoe)).filter((each) => !each.byHandOnly);
     const begin = { jobId: job.id, at: NOW, letters, tries: letters.length };
     if (!(await sendings.begin(zoe, sendId, begin))) throw new Error('It did not begin');
-    const end = { state: 'failed', exitCode: undefined, finishedAt: NOW } as const;
+    const end = {
+      state: 'failed',
+      failure: 'cut-off',
+      exitCode: undefined,
+      finishedAt: NOW,
+    } as const;
     await jobs.finish({ id: job.id, mark: 'mark' }, end);
   };
   return {

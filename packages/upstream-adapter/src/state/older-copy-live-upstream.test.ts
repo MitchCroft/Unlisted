@@ -214,6 +214,7 @@ describe.skipIf(upstreamDirectory === undefined)(
           startedAt: undefined,
           finishedAt: undefined,
           exitCode: undefined,
+          failure: undefined,
         } as const;
         const hold = { stop: NEVER_STOPS, confirm: () => Promise.resolve(true) };
         const result = await handlers.act?.run(job, hold);

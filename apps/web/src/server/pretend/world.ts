@@ -420,6 +420,7 @@ const messages = (): readonly MessageAnswer[] =>
     at: day(20 - index),
     isRead,
     requests: [{ ref: refOf(at), company: company(at), about, isOpen: !isRead }],
+    why: undefined,
   }));
 
 const channels = (): readonly ChannelAnswer[] => [

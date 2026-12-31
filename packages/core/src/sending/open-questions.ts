@@ -13,7 +13,7 @@ export interface OpenQuestionsParts {
   readonly logger: Logger;
 }
 
-const FAILED: JobResult = { outcome: 'failed' };
+const FAILED: JobResult = { outcome: 'failed', failure: 'letters-in-doubt' };
 
 /** What keeps each job from starting. A kind that is not here is kept by every letter in doubt. */
 const KEPT_BY: Readonly<Partial<Record<Job['kind'], readonly InDoubt[]>>> = {

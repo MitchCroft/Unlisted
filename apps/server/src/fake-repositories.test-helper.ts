@@ -1,6 +1,7 @@
 import {
   FakeAuditRepository,
   FakeClock,
+  FakeEventRepository,
   FakeFolderDetails,
   FakeJobRepository,
   FakeOpenJobs,
@@ -28,6 +29,7 @@ export function fakeRepositories(
     requests,
     replies: new FakeReplyRepository(),
     sendings: new FakeSendingRepository({ people, jobs, requests, audit }),
+    events: new FakeEventRepository(people, []),
     close,
   };
 }

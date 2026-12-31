@@ -1,15 +1,17 @@
-import { checkJobArguments } from '@unlisted/core';
+import { asJobFailure, checkJobArguments } from '@unlisted/core';
 import type {
   AccountId,
   Job,
   JobClaim,
   JobEnd,
+  JobFailure,
   JobId,
   JobRepository,
   JobStart,
   NewJob,
   PersonId,
   RunningJob,
+  UntoldJob,
 } from '@unlisted/core';
 
 interface Entry {
@@ -19,6 +21,8 @@ interface Entry {
   /** Of the latest start. */
   mark: string;
   beat: number;
+  /** Somebody was told that it failed. */
+  isTold: boolean;
 }
 
 /**
@@ -68,8 +72,10 @@ export class FakeJobRepository implements JobRepository {
       startedAt: undefined,
       finishedAt: undefined,
       exitCode: undefined,
+      failure: undefined,
     };
-    this.entries.set(job.id, { job: waiting, sequence: this.nextSequence(), mark: '', beat: 0 });
+    const sequence = this.nextSequence();
+    this.entries.set(job.id, { job: waiting, sequence, mark: '', beat: 0, isTold: false });
     await Promise.resolve();
   }
 
@@ -108,13 +114,33 @@ export class FakeJobRepository implements JobRepository {
 
   finish(start: JobStart, end: JobEnd): Promise<boolean> {
     const entry = this.running(start);
-    if (entry !== undefined) entry.job = { ...entry.job, ...end };
+    const failure = end.state === 'failed' ? asJobFailure(end.failure) : undefined;
+    if (entry !== undefined) entry.job = { ...entry.job, ...end, failure };
     return Promise.resolve(entry !== undefined);
   }
 
-  failAbandoned(job: RunningJob, finishedAt: Date): Promise<boolean> {
+  failAbandoned(job: RunningJob, finishedAt: Date, failure: JobFailure): Promise<boolean> {
     if (this.running(job)?.beat !== job.beat) return Promise.resolve(false);
-    return this.finish(job, { state: 'failed', exitCode: undefined, finishedAt });
+    return this.finish(job, { state: 'failed', exitCode: undefined, finishedAt, failure });
+  }
+
+  listUntold(): Promise<readonly UntoldJob[]> {
+    const endOf = ({ finishedAt }: Job): number => finishedAt?.getTime() ?? 0;
+    return Promise.resolve(
+      [...this.entries.values()]
+        .filter(({ isTold }) => !isTold)
+        .map(({ job }) => job)
+        .sort((a, b) => endOf(a) - endOf(b))
+        .flatMap(({ id, personId, failure }) =>
+          failure === undefined ? [] : [{ id, personId, failure }],
+        ),
+    );
+  }
+
+  markTold(jobId: JobId): Promise<void> {
+    const entry = this.entries.get(jobId);
+    if (entry !== undefined) entry.isTold = true;
+    return Promise.resolve();
   }
 
   private running({ id, mark }: JobStart): Entry | undefined {

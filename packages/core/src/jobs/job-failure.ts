@@ -1,0 +1,90 @@
+import { PersonFolderError } from '../ports/person-folders.js';
+import { UpstreamError } from '../ports/upstream.js';
+import { RecordReplacedError } from '../record-check/run-records.js';
+
+/**
+ * Why a job failed. The record of the job and the message about it hold one of these words and nothing
+ * else, so no text of an error can get there. The log has more.
+ *
+ * What counts is whether anything may have happened. `not-started` is only for a job of which it is
+ * certain that its handler never ran. After every other start, a letter may have gone that nobody noted.
+ */
+export const JOB_FAILURES = [
+  /** It never began, for a reason that may be over the next time. */
+  'not-started',
+  /** Nor did this one: whoever asked for it may not manage the person any more, or is gone. */
+  'not-allowed',
+  /** Nobody has filled in the details of the person. Only for a job that has not used upstream yet. */
+  'no-details',
+  /** Nobody has said yet whether some letters went. Only for a job that has not changed anything. */
+  'letters-in-doubt',
+  /** The person's folder is gone or cannot be used, or it is not the one that the last job left. */
+  'folder',
+  /** The machine refused: its disk is full, or it cannot limit what the job can do. */
+  'system',
+  /** Its process is gone, or lost the database or the job. Nobody knows how far it came. */
+  'cut-off',
+  'took-too-long',
+  'app-stopped',
+  /** Upstream did not do its work. */
+  'upstream',
+  /** Nobody said, or something that has no word here. */
+  'other',
+] as const;
+export type JobFailure = (typeof JOB_FAILURES)[number];
+
+/** Anything as a reason. What is none, such as a damaged value or a text, becomes `other`. */
+export const asJobFailure = (value: unknown): JobFailure =>
+  JOB_FAILURES.find((each) => each === value) ?? 'other';
+
+const ONE_LETTER = 'If it was sending letters, one may arrive twice.';
+const IF_AGAIN = 'If it fails again, ask whoever runs Unlisted.';
+
+const WHY: Readonly<Record<JobFailure, string>> = {
+  'not-started': 'This did not start, so nothing was sent. Start it again.',
+  'not-allowed':
+    'This did not start: whoever asked for it may not do that for this person any more. If it is ' +
+    'still needed, start it yourself.',
+  'no-details': 'The details are not complete yet. Fill them in first.',
+  'letters-in-doubt':
+    'This did not start: nobody has said yet whether some letters were sent. Answer that first, and ' +
+    'then start it again.',
+  folder:
+    'Unlisted cannot use the folder of this person as it is. Starting this again does not help. Ask ' +
+    `whoever runs Unlisted. ${ONE_LETTER}`,
+  system:
+    'The computer that Unlisted runs on did not let it do this. Ask whoever runs Unlisted, and then ' +
+    `start it again. ${ONE_LETTER}`,
+  // After a crash the next job can fail with `folder`, until an admin has looked (decision 0012).
+  'cut-off': `This was cut off. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
+  'took-too-long': `This took too long, so Unlisted stopped it. Start it again. ${ONE_LETTER}`,
+  'app-stopped': `Unlisted was stopped while it did this. Start it again. ${ONE_LETTER}`,
+  upstream: `The removal tool did not finish this. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
+  other: `Something went wrong, and Unlisted cannot say what. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
+};
+
+/**
+ * What the app says about a failed job: why, and what to do next. A job from before the app noted reasons
+ * has none.
+ */
+export const whyJobFailed = (reason: JobFailure | undefined): string => WHY[reason ?? 'other'];
+
+/**
+ * The reason for a job whose handler threw this. `folder` does not mean that nothing was sent: the record
+ * can also be found unreadable after letters have gone.
+ */
+export function jobFailureOf(thrown: unknown): JobFailure {
+  if (thrown instanceof RecordReplacedError) return 'folder';
+  if (thrown instanceof PersonFolderError) return thrown.problem === 'disk' ? 'system' : 'folder';
+  if (!(thrown instanceof UpstreamError)) return 'other';
+  switch (thrown.problem) {
+    case 'unreadable-record':
+    case 'other-mail-settings':
+      return 'folder';
+    case 'disk':
+    case 'no-sandbox':
+      return 'system';
+    default:
+      return 'upstream';
+  }
+}

@@ -45,6 +45,7 @@ export function createJobHandlers(
 const DONE: JobResult = { outcome: 'done' };
 /** The log has the reason: from here, or from the runner when the job was told to stop. */
 const FAILED: JobResult = { outcome: 'failed' };
+const NO_DETAILS: JobResult = { outcome: 'failed', failure: 'no-details' };
 
 type PersonWithDetails = Person & { readonly profile: PersonProfile };
 
@@ -54,14 +55,14 @@ class WritingJobs {
 
   async updateProfile(job: Job, hold: JobHold): Promise<JobResult> {
     const person = await this.findPerson(job);
-    if (person === undefined) return FAILED;
+    if ('outcome' in person) return person;
     return (await this.handOver(person, hold)) ? DONE : FAILED;
   }
 
   async prepare(job: Job, hold: JobHold): Promise<JobResult> {
     const { folderDetails, gateway, logger, questions } = this.parts;
     let person = await this.findPerson(job);
-    if (person === undefined) return FAILED;
+    if ('outcome' in person) return person;
     // No other job of this person runs, so it stays as it is until this one is over.
     const mayHaveGone = await questions.mayHaveGone(person.id);
     // An `update_profile` job that failed has left the old details there, and new letters would get them.
@@ -73,12 +74,12 @@ class WritingJobs {
             'whether some letters with the old ones went',
           { jobId: job.id, letters: mayHaveGone.length },
         );
-        return FAILED;
+        return { outcome: 'failed', failure: 'letters-in-doubt' };
       }
       if (!(await this.handOver(person, hold))) return FAILED;
       // That can take minutes. Going back to fewer companies in between counts at once.
       person = await this.findPerson(job);
-      if (person === undefined) return FAILED;
+      if ('outcome' in person) return person;
     }
     if (!(await hold.confirm())) return FAILED;
     const what = whatToPrepare(person, job.arguments, mayHaveGone);
@@ -101,7 +102,8 @@ class WritingJobs {
     return true;
   }
 
-  private async findPerson({ id, kind, personId }: Job): Promise<PersonWithDetails | undefined> {
+  /** Or how the job ends without them. */
+  private async findPerson({ id, kind, personId }: Job): Promise<PersonWithDetails | JobResult> {
     const person = await this.parts.people.find(personId);
     if (person?.profile !== undefined) return { ...person, profile: person.profile };
     const why =
@@ -109,6 +111,6 @@ class WritingJobs {
         ? 'the person is not in the app any more'
         : 'nobody has filled in the details of the person yet';
     this.parts.logger.warn(`A job cannot be done: ${why}`, { jobId: id, kind });
-    return undefined;
+    return person === undefined ? FAILED : NO_DETAILS;
   }
 }

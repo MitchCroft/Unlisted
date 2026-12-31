@@ -141,6 +141,7 @@ export function guardedJobs(
         handlers,
         repository: guarded,
         access: new AccessService(database.accessRepository),
+        events: { raise: () => Promise.resolve() },
         clock,
         timers: new NodeTimers(),
         ids: { newId: randomUUID },

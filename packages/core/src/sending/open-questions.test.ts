@@ -74,7 +74,9 @@ async function afterCrash(folder: UpstreamRecord = EVERYTHING_WAITS) {
     const hold = {} as Parameters<NonNullable<(typeof handlers)['prepare']>['run']>[1];
     const result = await handlers[kind]?.run(job, hold);
     const isDone = ran.length > before;
-    expect(result).toEqual({ outcome: isDone ? 'done' : 'failed' });
+    expect(result).toEqual(
+      isDone ? { outcome: 'done' } : { outcome: 'failed', failure: 'letters-in-doubt' },
+    );
     return isDone;
   };
   const kindsThatRun = async (): Promise<Job['kind'][]> => {

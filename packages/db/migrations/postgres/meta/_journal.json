@@ -85,6 +85,20 @@
       "when": 1798705184258,
       "tag": "0011_folder_details",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798708421814,
+      "tag": "0012_why_a_job_failed",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798714498214,
+      "tag": "0013_approvals_and_sends",
+      "breakpoints": true
     }
   ]
 }

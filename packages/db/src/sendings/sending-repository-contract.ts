@@ -14,6 +14,7 @@ import type {
   Answer,
   Approval,
   AuditRepository,
+  JobEnd,
   JobRepository,
   JobToQueue,
   LetterPart,
@@ -208,7 +209,11 @@ export function describeSendingRepositoryContract(
     };
     const finish = async (number: number, state: 'done' | 'failed' = 'failed'): Promise<void> => {
       const start = { id: jobOf(number).id, mark: `mark-${String(number)}` };
-      const end = { state, exitCode: undefined, finishedAt: at(number) };
+      const [exitCode, finishedAt] = [undefined, at(number)];
+      const end: JobEnd =
+        state === 'done'
+          ? { state, exitCode, finishedAt }
+          : { state, failure: 'cut-off', exitCode, finishedAt };
       expect(await harness.jobs.finish(start, end)).toBe(true);
     };
 

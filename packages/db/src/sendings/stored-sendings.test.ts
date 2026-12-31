@@ -100,7 +100,7 @@ describe('[review-approve] several processes on one SQLite file', () => {
         const jobs = createJobRepository(database);
         const [running] = await jobs.listRunning();
         if (running === undefined) throw new Error('No job was running');
-        expect(await jobs.failAbandoned(running, APP.clock.now())).toBe(true);
+        expect(await jobs.failAbandoned(running, APP.clock.now(), 'cut-off')).toBe(true);
         expect(await again()).toBe('open-question');
       } finally {
         await database.close();

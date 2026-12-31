@@ -98,7 +98,11 @@ describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server'
           each.map((sendings) => sendings.begin(ann, send(number), beginOf(number))),
         );
         expect(begun.filter(Boolean)).toHaveLength(1);
-        const end = { state: 'failed', exitCode: undefined, finishedAt: APP.clock.now() } as const;
+        const end = {
+          ...({ state: 'failed', failure: 'cut-off' } as const),
+          exitCode: undefined,
+          finishedAt: APP.clock.now(),
+        };
         await jobs.finish({ id, mark: 'mark' }, end);
 
         // The person answers in two windows while the lost process comes back with its result.

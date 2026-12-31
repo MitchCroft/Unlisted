@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import {
   AccessService,
+  Events,
   MailServerCheck,
   NO_MAIL_SERVER_ALLOWED,
   NewPersonFolders,
@@ -14,6 +15,7 @@ import {
   type AccessRepository,
   type AllowedMailServers,
   type Clock,
+  type EventRepository,
   type FolderDetails,
   type IdGenerator,
   type JobRepository,
@@ -31,6 +33,7 @@ import {
   type UpstreamRuns,
 } from '@unlisted/core';
 import {
+  createEventRepository,
   createFolderDetails,
   createJobRepository,
   createKnownPeople,
@@ -144,6 +147,7 @@ export interface Repositories {
   readonly requests: RequestRepository;
   readonly replies: ReplyRepository;
   readonly sendings: SendingRepository;
+  readonly events: EventRepository;
 }
 
 export interface OpenRepositories extends Repositories {
@@ -162,6 +166,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     requests: createRequestRepository(database),
     replies: createReplyRepository(database),
     sendings: createSendingRepository(database, options.clock),
+    events: createEventRepository(database),
     close: () => database.close(),
   };
 }
@@ -276,6 +281,15 @@ export function composeWorker(needs: WorkerNeeds): Worker {
       // Whether a letter may have gone is looked at in every job, and only once its folder was checked.
       ...check.guard(questions.guard(handlers), repositories.jobRepository),
       access,
+      events: new Events({
+        repository: repositories.events,
+        access,
+        // There is no channel outside the app yet. #76 puts `OutsideMessages` here.
+        outside: { send: () => undefined },
+        clock,
+        ids,
+        logger,
+      }),
       clock,
       timers,
       ids,
