@@ -1,6 +1,7 @@
 import {
   UnreadableRequestError,
   checkMailSettings,
+  connectedSettings,
   type AccessService,
   type Actor,
   type AnswerOf,
@@ -221,10 +222,11 @@ export class RequestAnswers {
     if (mailbox === undefined) return 'no-mailbox';
     const { secretState, settings, lastTest } = mailbox;
     if (secretState !== 'stored' || !checkMailSettings(settings).ok) return 'reconnect-mailbox';
-    // A job whose password was refused is noted there too. There is no word yet for another problem.
+    // A job whose password was refused is noted there too.
     const test = readMailTest(lastTest);
     const isRefused = test.state === 'failed' && test.problem === 'wrong-password';
-    return isRefused ? 'mailbox-refused' : undefined;
+    if (isRefused) return 'mailbox-refused';
+    return connectedSettings(mailbox) === undefined ? 'mailbox-not-ready' : undefined;
   }
 }
 

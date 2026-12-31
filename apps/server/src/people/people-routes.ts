@@ -21,6 +21,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { askToWait } from '../http/ask-to-wait.js';
 import { addRoute, refuse, withStatus } from '../http/shared-route.js';
 import type { DetailsHandOver } from './details-hand-over.js';
+import type { FewerCompanies } from './fewer-companies.js';
 import type { KnownPlaces } from './known-places.js';
 import type { PersonAnswers } from './person-answers.js';
 import type { SetUpEnd, SetUpEndResult } from './set-up-end.js';
@@ -30,6 +31,7 @@ export interface PeopleRoutesDependencies {
   readonly personAnswers: PersonAnswers;
   readonly places: KnownPlaces;
   readonly detailsHandOver: DetailsHandOver;
+  readonly fewerCompanies: FewerCompanies;
   readonly setUpEnd: SetUpEnd;
 }
 
@@ -40,7 +42,14 @@ export interface PeopleRoutesDependencies {
  */
 export function installPeopleRoutes(
   app: FastifyInstance,
-  { people, personAnswers, places, detailsHandOver, setUpEnd }: PeopleRoutesDependencies,
+  {
+    people,
+    personAnswers,
+    places,
+    detailsHandOver,
+    fewerCompanies,
+    setUpEnd,
+  }: PeopleRoutesDependencies,
 ): void {
   addRoute(app, ROUTES.places, () => Promise.resolve(places.answer));
 
@@ -82,8 +91,11 @@ export function installPeopleRoutes(
   });
 
   addRoute(app, ROUTES.saveChoices, async ({ actor, personId, body, reply }) => {
+    const before = await people.find(actor, personId);
+    if (!before.ok) return no(reply, before);
     const result = await saveChoices(actor, personId, body);
     if (!result.ok) return no(reply, result);
+    await fewerCompanies.start(actor, before.person, result.person);
     return saved(actor, { ...result, mustAgreeAgain: false, backToFewest: [] });
   });
 

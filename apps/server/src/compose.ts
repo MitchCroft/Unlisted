@@ -113,6 +113,7 @@ import { isKeyOpen } from './job-isolation/is-key-open.js';
 import { LetterAnswers, type WentSoFar } from './letters/letter-answers.js';
 import { LetterDecisions } from './letters/letter-decisions.js';
 import { DetailsHandOver } from './people/details-hand-over.js';
+import { FewerCompanies } from './people/fewer-companies.js';
 import { KnownPlaces } from './people/known-places.js';
 import { PersonAnswers } from './people/person-answers.js';
 import { SetUpEnd } from './people/set-up-end.js';
@@ -154,6 +155,7 @@ export interface Container {
   readonly people: People;
   readonly personAnswers: PersonAnswers;
   readonly detailsHandOver: DetailsHandOver;
+  readonly fewerCompanies: FewerCompanies;
   readonly setUpEnd: SetUpEnd;
   /** The only way for a request to see the requests of a person, and what the app did for them. */
   readonly requestAnswers: RequestAnswers;
@@ -269,6 +271,13 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const { openJobs, sendings } = adapters;
   const hash = new NodeTextHash();
   const credentials = new CredentialStore(adapters.credentialRepository, secretBox, ids);
+  const letterDecisions = new LetterDecisions({
+    ...{ access, sendings, requests, jobStarts, hash, timers, jobs: jobRepository },
+    decide: new Sendings({
+      ...{ access, requests, sendings, hash, clock, ids },
+      ...{ people: adapters.people, mailboxes: credentials },
+    }),
+  });
   return {
     config,
     clock,
@@ -300,6 +309,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       places,
       clock,
     }),
+    fewerCompanies: new FewerCompanies({ letterDecisions, logger }),
     detailsHandOver: new DetailsHandOver({ jobStarts, folderDetails, knownPeople, places, logger }),
     setUpEnd: new SetUpEnd({
       ...{ access, people, mailboxes, jobStarts, places },
@@ -324,13 +334,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       ...{ access, people, requests, sendings, openJobs, places, readHistoryLine, folderDetails },
       ...{ hash, clock, logger, jobs: jobRepository, mailboxes: credentials, daily: config.daily },
     }),
-    letterDecisions: new LetterDecisions({
-      ...{ access, sendings, requests, jobStarts, hash, timers, jobs: jobRepository },
-      decide: new Sendings({
-        ...{ access, requests, sendings, hash, clock, ids },
-        ...{ people: adapters.people, mailboxes: credentials },
-      }),
-    }),
+    letterDecisions,
     webApp: adapters.webApp,
   };
 }

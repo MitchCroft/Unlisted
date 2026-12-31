@@ -359,6 +359,11 @@ describe('[dashboard] why somebody cannot go on', () => {
     ['no-letters-here', /no letters yet for where/i, undefined],
     ['no-mailbox', /No mailbox is connected/, `/people/${ZOE}/set-up#your-mailbox`],
     ['mailbox-refused', /no longer accepts/, `/people/${ZOE}/set-up#your-mailbox`],
+    [
+      'mailbox-not-ready',
+      /does not work yet.*until its test/,
+      `/people/${ZOE}/set-up#your-mailbox`,
+    ],
     ['reconnect-mailbox', /has to be connected again/, `/people/${ZOE}/set-up#your-mailbox`],
     ['open-question', /Did these letters go/, `/people/${ZOE}/letters`],
     ['mailbox-stops-reading', /stops the look for replies.*RECORD-01/, undefined],

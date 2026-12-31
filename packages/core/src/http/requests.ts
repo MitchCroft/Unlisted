@@ -84,6 +84,8 @@ export type Stuck =
   | 'no-mailbox'
   | 'mailbox-refused'
   | 'reconnect-mailbox'
+  /** It was not tested as it is saved now, or its test failed for another reason than the password. */
+  | 'mailbox-not-ready'
   /** Somebody has to say what became of letters. */
   | 'open-question'
   /** Mail in the mailbox stops the look for replies. See RECORD-01. */
