@@ -1,3 +1,4 @@
+import { REPLY_TO_READ, type Bucket } from '@unlisted/core';
 import type {
   ChannelAnswer,
   ConsentAnswer,
@@ -5,6 +6,7 @@ import type {
   MailboxAnswer,
   MessageAnswer,
   NamedLetter,
+  Overview,
   PersonAnswer,
   PlaceAnswer,
   PlacesAnswer,
@@ -23,7 +25,8 @@ import type {
 export const ZOE = '3f0c1b52-7d7e-4a55-9a0e-1c2d3e4f5a6b';
 export const BEN = '8a1d2c63-1b2c-4d3e-8f90-2d3e4f5a6b7c';
 export const NOW = '2026-12-31T09:30:00.000Z';
-const day = (number: number): string => `2026-12-${String(number).padStart(2, '0')}T10:00:00.000Z`;
+export const day = (number: number): string =>
+  `2026-12-${String(number).padStart(2, '0')}T10:00:00.000Z`;
 
 type Changeable<T> = { -readonly [K in keyof T]: T[K] };
 
@@ -42,6 +45,8 @@ export interface PersonWorld {
   requests: readonly RequestAnswer[];
   replies: readonly ReplyAnswer[];
   runs: readonly RunAnswer[];
+  /** What the overview says of the work, apart from what follows from the rest. */
+  work?: Pick<Partial<Overview>, 'running' | 'stuck' | 'hold' | 'damaged'>;
 }
 
 const COMPANIES = [
@@ -55,6 +60,9 @@ const COMPANIES = [
   'Imaginary Background Checks',
   'Example Phone Pages',
   'Unknown Example',
+  'Quiet Example Lists',
+  'Reminded Example',
+  'Empty Example Records',
 ] as const;
 
 /** One request for each list, and for each thing that somebody can be asked to do. */
@@ -64,25 +72,30 @@ const SHOWN: readonly (readonly [WhatToDo | undefined, StatusView])[] = [
   ['fill-in-form', mapped('needs_you', 'Form needed')],
   ['identity', mapped('needs_escalation', 'Their only form demands ID')],
   ['details', mapped('needs_you', 'Answer drafted')],
-  ['read-reply', mapped('waiting_on_broker', 'Sent and waiting', 'Somebody has to read a reply.')],
+  ['read-reply', mapped('needs_you', REPLY_TO_READ)],
   ['complain', mapped('needs_escalation', 'No result after the reminder')],
   [undefined, mapped('they_say_resolved', 'They say deleted')],
   [undefined, mapped('closed', 'Your letter could not be delivered')],
   ['look', { kind: 'unmapped', upstreamState: 'a_new_state' }],
+  [
+    undefined,
+    mapped('waiting_on_broker', 'Sent and waiting', 'We wait 30 days before a reminder.'),
+  ],
+  [
+    undefined,
+    mapped('waiting_on_broker', 'Sent and waiting', 'The reminder has gone. We wait 14 days.'),
+  ],
+  [undefined, mapped('they_say_resolved', 'They say they hold nothing')],
 ];
 
-function mapped(
-  bucket: Extract<StatusView, { kind: 'mapped' }>['bucket'],
-  label: string,
-  note?: string,
-): StatusView {
+export function mapped(bucket: Bucket, label: string, note?: string): StatusView {
   return { kind: 'mapped', bucket, label, ...(note === undefined ? {} : { note }) };
 }
 
-const refOf = (at: number): string => `req-0000000${String(at)}`;
+export const refOf = (at: number): string => `req-${String(at).padStart(8, '0')}`;
 const company = (at: number): string => COMPANIES[at] ?? 'Another Example';
 
-const waitingLetter = (
+export const waitingLetter = (
   at: number,
   more: Partial<WaitingLetterAnswer> = {},
 ): WaitingLetterAnswer => ({
@@ -140,6 +153,7 @@ const REPLIES: readonly ReplyAnswer[] = [
   },
 ];
 
+/** Of the first ones there is one for each case. */
 function requestAt(at: number): RequestAnswer {
   const [toDo, status] = SHOWN[at] ?? [undefined, mapped('closed', 'Closed')];
   const sentAt = at < 3 ? undefined : day(at);
@@ -153,12 +167,12 @@ function requestAt(at: number): RequestAnswer {
     via: at === 2 || at === 3 ? 'form' : 'email',
     sentAt,
     answeredAt: REPLIES.find(({ ref }) => ref === refOf(at))?.receivedAt,
-    remindedAt: at === 6 ? day(8) : undefined,
+    remindedAt: at === 6 || at === 11 ? day(at === 6 ? 8 : 23) : undefined,
     next:
-      at === 5
-        ? { what: 'reminder', at: '2027-01-06T10:00:00.000Z' }
-        : at === 6
-          ? { what: 'complain', at: day(22) }
+      at === 10
+        ? { what: 'reminder', at: '2027-01-09T10:00:00.000Z' }
+        : at === 11
+          ? { what: 'complain', at: '2027-01-06T10:00:00.000Z' }
           : undefined,
     timeline: [
       { kind: 'note', at: day(1), text: 'drafted' },
@@ -203,7 +217,7 @@ const zoe = (): PersonWorld => ({
     setUp: 'none',
     hasConsent: true,
     givenFor: 'self',
-    needsYou: 7,
+    needsYou: 5,
     details: {
       name: 'Zoe Example',
       email: 'zoe@example.org',
@@ -247,7 +261,16 @@ const zoe = (): PersonWorld => ({
   })),
   requests: COMPANIES.map((_, at) => requestAt(at)),
   replies: REPLIES,
-  runs: [run('run-2', 'read_replies', day(20)), run('run-1', 'prepare', day(1))],
+  runs: [
+    {
+      ...run('run-3', 'read_replies', day(30)),
+      state: 'failed',
+      outcome: 'The mailbox did not accept the password. Nothing was read, and nothing is lost.',
+      problemCode: 'MAILBOX-02',
+    },
+    run('run-2', 'read_replies', day(20)),
+    run('run-1', 'prepare', day(1)),
+  ],
 });
 
 /** Somebody who has only been added. The account helps them, and may not do everything. */
