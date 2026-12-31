@@ -8,7 +8,10 @@ export interface Ended {
   readonly output: string;
   /** What it wrote to the error output. */
   readonly problem: string;
-  /** Why this killed it, if it did: it took too long, was told to stop, or printed too much. */
+  /**
+   * Why this killed it, if it did: it took too long, was told to stop, or printed too much. It can have
+   * ended by itself right before that, and then it has a `code` and all of its output.
+   */
   readonly killedFor?: 'time' | 'stop' | 'output';
 }
 
@@ -45,9 +48,12 @@ export function runToEnd(command: SandboxCommand, options: RunOptions): Promise<
       killedFor ??= why;
       child.kill('SIGKILL');
       // A program that it has started has the same outputs, and is not killed with it. Nobody reads from that
-      // one any more or waits for it, and it is ended by the system when it writes again.
-      child.stdout.destroy();
-      child.stderr.destroy();
+      // one any more or waits for it, and it is ended by the system when it writes again. When the app was
+      // busy past the time limit, the first one can have ended long before: the app reads that output first.
+      setImmediate(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      });
     };
     const collect = (where: keyof typeof printed) => (text: string) => {
       printed[where] += text;
