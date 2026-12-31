@@ -16,7 +16,7 @@ The principles are in [../design.md](../design.md), Testing strategy. This is th
 | ---------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Unit                   | Vitest                                                                                              | `*.test.ts` beside the code                                                |
 | Component (UI)         | Vitest, jsdom, Testing Library                                                                      | `apps/web/src/*.test.tsx`                                                  |
-| Adapter contract       | Vitest against a temporary `FDB_HOME` and the pinned upstream                                       | `live-upstream.test.ts` in `packages/upstream-adapter` (more tests coming) |
+| Adapter contract       | Vitest against a temporary `FDB_HOME` and the pinned upstream                                       | `*live-upstream.test.ts` in `packages/upstream-adapter` (split by subject) |
 | Provider contract      | One shared suite per port, run against each implementation                                          | Beside the port in `packages/testing` (planned)                            |
 | Server as a process    | Vitest starts the entry points of the server in a process of their own, and stops or breaks them    | `packages/testing/src/server-process`                                      |
 | Integration            | Server, worker, database and adapter with a test SMTP/IMAP server, mock OIDC provider and fake ntfy | `apps/server` (planned)                                                    |
@@ -51,6 +51,7 @@ Then **`check`** passes only if every other job did. One that failed, was skippe
 
 - **To run one part here:** `npm test -- --shard=2/3`.
 - **When one part takes much longer than the others,** look in its log for the files that take the most time, and move one to a part that has room. The machine runs several files at once, so a part takes about as long as its files together, divided by that number, but never less than its longest file.
+- **A file that takes more than about two minutes** is better split by subject, because a file cannot be shared out. Move the tests as they are, keep the name of the `describe`, and put what they share into a `*.test-helper.ts`, as `packages/upstream-adapter/src/gateway/live-gateway.test-helper.ts` does. A new part of the suite for every gateway (`GATEWAY_CONTRACT`) needs a `contract-<part>-live-upstream.test.ts` there, and a test holds that.
 - **A new test file that takes more than about 15 seconds** gets a place on the list of the part that ends first.
 
 ## Vitest 5 and jest-dom 8
