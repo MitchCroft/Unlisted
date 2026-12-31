@@ -97,6 +97,14 @@ describe('[pretend-server] what it can do', () => {
     expect(onWhoChanged).toHaveBeenCalledOnce();
   });
 
+  it('does what was asked although its answer gets lost', async () => {
+    const { server, pretend } = await signedIn();
+    pretend.behave({ kind: 'loses-answer' }, 'saveChoices');
+    const sent = await server.send(ROUTES.saveChoices, { params, body: { displayName: 'Z' } });
+    expect(sent).toMatchObject({ failure: { kind: 'no-answer' } });
+    expect(pretend.world.of(ZOE).person.displayName).toBe('Z');
+  });
+
   it('checks what comes in as the server does', async () => {
     const { server, pretend } = setup();
     const body = { givenFor: 'self', basedOn: 1, wordingId: 'x'.repeat(200) } as const;
@@ -455,6 +463,17 @@ describe('[pretend-server] what it answers', () => {
     expect(await server.send(ROUTES.chooseReplyTexts, helped)).toMatchObject({
       error: { statusCode: 403, reason: 'only-the-owner' },
     });
+    const { person } = pretend.world.of(BEN);
+    const moreCompanies = {
+      settings: ['startingSet'],
+      companies: 78,
+      basedOn: person.detailsVersion,
+    } as const;
+    for (const body of [{ startingSet: 'all' }, { startingSet: 'all', moreCompanies }] as const) {
+      const sent = await server.send(ROUTES.saveChoices, { params: { personId: BEN }, body });
+      expect(sent).toMatchObject({ error: { statusCode: 403, reason: 'only-the-owner' } });
+    }
+    expect(person.startingSet).toBe('people-search');
   });
 
   it('makes the first admin, who then signs in', async () => {

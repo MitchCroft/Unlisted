@@ -13,6 +13,12 @@ export interface ButtonProps {
   readonly icon?: IconName;
   readonly type?: 'button' | 'submit';
   readonly disabled?: boolean;
+  /**
+   * The id of what says why the button is off, with a `tabIndex` of -1. It is off as long as this is given.
+   * Unlike with `disabled` the keys still reach it, a screen reader reads the reason with it, and a press
+   * leads to the reason and does nothing else.
+   */
+  readonly offBecause?: string | undefined;
 }
 
 export function Button({
@@ -24,13 +30,28 @@ export function Button({
   icon,
   type = 'button',
   disabled = false,
+  offBecause,
 }: ButtonProps): ReactElement {
   const className =
     look === 'link'
       ? 'ui-link'
       : `ui-button ui-button-${look} ui-button-${size}${wide ? ' ui-button-wide' : ''}`;
   return (
-    <button type={type} className={className} onClick={onClick} disabled={disabled}>
+    <button
+      type={type}
+      className={className}
+      disabled={disabled}
+      aria-disabled={offBecause === undefined ? undefined : true}
+      aria-describedby={offBecause}
+      onClick={
+        offBecause === undefined
+          ? onClick
+          : (event) => {
+              event.preventDefault();
+              document.getElementById(offBecause)?.focus();
+            }
+      }
+    >
       {icon === undefined ? null : <Icon name={icon} />}
       {children}
     </button>

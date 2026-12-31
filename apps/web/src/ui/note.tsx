@@ -13,6 +13,8 @@ interface NoteProps {
   readonly title?: ReactNode;
   readonly children?: ReactNode;
   readonly actions?: ReactNode;
+  /** A screen reader does not read it out by itself. For what is there from the start. */
+  readonly isQuiet?: boolean;
 }
 
 const SIGNS = {
@@ -24,10 +26,16 @@ const SIGNS = {
 } as const;
 
 /** Something to know, within the page. Its kind shows in its sign and its words, not only in its colour. */
-export function Note({ kind = 'about', title, children, actions }: NoteProps): ReactElement {
+export function Note({
+  kind = 'about',
+  title,
+  children,
+  actions,
+  isQuiet = false,
+}: NoteProps): ReactElement {
   const { icon, role } = SIGNS[kind];
   return (
-    <div className={`ui-note ui-note-${kind}`} role={role}>
+    <div className={`ui-note ui-note-${kind}`} role={isQuiet ? undefined : role}>
       {icon === undefined ? null : <Icon name={icon} />}
       <div>
         {title === undefined ? null : <strong>{title}</strong>}

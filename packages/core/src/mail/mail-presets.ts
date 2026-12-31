@@ -20,7 +20,14 @@ export interface SupportedMailPreset extends PresetBasics {
   /** What to log in with: the whole address, or the part before the @. */
   readonly username: 'full-address' | 'local-part';
   /** How to make an app password, if the provider wants one instead of the normal password. */
-  readonly appPassword: { readonly link: string; readonly steps: readonly string[] } | undefined;
+  readonly appPassword:
+    | {
+        readonly link: string;
+        readonly steps: readonly string[];
+        /** The step that opens the link, counted from 0. */
+        readonly stepWithLink: number;
+      }
+    | undefined;
   /** Only for a server that does not mark its junk folder. Must include INBOX. */
   readonly mailboxes?: readonly string[];
 }

@@ -3,7 +3,7 @@ import type { PersonLine, RequestAnswer } from '@unlisted/core';
 import { ByHandSteps } from '../letters/by-hand-steps.js';
 import { didNotWorkText } from '../letters/letters.js';
 import { isOwner, pageOf } from '../navigation/people.js';
-import { LeadsTo } from '../navigation/planned.js';
+import { LeadsTo } from '../navigation/leads-to.js';
 import { Card, Facts, Section, SmallText } from '../ui/index.js';
 import { texts } from './texts.js';
 

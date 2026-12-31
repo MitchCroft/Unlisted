@@ -9,7 +9,7 @@ import {
 import { ACCOUNT } from '../auth/address.js';
 import { texts as authTexts } from '../auth/texts.js';
 import { useAccount } from '../navigation/account.js';
-import { isOwner, ownPerson, pageOf } from '../navigation/people.js';
+import { MAILBOX_PART, isOwner, ownPerson, pageOf } from '../navigation/people.js';
 import { PersonFrame } from '../navigation/person-frame.js';
 import { UnknownPage } from '../pages/unknown-page.js';
 import { useUnsaved } from '../pages/unsaved.js';
@@ -22,6 +22,15 @@ import { LetterSoFar } from './about/letter.js';
 import { Saving } from './about/saving.js';
 import { aboutTexts } from './about/texts.js';
 import { useAbout } from './about/use-about.js';
+import { texts as companiesTexts } from './companies/texts.js';
+import { useCompanies } from './companies/use-companies.js';
+import { WhichCompanies } from './companies/which-companies.js';
+import { mailboxTexts } from './mailbox/texts.js';
+import { useMailbox } from './mailbox/use-mailbox.js';
+import { YourMailbox } from './mailbox/your-mailbox.js';
+import { Start } from './start/start.js';
+import { texts as startTexts } from './start/texts.js';
+import { whatIsMissing } from './start/what-is-missing.js';
 import { texts } from './texts.js';
 
 /** Somebody new. The first one whom an account adds is usually themselves. */
@@ -75,6 +84,10 @@ export function SetUpOf({ personId }: { readonly personId: string }): ReactEleme
 
 const ABOUT = 'about-you';
 const AGREEMENT = 'your-agreement';
+const MAILBOX = MAILBOX_PART;
+const COMPANIES = 'which-companies';
+const START = 'start';
+const PARTS: readonly string[] = [ABOUT, AGREEMENT, MAILBOX, COMPANIES, START];
 
 /** While it loads there is nothing to choose from. */
 const NO_PLACES: PlacesAnswer = { places: [], countries: [], regions: [] };
@@ -82,8 +95,8 @@ const NO_WORDING: ConsentWording = { id: '', points: [], yes: '' };
 
 /**
  * One page with all parts of the set-up, and beside it the letter that comes out of them. A part is a
- * `StepPart` in the form and a line in `steps`. #177 adds the mailbox, the companies, the alerts and the
- * start.
+ * `StepPart` and a line in `steps`. The first two are one form. Each of the others saves by itself, for
+ * somebody whose details are saved. #22 adds the messages outside the app.
  */
 function SetUp(props: {
   /** Undefined for somebody new. */
@@ -116,26 +129,41 @@ function SetUp(props: {
     needed.find(({ state }) => state === 'failed') ??
     needed.find(({ state }) => state === 'loading');
 
+  const person = saved ?? (loaded.state === 'there' ? loaded.answer : undefined);
+  const known = places.state === 'there' ? places.answer : NO_PLACES;
+  const store = (now: PersonAnswer) => {
+    setSaved(now);
+    peopleChanged();
+  };
+  const mailbox = useMailbox(person);
+  const companies = useCompanies({ person, places: known, onSaved: store });
   const about = useAbout({
     personId,
-    person: saved ?? (loaded.state === 'there' ? loaded.answer : undefined),
-    places: places.state === 'there' ? places.answer : NO_PLACES,
+    person,
+    places: known,
     wordings: {
       self: self.state === 'there' ? self.answer : NO_WORDING,
       guardian: guardian.state === 'there' ? guardian.answer : NO_WORDING,
     },
     forOther,
-    onSaved: (person) => {
-      setSaved(person);
-      peopleChanged();
-    },
+    onSaved: store,
+    onBackToFewest: companies.askAgain,
     onWordingChanged: () => {
       if (self.state === 'there') void self.again();
       if (guardian.state === 'there') void guardian.again();
     },
   });
   const isLoaded = waitsFor === undefined;
-  useUnsaved(isLoaded && about.isUnsaved);
+  useUnsaved(isLoaded && (about.isUnsaved || mailbox.isUnsaved));
+
+  // A link from another page can lead to one of the parts, which are not there before everything is loaded.
+  const isAtPart = useRef(false);
+  useEffect(() => {
+    if (!isLoaded || isAtPart.current) return;
+    isAtPart.current = true;
+    const place = window.location.hash.slice(1);
+    if (PARTS.includes(place)) document.getElementById(place)?.focus();
+  }, [isLoaded]);
 
   // Whoever cannot see the page would not know which field is wrong, or that one is.
   const form = useRef<HTMLFormElement>(null);
@@ -148,6 +176,7 @@ function SetUp(props: {
     wrong?.focus();
   }, [refusals]);
 
+  const isThere = person?.details !== undefined;
   const steps: readonly Step[] = [
     {
       id: ABOUT,
@@ -161,7 +190,28 @@ function SetUp(props: {
       done: isLoaded && about.isAgreementDone,
       says: says(isLoaded && about.isAgreementDone, isLoaded && about.isAgreed),
     },
+    {
+      id: MAILBOX,
+      title: (forOther ? mailboxTexts.them : mailboxTexts.you).title,
+      done: isLoaded && mailbox.isDone,
+      says:
+        mailbox.mailbox?.test.state === 'running' && !mailbox.isDone
+          ? texts.beingTested
+          : says(isLoaded && mailbox.isDone, mailbox.isUnsaved || mailbox.isReady),
+    },
+    {
+      id: COMPANIES,
+      title: companiesTexts.title,
+      done: isLoaded && isThere && companies.asking === undefined,
+      says: says(isLoaded && isThere && companies.asking === undefined, isThere),
+    },
   ];
+  const start: Step = {
+    id: START,
+    title: startTexts.title,
+    done: person?.setUp === 'none',
+    ...(person?.setUp === 'none' ? { says: texts.done } : {}),
+  };
   const back =
     personId === undefined
       ? canGoBack
@@ -172,35 +222,73 @@ function SetUp(props: {
   return (
     <StepsFrame
       name={texts.parts}
-      steps={steps}
+      steps={[...steps, start]}
       count={texts.count(steps.filter(({ done }) => done).length, steps.length)}
       foot={texts.foot}
       beside={{
         title: texts.letter,
         show: texts.seeLetter,
         back: texts.backToForm,
-        content: isLoaded ? <LetterSoFar about={about} /> : null,
+        content: isLoaded ? (
+          <LetterSoFar
+            about={about}
+            from={
+              mailbox.how === 'by-hand' ? 'byHand' : mailbox.isDone ? 'connected' : 'notConnected'
+            }
+          />
+        ) : null,
       }}
     >
       <PageTitle
-        lead={asked === undefined && forOther ? texts.leadOther : texts.lead(steps.length)}
+        lead={asked === undefined && forOther ? texts.leadOther : texts.lead(steps.length + 1)}
       >
         {title}
       </PageTitle>
       <AppLink href={back.href}>{back.label}</AppLink>
       {isLoaded ? (
-        <form
-          ref={form}
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            about.save();
-          }}
-        >
-          <AboutYou id={ABOUT} number={1} about={about} />
-          <Agreement id={AGREEMENT} number={2} about={about} />
-          <Saving about={about} top={ABOUT} />
-        </form>
+        <>
+          <form
+            ref={form}
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              about.save();
+            }}
+          >
+            <AboutYou id={ABOUT} number={1} about={about} />
+            <Agreement id={AGREEMENT} number={2} about={about} />
+            <Saving about={about} top={ABOUT} />
+          </form>
+          <YourMailbox
+            id={MAILBOX}
+            number={3}
+            part={mailbox}
+            forOther={forOther}
+            isThere={isThere}
+            isFinished={person?.setUp === 'none'}
+          />
+          <WhichCompanies
+            id={COMPANIES}
+            number={4}
+            part={companies}
+            forOther={forOther}
+            loadNewest={about.loadNewest}
+            notLoaded={about.failure?.failure}
+          />
+          <Start
+            id={START}
+            number={5}
+            person={person}
+            byHand={mailbox.how === 'by-hand'}
+            missing={whatIsMissing({
+              about,
+              mailbox,
+              companies,
+              parts: { about: ABOUT, agreement: AGREEMENT, mailbox: MAILBOX, companies: COMPANIES },
+            })}
+            onFinished={store}
+          />
+        </>
       ) : (
         <WhenLoaded<unknown> from={waitsFor} what={texts.theDetails}>
           {() => null}

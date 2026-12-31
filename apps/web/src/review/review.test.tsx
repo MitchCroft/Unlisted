@@ -798,9 +798,9 @@ describe('[review-approve] why nothing can go', () => {
 
   it.each([
     ['no-consent', 'Read it and agree', 'set-up'],
-    ['no-mailbox', 'Connect a mailbox', 'settings/mailbox'],
+    ['no-mailbox', 'Connect a mailbox', 'set-up#your-mailbox'],
     ['no-mailbox', 'Send them yourself', 'letters/by-hand'],
-    ['mailbox-not-ready', 'Look at the mailbox', 'settings/mailbox'],
+    ['mailbox-not-ready', 'Look at the mailbox', 'set-up#your-mailbox'],
     ['on-hold', 'Go to the overview', ''],
   ] as const)('leads from %s to the repair: %s', async (why, name, to) => {
     const { pretend } = withLetters(12, (of) => {
@@ -811,6 +811,7 @@ describe('[review-approve] why nothing can go', () => {
       'href',
       `/people/${ZOE}${to === '' ? '' : `/${to}`}`,
     );
+    expect(main()).not.toHaveTextContent('still being built');
   });
 
   it('takes out letters for companies that are not chosen any more', async () => {

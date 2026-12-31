@@ -33,6 +33,7 @@ import {
   Loading,
   MailLink,
   Note,
+  Numbered,
   PageTitle,
   PlainList,
   PlainText,
@@ -262,6 +263,13 @@ function Fields(): ReactElement {
         value="made-up"
         onChange={() => undefined}
         error={{ sentence: 'The mailbox did not accept this password.', code: 'APP-01' }}
+      />
+      <Numbered
+        steps={[
+          'Open the page for app passwords.',
+          'Copy the code.',
+          'Paste it into the field above.',
+        ]}
       />
       <Section title="Finding something">
         <SearchField label="Find a company" value={find} onChange={setFind} />
@@ -700,8 +708,12 @@ function Dialogs(): ReactElement {
           Copy
         </Button>
         <Button disabled>Later</Button>
+        <Button offBecause="town-missing">Finish</Button>
         <Button look="link">Check now</Button>
       </Buttons>
+      <p id="town-missing" tabIndex={-1}>
+        “Finish” is off, because the town is missing.
+      </p>
       <Section title="Links">
         <AppLink href="https://example.org/" outside>
           Their form

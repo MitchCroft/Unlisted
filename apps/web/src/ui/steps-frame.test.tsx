@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import frame from './frame.css?raw';
 import { setNarrow } from './narrow.test-helper.js';
 import { PageTitle } from './page-title.js';
 import { StepPart, StepsFrame } from './steps-frame.js';
@@ -57,6 +58,10 @@ describe('[ui-parts] a page with several parts', () => {
     fireEvent.scroll(screen.getByRole('main'));
     expect(reading()).toEqual([null, 'step']);
     vi.restoreAllMocks();
+  });
+
+  it('scrolls only its middle, whatever is in it', () => {
+    expect(/\.ui-steps > main \{([^}]*)\}/.exec(frame)?.[1]).toMatch(/position: relative;/);
   });
 
   it('shows a phone one of the two, and keeps what was typed', () => {

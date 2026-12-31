@@ -58,7 +58,7 @@ a.ui-button {
 .ui-button-wide {
   width: 100%;
 }
-.ui-button:disabled {
+.ui-button:is(:disabled, [aria-disabled='true']) {
   border-color: var(--colour-line);
   opacity: 0.5;
   cursor: default;
@@ -184,6 +184,11 @@ a.ui-button {
 }
 .ui-field-group > .ui-field > .ui-error {
   grid-column: 1 / -1;
+}
+.ui-field-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 10px;
 }
 .ui-input {
   width: 100%;
@@ -531,6 +536,10 @@ select.ui-input {
   padding: 16px 19px 18px;
   border-radius: 3px;
 }
+/* A question between two choices. */
+.ui-step-part [role='status'] > .ui-card {
+  margin-bottom: var(--space-2);
+}
 .ui-card-paper {
   border: 1px solid var(--colour-rule);
   background: var(--colour-paper);
@@ -593,6 +602,23 @@ select.ui-input {
 }
 .ui-details-boxed .ui-measured + p {
   margin-top: 10px;
+}
+/* Text between the fields of a part. */
+.ui-step-part :is(p:not([class]), .ui-outcome:not(:empty)) + p:not([class]),
+.ui-step-part .ui-choices + p:not([class]),
+.ui-step-part .ui-field + p:not([class]),
+.ui-step-part > div + p:not([class]) {
+  margin-top: 12px;
+}
+.ui-numbered {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+  padding-left: 1.5em;
+  list-style: decimal;
+}
+.ui-numbered > li::marker {
+  color: var(--colour-text-quiet);
 }
 .ui-points {
   margin-top: 14px;
@@ -765,6 +791,9 @@ select.ui-input {
   columns: 2;
   column-gap: 24px;
   margin-top: 6px;
+}
+.ui-links-long {
+  columns: 1;
 }
 .ui-links > li {
   padding: 3px 0;
@@ -1123,6 +1152,10 @@ select.ui-input {
   }
   .ui-field-group {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ui-field-pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
   }
   .ui-field-group > .ui-field:first-child > :is(label, .ui-input) {
     grid-column: 1 / -1;
