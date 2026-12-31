@@ -1,12 +1,19 @@
 import { useState, type ReactElement } from 'react';
+import { Companies } from './dashboard/companies.js';
+import { Overview } from './dashboard/overview.js';
+import { texts as dashboardTexts } from './dashboard/texts.js';
 import { useAccount } from './navigation/account.js';
-import { Overview } from './navigation/overview.js';
-import { ownPerson } from './navigation/people.js';
+import { CHECK_LETTERS, COMPLAIN, GROUPS, ownPerson, pageOf } from './navigation/people.js';
+import { nameOfGroup } from './navigation/places.js';
+import { plannedScreens } from './navigation/planned.js';
 import { SignedIn } from './navigation/signed-in.js';
 import { texts as frameTexts } from './navigation/texts.js';
 import { NewSetUp, SetUpOf } from './onboarding/set-up.js';
 import { texts as setUpTexts } from './onboarding/texts.js';
 import { Pages, type Screen } from './pages/pages.js';
+import { UnknownPage } from './pages/unknown-page.js';
+import { Runs } from './request/runs.js';
+import { texts as requestTexts } from './request/texts.js';
 import type { Fetch } from './server/send.js';
 
 /** The address of every screen. If two fit, the one that comes first is shown. */
@@ -23,7 +30,50 @@ const screens: readonly Screen[] = [
     title: setUpTexts.tabTitle,
     show: ({ person = '' }) => <SetUpOf personId={person} />,
   },
+  {
+    address: '/people/:person/history',
+    title: requestTexts.runsTitle,
+    show: ({ person = '' }) => <Runs personId={person} />,
+  },
+  ...plannedScreens,
+  {
+    address: '/people/:person/companies',
+    title: frameTexts.companies,
+    show: ({ person = '' }) => <Companies personId={person} />,
+  },
+  ...GROUPS.flatMap((group): Screen[] => [
+    {
+      address: pageOf.group(':person', group),
+      title: nameOfGroup(group),
+      show: ({ person = '' }) => <Companies personId={person} group={group} />,
+    },
+    {
+      address: `${pageOf.group(':person', group)}/:request`,
+      title: dashboardTexts.tabCompany,
+      beside: true,
+      show: ({ person = '', request = '' }) => (
+        <Companies personId={person} group={group} open={request} />
+      ),
+    },
+  ]),
+  {
+    address: '/people/:person/companies/:request',
+    title: dashboardTexts.tabCompany,
+    beside: true,
+    show: ({ person = '', request = '' }) => <Companies personId={person} open={request} />,
+  },
+  // Last of those with two parts, because it takes whatever none of them has.
+  {
+    address: '/people/:person/:open',
+    title: frameTexts.overview,
+    beside: true,
+    show: ({ person = '', open = '' }) =>
+      OPENS_BESIDE.test(open) ? <Overview personId={person} open={open} /> : <UnknownPage />,
+  },
 ];
+
+/** What the overview can have open beside it. Everything else is no page. */
+const OPENS_BESIDE = new RegExp(`^(req-.+|${CHECK_LETTERS}|${COMPLAIN})$`);
 
 /** `fetch` is the browser's own, or that of the pretend server. */
 export function App({ fetch }: { readonly fetch: Fetch }): ReactElement {

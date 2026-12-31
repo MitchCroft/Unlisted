@@ -4,7 +4,7 @@ import { UnknownPage } from '../pages/unknown-page.js';
 import { Frame, type OtherPerson } from '../ui/index.js';
 import { useAccount } from './account.js';
 import { ADD_PERSON, ownPerson, pageOf } from './people.js';
-import { FOOT, placesOf } from './places.js';
+import { FOOT, placesOf, type Known } from './places.js';
 import { texts } from './texts.js';
 
 /**
@@ -16,6 +16,7 @@ export function PersonFrame(props: {
   readonly personId: string;
   /** The address of the place in the menu that this page belongs to. */
   readonly current: string;
+  readonly known?: Known | undefined;
   readonly children: (person: PersonLine) => ReactNode;
 }): ReactElement {
   const { people, unreadable } = useAccount();
@@ -40,7 +41,7 @@ export function PersonFrame(props: {
       person={{ name: person.displayName, role: roleOf(person, people) }}
       others={others}
       addPerson={ADD_PERSON}
-      places={placesOf(person)}
+      places={placesOf(person, props.known)}
       foot={FOOT}
       current={props.current}
     >
@@ -58,5 +59,5 @@ function roleOf(person: PersonLine, people: readonly PersonLine[]): string {
 function whatNext({ mayDo, setUp, needsYou }: PersonLine): string {
   if (mayDo === 'view') return texts.onlyToLook;
   if (setUp !== 'none') return texts.notSetUp;
-  return needsYou === 0 ? texts.nothingToDo : texts.toDo(needsYou);
+  return needsYou === 0 ? texts.nothingToDo : texts.needsYou(needsYou);
 }
