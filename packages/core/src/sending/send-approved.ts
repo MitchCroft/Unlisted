@@ -5,7 +5,7 @@ import type { AccountId, PersonId } from '../ids.js';
 import { jobFailureOf, type JobFailure } from '../jobs/job-failure.js';
 import type { JobHandler, JobHold, JobResult } from '../jobs/job-handler.js';
 import type { Job } from '../jobs/job.js';
-import { chosenCompanies } from '../people/chosen-companies.js';
+import { areFewerCompanies, chosenCompanies } from '../people/chosen-companies.js';
 import type { Person } from '../people/person.js';
 import type { AccountRepository } from '../ports/account-repository.js';
 import type { Clock } from '../ports/clock.js';
@@ -292,7 +292,7 @@ class OneSend {
     if (!(await this.hold.confirm())) return false;
     try {
       const { person } = await this.look('between');
-      if (isFewer(chosenCompanies(person), chosen)) throw new NotNow('not-chosen');
+      if (areFewerCompanies(chosenCompanies(person), chosen)) throw new NotNow('not-chosen');
       if (this.isLate()) throw new NotNow('time-limit');
       // Once more, because the look can take long, and somebody else may have the person by now.
       return await this.hold.confirm();
@@ -391,9 +391,6 @@ class OneSend {
 
 /** These say what to do about it, which is more than that nothing was sent. */
 const SAYS_MORE: readonly JobFailure[] = ['folder', 'system'];
-
-const isFewer = (now: ChosenCompanies, before: ChosenCompanies): boolean =>
-  (now.brokers !== 'all' && before.brokers === 'all') || (!now.workContacts && before.workContacts);
 
 /** Whether the app or the removal tool gave this in place of sending. */
 const isCalledOff = (error: unknown): boolean =>
