@@ -266,6 +266,8 @@ Rules that must hold:
 
 Server-side sessions in an HttpOnly, Secure, SameSite=Lax cookie, with CSRF tokens on state-changing requests and configurable idle and absolute timeouts. A session ends after 7 days without use and after 30 days in any case, unless the settings say otherwise. Disabling an account ends its sessions, and so does a new password. A new role counts at once in open sessions. The database holds only a hash of each session's token. Logout ends the local session, with optional provider logout.
 
+One account has at most 20 open sessions: with one more, the one that was not used for the longest time ends, in the same step as the sign-in.
+
 ### Later extensions
 
 Trusted-header login behind a forward-auth proxy, only from allow-listed proxy addresses. SCIM or similar deprovisioning.

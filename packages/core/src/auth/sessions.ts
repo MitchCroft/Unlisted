@@ -8,7 +8,7 @@ import type { Clock } from '../ports/clock.js';
 import { DatabaseError } from '../ports/database-error.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import type { Logger } from '../ports/logger.js';
-import type { SessionRepository } from '../ports/session-repository.js';
+import type { SessionRepository, SessionsOver } from '../ports/session-repository.js';
 import type { TokenGenerator } from '../ports/token-generator.js';
 import { problemCodeOf } from '../problems/problems.js';
 
@@ -59,6 +59,9 @@ export class Sessions {
   /**
    * Starts a session with a new token, after a sign-in. Undefined when the account is not active, or when
    * its password was replaced since `passwordHash` was read: then the sign-in did not work.
+   *
+   * An account has at most `MOST_SESSIONS`. With one more, the one that was not used for the longest time
+   * ends.
    */
   async start(
     accountId: AccountId,
@@ -77,6 +80,7 @@ export class Sessions {
         details: {},
       },
       passwordHash,
+      this.over(),
     );
     return isStarted ? token : undefined;
   }
@@ -115,12 +119,16 @@ export class Sessions {
 
   /** Deletes what has ended without being used again. For each start of the app, and once a day. */
   removeEnded(): Promise<number> {
-    const { repository, clock, limits } = this.parts;
+    return this.parts.repository.removeOlder(this.over());
+  }
+
+  private over(): SessionsOver {
+    const { clock, limits } = this.parts;
     const now = clock.now().getTime();
-    return repository.removeOlder({
+    return {
       startedBefore: new Date(now - limits.absoluteMs),
       seenBefore: new Date(now - limits.idleMs),
-    });
+    };
   }
 
   private async read(tokenHash: string): ReturnType<SessionRepository['find']> {
