@@ -1,0 +1,171 @@
+import type { JobKind, NoContentBecause, RequestLine, SentLetterAnswer } from '@unlisted/core';
+
+type LetterKind = SentLetterAnswer['kind'];
+type Next = NonNullable<RequestLine['next']>['what'];
+
+const plural = (count: number, one: string, many: string) =>
+  `${String(count)} ${count === 1 ? one : many}`;
+
+/** What the page of one request and the list of recent jobs say, in one place for a translation. */
+export const texts = {
+  what: 'this request',
+  request: 'One request',
+  notThere: 'This request is not there',
+  notThereText: 'It may have been taken out, or the address is not right.',
+
+  // What there is to do
+  letterReady: {
+    'first-letter': 'The first letter is ready',
+    answer: 'An answer is ready',
+    reminder: 'A reminder is ready',
+    'final-notice': 'A final notice is ready',
+    other: 'A letter is ready',
+  } satisfies Record<LetterKind, string>,
+  letterText: 'Nothing goes until it is checked and sent.',
+  detailsTitle: 'They want more details',
+  detailsText: 'An answer is written. Look at what it says about the person before it goes.',
+  wentAlready:
+    'The same text went to the same address before. If it goes again, they can get it twice.',
+  checkIt: 'Check it and send',
+  onlyOwnerSends: (name: string) => `Only whoever added ${name} can send it.`,
+  byHandTitle: 'Send this letter yourself',
+  byHandText:
+    'Unlisted does not write to this address by itself. Look at the company first, and see whether the address is theirs.',
+  byHand: 'Copy and send it',
+  formTitle: 'Fill in their form',
+  formText: 'They take requests only through a form on their own page.',
+  formPage: 'Page',
+  formAsks: 'It asks for',
+  readTitle: 'What does it mean?',
+  readText: 'Unlisted cannot tell, so somebody has to say how it goes on.',
+  identityTitle: 'They ask for an identity document',
+  identityText: 'You do not have to send one. Nothing is sent to them by itself.',
+  complainTitle: 'You can complain, if you like',
+  complainText:
+    'They had their time, and gave no result or refused. The office for your place can take a complaint. Unlisted sends nothing there.',
+  lookTitle: 'Look at this request',
+  lookText:
+    'It is in a state that this version of Unlisted does not know. Ask your admin whether there is a newer version.',
+  notHere: 'You cannot do this here yet. This part of the page is still being built.',
+
+  // What a company wrote
+  wroteOn: (day: string) => `What they wrote on ${day}`,
+  reply: 'the reply',
+  from: 'From',
+  subject: 'Subject',
+  isCut: 'Only the start of the text is here. The whole mail is in the mailbox.',
+  attachment: 'There was an attachment. It is only in the mailbox.',
+  noText: {
+    'not-fetched':
+      'A reply is there. Its text could not be read when it came. It may still be in the mailbox.',
+    'switched-off': 'A reply is there. The texts are not kept for this person.',
+    'too-old': 'A reply is there. Its text was taken out after the time for which texts are kept.',
+  } satisfies Record<NoContentBecause, string>,
+  noTextHere: 'A reply is there. Its text is not shown here.',
+
+  // The history
+  history: 'Timeline',
+  howMuch: 'How much of the timeline',
+  short: 'Compact',
+  complete: 'Complete',
+  earlier: (count: number, since: string) => `${String(count)} earlier, since ${since}`,
+  letterWent: {
+    'first-letter': 'The first letter went',
+    answer: 'Your answer went',
+    reminder: 'A reminder went',
+    'final-notice': 'A final notice went',
+    other: 'A letter went',
+  } satisfies Record<LetterKind, string>,
+  letterWaits: {
+    'first-letter': 'The first letter is written',
+    answer: 'An answer is written',
+    reminder: 'A reminder is written',
+    'final-notice': 'A final notice is written',
+    other: 'A letter is written',
+  } satisfies Record<LetterKind, string>,
+  waits: 'It has not gone yet.',
+  nothingYet: 'Nothing has gone to this company yet.',
+  to: (address: string) => `To ${address}`,
+  formSent: 'Their form was filled in',
+  meaning: {
+    bounced: 'The letter could not be delivered',
+    done: 'They say it is done',
+    moved: 'They gave another address',
+    no_record: 'They say they hold nothing',
+    received: 'They say that they have the letter',
+    refused: 'They refuse',
+    suppressed: 'They say it is an opt-out only',
+    use_form: 'They want their form to be used',
+    wants_details: 'They ask for more details',
+    wants_id: 'They ask for an identity document',
+  } as Readonly<Record<string, string>>,
+  unclear: 'They wrote something that Unlisted cannot place',
+  wordsAbove: 'Their words stand above.',
+  damaged: (count: number) =>
+    count === 1
+      ? '1 letter is there and cannot be read'
+      : `${String(count)} letters are there and cannot be read`,
+  damagedText: 'What is stored of it is damaged. Ask your admin.',
+  noDay: 'No date',
+  later: (time: string) => `${time} later`,
+  today: 'Today',
+  waitsForYou: 'Waits for you',
+  waitsForSomebody: 'Waits for somebody',
+  sinceThen: (time: string) => `${time} since then`,
+  waiting: 'Waiting for them',
+  nothingDue: 'Nothing is due',
+  next: {
+    reminder: 'a reminder is written for you to check, if they have not answered by then',
+    'final-notice': 'a final notice is written for you to check, if no result has come by then',
+    complain: 'you can complain, if no result has come by then',
+  } satisfies Record<Next, string>,
+  nextOn: (when: string, day: string, what: string) => `${when}, on ${day}: ${what}.`,
+  answeredAfter: (time: string) => `They answered after ${time}.`,
+  sinceFirst: (time: string) => `${time} since the first letter.`,
+  wentOn: (day: string) => `Went ${day}`,
+
+  // Only for experts
+  details: 'Details for experts',
+  ref: 'Reference',
+  state: 'State in the removal tool',
+  law: 'Law in the letter',
+  theirRef: 'Their reference',
+  bouncedTo: 'Address that failed',
+  notes: 'Notes of the removal tool',
+
+  // What Unlisted did
+  runsTitle: 'What Unlisted did',
+  runsWhat: 'what Unlisted did',
+  runsLead: 'The newest first. This page shows the last 100.',
+  overview: 'Overview',
+  noRuns: 'Nothing yet',
+  noRunsText: 'What Unlisted does for this person comes here, and how it ended.',
+  failed: 'Did not work:',
+  now: 'Is on now.',
+  queued: 'Waits for its turn.',
+  noOutcome: 'It has ended.',
+  noOutcomeFailed: 'It did not work.',
+  job: {
+    update_profile: 'Put the details in place',
+    prepare: 'Wrote letters',
+    send_approved: 'Sent letters',
+    read_replies: 'Looked for replies',
+    chase: 'Looked for what is due',
+    act: 'Did what you asked for',
+  } satisfies Record<JobKind, string>,
+  /** The same while it is on, or before. */
+  jobNow: {
+    update_profile: 'Putting the details in place',
+    prepare: 'Writing letters',
+    send_approved: 'Sending letters',
+    read_replies: 'Looking for replies',
+    chase: 'Looking for what is due',
+    act: 'Doing what you asked for',
+  } satisfies Record<JobKind, string>,
+  needs: {
+    'which-request': (count: number) =>
+      `It can belong to ${plural(count, 'request', 'requests')}. Say which one.`,
+    'still-waits': 'The letter of this request still waits. Say first whether you sent it.',
+    'letters-stayed': (names: string) => `These letters had changed, and stayed: ${names}.`,
+  },
+} as const;

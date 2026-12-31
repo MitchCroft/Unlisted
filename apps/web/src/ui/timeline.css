@@ -1,0 +1,574 @@
+/* Lines of time: one for each request in a list, and everything that happened with one company. */
+
+.ui-track,
+.ui-sign {
+  display: block;
+  width: 100%;
+  height: 18px;
+  overflow: visible;
+}
+.ui-sign {
+  flex: none;
+  width: 20px;
+}
+.ui-track text {
+  fill: var(--colour-text);
+  font-size: 0.8438rem;
+}
+.ui-track-past {
+  stroke: var(--colour-field);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.ui-track-ahead {
+  stroke: var(--colour-field);
+  stroke-width: 2;
+  stroke-dasharray: 4 4;
+}
+.ui-track-now,
+.ui-chart-now line {
+  stroke: var(--colour-accent);
+  stroke-width: 2;
+}
+.ui-mark {
+  fill: var(--colour-text-quiet);
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translate(-50%, -50%);
+}
+.ui-mark-reminded,
+.ui-mark-reminder {
+  /* The turn comes last, so it does not change where the sign is. */
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.ui-mark-wrote {
+  fill: var(--colour-page);
+  stroke: var(--colour-text);
+  stroke-width: 1.8;
+}
+.ui-mark-reminder,
+.ui-mark-complain {
+  fill: var(--colour-page);
+  stroke: var(--colour-accent);
+  stroke-width: 2;
+}
+.ui-pane .ui-mark:is(.ui-mark-wrote, .ui-mark-reminder, .ui-mark-complain) {
+  fill: var(--colour-pane);
+}
+.ui-track-big {
+  height: 24px;
+}
+.ui-track-big .ui-track-past {
+  stroke-width: 6;
+}
+.ui-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding: 10px 0 8px;
+  color: var(--colour-text-quiet);
+  font-size: 0.8438rem;
+}
+.ui-legend > li {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* Many lines on one scale. The columns are the same in the heading, in each row and for the stroke. */
+.ui-chart {
+  --words: 186px;
+  --gap: 10px;
+  --left: 20px;
+  --right: 14px;
+  --sign: 20px;
+  position: relative;
+  padding-bottom: 26px;
+}
+.ui-chart-months {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: 26px;
+  background: var(--colour-page);
+  box-shadow:
+    inset -1px 0 var(--colour-rule),
+    inset 0 -1px var(--colour-rule);
+}
+.ui-chart-months > svg,
+.ui-chart-now {
+  position: absolute;
+  top: 4px;
+  left: calc(var(--left) + var(--words) + var(--gap));
+  width: calc(
+    100% - var(--left) - var(--words) - var(--gap) - var(--gap) - var(--sign) - var(--right)
+  );
+  height: 22px;
+  overflow: visible;
+}
+.ui-chart-months text {
+  fill: var(--colour-text-quiet);
+  font-size: 0.8125rem;
+}
+.ui-chart-months line {
+  stroke: var(--colour-line);
+}
+.ui-chart-months > .ui-chart-today text {
+  fill: var(--colour-accent);
+  stroke: var(--colour-page);
+  stroke-width: 5px;
+  paint-order: stroke;
+  font-weight: 680;
+}
+.ui-chart-now {
+  top: 26px;
+  z-index: 3;
+  height: calc(100% - 26px);
+  pointer-events: none;
+}
+.ui-chart > .ui-group > :is(h2, h3) {
+  top: 26px;
+  padding-inline: 20px;
+  box-shadow: inset -1px 0 var(--colour-rule);
+}
+.ui-track-row {
+  display: grid;
+  grid-template-columns: var(--words) 1fr var(--sign);
+  gap: var(--gap);
+  align-items: center;
+  width: 100%;
+  min-height: 50px;
+  padding: 7px var(--right) 7px var(--left);
+  border: 0;
+  border-block: 1px solid transparent;
+  background: none;
+  text-align: left;
+  text-decoration: none;
+}
+.ui-rows > li + li > .ui-track-row {
+  border-top-color: var(--colour-rule);
+}
+.ui-track-row:hover {
+  background: var(--colour-soft);
+}
+.ui-track-row:focus-visible {
+  outline-offset: -3px;
+}
+.ui-track-row[aria-current] {
+  border-block-color: var(--colour-rule);
+  background: var(--colour-pane);
+}
+.ui-track-row-words b {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.ui-track-row-words span,
+.ui-track-row-none {
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+  line-height: 1.3;
+}
+.ui-track-row > .ui-icon {
+  color: var(--colour-text-quiet);
+}
+.ui-track-row[aria-expanded='true'] > .ui-icon {
+  transform: rotate(180deg);
+}
+.ui-track-group {
+  padding-bottom: 8px;
+}
+@media (min-width: 701px) {
+  .ui-track-group {
+    columns: 2;
+    column-gap: 0;
+  }
+}
+.ui-track-group > li {
+  break-inside: avoid;
+}
+
+/* A date that comes, how many it is for, and how far they are */
+.ui-date-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) minmax(0, 1.05fr) 20px;
+  gap: 12px;
+  align-items: center;
+  padding: 7px 20px 8px 51px;
+  text-decoration: none;
+}
+.ui-date-row:hover {
+  background: var(--colour-soft);
+}
+.ui-date-row:focus-visible {
+  outline-offset: -3px;
+}
+.ui-date-row b {
+  display: block;
+  font-weight: 600;
+}
+.ui-date-row span span {
+  display: block;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+  line-height: 1.3;
+}
+.ui-date-row > .ui-icon {
+  color: var(--colour-text-quiet);
+}
+
+/* From the day that a letter went to the next date */
+.ui-life {
+  margin: 14px 0 4px;
+}
+.ui-life > p:first-child {
+  margin-bottom: 12px;
+  font-size: var(--text-large);
+}
+.ui-life > div {
+  padding-inline: 7px;
+}
+.ui-life > p:last-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+}
+
+/* What happened with one company */
+.ui-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin: 26px 0 12px;
+}
+.ui-history-head :is(h2, h3) {
+  font-size: var(--text-section);
+}
+.ui-history-head .ui-segments label {
+  min-height: 32px;
+  padding: 2px 12px;
+}
+.ui-earlier {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  margin: 10px 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--colour-accent);
+  text-align: left;
+}
+.ui-earlier > span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ui-event {
+  margin-bottom: 8px;
+  border: 1px solid var(--colour-rule);
+  border-radius: 3px;
+  background: var(--colour-paper);
+}
+.ui-event-wrote {
+  border-color: var(--colour-line);
+}
+.ui-event-waits {
+  border: 1.5px dashed var(--colour-accent);
+}
+.ui-events .ui-event-wrote {
+  margin-left: 26px;
+}
+.ui-event > :is(summary, p) {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 10px 12px 10px 15px;
+  list-style: none;
+}
+.ui-event > summary::-webkit-details-marker {
+  display: none;
+}
+.ui-event > :is(summary, p) > span {
+  flex: 1;
+}
+.ui-event b {
+  overflow-wrap: anywhere;
+}
+.ui-event small {
+  display: block;
+  margin-top: 1px;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.ui-event time {
+  flex: none;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+}
+.ui-event > summary > .ui-icon {
+  align-self: center;
+  color: var(--colour-text-quiet);
+}
+.ui-event[open] > summary > .ui-icon {
+  transform: rotate(180deg);
+}
+.ui-event > div {
+  padding: 0 15px 18px;
+}
+.ui-event .ui-facts + .ui-letter,
+.ui-event .ui-measured + .ui-letter {
+  margin-top: 10px;
+}
+.ui-event-line > li {
+  display: grid;
+  grid-template-columns: 62px 22px minmax(0, 1fr);
+  gap: 0 10px;
+}
+.ui-event-line > li > time {
+  padding-top: 11px;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+  line-height: 1.35;
+  text-align: right;
+}
+.ui-event-line > li > p {
+  padding: 10px 0 14px;
+  color: var(--colour-text-quiet);
+}
+.ui-event-line-sign {
+  position: relative;
+}
+.ui-event-line-sign::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 10px;
+  border-left: 2.5px solid var(--colour-field);
+}
+.ui-event-line > li:first-child > .ui-event-line-sign::before {
+  top: 20px;
+}
+.ui-event-line > li:last-child > .ui-event-line-sign::before {
+  bottom: auto;
+  height: 20px;
+}
+.ui-event-line-sign > .ui-sign {
+  position: absolute;
+  top: 12px;
+  left: 1px;
+}
+.ui-event-line-sign > i {
+  position: absolute;
+  top: 14px;
+  left: 4px;
+  width: 14px;
+  height: 14px;
+  border: 2.5px solid var(--colour-needs-you);
+  border-radius: 50%;
+  background: var(--colour-pane);
+}
+.ui-event-line-sign > .ui-event-line-app {
+  top: 16px;
+  left: 6px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--colour-text-quiet);
+}
+.ui-event-line-pause > .ui-event-line-sign {
+  grid-column: 2;
+}
+.ui-event-line > .ui-event-line-pause > p {
+  padding: 9px 0 17px;
+  font-size: var(--text-small);
+}
+.ui-event-line-pause > .ui-event-line-sign::before {
+  border-left-style: dotted;
+}
+.ui-event-line > .ui-event-line-today > time {
+  color: var(--colour-accent);
+  font-weight: 650;
+}
+.ui-event-line-today > .ui-event-line-sign > i {
+  top: 19px;
+  left: 0;
+  width: 22px;
+  height: 3px;
+  border: 0;
+  border-radius: 0;
+  background: var(--colour-accent);
+}
+.ui-event-line-next > .ui-event-line-sign::before {
+  border-left-style: dotted;
+}
+.ui-event-line > .ui-event-line-next > p {
+  color: inherit;
+}
+
+.ui-notes > p {
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+.ui-notes time {
+  color: var(--colour-text-quiet);
+}
+
+/* What the app did, day by day */
+.ui-days {
+  max-width: 720px;
+  padding-bottom: 30px;
+}
+.ui-days > div {
+  margin-top: 20px;
+}
+.ui-days :is(h2, h3) {
+  font-size: var(--text-large);
+}
+.ui-days li {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 10px;
+  padding: 6px 0;
+}
+.ui-days time {
+  color: var(--colour-text-quiet);
+}
+.ui-days .ui-icon {
+  color: var(--colour-bad);
+}
+
+@container measured (max-width: 490px) {
+  .ui-event-line > li {
+    grid-template-columns: 20px minmax(0, 1fr);
+    gap: 0 9px;
+  }
+  .ui-event-line > li > time {
+    grid-column: 2;
+    grid-row: 1;
+    padding: 6px 0 3px;
+    text-align: left;
+  }
+  .ui-event-line > li > .ui-event-line-sign {
+    grid-column: 1;
+    grid-row: 1 / 3;
+  }
+  .ui-event-line > li > :is(.ui-event, p) {
+    grid-column: 2;
+  }
+  .ui-event-line > :is(.ui-event-line-today, .ui-event-line-next) > p {
+    padding-top: 0;
+  }
+  .ui-event-line-sign > .ui-sign {
+    top: 7px;
+    left: 0;
+  }
+  .ui-event-line-sign > i {
+    top: 9px;
+  }
+  .ui-event-line-sign > .ui-event-line-app {
+    top: 11px;
+  }
+  .ui-event-line-today > .ui-event-line-sign > i {
+    top: 15px;
+  }
+  .ui-event-line > li:first-child > .ui-event-line-sign::before {
+    top: 16px;
+  }
+}
+
+@media (max-width: 700px) {
+  .ui-events .ui-event-wrote {
+    margin-left: 12px;
+  }
+  .ui-events .ui-event > :is(summary, p) {
+    flex-wrap: wrap;
+    gap: 0 10px;
+  }
+  .ui-events .ui-event > :is(summary, p) > span {
+    flex: 1 1 calc(100% - 34px);
+  }
+  .ui-events .ui-event time {
+    flex: 1 1 100%;
+    order: 3;
+  }
+  .ui-chart {
+    --left: 16px;
+    --right: 16px;
+  }
+  .ui-chart-months > svg,
+  .ui-chart-now {
+    left: var(--left);
+    width: calc(100% - var(--left) - var(--right));
+  }
+  .ui-chart-now {
+    z-index: 1;
+  }
+  .ui-chart > .ui-group > :is(h2, h3) {
+    padding-inline: 16px;
+    box-shadow: none;
+  }
+  .ui-track-row {
+    grid-template-columns: minmax(0, 1fr) var(--sign);
+    gap: 4px 10px;
+    padding-block: 9px 11px;
+  }
+  .ui-track-row[aria-current] {
+    border-color: transparent;
+    background: none;
+  }
+  .ui-track-row > :is(.ui-track, .ui-track-row-none) {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .ui-track-row-words {
+    position: relative;
+    z-index: 2;
+    width: fit-content;
+    padding-right: 6px;
+    background: var(--colour-page);
+  }
+  .ui-track-row-words b {
+    display: inline;
+  }
+  .ui-date-row {
+    grid-template-columns: 92px minmax(0, 1fr) 20px;
+    gap: 4px 10px;
+    padding: 8px 16px 10px;
+  }
+  .ui-date-row > .ui-track {
+    grid-row: 2;
+    grid-column: 1 / 3;
+    width: auto;
+    margin-inline: 6px;
+  }
+}
+
+@media (forced-colors: active) {
+  .ui-track-row[aria-current] {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+  .ui-event-line-today > .ui-event-line-sign > i {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  :is(.ui-track, .ui-chart, .ui-sign) line {
+    stroke: CanvasText;
+  }
+  .ui-mark {
+    fill: CanvasText;
+    stroke: CanvasText;
+  }
+  .ui-mark:is(.ui-mark-wrote, .ui-mark-reminder, .ui-mark-complain) {
+    fill: Canvas;
+  }
+  :is(.ui-track, .ui-chart) text {
+    fill: CanvasText;
+  }
+}

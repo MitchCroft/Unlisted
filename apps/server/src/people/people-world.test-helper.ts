@@ -3,18 +3,21 @@ import {
   asAuditEntryId,
   asPersonId,
   type Actor,
+  type NewAuditEntry,
   type NewJob,
   type NewPerson,
   type PersonId,
   type PersonProfile,
 } from '@unlisted/core';
 import {
+  type FakeClock,
   FakeFolderDetails,
   FakeJobRepository,
   FakePersonFolders,
   FakePersonRepository,
   FakeReplyRepository,
   FakeRequestRepository,
+  type RecordingLogger,
   SignInSetup,
 } from '@unlisted/testing';
 import type { InjectOptions, LightMyRequestResponse } from 'fastify';
@@ -58,7 +61,31 @@ class RecordingJobs extends FakeJobRepository {
 
 type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
-export async function world() {
+type Written = Omit<NewAuditEntry, 'id'>;
+
+export interface World {
+  readonly people: FakePersonRepository;
+  readonly folders: FakePersonFolders;
+  readonly folderDetails: FakeFolderDetails;
+  readonly jobRepository: RecordingJobs;
+  readonly requests: FakeRequestRepository;
+  readonly replies: FakeReplyRepository;
+  readonly clock: FakeClock;
+  readonly logger: RecordingLogger;
+  readonly ask: (
+    who: Actor,
+    method: Method,
+    url: string,
+    payload?: object,
+    headers?: InjectOptions['headers'],
+  ) => Promise<LightMyRequestResponse>;
+  /** Somebody of the owner whose folder is there, with a manager and a viewer. */
+  readonly addPerson: (id?: PersonId, given?: Partial<NewPerson>) => Promise<void>;
+  /** What was written into the audit trail since. */
+  readonly written: () => readonly Written[];
+}
+
+export async function world(): Promise<World> {
   const setup = new SignInSetup();
   const people = new FakePersonRepository();
   const folders = new FakePersonFolders(people);
@@ -103,13 +130,7 @@ export async function world() {
   const app = buildApp(container);
   await app.ready();
 
-  const ask = (
-    who: Actor,
-    method: Method,
-    url: string,
-    payload?: object,
-    headers: InjectOptions['headers'] = {},
-  ): Promise<LightMyRequestResponse> =>
+  const ask: World['ask'] = (who, method, url, payload, headers = {}) =>
     app.inject({
       method,
       url,
@@ -117,8 +138,7 @@ export async function world() {
       ...(payload === undefined ? {} : { payload }),
     });
 
-  /** Somebody of the owner whose folder is there, with a manager and a viewer. */
-  const addPerson = async (id: PersonId = ZOE, given: Partial<NewPerson> = {}) => {
+  const addPerson: World['addPerson'] = async (id = ZOE, given = {}) => {
     await people.add({
       id,
       owner: owner.accountId,
@@ -133,10 +153,8 @@ export async function world() {
     await folders.create(id);
     people.grant(id, manager.accountId, 'manage').grant(id, viewer.accountId, 'view');
   };
-  /** What was written into the audit trail since. */
   const written = () => setup.audit.written.splice(0).map(({ id: _, ...entry }) => entry);
   written();
-  return { ...parts, ...setup, setup, container, app, ask, addPerson, written };
+  const { clock, logger } = setup;
+  return { ...parts, clock, logger, ask, addPerson, written };
 }
-
-export type World = Awaited<ReturnType<typeof world>>;

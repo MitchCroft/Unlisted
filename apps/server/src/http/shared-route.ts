@@ -11,13 +11,19 @@ import {
   type Route,
   asPersonId,
 } from '@unlisted/core';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, RouteOptions } from 'fastify';
 
 /** Nobody types more than this, and strangers can send to some of the routes. */
 const bodyLimit = 16 * 1024;
 
 /** The address, who may call it and what goes in, from the one list that the pages of the app use as well. */
-export const optionsOf = ({ method, url, access, body, query }: Route) => ({
+export const optionsOf = ({
+  method,
+  url,
+  access,
+  body,
+  query,
+}: Route): Pick<RouteOptions, 'method' | 'url' | 'config' | 'bodyLimit' | 'schema'> => ({
   method,
   url,
   config: { access },
@@ -28,9 +34,8 @@ export const optionsOf = ({ method, url, access, body, query }: Route) => ({
   },
 });
 
-type Of<R, Part extends 'body' | 'query'> = R extends { readonly [P in Part]: infer S }
-  ? Meant<S>
-  : undefined;
+type Of<R, Part extends 'body' | 'query'> =
+  R extends Readonly<Record<Part, infer S>> ? Meant<S> : undefined;
 
 /** What somebody who is signed in sent to a route. */
 export interface Asked<R extends Route> {

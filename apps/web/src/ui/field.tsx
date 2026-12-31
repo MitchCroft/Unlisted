@@ -205,3 +205,49 @@ export function SearchField(props: Pick<FieldProps, 'label' | 'value' | 'onChang
     </div>
   );
 }
+
+/** Chooses which part of a list is shown. A computer has that in the menu, so it is not there then. */
+export function FilterSelect<Value extends string>(props: {
+  readonly label: string;
+  readonly value: Value;
+  readonly options: readonly { readonly value: Value; readonly label: string }[];
+  readonly onChange: (value: Value) => void;
+}): ReactElement {
+  return (
+    <select
+      className="ui-input ui-filter"
+      aria-label={props.label}
+      value={props.value}
+      onChange={(event) => {
+        const chosen = props.options.find(({ value }) => value === event.target.value);
+        if (chosen !== undefined) props.onChange(chosen.value);
+      }}
+    >
+      {props.options.map(({ value, label }) => (
+        <option key={value} value={value}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** What stands above a list to look through it: how it is shown, a search, and a filter. */
+export function ListTools({ children }: { readonly children: ReactNode }): ReactElement {
+  return <div className="ui-list-tools">{children}</div>;
+}
+
+/**
+ * Something small below a title or a button. With `said`, a screen reader reads out what changes in it. It
+ * has to be there before the words are, so a screen always shows it then.
+ */
+export function SmallText(props: {
+  readonly said?: boolean;
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <p className="ui-small" role={props.said === true ? 'status' : undefined}>
+      {props.children}
+    </p>
+  );
+}
