@@ -7,6 +7,7 @@ import type {
   MailboxAnswer,
   MessageAnswer,
   NamedLetter,
+  OnHoldAnswer,
   Overview,
   PersonAnswer,
   PlaceAnswer,
@@ -23,6 +24,7 @@ import type {
   StatusView,
   WaitingLetterAnswer,
   WhatToDo,
+  WhoIsSignedIn,
   WhyNotSend,
 } from '@unlisted/core';
 
@@ -496,6 +498,18 @@ const channels = (): readonly ChannelAnswer[] => [
   },
 ];
 
+/** Somebody whose work is on hold, for the page of the admins. */
+export const onHold = (more: Partial<OnHoldAnswer> = {}): OnHoldAnswer => ({
+  id: BEN,
+  name: 'Ben Example',
+  why: 'older',
+  since: day(29),
+  folder: `/data/people/${BEN}`,
+  lastEntryOn: '2026-12-20',
+  fingerprint: 'made-up-1',
+  ...more,
+});
+
 /** All that the pretend server knows. It is gone with the page. A test may change anything in it. */
 export class World {
   signedIn = true;
@@ -504,6 +518,9 @@ export class World {
   needsHttps = false;
   accountId = 'account-1';
   displayName = 'Zoe';
+  role: WhoIsSignedIn['role'] = 'admin';
+  /** Ben's is an older copy, for the page of the admins. */
+  onHold: readonly OnHoldAnswer[] = [onHold()];
   readonly people = new Map([
     [ZOE, zoe()],
     [BEN, ben()],

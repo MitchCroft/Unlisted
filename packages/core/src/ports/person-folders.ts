@@ -27,6 +27,8 @@ export interface PersonFolders {
    * folder is still there and safe to use.
    */
   open(personId: PersonId, options?: OpenFolderOptions): Promise<string>;
+  /** Where the folder belongs, to tell an admin. It does not look whether it is there. */
+  placeOf(personId: PersonId): string;
 }
 
 export interface OpenFolderOptions {

@@ -11,7 +11,13 @@ import {
   type UpstreamRecord,
   type UpstreamRequest,
 } from '@unlisted/core';
-import { FakeClock, RecordingLogger, asUpstream, nothingInDoubt } from '@unlisted/testing';
+import {
+  FakeClock,
+  RecordingLogger,
+  asUpstream,
+  nobodyIsTold,
+  nothingInDoubt,
+} from '@unlisted/testing';
 // By path, not by name: this package does not depend on these two, only these tests do.
 import { JobRunner, NodeTimers, type JobLimits } from '../../../jobs/src/index.js';
 import { readUpstreamRecord } from '../../../upstream-adapter/src/state/index.js';
@@ -107,7 +113,10 @@ export function guardedJobs(
   });
   const jobs = createOpenJobs(database);
   const folderDetails = createFolderDetails(database);
-  const parts = { gateway, repository, readModel, jobs, runs, folderDetails, logger };
+  const parts = {
+    ...{ gateway, repository, readModel, jobs, runs, folderDetails, logger },
+    ...{ holds: nobodyIsTold, clock, ids: { newId: randomUUID } },
+  };
   const check = new RecordCheck(parts);
   const { handlers, repository: guarded } = check.guard(
     {

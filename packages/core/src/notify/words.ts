@@ -24,6 +24,7 @@ const WORDS: Readonly<Record<EventKind, readonly [one: string, many?: (n: string
   final_notice_due: ['A company refused twice.', (n) => `${n} companies refused twice.`],
   credentials_failed: ['The mailbox needs attention.'],
   job_failed: ['Unlisted could not finish its work.'],
+  work_on_hold: ['The work for somebody is on hold.'],
   weekly_digest: ['Your week in Unlisted is ready.'],
 };
 

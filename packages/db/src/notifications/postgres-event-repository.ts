@@ -13,6 +13,7 @@ import type {
   EventId,
   EventRepository,
   Message,
+  MessageAbout,
   MessagePage,
   MessagePlace,
   NewEvent,
@@ -20,10 +21,10 @@ import type {
   PageWanted,
   PersonId,
 } from '@unlisted/core';
-import { and, count, desc, eq, gt, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import * as schema from '../schema/postgres.js';
-import { toMessage, toPage, type MessageValues } from './event-row.js';
+import { holdFrom, toMessage, toPage, type MessageValues } from './event-row.js';
 
 const { account, event, notification, person, personAccess } = schema;
 
@@ -66,6 +67,30 @@ export class PostgresEventRepository implements EventRepository {
     return rows.map((row) => ({ ...row, accountId: row.accountId as AccountId }));
   }
 
+  async admins(): Promise<readonly Actor[]> {
+    const rows = await this.db
+      .select({ accountId: account.id, role: account.role })
+      .from(account)
+      .where(and(eq(account.role, 'admin'), eq(account.status, 'active')))
+      .orderBy(account.id);
+    return rows.map((row) => ({ ...row, accountId: row.accountId as AccountId }));
+  }
+
+  async holdOf(personId: PersonId): Promise<{ readonly since: Date } | undefined> {
+    const rows = await this.db
+      .select({ payload: event.payload, occurredAt: event.occurredAt })
+      .from(event)
+      .where(and(holdsOf(personId), isTold));
+    return rows.map(holdFrom).find((hold) => hold !== undefined);
+  }
+
+  async endHold(personId: PersonId): Promise<void> {
+    await this.db
+      .update(event)
+      .set({ payload: { over: true } })
+      .where(holdsOf(personId));
+  }
+
   async add(added: NewEvent, tell: readonly AccountId[]): Promise<AddedEvent | undefined> {
     checkEvent(added);
     return this.db.transaction((tx) => save(tx, added, tell), COMMITTED);
@@ -83,10 +108,10 @@ export class PostgresEventRepository implements EventRepository {
   async list(
     accountId: AccountId,
     people: readonly PersonId[],
-    { onlyUnread, after, atMost }: PageWanted,
+    { onlyUnread, after, atMost, forAdmins }: PageWanted,
   ): Promise<MessagePage | undefined> {
     return this.db.transaction(async (tx) => {
-      const its = itsMessages(accountId, people);
+      const its = itsMessages(accountId, people, forAdmins);
       if (after !== undefined && !(await isThere(tx, its, after.id))) return undefined;
       const [unread] = await tx
         .select({ messages: count() })
@@ -110,9 +135,10 @@ export class PostgresEventRepository implements EventRepository {
     }, AT_ONCE);
   }
 
-  async personOf(accountId: AccountId, id: EventId): Promise<PersonId | undefined> {
+  async aboutOf(accountId: AccountId, id: EventId): Promise<MessageAbout | undefined> {
     const row = await this.one(accountId, id);
-    return typeof row?.personId === 'string' ? asPersonId(row.personId) : undefined;
+    if (typeof row?.personId !== 'string') return undefined;
+    return { personId: asPersonId(row.personId), isForAdmins: row.kind === 'work_on_hold' };
   }
 
   async find(accountId: AccountId, id: EventId): Promise<Message | undefined> {
@@ -135,15 +161,16 @@ export class PostgresEventRepository implements EventRepository {
     people: readonly PersonId[],
     upTo: MessagePlace,
     readAt: Date | undefined,
+    forAdmins?: boolean,
   ): Promise<boolean> {
     return this.db.transaction(async (tx) => {
-      if (!(await isThere(tx, itsMessages(accountId, people), upTo.id))) return false;
+      if (!(await isThere(tx, itsMessages(accountId, people, forAdmins), upTo.id))) return false;
       const older = tx
         .select({ id: event.id })
         .from(event)
         .where(
           and(
-            inArray(event.personId, people),
+            isAmong(people, forAdmins),
             or(
               sql`${PLACE_IN_TIME} <= ${placeInTime(upTo)}`,
               gt(event.occurredAt, LATEST_MESSAGE_TIME),
@@ -225,8 +252,21 @@ async function save(
   return { id, isNew: inserted !== undefined };
 }
 
-const itsMessages = (accountId: AccountId, people: readonly PersonId[]): SQL | undefined =>
-  and(eq(notification.accountId, accountId), inArray(event.personId, people));
+const itsMessages = (
+  accountId: AccountId,
+  people: readonly PersonId[],
+  forAdmins?: boolean,
+): SQL | undefined => and(eq(notification.accountId, accountId), isAmong(people, forAdmins));
+
+const IS_HOLD = eq(event.kind, 'work_on_hold');
+/** About one of these people, or for admins only. */
+const isAmong = (people: readonly PersonId[], forAdmins = false): SQL | undefined => {
+  const isAbout = and(inArray(event.personId, people), ne(event.kind, 'work_on_hold'));
+  return forAdmins ? or(isAbout, IS_HOLD) : isAbout;
+};
+const holdsOf = (personId: PersonId): SQL | undefined => and(eq(event.personId, personId), IS_HOLD);
+/** Somebody was told. */
+const isTold = sql`exists (select 1 from ${notification} where ${notification.eventId} = ${event.id})`;
 
 const PLACE_IN_TIME = sql`(${event.occurredAt}, ${event.id})`;
 /** Where the message was, or where it is now when nobody can tell. */

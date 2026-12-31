@@ -16,6 +16,7 @@ import {
   Events,
   FailedSignIns,
   FirstAdmin,
+  HoldMessages,
   MailServerCheck,
   MailboxTests,
   Mailboxes,
@@ -24,6 +25,7 @@ import {
   OpenQuestions,
   PasswordSignIn,
   People,
+  PeopleOnHold,
   RecordCheck,
   Replies,
   ReplyKeeper,
@@ -499,6 +501,8 @@ export interface JobParts {
   readonly holdOf: HoldOf;
   /** For the page of a send that is on. It only reads. */
   readonly wentSoFar: WentSoFar;
+  /** For the page of an admin. It uses the check that guards the jobs. */
+  readonly onHold: PeopleOnHold;
 }
 
 /**
@@ -510,6 +514,14 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   const { auditRepository: audit, credentialRepository, folderDetails, people } = repositories;
   const { accountRepository: accounts, requests, sendings } = repositories;
   const runs = new RunRecords();
+  const holds = new HoldMessages({
+    repository: repositories.events,
+    // There is no channel outside the app yet. #76 puts `OutsideMessages` here.
+    outside: { send: () => undefined },
+    clock,
+    ids,
+    logger,
+  });
   const gateway = needs.createGateway({ folders, people, runs, mailServers, logger, timers });
   const readModel = new RequestReadModel({
     gateway,
@@ -523,6 +535,9 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     repository: requests,
     readModel,
     jobs: repositories.openJobs,
+    holds,
+    clock,
+    ids,
     runs,
     folderDetails,
     logger,
@@ -589,14 +604,18 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     upToDate,
     logger,
   });
+  const { events: holdEvents } = repositories;
+  const onHold = new PeopleOnHold({ check, people, folders, holds: holdEvents });
   const holdOf: HoldOf = async (personId) => {
     const why = await check.problemOf(personId);
-    // #354 has the messages to the admins, and with them both of the other answers.
-    return why && { why, since: undefined, adminsWereTold: false };
+    if (why === undefined) return undefined;
+    // There is one only when a message about it was saved for the admins.
+    const told = await holdEvents.holdOf(personId);
+    return { why, since: told?.since.toISOString(), adminsWereTold: told !== undefined };
   };
   const wentSoFar: WentSoFar = async (personId, letters) =>
     settledBy(await gateway.readRecord(personId), letters).filter(({ state }) => state === 'went');
-  return { worker, holdOf, wentSoFar };
+  return { worker, holdOf, wentSoFar, onHold };
 }
 
 function composeMailboxTests(

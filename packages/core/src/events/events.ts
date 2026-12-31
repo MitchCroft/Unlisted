@@ -14,6 +14,8 @@ export const EVENT_SEVERITY = {
   final_notice_due: 'warning',
   credentials_failed: 'critical',
   job_failed: 'warning',
+  /** Only for admins, whether or not they may see the person. See `HoldMessages`. */
+  work_on_hold: 'critical',
   weekly_digest: 'info',
 } as const satisfies Record<string, EventSeverity>;
 
@@ -33,7 +35,7 @@ const LETTERS = ['firstLetters', 'answers', 'reminders', 'finalNotices'] as cons
  * Everything that an event can say besides its kind: which requests it is about, in lists with these
  * names. A list holds upstream's references and nothing else. So no event can hold anything of a letter
  * or a reply, an address or a name, whatever a caller passes on by mistake. Only `job_failed` has more: a
- * `reason`, which is a word from `JOB_FAILURES`.
+ * `reason`, which is a word from `JOB_FAILURES`, and `work_on_hold` says when that is `over`.
  *
  * Whoever may see the person finds the name of the company and what is to do now with the reference. A
  * feature that has to say more adds a name here, and never a form for text.
@@ -49,6 +51,7 @@ export const EVENT_REQUESTS = {
   final_notice_due: ['requests'],
   credentials_failed: [],
   job_failed: [],
+  work_on_hold: [],
   weekly_digest: [],
 } as const satisfies Record<EventKind, readonly string[]>;
 
@@ -60,8 +63,14 @@ interface Reason {
   readonly reason?: JobFailure;
 }
 
+interface Over {
+  /** The work goes on, so the next time that it stops is another one. */
+  readonly over?: true;
+}
+
 export type EventPayload<Kind extends EventKind = EventKind> = Requests<Kind> &
-  ('job_failed' extends Kind ? Reason : unknown);
+  ('job_failed' extends Kind ? Reason : unknown) &
+  ('work_on_hold' extends Kind ? Over : unknown);
 
 export interface AppEvent {
   readonly kind: EventKind;
@@ -87,7 +96,7 @@ export class EventError extends Error {
   constructor() {
     super(
       'An event can hold only references of requests, in the lists that EVENT_REQUESTS has for its ' +
-        'kind, and why a job failed. If there are any lists, one has to have a request in it',
+        'kind, why a job failed, and that work goes on again. If there are any lists, one has to have a request in it',
     );
   }
 }
@@ -105,6 +114,8 @@ const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const namesFor = (kind: EventKind): readonly string[] => EVENT_REQUESTS[kind];
 const isReason = (kind: EventKind, name: string): boolean =>
   kind === 'job_failed' && name === 'reason';
+const isOver = (kind: EventKind, name: string): boolean =>
+  kind === 'work_on_hold' && name === 'over';
 
 /**
  * Throws an `EventError` for a payload with anything but references under the names of its kind and the
@@ -117,7 +128,11 @@ export function checkEvent(event: Pick<AppEvent, 'kind' | 'payload'>): void {
   if (!isEventKind(kind) || !isObject(payload)) throw new EventError();
   const names = namesFor(kind);
   const isAllowed = Object.entries(payload).every(([name, its]) =>
-    isReason(kind, name) ? asJobFailure(its) === its : names.includes(name) && isList(its),
+    isReason(kind, name)
+      ? asJobFailure(its) === its
+      : isOver(kind, name)
+        ? its === true
+        : names.includes(name) && isList(its),
   );
   const saysEnough = names.length === 0 || requestsIn(payload).length > 0;
   if (!isAllowed || !saysEnough) throw new EventError();
@@ -133,6 +148,7 @@ export function readPayload(kind: EventKind, stored: unknown): EventPayload | un
     Object.hasOwn(stored, name) ? [[name, stored[name]] as const] : [],
   );
   if (!lists.every(([, list]) => isList(list))) return undefined;
+  if (kind === 'work_on_hold') return stored['over'] === true ? { over: true } : {};
   const requests: EventPayload = Object.fromEntries(lists);
   return kind === 'job_failed' && Object.hasOwn(stored, 'reason')
     ? { ...requests, reason: asJobFailure(stored['reason']) }
@@ -149,8 +165,10 @@ export function joinPayloads(
   first: EventPayload,
   second: EventPayload,
 ): { readonly payload: EventPayload; readonly hasMore: boolean } {
-  const { reason, ...before } = first;
-  const { reason: later, ...added } = second;
+  // Nothing is ever added to this one: it is over, or it is not.
+  if (kind === 'work_on_hold') return { payload: first, hasMore: false };
+  const { reason, over: _, ...before } = first;
+  const { reason: later, over: __, ...added } = second;
   const [lists, more]: Readonly<Record<string, readonly RequestRef[]>>[] = [before, added];
   const payload: Record<string, readonly RequestRef[]> = {};
   let hasMore = reason === undefined && later !== undefined;

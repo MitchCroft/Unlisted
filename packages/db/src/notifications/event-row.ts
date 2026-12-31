@@ -37,6 +37,17 @@ export function toMessage(row: MessageValues): Message {
   return { id: asEventId(id), personId: asPersonId(personId), kind, payload, occurredAt, isRead };
 }
 
+/** Undefined when the work goes on again, and when nobody can tell. */
+export function holdFrom({
+  payload,
+  occurredAt,
+}: Pick<MessageValues, 'payload' | 'occurredAt'>): { readonly since: Date } | undefined {
+  const its = readPayload('work_on_hold', payload);
+  return its === undefined || its.over === true || !isTime(occurredAt)
+    ? undefined
+    : { since: occurredAt };
+}
+
 const placeOf = ({ id, occurredAt }: MessageValues): PageEnd | undefined =>
   isText(id)
     ? { id: asEventId(id), occurredAt: isTime(occurredAt) ? occurredAt : undefined }

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   FakeFolderDetails,
   FakeOpenJobs,
@@ -7,6 +8,7 @@ import {
   messagesCast,
   messagesSetup,
   nothingInDoubt,
+  nobodyIsTold,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import type { Happened } from '../events/raise-events.js';
@@ -87,6 +89,9 @@ function world() {
       jobs: new FakeOpenJobs(),
       runs,
       folderDetails: new FakeFolderDetails(),
+      holds: nobodyIsTold,
+      clock,
+      ids: { newId: randomUUID },
       logger,
     });
     const upToDate = new UpToDate({

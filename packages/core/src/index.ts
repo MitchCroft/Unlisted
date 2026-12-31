@@ -20,6 +20,7 @@ export { FIELD_NAMES as MAIL_FIELD_NAMES } from './mail/strings.js';
 export * from './mailbox/index.js';
 export * from './network/public-address.js';
 export * from './notify/index.js';
+export * from './on-hold/index.js';
 export * from './people/index.js';
 export * from './places/company-counts.js';
 export * from './places/places.js';

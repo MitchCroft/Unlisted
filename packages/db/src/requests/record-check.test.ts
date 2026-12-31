@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { ann, ben, seedPeople } from '../jobs/test-support.js';
 import { guardedJobs, recordOf, testDatabases } from './test-support.js';
 
-const admin = { accountId: asAccountId('account-admin'), role: 'admin' } as const;
+const admin = {
+  accountId: asAccountId('0c6d3b1e-5f0a-4b7e-9d53-0000000000ad'),
+  role: 'admin',
+} as const;
 const OLDER = { ...recordOf(['alpha', 'bravo'], undefined, 'draft'), fingerprint: 'older' };
 const NEWEST = { ...recordOf(['alpha', 'bravo']), fingerprint: 'newest' };
 

@@ -4,9 +4,12 @@ import { join } from 'node:path';
 import { openDatabase, type DatabaseOptions, type SqliteAppDatabase } from '@unlisted/db';
 import {
   FakeClock,
+  FakeMailCheck,
   FakeNameLookup,
   FakePasswordHasher,
+  FakeReplyTextReader,
   FakeTimers,
+  FakeUpstreamGateway,
   RecordingLogger,
 } from '@unlisted/testing';
 import type { FastifyInstance } from 'fastify';
@@ -14,6 +17,7 @@ import { buildApp } from '../../app.js';
 import {
   RandomUuidGenerator,
   compose,
+  composeWorker,
   jobAdaptersFor,
   openRepositories,
   type Container,
@@ -193,7 +197,23 @@ async function openServer(
   });
   // A connection of its own, so that it sees everything, whatever the app says.
   const database = await openSqlite(folder);
-  const app = buildApp(container);
+  const { onHold } = composeWorker({
+    ...options,
+    access: container.access,
+    secretBox: container.secretBox,
+    daily: config.daily,
+    mailServers: container.mailServers,
+    ids: new RandomUuidGenerator(),
+    repositories,
+    folders,
+    // No job runs, and nobody has anything in their folder.
+    createGateway: () => new FakeUpstreamGateway(),
+    createMailboxTester: () => ({
+      mailCheck: new FakeMailCheck(),
+      reader: new FakeReplyTextReader(),
+    }),
+  });
+  const app = buildApp(container, { onHold });
   addRoutes(app, { container, repositories, database });
   await app.ready();
   return {

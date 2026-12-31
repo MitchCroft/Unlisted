@@ -41,7 +41,8 @@ export const messagesCast = {
   viewer: actor('account-viewer'),
   /** Ben belongs to this one. */
   stranger: actor('account-stranger'),
-  admin: actor('account-admin', 'admin'),
+  /** Its id is one of the app, because the audit trail takes no others. */
+  admin: actor('0c6d3b1e-5f0a-4b7e-9d53-0000000000ad', 'admin'),
   ann: asPersonId('0c6d3b1e-5f0a-4b7e-9d53-000000000001'),
   ben: asPersonId('0c6d3b1e-5f0a-4b7e-9d53-000000000002'),
   nobody: asPersonId('0c6d3b1e-5f0a-4b7e-9d53-000000000003'),

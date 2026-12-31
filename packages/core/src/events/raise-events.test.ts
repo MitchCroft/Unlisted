@@ -3,6 +3,7 @@ import { UnreadableReplyError } from '../ports/reply-repository.js';
 import { describe, expect, it } from 'vitest';
 import { asJobId } from '../ids.js';
 import { EVENT_SEVERITY, EventError, type EventKind, type EventPayload } from './events.js';
+import type { Happened } from './raise-events.js';
 
 const { ann, ben, manager, nobody, olive, ref, stranger, viewer, admin, MARKER, START } =
   messagesCast;
@@ -47,7 +48,8 @@ describe('[notify-inbox] an event that is raised', () => {
       job_failed: {},
       weekly_digest: {},
     };
-    const kinds = Object.keys(EVENT_SEVERITY) as EventKind[];
+    const isForPeople = (kind: string): kind is Happened['kind'] => kind !== 'work_on_hold';
+    const kinds = Object.keys(EVENT_SEVERITY).filter(isForPeople);
     await events.raise(
       ann,
       jobOne,

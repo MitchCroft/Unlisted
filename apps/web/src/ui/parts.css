@@ -515,6 +515,20 @@ select.ui-input {
   margin-bottom: 7px;
   font-size: var(--text-section);
 }
+.ui-topic {
+  margin-top: var(--space-4);
+}
+.ui-topic > :is(h2, h3) {
+  display: flex;
+  gap: 8px;
+  margin-bottom: var(--space-2);
+  font-size: 1.3125rem;
+  line-height: 1.3;
+}
+.ui-topic > :is(h2, h3) > .ui-icon {
+  width: 26px;
+  height: 26px;
+}
 
 /* Cards, facts and details */
 .ui-card {
@@ -619,6 +633,22 @@ select.ui-input {
 .ui-points > li + li {
   border-top: 1px solid var(--colour-rule);
 }
+.ui-plain-list {
+  margin-top: 4px;
+}
+.ui-plain-list > li {
+  position: relative;
+  padding-left: 18px;
+}
+.ui-plain-list > li::before {
+  position: absolute;
+  top: 0.7em;
+  left: 3px;
+  width: 7px;
+  height: 2px;
+  background: var(--colour-text-quiet);
+  content: '';
+}
 .ui-letter {
   max-width: 68ch;
   font: 1.0313rem / 1.62 var(--font-letter);
@@ -668,6 +698,10 @@ select.ui-input {
 .ui-row-end {
   max-width: 50%;
   text-align: right;
+}
+.ui-row-told .ui-row-main span {
+  color: var(--colour-text);
+  font-size: inherit;
 }
 .ui-row > .ui-icon {
   color: var(--colour-text-quiet);
@@ -1110,7 +1144,7 @@ select.ui-input {
   .ui-show-all {
     padding-inline: 16px;
   }
-  .ui-up {
+  .ui-pane .ui-up {
     display: none;
   }
   .ui-title :is(h1, h2) {
@@ -1144,6 +1178,19 @@ select.ui-input {
   }
   .ui-dialog > div > .ui-buttons > .ui-button {
     flex: 1 1 auto;
+  }
+  .ui-row-told {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+  .ui-row-told > .ui-row-end {
+    grid-area: 2 / 2;
+    max-width: none;
+    text-align: left;
+  }
+  .ui-row-told > .ui-icon-right {
+    grid-area: 1 / 3 / span 2;
   }
   .ui-title-steps {
     display: block;

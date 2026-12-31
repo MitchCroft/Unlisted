@@ -5,7 +5,8 @@ import {
   SequentialIdGenerator,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
-import type { EventKind, EventPayload } from '../events/events.js';
+import type { EventPayload } from '../events/events.js';
+import type { Happened } from '../events/raise-events.js';
 import { asJobId } from '../ids.js';
 import { ChannelError, DELIVERY_PROBLEMS } from '../ports/notify-channel.js';
 
@@ -13,7 +14,7 @@ const { MARKER, START, ann, manager, olive, ref } = messagesCast;
 
 const jobs = new SequentialIdGenerator();
 /** Raises one event about Ann, of a job of its own. */
-const raise = async ({ events }: World, kind: EventKind, payload: EventPayload = {}) => {
+const raise = async ({ events }: World, kind: Happened['kind'], payload: EventPayload = {}) => {
   await events.raise(ann, asJobId(jobs.newId()), [{ kind, payload }]);
 };
 const overdue = { requests: [ref(1)] };

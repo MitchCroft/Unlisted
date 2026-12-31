@@ -1,4 +1,4 @@
-import { isEventRequest, type EventKind } from '../events/events.js';
+import { isEventRequest } from '../events/events.js';
 import type { Happened } from '../events/raise-events.js';
 import type { RequestRef } from '../ids.js';
 import type { StoredRequests } from '../ports/request-repository.js';
@@ -132,9 +132,9 @@ const nameOf = ({ ref, followUp }: LetterId): string => JSON.stringify([ref, fol
 
 /** The lists of each kind, each request once in each of them. */
 class News {
-  private readonly lists = new Map<EventKind, Map<string, Set<RequestRef>>>();
+  private readonly lists = new Map<Happened['kind'], Map<string, Set<RequestRef>>>();
 
-  add<Kind extends EventKind>(
+  add<Kind extends Happened['kind']>(
     kind: Kind,
     name: Exclude<keyof Extract<Happened, { readonly kind: Kind }>['payload'], 'reason'> & string,
     ref: RequestRef,

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -19,6 +20,7 @@ import {
   FakeRequestRepository,
   HELD,
   NEVER_STOPS,
+  nobodyIsTold,
   nothingInDoubt,
 } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
@@ -27,7 +29,10 @@ import { MAILBOX } from './every-method.test-helper.js';
 import { answers, person, ScriptedUpstream } from './scripted-upstream.test-helper.js';
 import { recordOf } from './send-scripted.test-helper.js';
 
-const admin = { accountId: asAccountId('account-admin'), role: 'admin' } as const;
+const admin = {
+  accountId: asAccountId('0c6d3b1e-5f0a-4b7e-9d53-0000000000ad'),
+  role: 'admin',
+} as const;
 
 /**
  * A person whose jobs are guarded by the real `RecordCheck`. Their mailbox makes the record unusable.
@@ -76,6 +81,9 @@ async function world() {
       jobs: new FakeOpenJobs(),
       runs,
       folderDetails: new FakeFolderDetails(),
+      holds: nobodyIsTold,
+      clock: new FakeClock(),
+      ids: { newId: randomUUID },
       logger,
     });
     return { gateway, check };
@@ -189,7 +197,8 @@ describe('[isolation-rule-7] a record that was put back after a mailbox check', 
     expect(await zoe.otherJob()).toBeUndefined();
     expect(zoe.read()).toBe(older);
     expect(zoe.hasCopy()).toBe(false);
-    expect(zoe.codes()).toEqual([]);
+    // The person is stopped, and nothing was put back.
+    expect(zoe.codes()).toEqual(['RECORD-02']);
   });
 
   it('hides no older copy that somebody puts there after that', async () => {
@@ -221,7 +230,7 @@ describe('[isolation-rule-7] a record that was put back after a mailbox check', 
     expect(await zoe.otherJob()).toEqual([]);
     expect(zoe.read()).toBe(`${before}\n`);
     expect(zoe.hasCopy()).toBe(false);
-    expect(zoe.codes()).toEqual(['RECORD-01']);
+    expect(zoe.codes()).toEqual(['RECORD-02', 'RECORD-01']);
   });
 
   it('is not taken for the record while an older copy is in the folder that can be used', async () => {

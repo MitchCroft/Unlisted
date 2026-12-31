@@ -1,3 +1,4 @@
+import type { Actor } from '@unlisted/core';
 import {
   FakeAccessRepository,
   FakeChannelRepository,
@@ -29,6 +30,12 @@ async function eventHarness(open: typeof openTestSqlite): Promise<EventRepositor
     share: async (personId, accountId, rights) => {
       await db.insert(personAccess).values({ personId, accountId, rights });
     },
+    makeAdmin: async (accountId) => {
+      await db.update(account).set({ role: 'admin' }).where(eq(account.id, accountId));
+    },
+    disable: async (accountId) => {
+      await db.update(account).set({ status: 'disabled' }).where(eq(account.id, accountId));
+    },
     removePerson: async (personId) => {
       await db.delete(person).where(eq(person.id, personId));
     },
@@ -44,7 +51,7 @@ async function eventHarness(open: typeof openTestSqlite): Promise<EventRepositor
 
 function fakeEventHarness(): EventRepositoryHarness {
   const access = new FakeAccessRepository();
-  const accounts = CONTRACT_ACCOUNTS.map((accountId) => ({ accountId, role: 'user' }) as const);
+  const accounts: Actor[] = CONTRACT_ACCOUNTS.map((accountId) => ({ accountId, role: 'user' }));
   const repository = new FakeEventRepository(access, accounts);
   for (const [personId, owner] of CONTRACT_PEOPLE) {
     access.addPerson(personId, owner);
@@ -54,6 +61,15 @@ function fakeEventHarness(): EventRepositoryHarness {
   return {
     repository,
     share: (...share) => (access.grant(...share), done),
+    makeAdmin: (accountId) => {
+      const at = accounts.findIndex((each) => each.accountId === accountId);
+      accounts[at] = { accountId, role: 'admin' };
+      return done;
+    },
+    disable: (accountId) => {
+      repository.disabled.add(accountId);
+      return done;
+    },
     removePerson: (personId) => (repository.deletePerson(personId), done),
     damage: (id) => (repository.damage(id), done),
     close: () => done,
