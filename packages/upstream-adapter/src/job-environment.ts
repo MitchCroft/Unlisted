@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import type { MailSecurity } from '@unlisted/core';
+import type { CheckedAddresses, MailSecurity } from '@unlisted/core';
 
 /** Mail settings passed to upstream through environment variables, never written to a file. */
 export type MailVariable =
@@ -31,6 +31,11 @@ export interface JobEnvironmentInput {
   /** Absolute path of the person's own folder. Becomes FDB_HOME. */
   readonly home: string;
   readonly mail: MailEnvironment;
+  /**
+   * What `MailServerCheck` gave for the mail servers in `mail`. The job can connect to these addresses and
+   * to no others, so without them it reaches no mail server. Its launcher reads this, and upstream never.
+   */
+  readonly mailAddresses?: CheckedAddresses;
   /** Can be the app's whole environment: everything but the few allowed variables is left out. */
   readonly inherited: Readonly<Partial<Record<(typeof INHERITED)[number], string>>>;
 }
@@ -52,6 +57,9 @@ export function buildJobEnvironment(input: JobEnvironmentInput): Record<string, 
   }
   for (const [name, value] of Object.entries<unknown>(input.mail)) {
     env[name] = checkMailSetting(name, value);
+  }
+  if (input.mailAddresses !== undefined) {
+    env['UNLISTED_MAIL_ADDRESSES'] = JSON.stringify(input.mailAddresses);
   }
   return env;
 }

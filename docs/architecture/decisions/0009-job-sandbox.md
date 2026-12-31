@@ -97,7 +97,7 @@ The launcher's exit codes and its message explain why a job did not start. They 
 ## What it does not do
 
 - A job still has its own person's records and the mailbox that it was started for. Pinning and reading each release stay necessary.
-- It limits ports, not addresses. A job can reach any machine at its ports, this one included. If the app itself listens on port 443, a job can connect to it there, because upstream needs that port.
+- It limits ports, not addresses. A job can reach any machine at its ports, this one included. The launcher also keeps an ordinary job to the checked addresses of its mail servers, but the kernel does not enforce that ([decision 0020](0020-checked-mail-servers.md)). If the app itself listens on port 443, a job can connect to it there, because upstream needs that port.
 - UDP is limited to the job's ports only from version 10 of Landlock on, which few systems have yet.
 - It does not limit how much memory, processor time or disk space a job uses.
 - A job can find out whether a file exists whose path it knows, and its size and times. It cannot read or change what is in it.

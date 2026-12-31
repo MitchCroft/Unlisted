@@ -34,6 +34,10 @@ export const PROBLEMS = {
   noInbox: 'Add INBOX to the list. Without it, most replies would not be read.',
 } as const;
 
+/** The same for a server that nobody knows and for one that is not allowed. Approved in #346. */
+export const SERVER_NOT_USABLE =
+  'Unlisted cannot use this server. Check the name. If it is in your own network, your admin has to allow it.';
+
 export const PASSWORD_PROBLEMS = {
   noPassword:
     'Enter the password of your mailbox. Some mail providers, such as Gmail, need an app password here instead of your usual one.',

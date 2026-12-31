@@ -27,6 +27,7 @@ import { runToEnd } from '../sandbox/run-to-end.js';
 import { sandboxOnThisMachine } from '../sandbox/sandbox-for-tests.test-helper.js';
 import { ANOTHER_NAME, reachableAtAnotherName } from './another-name.test-helper.js';
 import { SubprocessMailCheck, type MailCheckParts } from './subprocess-mail-check.js';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 
 const machine = await sandboxOnThisMachine();
 
@@ -73,6 +74,7 @@ const mailCheck = (more: Partial<MailCheckParts> = {}): SubprocessMailCheck =>
     },
     inherited: {},
     certificates,
+    mailServers: mailServersOnLoopback(),
     temporaryFolder: temporary,
     ...more,
   });
@@ -436,6 +438,29 @@ describe.skipIf(!machine?.landlock)(
       expect(answer).toMatchObject({ problem: 'server-unreachable', code: 111 });
     });
 
+    it('is one that the app may not use, so nothing starts', async () => {
+      const server = await serverWith();
+      const message = 'made-up sentence';
+      const refuse = { usable: false, use: 'sending', message } as const;
+      const asked: unknown[] = [];
+      const mailServers: MailCheckParts['mailServers'] = {
+        check: (servers) => {
+          asked.push(...servers);
+          return Promise.resolve(refuse);
+        },
+      };
+      expect(await ask(server, TO, { mailServers })).toEqual({
+        outcome: 'stopped',
+        problem: 'server-not-usable',
+        reason: message,
+        refused: [],
+        leftOut: 0,
+      });
+      expect(asked).toEqual([{ host: 'localhost', port: server.port, use: 'sending' }]);
+      expect(server.talk).toEqual([]);
+      expect(readdirSync(temporary)).toEqual([]);
+    });
+
     it('has an IPv6 address, which has no brackets once it gets to Python', async () => {
       const server = await serverWith();
       const upstream = {
@@ -674,6 +699,7 @@ describe.skipIf(!machine?.landlock)(
           home: temporary,
           inherited: {},
           mail: await mailVariables(mailboxAt(port), certificates),
+          mailAddresses: { sending: ['127.0.0.1'] },
         });
         const script = fileURLToPath(new URL('./check_sender.py', import.meta.url));
         const run = { kind: 'script', name: script, arguments: [] } as const;

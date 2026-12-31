@@ -14,6 +14,7 @@ describe('[error-codes] why sending or reading mail stopped', () => {
       'addresses-refused',
       'address-not-supported',
       'sender-not-checked',
+      'server-not-usable',
       'disk-full',
     ] as const;
     expect(new Set(others.map(mailProblemCode)).size).toBe(others.length);

@@ -87,7 +87,12 @@ describe.skipIf(upstreamDirectory === undefined)(
       settings: MailEnvironment = mail,
     ): Promise<T> =>
       new UpstreamMcpClient({ command: upstream.mcp, logger }).withSession(
-        { home, mail: settings, inherited: { PATH: '/usr/bin:/bin' } },
+        {
+          home,
+          mail: settings,
+          mailAddresses: { sending: ['127.0.0.1'] },
+          inherited: { PATH: '/usr/bin:/bin' },
+        },
         work,
         NEVER_STOPS,
       );

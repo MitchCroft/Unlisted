@@ -1,4 +1,4 @@
-import { isIpv4, readIpv6 } from '../mail/server-name.js';
+import { readIpv4, readIpv6 } from '../network/ip-address.js';
 
 /**
  * What counts as one visitor for the limits: an IPv4 address, or the first 56 bits of an IPv6 one. Undefined
@@ -12,7 +12,7 @@ export function visitorOf(address: string | undefined): string | undefined {
   if (address === undefined) return undefined;
   // A server that listens for both kinds sees an IPv4 address inside an IPv6 one.
   const text = address.toLowerCase().replace(/^::ffff:(?=[0-9]+\.)/, '');
-  if (!text.includes(':')) return isIpv4(text.split('.')) ? text : undefined;
+  if (!text.includes(':')) return readIpv4(text) === undefined ? undefined : text;
   // The part after % names an interface of this machine.
   const [plain = ''] = text.split('%', 1);
   const groups = readIpv6(plain);
