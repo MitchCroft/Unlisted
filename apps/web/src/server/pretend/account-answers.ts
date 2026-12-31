@@ -3,8 +3,8 @@ import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
 import type { World } from './world.js';
 
-const who = ({ displayName }: World): WhoIsSignedIn => ({
-  id: 'account-1',
+const who = ({ accountId, displayName }: World): WhoIsSignedIn => ({
+  id: accountId,
   displayName,
   email: 'zoe@example.org',
   role: 'admin',

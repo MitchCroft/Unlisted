@@ -7,6 +7,6 @@ const root = document.getElementById('root');
 if (root === null) throw new Error('Missing #root element');
 createRoot(root).render(
   <StrictMode>
-    <App />
+    <App fetch={(url, init) => window.fetch(url, init)} />
   </StrictMode>,
 );

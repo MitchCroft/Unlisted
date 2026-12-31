@@ -199,6 +199,30 @@ describe('[pretend-server] what it answers', () => {
     });
   });
 
+  it('answers like `People` when the same details are sent again with an old version', async () => {
+    const { server, pretend } = await signedIn();
+    const { person } = pretend.world.of(ZOE);
+    const { details } = person;
+    if (details === undefined) throw new Error('No details');
+    const save = (more: Partial<typeof details>) =>
+      server.send(ROUTES.saveDetails, {
+        params,
+        body: { basedOn: 1, details: { ...details, ...more } },
+      });
+    expect(await save({ otherEmails: [], city: ' York ' })).toMatchObject({
+      ok: true,
+      answer: { person: { detailsVersion: 3, hasConsent: true }, mustAgreeAgain: false },
+    });
+    // Whether the place is right is asked before the version is looked at.
+    expect(
+      await save({ place: 'us_other', country: 'United States', region: 'Somewhere' }),
+    ).toMatchObject({
+      error: { reason: 'confirm-place' },
+    });
+    expect(await save({ city: 'Leeds' })).toMatchObject({ error: { reason: 'changed-since' } });
+    expect(person).toMatchObject({ details, detailsVersion: 3, hasConsent: true });
+  });
+
   it('sends exactly the letters that were on the screen, once', async () => {
     const { server } = await signedIn();
     const shown = await answered(server.send(ROUTES.letters, { params }));
