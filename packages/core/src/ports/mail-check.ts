@@ -5,8 +5,8 @@ import type { MailboxLogin, MailProblem } from './upstream.js';
  * Asks a person's mail server whether it takes letters from them, before one goes. It signs in, names the
  * sender and a few addresses, takes that back and leaves. It sends nothing to anybody.
  *
- * Upstream takes almost every refused address for a missing one, and never tries that letter again. A
- * mail server that refuses everyone would use up the letters that way.
+ * Upstream takes a refused address for a missing one, unless the mail server says something else, and then
+ * never tries that letter again. A mail server that refuses everyone could use up the letters that way.
  */
 export interface MailCheck {
   /**
@@ -51,7 +51,10 @@ export type MailCheckAnswer =
       readonly reason: string;
       /** The mail server's reply code, the number of a system error, or the name of an error. */
       readonly code?: number | string;
-      /** If it took none for good: those that it refused. One whose mailbox is full is not among them. */
+      /**
+       * If it took none for good: those that it refused as an address. One whose mailbox is full is not
+       * among them, and neither is one that it refused by its rules or because of the sender.
+       */
       readonly refused: readonly string[];
       readonly leftOut: number;
     };

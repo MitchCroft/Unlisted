@@ -322,7 +322,30 @@ describe
           '554 5.7.1 marker: Relay access denied',
           '550 5.7.1 marker: Refused by policy',
         ] as const)(
-          'a refusal with "%s" counts as a missing address too, and nothing is kept of its words',
+          'a refusal with "%s" by the rules of the mail server keeps the letter, and its words',
+          async (answer, test) => {
+            const person = await personWith(test, ALPHA, BRAVO);
+            const letters = await person.writeLetters();
+            await person.replaceSmtp({ recipientAnswer: () => answer });
+
+            expect(await person.call('fdb_send', { accept_warning: 'yes' })).toMatchObject({
+              sent: [],
+              refused: [expect.stringContaining('marker'), expect.stringContaining('marker')],
+            });
+            expect(await person.states(letters)).toEqual(['draft', 'draft']);
+            for (const letter of letters) {
+              const { sendRefused, log } = await person.request(letter);
+              expect(sendRefused).toBe(true);
+              expect(log.at(-1)).toMatch(/Your mail server refused this email: .*5\.7\.1 marker/);
+            }
+            await person.replaceSmtp();
+            await person.call('fdb_send');
+            expect(await person.states(letters)).toEqual(['sent', 'sent']);
+          },
+        );
+
+        it.for(['550 marker', '550 5.7.1 marker: User unknown'] as const)(
+          'a refusal with "%s" counts as a missing address, and nothing is kept of its words',
           async (answer, test) => {
             const person = await personWith(test, ALPHA, BRAVO);
             const letters = await person.writeLetters();
@@ -349,7 +372,7 @@ describe
           );
           const letters = await twoLetters(person);
           const [alpha, bravo] = letters;
-          await person.replaceSmtp({ recipientAnswer: () => '554 5.7.1 Relay access denied' });
+          await person.replaceSmtp({ recipientAnswer: () => '550 5.1.1 No such user' });
           await person.call('fdb_send', { accept_warning: 'yes' });
           await person.replaceSmtp();
           expect(await person.states(letters)).toEqual(['form', 'bounced']);

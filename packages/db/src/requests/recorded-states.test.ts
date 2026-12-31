@@ -156,7 +156,10 @@ describe.each(testDatabases())('[read-model] recorded states in %s', (_name, ope
       const before = await storedOf(repository, ann);
       alter(({ requests, ...rest }) => ({
         ...rest,
-        requests: requests.map((request) => ({ ...request, numbers: { 'CASE-77': 'marker' } })),
+        requests: requests.map((request) => ({
+          ...request,
+          numbers: [{ number: 'CASE-77', from: 'marker' }],
+        })),
       }));
       expect(await model.rebuild(ann)).toMatchObject({ ok: true });
       const after = await storedOf(repository, ann);

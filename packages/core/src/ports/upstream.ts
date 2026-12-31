@@ -419,24 +419,24 @@ export interface SendResult {
   /** In the order they went. */
   readonly sent: readonly LetterId[];
   /**
-   * The mail server refused the address: it does not exist, or the mail server refuses by its own rules.
-   * Upstream always takes it for the first. This also names what else waited for the same request. None of
+   * The mail server refused the address. Upstream takes it for one that does not exist, unless the mail
+   * server says that it is about the sender or its own rules: those are in `refused`. This also names what else waited for the same request. None of
    * it waits any more, but some of it can have gone when `mayHaveGone` says so. If there is a page of the
    * company on record, the request goes on as a form, although that page often is none.
    */
   readonly bounced: readonly LetterId[];
   /**
-   * Those of `bounced` whose address may well exist. Upstream takes almost every refusal for a missing
-   * address, and keeps no word of the mail server. So the app goes by what came before and after: these
+   * Those of `bounced` whose address may well exist. Many mail servers do not say what a refusal is
+   * about, and upstream keeps no word of these. So the app goes by what came before and after: these
    * were refused two or more in a row, or the mail server refused every address. More often that is about
    * the person's own address, or the mail server refuses everyone. Upstream has no way to bring such a
    * letter back.
    */
   readonly doubtfulBounces: readonly LetterId[];
   /**
-   * With `addresses-refused` and `sender-refused`: the letters whose address the mail server refused when
+   * With `addresses-refused`: the letters whose address the mail server refused when
    * it was asked, before anything went. They still wait, and so does everything else. Left out when it
-   * refused none at that time.
+   * refused none at that time, or none for a reason that is about the address.
    */
   readonly refusedWhenAsked?: readonly LetterId[];
   /**
@@ -595,7 +595,7 @@ export type MailProblem =
   | 'mailbox-not-read'
   /**
    * Any other reason, or it was cut off. This is also the reason when the mail server refused three letters
-   * in a row for their text and others did not have their turn. Those that were never refused get theirs
+   * in a row for their text or by its rules, and others did not have their turn. Those that were never refused get theirs
    * with the next send, or after a few more. For the rest, see `refused`.
    */
   | 'interrupted';

@@ -456,19 +456,42 @@ describe
         );
 
         it.for([
-          ['a user name with a letter outside ASCII', { FDB_SMTP_USER: 'zo\u00e9@example.org' }],
-          ['a user name with an invisible character', { FDB_SMTP_USER: 'zoe@example.org\u200b' }],
-          ['a password with a letter outside ASCII', { FDB_SMTP_PASS: 'synthetic-p\u00e4ss' }],
-        ] as const)('%s stops sending and reading before the login', async ([, settings], test) => {
-          const person = await create(test, { brokers: [ALPHA] });
-          await person.writeLetters({ limit: '1' });
-          const before = person.savedState;
-          person.settings = settings;
-          const reason = "'ascii' codec can't encode character";
-          expect(await person.refusal('fdb_send', { accept_warning: 'yes' })).toContain(reason);
-          expect(await person.refusal('fdb_check_inbox')).toContain(reason);
-          expect(person.savedState).toBe(before);
-        });
+          [
+            'a user name with a letter outside ASCII',
+            { FDB_SMTP_USER: 'zo\u00e9@example.org' },
+            "'ascii' codec can't encode character",
+          ],
+          [
+            'a user name with an invisible character',
+            { FDB_SMTP_USER: 'zoe@example.org\u200b' },
+            "'ascii' codec can't encode character",
+          ],
+          [
+            'a password with a letter outside ASCII',
+            { FDB_SMTP_PASS: 'synthetic-p\u00e4ss' },
+            'That mail password has a character this tool cannot sign in with',
+          ],
+        ] as const)(
+          '%s stops sending and reading before the login',
+          async ([, settings, reason], test) => {
+            const person = await create(test, { brokers: [ALPHA] });
+            await person.writeLetters({ limit: '1' });
+            const before = person.savedState;
+            person.settings = settings;
+            const told = [
+              await person.refusal('fdb_send', { accept_warning: 'yes' }),
+              await person.refusal('fdb_check_inbox'),
+            ];
+            expect(told).toEqual([
+              expect.stringContaining(reason),
+              expect.stringContaining(reason),
+            ]);
+            // Not even one letter of the password.
+            expect(told.join()).not.toMatch(/synthetic-p|\u00e4|xe4/);
+            expect(person.smtp.talk.filter((line) => /^auth/i.test(line))).toEqual([]);
+            expect(person.savedState).toBe(before);
+          },
+        );
 
         it('a password with every sign and a space at each end logs in, and an empty one counts as none', async (test) => {
           const signs = Array.from({ length: 95 }, (_, index) => String.fromCharCode(32 + index));
