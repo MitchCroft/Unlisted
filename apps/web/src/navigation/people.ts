@@ -32,6 +32,8 @@ export const GROUPS = Object.keys(GROUP_ADDRESSES) as readonly Group[];
 /** What several things to do share is open beside the overview at one of these. */
 export const CHECK_LETTERS = 'check-letters';
 export const COMPLAIN = 'complain';
+/** What came of the last letters is open beside them at this one. */
+export const WHAT_HAPPENED = 'what-happened';
 
 /** The addresses of the pages of a person. Every link takes them from here. */
 export const pageOf = {
@@ -42,7 +44,12 @@ export const pageOf = {
   group: (id: string, group: Group) => `/people/${id}/companies/${GROUP_ADDRESSES[group]}`,
   history: (id: string) => `/people/${id}/history`,
   letters: (id: string) => `/people/${id}/letters`,
+  /** One of the letters to check, or `WHAT_HAPPENED`, beside them. */
+  letter: (id: string, letter: string) => `/people/${id}/letters/${letter}`,
   lettersByHand: (id: string) => `/people/${id}/letters/by-hand`,
+  letterByHand: (id: string, letter: string) => `/people/${id}/letters/by-hand/${letter}`,
+  sent: (id: string) => `/people/${id}/sent`,
+  sentLetter: (id: string, letter: string) => `/people/${id}/sent/${letter}`,
   mailbox: (id: string) => `/people/${id}/settings/mailbox`,
   setUp: (id: string) => `/people/${id}/set-up`,
 } as const;

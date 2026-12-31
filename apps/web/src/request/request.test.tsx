@@ -66,14 +66,30 @@ describe('[dashboard] one request', () => {
   });
 
   it.each([
+    ['mark-sent', 'that they sent this letter themselves'],
+    ['set-aside', 'wanted to set this letter aside'],
+  ] as const)('says of a letter that still waits why: %s', async (didNotWork, says) => {
+    await openApp(address(0), changed(0, { waiting: [waitingLetter(0, { didNotWork })] }));
+    expect(pane()).toHaveTextContent(says);
+    expect(pane()).toHaveTextContent('So it still waits.');
+    expect(inPane().getByRole('link', { name: 'Check it and send' })).toBeInTheDocument();
+  });
+
+  it.each([
     [0, 'The first letter is ready', 'Check it and send', `/people/${ZOE}/letters`],
-    [1, 'Send this letter yourself', 'Copy and send it', `/people/${ZOE}/letters/by-hand`],
     [4, 'They want more details', 'Check it and send', `/people/${ZOE}/letters`],
   ])('leads from request %s to what there is to do', async (at, title, button, href) => {
     await openApp(address(at));
     expect(inPane().getByRole('heading', { name: title })).toBeInTheDocument();
     expect(inPane().getByRole('link', { name: button })).toHaveAttribute('href', href);
-    expect(pane()).toHaveTextContent('This page is still being built.');
+    expect(pane()).not.toHaveTextContent('still being built');
+  });
+
+  it('has the steps for a letter that somebody sends from their own mail', async () => {
+    await openApp(address(1));
+    expect(inPane().getByRole('heading', { name: 'Send this letter yourself' })).toBeVisible();
+    expect(inPane().getByRole('link', { name: 'Open in my mail program' })).toBeVisible();
+    expect(inPane().getByRole('button', { name: 'I sent it' })).toBeEnabled();
   });
 
   it.each([2, 3, 5])('says so where a step is not there yet: request %s', async (at) => {

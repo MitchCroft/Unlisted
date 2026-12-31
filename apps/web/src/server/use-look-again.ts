@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import type { Again } from './use-server.js';
 
 const EVERY = 5000;
+/** For what takes seconds and somebody watches. */
+export const EACH_SECOND = 1000;
 
 /**
  * Asks again every few seconds while something is going on, and says whether the last time failed. What
  * is on the page stays there, so a screen shows a word about it.
  */
-export function useLookAgain(isRunning: boolean, again: Again | undefined): boolean {
+export function useLookAgain(isRunning: boolean, again: Again | undefined, every = EVERY): boolean {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!isRunning || again === undefined) return;
@@ -21,12 +23,12 @@ export function useLookAgain(isRunning: boolean, again: Again | undefined): bool
         isLooking = false;
         if (!isOver) setFailed(failure !== undefined);
       });
-    }, EVERY);
+    }, every);
     return () => {
       isOver = true;
       clearInterval(timer);
       setFailed(false);
     };
-  }, [isRunning, again]);
+  }, [isRunning, again, every]);
   return failed;
 }

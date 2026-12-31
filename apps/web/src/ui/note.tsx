@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import { Icon } from './icon.js';
 
 interface NoteProps {
@@ -48,6 +48,26 @@ export function Said({ children }: { readonly children?: ReactNode }): ReactElem
       {children === undefined || children === null ? null : <div>{children}</div>}
     </div>
   );
+}
+
+const SAID_FOR = 5000;
+
+/** The words for `Said`. They go away by themselves, or with `say()`. The same words again count anew. */
+export function useSaid(): readonly [said: string | undefined, say: (words?: string) => void] {
+  const [said, setSaid] = useState<{ readonly words: string }>();
+  useEffect(() => {
+    if (said === undefined) return;
+    const timer = setInterval(() => {
+      setSaid(undefined);
+    }, SAID_FOR);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [said]);
+  const say = useCallback((words?: string) => {
+    setSaid(words === undefined ? undefined : { words });
+  }, []);
+  return [said?.words, say];
 }
 
 /**

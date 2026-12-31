@@ -50,7 +50,7 @@ function explain(
 const tooMany = (time: string) => ({ title: texts.tooMany, text: texts.wait(time) });
 
 /** Rounded up, so that nobody tries too early. What is in `details` can come from anywhere. */
-const minutesOf = (seconds: unknown): string =>
+export const minutesOf = (seconds: unknown): string =>
   typeof seconds === 'number' && Number.isFinite(seconds)
     ? texts.minutes(Math.ceil(seconds / 60))
     : texts.someMinutes;

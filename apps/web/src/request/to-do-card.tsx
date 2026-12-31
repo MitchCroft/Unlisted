@@ -1,8 +1,10 @@
 import type { ReactElement, ReactNode } from 'react';
 import type { PersonLine, RequestAnswer } from '@unlisted/core';
+import { ByHandSteps } from '../letters/by-hand-steps.js';
+import { didNotWorkText } from '../letters/letters.js';
 import { isOwner, pageOf } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/planned.js';
-import { Card, Facts, SmallText } from '../ui/index.js';
+import { Card, Facts, Section, SmallText } from '../ui/index.js';
 import { texts } from './texts.js';
 
 /**
@@ -12,8 +14,10 @@ import { texts } from './texts.js';
 export function ToDoCard(props: {
   readonly person: PersonLine;
   readonly request: RequestAnswer;
+  /** Something about the request is different now. */
+  readonly onChanged: (says?: string) => void;
 }): ReactElement | null {
-  const { person, request } = props;
+  const { person, request, onChanged } = props;
   const { toDo, waiting, form } = request;
   if (toDo === undefined || person.mayDo === 'view') return null;
   const card = (title: string, text: string, more: ReactNode) => (
@@ -34,14 +38,32 @@ export function ToDoCard(props: {
       const [letter] = waiting;
       return card(
         texts.letterReady[letter?.kind ?? 'other'],
-        letter?.wentAlready === undefined ? texts.letterText : texts.wentAlready,
+        (letter && didNotWorkText(letter)?.text(letter.company)) ??
+          (letter?.wentAlready === undefined ? texts.letterText : texts.wentAlready),
         send(texts.checkIt, pageOf.letters),
       );
     }
     case 'details':
       return card(texts.detailsTitle, texts.detailsText, send(texts.checkIt, pageOf.letters));
-    case 'send-by-hand':
-      return card(texts.byHandTitle, texts.byHandText, send(texts.byHand, pageOf.lettersByHand));
+    case 'send-by-hand': {
+      const letter = waiting.find(({ byHandOnly }) => byHandOnly) ?? waiting[0];
+      if (letter === undefined) return card(texts.byHandTitle, texts.byHandText, null);
+      return (
+        <Section title={texts.byHandTitle}>
+          <ByHandSteps
+            key={letter.fingerprint}
+            personId={person.id}
+            letter={letter}
+            onSent={() => {
+              onChanged(texts.byHandNoted(letter.company));
+            }}
+            onChanged={() => {
+              onChanged();
+            }}
+          />
+        </Section>
+      );
+    }
     case 'fill-in-form':
       return card(
         texts.formTitle,

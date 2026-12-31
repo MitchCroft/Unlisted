@@ -17,6 +17,7 @@ export {
 export type { FieldError, FieldHint } from './field.js';
 export * from './frame.js';
 export * from './hint.js';
+export * from './letter-parts.js';
 export * from './icon.js';
 export { useFocusOnNew } from './focus-on-new.js';
 export { useNarrow } from './narrow.js';

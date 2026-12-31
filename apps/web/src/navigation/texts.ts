@@ -25,11 +25,13 @@ export const texts = {
   unknownGroup: 'State not known',
   start: 'Start',
 
+  checkAndSend: 'Check and send',
+  checkShort: 'Check',
+  sentLetters: 'Sent letters',
+  sentShort: 'Sent',
+
   // Pages that are not built yet
   stillBuilt: 'This page is still being built.',
-  checkAndSend: 'Check and send',
-  sendYourself: 'Letters that you send yourself',
   mailbox: 'Mailbox',
-  nothingGoes: 'This page is still being built. Nothing goes to any company until it is there.',
   notHereYet: 'This page is still being built.',
 } as const;

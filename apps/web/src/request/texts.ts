@@ -31,7 +31,7 @@ export const texts = {
   byHandTitle: 'Send this letter yourself',
   byHandText:
     'Unlisted does not write to this address by itself. Look at the company first, and see whether the address is theirs.',
-  byHand: 'Copy and send it',
+  byHandNoted: (company: string) => `Letter to ${company} sent by you`,
   formTitle: 'Fill in their form',
   formText: 'They take requests only through a form on their own page.',
   formPage: 'Page',

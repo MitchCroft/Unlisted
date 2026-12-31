@@ -8,8 +8,10 @@ import { texts } from './texts.js';
 /** What a page has loaded about the person and the menu can say too. Without it the menu has no numbers. */
 export interface Known {
   /** How many things there are to do, counted as the overview lists them. */
-  readonly things: number;
-  readonly counts: Readonly<Record<Group, number>>;
+  readonly things?: number;
+  readonly counts?: Readonly<Record<Group, number>>;
+  /** What waits to be checked, or how many have gone while they go. Only the page for it knows that. */
+  readonly letters?: Pick<Place, 'count' | 'badge'>;
 }
 
 /**
@@ -19,20 +21,34 @@ export interface Known {
 export function placesOf({ id }: PersonLine, known?: Known): readonly Place[] {
   const things = known?.things ?? 0;
   const waits = things === 0 ? {} : { count: texts.waits(things), badge: String(things) };
-  const total = known === undefined ? 0 : GROUPS.reduce((sum, of) => sum + known.counts[of], 0);
+  const counts = known?.counts;
+  const total = counts === undefined ? 0 : GROUPS.reduce((sum, of) => sum + counts[of], 0);
   return [
     { href: pageOf.overview(id), label: texts.overview, icon: 'home', ...waits },
+    {
+      href: pageOf.letters(id),
+      label: texts.checkAndSend,
+      shortLabel: texts.checkShort,
+      icon: 'letter',
+      ...known?.letters,
+    },
     {
       href: pageOf.companies(id),
       label: texts.companies,
       icon: 'list',
       ...(total === 0 ? {} : { count: String(total) }),
-      places: GROUPS.filter((of) => of !== 'unknown' || (known?.counts[of] ?? 0) > 0).map((of) => ({
+      places: GROUPS.filter((of) => of !== 'unknown' || (counts?.[of] ?? 0) > 0).map((of) => ({
         href: pageOf.group(id, of),
         label: nameOfGroup(of),
         icon: of === 'unknown' ? 'warning' : BUCKET_ICONS[of],
-        ...(known === undefined ? {} : { count: String(known.counts[of]) }),
+        ...(counts === undefined ? {} : { count: String(counts[of]) }),
       })),
+    },
+    {
+      href: pageOf.sent(id),
+      label: texts.sentLetters,
+      shortLabel: texts.sentShort,
+      icon: 'sent',
     },
   ];
 }

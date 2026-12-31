@@ -108,6 +108,70 @@ function kindOf(at: number): Kind {
 const nameOf = (at: number): string =>
   `${FIRST[at % 10] ?? ''}${SECOND[Math.floor(at / 10) % 10] ?? ''} ${THIRD[(at + Math.floor(at / 100)) % 8] ?? ''}`;
 
+/** The reminder that a letter of the made-up companies can be, and the answer. */
+const KINDS = [
+  { kind: 'answer', followUp: 'answer-wants_details' },
+  { kind: 'reminder', followUp: 'reminder' },
+  { kind: 'reminder', followUp: 'reminder' },
+] as const;
+
+/**
+ * Gives somebody so many letters to check in place of theirs: an answer, two reminders, and first letters.
+ * Each says what a letter says about the person, so that the marks have something to mark.
+ */
+export function giveLetters(of: PersonWorld, count: number): void {
+  const { name = '', email = '', city = '', country = '' } = of.person.details ?? {};
+  of.letters = Array.from({ length: count }, (_, at) => {
+    const company = nameOf(at);
+    const ref = refOf(at);
+    return waitingLetter(at, {
+      company,
+      to: `privacy@${company.toLowerCase().replaceAll(' ', '-')}.example.org`,
+      subject: `Request to delete my personal data from ${name} [${ref}]`,
+      text: [
+        `To the privacy contact at ${company},`,
+        `I am ${name}. This is my own request about my own personal information.`,
+        'Under the UK GDPR, I ask you to delete what you hold about me, to stop selling it, and to tell me where you got it. Please do this without charge and within one month.',
+        `Full legal name: ${name}\nEmail address: ${email}\nLocation (no street address): ${city}, ${country}`,
+        name,
+      ].join('\n\n'),
+      ...KINDS[at],
+    });
+  });
+  const reply = {
+    id: 'reply-to-answer',
+    ref: refOf(0),
+    company: nameOf(0),
+    receivedAt: inDays(-3),
+    kind: 'wants_details',
+    isRead: true,
+    waitsToBeRead: false,
+    text: 'kept',
+  } as const;
+  of.replies = [
+    ...of.replies,
+    {
+      ...reply,
+      content: {
+        sender: `${nameOf(0)} <privacy@example.org>`,
+        subject: 'Your request',
+        text: 'Thank you. Please send us your date of birth and any former names, so that we can look for your record.',
+        isCut: false,
+        hasAttachments: false,
+      },
+      answerToSendByHand: undefined,
+    },
+  ];
+  of.requests = of.requests.map((request) =>
+    request.ref === refOf(0)
+      ? {
+          ...request,
+          timeline: [...request.timeline, { kind: 'reply', at: reply.receivedAt, reply }],
+        }
+      : request,
+  );
+}
+
 /** Gives somebody so many requests, all made up, in place of those that they had. */
 export function giveRequests(of: PersonWorld, count: number): void {
   of.requests = Array.from({ length: count }, (_, at): RequestAnswer => {
