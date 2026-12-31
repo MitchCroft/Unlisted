@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { connect } from 'node:tls';
-import { Secret, type MailboxLogin } from '@unlisted/core';
+import { Secret, type MailboxLogin, type MailCheck } from '@unlisted/core';
 import {
   FakeImapServer,
   FakeSmtpServer,
@@ -26,6 +26,7 @@ import {
   type JobEnvironmentInput,
   type MailEnvironment,
 } from './job-environment.js';
+import { SubprocessMailCheck } from './mail-check/index.js';
 import {
   UpstreamMcpClient,
   upstreamMcpCommand,
@@ -55,6 +56,8 @@ export interface Installation {
    * It gets these variables unchecked, also those that the app refuses.
    */
   readonly ask: (code: string, environment?: Readonly<Record<string, string>>) => Promise<unknown>;
+  /** Asks mail servers with a certificate from this file, before a send. */
+  readonly mailCheck: (certificates: string) => MailCheck;
   readonly remove: () => void;
 }
 
@@ -99,6 +102,8 @@ export function installUpstream(directory: string, startUp?: string): Installati
         timeoutMs: 30_000,
       });
     },
+    mailCheck: (certificates) =>
+      new SubprocessMailCheck({ upstream, inherited: {}, certificates, temporaryFolder: scripts }),
     remove: () => {
       rmSync(scripts, { recursive: true });
     },

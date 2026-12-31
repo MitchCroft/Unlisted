@@ -38,8 +38,16 @@ export const PROBLEM_CODES = {
   'JOB-03': 'Jobs run with weaker protection',
   'JOB-04': 'This system cannot limit which ports a job connects to',
 
-  // The mailbox that a person has connected.
+  // The mailbox that a person has connected, and its two servers. See mail-problems.ts.
   'MAILBOX-01': 'The port of a mail server is one that Unlisted or its database uses',
+  'MAILBOX-02': 'The mail server does not accept the username and password',
+  'MAILBOX-03': 'The mail server cannot be reached, or does not offer what Unlisted needs',
+  'MAILBOX-04': 'The certificate of the mail server cannot be verified',
+  'MAILBOX-05': 'The mail server takes no more letters for now',
+  'MAILBOX-06': 'The mail server does not let this person send',
+  'MAILBOX-07': 'The mail server does not take the addresses of the companies',
+  'MAILBOX-08': 'The mail server cannot use an address with special characters',
+  'MAILBOX-09': 'Unlisted cannot tell whether the mail server takes letters from this person',
 
   // The start of the server: its settings, the database, and where it listens.
   'START-01': 'A setting that Unlisted needs is missing',

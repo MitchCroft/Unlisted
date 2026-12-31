@@ -77,6 +77,9 @@ export interface UpstreamGateway {
    * there is room to record what goes. It stops at the first failure and tries nothing again: only a
    * person decides about that.
    *
+   * Before the first letter it asks the mail server whether it takes this person, and sends nothing
+   * after a "no", or when it cannot tell. `sendAllTheSame` leaves the question out.
+   *
    * Throws only when no letter was tried. After that, whatever goes wrong is part of the result, also
    * when the person's folder or record is gone since.
    */
@@ -352,6 +355,11 @@ export interface SendOptions {
   readonly acceptFirstLetterWarning: boolean;
   /** At most this many first letters, and at least 1. Follow-ups always go. */
   readonly limit?: number;
+  /**
+   * The person saw that the mail server refuses, or that nobody can tell, and sends all the same. Then it
+   * is not asked first. One that does refuse can use up every follow-up that waits, and one first letter.
+   */
+  readonly sendAllTheSame?: boolean;
 }
 
 export interface SendResult {
@@ -367,11 +375,17 @@ export interface SendResult {
   /**
    * Those of `bounced` whose address may well exist. Upstream takes almost every refusal for a missing
    * address, and keeps no word of the mail server. So the app goes by what came before and after: these
-   * were refused two or more in a row, or the mail server took no letter at all. More often that is about
+   * were refused two or more in a row, or the mail server refused every address. More often that is about
    * the person's own address, or the mail server refuses everyone. Upstream has no way to bring such a
    * letter back.
    */
   readonly doubtfulBounces: readonly LetterId[];
+  /**
+   * With `addresses-refused` and `sender-refused`: the letters whose address the mail server refused when
+   * it was asked, before anything went. They still wait, and so does everything else. Left out when it
+   * refused none at that time.
+   */
+  readonly refusedWhenAsked?: readonly LetterId[];
   /**
    * The mail server did not take these. They still wait, with one exception: when a first letter goes,
    * upstream also counts the follow-ups of its request as sent that the mail server refused before. The
@@ -448,6 +462,17 @@ export type MailProblem =
   /** The mail server refused the login. */
   | 'wrong-password'
   /**
+   * The mail server does not let this person send, or not from this address. No letter was used up by it,
+   * and every further try gets the same answer until the person or their provider changes something.
+   */
+  | 'sender-refused'
+  /**
+   * Nobody can tell whether the mail server takes letters from this person: it was asked before anything
+   * went, and its answer was odd, or the app failed to ask. That is no refusal. Every letter still waits,
+   * and the person can try again or send all the same.
+   */
+  | 'sender-not-checked'
+  /**
    * The mail server does not answer, went away in the middle, or does not offer the encryption and the
    * login that the settings ask for. It says nothing about the password.
    */
@@ -458,7 +483,7 @@ export type MailProblem =
   /**
    * The mail server does not take the letter in `stoppedAt` for now, and named no limit. That can be about
    * its address, for example when the domain cannot be found, or about the mail server's own rules. The
-   * letter still waits.
+   * letter still waits. Without `stoppedAt`, it was asked before anything went, and takes none for now.
    */
   | 'refused-for-now'
   /**
@@ -467,10 +492,11 @@ export type MailProblem =
    */
   | 'address-not-supported'
   /**
-   * The mail server refused the address of each letter that it got last, and took none after them. That
-   * can be a missing address. More often the mail server does not accept the person's own address, or
+   * The mail server refused the address of each letter that it got last, and took none after them, or its
+   * answer was no clear yes, which upstream takes for a refusal. That can be a missing address. More often the mail server does not accept the person's own address, or
    * refuses everyone. Those letters are in `doubtfulBounces`. The others still wait: every further try can
-   * cost one more, so the person has to look into it first.
+   * cost one more, so the person has to look into it first. When it was asked before anything went, all of
+   * them still wait, and `refusedWhenAsked` names those that it was asked about.
    */
   | 'addresses-refused'
   /** Another run holds the person's folder. Nothing more was tried. */

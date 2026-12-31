@@ -9,7 +9,7 @@ import {
   type PersonProfile,
   type StopSignal,
 } from '@unlisted/core';
-import { NEVER_STOPS, RecordingLogger, RecordingRuns } from '@unlisted/testing';
+import { FakeMailCheck, NEVER_STOPS, RecordingLogger, RecordingRuns } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EVERY_JOB, EVERY_METHOD } from './gateway/every-method.test-helper.js';
 import { stubUpstreamGateway } from './gateway/stub.js';
@@ -82,6 +82,7 @@ const gateway = (mailCertificates = '/dev/null'): SubprocessUpstreamGateway =>
     runs,
     logger: new RecordingLogger(),
     mailCertificates,
+    mailCheck: new FakeMailCheck(),
   });
 
 async function failureOf(work: Promise<unknown>): Promise<unknown> {
