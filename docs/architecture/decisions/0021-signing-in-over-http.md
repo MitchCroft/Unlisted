@@ -6,13 +6,12 @@
 
 ## The cookies
 
-|                 | With `https` in `BASE_URL`                                              | With `http`                                                     |
-| --------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Who is allowed  | everybody                                                               | `localhost`, and other addresses only with `ALLOW_HTTP_SIGN_IN` |
-| The session     | `__Host-unlisted-session`, `Secure`                                     | `unlisted-session`, not `Secure`, or browsers would drop it     |
-| A known browser | `__Host-unlisted-browser`, `Secure`                                     | `unlisted-browser`, not `Secure`                                |
-| For both        | `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`                       | the same                                                        |
-| HSTS            | a year, only for the name of the app itself and not for others below it | none                                                            |
+|                 | With `https` in `BASE_URL`                        | With `http`                                                     |
+| --------------- | ------------------------------------------------- | --------------------------------------------------------------- |
+| Who is allowed  | everybody                                         | `localhost`, and other addresses only with `ALLOW_HTTP_SIGN_IN` |
+| The session     | `__Host-unlisted-session`, `Secure`               | `unlisted-session`, not `Secure`, or browsers would drop it     |
+| A known browser | `__Host-unlisted-browser`, `Secure`               | `unlisted-browser`, not `Secure`                                |
+| For both        | `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain` | the same                                                        |
 
 - **Only `BASE_URL` decides.** What a proxy or a visitor says about the protocol or the host changes nothing.
 - **`__Host-`** makes browsers refuse such a cookie from anybody but the app itself, over https. Without it, a website at a name next to the app's could put its own session into somebody's browser.
@@ -54,7 +53,11 @@ Strangers at about a dozen places can use up all tries for one email address ([d
 
 ## What every answer has
 
-A content security policy that allows only what the app itself serves, and no script or style inside a page. No other website can put the app into a frame. `Cache-Control: no-store`, because answers are about people; a route for files that never change can say otherwise. `Referrer-Policy: same-origin`, so that companies do not learn where the app is. With `no-referrer`, browsers would leave out the origin of a form, and the check above would refuse it.
+A content security policy that allows only what the app itself serves, and no script or style inside a page. No other website can put the app into a frame. No other website can load an answer into a page of its own, or hold on to a window of the app (`Cross-Origin-*-Policy: same-origin`). All of it stands in one file, `apps/server/src/http/security-headers.ts`.
+
+- **`Cache-Control: no-store`,** because answers are about people. Only the files of the web app say otherwise, because they are the same for everybody.
+- **`Referrer-Policy: same-origin`,** so that companies do not learn where the app is. With `no-referrer`, browsers would leave out the origin of a form, and the check above would refuse it.
+- **No `Strict-Transport-Security`, also not with `https`.** The owner decided on 31 December 2026 (#77) that this is left to the reverse proxy. [The design](../../design.md#network-and-reverse-proxy) says why, and what to know before setting it there.
 
 **What later issues have to keep to.**
 

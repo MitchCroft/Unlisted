@@ -193,20 +193,19 @@ describe('[sessions] a cookie that is no session', () => {
 });
 
 describe('[session-cookie] the cookies', () => {
-  const YEAR = 'max-age=31536000';
   const https = 'https://unlisted.example.org';
   const http = 'http://unlisted.example.org';
   const plain = { [SESSION]: 2_592_000, [BROWSER]: 7_776_000 };
   const protectedOnes = { [`__Host-${SESSION}`]: 2_592_000, [`__Host-${BROWSER}`]: 7_776_000 };
 
   it.each([
-    [https, undefined, protectedOnes, '; Secure', YEAR],
+    [https, undefined, protectedOnes, '; Secure'],
     // The setting changes nothing here.
-    [https, 'true', protectedOnes, '; Secure', YEAR],
-    [origin, undefined, plain, '', undefined],
-    [origin, 'true', plain, '', undefined],
-    [http, 'true', plain, '', undefined],
-  ])('at %s with ALLOW_HTTP_SIGN_IN=%s', async (address, allowed, names, secure, hsts) => {
+    [https, 'true', protectedOnes, '; Secure'],
+    [origin, undefined, plain, ''],
+    [origin, 'true', plain, ''],
+    [http, 'true', plain, ''],
+  ])('at %s with ALLOW_HTTP_SIGN_IN=%s', async (address, allowed, names, secure) => {
     const run = fakeApp({ BASE_URL: address, ALLOW_HTTP_SIGN_IN: allowed ?? '' });
     onTestFinished(() => run.app.close());
     await run.setup.addAccount(ANN);
@@ -226,7 +225,6 @@ describe('[session-cookie] the cookies', () => {
           ) as unknown,
       ),
     );
-    expect(response.headers['strict-transport-security']).toBe(hsts);
     // The browser has kept them, and they work.
     expect(await visitor.status()).toBe(200);
     const out = await visitor.ask('DELETE', SESSION_ADDRESS);

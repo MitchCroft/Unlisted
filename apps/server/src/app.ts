@@ -4,24 +4,22 @@ import { installSignInRoutes } from './auth/sign-in-routes.js';
 import type { Container } from './compose.js';
 import { installAccessGate } from './http/access/access-gate.js';
 import { errorReplies } from './http/errors.js';
-import { installSecurityHeaders, securityHeaders } from './http/security-headers.js';
+import { installSecurityHeaders } from './http/security-headers.js';
+import { installWebApp } from './web/serve-web-app.js';
 
 /** Builds the HTTP app from an already composed container. It never builds its own dependencies. */
 export function buildApp(container: Container): FastifyInstance {
   const errors = errorReplies(container.logger);
-  const headers = securityHeaders(container.config.baseUrl);
   const app = Fastify({
     logger: false,
     // Refuse undeclared fields. Fastify's default is to drop them silently and carry on.
     ajv: { customOptions: { removeAdditional: false } },
-    frameworkErrors: (error, request, reply) => {
-      errors.beforeRouting(error, request, reply.headers(headers));
-    },
+    frameworkErrors: errors.beforeRouting,
     logController: errors.afterSending,
     // `trustProxy` stays off, also behind a proxy: see app-visitor-address.ts.
   });
   errors.install(app);
-  installSecurityHeaders(app, headers);
+  installSecurityHeaders(app);
   installVisitorAddress(app, container);
 
   // Before any route: every route must declare who may use it, or the server does not start.
@@ -33,5 +31,6 @@ export function buildApp(container: Container): FastifyInstance {
   }));
   installSignInRoutes(app, container);
 
+  installWebApp(app, container.webApp);
   return app;
 }

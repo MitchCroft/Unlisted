@@ -10,6 +10,7 @@ import { buildApp } from './app.js';
 import { compose, type Adapters, type Container } from './compose.js';
 import { loadConfig, type AppConfig } from './config.js';
 import type { ActorSource } from './http/access/access-gate.js';
+import type { WebApp } from './web/read-web-app.js';
 
 /** For the tests of the server. All data is synthetic. */
 
@@ -67,12 +68,13 @@ interface FakeAppParts {
   readonly setup?: SignInSetup;
   /** For what no setting can say yet. */
   readonly config?: Partial<AppConfig>;
+  readonly webApp?: WebApp;
 }
 
 /** The real app with these settings, on fakes. The address is that of `origin` unless a test has another. */
 export function fakeApp(
   settings: Readonly<Record<string, string>> = {},
-  { setup = new SignInSetup(), config: changes = {} }: FakeAppParts = {},
+  { setup = new SignInSetup(), config: changes = {}, webApp }: FakeAppParts = {},
 ): { readonly setup: SignInSetup; readonly container: Container; readonly app: FastifyInstance } {
   const config = {
     ...loadConfig({
@@ -83,7 +85,7 @@ export function fakeApp(
     }),
     ...changes,
   };
-  const container = compose(config, fakeAdapters(setup));
+  const container = compose(config, { ...fakeAdapters(setup), webApp });
   return { setup, container, app: buildApp(container) };
 }
 

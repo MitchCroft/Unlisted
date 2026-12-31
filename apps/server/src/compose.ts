@@ -49,6 +49,7 @@ import type { AppConfig, JobIsolation } from './config.js';
 import type { ActorSource } from './http/access/access-gate.js';
 import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
 import { isKeyOpen } from './job-isolation/is-key-open.js';
+import type { WebApp } from './web/read-web-app.js';
 
 /** Everything the application needs, built once. Services receive these through constructors. */
 export interface Container {
@@ -72,6 +73,8 @@ export interface Container {
   /** Goes before everything that connects to a mail server that somebody typed in. */
   readonly mailServers: MailServerCheck;
   readonly actorSource: ActorSource;
+  /** Undefined when it was not built. */
+  readonly webApp: WebApp | undefined;
 }
 
 /** What the app stores, as its services see it. */
@@ -106,6 +109,8 @@ export interface Adapters extends Repositories {
   readonly tokens?: TokenGenerator;
   /** Optional: defaults to marks that are signed with a key from the configured master key. */
   readonly knownBrowsers?: KnownBrowsers;
+  /** Optional: the built web app. Without it the server has no pages. */
+  readonly webApp?: WebApp | undefined;
 }
 
 /**
@@ -166,6 +171,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     signInCookies,
     sessionActors,
     actorSource: adapters.actorSource ?? sessionActors,
+    webApp: adapters.webApp,
   };
 }
 
