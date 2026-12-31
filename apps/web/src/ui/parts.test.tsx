@@ -4,7 +4,7 @@ import { AppLink, OpenPage } from './app-link.js';
 import { Button } from './button.js';
 import { DataTable } from './data-table.js';
 import { Note, Said } from './note.js';
-import { Card, Details, Facts, Row, Rows, Section } from './rows.js';
+import { Card, Details, Facts, Row, RowGroup, Rows, Section } from './rows.js';
 import { Empty, Loading } from './states.js';
 import { StatusLabel } from './status-label.js';
 import { texts } from './texts.js';
@@ -74,6 +74,18 @@ describe('[ui-parts] cards and rows', () => {
     expect(button).toHaveAttribute('aria-current', 'true');
     fireEvent.click(button);
     expect(pressed).toHaveBeenCalledTimes(1);
+  });
+
+  it('can be a group, whose heading says how many there are', () => {
+    render(
+      <RowGroup title="Needs you" icon="needsYou" count={2}>
+        <Row href="/one" title="One" compact />
+        <Row href="/two" title="Two" end="Refused" needsYou compact />
+      </RowGroup>,
+    );
+    const group = screen.getByRole('region', { name: 'Needs you 2' });
+    expect(within(group).getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByRole('link', { name: 'Two Refused' })).toBeInTheDocument();
   });
 
   it('have a heading of their own, facts in pairs, and details that open', () => {

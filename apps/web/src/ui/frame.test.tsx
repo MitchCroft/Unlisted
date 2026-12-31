@@ -60,7 +60,7 @@ describe('[ui-parts] the frame of a page', () => {
     const [side, bottom] = menus();
     if (side === undefined || bottom === undefined) throw new Error('A menu is missing');
     expect(within(side).getByRole('link', { name: 'Overview 4 to do' })).toBeInTheDocument();
-    expect(within(bottom).getByRole('link', { name: 'Overview 4 to do' })).toBeInTheDocument();
+    expect(within(bottom).getByRole('link', { name: 'Overview, 4 to do' })).toBeInTheDocument();
     // A phone has no room for these, so they are on other pages.
     expect(within(bottom).queryByRole('link', { name: /Closed|Admin/ })).toBeNull();
   });
@@ -84,6 +84,10 @@ describe('[ui-parts] the frame of a page', () => {
     const dialog = screen.getByRole('dialog', { name: 'Whose requests?' });
     expect(within(dialog).getByRole('link')).toHaveAttribute('href', '/people/ruth');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // Choosing somebody closes it too.
+    fireEvent.click(screen.getByRole('button', { name: 'Requests of Tess Example' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('link'));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

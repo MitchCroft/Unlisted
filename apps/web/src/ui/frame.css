@@ -1,0 +1,432 @@
+/* Everything around a page. Wide: the menu, a list, and what is open. Up to 1080px the menu goes to the top
+   and the bottom. Up to 700px one column is left, as narrow.ts says too. */
+
+.ui-app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+.ui-skip {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 30;
+  padding: 9px 14px;
+  border-radius: var(--radius);
+  background: var(--colour-text);
+  color: var(--colour-page);
+}
+.ui-skip:not(:focus) {
+  clip-path: inset(50%);
+}
+.ui-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--colour-accent);
+  font-size: 1.0625rem;
+}
+.ui-brand svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.ui-frame {
+  display: grid;
+  flex: 1;
+  grid-template: minmax(0, 1fr) / 254px minmax(0, 1fr);
+  min-height: 0;
+}
+.ui-top,
+.ui-tabs {
+  display: none;
+}
+
+/* The menu at the side */
+.ui-side {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  padding: 18px 0 12px 10px;
+  background: var(--colour-rail);
+}
+.ui-side > .ui-brand {
+  padding: 0 10px 16px;
+}
+.ui-side-person {
+  padding: 2px 10px 12px;
+}
+.ui-side-person b {
+  display: block;
+  font-size: var(--text-large);
+}
+.ui-side-person > span:last-child {
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+}
+.ui-place {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: var(--press);
+  padding: 5px 12px 5px 10px;
+  border-radius: var(--radius) 0 0 var(--radius);
+  text-decoration: none;
+}
+.ui-place > span {
+  flex: 1;
+}
+.ui-place > b {
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+  font-weight: 500;
+}
+.ui-place > .ui-icon:not(.ui-icon-needsYou, .ui-icon-flag) {
+  color: var(--colour-text-quiet);
+}
+.ui-place:hover {
+  background: var(--colour-soft);
+}
+.ui-place:focus-visible {
+  outline-offset: -3px;
+}
+.ui-place[aria-current] {
+  background: var(--colour-page);
+  font-weight: 650;
+}
+.ui-place[aria-current] > .ui-icon:not(.ui-icon-needsYou, .ui-icon-flag) {
+  color: var(--colour-accent);
+}
+.ui-places-within {
+  padding: 0 0 6px 19px;
+}
+.ui-place-small {
+  gap: 7px;
+  min-height: 32px;
+  padding-block: 3px;
+}
+.ui-place-small > .ui-icon {
+  width: 18px;
+  height: 18px;
+}
+.ui-others {
+  margin-top: 20px;
+}
+.ui-others > p {
+  padding: 0 10px 4px;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+}
+.ui-place-person {
+  align-items: flex-start;
+  padding-block: 7px;
+}
+.ui-place-person b {
+  display: block;
+  font-weight: 550;
+}
+.ui-place-person span span {
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+}
+.ui-place-add,
+.ui-place-add > .ui-icon.ui-icon {
+  color: var(--colour-accent);
+}
+.ui-foot {
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+/* A list, and what is open beside it */
+.ui-frame > main {
+  min-height: 0;
+}
+.ui-columns {
+  display: grid;
+  grid-template: minmax(0, 1fr) / var(--list, 372px) minmax(0, 1fr);
+  height: 100%;
+}
+.ui-columns-narrow {
+  --list: 270px;
+}
+.ui-columns-wide {
+  --list: minmax(430px, 55%);
+}
+.ui-columns-one {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ui-list {
+  overflow: auto;
+  background: var(--colour-page);
+  box-shadow: inset -1px 0 var(--colour-rule);
+}
+.ui-columns-one > .ui-list {
+  box-shadow: none;
+}
+.ui-list > * {
+  margin-inline: 20px;
+}
+/* Rows in a list run to its edges, and the chosen one into what is open beside it. */
+.ui-list > :is(.ui-rows, .ui-group) {
+  margin-inline: 0;
+}
+.ui-list > .ui-rows .ui-row,
+.ui-list > .ui-group > :is(h2, h3) {
+  padding-inline: 20px;
+}
+.ui-list > .ui-group > :is(h2, h3) {
+  box-shadow: inset -1px 0 var(--colour-rule);
+}
+.ui-list > .ui-rows .ui-row:not(.ui-row-compact) {
+  align-items: flex-start;
+  padding-block: 13px;
+}
+.ui-list > .ui-rows .ui-row:not(.ui-row-compact) b {
+  font-size: var(--text-section);
+}
+.ui-list > .ui-rows .ui-row:not(.ui-row-compact) .ui-row-main span {
+  font-size: var(--text);
+}
+.ui-list > .ui-rows .ui-row > .ui-icon-right {
+  align-self: center;
+}
+.ui-list > .ui-title {
+  padding: 22px 0 6px;
+}
+.ui-list > .ui-title :is(h1, h2) {
+  font-size: var(--text-title);
+}
+.ui-columns-wide > .ui-list > .ui-title :is(h1, h2),
+.ui-columns-one > .ui-list > .ui-title :is(h1, h2) {
+  font-size: var(--text-title-large);
+}
+.ui-list > .ui-title p {
+  margin-top: 5px;
+  color: inherit;
+  font-size: var(--text);
+}
+.ui-pane {
+  overflow: auto;
+  background: var(--colour-pane);
+}
+.ui-pane-inside {
+  max-width: 740px;
+  margin: 0 auto;
+  padding: 30px clamp(18px, 4vw, 44px) 60px;
+}
+.ui-back {
+  display: none;
+}
+
+/* Before somebody is signed in */
+.ui-door {
+  display: grid;
+  flex: 1;
+  grid-template: minmax(0, 1fr) / minmax(240px, 34%) minmax(0, 1fr);
+  min-height: 0;
+}
+.ui-door > header {
+  padding: 26px 0 0 26px;
+  background: var(--colour-rail);
+}
+.ui-door > header > .ui-brand {
+  padding-bottom: 26px;
+  font-size: 1.3125rem;
+}
+.ui-door > main {
+  overflow: auto;
+}
+.ui-door > main > div {
+  box-sizing: content-box;
+  max-width: 430px;
+  padding: clamp(40px, 13vh, 130px) 32px 60px clamp(32px, 7vw, 96px);
+}
+.ui-door .ui-title :is(h1, h2) {
+  font-size: 1.875rem;
+}
+.ui-door .ui-buttons {
+  margin-block: 18px;
+}
+
+@media (max-width: 1080px) {
+  .ui-frame {
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  }
+  .ui-side {
+    display: none;
+  }
+  .ui-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px 6px 16px;
+    background: var(--colour-rail);
+  }
+  .ui-top-person {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 40px;
+    margin-left: auto;
+    padding: 0 4px;
+    border: 0;
+    background: none;
+    font-weight: 600;
+    text-align: right;
+  }
+  .ui-top-place {
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius);
+  }
+  .ui-top-place[aria-current] {
+    border-radius: 0;
+    color: var(--colour-accent);
+    box-shadow: inset 0 -3px var(--colour-accent);
+  }
+  .ui-dot {
+    position: absolute;
+    top: 7px;
+    right: 6px;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--colour-button);
+  }
+  .ui-tabs {
+    display: flex;
+    border-top: 1px solid var(--colour-rule);
+    background: var(--colour-rail);
+  }
+  .ui-tab {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding: 11px 4px 7px;
+    color: var(--colour-text-quiet);
+    font-size: 0.8125rem;
+    text-decoration: none;
+  }
+  .ui-tab:focus-visible {
+    outline-offset: -3px;
+  }
+  .ui-tab[aria-current] {
+    color: var(--colour-accent);
+    box-shadow: inset 0 3px var(--colour-accent);
+    font-weight: 650;
+  }
+  .ui-tab-sign {
+    position: relative;
+  }
+  .ui-tab-sign em {
+    position: absolute;
+    top: -7px;
+    left: 13px;
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--colour-button);
+    color: var(--colour-on-button);
+    font-size: 0.8125rem;
+    font-style: normal;
+    font-weight: 650;
+    line-height: 18px;
+    text-align: center;
+  }
+  .ui-columns {
+    --list: minmax(300px, 340px);
+  }
+  .ui-columns-narrow {
+    --list: 270px;
+  }
+  .ui-columns-wide {
+    --list: 47%;
+  }
+  .ui-said > div {
+    bottom: 84px;
+  }
+}
+
+@media (max-width: 700px) {
+  .ui-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ui-list {
+    box-shadow: none;
+  }
+  .ui-list > :not(.ui-group, .ui-rows) {
+    margin-inline: 16px;
+  }
+  .ui-list > .ui-title {
+    padding-top: 18px;
+  }
+  .ui-list > .ui-rows .ui-row,
+  .ui-list > .ui-group > :is(h2, h3) {
+    padding-inline: 16px;
+  }
+  .ui-list > .ui-group > :is(h2, h3) {
+    box-shadow: none;
+  }
+  /* Nothing is open beside the list, so no row stands out. */
+  .ui-list .ui-row[aria-current] {
+    background: none;
+  }
+  .ui-list .ui-row-compact[aria-current] {
+    border-color: transparent;
+  }
+  .ui-list .ui-row-compact[aria-current] b {
+    font-weight: 500;
+  }
+  .ui-columns-wide > .ui-list > .ui-title :is(h1, h2),
+  .ui-columns-one > .ui-list > .ui-title :is(h1, h2) {
+    font-size: 1.75rem;
+  }
+  .ui-pane-inside {
+    padding: 16px 16px 40px;
+  }
+  .ui-back {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    display: block;
+    padding: 0 14px 0 8px;
+    border-bottom: 1px solid var(--colour-rule);
+    background: var(--colour-pane);
+  }
+  .ui-back a {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 46px;
+    padding: 0 4px 0 0;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .ui-door {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .ui-door > header {
+    padding: 12px 16px;
+  }
+  .ui-door > header > .ui-brand {
+    padding: 0;
+    font-size: 1.125rem;
+  }
+  .ui-door > main > div {
+    box-sizing: border-box;
+    max-width: none;
+    padding: 26px 18px 50px;
+  }
+  .ui-door .ui-title :is(h1, h2) {
+    font-size: 1.625rem;
+  }
+}

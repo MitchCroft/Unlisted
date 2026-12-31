@@ -1,0 +1,181 @@
+import {
+  useId,
+  type HTMLInputAutoCompleteAttribute,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import { Hint } from './hint.js';
+import { Icon } from './icon.js';
+import { WithCode, type SentenceWithCode } from './problem.js';
+
+/** One or two sentences for the hint, or the reason why the field needs none. That reason is not shown. */
+export type FieldHint = string | { readonly noneBecause: string };
+
+/** What is wrong and what to type. A code is needed only where the answer comes from outside. */
+export type FieldError = string | SentenceWithCode;
+
+interface FieldProps {
+  readonly label: string;
+  /** Asked for each field, so that nobody forgets it. */
+  readonly hint: FieldHint;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly error?: FieldError | undefined;
+  /** What somebody has to know, so it is always in sight. */
+  readonly below?: string;
+  readonly disabled?: boolean;
+  readonly placeholder?: string;
+  /** What the browser may fill in. Nothing, unless a screen says so. */
+  readonly autoComplete?: HTMLInputAutoCompleteAttribute;
+}
+
+export function ErrorText(props: {
+  readonly id: string;
+  readonly error: FieldError;
+}): ReactElement {
+  const { id, error } = props;
+  return (
+    <p className="ui-error" id={id}>
+      <Icon name="warning" />
+      <span>{typeof error === 'string' ? error : <WithCode {...error} />}</span>
+    </p>
+  );
+}
+
+/** The ids of the texts that describe a control: its error first, then the explanation. */
+export function describe(
+  id: string,
+  error: FieldError | undefined,
+  explanation: string | undefined,
+): { 'aria-invalid'?: true; 'aria-describedby'?: string } {
+  const ids = [
+    ...(error === undefined ? [] : [`${id}-error`]),
+    ...(explanation === undefined ? [] : [`${id}-below`]),
+  ];
+  return {
+    ...(error === undefined ? {} : { 'aria-invalid': true }),
+    ...(ids.length === 0 ? {} : { 'aria-describedby': ids.join(' ') }),
+  };
+}
+
+/** The label, the hint, the error and the text below, around any control. */
+function Around(
+  props: Pick<FieldProps, 'label' | 'hint' | 'error' | 'below'> & {
+    readonly id: string;
+    readonly children: ReactNode;
+  },
+): ReactElement {
+  const { id, label, hint, error, below, children } = props;
+  const name = <label htmlFor={id}>{label}</label>;
+  return (
+    <div className="ui-field">
+      {typeof hint === 'string' ? <Hint label={name} about={label} text={hint} /> : name}
+      {children}
+      {error === undefined ? null : <ErrorText id={`${id}-error`} error={error} />}
+      {below === undefined ? null : (
+        <p className="ui-below" id={`${id}-below`}>
+          {below}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function TextField({
+  type = 'text',
+  ...props
+}: FieldProps & { readonly type?: 'text' | 'email' | 'password' | 'url' }): ReactElement {
+  const id = useId();
+  const { value, onChange, error, below, disabled, placeholder, autoComplete = 'off' } = props;
+  return (
+    <Around {...props} id={id}>
+      <input
+        {...describe(id, error, below)}
+        className="ui-input"
+        id={id}
+        type={type}
+        value={value}
+        disabled={disabled}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+      />
+    </Around>
+  );
+}
+
+/** A field for several lines. */
+export function TextArea({ rows, ...props }: FieldProps & { readonly rows: number }): ReactElement {
+  const id = useId();
+  const { value, onChange, error, below, disabled, placeholder, autoComplete = 'off' } = props;
+  return (
+    <Around {...props} id={id}>
+      <textarea
+        {...describe(id, error, below)}
+        className="ui-input"
+        id={id}
+        rows={rows}
+        value={value}
+        disabled={disabled}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+      />
+    </Around>
+  );
+}
+
+/** A list to choose one thing from, for more than a few. For a few, use `Choices`. */
+export function SelectField({
+  options,
+  ...props
+}: Omit<FieldProps, 'placeholder'> & {
+  readonly options: readonly { readonly value: string; readonly label: string }[];
+}): ReactElement {
+  const id = useId();
+  const { value, onChange, error, below, disabled, autoComplete = 'off' } = props;
+  return (
+    <Around {...props} id={id}>
+      <select
+        {...describe(id, error, below)}
+        className="ui-input"
+        id={id}
+        value={value}
+        disabled={disabled}
+        autoComplete={autoComplete}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </Around>
+  );
+}
+
+/** Finds something in a list. It is part of no form, so its label stands in it and it needs no hint. */
+export function SearchField(props: Pick<FieldProps, 'label' | 'value' | 'onChange'>): ReactElement {
+  return (
+    <div className="ui-search">
+      <Icon name="search" />
+      <input
+        type="search"
+        value={props.value}
+        aria-label={props.label}
+        placeholder={props.label}
+        autoComplete="off"
+        onChange={(event) => {
+          props.onChange(event.target.value);
+        }}
+      />
+    </div>
+  );
+}

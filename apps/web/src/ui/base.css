@@ -1,0 +1,129 @@
+/* Type, spacing, and what every page starts from. */
+
+/* Fonts from our own server, both under the SIL Open Font License. Its text is beside them in
+   public/fonts, so that the build for users has it too. They hold the
+   letters of western Europe. The browser takes others from a font of the system. */
+@font-face {
+  font-family: 'Public Sans';
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/public-sans-latin-wght-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Source Serif 4';
+  font-weight: 200 900;
+  font-display: swap;
+  src: url('/fonts/source-serif-4-latin-wght-normal.woff2') format('woff2');
+}
+
+:root {
+  --font: 'Public Sans', system-ui, sans-serif;
+  /* For the words of letters and replies only. */
+  --font-letter: 'Source Serif 4', Georgia, serif;
+  --font-code: ui-monospace, Menlo, Consolas, monospace;
+
+  /* In rem, so that they follow the size that somebody has set in the browser. */
+  --text-small: 0.875rem;
+  --text: 0.9375rem;
+  --text-large: 1rem;
+  --text-section: 1.0313rem;
+  --text-dialog: 1.375rem;
+  --text-title: 1.5625rem;
+  --text-title-large: 1.9375rem;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 22px;
+  --space-6: 30px;
+
+  --radius: 6px;
+  /* What can be pressed is at least this high. WCAG 2.2 AA asks for 24px. */
+  --press: 38px;
+}
+
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--colour-page);
+  color: var(--colour-text);
+  font: var(--text) / 1.45 var(--font);
+}
+[hidden] {
+  display: none !important;
+}
+:where(h1, h2, h3, p, dl, dd, ul, ol) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+h1,
+h2,
+h3 {
+  line-height: 1.22;
+  text-wrap: balance;
+}
+b,
+strong {
+  font-weight: 650;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button,
+summary,
+select,
+label {
+  cursor: pointer;
+}
+a {
+  color: inherit;
+}
+:focus-visible {
+  outline: 2.5px solid var(--colour-accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+/* A place that the app puts the focus on, so that it is read out. Nobody can press it. */
+[tabindex='-1']:focus {
+  outline: none;
+}
+mark {
+  padding: 1px 3px;
+  border-radius: 2px;
+  background: var(--colour-mark);
+  color: var(--colour-on-mark);
+  box-decoration-break: clone;
+}
+
+/* For screen readers only. */
+.ui-unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
