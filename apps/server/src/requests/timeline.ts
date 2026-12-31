@@ -1,0 +1,132 @@
+import {
+  waitsToBeRead,
+  type KeptLetter,
+  type KnownRequest,
+  type ReplyLine,
+  type ReplySummary,
+  type TimelineEntry,
+} from '@unlisted/core';
+import type { HistoryLine } from '@unlisted/upstream-adapter';
+
+export interface Happened {
+  readonly request: KnownRequest;
+  /** Oldest first. */
+  readonly sent: readonly (KeptLetter | 'unreadable')[];
+  /** Oldest first. */
+  readonly replies: readonly ReplySummary[];
+  /** The lines of the request's log. */
+  readonly history: readonly HistoryLine[];
+}
+
+/**
+ * All that is known of one request, the oldest first. The history names only days, and some letters have
+ * no time at all: each of those stays behind what came before it in its own list.
+ */
+export function timelineOf(happened: Happened): TimelineEntry[] {
+  const { request, replies, history } = happened;
+  const alsoStored = linesOfReplies(history, replies);
+  const entries = [
+    ...inOrder([
+      ...history
+        .filter((line) => !alsoStored.has(line))
+        .map(({ day, text }) => ({ kind: 'note', at: timeOf(day), text }) as const),
+    ]),
+    ...inOrder(lettersOf(happened)),
+    ...inOrder(formsOf(happened)),
+    ...inOrder(
+      replies.map((reply) => {
+        const line = replyLine(reply, request.brokerName);
+        return { kind: 'reply', at: line.receivedAt, reply: line } as const;
+      }),
+    ),
+  ];
+  // Sorting keeps the order of what is at the same time.
+  return entries.sort((a, b) => a.from - b.from).map(({ entry }) => entry);
+}
+
+/** That a reply is there, and nothing of what it says. */
+export const replyLine = (reply: ReplySummary, company: string): ReplyLine => ({
+  id: reply.id,
+  ref: reply.ref,
+  company,
+  receivedAt: reply.receivedAt.toISOString(),
+  kind: reply.kind,
+  isRead: reply.readAt !== undefined,
+  waitsToBeRead: waitsToBeRead(reply),
+  text: reply.content,
+});
+
+interface Placed {
+  readonly entry: TimelineEntry;
+  readonly from: number;
+}
+
+function inOrder(entries: readonly TimelineEntry[]): Placed[] {
+  let before = Number.NEGATIVE_INFINITY;
+  return entries.map((entry) => {
+    if (entry.at !== undefined) before = Date.parse(entry.at);
+    return { entry, from: before };
+  });
+}
+
+/** An hour that is on this day from Hawaii to New Zealand, because the page shows its own time. */
+function timeOf(day: string | undefined): string | undefined {
+  const time = new Date(`${day ?? ''}T10:00:00.000Z`);
+  return Number.isNaN(time.getTime()) ? undefined : time.toISOString();
+}
+
+/** Letters from before the app noted times get what upstream says about them. */
+function lettersOf({ request, sent }: Happened): TimelineEntry[] {
+  const letters = sent.filter((letter) => letter !== 'unreadable');
+  const first = letters.find(({ kind }) => kind === 'first-letter');
+  return letters.map((letter) => {
+    const { ref, followUp, kind, text, to, subject, sentAt } = letter;
+    const at =
+      sentAt ??
+      (letter === first ? request.sentAt : undefined) ??
+      (kind === 'reminder' && request.reminder === 'sent' ? request.remindedAt : undefined);
+    return {
+      kind: 'letter',
+      at: at?.toISOString(),
+      letter: { ref, ...(followUp === undefined ? {} : { followUp }), kind, text, to, subject },
+    };
+  });
+}
+
+/** Upstream keeps only the text of the newest form. */
+function formsOf({ request, sent, history }: Happened): TimelineEntry[] {
+  const forms = history.filter(({ isForm }) => isForm);
+  return forms.map(({ day }, index) => ({
+    kind: 'form',
+    at:
+      index === 0 && sent.length === 0
+        ? (request.sentAt?.toISOString() ?? timeOf(day))
+        : timeOf(day),
+    text: index === forms.length - 1 ? request.formText : undefined,
+  }));
+}
+
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The lines that say no more than a stored reply does. Upstream writes one when it reads a reply, on that
+ * day or later, and by the clock of the server, which can be on another day than the time of the mail.
+ */
+function linesOfReplies(
+  history: readonly HistoryLine[],
+  replies: readonly ReplySummary[],
+): ReadonlySet<HistoryLine> {
+  const left = [...replies];
+  return new Set(
+    history.filter(({ day, replyKind }) => {
+      if (replyKind === undefined) return false;
+      const until = Date.parse(`${day ?? ''}T00:00:00.000Z`) + 2 * DAY_IN_MS;
+      const same = left.findIndex(
+        ({ kind, receivedAt }) => kind === replyKind && receivedAt.getTime() < until,
+      );
+      if (same === -1) return false;
+      left.splice(same, 1);
+      return true;
+    }),
+  );
+}

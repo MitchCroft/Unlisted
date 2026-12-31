@@ -37,11 +37,18 @@ export const optionsOf = ({
 type Of<R, Part extends 'body' | 'query'> =
   R extends Readonly<Record<Part, infer S>> ? Meant<S> : undefined;
 
+interface Params {
+  readonly personId?: string;
+  readonly ref?: string;
+}
+
 /** What somebody who is signed in sent to a route. */
 export interface Asked<R extends Route> {
   readonly actor: Actor;
   /** For a route about nobody, nobody has this id. */
   readonly personId: PersonId;
+  /** What else is in the address, by its name there. */
+  readonly params: Params;
   readonly body: Of<R, 'body'>;
   readonly query: Of<R, 'query'>;
   readonly reply: FastifyReply;
@@ -53,7 +60,7 @@ export function addRoute<R extends Route>(
   route: R,
   answer: (asked: Asked<R>) => Promise<AnswerOf<R> | FastifyReply>,
 ): void {
-  app.route<{ Params: { readonly personId?: string } }>({
+  app.route<{ Params: Params }>({
     ...optionsOf(route),
     handler: (request, reply) => {
       const { actor, params, body, query } = request;
@@ -62,6 +69,7 @@ export function addRoute<R extends Route>(
       return answer({
         actor,
         personId: asPersonId(params.personId ?? ''),
+        params,
         body: meant(route.body, body) as Of<R, 'body'>,
         query: meant(route.query, query) as Of<R, 'query'>,
         reply,

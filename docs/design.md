@@ -539,7 +539,7 @@ you submit\
 needs an answer\
 Needs you · Waiting for them · They say resolved · You can complain · Closed
 
-A broker bounce with no form on file ends as `bounced`. Replies classed `click_link` or `unclear` also need the user, but they are reply classes, not request states, so they appear as action cards (see Core workflows), and their request is shown as “Reply to read” under “Needs you” until somebody has read the reply. Brokers that said done or nothing held are asked again after upstream's re-ask interval, so those two states are not permanent. A `sent` request may be a submitted form rather than an email, so the adapter must read `via` before saying “emailed”.
+A broker bounce with no form on file ends as `bounced`. Replies classed `click_link` or `unclear` also need the user, but they are reply classes, not request states, so they appear as action cards (see Core workflows), and their request is shown as “Reply to read” under “Needs you” until somebody has read the reply. That comes before anything else that the request asks for, because a letter that is written already may not fit any more after it. Brokers that said done or nothing held are asked again after upstream's re-ask interval, so those two states are not permanent. A `sent` request may be a submitted form rather than an email, so the adapter must read `via` before saying “emailed”.
 
 ### State mapping
 

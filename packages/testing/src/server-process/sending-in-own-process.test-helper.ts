@@ -110,7 +110,7 @@ async function main(): Promise<void> {
         : new ToolOnDisk({ ...needs, delivered: deliverTo, step }),
       step,
     );
-  const worker = composeWorker({
+  const { worker } = composeWorker({
     folders: adapters.createFolders(database.knownPeople),
     createGateway,
     createMailboxTester: adapters.createMailboxTester,

@@ -87,6 +87,7 @@ import { DiskPersonFolders, JobQueue, JobRunner } from '@unlisted/jobs';
 import {
   JURISDICTION_EXPORT,
   checkSandbox,
+  readHistoryLine,
   PackageFolderVersionReader,
   SubprocessMailCheck,
   SubprocessReplyTextReader,
@@ -109,6 +110,7 @@ import { DetailsHandOver } from './people/details-hand-over.js';
 import { KnownPlaces } from './people/known-places.js';
 import { PersonAnswers } from './people/person-answers.js';
 import { SetUpEnd } from './people/set-up-end.js';
+import { RequestAnswers, type HoldOf } from './requests/request-answers.js';
 import type { WebApp } from './web/read-web-app.js';
 import { createWritingHandlers } from './worker/job-handlers.js';
 import { JobStarts } from './worker/job-starts.js';
@@ -147,6 +149,8 @@ export interface Container {
   readonly personAnswers: PersonAnswers;
   readonly detailsHandOver: DetailsHandOver;
   readonly setUpEnd: SetUpEnd;
+  /** The only way for a request to see the requests of a person, and what the app did for them. */
+  readonly requestAnswers: RequestAnswers;
   /** Undefined when it was not built. */
   readonly webApp: WebApp | undefined;
 }
@@ -288,6 +292,20 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       ...{ access, people, mailboxes, jobStarts, places },
       repository: adapters.people,
     }),
+    requestAnswers: new RequestAnswers({
+      access,
+      people,
+      requests,
+      replies,
+      jobs: jobRepository,
+      sendings: adapters.sendings,
+      mailboxes: new CredentialStore(adapters.credentialRepository, secretBox, ids),
+      places,
+      readHistoryLine,
+      hash: new NodeTextHash(),
+      clock,
+      logger,
+    }),
     webApp: adapters.webApp,
   };
 }
@@ -324,7 +342,8 @@ export type UsedByRequests =
   | 'credentialRepository'
   | 'openJobs'
   | 'requests'
-  | 'replies';
+  | 'replies'
+  | 'sendings';
 
 export interface OpenRepositories extends Repositories {
   readonly close: () => Promise<void>;
@@ -452,11 +471,17 @@ export interface WorkerNeeds extends Pick<JobAdapters, 'createGateway' | 'create
   readonly repositories: Repositories;
 }
 
+export interface JobParts {
+  readonly worker: Worker;
+  /** For the overview of a person. It uses the check that guards the jobs. */
+  readonly holdOf: HoldOf;
+}
+
 /**
  * What runs the jobs. There is one of each part for the whole process: `RecordCheck` remembers what is in
  * the log, and it and the gateway have to talk about the same `RunRecords`.
  */
-export function composeWorker(needs: WorkerNeeds): Worker {
+export function composeWorker(needs: WorkerNeeds): JobParts {
   const { access, clock, folders, ids, logger, mailServers, repositories, timers } = needs;
   const { auditRepository: audit, credentialRepository, folderDetails, people } = repositories;
   const { accountRepository: accounts, requests, sendings } = repositories;
@@ -520,7 +545,7 @@ export function composeWorker(needs: WorkerNeeds): Worker {
     }),
   );
   const guarded = check.guard(handlers, repositories.jobRepository);
-  return new Worker({
+  const worker = new Worker({
     folders,
     newFolders: new NewPersonFolders(people, folders, logger),
     replies: new ReplyKeeper({ repository: repositories.replies, clock, ids, logger }),
@@ -540,6 +565,12 @@ export function composeWorker(needs: WorkerNeeds): Worker {
     upToDate,
     logger,
   });
+  const holdOf: HoldOf = async (personId) => {
+    const why = await check.problemOf(personId);
+    // #354 has the messages to the admins, and with them both of the other answers.
+    return why && { why, since: undefined, adminsWereTold: false };
+  };
+  return { worker, holdOf };
 }
 
 function composeMailboxTests(

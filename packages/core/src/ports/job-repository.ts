@@ -86,6 +86,11 @@ export interface JobRepository {
   /** Undefined when this person has no such job. */
   find(personId: PersonId, jobId: JobId): Promise<Job | undefined>;
   /**
+   * The jobs of this person that were asked for last, the newest first, and no more than `atMost`. One that
+   * is damaged is left out, and does not keep the others from being read.
+   */
+  listNewest(personId: PersonId, atMost: number): Promise<readonly Job[]>;
+  /**
    * Marks the next waiting job as running and returns it. Each job is returned only once, whoever
    * asks. A person's jobs come in the order they were added, one at a time, and people take turns:
    * first whoever has had no job yet, then whoever's last one started longest ago. No clock plays a

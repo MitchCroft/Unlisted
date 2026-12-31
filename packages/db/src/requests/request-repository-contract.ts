@@ -162,7 +162,7 @@ export function describeRequestRepositoryContract(
     describe('[read-model] stored requests', () => {
       it('has nothing before anything was saved', async () => {
         const nothing = { readAt: undefined, requests: [] };
-        expect(await repository.list(ann)).toEqual({ ...nothing, damaged: [] });
+        expect(await repository.list(ann)).toEqual({ ...nothing, waiting: [], damaged: [] });
         expect(await repository.find(ann, ref('alpha'))).toBeUndefined();
         expect(await repository.listWaiting(ann)).toEqual([]);
         expect(await storedOf(repository, ann)).toEqual({
@@ -220,6 +220,9 @@ export function describeRequestRepositoryContract(
               formText: _5,
               ...summary
             }) => summary,
+          ),
+          waiting: waiting.map(
+            ({ to: _1, subject: _2, text: _3, brokerName: _4, ...note }) => note,
           ),
           damaged: [],
         });
@@ -388,6 +391,12 @@ export function describeRequestRepositoryContract(
       it('fail a list of waiting letters that would lack one', async () => {
         await harness.damage(ann, 'waiting', ref('alpha'));
         await expect(repository.listWaiting(ann)).rejects.toMatchObject({ damage: brokenLetter });
+        // A list of requests only says what waits, so there the others count.
+        expect(await repository.list(ann)).toMatchObject({
+          requests: [{}, {}],
+          waiting: [{ ref: ref('bravo') }],
+          damaged: [],
+        });
         expect(await repository.find(ann, ref('alpha'))).toMatchObject({
           waiting: [],
           sent: [{}, {}],

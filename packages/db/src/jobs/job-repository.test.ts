@@ -191,6 +191,24 @@ describe('[job-cycle] a damaged row on SQLite costs at most that one job', () =>
   }
   const end = { state: 'done', exitCode: 0, finishedAt: START } as const;
 
+  it.each(['created_at', 'arguments', 'finished_at'])(
+    'when somebody looks at the newest jobs, and %s of one cannot be read',
+    async (column) => {
+      const { jobs, add, damage } = await setUp();
+      for (const id of ['job-1', 'job-2', 'job-3']) await add(id, ann);
+      damage('job-2', column, '{marker');
+      expect((await jobs.listNewest(ann, 10)).map(({ id }) => id)).toEqual(['job-3', 'job-1']);
+    },
+  );
+
+  it('does not take a database that fails for a damaged job', async () => {
+    const { jobs, add, damage, database } = await setUp();
+    await add('job-1', ann);
+    damage('job-1', 'arguments', '{marker');
+    await database.close();
+    await expect(jobs.listNewest(ann, 10)).rejects.toThrow();
+  });
+
   it.each(['created_at', 'attempt', 'arguments', 'exit_code', 'finished_at'])(
     'when a waiting job cannot be read back because of %s: it says which one, and gives the next',
     async (column) => {

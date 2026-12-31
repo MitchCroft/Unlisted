@@ -90,6 +90,15 @@ describe('[read-model] a rebuild from one read', () => {
         { ...alpha, byHandOnly: false, lastEvent: '2026-12-01 sent' },
         { ...bravo, byHandOnly: false, lastEvent: '2026-12-01 written' },
       ],
+      waiting: [
+        {
+          ref: answer.ref,
+          followUp: 'answer-wants_id',
+          kind: 'answer',
+          byHandOnly: answer.byHandOnly,
+        },
+        { ref: bravo.ref, kind: 'first-letter', byHandOnly: false },
+      ],
       damaged: [],
     });
     expect(await repository.find(zoe, ref('alpha'))).toEqual({
@@ -191,7 +200,12 @@ describe('[read-model] a rebuild from one read', () => {
     const { repository, logger, model } = world();
     expect(await model.rebuild(zoe)).toMatchObject({ ok: true });
     expect(await model.rebuild(zoe)).toMatchObject({ ok: true });
-    expect(await repository.list(zoe)).toEqual({ readAt: START, requests: [], damaged: [] });
+    expect(await repository.list(zoe)).toEqual({
+      readAt: START,
+      requests: [],
+      waiting: [],
+      damaged: [],
+    });
     expect(logger.entries).toEqual([]);
   });
 
@@ -469,7 +483,12 @@ describe('[read-model] a read that failed, or that is not the newest', () => {
     );
     put(record([sent('alpha')]));
     await expect(model.rebuild(zoe)).rejects.toThrow('The database is gone');
-    expect(await repository.list(zoe)).toEqual({ readAt: undefined, requests: [], damaged: [] });
+    expect(await repository.list(zoe)).toEqual({
+      readAt: undefined,
+      requests: [],
+      waiting: [],
+      damaged: [],
+    });
     expect(logger.entries).toEqual([]);
   });
 });
