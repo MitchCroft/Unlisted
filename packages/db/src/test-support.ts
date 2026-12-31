@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import type { AccountId, PersonId, ProblemCode } from '@unlisted/core';
-import { FakeClock, RecordingLogger } from '@unlisted/testing';
+import { FakeClock, FakeTimers, RecordingLogger } from '@unlisted/testing';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterAll, beforeAll, expect } from 'vitest';
 import { openDatabase, type SqliteAppDatabase } from './open-database.js';
@@ -15,7 +15,11 @@ import * as postgresSchema from './schema/postgres.js';
 export const START = new Date('2026-12-29T00:00:00Z');
 
 /** What the app supplies when it opens a database, besides the database itself. */
-export const APP = { clock: new FakeClock(START), appVersion: '0.0.0-test' };
+export const APP = {
+  clock: new FakeClock(START),
+  timers: new FakeTimers(),
+  appVersion: '0.0.0-test',
+};
 
 /**
  * What an error looks like whose message is the app's own. The log shows the message of no other error,
@@ -47,8 +51,11 @@ export function connectPglite(client: PGlite): PostgresConnection {
   let last: Promise<unknown> = Promise.resolve();
   return {
     db,
-    // There is nothing to share.
-    checkSessions: () => Promise.resolve(),
+    // There is nothing to share, and nobody has to sign in.
+    checkSessions: (signedIn) => {
+      signedIn();
+      return Promise.resolve();
+    },
     exclusively: (work) => {
       const run = (): ReturnType<typeof work> => work({ db });
       const result = last.then(run, run);
