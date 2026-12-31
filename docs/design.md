@@ -134,7 +134,7 @@ Other commands in current code: `update` (checks PyPI for a newer version), `pas
 ### Unverified
 
 - Gmail and Microsoft OAuth sending and reading, and the access-token variables. Both need an app registration of the person’s own, and neither was exercised.
-- Gmail with an app password: sending limits for a new account, and whether Gmail accepts the per-broker From address that `alias_domain` produces. Gmail may rewrite or refuse a From address that is not an alias on the account; this is an expectation, not a test. The owner's check is issue #117.
+- Gmail with an app password: how many letters a new account may send, and whether Gmail accepts the per-broker From address that `alias_domain` produces. Gmail may rewrite or refuse a From address that is not an alias on the account; this is an expectation, not a test. The rest works, as the owner's check showed ([findings](research/upstream-findings.md#gmail-with-an-app-password)). An address for each company is [#434](https://github.com/MitchCroft/Unlisted/issues/434).
 - What the file lock does on a particular network drive. On a drive without locks upstream goes on without one (tested), and a bind mount is safe.
 - Whether state written by a future upstream version loads in the pinned version (only older states were tried), and whether upstream will ever add a state version field.
 
@@ -302,7 +302,9 @@ The wizard detects the preset from the profile email's domain and preselects it.
 
 **Decided by the owner ([#162](https://github.com/MitchCroft/Unlisted/issues/162)):** STARTTLS for reading mail is offered only when the mail server is on the same machine. For every other server, reading mail uses SSL/TLS from the start. The app decides this from the server name as written (`localhost`, an address starting with 127, or `::1`) and never looks the name up.
 
-**Gmail setup guide** (the default path): turn on two-step verification, create an app password, copy the 16-character code, paste it into the app. Each step has a screenshot and a link to the right Google page. This is the highest-friction part of onboarding and deserves the most design effort.
+**Gmail setup guide** (the default path): turn on two-step verification, create an app password, copy the 16-character code, paste it into the app. Each step has a screenshot and a link to the right Google page. This is the highest-friction part of onboarding and deserves the most design effort. The code can be pasted with its spaces.
+
+**What a real Gmail account does** (the owner's check of 31 December 2026, [#117](https://github.com/MitchCroft/Unlisted/issues/117)): sending works on ports 587 and 465, and replies are found in the inbox and in spam without a setting for folders. With a wrong password, Gmail hangs up on port 587, and no refusal could be seen. Port 465 was not tried with a wrong one. So when a mail server hangs up right after it got the password, the app names a wrong password as the most likely reason, and does not claim it. If the server had refused one way to sign in before that, the app says that the password was not accepted. Letters from a new account can land in spam ([#433](https://github.com/MitchCroft/Unlisted/issues/433)).
 
 **Unsupported:** Outlook.com, Hotmail and Live over SMTP and IMAP (Microsoft allows only its own sign-in). The wizard shows a plain explanation and offers three choices: use a different address, create a free Gmail address for this purpose, or use the manual send page. Upstream’s Microsoft Graph mode needs an app registration of the person’s own, so it is left to advanced users and to the later OAuth extension.
 
@@ -551,8 +553,8 @@ Each waiting request has a note that says what happens next. Upstream reminds **
 | Written, for a broker whose letters go by hand only | “A reminder is written. This one does not go by itself: you have to send it yourself.” The request is under “Needs you” |
 | Gone, up to 14 days ago | “The reminder has gone. We wait 14 days after it for a result, then tell you who to complain to: …” Where the place has no regulator: “The reminder has gone. We have no regulator to name for this place.”, however long ago it went |
 | Gone, more than 14 days ago, where the place has a regulator | “The reminder went more than 14 days ago. You can complain to …” The request is under “Needs escalation” |
-| None went and none will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this broker.” |
-| Gone, and then the person skipped the broker, or upstream took it off its list. Upstream does no more then, and names no regulator | “No further reminder will go to this broker.” |
+| None went and none will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this company.” |
+| Gone, and then the person skipped the broker, or upstream took it off its list. Upstream does no more then, and names no regulator | “No further reminder will go to this company.” |
 | Upstream's record does not tell whether it went | “We cannot tell whether a reminder went.” |
 
 The notes about a waiting reminder also stand beside “Answer not sent” and “Answer may not have gone”.
@@ -863,6 +865,7 @@ Decided on 29 December 2026 and recorded in [architecture/decisions](architectur
 - **Light, dark, or the same as the system.** The system is the default. The browser keeps the choice for now. Later the account keeps it too.
 - **A hint explains a field,** and opens with the mouse, the keyboard or a tap. Each field has one, or the code says why it needs none. Warnings, errors, consent, costs and whatever somebody needs to finish the step are never only in a hint.
 - **One part shows every failure,** with its code in brackets after the sentence. An answer without a code, or no answer at all, gets a sentence of its own and no made-up code.
+- **Every screen has an address,** in the list in `apps/web/src/App.tsx` ([#442](https://github.com/MitchCroft/Unlisted/issues/442)). Each address starts its page anew, so nothing of one person can stay on the page of another. Only a list stays while something opens beside it. After each change the title gets the focus anew, so that a screen reader can say it, and the tab gets its title. So a screen shows its title at once, also while the rest is loading. The browser's back and forward buttons work, and a page comes back where somebody left it. An id in an address takes only letters, digits, `-` and `_`. Any other address shows a page that says so. A form that says so (`useUnsaved`) is never left without a question while something in it is not saved. Whoever leaves all the same gets an empty form.
 - **Nothing comes from another server,** fonts included, and no script or style is written into the page, so that the strict content security policy can stay strict.
 - **Browsers from about 2024 on:** Chrome and Edge 114, Firefox 125, Safari 17. The reason is in [decision 0018](architecture/decisions/0018-own-parts-for-the-look.md).
 
@@ -959,7 +962,7 @@ Run these in a scratch folder, with a test mail server, before any app code is w
 - [x] Confirm what `auto`, `auto --send` and `send` do with queued answers. They send the whole queue, answers included, and nothing selects items. The app needs its own pause rule or an upstream option.
 - [x] Run two `FDB_HOME` folders concurrently and confirm no cross-effects. A lock held on one folder did not delay the other.
 - [x] Find where reply text is stored. It is not stored; `reply` reads a file or pasted text.
-- [ ] Test Gmail with an app password: SMTP on 465 and 587, IMAP login, which folders are read, and observed sending limits.
+- [x] Test Gmail with an app password: SMTP on 465 and 587, IMAP login, and which folders are read. Done by the owner on 31 December 2026 (#117). No sending limit was reached.
 - [x] Finish the failure modes. Dead address and refused letters are done (`form` or `bounced`, other letters continue). An interrupted batch is done too (one letter can go twice). A wrong password or a server that is down changes nothing.
 - [x] Record every network destination. Done per command with outside network blocked: only `cppa.ca.gov`, PyPI, Have I Been Pwned, broker form pages and the mail servers.
 - [x] Check performance and file size with several hundred requests. 719 requests gave a 2.0 MB state file, 10 ms saves and 0.2 s `status`.

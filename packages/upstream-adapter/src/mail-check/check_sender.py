@@ -62,11 +62,36 @@ class Counted:
 
 class Limited:
     heard = 0
+    # What `ask` tells about the talk, and whether the next line that goes out holds the password.
+    told = None
+    has_password = False
 
     def getreply(self):
         if self.file is None and self.sock is not None:
             self.file = Counted(self.sock.makefile('rb'), self)
         return super().getreply()
+
+    def send(self, line):
+        super().send(line)
+        if self.has_password:
+            self.told['password_sent'] = True
+            self.has_password = False
+
+    def auth(self, way, answer, **more):
+        # `login` tries each way that the server offers once, and tells only how the last one ended.
+        def watched(challenge=None):
+            words = answer(challenge)
+            # LOGIN gives the username by itself first, and CRAM-MD5 nothing. All else has the password in
+            # it, or what is made from it.
+            self.has_password = words is not None and words != self.user
+            return words
+
+        self.told['password_sent'] = False
+        try:
+            return super().auth(way, watched, **more)
+        except smtplib.SMTPAuthenticationError as error:
+            self.told['logins'].append(in_numbers(error.smtp_code, error.smtp_error))
+            raise
 
 
 class Plain(Limited, smtplib.SMTP):
@@ -103,7 +128,9 @@ def failure_of(error, step):
     if isinstance(error, smtplib.SMTPResponseException):
         return {'kind': 'refused', 'reply': in_numbers(error.smtp_code, error.smtp_error)}
     if isinstance(error, smtplib.SMTPServerDisconnected):
-        return {'kind': 'lost'}
+        # smtplib says the same of a server that is silent, which is no sign of a wrong password.
+        is_silent = step == 'login' and isinstance(error.__context__, TimeoutError)
+        return {'kind': 'slow' if is_silent else 'lost'}
     if isinstance(error, smtplib.SMTPNotSupportedError) or type(error) is smtplib.SMTPException:
         # The second one is for a server that offers no way of signing in that smtplib knows.
         return {'kind': 'not-offered'}
@@ -134,7 +161,10 @@ def ask(question, told):
     try:
         if settings['FDB_SMTP_SECURITY'] != 'ssl':
             server.starttls(context=context)
+        # `login` would do it too. Until here the server knows nothing about the password.
+        server.ehlo_or_helo_if_needed()
         told['step'] = 'login'
+        server.told = told
         server.login(settings['FDB_SMTP_USER'], settings['FDB_SMTP_PASS'])
         told['step'] = 'ask'
         told['sender'] = in_numbers(*server.mail(question['sender']))
@@ -168,7 +198,8 @@ def too_slow(*_):
 
 def main():
     question = json.load(sys.stdin)
-    told = {'step': 'connect', 'sender': None, 'addresses': [], 'failure': None}
+    told = {'step': 'connect', 'logins': [], 'password_sent': False}
+    told.update({'sender': None, 'addresses': [], 'failure': None})
     server = None
     # The limit of 60 seconds is for each piece of an answer. This one is for the whole talk.
     signal.signal(signal.SIGALRM, too_slow)

@@ -161,11 +161,11 @@ sudo sqlite3 -readonly /path/to/the/folder/backups/unlisted.db.v6.2026-12-27T09-
 - A damaged copy cannot be repaired. If you have a backup of the whole folder from an earlier day, the copy may still be good there. If not, stop the app and make a copy of the whole folder as it is now, because you cannot go back to this one. Then delete the damaged one, with the last command of BACKUP-01, and the warning is gone.
 - If it happens again, or to several copies, the disk itself may have a fault. DISK-01 says how to check it.
 
-## The list of brokers
+## The list of companies
 
-### BROKERS-01: The newest list of data brokers cannot be fetched
+### BROKERS-01: The newest list of companies cannot be fetched
 
-**What it means.** Before Unlisted writes letters, it asks a public registry in California, `cppa.ca.gov`, for its newest list of data brokers. The registry gave no answer in time. Nothing is lost, and nothing was sent. `reason` in the same entry says how it went on:
+**What it means.** Before Unlisted writes letters, it asks a public registry in California, `cppa.ca.gov`, for its newest list of companies that trade in personal details (data brokers). The registry gave no answer in time. Nothing is lost, and nothing was sent. `reason` in the same entry says how it went on:
 
 - `The job goes on with the list that is there`: letters and reminders are written all the same, although `message` says that a job failed. Only the part that waited was stopped. A company that was added to the registry only lately can be missing.
 - Without these words, that job has failed. This can happen to a new person, and to the first job after an update. You can start it again.
@@ -466,13 +466,15 @@ The limit does not close everything. It is on TCP, which mail and websites use. 
 
 **What it means.** The mail server said no to the sign-in, so nothing went and nothing was read at that moment. If it gave a number, such as 535, it is in `code`. Many providers do not take the password of their website here. They want an app password, which is a long one that they make for one program. App passwords can end when the normal password changes. Another number, such as 550, often means that the provider has closed the account, or has not opened it for programs like Unlisted.
 
-**How to check.** Sign in to the website of the mail provider as usual. If that works, most often only the password for programs is wrong or missing. With a number such as 550, look also for a message from the provider about the account. Search the help pages of the provider for "app password".
+**How to check.** Sign in to the website of the mail provider as usual. If that works, most often only the password for programs is wrong or missing. With a number such as 550, look also for a message from the provider about the account. Search the help pages of the provider for "app password". For Gmail, app passwords are at https://myaccount.google.com/apppasswords, and two-step verification has to be on.
 
 **How to fix it.** Make a new app password there, and save it in the settings of the mailbox. If the username is wrong, correct that too: most providers want the whole address. Do not try the same password again and again. Some providers lock an account after a few wrong ones. With a number such as 550, a new password does not help: ask the provider to open the account again, or to allow programs to sign in to it.
 
 ### MAILBOX-03: The mail server cannot be reached, or does not offer what Unlisted needs
 
-**What it means.** The computer with Unlisted did not get through to the mail server, lost the connection, or found no encrypted way to sign in with a password. `reason` says which it was. It says nothing about the password. Outlook.com, Hotmail and Live are always like this, because Microsoft takes only its own sign-in there.
+**What it means.** The computer with Unlisted did not get through to the mail server, lost the connection, or found no encrypted way to sign in with a password. `reason` says which it was. Outlook.com, Hotmail and Live are always like this, because Microsoft takes only its own sign-in there.
+
+If `reason` says that the mail server hung up during the sign-in, the most likely reason is a wrong password. Gmail does that on port 587. Port 465 was not tried. Unlisted cannot be sure, because a connection that breaks at that moment looks the same. Go to MAILBOX-02 first. In all other cases, this problem says nothing about the password.
 
 If a connection was lost while a letter was on its way, nobody knows whether that letter went. Unlisted then names the letter. Look into the folder of sent mail before you send it again.
 
