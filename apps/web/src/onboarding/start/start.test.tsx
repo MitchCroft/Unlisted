@@ -17,6 +17,17 @@ import {
 
 const WRITE = 'Write the first letters';
 const start = () => part('Start');
+const button = (name = WRITE) => within(start()).getByRole('button', { name });
+/** What a screen reader says about the button after its name: why it is off. */
+const reason = () =>
+  document.getElementById(button().getAttribute('aria-describedby') ?? '')?.textContent;
+/** What is read out by itself, without going there. */
+const readOut = () =>
+  within(start())
+    .queryAllByRole('status')
+    .map(({ textContent }) => textContent)
+    .join('');
+const isOff = () => button().getAttribute('aria-disabled') === 'true';
 const missing = () =>
   within(start())
     .queryAllByRole('link')
@@ -49,11 +60,71 @@ describe('[onboarding] the end of the set-up', () => {
       ['Agree to the letters', '#your-agreement'],
       ['Connect a mailbox and test it, or choose to send every letter yourself', '#your-mailbox'],
     ]);
+    expect(isOff()).toBe(true);
     await press(WRITE);
     expect(ends(opened)).toEqual([]);
     // The keys go to what is missing, and a screen reader reads it.
     expect(document.activeElement).toHaveTextContent('this is missing');
     expect(document.body).toHaveTextContent('0 of 4 parts done');
+  });
+
+  it('switches the button off with the reason beside it, where the keys still reach it', async () => {
+    await openSetUp(atTheMailbox());
+    expect(isOff()).toBe(true);
+    // One with `disabled` is left out by the tab key, and nobody would hear why.
+    expect(button()).toBeEnabled();
+    button().focus();
+    expect(button()).toHaveFocus();
+    expect(reason()).toMatch(/this is missing:Connect a mailbox and test it/);
+    const warning = document.getElementById(button().getAttribute('aria-describedby') ?? '');
+    expect(warning?.nextElementSibling).toContainElement(button());
+    // It is there from the start, so it does not interrupt anybody.
+    expect(within(start()).queryByRole('alert')).toBeNull();
+    expect(readOut()).toBe('');
+  });
+
+  it('switches it on by itself when all is there, and that is read out once', async () => {
+    await openSetUp(atTheMailbox());
+    const places = within(start()).getAllByRole('status');
+    await press('I send every letter myself', 'radio');
+    expect(isOff()).toBe(false);
+    expect(button()).not.toHaveAttribute('aria-describedby');
+    expect(readOut()).toBe('Everything is there. You can press the button now.');
+    // A screen reader reads only what comes into a place that was there before.
+    expect(within(start()).getAllByRole('status')).toEqual(places);
+    expect(within(start()).getAllByText(/^Everything is there/)).toHaveLength(1);
+  });
+
+  it('keeps the keys in their place when the reason goes away', async () => {
+    const pretend = atTheMailbox();
+    await openSetUp(pretend);
+    await press(WRITE);
+    const place = document.activeElement;
+    expect(place).toHaveTextContent('this is missing');
+    await press('I send every letter myself', 'radio');
+    expect(place).toBeInTheDocument();
+    expect(document.activeElement).toBe(place);
+  });
+
+  it('switches it off for a question about more companies, until that is answered', async () => {
+    const opened = await openSetUp(atTheMailbox({ setUp: 'reply-texts' }, connected()));
+    expect(isOff()).toBe(false);
+    await press(/^All companies on the list/, 'radio');
+    expect(isOff()).toBe(true);
+    expect(reason()).toContain('Answer the question about the companies');
+    await press(WRITE);
+    expect(ends(opened)).toEqual([]);
+    await press('No, start small');
+    expect(isOff()).toBe(false);
+    await press(WRITE);
+    expect(ends(opened)).toEqual([{ byHand: false }]);
+  });
+
+  it('switches "Finish" off in the same way', async () => {
+    await openSetUp(atTheMailbox({ hasLetters: false }));
+    expect(button('Finish the set-up')).toHaveAttribute('aria-disabled', 'true');
+    await press('Finish the set-up');
+    expect(document.activeElement).toHaveTextContent('Before you can finish, this is missing');
   });
 
   it('has the first letters written when everything is there, and leads to the overview', async () => {

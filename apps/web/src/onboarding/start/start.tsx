@@ -1,4 +1,4 @@
-import { useContext, useRef, useState, type ReactElement } from 'react';
+import { useContext, useId, useState, type ReactElement } from 'react';
 import { ROUTES, type PersonAnswer } from '@unlisted/core';
 import { minutesOf } from '../../auth/refusal.js';
 import { pageOf } from '../../navigation/people.js';
@@ -27,7 +27,7 @@ interface No {
   readonly text: string;
 }
 
-/** The end of the set-up: what is missing before it, or the button that has the first letters written. */
+/** The end of the set-up: the button that has the first letters written, and why it is off as long as something is missing. */
 export function Start(props: {
   readonly id: string;
   readonly number: number;
@@ -42,16 +42,14 @@ export function Start(props: {
   const { saving, failure, save } = useSaving();
   const [no, setNo] = useState<No>();
   const [isUnknown, setIsUnknown] = useState(false);
-  const list = useRef<HTMLDivElement>(null);
+  const reason = useId();
   const hasLetters = person?.hasLetters !== false;
   const isFinished = person?.setUp === 'none';
+  const isReady = missing.length === 0;
 
   const finish = () => {
     setNo(undefined);
-    if (person === undefined || missing.length > 0) {
-      list.current?.focus();
-      return;
-    }
+    if (person === undefined) return;
     const params = { personId: person.id };
     const goOn = (now: PersonAnswer) => {
       onFinished(now);
@@ -101,24 +99,31 @@ export function Start(props: {
         </>
       ) : (
         <>
-          {missing.length === 0 ? (
-            <Outcome>
-              <p>{texts.ready}</p>
-            </Outcome>
-          ) : (
-            <div ref={list} tabIndex={-1}>
-              <p>{hasLetters ? texts.missing : texts.missingNoLetters}</p>
-              <LinkList
-                long
-                links={missing.map(({ part, label }) => ({ href: `#${part}`, label }))}
-              />
-            </div>
-          )}
           <p>{hasLetters ? texts.what : texts.noLetters}</p>
           {hasLetters && !byHand ? <p>{texts.notYet}</p> : null}
+          {/* Both places are always there: what comes into the first is read out, and the keys can be in the second. */}
+          <Outcome>{isReady ? <p>{texts.ready}</p> : null}</Outcome>
+          <div id={reason} tabIndex={-1}>
+            {isReady ? null : (
+              <Note
+                kind="warning"
+                isQuiet
+                title={hasLetters ? texts.missing : texts.missingNoLetters}
+              >
+                <LinkList
+                  long
+                  links={missing.map(({ part, label }) => ({ href: `#${part}`, label }))}
+                />
+              </Note>
+            )}
+          </div>
           <Buttons>
-            {/* It stays on, so that whoever presses it too early hears what is missing. */}
-            <Button look="main" size="big" onClick={finish}>
+            <Button
+              look="main"
+              size="big"
+              offBecause={isReady ? undefined : reason}
+              onClick={finish}
+            >
               {saving ? texts.working : hasLetters ? texts.write : texts.finish}
             </Button>
           </Buttons>

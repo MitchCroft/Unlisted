@@ -58,7 +58,7 @@ a.ui-button {
 .ui-button-wide {
   width: 100%;
 }
-.ui-button:disabled {
+.ui-button:is(:disabled, [aria-disabled='true']) {
   border-color: var(--colour-line);
   opacity: 0.5;
   cursor: default;

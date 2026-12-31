@@ -635,8 +635,12 @@ function Dialogs(): ReactElement {
           Copy
         </Button>
         <Button disabled>Later</Button>
+        <Button offBecause="town-missing">Finish</Button>
         <Button look="link">Check now</Button>
       </Buttons>
+      <p id="town-missing" tabIndex={-1}>
+        “Finish” is off, because the town is missing.
+      </p>
       <Section title="Links">
         <AppLink href="https://example.org/" outside>
           Their form

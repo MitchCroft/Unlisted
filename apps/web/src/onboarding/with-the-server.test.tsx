@@ -75,7 +75,7 @@ describe('[onboarding] the set-up with the real server', { timeout: 60_000 }, ()
     expect(screen.getByRole('radio', { name: /^All companies/ })).toBeChecked();
 
     press('I send every letter myself', 'radio');
-    await text('Everything is there.');
+    await text(/^Everything is there/);
     press('Write the first letters');
     await waitFor(() => {
       expect(window.location.pathname).toMatch(/^\/people\/[\w-]+$/);

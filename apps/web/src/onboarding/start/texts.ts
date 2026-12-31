@@ -3,7 +3,7 @@ export const texts = {
   title: 'Start',
   missing: 'Before the first letters can be written, this is missing:',
   missingNoLetters: 'Before you can finish, this is missing:',
-  ready: 'Everything is there.',
+  ready: 'Everything is there. You can press the button now.',
   enterDetails: 'Enter the details and save them',
   saveChanges: 'Save what you changed',
   agree: 'Agree to the letters',
@@ -15,7 +15,7 @@ export const texts = {
   testFailed: 'Get the mailbox through its test',
   companies: 'Answer the question about the companies',
 
-  what: 'Unlisted then writes the first letters. That takes a few minutes. Nothing is sent: every letter waits until somebody has checked it.',
+  what: 'Once you press the button, Unlisted writes the first letters. That takes a few minutes. Nothing is sent: every letter waits until somebody has checked it.',
   notYet: 'The page where you check and send them is still being built.',
   noLetters:
     'Unlisted cannot write letters for this place yet, so nothing is written now. You can finish the set-up all the same.',
