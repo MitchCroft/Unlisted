@@ -7,7 +7,7 @@ import {
   type PersonFolderError,
   type UpstreamRuns,
 } from '@unlisted/core';
-import { RecordingLogger, RecordingRuns } from '@unlisted/testing';
+import { FakeMailCheck, RecordingLogger, RecordingRuns } from '@unlisted/testing';
 import type { JobEnvironmentInput } from '../job-environment.js';
 import {
   UpstreamMcpError,
@@ -49,6 +49,8 @@ export class ScriptedUpstream {
   /** What the last job was started with. */
   job: JobEnvironmentInput | undefined;
   readonly logger = new RecordingLogger();
+  /** Takes everything, until a test says otherwise. */
+  readonly mailCheck = new FakeMailCheck();
   /** Why the folder cannot be opened from now on. */
   folderProblem: PersonFolderError | undefined;
   /** The person's folder. */
@@ -102,6 +104,7 @@ export class ScriptedUpstream {
       runs,
       logger: this.logger,
       mailCertificates: '/dev/null',
+      mailCheck: this.mailCheck,
     };
     this.gateway = new SubprocessUpstreamGateway(this.parts);
   }

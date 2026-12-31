@@ -4,6 +4,9 @@ import {
   UpstreamError,
   type Logger,
   type MailboxLogin,
+  type MailCheck,
+  type MailCheckAnswer,
+  type MailCheckQuestion,
   type PersonFolders,
   type PersonId,
   type StopSignal,
@@ -33,6 +36,8 @@ export interface GatewayParts {
    * those of the system. It can be the system's own.
    */
   readonly mailCertificates: string;
+  /** Asks a mail server before the first letter of a send. It has to trust the same certificates. */
+  readonly mailCheck: MailCheck;
 }
 
 /**
@@ -89,6 +94,11 @@ export class PersonJob {
     work: (upstream: FolderSession) => Promise<T>,
   ): Promise<T> {
     return this.run(work, await mailVariables(mailbox, this.parts.mailCertificates));
+  }
+
+  /** Asks the mail server, and starts nothing in the person's folder. */
+  askMailServer(mailbox: MailboxLogin, question: MailCheckQuestion): Promise<MailCheckAnswer> {
+    return this.parts.mailCheck.ask(mailbox, question, this.stop);
   }
 
   /**

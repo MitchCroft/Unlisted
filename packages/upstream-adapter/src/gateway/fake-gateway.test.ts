@@ -143,6 +143,15 @@ async function createHarness(): Promise<FakeHarness> {
       gateway.refusesAddress = (to) => to.includes(containing);
       return Promise.resolve();
     },
+    mailServerRefusesSender: () => {
+      gateway.refusesSender = true;
+      return Promise.resolve();
+    },
+    mailServerIsWell: () => {
+      gateway.refusesSender = false;
+      gateway.refusesAddress = () => false;
+      return Promise.resolve();
+    },
     delivered: () => gateway.delivered.map(({ letter }) => letter.to),
     brokerWrites: (kind, ref) => {
       gateway.receive(person, { ref, kind });

@@ -1,7 +1,7 @@
 import { UpstreamError } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import { buildJobEnvironment, type MailEnvironment } from '../job-environment.js';
-import { upstreamCommand, type SandboxedUpstream } from './upstream-command.js';
+import { upstreamCommand, type JobNeeds, type SandboxedUpstream } from './upstream-command.js';
 
 const UPSTREAM: SandboxedUpstream = {
   python: '/usr/bin/python3',
@@ -13,9 +13,13 @@ const UPSTREAM: SandboxedUpstream = {
 const RUN = { kind: 'module', name: 'example', arguments: ['mcp'] } as const;
 
 /** The job that the launcher is told to start for these mail settings. */
-function jobFor(mail: MailEnvironment, upstream = UPSTREAM): Record<string, unknown> {
+function jobFor(
+  mail: MailEnvironment,
+  upstream = UPSTREAM,
+  needs?: JobNeeds,
+): Record<string, unknown> {
   const environment = buildJobEnvironment({ home: '/data/people/p1', mail, inherited: {} });
-  const { program, args } = upstreamCommand(upstream, RUN, environment);
+  const { program, args } = upstreamCommand(upstream, RUN, environment, needs);
   expect(program).toBe(UPSTREAM.python);
   return JSON.parse(args.at(-1) ?? '') as Record<string, unknown>;
 }
@@ -53,6 +57,14 @@ describe('[isolation-rule-5] what a job of upstream may use', () => {
   it('names a port once', () => {
     expect(jobFor({ ...MAILBOX, FDB_SMTP_PORT: '993' })).toMatchObject({ ports: [993, 443, 53] });
     expect(jobFor({ ...MAILBOX, FDB_SMTP_PORT: '443' })).toMatchObject({ ports: [443, 993, 53] });
+  });
+
+  it('is no website when the job needs none, unless its mail server is on that port', () => {
+    const needs = { websites: false };
+    expect(jobFor(MAILBOX, UPSTREAM, needs)).toMatchObject({ ports: [587, 993, 53] });
+    expect(jobFor({ ...MAILBOX, FDB_SMTP_PORT: '443' }, UPSTREAM, needs)).toMatchObject({
+      ports: [443, 993, 53],
+    });
   });
 
   it('passes on what the operator accepted, and the strict form for tests', () => {

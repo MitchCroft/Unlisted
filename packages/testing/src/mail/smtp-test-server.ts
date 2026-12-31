@@ -13,13 +13,18 @@ export interface MailLogin {
 }
 
 export interface SmtpTestServerOptions {
+  /** `ssl` encrypts from the start. By default a client has to ask for it with `STARTTLS`. */
+  readonly security?: 'ssl' | 'starttls';
+  /** The one-line refusal that every sender gets, for example "553 5.7.1 Sender address rejected". */
+  readonly senderAnswer?: `${4 | 5}${string}`;
   /** Recipients containing this text are refused with a permanent 550. */
   readonly refuseRecipientsContaining?: string;
   /**
-   * The one-line refusal that a recipient gets, for example "553 5.7.1 Sender address rejected". Without
-   * one, it is accepted. `number` counts the recipients that this was asked about, from 1.
+   * The one-line answer that a recipient gets in place of a yes, for example "553 5.7.1 Sender address
+   * rejected". Without one, it is accepted. `number` counts the recipients that this was asked about,
+   * from 1.
    */
-  readonly recipientAnswer?: (address: string, number: number) => `${4 | 5}${string}` | undefined;
+  readonly recipientAnswer?: (address: string, number: number) => string | undefined;
   /** Letters whose Subject contains this text are refused with a temporary 452, or with `limitAnswer`. */
   readonly limitSubjectsContaining?: string;
   /** The one-line refusal those letters get, for example "554 5.7.1 Message looks like spam". */
@@ -41,5 +46,10 @@ export interface SmtpTestServer {
   /** The self-signed certificate a client has to trust. */
   readonly certificatePem: string;
   readonly messages: readonly SavedMessage[];
+  /**
+   * Every command that came in, with `(connected)` and `(left)` for the begin and the end of a connection.
+   * A password is in it, as the client sent it.
+   */
+  readonly talk: readonly string[];
   stop(): Promise<void>;
 }

@@ -18,6 +18,7 @@ import {
   FakeClock,
   FakeJobRepository,
   FakeKnownPeople,
+  FakeMailCheck,
   FakeOpenJobs,
   FakeRequestRepository,
   FakeTimers,
@@ -105,6 +106,7 @@ async function world(time?: FakeTimers) {
     runs,
     logger,
     mailCertificates: '/dev/null',
+    mailCheck: new FakeMailCheck(),
   });
   const readModel = new RequestReadModel({ gateway, repository: requests, clock, logger });
   const check = new RecordCheck({

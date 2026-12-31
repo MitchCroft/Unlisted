@@ -344,6 +344,7 @@ describe('[failure-contract] a disk that fails during a mailbox check', { timeou
         message: 'Reading the mailbox stopped',
         fields: {
           failure: 'disk-full',
+          problemCode: 'DISK-01',
           reason: expect.stringContaining("cannot save a copy of the person's record") as unknown,
           code: 'ENOSPC',
         },
@@ -387,13 +388,14 @@ describe('[failure-contract] a disk that fails during a mailbox check', { timeou
     failsAt(/^flush unlisted-/);
     expect(await zoe.check()).toEqual({ ...NOTHING_READ, stopped: 'disk-full' });
     expect(disk.steps.some(isUpstream)).toBe(false);
+    expect(zoe.codes()).toEqual(['DISK-01']);
 
     allIsWell();
     failsAt(/^flush ID$/);
     await zoe.check();
     // The new record may not be safe yet, so the one from before stays.
     expect([zoe.bytes() === zoe.after, zoe.beside()]).toEqual([true, ['ID.before-check']]);
-    expect(zoe.codes()).toEqual(['DISK-01']);
+    expect(zoe.codes()).toEqual(['DISK-01', 'DISK-01']);
     allIsWell();
     await goesOn(zoe, 'a record that can be used');
   });
