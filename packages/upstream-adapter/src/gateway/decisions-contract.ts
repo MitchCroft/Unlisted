@@ -345,7 +345,9 @@ export function describeDecisionsContract(create: CreateGatewayHarness): void {
       expect((await gateway.readRecord(person)).waiting).toHaveLength(1);
     });
   });
+}
 
+export function describeFormsAndRepliesContract(create: CreateGatewayHarness): void {
   describe('[upstream-contract] listForms', () => {
     it('gives the page and what to enter, and writes no new form sheet', async (test) => {
       const harness = await create(test.onTestFinished);

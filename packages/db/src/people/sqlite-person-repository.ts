@@ -114,7 +114,7 @@ export class SqlitePersonRepository implements PersonRepository {
     return this.alone((tx) => {
       const same = sameOf(tx, owner, personId, profile);
       if (same !== undefined) return { sameAs: same };
-      const version = nextAfter([basedOn, ...ofConsents(tx, personId, consent.profileVersion)]);
+      const version = nextAfter([basedOn, ...otherVersions(tx, personId)]);
       const { changes } = tx
         .update(person)
         .set(changedProfile(version, profile))
@@ -139,10 +139,7 @@ export class SqlitePersonRepository implements PersonRepository {
         .from(person)
         .where(eq(person.id, personId))
         .get();
-      const version = nextAfter([
-        own?.version,
-        ...ofConsents(tx, personId, consent.profileVersion),
-      ]);
+      const version = nextAfter([own?.version, ...otherVersions(tx, personId)]);
       tx.update(person).set(replacedPerson(version, profile)).where(eq(person.id, personId)).run();
       addIfGiven(tx, personId, version, given);
       return 'saved';
@@ -195,7 +192,7 @@ export class SqlitePersonRepository implements PersonRepository {
         .run();
       const profileVersion = nextAfter([
         found.person.profileVersion,
-        ...ofConsents(tx, personId, consent.profileVersion),
+        ...otherVersions(tx, personId),
       ]);
       tx.update(person).set({ profileVersion }).where(eq(person.id, personId)).run();
       return true;
@@ -353,3 +350,14 @@ const ofConsents = (
     .where(eq(consent.personId, personId))
     .all()
     .map(({ stored }) => stored);
+
+/** Every version of the details that is kept beside the person's own: with a consent, or for the folder. */
+const otherVersions = (tx: Transaction, personId: PersonId): readonly unknown[] => [
+  ...ofConsents(tx, personId, consent.profileVersion),
+  ...tx
+    .select({ stored: sql<unknown>`${person.folderProfileVersion}` })
+    .from(person)
+    .where(eq(person.id, personId))
+    .all()
+    .map(({ stored }) => stored),
+];

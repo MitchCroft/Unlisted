@@ -1,4 +1,4 @@
-import type { PersonId, UpstreamGateway } from '@unlisted/core';
+import { describeError, type PersonId, type UpstreamGateway } from '@unlisted/core';
 import { FakeUpstreamGateway, NEVER_STOPS, HELD, heldUntil } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { EVERY_JOB, isMailMethod } from '../gateway/every-method.test-helper.js';
@@ -70,6 +70,24 @@ describe('[upstream-pinning] VersionCheckedGateway', () => {
     const gateway = new VersionCheckedGateway(upstream, installed(undefined));
     await expect(gateway.prepare(person, all, NEVER_STOPS)).rejects.toThrow(/not installed/);
     expect(upstream.calls).toEqual([]);
+  });
+
+  it.each([
+    ['is not installed', undefined, 'upstream is not installed'],
+    [
+      'is of another version',
+      '1.0.0.post209901010000',
+      'upstream 1.0.0.post209901010000 is installed, which this version of Unlisted does not support',
+    ],
+  ])('says in the log why, with a code, when upstream %s', async (_what, version, reason) => {
+    const gateway = new VersionCheckedGateway(new FakeUpstreamGateway(), installed(version));
+    const refused = gateway.prepare(person, all, NEVER_STOPS);
+    expect(describeError(await refused.catch((error: unknown) => error))).toEqual({
+      error: 'UnsupportedUpstreamVersionError',
+      failure: 'not-finished',
+      reason: `No job was started: ${reason} (supported: ${UPSTREAM_LOCK.version})`,
+      problemCode: 'JOB-05',
+    });
   });
 
   it('refuses to start a job when the version cannot be read', async () => {

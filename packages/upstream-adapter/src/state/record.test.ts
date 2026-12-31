@@ -59,6 +59,17 @@ describe('[read-state-defensively] a record that would make a letter that went l
   });
 });
 
+describe('[reply-text] the ids of the letters that went', () => {
+  it('are there for the requests that have some', () => {
+    const idsOf = (change: (state: Json, request: Json) => unknown): unknown =>
+      parseUpstreamRecord(record(change)).requests.map(({ letterIds }) => letterIds);
+    expect(idsOf((_, request) => (request['sent_ids'] = ['<1@example.org>']))).toEqual([
+      ['<1@example.org>'],
+    ]);
+    expect(idsOf(() => undefined)).toEqual([undefined]);
+  });
+});
+
 describe('[read-state-defensively] a record that is made to be slow', () => {
   let home: string;
   beforeEach(() => {

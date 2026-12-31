@@ -3,7 +3,7 @@ import { openDatabase } from '@unlisted/db';
 import {
   FakeClock,
   FakeTimers,
-  FakeUpstreamGateway,
+  FakeJobRepository,
   RecordingLogger,
   SequentialIdGenerator,
 } from '@unlisted/testing';
@@ -58,7 +58,8 @@ async function setup() {
       clock,
       logger,
       ids: new SequentialIdGenerator(),
-      upstream: new FakeUpstreamGateway(),
+      timers: new FakeTimers(),
+      jobRepository: new FakeJobRepository(),
       accessRepository: database.accessRepository,
       actorSource: { actorFor: () => Promise.resolve({ accountId: owner, role: 'user' }) },
     }),

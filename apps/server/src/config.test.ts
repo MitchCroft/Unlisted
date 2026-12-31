@@ -389,6 +389,7 @@ describe('[error-codes] a start with a wrong setting names its code', () => {
     ['START-08', 'a proxy by its name', { TRUSTED_PROXIES: 'proxy' }],
     ['START-08', 'a range from the middle', { TRUSTED_PROXIES: '10.0.0.1/8' }],
     ['START-08', 'a range that is everybody', { TRUSTED_PROXIES: '0.0.0.0/0' }],
+    ['JOB-06', 'a Python that is not a full path', { JOB_PYTHON: 'python3' }],
     ['START-22', 'an unknown word for the protection of jobs', { JOB_ISOLATION: 'off' }],
     [
       'START-23',
@@ -405,6 +406,64 @@ describe('[error-codes] a start with a wrong setting names its code', () => {
     expect(thrown).toMatchObject({ problemCode });
   });
 });
+
+describe('[upstream-version] the paths that jobs need', () => {
+  const settings = { ...base, SECRET_KEY: key };
+  const PATHS = [
+    ['JOB_PYTHON', 'jobPython', '/usr/bin/python3', 'file'],
+    ['UPSTREAM_FOLDER', 'upstreamFolder', '/opt/unlisted/upstream', 'folder'],
+    ['MAIL_CERTIFICATES', 'mailCertificates', '/etc/ssl/certs/ca-certificates.crt', 'file'],
+  ] as const;
+
+  it.each(PATHS)('has a default for %s, also when it is empty', (name, field, usual) => {
+    for (const value of [undefined, '', ' \n']) {
+      expect(loadConfig({ ...settings, [name]: value })[field]).toBe(usual);
+    }
+  });
+
+  it.each(PATHS)('takes a full path in %s', (name, field) => {
+    expect(loadConfig({ ...settings, [name]: '/made/up path' })[field]).toBe('/made/up path');
+    expect(loadConfig({ ...settings, [name]: ' /made-up\n' })[field]).toBe('/made-up');
+  });
+
+  // Jobs run in the folder of a person. Any other path would be looked for there.
+  it.each(
+    PATHS.flatMap(([name, , usual, what]) =>
+      ['made-up', './made-up', '../made-up', '~/made-up', '"/made-up"'].map(
+        (value) => [name, value, usual, what] as const,
+      ),
+    ),
+  )('stops the start when %s is %j', (name, value, usual, what) => {
+    expect(failure({ ...settings, [name]: value })).toMatchObject({
+      problemCode: 'JOB-06',
+      message:
+        `${name} must be the full path of a ${what}, from the first / on, such as ${usual}, ` +
+        'without quotes',
+    });
+  });
+});
+
+describe('[isolation-rule-5] what jobs get from the environment of the app', () => {
+  it('is only these four, so nothing else can be passed on by mistake', () => {
+    const all = { PATH: '/usr/bin', LANG: 'C.UTF-8', LC_ALL: 'C', TZ: 'UTC' };
+    const { inheritedByJobs } = loadConfig({
+      ...base,
+      SECRET_KEY: key,
+      DATABASE_URL: databaseAddress,
+      ...all,
+      PGPASSWORD: 'made-up',
+      LD_PRELOAD: 'made-up',
+    });
+    expect(inheritedByJobs).toEqual(all);
+  });
+
+  it('leaves out what is not set', () => {
+    const { inheritedByJobs } = loadConfig({ ...base, SECRET_KEY: key, TZ: undefined });
+    expect(Object.keys(inheritedByJobs)).toEqual([]);
+  });
+});
+
+const databaseAddress = 'postgres://app:made-up@db.example.org/unlisted';
 
 describe('[isolation-rule-5] JOB_ISOLATION', () => {
   const settings = { ...base, SECRET_KEY: key };

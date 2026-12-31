@@ -179,6 +179,11 @@ export const person = sqliteTable(
      * empties it: a person without it is given a new, empty folder, and brokers are written to again.
      */
     folderMadeAt: time('folder_made_at'),
+    /**
+     * The `profileVersion` that the letters in the folder have. Empty means that nobody knows. Only
+     * `FolderDetails` reads and changes it.
+     */
+    folderProfileVersion: integer('folder_profile_version'),
   },
   (table) => [index('person_owner_idx').on(table.ownerAccountId)],
 );

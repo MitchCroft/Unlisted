@@ -18,7 +18,7 @@ npx prettier --write packages/upstream-adapter/src/jurisdictions/jurisdictions.g
 Then compare the export with the real package, with networking removed (`unshare -rn` on Linux):
 
 ```
-UNLISTED_UPSTREAM_DIR=<upstream directory> unshare -rn npx vitest run packages/upstream-adapter/src/jurisdictions/live-upstream.test.ts
+UNLISTED_UPSTREAM_DIR=<upstream directory> unshare -rn npx vitest run packages/upstream-adapter/src/jurisdictions/*live-upstream.test.ts
 ```
 
 That test is skipped when the variable is not set, except in CI, which always runs it. It fails if this machine can reach another one. The generator gives upstream a made-up person and a temporary folder for each place, tells it a fixed date, and refuses every connection to another machine. It sends nothing.

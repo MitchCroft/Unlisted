@@ -15,7 +15,8 @@ import { ProblemError, asAccountId } from '@unlisted/core';
 import {
   FakeAccessRepository,
   FakeClock,
-  FakeUpstreamGateway,
+  FakeJobRepository,
+  FakeTimers,
   RecordingLogger,
   SequentialIdGenerator,
 } from '@unlisted/testing';
@@ -42,7 +43,8 @@ function setup(actorSource: ActorSource = nobodySignedIn, logger = new Recording
       clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
       logger,
       ids: new SequentialIdGenerator(),
-      upstream: new FakeUpstreamGateway(),
+      timers: new FakeTimers(),
+      jobRepository: new FakeJobRepository(),
       accessRepository: new FakeAccessRepository(),
       actorSource,
     }),
