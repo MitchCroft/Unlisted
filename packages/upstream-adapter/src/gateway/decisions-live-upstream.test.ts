@@ -453,7 +453,7 @@ describe
       const problemsIn = ({ entries }: RecordingLogger): unknown[] =>
         entries.filter(({ level }) => level !== 'info');
       const ONE_LETTER = { brokers: 'all', workContacts: false, letters: 1, forms: 0 } as const;
-      const WROTE_ONE = { letters: 1, forms: 0, reminders: 0 };
+      const WROTE_ONE = { letters: 1, forms: 0, reminders: 0, takenOut: 0 };
 
       describe.concurrent('[contract-tests] when the public registry never answers', () => {
         /** Upstream needs 7 seconds for the registry, where the gateway gives it 5 or 15. */
@@ -497,7 +497,7 @@ describe
               { brokers: 'all', workContacts: false, letters: 2, forms: 1 },
               NEVER_STOPS,
             ),
-          ).toEqual({ letters: 2, forms: 1, reminders: 1 });
+          ).toEqual({ letters: 2, forms: 1, reminders: 1, takenOut: 0 });
 
           const { requests, waiting } = await silent.readRecord(person);
           expect(requests.map(({ state }) => state)).toEqual(['sent', 'draft', 'draft', 'draft']);
@@ -583,6 +583,7 @@ describe
             expect(problemsIn(logger)).toEqual([]);
             expect(toolsIn(logger)).toEqual([
               'fdb_import_brokers',
+              'fdb_business',
               'fdb_write_letters',
               'fdb_chase',
             ]);

@@ -34,6 +34,14 @@ const requestsOf = async (
   personId: PersonId,
 ): Promise<readonly UpstreamRequest[]> => (await gateway.readRecord(personId)).requests;
 
+/** Chooses all brokers, and gives the requests to those that the test made and not the list. */
+async function requestsOfTheirOwn(harness: GatewayHarness): Promise<readonly UpstreamRequest[]> {
+  const { gateway, person } = harness;
+  await gateway.prepare(person, { ...EVERY_BROKER, forms: 0 }, NEVER_STOPS);
+  const requests = await requestsOf(harness, person);
+  return requests.filter(({ brokerName }) => brokerName.includes('Synthetic'));
+}
+
 /** What somebody chose decides who is written to, each time that letters are prepared or sent. */
 export function describeChosenCompaniesContract(create: CreateGatewayHarness): void {
   describe('[contract-tests] which companies get a letter', () => {
@@ -162,8 +170,7 @@ export function describeChosenCompaniesContract(create: CreateGatewayHarness): v
         { ref: went.ref, kind: 'reminder' },
       ]);
 
-      await harness.writeLetters();
-      const requests = await requestsOf(harness, person);
+      const requests = await requestsOfTheirOwn(harness);
       expect(requests.map(({ brokerName }) => brokerName)).toEqual([
         went.brokerName,
         waits.brokerName,
@@ -204,11 +211,9 @@ export function describeChosenCompaniesContract(create: CreateGatewayHarness): v
       expect(await gateway.prepare(person, none, NEVER_STOPS)).toEqual({ ...NOTHING, takenOut: 2 });
       expect(await requestsOf(harness, person)).toEqual([]);
 
-      await harness.writeLetters();
+      const requests = await requestsOfTheirOwn(harness);
       // Upstream goes by a part of the name, so Bravo Synthetic cannot come back alone.
-      expect((await requestsOf(harness, person)).map(({ brokerName }) => brokerName)).toEqual([
-        'Alpha Synthetic',
-      ]);
+      expect(requests.map(({ brokerName }) => brokerName)).toEqual(['Alpha Synthetic']);
     });
   });
 

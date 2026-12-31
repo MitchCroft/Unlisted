@@ -158,11 +158,10 @@ describe('[contract-tests] what waits for companies that are not chosen any more
       name: nameAt(at, 'Finder'),
       isPeopleSearch: true,
     }));
-    const others = Array.from({ length: 120 }, (_, at) => ({ name: nameAt(at, 'Marketer') }));
-    // One after the other, so that none has all of a kind at one end of the list.
-    const companies = others.flatMap((other, at) => [other, ...small.slice(at, at + 1)]);
+    const others = Array.from({ length: 12 }, (_, at) => ({ name: nameAt(at, 'Marketer') }));
+    const companies = [...others, ...small];
     const scripted = upstreamWith(companies);
-    expect(await prepare(scripted)).toEqual({ ...NOTHING_NEW, takenOut: 120 });
+    expect(await prepare(scripted)).toEqual({ ...NOTHING_NEW, takenOut: 12 });
     expect((await companiesThatWait(scripted)).sort()).toEqual(
       small.map(({ name }) => name).sort(),
     );

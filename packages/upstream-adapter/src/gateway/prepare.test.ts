@@ -71,9 +71,12 @@ describe('[job-cycle] prepare', () => {
   });
 
   it('stops at the numbers it was given, and passes on which brokers', async () => {
-    const upstream = writingFor({ letters: 2_000, forms: 2_000 });
-    // Nothing waits, so nothing can be taken out.
-    upstream.edit((state) => Object.assign(state, { requests: {}, mail: [] }));
+    // What waits in the recorded folder is for one of these too.
+    const requests = [{ ref: 'req-c6348835' }, OLD_FORM];
+    const upstream = writingFor(
+      { letters: 2_000, forms: 2_000 },
+      { fdb_find_brokers: answers({ matching: 1, brokers: [{ requests }] }) },
+    );
     expect(
       await upstream.gateway.prepare(
         person,

@@ -140,7 +140,7 @@ export class ScriptedUpstream {
   ): ToolResult | Promise<ToolResult> {
     this.calls.push([tool, args]);
     this.timeouts.set(tool, options?.timeoutMs);
-    const tools = { fdb_business: DOES_AS_TOLD, ...this.tools };
+    const tools: Readonly<Record<string, Answers>> = { fdb_business: DOES_AS_TOLD, ...this.tools };
     return tools[tool]?.(args, this) ?? { ok: true, value: {} };
   }
 }

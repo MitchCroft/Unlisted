@@ -37,8 +37,14 @@ export interface UpstreamGateway {
    */
   setProfile(personId: PersonId, profile: PersonProfile, stop: StopSignal): Promise<void>;
   /**
-   * Refreshes the broker list and writes the next letters, forms and reminders. Never sends. When it
-   * fails, what it wrote until then waits like the rest, and the next time goes on from there.
+   * Refreshes the broker list, takes out what waits for companies that are not chosen any more, and
+   * writes the next letters, forms and reminders. Never sends. When it fails, what it did until then
+   * stays, and the next time goes on from there.
+   *
+   * Taken out are first letters and forms of which nothing went. A company that got one keeps its request,
+   * with every answer and reminder. One whose letter was taken out gets a new one once it is chosen again,
+   * with one exception: when the person left out another company with this one's name in its own, both
+   * stay left out, because upstream could only take back both.
    */
   prepare(personId: PersonId, what: PrepareOptions, stop: StopSignal): Promise<PrepareResult>;
   /**
@@ -80,6 +86,8 @@ export interface UpstreamGateway {
    * Before the first letter it asks the mail server whether it takes this person, and sends nothing
    * after a "no", or when it cannot tell. `sendAllTheSame` leaves the question out.
    *
+   * Nothing goes either while a first letter waits for a company that is not `chosen`.
+   *
    * Throws only when no letter was tried. After that, whatever goes wrong is part of the result, also
    * when the person's folder or record is gone since.
    */
@@ -116,20 +124,34 @@ export interface PersonProfile {
   readonly place: string;
 }
 
-export interface PrepareOptions {
+/**
+ * Which companies get a first letter. Take it from the person at the moment when a job runs, with
+ * `chosenCompanies`, and never from the job: somebody may have gone back to fewer while it waited.
+ */
+export interface ChosenCompanies {
   /** `people-search` is the small set to start with: sites that show people's details to anyone. */
   readonly brokers: 'people-search' | 'all';
+  /**
+   * Whether those are written to as well that sell the contact details of people at work. With
+   * `people-search`, this adds nobody.
+   */
+  readonly workContacts: boolean;
+}
+
+export interface PrepareOptions extends ChosenCompanies {
   /** At most this many new first letters. */
   readonly letters?: number;
   /** At most this many new forms. */
   readonly forms?: number;
 }
 
-/** How many of each were written. */
 export interface PrepareResult {
+  /** How many of each were written. */
   readonly letters: number;
   readonly forms: number;
   readonly reminders: number;
+  /** How many first letters and forms were taken out, because their company is not chosen any more. */
+  readonly takenOut: number;
 }
 
 /** Names one letter of a person. No two that wait have the same one. */
@@ -346,6 +368,8 @@ export interface SendOptions {
    * one of these changed, nothing is sent.
    */
   readonly approved: readonly WaitingLetter[];
+  /** Nothing goes while a first letter waits for a company that is not one of these. */
+  readonly chosen: ChosenCompanies;
   /**
    * Whether the person agreed that first letters may go to companies that do not have them yet.
    * Without it, nothing goes while a first letter waits, not even a follow-up. One that is
@@ -508,6 +532,11 @@ export type MailProblem =
   | 'disk-full'
   /** What waits is not what the person agreed to. Nothing more was tried. */
   | 'letters-changed'
+  /**
+   * A first letter waits for a company that is not chosen any more, although the person agreed to it
+   * before. Nothing went. The next `prepare` takes it out, and then the person looks at what is left.
+   */
+  | 'not-chosen'
   /**
    * Upstream did not get to the end of the mailbox: it was over the time limit, or ended with an error
    * of its own. As with every other reason, only a person starts it again.
