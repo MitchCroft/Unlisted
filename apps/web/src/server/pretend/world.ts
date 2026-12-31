@@ -1,0 +1,414 @@
+import type {
+  ChannelAnswer,
+  ConsentAnswer,
+  LetterName,
+  MailboxAnswer,
+  MessageAnswer,
+  NamedLetter,
+  PersonAnswer,
+  PlacesAnswer,
+  ReplyAnswer,
+  RequestAnswer,
+  RequestLine,
+  RunAnswer,
+  Sending,
+  SentLine,
+  StatusView,
+  WaitingLetterAnswer,
+  WhatToDo,
+} from '@unlisted/core';
+
+/** Everybody and everything here is made up. */
+export const ZOE = '3f0c1b52-7d7e-4a55-9a0e-1c2d3e4f5a6b';
+export const BEN = '8a1d2c63-1b2c-4d3e-8f90-2d3e4f5a6b7c';
+export const NOW = '2026-12-31T09:30:00.000Z';
+const day = (number: number): string => `2026-12-${String(number).padStart(2, '0')}T10:00:00.000Z`;
+
+type Changeable<T> = { -readonly [K in keyof T]: T[K] };
+
+/** What the pretend server knows of one person. */
+export interface PersonWorld {
+  person: Changeable<PersonAnswer>;
+  consents: readonly ConsentAnswer[];
+  mailbox: MailboxAnswer;
+  /** Goes up whenever the list of letters is another one. */
+  listVersion: number;
+  letters: readonly WaitingLetterAnswer[];
+  sending: Sending;
+  sent: readonly SentLine[];
+  requests: readonly RequestAnswer[];
+  replies: readonly ReplyAnswer[];
+  runs: readonly RunAnswer[];
+}
+
+const COMPANIES = [
+  'Example People Search',
+  'Sample Directory',
+  'Made-up Data',
+  'Placeholder Records',
+  'Northern Example Lists',
+  'Test Address Book',
+  'Specimen Contacts',
+  'Imaginary Background Checks',
+  'Example Phone Pages',
+  'Unknown Example',
+] as const;
+
+/** One request for each list, and for each thing that somebody can be asked to do. */
+const SHOWN: readonly (readonly [WhatToDo | undefined, StatusView])[] = [
+  ['check-letter', mapped('needs_you', 'Draft ready')],
+  ['send-by-hand', mapped('needs_you', 'Draft ready', 'You have to send it yourself.')],
+  ['fill-in-form', mapped('needs_you', 'Form needed')],
+  ['identity', mapped('needs_escalation', 'Their only form demands ID')],
+  ['details', mapped('needs_you', 'Answer drafted')],
+  ['read-reply', mapped('waiting_on_broker', 'Sent and waiting', 'Somebody has to read a reply.')],
+  ['complain', mapped('needs_escalation', 'No result after the reminder')],
+  [undefined, mapped('they_say_resolved', 'They say deleted')],
+  [undefined, mapped('closed', 'Your letter could not be delivered')],
+  ['look', { kind: 'unmapped', upstreamState: 'a_new_state' }],
+];
+
+function mapped(
+  bucket: Extract<StatusView, { kind: 'mapped' }>['bucket'],
+  label: string,
+  note?: string,
+): StatusView {
+  return { kind: 'mapped', bucket, label, ...(note === undefined ? {} : { note }) };
+}
+
+const refOf = (at: number): string => `req-0000000${String(at)}`;
+const company = (at: number): string => COMPANIES[at] ?? 'Another Example';
+
+const waitingLetter = (
+  at: number,
+  more: Partial<WaitingLetterAnswer> = {},
+): WaitingLetterAnswer => ({
+  ref: refOf(at),
+  company: company(at),
+  kind: 'first-letter',
+  to: `privacy${String(at)}@example.org`,
+  subject: 'Request to delete my personal data',
+  text: `To ${company(at)},\n\nPlease delete what you hold about me.\n\nZoe Example`,
+  law: 'UK GDPR',
+  byHandOnly: false,
+  isChosen: true,
+  fingerprint: `letter-${String(at)}`,
+  wentAlready: undefined,
+  ...more,
+});
+
+const LETTERS = [
+  waitingLetter(0),
+  waitingLetter(1, { byHandOnly: true }),
+  waitingLetter(4, { kind: 'answer', followUp: 'answer-1' }),
+  waitingLetter(6, { wentAlready: { at: day(3) } }),
+];
+
+const REPLIES: readonly ReplyAnswer[] = [
+  {
+    id: 'reply-1',
+    ref: refOf(5),
+    company: company(5),
+    receivedAt: day(20),
+    kind: 'unclear',
+    isRead: false,
+    waitsToBeRead: true,
+    text: 'kept',
+    content: {
+      sender: 'Test Address Book <privacy5@example.org>',
+      subject: 'About your request',
+      text: 'We have looked at your request. See http://example.org/made-up for more.',
+      isCut: false,
+      hasAttachments: true,
+    },
+    answerToSendByHand: undefined,
+  },
+  {
+    id: 'reply-2',
+    ref: refOf(7),
+    company: company(7),
+    receivedAt: day(18),
+    kind: 'done',
+    isRead: true,
+    waitsToBeRead: false,
+    text: 'not-fetched',
+    content: undefined,
+    answerToSendByHand: undefined,
+  },
+];
+
+function requestAt(at: number): RequestAnswer {
+  const [toDo, status] = SHOWN[at] ?? [undefined, mapped('closed', 'Closed')];
+  const sentAt = at < 3 ? undefined : day(at);
+  const waiting = LETTERS.filter(({ ref }) => ref === refOf(at));
+  const letter = { ...waitingLetter(at), kind: 'first-letter' } as const;
+  return {
+    ref: refOf(at),
+    company: company(at),
+    status,
+    toDo,
+    via: at === 2 || at === 3 ? 'form' : 'email',
+    sentAt,
+    answeredAt: REPLIES.find(({ ref }) => ref === refOf(at))?.receivedAt,
+    remindedAt: at === 6 ? day(8) : undefined,
+    next:
+      at === 5
+        ? { what: 'reminder', at: '2027-01-06T10:00:00.000Z' }
+        : at === 6
+          ? { what: 'complain', at: day(22) }
+          : undefined,
+    timeline: [
+      { kind: 'note', at: day(1), text: 'drafted' },
+      ...(sentAt === undefined
+        ? []
+        : [
+            at === 3
+              ? ({
+                  kind: 'form',
+                  at: sentAt,
+                  text: 'Please delete what you hold about me.',
+                } as const)
+              : ({ kind: 'letter', at: sentAt, letter } as const),
+          ]),
+      ...REPLIES.filter(({ ref }) => ref === refOf(at)).map(
+        ({ content: _, answerToSendByHand: __, ...reply }) =>
+          ({ kind: 'reply', at: reply.receivedAt, reply }) as const,
+      ),
+    ],
+    waiting,
+    damagedLetters: 0,
+    form:
+      at === 2
+        ? {
+            fingerprint: 'form-1',
+            page: 'https://example.org/made-up-form',
+            enter: [{ label: 'Name', value: 'Zoe Example' }],
+            asksFor: 'your name',
+            text: 'Please delete what you hold about me.',
+            canDemandId: true,
+          }
+        : undefined,
+    expert: { state: 'made_up', law: 'uk_gdpr', theirRef: undefined, bouncedTo: undefined },
+  };
+}
+
+const zoe = (): PersonWorld => ({
+  person: {
+    id: ZOE,
+    displayName: 'Zoe Example',
+    mayDo: 'everything',
+    setUp: 'none',
+    hasConsent: true,
+    needsYou: 7,
+    details: {
+      name: 'Zoe Example',
+      email: 'zoe@example.org',
+      city: 'York',
+      country: 'United Kingdom',
+      place: 'uk',
+    },
+    detailsVersion: 3,
+    startingSet: 'people-search',
+    workContacts: false,
+    hasLetters: true,
+    replyTexts: 'read-by-the-app',
+  },
+  consents: [
+    {
+      givenBy: 'Zoe',
+      givenAt: day(1),
+      givenFor: 'self',
+      wording: 'I agree that Unlisted writes to companies in my name.',
+      takenBack: undefined,
+    },
+  ],
+  mailbox: {
+    state: 'saved',
+    settings: {
+      username: 'zoe@example.org',
+      sending: { host: 'smtp.example.org', port: 465, security: 'ssl' },
+      reading: { host: 'imap.example.org', port: 993, security: 'ssl' },
+    },
+    test: { state: 'passed', at: day(1) },
+  },
+  listVersion: 1,
+  letters: LETTERS,
+  sending: { state: 'none' },
+  sent: [3, 5, 6, 7, 8].reverse().map((at) => ({
+    ref: refOf(at),
+    company: company(at),
+    at: day(at),
+    kind: 'first-letter',
+    how: at === 3 ? 'form' : 'mail',
+  })),
+  requests: COMPANIES.map((_, at) => requestAt(at)),
+  replies: REPLIES,
+  runs: [run('run-2', 'read_replies', day(20)), run('run-1', 'prepare', day(1))],
+});
+
+/** Somebody who has only been added. The account helps them, and may not do everything. */
+const ben = (): PersonWorld => ({
+  ...newPerson(BEN, 'Ben Example'),
+  person: { ...newPerson(BEN, 'Ben Example').person, mayDo: 'manage' },
+});
+
+export function newPerson(id: string, displayName: string): PersonWorld {
+  return {
+    person: {
+      id,
+      displayName,
+      mayDo: 'everything',
+      setUp: 'details',
+      hasConsent: false,
+      needsYou: 0,
+      details: undefined,
+      detailsVersion: 0,
+      startingSet: 'people-search',
+      workContacts: false,
+      hasLetters: true,
+      replyTexts: 'read-by-the-app',
+    },
+    consents: [],
+    mailbox: { state: 'none', settings: undefined, test: { state: 'never' } },
+    listVersion: 1,
+    letters: [],
+    sending: { state: 'none' },
+    sent: [],
+    requests: [],
+    replies: [],
+    runs: [],
+  };
+}
+
+export function run(id: string, kind: RunAnswer['kind'], at = NOW): RunAnswer {
+  return {
+    id,
+    kind,
+    state: 'done',
+    at,
+    outcome: 'Everything went as it should.',
+    problemCode: undefined,
+    needs: undefined,
+  };
+}
+
+export const lineOf = ({
+  ref,
+  company: name,
+  status,
+  toDo,
+  via,
+  sentAt,
+  answeredAt,
+  remindedAt,
+  next,
+}: RequestAnswer): RequestLine => ({
+  ref,
+  company: name,
+  status,
+  toDo,
+  via,
+  sentAt,
+  answeredAt,
+  remindedAt,
+  next,
+});
+
+export const sameLetter = (some: LetterName, other: LetterName): boolean =>
+  some.ref === other.ref && some.followUp === other.followUp;
+
+export const nameOf = ({ ref, followUp, company: name }: NamedLetter): NamedLetter => ({
+  ref,
+  company: name,
+  ...(followUp === undefined ? {} : { followUp }),
+});
+
+export const PLACES: PlacesAnswer = {
+  places: [
+    {
+      place: 'uk',
+      name: 'United Kingdom',
+      countries: ['GB'],
+      hasLetters: true,
+      law: { name: 'UK GDPR', regulator: 'the ICO', complain: 'Write to the ICO.' },
+      reminderAfterDays: 30,
+      localCompanies: { byEmail: 4, byForm: 1 },
+      companies: { peopleSearch: 12, all: 90, allWithWorkContacts: 98 },
+    },
+    {
+      place: 'china',
+      name: 'China',
+      countries: ['CN'],
+      hasLetters: false,
+      law: undefined,
+      reminderAfterDays: 30,
+      localCompanies: { byEmail: 0, byForm: 0 },
+      companies: { peopleSearch: 0, all: 0, allWithWorkContacts: 0 },
+    },
+  ],
+  countries: [
+    { code: 'GB', name: 'United Kingdom', otherNames: ['uk'] },
+    { code: 'CN', name: 'China', otherNames: [] },
+  ],
+  regions: [],
+};
+
+const messages = (): readonly MessageAnswer[] =>
+  (
+    [
+      ['action_needed', 'warning', 5, 'unclear', false],
+      ['letters_ready', 'info', 0, 'firstLetters', false],
+      ['reply_received', 'info', 7, 'requests', true],
+    ] as const
+  ).map(([kind, severity, at, about, isRead], index) => ({
+    id: `message-${String(index + 1)}`,
+    personId: ZOE,
+    personName: 'Zoe Example',
+    kind,
+    severity,
+    at: day(20 - index),
+    isRead,
+    requests: [{ ref: refOf(at), company: company(at), about, isOpen: !isRead }],
+  }));
+
+const channels = (): readonly ChannelAnswer[] => [
+  {
+    id: 'channel-1',
+    kind: 'ntfy',
+    isEnabled: true,
+    kinds: ['action_needed'],
+    server: 'https://ntfy.example.org',
+    topic: 'made-up-topic',
+    signsIn: true,
+    failure: { at: day(19), problem: 'not-reached' },
+  },
+];
+
+/** All that the pretend server knows. It is gone with the page. A test may change anything in it. */
+export class World {
+  signedIn = true;
+  needsFirstAdmin = false;
+  displayName = 'Zoe';
+  readonly people = new Map([
+    [ZOE, zoe()],
+    [BEN, ben()],
+  ]);
+  messages = messages();
+  channels = channels();
+  private count = 0;
+
+  /** The ntfy server of the app. */
+  appServer: string | undefined = 'https://ntfy.example.org';
+
+  /** The person, who has to be there: a test asks for somebody whom it knows. */
+  of(id: string): PersonWorld {
+    const found = this.people.get(id);
+    if (found === undefined) throw new Error('There is no such made-up person');
+    return found;
+  }
+
+  newId(what: string): string {
+    this.count += 1;
+    return `${what}-new-${String(this.count)}`;
+  }
+}
