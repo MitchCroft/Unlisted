@@ -1,0 +1,144 @@
+import {
+  asAccountId,
+  type AccountId,
+  type PersonPermission,
+  type PersonRight,
+} from '@unlisted/core';
+
+/** Who sends the requests of the access matrix, and whom they are about. All data is synthetic. */
+
+/** What an address or a body can name, by the names that it has in the addresses of the app. */
+export interface Things {
+  readonly personId: string;
+  readonly ref: string;
+  readonly replyId: string;
+  readonly messageId: string;
+  readonly channelId: string;
+  readonly jobId: string;
+  readonly connectionId: string;
+}
+
+/** Ids that nothing has. */
+export const NOTHING: Things = {
+  personId: 'ffffffff-0000-4000-8000-000000000001',
+  ref: 'req-ffffffff',
+  replyId: 'ffffffff-0000-4000-8000-000000000003',
+  messageId: 'ffffffff-0000-4000-8000-000000000004',
+  channelId: 'ffffffff-0000-4000-8000-000000000005',
+  jobId: 'ffffffff-0000-4000-8000-000000000006',
+  connectionId: 'ffffffff-0000-4000-8000-000000000007',
+};
+
+/** What tells that an answer or a row is about somebody: a mark in each of their texts, and their ids. */
+export interface Marks {
+  /** The person, and all that belongs to them. */
+  readonly person: readonly [mark: string, ...ids: string[]];
+  /** The account that owns the person. */
+  readonly account: readonly [mark: string, ...ids: string[]];
+  /** What the account has for itself, and shares with no helper. */
+  readonly channel: readonly [mark: string, ...ids: string[]];
+  /** Passwords and keys. They go in, and never come out again. */
+  readonly secret: readonly [mark: string];
+}
+
+/** A person, the account that owns them, and all that is stored about both. */
+export interface Household {
+  readonly name: string;
+  readonly accountId: AccountId;
+  readonly things: Things;
+  readonly marks: Marks;
+}
+
+function household(name: string, digit: string): Household {
+  const id = (number: number): string =>
+    `${digit.repeat(8)}-0000-4000-8000-00000000000${String(number)}`;
+  const ofPerson = {
+    personId: id(1),
+    ref: `req-${digit.repeat(8)}`,
+    replyId: id(3),
+    messageId: id(4),
+    jobId: id(6),
+    connectionId: id(7),
+  };
+  const [channelId, accountId] = [id(5), asAccountId(id(8))];
+  return {
+    name,
+    accountId,
+    things: { ...ofPerson, channelId },
+    marks: {
+      person: [`mark-of-person-${name}`, ...Object.values(ofPerson)],
+      account: [`mark-of-account-${name}`, accountId],
+      channel: [`mark-of-channel-${name}`, channelId],
+      secret: [`mark-of-secret-${name}`],
+    },
+  };
+}
+
+/** The requests of the matrix are about her and what is hers. */
+export const ANN = household('ann', 'a');
+export const BEN = household('ben', 'b');
+
+/** Somebody who sends a request. */
+export type Caller = {
+  /** For the message of a test that fails. */
+  readonly name: string;
+  /** Each has an IP address of their own, because the server counts the tries of each. */
+  readonly from: string;
+} & (
+  | { readonly kind: 'nobody' }
+  | { readonly kind: 'owner' | 'other' | 'admin'; readonly accountId: AccountId }
+  | {
+      readonly kind: 'helper';
+      readonly accountId: AccountId;
+      readonly right: PersonRight;
+      readonly permissions: readonly PersonPermission[];
+    }
+);
+
+/** The next two do not compile when one is missing. So a new permission gets its helpers. */
+const RIGHTS = Object.keys({ view: 0, manage: 0 } satisfies Record<
+  PersonRight,
+  0
+>) as PersonRight[];
+const PERMISSIONS = Object.keys({
+  'take-back-consent': 0,
+} satisfies Record<PersonPermission, 0>) as PersonPermission[];
+
+/** Every choice of these, from none to all. */
+const choicesOf = <T>(all: readonly T[]): readonly (readonly T[])[] =>
+  all.reduce<readonly (readonly T[])[]>(
+    (choices, one) => [...choices, ...choices.map((choice) => [...choice, one])],
+    [[]],
+  );
+
+const otherAccount = (number: number): AccountId =>
+  asAccountId(`cccccccc-0000-4000-8000-${String(number).padStart(12, '0')}`);
+
+/** Ann is shared with each of them, with another choice of what they may do. */
+export const HELPERS = RIGHTS.flatMap((right) =>
+  choicesOf(PERMISSIONS).map((permissions) => ({ right, permissions })),
+).map(({ right, permissions }, index) => ({
+  kind: 'helper' as const,
+  name: `a helper of Ann with "${[right, ...permissions].join('" and "')}"`,
+  accountId: otherAccount(index + 1),
+  right,
+  permissions,
+}));
+
+export const CALLERS: readonly Caller[] = [
+  { kind: 'nobody' as const, name: 'somebody who is not signed in' },
+  { kind: 'owner' as const, name: 'Ann', accountId: ANN.accountId },
+  ...HELPERS,
+  { kind: 'other' as const, name: 'Ben, with whom Ann is not shared', accountId: BEN.accountId },
+  {
+    kind: 'admin' as const,
+    name: 'an admin with whom Ann is not shared',
+    accountId: otherAccount(0),
+  },
+].map((caller, index) => ({ ...caller, from: `192.0.2.${String(index + 1)}` }));
+
+/** What this account signs in with. */
+export const emailOf = (accountId: AccountId): string => {
+  const its = [ANN, BEN].find((one) => one.accountId === accountId);
+  return `${its?.marks.account[0] ?? `account-${accountId}`}@example.org`;
+};
