@@ -11,7 +11,7 @@ import { isRecord, isString, isStrings, own, type JsonRecord } from '../state/js
 import { unexpected } from './decisions-refusal.js';
 import { toReply } from './decisions-replies.js';
 import { requireRecord } from './decisions-upstream.js';
-import { MailStop, readingFailure } from './failures.js';
+import { isBusy, MailStop, readingFailure } from './failures.js';
 import type { PersonJob } from './job.js';
 import { beginWithMail, confirm, isToldToStop, MailLog } from './mail-job.js';
 import { copyRecord, settleCopy, type Settled } from './record-copy.js';
@@ -49,6 +49,8 @@ export async function readReplies(
     copied?: true;
     /** The record as it was right before upstream opened the mailbox. None when it was not called for that. */
     record?: UpstreamRecord;
+    /** Upstream may have saved what it read, as far as anybody knows. */
+    maySave?: boolean;
   } = {};
   let thrown: { readonly error: unknown } | undefined;
   let answer: Answer | undefined;
@@ -63,8 +65,11 @@ export async function readReplies(
       await confirm(hold);
       const onStart = (): void => {
         begun.record = record;
+        begun.maySave = true;
       };
-      const result = await upstream.callTool(TOOL, {}, { timeoutMs: TIME_LIMIT_MS, onStart });
+      const options = { timeoutMs: TIME_LIMIT_MS, onStart, hasCopy: true };
+      const result = await upstream.callTool(TOOL, {}, options);
+      if (isBusy(result)) begun.maySave = false;
       if (!result.ok) throw new MailStop(readingFailure(result.reason));
       return toAnswer(result.value);
     });
@@ -73,7 +78,10 @@ export async function readReplies(
   }
   // Upstream's process has ended, whatever became of its answer.
   const { insteadOf, failed }: Settled = begun.copied
-    ? await settleCopy(job.folder, job.logger, { wasCalled: begun.record !== undefined })
+    ? await settleCopy(job.folder, job.logger, {
+        maySave: begun.maySave === true,
+        before: begun.record?.fingerprint,
+      })
     : {};
   if (thrown !== undefined) {
     const { error } = thrown;
@@ -110,6 +118,11 @@ export async function readReplies(
       log.add(error);
       stopped ??= 'interrupted';
     }
+  }
+  if (failed !== undefined && failed.problem !== 'disk') {
+    // It can be news: something else can have changed the folder after upstream had answered.
+    log.add(failed);
+    stopped ??= 'interrupted';
   }
   // Without an answer, there is no more to say about the other mail than how much it is.
   const neverNamed = Math.max(0, changes.mailRead - changes.replies.length);

@@ -1,4 +1,5 @@
 import type { MailProblem } from '@unlisted/core';
+import type { ToolResult } from '../mcp/index.js';
 
 /** Why sending or reading mail stopped, for the result and for the log. */
 export interface MailFailure {
@@ -156,6 +157,10 @@ const READING: readonly Row[] = [
   [/^(?:The (?:read|write) operation|cannot read from) timed out/, 'server-unreachable', LOST],
   [NO_ROOM, 'disk-full', DISK],
 ];
+
+/** Upstream waited for another run of it, and did nothing. */
+export const isBusy = (result: ToolResult): boolean =>
+  !result.ok && readingFailure(result.reason).stopped === 'busy';
 
 /** What it means that `fdb_check_inbox` did not get to the end. */
 export function readingFailure(reason: string): MailFailure {

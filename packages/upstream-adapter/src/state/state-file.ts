@@ -6,6 +6,8 @@ import { DamagedStateError } from './errors.js';
 
 /** The name of upstream's record in a person's folder. */
 export const STATE_FILE = 'state.json';
+/** The record that upstream replaced last. With each save, it writes this one first. */
+export const REPLACED_FILE = 'state.bak';
 
 /**
  * A record with a request for each of the 743 brokers on the list that a person can write to, all of
@@ -33,7 +35,7 @@ export const MOST_PARTS = 500_000;
  */
 export async function readStateFile(home: string): Promise<Buffer | undefined> {
   const file = join(home, STATE_FILE);
-  const copy = join(home, 'state.bak');
+  const copy = join(home, REPLACED_FILE);
   // Upstream keeps the copy from its second save on, and never takes the record away. The second try
   // is for a job that made both files in between.
   for (let attempt = 1; attempt <= 2; attempt += 1) {
