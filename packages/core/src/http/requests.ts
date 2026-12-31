@@ -1,0 +1,187 @@
+import type { JobKind, JobState } from '../jobs/job.js';
+import type { WaitingForm } from '../ports/upstream.js';
+import type { ProblemCode } from '../problems/problems.js';
+import type { RecordProblem } from '../record-check/index.js';
+import type { RequestSummary } from '../requests/request.js';
+import type { Bucket, StatusView } from '../status/status-mapping.js';
+import type { NamedLetter, SentLetterAnswer, WaitingLetterAnswer } from './letters.js';
+import type { ReplyLine } from './replies.js';
+import { route, type IsoTime } from './route.js';
+import { object, oneOf, optional, text } from './shape.js';
+
+/** What a request asks somebody to do, so that a press leads right there. */
+export type WhatToDo =
+  | 'check-letter'
+  | 'send-by-hand'
+  | 'fill-in-form'
+  | 'identity'
+  | 'details'
+  | 'read-reply'
+  | 'complain'
+  | 'look';
+
+export interface RequestLine {
+  readonly ref: string;
+  readonly company: string;
+  readonly status: StatusView;
+  /** Undefined when nobody has to do anything. */
+  readonly toDo: WhatToDo | undefined;
+  readonly via: RequestSummary['via'];
+  readonly sentAt: IsoTime | undefined;
+  /** When the newest reply came. */
+  readonly answeredAt: IsoTime | undefined;
+  /** When the reminder went. */
+  readonly remindedAt: IsoTime | undefined;
+  /** What comes next, and when. `complain` is for the person: the time after the reminder is over then. */
+  readonly next:
+    { readonly what: 'reminder' | 'final-notice' | 'complain'; readonly at: IsoTime } | undefined;
+}
+
+export type RunNeeds =
+  /** A pasted reply can belong to several requests, or names others than the one it was pasted beside. */
+  | { readonly reason: 'which-request'; readonly refs: readonly string[] }
+  /** The letter of the request still waits. If the person sent it, they say so first. */
+  | { readonly reason: 'still-waits' }
+  /** These could not be set aside, because they changed or wait no longer. */
+  | { readonly reason: 'letters-stayed'; readonly letters: readonly NamedLetter[] };
+
+/**
+ * Something that the app did, or is doing. The removal tool takes its time, so what makes it work answers
+ * with this at once, and the page asks for `runs` until it has ended.
+ */
+export interface RunAnswer {
+  readonly id: string;
+  readonly kind: JobKind;
+  readonly state: JobState;
+  /** When it ended, or began, or was asked for: the last of them that has happened. */
+  readonly at: IsoTime;
+  /** In a sentence, without anything of the company or of the mail. Undefined until it has ended. */
+  readonly outcome: string | undefined;
+  readonly problemCode: ProblemCode | undefined;
+  /** Why it changed nothing, or not all of it, and what the person has to say first. */
+  readonly needs: RunNeeds | undefined;
+}
+
+/** Why nothing goes on for a person, the first thing to repair first. */
+export type Stuck =
+  | 'no-details'
+  | 'no-consent'
+  /** No letters can be written yet for where they live. */
+  | 'no-letters-here'
+  | 'no-mailbox'
+  | 'mailbox-refused'
+  | 'reconnect-mailbox'
+  /** Somebody has to say what became of letters. */
+  | 'open-question'
+  /** Mail in the mailbox stops the look for replies. See RECORD-01. */
+  | 'mailbox-stops-reading'
+  | 'on-hold';
+
+/** The work for a person stopped, because their folder is not the one that the last work left. */
+export interface Hold {
+  readonly why: RecordProblem;
+  /** Undefined when nobody knows. */
+  readonly since: IsoTime | undefined;
+  /** False: the person has to tell an admin. */
+  readonly adminsWereTold: boolean;
+}
+
+export interface Overview {
+  /** When the app last read what is below. Undefined before the first time. */
+  readonly readAt: IsoTime | undefined;
+  readonly counts: Readonly<Record<Bucket, number>>;
+  /** Requests in a state that this version does not know. */
+  readonly unknown: number;
+  /** The most urgent first. */
+  readonly toDo: readonly RequestLine[];
+  /** What comes next by itself, the soonest first. */
+  readonly next: readonly RequestLine[];
+  readonly running: RunAnswer | undefined;
+  readonly stuck: Stuck | undefined;
+  /** With `on-hold`. */
+  readonly hold: Hold | undefined;
+  /** What is stored and cannot be read. It is in none of the numbers. */
+  readonly damaged: number;
+}
+
+export interface RequestsAnswer {
+  readonly requests: readonly RequestLine[];
+  /** Without the filters. */
+  readonly total: number;
+  readonly damaged: number;
+  readonly readAt: IsoTime | undefined;
+}
+
+/** One list, the oldest first. A reply that is in the history and in the mailbox is there once. */
+export type TimelineEntry =
+  /** A line of the removal tool, as it wrote it. Show it as plain text. */
+  | { readonly kind: 'note'; readonly at: IsoTime | undefined; readonly text: string }
+  | { readonly kind: 'letter'; readonly at: IsoTime | undefined; readonly letter: SentLetterAnswer }
+  /** The person submitted it. The text is what they were given to paste, if it is kept. */
+  | { readonly kind: 'form'; readonly at: IsoTime | undefined; readonly text: string | undefined }
+  | { readonly kind: 'reply'; readonly at: IsoTime; readonly reply: ReplyLine };
+
+export interface RequestAnswer extends RequestLine {
+  readonly timeline: readonly TimelineEntry[];
+  readonly waiting: readonly WaitingLetterAnswer[];
+  /** Letters that are there and cannot be read. */
+  readonly damagedLetters: number;
+  readonly form: FormAnswer | undefined;
+  /** Only for the part that is closed until somebody opens it. */
+  readonly expert: {
+    readonly state: string;
+    readonly law: string | undefined;
+    readonly theirRef: string | undefined;
+    readonly bouncedTo: string | undefined;
+  };
+}
+
+/** A form that the person fills in. Everything in it is plain text, the address of the page too. */
+export interface FormAnswer extends Pick<WaitingForm, 'page' | 'asksFor' | 'instructions'> {
+  /** Of exactly this form. Send it back to say which one was on the screen. */
+  readonly fingerprint: string;
+  readonly enter: readonly { readonly label: string; readonly value: string }[];
+  /** The text to paste. */
+  readonly text: string | undefined;
+  /** False when "it demands an identity document" was said already: a second time ends the request. */
+  readonly canDemandId: boolean;
+}
+
+export const requestRoutes = {
+  overview: route<Overview>()({
+    method: 'GET',
+    url: '/api/people/:personId/overview',
+    access: { person: 'view' },
+  }),
+  /** All that fit, without pages: one person has some hundreds. */
+  requests: route<RequestsAnswer>()({
+    method: 'GET',
+    url: '/api/people/:personId/requests',
+    access: { person: 'view' },
+    query: object({
+      bucket: optional(
+        oneOf(
+          'needs_you',
+          'waiting_on_broker',
+          'they_say_resolved',
+          'needs_escalation',
+          'closed',
+          'unknown',
+        ),
+      ),
+      search: optional(text(200, 0)),
+      sort: optional(oneOf('urgent', 'company', 'newest', 'oldest')),
+    }),
+  }),
+  request: route<RequestAnswer>()({
+    method: 'GET',
+    url: '/api/people/:personId/requests/:ref',
+    access: { person: 'view' },
+  }),
+  /** The newest 100, the newest first. */
+  runs: route<{ readonly runs: readonly RunAnswer[] }>()({
+    method: 'GET',
+    url: '/api/people/:personId/runs',
+    access: { person: 'view' },
+  }),
+} as const;
