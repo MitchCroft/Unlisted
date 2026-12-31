@@ -263,7 +263,7 @@ describe.each(DIALECTS)('[notify-dedup] a job that failed, on %s', (_name, datab
 describe.each(DIALECTS)(
   '[migrations] jobs from before the app noted why one failed, on %s',
   (dialect, databaseIn) => {
-    it.each([1, 5, 11])(
+    it.each([1, 5, 12])(
       'can be read and go on after an upgrade from version %d',
       async (version) => {
         await withTempFolder(async (folder) => {

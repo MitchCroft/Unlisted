@@ -12,6 +12,7 @@ import {
 } from '@unlisted/core';
 import {
   FakeClock,
+  FakeEventRepository,
   FakePersonFolders,
   FakeTimers,
   FakeUpstreamGateway,
@@ -55,10 +56,12 @@ afterEach(async () => {
 /** Ann, whose folder is not there yet, and everything around the server in memory. */
 async function world(settings: Environment = {}) {
   const steps: string[] = [];
-  const database: OpenRepositories = fakeRepositories(() => {
+  const repositories = fakeRepositories(() => {
     steps.push('the database is closed');
     return Promise.resolve();
   });
+  const events = new FakeEventRepository(repositories.accessRepository, [owner]).addPerson(ann);
+  const database: OpenRepositories = { ...repositories, events };
   await database.people.add({
     id: ann,
     owner: owner.accountId,
@@ -195,6 +198,22 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
       expect(upstream.delivered).toEqual([]);
     },
   );
+
+  it('tells the owner once why a job failed, and says nothing of one that is done', async () => {
+    const { database, queue, start, timers } = await world();
+    await queue('chase');
+    await queue('prepare');
+    await start();
+    await timers.advance(60_000);
+    const page = await database.events.list(owner.accountId, [ann], {
+      onlyUnread: false,
+      after: undefined,
+      atMost: 10,
+    });
+    expect(page?.messages).toMatchObject([
+      { personId: ann, kind: 'job_failed', payload: { reason: 'not-started' }, isRead: false },
+    ]);
+  });
 
   it('starts no job for somebody whose record was changed since the last one', async () => {
     const { queue, start, timers, upstream, logger } = await world();

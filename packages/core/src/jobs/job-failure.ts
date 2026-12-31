@@ -51,7 +51,7 @@ const WHY: Readonly<Record<JobFailure, string>> = {
   'took-too-long': `This took too long, so Unlisted stopped it. Start it again. ${ONE_LETTER}`,
   'app-stopped': `Unlisted was stopped while it did this. Start it again. ${ONE_LETTER}`,
   upstream: `The removal tool did not finish this. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
-  other: `Something went wrong, and nobody noted what. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
+  other: `Something went wrong, and Unlisted cannot say what. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
 };
 
 /**

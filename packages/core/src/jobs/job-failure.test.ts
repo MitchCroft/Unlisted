@@ -26,7 +26,7 @@ describe('[job-cycle] why a job failed', () => {
         `The removal tool did not finish this. Start it again. ${ONE_LETTER} If it fails again, ask ` +
         'whoever runs Unlisted.',
       other:
-        `Something went wrong, and nobody noted what. Start it again. ${ONE_LETTER} If it fails ` +
+        `Something went wrong, and Unlisted cannot say what. Start it again. ${ONE_LETTER} If it fails ` +
         'again, ask whoever runs Unlisted.',
     });
   });

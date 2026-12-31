@@ -91,6 +91,7 @@ const jobOf = (kind: JobKind, about: JobArguments): Job => ({
   startedAt: new Date(0),
   finishedAt: undefined,
   exitCode: undefined,
+  failure: undefined,
 });
 
 /** Says yes so many times, and then that the job has lost its person. */
