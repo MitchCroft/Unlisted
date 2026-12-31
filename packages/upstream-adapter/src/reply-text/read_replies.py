@@ -182,6 +182,8 @@ def connect():
         raise
     except imaplib.IMAP4.error:
         raise NotOffered from None
+    # Nothing that was said before the encryption counts: anybody on the way could have said it.
+    box.untagged_responses = {}
     return box
 
 
