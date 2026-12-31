@@ -45,8 +45,8 @@ export interface GatewayHarness {
   readonly publishBrokerList: () => void;
   /** Whether the list says that this broker shows people's details to anyone. */
   readonly isPeopleSearch: (brokerKey: string) => boolean;
-  /** Whether the list says that this broker sells the contact details of people at work. */
-  readonly isWorkContacts: (brokerKey: string) => boolean;
+  /** The brokers on the list of `newPerson` that sell the contact details of people at work. */
+  readonly sellersOfWorkContacts: () => ReadonlySet<string>;
   /** 40 days pass, which is more than a broker gets to answer. */
   readonly waitingTimeIsOver: () => void;
   /** Sends what waits, and gives who got a letter, in that order. */

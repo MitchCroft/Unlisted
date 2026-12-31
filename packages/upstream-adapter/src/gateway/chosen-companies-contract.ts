@@ -55,12 +55,12 @@ export function describeChosenCompaniesContract(create: CreateGatewayHarness): v
         const { gateway, newPerson, mailbox } = harness;
         harness.publishBrokerList();
         await gateway.setProfile(newPerson, UK, NEVER_STOPS);
-        const isSeller = ({ brokerKey }: UpstreamRequest): boolean =>
-          harness.isWorkContacts(brokerKey);
 
         // All others are there first, so that only sellers are new after the switch.
         await gateway.prepare(newPerson, EVERY_BROKER, NEVER_STOPS);
         const without = await requestsOf(harness, newPerson);
+        const sellerKeys = harness.sellersOfWorkContacts();
+        const isSeller = ({ brokerKey }: UpstreamRequest): boolean => sellerKeys.has(brokerKey);
         expect(without.filter(isSeller)).toEqual([]);
         const added = await gateway.prepare(newPerson, WITH_SELLERS, NEVER_STOPS);
         const all = await requestsOf(harness, newPerson);

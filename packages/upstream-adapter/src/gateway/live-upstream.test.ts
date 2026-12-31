@@ -225,10 +225,12 @@ describe
           },
           publishBrokerList: () => undefined,
           isPeopleSearch: (brokerKey) => brokerTypes[brokerKey] === 'people-search',
-          isWorkContacts: (brokerKey) => {
+          sellersOfWorkContacts: () => {
             const saved = readFileSync(join(root, 'new', 'state.json'), 'utf8');
             const { brokers } = JSON.parse(saved) as RawState;
-            return brokers[brokerKey]?.['business'] === true;
+            return new Set(
+              Object.keys(brokers).filter((key) => brokers[key]?.['business'] === true),
+            );
           },
           waitingTimeIsOver: () => {
             zoe.editState(({ requests }) => {

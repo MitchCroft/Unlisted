@@ -126,8 +126,8 @@ async function createHarness(): Promise<FakeHarness> {
     },
     isPeopleSearch: (brokerKey) =>
       gateway.brokers.some(({ key, peopleSearch }) => key === brokerKey && peopleSearch),
-    isWorkContacts: (brokerKey) =>
-      gateway.brokers.some(({ key, workContacts }) => key === brokerKey && workContacts),
+    sellersOfWorkContacts: () =>
+      new Set(gateway.brokers.filter(({ workContacts }) => workContacts).map(({ key }) => key)),
     waitingTimeIsOver: () => {
       clock.advanceMs(40 * 24 * 60 * 60 * 1000);
     },
