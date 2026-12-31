@@ -1,6 +1,7 @@
 export * from './ids.js';
 export * from './access/authorise.js';
 export * from './audit/index.js';
+export * from './auth/index.js';
 export * from './credentials/index.js';
 export * from './errors/describe-error.js';
 export * from './events/events.js';

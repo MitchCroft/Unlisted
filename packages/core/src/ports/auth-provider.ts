@@ -14,6 +14,7 @@ export interface ExternalIdentity {
 /** What somebody typed into the sign-in form of the app. */
 export interface TypedLogin {
   readonly email: string;
+  /** A `Secret` cannot be empty, so without a password there is nothing to ask. */
   readonly password: Secret;
   /**
    * What counts as one visitor for the limits: an IPv4 address, or the first 64 bits of an IPv6 one,

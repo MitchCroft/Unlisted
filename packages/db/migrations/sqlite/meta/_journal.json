@@ -64,6 +64,13 @@
       "when": 1798673061295,
       "tag": "0008_audit_event_not_changed",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798680216225,
+      "tag": "0009_accounts_and_sessions",
+      "breakpoints": true
     }
   ]
 }

@@ -61,6 +61,11 @@ describe('[local-accounts] a password as argon2id', { timeout: 30_000 }, () => {
     ['another kind', HASH_OF_NOBODY.replace('argon2id', 'argon2i')],
     ['a hash of another program', '$2b$12$markermarkermarkermarker'],
     ['a line more', `${HASH_OF_NOBODY}\n`],
+    // Bits that no hash has. The package itself refuses both, with an error of its own.
+    ['a salt that is no salt', HASH_OF_NOBODY.replace(/A(?=\$)/, 'B')],
+    ['a hash with an end that none has', HASH_OF_NOBODY.replace(/A$/, 'B')],
+    ['settings that are none', HASH_OF_NOBODY.replace('t=3', 't=0')],
+    ['too little memory', HASH_OF_NOBODY.replace('65536', '7')],
     // It would take a gigabyte.
     ['a hash that asks for too much', HASH_OF_NOBODY.replace('65536', '1000000')],
   ])('cannot be checked against %s, and the error repeats nothing', async (_, stored) => {

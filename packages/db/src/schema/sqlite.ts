@@ -22,6 +22,7 @@ import type {
   NoContentBecause,
   PersonRight,
   ReminderProgress,
+  SignInMethod,
   StartingSet,
   UpstreamRequest,
   WaitingLetter,
@@ -49,6 +50,7 @@ export const account = sqliteTable(
     /** Not unique: an email never identifies an account by itself (Matching and auto-provisioning). */
     email: text('email').notNull(),
     role: text('role').$type<AccountRole>().notNull(),
+    /** An `AccountStatus`. Nobody can sign in with any other word than `active`. */
     status: text('status').notNull(),
     createdAt: time('created_at').notNull(),
     updatedAt: time('updated_at').notNull(),
@@ -56,6 +58,40 @@ export const account = sqliteTable(
   (table) => [
     index('account_email_idx').on(table.email),
     check('account_role_check', sql`${table.role} in ('admin', 'user')`),
+  ],
+);
+
+/** The accounts that sign in with a password. Only `AccountRepository` uses it. */
+export const localLogin = sqliteTable(
+  'local_login',
+  {
+    accountId: text('account_id')
+      .primaryKey()
+      .references(() => account.id, { onDelete: 'cascade' }),
+    /** What people type to sign in: their email address, in the form that `loginNameOf` gives it. */
+    loginName: text('login_name').notNull(),
+    /** Output of `PasswordHasher.hash`, never the password. */
+    passwordHash: text('password_hash').notNull(),
+  },
+  (table) => [uniqueIndex('local_login_name_idx').on(table.loginName)],
+);
+
+/** Who is signed in. Only `SessionRepository` uses it, and `AccountRepository` to end sessions. */
+export const session = sqliteTable(
+  'session',
+  {
+    /** A hash. The token itself is only in the browser. */
+    tokenHash: text('token_hash').primaryKey(),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => account.id, { onDelete: 'cascade' }),
+    method: text('method').$type<SignInMethod>().notNull(),
+    startedAt: time('started_at').notNull(),
+    lastSeenAt: time('last_seen_at').notNull(),
+  },
+  (table) => [
+    index('session_account_idx').on(table.accountId),
+    check('session_method_check', sql`${table.method} in ('password', 'service')`),
   ],
 );
 

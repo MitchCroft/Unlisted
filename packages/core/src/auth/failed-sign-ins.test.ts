@@ -1,5 +1,5 @@
 import { SignInSetup } from '@unlisted/testing';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { asAccountId } from '../ids.js';
 
 const HOUR = 60 * 60_000;
@@ -54,6 +54,30 @@ describe('[audit-trail] failed sign-ins', () => {
     expect(details()).toEqual([{ why: 'wrong-password', account: ann, count: 1, minutes: 2 }]);
     expect(timers.count).toBe(0);
     await failed.stop();
+    expect(details()).toHaveLength(1);
+  });
+
+  it('are all written when the app ends, also those that are just being written', async () => {
+    const { audit, failed, timers } = app;
+    let finish = (): void => undefined;
+    const add = audit.add.bind(audit);
+    vi.spyOn(audit, 'add').mockImplementationOnce(async (entry) => {
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      await add(entry);
+    });
+    failed.add('unknown-address');
+    await timers.advance(HOUR);
+    const stopped = failed.stop();
+    let isStopped = false;
+    void stopped.then(() => {
+      isStopped = true;
+    });
+    await timers.advance(0);
+    expect(isStopped).toBe(false);
+    finish();
+    await stopped;
     expect(details()).toHaveLength(1);
   });
 
