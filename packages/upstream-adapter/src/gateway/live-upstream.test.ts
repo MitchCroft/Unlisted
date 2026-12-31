@@ -19,7 +19,7 @@ import {
   NEVER_STOPS,
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
 import {
   installUpstream,
@@ -91,7 +91,7 @@ describe
   .skipIf(upstreamDirectory === undefined)
   .concurrent(
     '[contract-tests] the gateway on real upstream (skipped unless UNLISTED_UPSTREAM_DIR is set)',
-    { timeout: 120_000 },
+    { timeout: LIVE_TEST_LIMIT_MS },
     () => {
       let upstream: Installation;
       let onFullDisk: Installation;

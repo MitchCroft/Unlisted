@@ -3,7 +3,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient, type ToolArguments } from '../mcp/client.js';
 import { installUpstream, type Installation } from '../person.test-helper.js';
 
@@ -27,7 +27,7 @@ interface StoredState {
 
 describe.skipIf(upstreamDirectory === undefined)(
   '[contract-tests] sellers of work contact details on the real upstream (skipped unless UNLISTED_UPSTREAM_DIR is set)',
-  { timeout: 120_000 },
+  { timeout: LIVE_TEST_LIMIT_MS },
   () => {
     let upstream: Installation;
     let home: string;

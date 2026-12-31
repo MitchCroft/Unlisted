@@ -23,7 +23,7 @@ import {
   asUpstream,
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
@@ -63,7 +63,7 @@ afterAll(() => {
 
 describe.skipIf(upstreamDirectory === undefined)(
   '[contract-tests] a request that a letter went for (skipped unless UNLISTED_UPSTREAM_DIR is set)',
-  { timeout: 120_000 },
+  { timeout: LIVE_TEST_LIMIT_MS },
   () => {
     it('stays, whatever upstream does later, and each earlier copy is told from the newest', async (test) => {
       const zoe = await Person.create(upstream, test.onTestFinished, {
@@ -145,7 +145,7 @@ describe.skipIf(upstreamDirectory === undefined)(
 
 describe.skipIf(upstreamDirectory === undefined)(
   '[isolation-rule-7] a folder that upstream really wrote (skipped unless UNLISTED_UPSTREAM_DIR is set)',
-  { timeout: 120_000 },
+  { timeout: LIVE_TEST_LIMIT_MS },
   () => {
     it('gets no job once an earlier copy is in its place, also where a rebuild sees no difference', async (test) => {
       const zoe = await Person.create(upstream, test.onTestFinished, {
