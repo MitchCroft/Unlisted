@@ -20,6 +20,7 @@ import {
   createEventRepository,
   createJobRepository,
   createKnownPeople,
+  createMailboxLookRepository,
   createPersonRepository,
   createReplyRepository,
   createRequestRepository,
@@ -152,6 +153,10 @@ async function storeHousehold(
       },
     },
   ]);
+  await createMailboxLookRepository(database).save(personId, {
+    ...{ jobId, startedAt: NOW, gotToEnd: true, whyNot: undefined },
+    ...{ newReplies: 1, unclearMail: 0, hadMore: false },
+  });
   await createEventRepository(database).add(
     {
       ...newEvent('reply_received', personId, NOW, { requests: [ref] }),
@@ -244,4 +249,9 @@ async function storeSend(
 /** Nobody knows whether the letter of the last send went. Then nothing else can be sent. */
 export async function withAnOpenQuestion({ db, schema }: SqliteAppDatabase): Promise<void> {
   await db.update(schema.sendingLetter).set({ state: 'open' });
+}
+
+/** The last look into each mailbox failed, so reminders wait. */
+export async function withAFailedLook({ db, schema }: SqliteAppDatabase): Promise<void> {
+  await db.update(schema.mailboxLook).set({ gotToEnd: false });
 }

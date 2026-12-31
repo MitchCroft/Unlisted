@@ -18,6 +18,7 @@ import {
   FirstAdmin,
   HoldMessages,
   MailServerCheck,
+  MailboxLooks,
   MailboxTests,
   Mailboxes,
   NO_MAIL_SERVER_ALLOWED,
@@ -27,6 +28,7 @@ import {
   People,
   PeopleOnHold,
   RecordCheck,
+  RemindersWait,
   Replies,
   ReplyKeeper,
   RequestReadModel,
@@ -59,6 +61,7 @@ import {
   type PasswordHasher,
   type PersonFolders,
   type PersonRepository,
+  type MailboxLookRepository,
   type ReplyRepository,
   type ReplyTextReader,
   type RequestRepository,
@@ -79,6 +82,7 @@ import {
   createKnownPeople,
   createOpenJobs,
   createPersonRepository,
+  createMailboxLookRepository,
   createReplyRepository,
   createRequestRepository,
   createSendingRepository,
@@ -152,6 +156,8 @@ export interface Container {
   readonly places: KnownPlaces;
   /** The only way for a request to see or change a person. */
   readonly people: People;
+  readonly replies: Replies;
+  readonly looks: MailboxLooks;
   readonly personAnswers: PersonAnswers;
   readonly detailsHandOver: DetailsHandOver;
   readonly setUpEnd: SetUpEnd;
@@ -265,10 +271,14 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     logger,
     ownPorts: ownPorts(config),
   });
-  const replies = new Replies({ repository: adapters.replies, access, clock, logger });
+  const replies = new Replies({
+    ...{ repository: adapters.replies, access, ids, clock, logger },
+    audit: adapters.auditRepository,
+  });
   const { openJobs, sendings } = adapters;
   const hash = new NodeTextHash();
   const credentials = new CredentialStore(adapters.credentialRepository, secretBox, ids);
+  const remindersWait = new RemindersWait({ looks: adapters.looks, mailboxes: credentials });
   return {
     config,
     clock,
@@ -290,6 +300,8 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     jobStarts,
     places,
     people,
+    replies,
+    looks: new MailboxLooks({ repository: adapters.looks, access, clock }),
     personAnswers: new PersonAnswers({
       access,
       accounts,
@@ -321,12 +333,13 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     }),
     letterAnswers: new LetterAnswers({
       ...{ access, people, requests, sendings, openJobs, places, readHistoryLine, folderDetails },
+      remindersWait,
       ...{ hash, clock, logger, jobs: jobRepository, mailboxes: credentials, daily: config.daily },
     }),
     letterDecisions: new LetterDecisions({
       ...{ access, sendings, requests, jobStarts, hash, timers, jobs: jobRepository },
       decide: new Sendings({
-        ...{ access, requests, sendings, hash, clock, ids },
+        ...{ access, requests, sendings, remindersWait, hash, clock, ids },
         ...{ people: adapters.people, mailboxes: credentials },
       }),
     }),
@@ -349,6 +362,7 @@ export interface Repositories {
   readonly openJobs: OpenJobs;
   readonly requests: RequestRepository;
   readonly replies: ReplyRepository;
+  readonly looks: MailboxLookRepository;
   readonly sendings: SendingRepository;
   readonly events: EventRepository;
 }
@@ -367,6 +381,7 @@ export type UsedByRequests =
   | 'openJobs'
   | 'requests'
   | 'replies'
+  | 'looks'
   | 'sendings';
 
 export interface OpenRepositories extends Repositories {
@@ -390,6 +405,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     openJobs: createOpenJobs(database),
     requests: createRequestRepository(database),
     replies: createReplyRepository(database),
+    looks: createMailboxLookRepository(database),
     sendings: createSendingRepository(database, options.clock),
     events: createEventRepository(database),
     close: () => database.close(),
@@ -564,6 +580,10 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     logger,
   });
   const hash = new NodeTextHash();
+  const remindersWait = new RemindersWait({
+    looks: repositories.looks,
+    mailboxes: credentialRepository,
+  });
   const questions = new OpenQuestions({ sendings, readModel, logger });
   const afterJobs = new AfterJobs({ upToDate, repository: requests, timers });
   // `AfterJobs` is around the questions: the look at the record that they take tells nobody what is new.
@@ -571,12 +591,12 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   const handlers = afterJobs.around(
     questions.guard({
       ...createWritingHandlers({
-        ...{ people, folderDetails, questions, logger },
+        ...{ people, folderDetails, questions, remindersWait, logger },
         gateway: onlyWriting(gateway),
       }),
       send_approved: new SendApproved({
         ...{ access, accounts, clock, folderDetails, gateway, hash, ids, logger },
-        ...{ people, requests, sendings },
+        ...{ people, remindersWait, requests, sendings },
         mailboxes: new StoredMailboxes(credentialRepository, reader, hash),
         daily: needs.daily,
       }),

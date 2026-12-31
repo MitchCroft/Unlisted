@@ -9,6 +9,7 @@ import {
   letterName,
   mailboxFingerprint,
   mayBeSent,
+  RemindersWait,
   Sendings,
   storeMailTest,
   type Actor,
@@ -26,6 +27,7 @@ import { FakeAuditRepository } from './fake-audit-repository.js';
 import { FakeClock } from './fake-clock.js';
 import { FakeCredentialRepository } from './fake-credential-repository.js';
 import { FakeJobRepository } from './fake-job-repository.js';
+import { FakeMailboxLookRepository } from './fake-mailbox-look-repository.js';
 import { FakePersonRepository } from './fake-person-repository.js';
 import { FakeRequestRepository } from './fake-request-repository.js';
 import { FakeSendingRepository } from './fake-sending-repository.js';
@@ -97,6 +99,8 @@ export interface World {
   readonly requests: FakeRequestRepository;
   readonly audit: FakeAuditRepository;
   readonly sendings: FakeSendingRepository;
+  readonly looks: FakeMailboxLookRepository;
+  readonly remindersWait: RemindersWait;
   readonly access: AccessService;
   readonly service: Sendings;
   readonly ids: IdGenerator;
@@ -146,8 +150,10 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
   const sendings = new FakeSendingRepository({ people, jobs, requests, audit });
   const access = new AccessService(people);
   const ids = new UuidsInOrder();
+  const looks = new FakeMailboxLookRepository();
+  const remindersWait = new RemindersWait({ looks, mailboxes });
   const service = new Sendings({
-    ...{ access, people, requests, sendings, clock, ids },
+    ...{ access, people, remindersWait, requests, sendings, clock, ids },
     mailboxes: new CredentialStore(mailboxes, box, ids),
     hash: testHash,
   });
@@ -183,6 +189,7 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
     mailbox: MAILBOX,
     listVersion: (await requests.load(zoe))?.lettersVersion ?? '',
     inDoubt: await sendings.listInDoubt(zoe),
+    remindersWait: await remindersWait.of(zoe),
     waiting: await requests.listWaiting(zoe),
     ...more,
   });
@@ -210,6 +217,6 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
   };
   return {
     ...{ clock, people, mailboxes, jobs, logger, requests, audit, sendings, access, service, ids },
-    ...{ person, page, approved, now, cutOff },
+    ...{ looks, remindersWait, person, page, approved, now, cutOff },
   };
 }

@@ -1,6 +1,6 @@
 import type { AddsCompanies, ConsentFor, ConsentWording, PersonSettings } from '../people/index.js';
 import type { PersonProfile } from '../ports/upstream.js';
-import type { ReplyTexts } from './mailbox.js';
+import type { ReplyTexts } from '../replies/reply.js';
 import { route, type IsoTime } from './route.js';
 import { list, object, oneOf, optional, text, wholeNumber, yesOrNo, type Shape } from './shape.js';
 

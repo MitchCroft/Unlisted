@@ -136,6 +136,13 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       });
 
       harness.waitingTimeIsOver();
+      // The last look for replies failed, so the company may have answered.
+      const none = { ...nothingNew, withoutReminders: true };
+      const before = await gateway.readRecord(person);
+      expect(await gateway.prepare(person, none, NEVER_STOPS)).toMatchObject({ reminders: 0 });
+      expect((await gateway.readRecord(person)).waiting).toEqual(before.waiting);
+      expect(await requestIn(harness, late.ref)).toMatchObject({ reminder: 'not_written' });
+
       expect(await gateway.prepare(person, nothingNew, NEVER_STOPS)).toEqual({
         letters: 0,
         forms: 0,

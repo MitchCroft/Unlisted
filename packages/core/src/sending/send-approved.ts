@@ -19,6 +19,7 @@ import type { PersonRepository } from '../ports/person-repository.js';
 import type { RequestRepository } from '../ports/request-repository.js';
 import type { SendingRepository } from '../ports/sending-repository.js';
 import type { TextHash } from '../ports/text-hash.js';
+import type { RemindersWait } from '../reading/reminders-wait.js';
 import {
   UpstreamError,
   type ChosenCompanies,
@@ -57,6 +58,7 @@ export interface SendApprovedParts {
   readonly folderDetails: Pick<FolderDetails, 'versionIn'>;
   readonly requests: Pick<RequestRepository, 'load'>;
   readonly mailboxes: MailboxesToSendFrom;
+  readonly remindersWait: Pick<RemindersWait, 'of'>;
   readonly gateway: Pick<UpstreamGateway, 'readRecord' | 'setAside' | 'sendQueued'>;
   readonly daily: DailyLimit;
   readonly hash: TextHash;
@@ -207,7 +209,8 @@ class OneSend {
 
   /** Asks everything anew. Throws the reason when something does not fit any more. */
   private async look(stage: SendingNow['stage']): Promise<Fits> {
-    const { folderDetails, gateway, hash, mailboxes, people, requests, sendings } = this.parts;
+    const { folderDetails, gateway, hash, mailboxes, people, remindersWait, requests, sendings } =
+      this.parts;
     const { personId } = this;
     const sending = await sendings.findByJob(personId, this.job.id);
     if (sending === undefined) throw new NotNow('no-such-person');
@@ -221,6 +224,7 @@ class OneSend {
       mailbox: mailbox?.fingerprint,
       listVersion: stage === 'start' ? ((await requests.load(personId))?.lettersVersion ?? '') : '',
       inDoubt: await sendings.listInDoubt(personId),
+      remindersWait: await remindersWait.of(personId),
       // Last, because it is what goes.
       waiting: (await gateway.readRecord(personId)).waiting,
     };

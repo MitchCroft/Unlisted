@@ -17,15 +17,17 @@ export const chosenCompanies = ({
 
 /**
  * What a `prepare` job writes. The job itself only has the limits. `mayHaveGone` comes from the sends
- * before it: see `PrepareOptions`.
+ * before it, and `remindersWait` from the last look for replies: see `PrepareOptions`.
  */
 export const whatToPrepare = (
   person: Pick<PersonSettings, 'startingSet' | 'workContacts'>,
   { atMostLetters, atMostForms }: JobArguments,
   mayHaveGone: readonly RequestRef[],
+  remindersWait: boolean,
 ): PrepareOptions => ({
   ...chosenCompanies(person),
   mayHaveGone,
   ...(atMostLetters === undefined ? {} : { letters: atMostLetters }),
   ...(atMostForms === undefined ? {} : { forms: atMostForms }),
+  ...(remindersWait ? { withoutReminders: true } : {}),
 });

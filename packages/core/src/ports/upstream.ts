@@ -165,6 +165,8 @@ export interface PrepareOptions extends ChosenCompanies {
   readonly letters?: number;
   /** At most this many new forms. */
   readonly forms?: number;
+  /** Write none for now. Those that wait already stay. See `RemindersWait`. */
+  readonly withoutReminders?: boolean;
 }
 
 export interface PrepareResult {

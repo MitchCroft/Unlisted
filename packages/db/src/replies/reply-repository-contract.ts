@@ -256,8 +256,10 @@ export function describeReplyRepositoryContract(
           const mails = ['<r1@example.org>'];
           expect(await repository.notLookedAt(other, mails)).toEqual(mails);
         }
-        expect(await repository.stopKeeping(ben, 5)).toEqual({ stopped: true });
-        expect(await repository.keepsContent(ann)).toBe(true);
+        expect(await repository.chooseReplyTexts(ben, 'nothing', 5)).toMatchObject({
+          chosen: true,
+        });
+        expect(await repository.replyTexts(ann)).toBe('read-by-the-app');
         expect(await repository.find(ann, its.id)).toStrictEqual(stored(its));
       });
 
@@ -291,9 +293,9 @@ export function describeReplyRepositoryContract(
 
       it('need a person who is there', async () => {
         expect(await repository.add(nobody, [mail(reply('r1'))])).toBeUndefined();
-        expect(await repository.keepsContent(nobody)).toBeUndefined();
-        expect(await repository.startKeeping(nobody)).toBe(false);
-        expect(await repository.stopKeeping(nobody, 5)).toBeUndefined();
+        expect(await repository.replyTexts(nobody)).toBeUndefined();
+        expect(await repository.chooseReplyTexts(nobody, 'read-by-the-app', 0)).toBeUndefined();
+        expect(await repository.chooseReplyTexts(nobody, 'nothing', 5)).toBeUndefined();
         expect(await repository.find(nobody, id('r1'))).toBeUndefined();
       });
     });
@@ -313,7 +315,7 @@ export function describeReplyRepositoryContract(
 
     describe('[reply-text] the switch', () => {
       it('is on at first', async () => {
-        expect(await repository.keepsContent(ann)).toBe(true);
+        expect(await repository.replyTexts(ann)).toBe('read-by-the-app');
       });
 
       it('deletes the content that is there when it goes off, and nothing else', async () => {
@@ -321,8 +323,10 @@ export function describeReplyRepositoryContract(
         await repository.add(ann, [mail(one), mail(two)]);
         await repository.add(ben, [mail(reply('r3'))]);
         await repository.markRead(ann, one.id, START);
-        expect(await repository.stopKeeping(ann, 1)).toEqual({ stopped: true });
-        expect(await repository.keepsContent(ann)).toBe(false);
+        expect(await repository.chooseReplyTexts(ann, 'nothing', 1)).toEqual({
+          ...{ chosen: true, before: 'read-by-the-app', deleted: 1 },
+        });
+        expect(await repository.replyTexts(ann)).toBe('nothing');
         expect(await repository.find(ann, one.id)).toStrictEqual({
           ...stored(one),
           readAt: START,
@@ -331,7 +335,7 @@ export function describeReplyRepositoryContract(
         expect(await repository.find(ann, two.id)).toStrictEqual(stored(two));
         const { replies } = await repository.list(ann);
         expect(replies.map((each) => each.content)).toEqual(['switched-off', 'not-fetched']);
-        expect(await repository.keepsContent(ben)).toBe(true);
+        expect(await repository.replyTexts(ben)).toBe('read-by-the-app');
         expect(await contentOf('r3', ben)).toEqual(content());
       });
 
@@ -341,13 +345,16 @@ export function describeReplyRepositoryContract(
           mail(reply('r2')),
           mail(reply('r3', 'alpha', { content: undefined })),
         ]);
-        expect(await repository.stopKeeping(ann, 1)).toEqual({ stopped: false, replies: 2 });
-        expect(await repository.keepsContent(ann)).toBe(true);
+        expect(await repository.chooseReplyTexts(ann, 'nothing', 1)).toEqual({
+          chosen: false,
+          replies: 2,
+        });
+        expect(await repository.replyTexts(ann)).toBe('read-by-the-app');
         expect(await contentOf('r1')).toEqual(content());
       });
 
       it('keeps no content while it is off, and still stores that a reply came', async () => {
-        await repository.stopKeeping(ann, 0);
+        await repository.chooseReplyTexts(ann, 'nothing', 0);
         expect(await repository.add(ann, [mail(reply('r1'))])).toEqual(['r1']);
         expect(await repository.find(ann, id('r1'))).toStrictEqual({
           ...stored(reply('r1')),
@@ -357,10 +364,10 @@ export function describeReplyRepositoryContract(
       });
 
       it('is why there is no content while it is off, also when nobody fetched any', async () => {
-        await repository.stopKeeping(ann, 0);
+        await repository.chooseReplyTexts(ann, 'nothing', 0);
         await repository.add(ann, [mail(reply('r1', 'alpha', { content: undefined }))]);
         expect(await contentOf('r1')).toBe('switched-off');
-        await repository.startKeeping(ann);
+        await repository.chooseReplyTexts(ann, 'read-by-the-app', 0);
         await repository.add(ann, [mail(reply('r2', 'alpha', { content: undefined }))]);
         expect([await contentOf('r1'), await contentOf('r2')]).toEqual([
           'switched-off',
@@ -370,11 +377,30 @@ export function describeReplyRepositoryContract(
 
       it('keeps the content of new replies when it is on again, and brings none back', async () => {
         await repository.add(ann, [mail(reply('r1'))]);
-        await repository.stopKeeping(ann, 1);
-        expect(await repository.startKeeping(ann)).toBe(true);
-        expect(await repository.keepsContent(ann)).toBe(true);
+        await repository.chooseReplyTexts(ann, 'nothing', 1);
+        expect(await repository.chooseReplyTexts(ann, 'read-by-the-app', 0)).toEqual({
+          ...{ chosen: true, before: 'nothing', deleted: 0 },
+        });
+        expect(await repository.replyTexts(ann)).toBe('read-by-the-app');
         await repository.add(ann, [mail(reply('r2')), mail(reply('r1'))]);
         expect([await contentOf('r1'), await contentOf('r2')]).toEqual(['switched-off', content()]);
+      });
+    });
+
+    describe('[reply-text] the choice that the person pastes what they want to keep', () => {
+      it('keeps the content that is there, and takes none from a mail', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        expect(await repository.chooseReplyTexts(ann, 'pasted', 0)).toEqual({
+          ...{ chosen: true, before: 'read-by-the-app', deleted: 0 },
+        });
+        expect(await repository.replyTexts(ann)).toBe('pasted');
+        expect(await repository.replyTexts(ben)).toBe('read-by-the-app');
+        expect(await repository.add(ann, [mail(reply('r2'))])).toEqual(['r2']);
+        expect([await contentOf('r1'), await contentOf('r2')]).toEqual([content(), 'not-fetched']);
+        expect(await repository.chooseReplyTexts(ann, 'nothing', 0)).toEqual({
+          ...{ chosen: false, replies: 1 },
+        });
+        expect(await repository.replyTexts(ann)).toBe('pasted');
       });
     });
 
@@ -455,7 +481,9 @@ export function describeReplyRepositoryContract(
         ]);
         await repository.removeOld(lookOn(95));
         await repository.removeOld(lookOn(101));
-        expect(await repository.stopKeeping(ann, 0)).toEqual({ stopped: true });
+        expect(await repository.chooseReplyTexts(ann, 'nothing', 0)).toMatchObject({
+          chosen: true,
+        });
         expect([await contentOf('r1'), await contentOf('r2')]).toEqual(['too-old', 'not-fetched']);
       });
     });
@@ -484,7 +512,10 @@ export function describeReplyRepositoryContract(
       it('loses its content like any other', async () => {
         await repository.add(ann, [mail(reply('r1')), mail(reply('r2'))]);
         await harness.damage(id('r1'));
-        expect(await repository.stopKeeping(ann, 1)).toEqual({ stopped: false, replies: 2 });
+        expect(await repository.chooseReplyTexts(ann, 'nothing', 1)).toEqual({
+          chosen: false,
+          replies: 2,
+        });
         await repository.removeOld(lookOn(95));
         expect(await repository.removeOld(lookOn(101))).toBe(2);
       });

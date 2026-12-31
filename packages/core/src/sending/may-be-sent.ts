@@ -3,6 +3,7 @@ import type { SendId } from '../ids.js';
 import type { Person } from '../people/person.js';
 import type { TextHash } from '../ports/text-hash.js';
 import type { WaitingLetter } from '../ports/upstream.js';
+import { saysNoAnswerCame } from '../reading/last-look.js';
 import { storedLetter } from '../requests/stored-text.js';
 import { approvalFingerprint, consentFingerprint, fingerprintOf } from './fingerprints.js';
 import {
@@ -34,6 +35,8 @@ export interface SendingNow {
   readonly listVersion: string;
   /** From `SendingRepository.listInDoubt`. */
   readonly inDoubt: readonly Pick<LetterInDoubt, 'sendId'>[];
+  /** From `RemindersWait`. */
+  readonly remindersWait: boolean;
   /** What upstream has waiting now, and not what is stored. */
   readonly waiting: readonly WaitingLetter[];
 }
@@ -114,6 +117,8 @@ function whyNot(sending: StoredSending, now: SendingNow, hash: TextHash): WhyNot
   if (now.folderVersion !== person.profileVersion) return 'folder-behind';
   if (now.mailbox !== sending.mailbox) return 'mailbox-changed';
   if (now.inDoubt.some(({ sendId }) => sendId !== sending.id)) return 'open-question';
+  // The removal tool sends everything that waits, so the other letters do not go either.
+  if (now.remindersWait && sending.letters.some(isReminderToSend)) return 'look-failed';
   // Nothing is stored under an empty one, so it never says that something is the same.
   if (
     stage === 'start' &&
@@ -123,6 +128,10 @@ function whyNot(sending: StoredSending, now: SendingNow, hash: TextHash): WhyNot
   }
   return areTheApproved(sending.letters, now, hash) ? undefined : 'letters-differ';
 }
+
+/** One that was set aside does not go, and one that goes by hand is not sent from here. */
+const isReminderToSend = (letter: ApprovedLetter): boolean =>
+  letter.part === 'send' && saysNoAnswerCame(letter);
 
 function areTheApproved(
   approved: readonly ApprovedLetter[],

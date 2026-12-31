@@ -1,14 +1,15 @@
 import { FIRST_LETTERS, retentionStep } from '@unlisted/core';
 import type {
+  ChosenReplyTexts,
   PersonId,
   Reply,
   ReplyId,
   ReplyList,
   ReplyRepository,
+  ReplyTexts,
   RequestRef,
   RetentionLook,
   SeenMail,
-  StoppedKeeping,
 } from '@unlisted/core';
 import { and, eq, inArray, isNotNull, lt, or, sql, type Column, type SQL } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
@@ -16,6 +17,7 @@ import { inPortions } from '../requests/request-row.js';
 import * as schema from '../schema/postgres.js';
 import {
   HIGHEST_NUMBER,
+  chosenIn,
   contentColumns,
   idsOf,
   markOf,
@@ -24,7 +26,7 @@ import {
   toAge,
   toList,
   toReply,
-  toSwitch,
+  toReplyTexts,
 } from './reply-row.js';
 
 const { person, reply, seenMail } = schema;
@@ -86,9 +88,7 @@ export class PostgresReplyRepository implements ReplyRepository {
         .select({ number: sql<number | null>`max(${reply.number})` })
         .from(reply)
         .where(and(eq(reply.personId, personId), lt(reply.number, HIGHEST_NUMBER)));
-      const rows = replyRows(personId, mails, newMarks, last?.number ?? 0, () =>
-        toSwitch(personId, its.keeps),
-      );
+      const rows = replyRows(personId, mails, newMarks, last?.number ?? 0, its.texts);
       for (const portion of inPortions(rows)) await tx.insert(reply).values(portion);
       return idsOf(rows);
     }, COMMITTED);
@@ -125,27 +125,28 @@ export class PostgresReplyRepository implements ReplyRepository {
     }, COMMITTED);
   }
 
-  async keepsContent(personId: PersonId): Promise<boolean | undefined> {
+  async replyTexts(personId: PersonId): Promise<ReplyTexts | undefined> {
     const [row] = await this.db
-      .select({ keeps: person.keepsReplies })
+      .select({ texts: person.replyTexts })
       .from(person)
       .where(eq(person.id, personId));
-    return row === undefined ? undefined : toSwitch(personId, row.keeps);
+    return row === undefined ? undefined : toReplyTexts(personId, row.texts);
   }
 
-  async startKeeping(personId: PersonId): Promise<boolean> {
-    return this.db.transaction((tx) => setSwitch(tx, personId, true), COMMITTED);
-  }
-
-  async stopKeeping(personId: PersonId, atMost: number): Promise<StoppedKeeping | undefined> {
+  async chooseReplyTexts(
+    personId: PersonId,
+    replyTexts: ReplyTexts,
+    atMost: number,
+  ): Promise<ChosenReplyTexts | undefined> {
     return this.db.transaction(async (tx) => {
-      if ((await lock(tx, personId)) === undefined) return undefined;
+      const row = await lock(tx, personId);
+      if (row === undefined) return undefined;
       const its = and(eq(reply.personId, personId), CONTENT);
-      const replies = await tx.$count(reply, its);
-      if (replies > atMost) return { stopped: false, replies };
-      await setSwitch(tx, personId, false);
-      await tx.update(reply).set(contentColumns('switched-off')).where(its);
-      return { stopped: true };
+      const found = replyTexts === 'nothing' ? await tx.$count(reply, its) : 0;
+      if (found > atMost) return { chosen: false, replies: found };
+      await tx.update(person).set({ replyTexts }).where(eq(person.id, personId));
+      if (found > 0) await tx.update(reply).set(contentColumns('switched-off')).where(its);
+      return { chosen: true, before: chosenIn(row.texts), deleted: found };
     }, COMMITTED);
   }
 
@@ -203,24 +204,11 @@ const itsReply = (personId: PersonId, id: ReplyId): SQL | undefined =>
 async function lock(
   tx: Transaction,
   personId: PersonId,
-): Promise<{ readonly keeps: boolean } | undefined> {
+): Promise<{ readonly texts: unknown } | undefined> {
   const [its] = await tx
-    .select({ keeps: person.keepsReplies })
+    .select({ texts: person.replyTexts })
     .from(person)
     .where(eq(person.id, personId))
     .for('no key update');
   return its;
-}
-
-async function setSwitch(
-  tx: Transaction,
-  personId: PersonId,
-  keepsReplies: boolean,
-): Promise<boolean> {
-  const rows = await tx
-    .update(person)
-    .set({ keepsReplies })
-    .where(eq(person.id, personId))
-    .returning({ id: person.id });
-  return rows.length > 0;
 }

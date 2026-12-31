@@ -1,5 +1,6 @@
 import { UnreadableReplyError, retentionStep } from '@unlisted/core';
 import type {
+  ChosenReplyTexts,
   NoContentBecause,
   PersonId,
   Reply,
@@ -9,10 +10,10 @@ import type {
   ReplyList,
   ReplyRepository,
   ReplySummary,
+  ReplyTexts,
   RequestRef,
   RetentionLook,
   SeenMail,
-  StoppedKeeping,
 } from '@unlisted/core';
 
 interface Stored {
@@ -31,7 +32,7 @@ export class FakeReplyRepository implements ReplyRepository {
   /** In the order in which they were stored. */
   private readonly stored = new Map<ReplyId, Stored>();
   private readonly lookedAt = new Map<PersonId, ReadonlySet<string>>();
-  private readonly keepNothing = new Set<PersonId>();
+  private readonly texts = new Map<PersonId, ReplyTexts | 'damaged'>();
   private readonly people: ReadonlySet<PersonId> | undefined;
   private readonly deleted = new Set<PersonId>();
 
@@ -44,6 +45,12 @@ export class FakeReplyRepository implements ReplyRepository {
     this.deleted.add(personId);
     this.lookedAt.delete(personId);
     for (const [id] of this.of(personId)) this.stored.delete(id);
+    return this;
+  }
+
+  /** From now on nobody can tell what the person chose about the texts, until somebody chooses again. */
+  damageChoice(personId: PersonId): this {
+    this.texts.set(personId, 'damaged');
     return this;
   }
 
@@ -81,7 +88,12 @@ export class FakeReplyRepository implements ReplyRepository {
       if (reply === undefined) continue;
       const { storedAt, content, ...rest } = reply;
       if (this.stored.has(rest.id) || added.has(rest.id)) throw new Error('This id is taken');
-      const kept = this.keepNothing.has(personId) ? OFF : (content ?? 'not-fetched');
+      const texts = this.texts.get(personId) ?? 'read-by-the-app';
+      if (texts === 'damaged' && content !== undefined) throw choiceDamaged(personId);
+      const kept =
+        texts === 'nothing'
+          ? OFF
+          : ((texts === 'read-by-the-app' ? content : undefined) ?? 'not-fetched');
       added.set(rest.id, {
         personId,
         reply: { ...rest, readAt: undefined, content: kept },
@@ -127,22 +139,26 @@ export class FakeReplyRepository implements ReplyRepository {
     return Promise.resolve(true);
   }
 
-  keepsContent(personId: PersonId): Promise<boolean | undefined> {
-    return Promise.resolve(this.isThere(personId) ? !this.keepNothing.has(personId) : undefined);
-  }
-
-  startKeeping(personId: PersonId): Promise<boolean> {
-    this.keepNothing.delete(personId);
-    return Promise.resolve(this.isThere(personId));
-  }
-
-  stopKeeping(personId: PersonId, atMost: number): Promise<StoppedKeeping | undefined> {
+  replyTexts(personId: PersonId): Promise<ReplyTexts | undefined> {
     if (!this.isThere(personId)) return Promise.resolve(undefined);
-    const its = this.of(personId).filter(([, { reply }]) => isContent(reply));
-    if (its.length > atMost) return Promise.resolve({ stopped: false, replies: its.length });
-    this.keepNothing.add(personId);
+    const texts = this.texts.get(personId) ?? 'read-by-the-app';
+    return texts === 'damaged' ? Promise.reject(choiceDamaged(personId)) : Promise.resolve(texts);
+  }
+
+  chooseReplyTexts(
+    personId: PersonId,
+    texts: ReplyTexts,
+    atMost: number,
+  ): Promise<ChosenReplyTexts | undefined> {
+    if (!this.isThere(personId)) return Promise.resolve(undefined);
+    const its =
+      texts === 'nothing' ? this.of(personId).filter(([, { reply }]) => isContent(reply)) : [];
+    if (its.length > atMost) return Promise.resolve({ chosen: false, replies: its.length });
+    const was = this.texts.get(personId) ?? 'read-by-the-app';
+    this.texts.set(personId, texts);
     for (const [id, stored] of its) this.stored.set(id, without(stored, OFF));
-    return Promise.resolve({ stopped: true });
+    const before = was === 'damaged' ? undefined : was;
+    return Promise.resolve({ chosen: true, before, deleted: its.length });
   }
 
   removeOld(look: RetentionLook): Promise<number> {
@@ -180,6 +196,8 @@ export class FakeReplyRepository implements ReplyRepository {
 /** Where the real databases find it when their tests damage something. */
 const PLACE = 'reply.no_content_because';
 const OFF: NoContentBecause = 'switched-off';
+const choiceDamaged = (personId: PersonId): UnreadableReplyError =>
+  new UnreadableReplyError(personId, 'person.reply_texts');
 
 const isContent = (reply: Reply): reply is Reply & { readonly content: ReplyContent } =>
   typeof reply.content !== 'string';

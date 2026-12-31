@@ -68,6 +68,8 @@ export interface PersonWorld {
   finishWork?: (() => void) | undefined;
   /** The removal tool does not have the details of now. */
   folderBehind?: boolean;
+  /** The last look for replies failed, and the owner has not said since that they looked themselves. */
+  remindersWait?: boolean;
   sending: Sending;
   /** What somebody said about letters of the last send. */
   answers?: readonly SaidToHaveGone[];

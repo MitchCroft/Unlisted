@@ -60,9 +60,9 @@ export class ReplyKeeper {
     }
   }
 
-  /** Whether the content of new replies is wanted. If not, there is no reason to fetch it. */
-  async keepsContent(personId: PersonId): Promise<boolean> {
-    return (await this.parts.repository.keepsContent(personId)) === true;
+  /** Whether the app is to read the text of new replies. If not, nothing may fetch one. */
+  async readsTexts(personId: PersonId): Promise<boolean> {
+    return (await this.parts.repository.replyTexts(personId)) === 'read-by-the-app';
   }
 
   /** Those of these mails that no look has dealt with yet, also when it was cut off. */

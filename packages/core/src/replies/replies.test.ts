@@ -1,5 +1,6 @@
 import {
   FakeAccessRepository,
+  FakeAuditRepository,
   FakeClock,
   FakeReplyRepository,
   RecordingLogger,
@@ -7,7 +8,8 @@ import {
 import { describe, expect, it } from 'vitest';
 import { AccessService, type Actor } from '../access/authorise.js';
 import { asAccountId, asPersonId, asRequestRef, type PersonId } from '../ids.js';
-import { UnreadableReplyError, type NewReply } from '../ports/reply-repository.js';
+import type { NewReply } from '../ports/reply-repository.js';
+import { SequentialUuids } from '../people/test-support.js';
 import { Replies } from './replies.js';
 import { asReplyId } from './reply.js';
 
@@ -15,7 +17,7 @@ const actor = (id: string, role: Actor['role'] = 'user'): Actor => ({
   accountId: asAccountId(id),
   role,
 });
-const olive = actor('account-olive');
+const olive = actor('0c6d3b1e-5f0a-4b7e-9d53-000000000101');
 const viewer = actor('account-viewer');
 const manager = actor('account-manager');
 const stranger = actor('account-stranger');
@@ -56,8 +58,12 @@ async function world() {
     repository.add(personId, [{ mailId: `<${id}@example.org>`, reply: reply(id) }]);
   await add(ann, 'r1');
   await add(ben, 'r2');
-  const replies = new Replies({ repository, access: new AccessService(access), clock, logger });
-  return { replies, repository, clock, logger, add };
+  const audit = new FakeAuditRepository(clock);
+  const replies = new Replies({
+    ...{ repository, access: new AccessService(access), audit, clock, logger },
+    ids: new SequentialUuids(),
+  });
+  return { replies, repository, audit, clock, logger, add };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -66,12 +72,10 @@ describe('[isolation-rule-2] replies', () => {
     [
       ['list', ({ replies }, who, person) => replies.list(who, person)],
       ['find', ({ replies }, who, person) => replies.find(who, person, r1)],
-      ['keepsContent', ({ replies }, who, person) => replies.keepsContent(who, person)],
+      ['replyTexts', ({ replies }, who, person) => replies.replyTexts(who, person)],
     ];
   const changes: typeof reads = [
     ['markRead', ({ replies }, who, person) => replies.markRead(who, person, r1)],
-    ['startKeeping', ({ replies }, who, person) => replies.startKeeping(who, person)],
-    ['stopKeeping', ({ replies }, who, person) => replies.stopKeeping(who, person, { replies: 9 })],
   ];
 
   it.each(reads)('%s is for whoever may see the person', async (_name, call) => {
@@ -89,7 +93,22 @@ describe('[isolation-rule-2] replies', () => {
     expect(await call(it, viewer, ann)).toEqual({ ok: false, reason: 'insufficient_right' });
   });
 
-  it.each([...reads, ...changes])(
+  const ownersOnly: typeof reads = (['read-by-the-app', 'pasted', 'nothing'] as const).map(
+    (texts) => [
+      `chooseReplyTexts with ${texts}`,
+      ({ replies }, who, person) => replies.chooseReplyTexts(who, person, texts, { replies: 9 }),
+    ],
+  );
+  it.each(ownersOnly)('%s is only for the owner', async (_name, call) => {
+    expect(await call(await world(), olive, ann)).toMatchObject({ ok: true });
+    const it = await world();
+    expect(await call(it, manager, ann)).toEqual({ ok: false, reason: 'only-the-owner' });
+    expect(await call(it, viewer, ann)).toEqual({ ok: false, reason: 'insufficient_right' });
+    expect(await it.repository.find(ann, r1)).toMatchObject({ content });
+    expect((await it.audit.list(ann)).entries).toEqual([]);
+  });
+
+  it.each([...reads, ...changes, ...ownersOnly])(
     '%s gives and changes nothing for others',
     async (_name, call) => {
       const it = await world();
@@ -98,7 +117,7 @@ describe('[isolation-rule-2] replies', () => {
       }
       expect(await call(it, olive, nobody)).toEqual({ ok: false, reason: 'no_such_person' });
       expect(await it.repository.find(ann, r1)).toMatchObject({ readAt: undefined, content });
-      expect(await it.repository.keepsContent(ann)).toBe(true);
+      expect(await it.repository.replyTexts(ann)).toBe('read-by-the-app');
     },
   );
 
@@ -168,54 +187,97 @@ describe('[reply-text] replies to a person', () => {
   });
 });
 
-describe('[reply-text] the switch that ends keeping replies', () => {
-  it('asks first when replies would be deleted, and says how many', async () => {
-    const { replies, repository, add } = await world();
+describe('[reply-text] the choice how the texts get into the app', () => {
+  it('asks before "nothing" deletes texts, and says how many', async () => {
+    const { replies, repository, audit, add } = await world();
     await add(ann, 'r3');
     const ask = { ok: false, reason: 'confirm-delete-replies', replies: 2 };
-    expect(await replies.stopKeeping(olive, ann)).toEqual(ask);
+    expect(await replies.chooseReplyTexts(olive, ann, 'nothing')).toEqual(ask);
     for (const wrong of [0, 1, -1, 1.5, NaN, Infinity]) {
-      expect(await replies.stopKeeping(olive, ann, { replies: wrong })).toEqual(ask);
+      const yes = { replies: wrong };
+      expect(await replies.chooseReplyTexts(olive, ann, 'nothing', yes)).toEqual(ask);
     }
     expect(await repository.find(ann, r1)).toMatchObject({ content });
-    const yes = await replies.stopKeeping(olive, ann, { replies: 2 });
-    expect(yes).toEqual({ ok: true, keepsContent: false });
+    expect(await repository.replyTexts(ann)).toBe('read-by-the-app');
+    expect((await audit.list(ann)).entries).toEqual([]);
+
+    const yes = { replies: 2 };
+    expect(await replies.chooseReplyTexts(olive, ann, 'nothing', yes)).toEqual({
+      ok: true,
+      replyTexts: 'nothing',
+    });
     expect(await repository.find(ann, r1)).toMatchObject({ content: 'switched-off' });
-    expect(await replies.keepsContent(viewer, ann)).toEqual({ ok: true, keepsContent: false });
+    expect(await repository.find(ben, asReplyId('r2'))).toMatchObject({ content });
+    expect(await replies.replyTexts(viewer, ann)).toEqual({ ok: true, replyTexts: 'nothing' });
   });
 
   it('asks again when another reply came since', async () => {
     const { replies, add } = await world();
     await add(ann, 'r3');
-    expect(await replies.stopKeeping(olive, ann, { replies: 1 })).toMatchObject({ replies: 2 });
+    expect(await replies.chooseReplyTexts(olive, ann, 'nothing', { replies: 1 })).toMatchObject({
+      reason: 'confirm-delete-replies',
+      replies: 2,
+    });
   });
 
-  it('does not ask when nothing would be deleted', async () => {
-    const { replies } = await world();
-    await replies.stopKeeping(olive, ann, { replies: 1 });
-    expect(await replies.startKeeping(olive, ann)).toEqual({ ok: true, keepsContent: true });
-    expect(await replies.stopKeeping(olive, ann)).toEqual({ ok: true, keepsContent: false });
+  it('keeps the texts that are there with "pasted", and asks nothing', async () => {
+    const { replies, repository } = await world();
+    const answer = await replies.chooseReplyTexts(olive, ann, 'pasted');
+    expect(answer).toEqual({ ok: true, replyTexts: 'pasted' });
+    expect(await repository.find(ann, r1)).toMatchObject({ content });
   });
 
-  it('is in the log when it is damaged, and can be set again', async () => {
+  it('[audit] is in the audit trail once each time that something changed', async () => {
+    const { replies, audit, logger } = await world();
+    await replies.chooseReplyTexts(olive, ann, 'read-by-the-app');
+    expect((await audit.list(ann)).entries).toEqual([]);
+    await replies.chooseReplyTexts(olive, ann, 'nothing', { replies: 1 });
+    await replies.chooseReplyTexts(olive, ann, 'nothing');
+    await replies.chooseReplyTexts(olive, ann, 'pasted');
+    expect(logger.entries).toEqual([]);
+    const by = { personId: ann, accountId: olive.accountId, action: 'reply-storing-switched' };
+    expect((await audit.list(ann)).entries.toReversed()).toMatchObject([
+      { ...by, details: { texts: 'nothing', deleted: 1 } },
+      { ...by, details: { texts: 'pasted', deleted: 0 } },
+    ]);
+  });
+
+  it('[audit] is saved all the same when the audit trail fails, and the log says so', async () => {
+    const { replies, repository, audit, logger } = await world();
+    audit.add = () => Promise.reject(new Error('The database does not answer'));
+    expect(await replies.chooseReplyTexts(olive, ann, 'pasted')).toMatchObject({ ok: true });
+    expect(await repository.replyTexts(ann)).toBe('pasted');
+    expect(logger.entries).toMatchObject([
+      {
+        level: 'error',
+        message: 'A change was saved, and the audit trail has no entry about it',
+        fields: { action: 'reply-storing-switched', personId: ann, texts: 'pasted', deleted: 0 },
+      },
+    ]);
+  });
+
+  it('has a problem code in the log when it is damaged, and can be made again', async () => {
     const { replies, repository, logger } = await world();
-    const keeps = repository.keepsContent.bind(repository);
-    repository.keepsContent = () =>
-      Promise.reject(new UnreadableReplyError(ann, 'person.keeps_replies'));
+    repository.damageChoice(ann);
     for (let time = 0; time < 2; time += 1) {
-      expect(await replies.keepsContent(olive, ann)).toEqual({ ok: false, reason: 'unreadable' });
+      expect(await replies.replyTexts(olive, ann)).toEqual({ ok: false, reason: 'unreadable' });
     }
     expect(logger.entries).toMatchObject([
-      { level: 'error', fields: { personId: ann, column: 'person.keeps_replies' } },
+      {
+        level: 'error',
+        fields: { personId: ann, problemCode: 'JOB-08', column: 'person.reply_texts' },
+      },
     ]);
-    repository.keepsContent = keeps;
-    expect(await replies.startKeeping(olive, ann)).toEqual({ ok: true, keepsContent: true });
+    await replies.chooseReplyTexts(olive, ann, 'pasted');
+    expect(await replies.replyTexts(olive, ann)).toEqual({ ok: true, replyTexts: 'pasted' });
   });
 
   it('gives an error of the database to the caller', async () => {
     const { replies, repository } = await world();
     const error = new Error('The database does not answer');
-    repository.keepsContent = () => Promise.reject(error);
-    await expect(replies.keepsContent(olive, ann)).rejects.toBe(error);
+    repository.replyTexts = () => Promise.reject(error);
+    repository.chooseReplyTexts = () => Promise.reject(error);
+    await expect(replies.replyTexts(olive, ann)).rejects.toBe(error);
+    await expect(replies.chooseReplyTexts(olive, ann, 'pasted')).rejects.toBe(error);
   });
 });

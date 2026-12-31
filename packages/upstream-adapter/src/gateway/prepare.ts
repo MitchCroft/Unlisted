@@ -84,7 +84,9 @@ async function prepareOnce(
     return {
       letters: await write('fdb_write_letters', 'letters', mostOf(letters)),
       forms: await write('fdb_forms', 'forms', mostOf(forms)),
-      reminders: (await listed(upstream, 'fdb_chase', 'reminders')).length,
+      reminders: options.withoutReminders
+        ? 0
+        : (await listed(upstream, 'fdb_chase', 'reminders')).length,
       takenOut,
       notTakenOut,
     };

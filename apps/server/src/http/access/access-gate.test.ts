@@ -650,7 +650,7 @@ describe('[isolation-rule-2] a route added too late is never served', () => {
 
   it('at any moment while the server is starting', async () => {
     const statuses = new Set<number>();
-    for (let wait = 0; wait < 60; wait += 1) {
+    for (let wait = 0; wait < 90; wait += 1) {
       for (const pause of [
         () => Promise.resolve(),
         () =>

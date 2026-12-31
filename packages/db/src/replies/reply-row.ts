@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { UnreadableReplyError, asReplyId, asRequestRef } from '@unlisted/core';
+import { REPLY_TEXTS, UnreadableReplyError, asReplyId, asRequestRef } from '@unlisted/core';
 import type {
   ContentAge,
   NoContentBecause,
@@ -9,6 +9,7 @@ import type {
   ReplyId,
   ReplyList,
   ReplySummary,
+  ReplyTexts,
   SeenMail,
 } from '@unlisted/core';
 import type * as schema from '../schema/sqlite.js';
@@ -110,10 +111,14 @@ export function toReply(personId: PersonId, row: ReplyValues): Reply {
   }
 }
 
-/** Whether the person wants content to be kept, from whatever is stored there. */
-export function toSwitch(personId: PersonId, value: unknown): boolean {
-  if (!isFlag(value)) throw new UnreadableReplyError(personId, 'person.keeps_replies');
-  return value;
+/** What the person chose, from whatever is stored there. Undefined when that is damaged. */
+export const chosenIn = (value: unknown): ReplyTexts | undefined =>
+  REPLY_TEXTS.find((each) => each === value);
+
+export function toReplyTexts(personId: PersonId, value: unknown): ReplyTexts {
+  const chosen = chosenIn(value);
+  if (chosen === undefined) throw new UnreadableReplyError(personId, 'person.reply_texts');
+  return chosen;
 }
 
 export const toAge = (row: Readonly<Record<'storedAt' | 'oldNotedAt', unknown>>): ContentAge => ({
@@ -168,14 +173,15 @@ function whatItSays({ mailId, reply }: SeenMail): string {
 
 /**
  * The rows for the replies in the mails that are new. `newMarks` are the marks of those, `last` is the
- * highest number so far, and `keepsContent` is asked only when there is a reply.
+ * highest number so far, and `chosen` is whatever is stored about the texts. That a company answered is
+ * stored whatever is there. Content needs a choice that can be read.
  */
 export function replyRows(
   personId: PersonId,
   mails: readonly SeenMail[],
   newMarks: Iterable<string>,
   last: number,
-  keepsContent: () => boolean,
+  chosen: unknown,
 ): ReplyRow[] {
   const isNew = new Set(newMarks);
   const said = new Set<string>();
@@ -197,8 +203,22 @@ export function replyRows(
       storedAt,
       class: kind,
       readAt: null,
-      ...contentColumns(keepsContent() ? (content ?? 'not-fetched') : 'switched-off'),
+      ...contentColumns(contentToKeep(personId, content, chosen)),
+      historyLine: null,
+      lineHash: null,
+      origin: 'mailbox',
+      forOwnerOnly: false,
     }));
+}
+
+function contentToKeep(
+  personId: PersonId,
+  content: ReplyContent | undefined,
+  chosen: unknown,
+): ReplyContent | NoContentBecause {
+  const texts = content === undefined ? chosenIn(chosen) : toReplyTexts(personId, chosen);
+  if (texts === 'nothing') return 'switched-off';
+  return (texts === 'read-by-the-app' ? content : undefined) ?? 'not-fetched';
 }
 
 export const idsOf = (rows: readonly ReplyRow[]): readonly ReplyId[] =>

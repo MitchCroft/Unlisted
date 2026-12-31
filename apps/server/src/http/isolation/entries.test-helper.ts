@@ -1,7 +1,7 @@
 import { CONSENT_WORDINGS } from '@unlisted/core';
 import type { Things } from './callers.test-helper.js';
 import type { Entries } from './check-route.test-helper.js';
-import { withAnOpenQuestion } from './stored.test-helper.js';
+import { withAFailedLook, withAnOpenQuestion } from './stored.test-helper.js';
 
 const DETAILS = {
   name: 'Zoe Example',
@@ -95,6 +95,9 @@ export const ENTRIES: Entries = {
   'GET /api/people/:personId/requests': { who: 'view' },
   'GET /api/people/:personId/requests/:ref': { who: 'view' },
   'GET /api/people/:personId/runs': { who: 'view' },
+
+  'PUT /api/people/:personId/reply-texts': { who: 'owner', body: { replyTexts: 'pasted' } },
+  'POST /api/people/:personId/replies/looked-myself': { who: 'owner', before: withAFailedLook },
 
   'GET /api/people/:personId/letters': { who: 'view' },
   'GET /api/people/:personId/letters/sending': { who: 'view' },

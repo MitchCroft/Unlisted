@@ -292,7 +292,7 @@ describe('[http-messages] the answer about a person', () => {
   it('says when the text of replies is not wanted', async () => {
     const it = await world();
     await it.addPerson();
-    await it.replies.stopKeeping(ZOE, 0);
+    await it.replies.chooseReplyTexts(ZOE, 'nothing', 0);
     expect((await it.ask(owner, 'GET', at())).json()).toMatchObject({ replyTexts: 'nothing' });
   });
 });

@@ -1,11 +1,9 @@
 import type { MailSettings } from '../mail/mail-settings.js';
 import type { ProblemCode } from '../problems/problems.js';
 import type { MailProblem } from '../ports/upstream.js';
+import { REPLY_TEXTS, type ReplyTexts } from '../replies/reply.js';
 import { route, type IsoTime } from './route.js';
 import { list, object, oneOf, optional, text, wholeNumber, type Shape } from './shape.js';
-
-/** How the text of replies gets into the history. */
-export type ReplyTexts = 'read-by-the-app' | 'pasted' | 'nothing';
 
 export type MailboxTest =
   | { readonly state: 'never' }
@@ -90,7 +88,7 @@ export const mailboxRoutes = {
     access: { person: 'manage' },
     ownerOnly: true,
     body: object({
-      replyTexts: oneOf('read-by-the-app', 'pasted', 'nothing'),
+      replyTexts: oneOf(...REPLY_TEXTS),
       deletes: optional(wholeNumber(0, 1_000_000)),
     }),
   }),

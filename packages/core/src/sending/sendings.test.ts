@@ -1,6 +1,6 @@
 import { sendingWorld, testHash } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
-import { asRequestRef } from '../ids.js';
+import { asJobId, asRequestRef } from '../ids.js';
 import { storeMailTest } from '../mailbox/mail-test-result.js';
 
 const {
@@ -164,6 +164,32 @@ describe('[review-approve] approving what is on the page', () => {
     expect(await sendings.findLast(zoe)).toBeUndefined();
     await mailboxes.replaceMailConnection(stored);
     expect(await service.approve(owner, zoe, seen)).toMatchObject({ ok: true });
+  });
+
+  it('stores no reminder after a look that failed, unless the owner looked themselves', async () => {
+    const { service, looks, sendings, page } = await world();
+    const found = { newReplies: 0, unclearMail: 0, hadMore: false, whyNot: undefined };
+    const look = { jobId: asJobId('job-0'), startedAt: NOW, ...found };
+    await looks.save(zoe, { ...look, gotToEnd: false });
+    const refused = { ok: false, reason: 'look-failed' };
+    expect(await service.approve(owner, zoe, await page())).toEqual(refused);
+    // The page did not say that a reminder is among them. The server knows which letters wait.
+    const onlySecond = await page({
+      letters: [SECOND, REMINDER].map(shown),
+      setAside: [shown(FIRST)],
+    });
+    expect(await service.approve(owner, zoe, onlySecond)).toEqual(refused);
+    expect(await sendings.findLast(zoe)).toBeUndefined();
+    expect(await looks.lookedMyself(zoe, NOW)).toBe(true);
+    expect(await service.approve(owner, zoe, await page())).toMatchObject({ ok: true });
+
+    // The others go once the reminder is set aside.
+    const again = await world();
+    await again.looks.save(zoe, { ...look, gotToEnd: false });
+    const without = { letters: [FIRST, SECOND].map(shown), setAside: [shown(REMINDER)] };
+    expect(await again.service.approve(owner, zoe, await again.page(without))).toMatchObject({
+      ok: true,
+    });
   });
 
   it.each(['', 'mailbox', 'F'.repeat(64), `${'a'.repeat(64)}\n`, undefined, 7])(
