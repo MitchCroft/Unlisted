@@ -231,7 +231,7 @@ Each provider declares a configuration schema, so the admin UI renders its setti
 - The first-run wizard creates the admin. To stop a stranger claiming an exposed fresh install, it requires a one-time setup token printed in the container log.
 - People sign in with their email address, which is unique among the accounts with a password.
 - Passwords use argon2id and have at least 12 characters, with no rule about which ones. A wrong password and an address that nobody has give the same answer after the same work.
-- Failed logins are rate-limited per account and per address. Nobody is locked out for good, because a stranger could do that to somebody else. Repeated failures become one entry in the audit trail with a count, once an hour. The numbers and the reasons are in [decision 0016](architecture/decisions/0016-passwords-and-sessions.md).
+- Failed logins are rate-limited per account and per address. Nobody is locked out for good, because a stranger could do that to somebody else. Repeated failures become one entry in the audit trail with a count, once an hour. The numbers and the reasons are in [decision 0017](architecture/decisions/0017-passwords-and-sessions.md).
 - Optional TOTP second factor per account.
 - The admin creates users and sends single-use, expiring invite links, or turns on self-registration (off by default).
 - Password reset by email works only if a system mail sender is configured. Otherwise the admin issues a reset link.

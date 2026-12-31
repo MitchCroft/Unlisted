@@ -1,4 +1,4 @@
-# 0016. How passwords, sign-ins and sessions are kept
+# 0017. How passwords, sign-ins and sessions are kept
 
 **Status:** accepted, 31 Dec 2026 (#73). The owner decided the parts about admins and about counting failed sign-ins (#78, #423). The numbers are defaults and easy to change.
 

@@ -16,7 +16,7 @@ import { hash, verify } from '@node-rs/argon2';
  *
  * What is stored names its settings, so passwords from before a change still work. If they are ever
  * raised, a sign-in with an older hash takes less time than one with an unknown address, until that hash
- * is made anew. See docs/architecture/decisions, 0016.
+ * is made anew. See docs/architecture/decisions, 0017.
  */
 const SETTINGS = {
   /** `Algorithm.Argon2id`. The package has it only as a `const enum`, which this build cannot read. */
