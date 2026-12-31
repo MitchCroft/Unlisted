@@ -1,5 +1,6 @@
 import {
   describeError,
+  mailProblemCode,
   PersonFolderError,
   UpstreamError,
   type JobHold,
@@ -71,7 +72,13 @@ export class MailLog {
 function describe(error: unknown): Readonly<Record<string, unknown>> {
   if (error instanceof MailStop) {
     const { stopped, reason, code }: MailFailure = error.failure;
-    return { failure: stopped, reason, ...(code === undefined ? {} : { code }) };
+    const problemCode = mailProblemCode(stopped);
+    return {
+      failure: stopped,
+      reason,
+      ...(code === undefined ? {} : { code }),
+      ...(problemCode === 'APP-01' ? {} : { problemCode }),
+    };
   }
   if (error instanceof UpstreamError || error instanceof PersonFolderError) {
     return { failure: error.problem, reason: error.message };

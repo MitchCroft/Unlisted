@@ -1,0 +1,250 @@
+import type { MailCheckAnswer, MailProblem } from '@unlisted/core';
+import { MAIL_WORDS } from '../gateway/failures.js';
+import { isRecord, own, type JsonRecord } from '../state/json.js';
+
+/** What the answer means, without how many addresses were left out: the script does not know that. */
+export type Meaning =
+  | { readonly outcome: 'taken' }
+  | Omit<Extract<MailCheckAnswer, { readonly outcome: 'stopped' }>, 'leftOut'>;
+
+/**
+ * What the script printed means. `asked` are the addresses that it had to ask about, in order.
+ *
+ * A "no" here is one that upstream would hear too, and an answer that upstream takes for a "no" is never
+ * a "yes" here. Everything that is not clear is `sender-not-checked`, and not a refusal.
+ */
+export function meaningOf(output: string, asked: readonly string[]): Meaning {
+  const told = read(output);
+  if (told === undefined) return NOT_UNDERSTOOD;
+  const { step, sender, addresses, failure } = told;
+  if (failure !== undefined) {
+    // A server that hangs up after its answer has still given it. That is never a yes.
+    const answer = failure.kind === 'lost' ? ofAddresses(addresses, asked) : undefined;
+    return answer?.outcome === 'stopped' ? answer : ofFailure(step, failure);
+  }
+  if (step !== 'ask' || sender === undefined) return NOT_UNDERSTOOD;
+  if (sender.code !== 250) {
+    if (sender.limit) return notForNow([sender]);
+    return isRefusal(sender) ? stop('sender-refused', MAIL_WORDS.sender, sender) : ODD;
+  }
+  const last = addresses.at(-1);
+  const isEarlyEnd = last !== undefined && (isYes(last) || last.code === CLOSING);
+  const left = asked.length - addresses.length;
+  if (left < 0 || (left > 0 && !isEarlyEnd)) return NOT_UNDERSTOOD;
+  return ofAddresses(addresses, asked);
+}
+
+/** Such as a server that does not answer. The script ended, or was ended, without a word about it. */
+export const TOO_SLOW: Meaning = stop(
+  'server-unreachable',
+  'the mail server takes too long to answer',
+);
+
+/** The script ended without an answer: with this exit code or signal, if that is known. */
+export const withoutAnswer = (how?: string | number): Meaning =>
+  stop('sender-not-checked', 'the check of the mail server ended without an answer', how);
+
+/** Outlook, which upstream refuses before it connects. */
+export const TAKES_NO_PASSWORDS: Meaning = stop('server-unreachable', MAIL_WORDS.notOffered);
+
+interface Reply {
+  readonly code: number;
+  /** Such as "5.7.1" (RFC 3463). Undefined when the server gave none. */
+  readonly status: string | undefined;
+  /** The mailbox at the broker is full. Upstream keeps such a letter. */
+  readonly full: boolean;
+  /** Upstream stops at this answer, and keeps the letter. */
+  readonly limit: boolean;
+  readonly namesLimit: boolean;
+}
+
+type Failure =
+  | { readonly kind: 'refused'; readonly reply: Reply }
+  | { readonly kind: 'other'; readonly error: string }
+  | {
+      readonly kind: 'certificate' | 'lost' | 'no-connection' | 'not-offered' | 'slow' | 'too-much';
+      readonly number: number | undefined;
+    };
+
+const STEPS = ['connect', 'login', 'ask'] as const;
+type Step = (typeof STEPS)[number];
+
+/** "Service not available, closing transmission channel" (RFC 5321). */
+const CLOSING = 421;
+/** It does not know the command, or this way to sign in: RFC 5321 and 4954. That is not about the login. */
+const NOT_KNOWN: readonly number[] = [500, 501, 502, 503, 504];
+/** The mail server's rules, and not the address: RFC 3463, X.7.x, and what it says about the sender. */
+const BY_RULES = /^5\.(?:7\.\d+|1\.[78])$/;
+
+const isYes = ({ code }: Reply): boolean => code === 250 || code === 251;
+const isRefusal = ({ code }: Reply): boolean => code >= 500 && code < 600;
+/** Any other yes, or a no. The rest is no answer to a question about an address. */
+const isAnswer = (reply: Reply): boolean =>
+  (reply.code >= 200 && reply.code < 300) || reply.limit || isRefusal(reply);
+
+function ofAddresses(replies: readonly Reply[], asked: readonly string[]): Meaning {
+  if (replies.length === 0 || replies.some(isYes)) return { outcome: 'taken' };
+  // Upstream keeps a letter to a full mailbox.
+  const inDanger = replies.filter(({ full }) => !full);
+  const [first] = inDanger;
+  if (first === undefined) return { outcome: 'taken' };
+  if (!inDanger.every(isAnswer)) return ODD;
+  if (inDanger.some(({ limit }) => limit)) return notForNow(inDanger.filter(({ limit }) => limit));
+  const refused = asked.filter((_, at) => replies[at]?.full === false);
+  if (inDanger.every(({ status }) => status !== undefined && BY_RULES.test(status))) {
+    return { ...stop('sender-refused', MAIL_WORDS.sender, first), refused };
+  }
+  const clear = inDanger.filter(isRefusal).length;
+  const none = 'the mail server took none of the addresses that it was asked about';
+  const reason =
+    clear === inDanger.length
+      ? 'the mail server refuses each address that it was asked about'
+      : `${none}, ${clear === 0 ? 'without a clear refusal' : 'and did not refuse each clearly'}`;
+  return { ...stop('addresses-refused', reason, first), refused };
+}
+
+function ofFailure(step: Step, failure: Failure): Meaning {
+  switch (failure.kind) {
+    case 'certificate':
+      return stop('bad-certificate', MAIL_WORDS.certificate);
+    case 'no-connection':
+      return stop('server-unreachable', MAIL_WORDS.noConnection, failure.number);
+    case 'lost':
+      return stop('server-unreachable', MAIL_WORDS.lost, failure.number);
+    case 'not-offered':
+      return stop('server-unreachable', MAIL_WORDS.notOffered);
+    case 'slow':
+      return TOO_SLOW;
+    case 'too-much':
+      return stop('sender-not-checked', 'the mail server says far more than it was asked');
+    case 'other':
+      return stop('sender-not-checked', 'the check of the mail server failed', failure.error);
+    case 'refused':
+      return ofRefusal(step, failure.reply);
+  }
+}
+
+/** The mail server said no before it was asked about anybody. */
+function ofRefusal(step: Step, reply: Reply): Meaning {
+  // Python gives this error there only for an answer that it cannot read.
+  if (step === 'ask') return { ...ODD, code: reply.code };
+  if (reply.limit) {
+    return step === 'login'
+      ? stop('sending-limit', MAIL_WORDS.loginForNow, reply)
+      : notForNow([reply]);
+  }
+  // Some give 550 for an account that is closed. During a send that is `interrupted`, because upstream's
+  // words do not say then that it was about the login.
+  return step === 'login' && isRefusal(reply) && !NOT_KNOWN.includes(reply.code)
+    ? stop('wrong-password', MAIL_WORDS.login, reply)
+    : stop('server-unreachable', MAIL_WORDS.goOn, reply);
+}
+
+function notForNow(replies: readonly Reply[]): Meaning {
+  const naming = replies.find(({ namesLimit }) => namesLimit);
+  return naming === undefined
+    ? stop('refused-for-now', 'the mail server takes no letter for now', replies[0])
+    : stop('sending-limit', MAIL_WORDS.limit, naming);
+}
+
+function stop(
+  problem: MailProblem,
+  reason: string,
+  from?: Reply | string | number,
+): Extract<Meaning, { readonly outcome: 'stopped' }> {
+  const code = typeof from === 'object' ? from.code : from;
+  return {
+    outcome: 'stopped',
+    problem,
+    reason,
+    ...(code === undefined ? {} : { code }),
+    refused: [],
+  };
+}
+
+const NOT_UNDERSTOOD = stop(
+  'sender-not-checked',
+  'the check of the mail server gave an answer that the app cannot read',
+);
+const ODD = stop('sender-not-checked', 'the mail server gave an answer that makes no sense there');
+
+interface Told {
+  readonly step: Step;
+  readonly sender: Reply | undefined;
+  readonly addresses: readonly Reply[];
+  readonly failure: Failure | undefined;
+}
+
+/** Undefined unless all of it is as `check_sender.py` prints it. */
+function read(output: string): Told | undefined {
+  let told: unknown;
+  try {
+    told = JSON.parse(output);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(told)) return undefined;
+  const step = STEPS.find((each) => each === own(told, 'step'));
+  const [sender, addresses, failure] = [
+    own(told, 'sender'),
+    own(told, 'addresses'),
+    own(told, 'failure'),
+  ];
+  if (step === undefined || !Array.isArray(addresses)) return undefined;
+  const replies = (addresses as readonly unknown[]).map(readReply);
+  const isRead = (reply: Reply | undefined): reply is Reply => reply !== undefined;
+  const bySender = sender === null ? undefined : readReply(sender);
+  const failed = failure === null ? undefined : readFailure(failure);
+  if (!replies.every(isRead)) return undefined;
+  if ((sender !== null && bySender === undefined) || (failure !== null && failed === undefined)) {
+    return undefined;
+  }
+  return { step, sender: bySender, addresses: replies, failure: failed };
+}
+
+function readReply(value: unknown): Reply | undefined {
+  if (!isRecord(value)) return undefined;
+  const [code, status] = [own(value, 'code'), own(value, 'status')];
+  const [full, limit, namesLimit] = marks(value, 'full', 'limit', 'names_limit');
+  if (typeof code !== 'number' || !Number.isInteger(code)) return undefined;
+  if (full === undefined || limit === undefined || namesLimit === undefined) return undefined;
+  if (status !== null && !(typeof status === 'string' && /^\d(?:\.\d{1,3}){2}$/.test(status))) {
+    return undefined;
+  }
+  return { code, status: status ?? undefined, full, limit, namesLimit };
+}
+
+const marks = (value: JsonRecord, ...names: readonly string[]): (boolean | undefined)[] =>
+  names.map((name) => {
+    const mark = own(value, name);
+    return typeof mark === 'boolean' ? mark : undefined;
+  });
+
+function readFailure(value: unknown): Failure | undefined {
+  if (!isRecord(value)) return undefined;
+  const kind = own(value, 'kind');
+  switch (kind) {
+    case 'refused': {
+      const reply = readReply(own(value, 'reply'));
+      return reply && { kind, reply };
+    }
+    case 'other': {
+      const error = own(value, 'error');
+      return typeof error === 'string' && /^[a-z]{1,40}$/i.test(error)
+        ? { kind, error }
+        : undefined;
+    }
+    case 'certificate':
+    case 'lost':
+    case 'no-connection':
+    case 'not-offered':
+    case 'slow':
+    case 'too-much': {
+      const number = own(value, 'number') ?? undefined;
+      if (number !== undefined && typeof number !== 'number') return undefined;
+      return { kind, number };
+    }
+    default:
+      return undefined;
+  }
+}

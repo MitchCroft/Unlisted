@@ -143,6 +143,7 @@ describe
           runs: new RecordingRuns(),
           logger: new RecordingLogger(),
           mailCertificates,
+          mailCheck: installation.mailCheck(mailCertificates),
         });
       }
 
@@ -240,8 +241,16 @@ describe
           mailServerRefuses: async (containing) => {
             await zoe.replaceSmtp({
               recipientAnswer: (address) =>
-                address.includes(containing) ? '553 5.7.1 Sender address rejected' : undefined,
+                address.includes(containing) ? '550 5.1.1 No such address' : undefined,
             });
+            login = zoe.mailbox;
+          },
+          mailServerRefusesSender: async () => {
+            await zoe.replaceSmtp({ senderAnswer: '553 5.7.1 Sender address rejected' });
+            login = zoe.mailbox;
+          },
+          mailServerIsWell: async () => {
+            await zoe.replaceSmtp({});
             login = zoe.mailbox;
           },
           delivered: () => zoe.delivered.map(String),

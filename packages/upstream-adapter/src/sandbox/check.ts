@@ -32,8 +32,8 @@ export type SandboxCheck =
   | { readonly outcome: 'no-support' | 'failed'; readonly reason: string };
 
 /**
- * The check gives up a little later than it kills the program. If that is a script which has started
- * another one, the other one goes on and holds the output open, and the end would never come.
+ * Once the program is killed, `runToEnd` waits for nothing else, also not for another program that a script
+ * has started. The check gives up a little later, in case the system cannot end the program at all.
  */
 const TIMES = { killAfterMs: 30_000, giveUpAfterMs: 35_000 };
 
@@ -67,7 +67,10 @@ export async function checkSandbox({
       giveUpAfterMs,
       runToEnd(command, { folder, environment, timeoutMs: killAfterMs }),
     );
-    if (ended === 'no end') return failed('the check of the sandbox did not end');
+    // One that ended by itself right before it would have been killed has its answer read.
+    if (ended === 'no end' || (ended.killedFor === 'time' && ended.code === null)) {
+      return failed('the check of the sandbox did not end');
+    }
     const { code, output, problem } = ended;
     if (code === 0) return parseAnswer(output);
     const refusal = sandboxRefusal(code, problem);
