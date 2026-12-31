@@ -13,6 +13,9 @@ const upstreamDirectory = liveUpstreamDirectory('the jurisdiction export check',
   warn: console.warn,
 });
 
+const MAKE_AGAIN =
+  'The data about places is not that of this release. Make it again with the command in docs/research/jurisdiction-coverage.md, and commit it with the new pin';
+
 describe.skipIf(upstreamDirectory === undefined)(
   '[jurisdictions] real upstream package (skipped unless UNLISTED_UPSTREAM_DIR is set)',
   () => {
@@ -24,11 +27,14 @@ describe.skipIf(upstreamDirectory === undefined)(
 
     it('has the same places as the export', () => {
       const keys = result.export.places.map((row) => row.key);
-      expect(compareKeys(JURISDICTION_EXPORT, keys)).toEqual({ missing: [], removed: [] });
+      expect(compareKeys(JURISDICTION_EXPORT, keys), MAKE_AGAIN).toEqual({
+        missing: [],
+        removed: [],
+      });
     });
 
     it('regenerates to exactly the committed export', () => {
-      expect(result.export).toEqual(JURISDICTION_EXPORT);
+      expect(result.export, MAKE_AGAIN).toEqual(JURISDICTION_EXPORT);
     });
 
     it('tries to reach only the broker registry, and is refused', () => {

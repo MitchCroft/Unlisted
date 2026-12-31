@@ -33,6 +33,23 @@ FULL = re.compile(r'\b[45]\.2\.2\b')
 NOT_FULL = re.compile(r'submission|sending|\brate\b', re.I)
 # Of those, the words that really name a limit.
 NAMES_LIMIT = re.compile(r'limit|begrenzt|quota|\brate\b|too many|exceed|throttl', re.I)
+# What it takes for a refusal of the sender or by the server's rules, and not of the address
+# (`not_the_address`). It keeps such a letter too.
+OF_SENDER = re.compile(
+    r'\bsender (?:address )?(?:rejected|refused|verif)|\bnot owned by user\b|\brelay(?:ing)? (?:access )?denied\b'
+    r'|\bsend as this sender\b',
+    re.I,
+)
+SENDER_CODE = re.compile(r'#?5\.1\.[78]\b')
+RULES_CODE = re.compile(r'#?5\.7\.\d')
+# Some servers give such a code to an address that does not exist.
+NO_ADDRESS = re.compile(
+    r'\buser unknown\b|\bunknown user\b|\bno such (?:user|recipient|mailbox|address)\b'
+    r'|\bmailbox (?:is )?(?:disabled|not found)\b|\bmailbox owner has changed\b|\bdoes not exist\b'
+    r'|\b(?:unknown|invalid) recipient\b|\brecipient (?:is )?(?:unknown|invalid|not found)\b'
+    r'|\bundeliverable address\b|\bmailbox unavailable\b',
+    re.I,
+)
 
 
 class TooSlow(BaseException):
@@ -104,15 +121,17 @@ class Encrypted(Limited, smtplib.SMTP_SSL):
 
 def in_numbers(code, words):
     text = words.decode('utf-8', 'replace') if isinstance(words, bytes) else str(words)
-    status = re.match(r'[245]\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9.])', text)
     # Upstream looks at so much of it.
     begin = ' '.join(text.split())[:300]
     full = bool(FULL.search(begin)) and not NOT_FULL.search(begin)
+    limit = not full and (400 <= code < 500 or bool(LIMIT.search(text)))
+    of_sender = OF_SENDER.search(begin) or SENDER_CODE.match(begin)
+    by_rules = of_sender or (RULES_CODE.match(begin) and not NO_ADDRESS.search(begin))
     return {
         'code': code,
-        'status': status and status[0],
         'full': full,
-        'limit': not full and (400 <= code < 500 or bool(LIMIT.search(text))),
+        'limit': limit,
+        'by_rules': not limit and bool(by_rules),
         'names_limit': not full and bool(NAMES_LIMIT.search(text)),
     }
 

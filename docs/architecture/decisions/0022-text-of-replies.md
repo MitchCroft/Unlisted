@@ -10,6 +10,8 @@
 
 **What upstream acts on, and this does not give.** Upstream also takes a reference that is only in the text: in a copy of the letter below the answer, or in a report that a letter did not arrive. Then the app knows the request (`only-in-text`), and gives no text. That is what the approved rule says, and it is the safer way. Whether those are given too is decided in [#474](https://github.com/MitchCroft/Unlisted/issues/474).
 
+**Neither does a reply that names only the company's own number.** Since the release of 30 December ([#336](https://github.com/MitchCroft/Unlisted/issues/336)) upstream acts on one, if the mail provider vouches for the sender. The app then shows what the reply is, and gives no text (`names-no-request`, although the tool knew the request). That can become part of #474 too.
+
 **Which mail server it reaches.** The same as the check before a send, because one function starts both (`runMailProgram`): it asks `mailServers` before anything is made or started, and the program reaches only the addresses that were checked ([decision 0020](0020-checked-mail-servers.md)). A refusal is `server-not-usable`, and is in the log once. With STARTTLS, nothing that was said before the encryption counts.
 
 **Limits.** All of them are in the program, because a mail or a server can be made to cost much.
