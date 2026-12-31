@@ -13,7 +13,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import type { RouteAccess } from '../access/route-access.js';
 import { ANN, type Things } from './callers.test-helper.js';
 import { gapsIn, problemsOf, type Entry } from './check-route.test-helper.js';
-import { makeWorlds, type ForRoutes } from './world.test-helper.js';
+import { MATRIX_TIME_LIMIT_MS, makeWorlds, type ForRoutes } from './world.test-helper.js';
 
 /**
  * Shows that the access matrix notices mistakes. The routes here are only in this test, behind the access
@@ -154,6 +154,8 @@ const SAMPLES = {
 } as const satisfies Readonly<Record<string, Sample>>;
 type SampleName = keyof typeof SAMPLES;
 
+const limit = { timeout: MATRIX_TIME_LIMIT_MS };
+
 /** What the matrix says about this route on the real server. */
 async function saidAbout(name: string, sample: Sample): Promise<string> {
   const worlds = await makeWorlds((app, parts) => {
@@ -174,7 +176,7 @@ async function saidAbout(name: string, sample: Sample): Promise<string> {
 }
 
 describe('[isolation-rule-2] the access matrix has nothing to say about a route that is right', () => {
-  it.each(Object.entries<Sample>(SAMPLES))('%s', async (name, sample) => {
+  it.each(Object.entries<Sample>(SAMPLES))('%s', limit, async (name, sample) => {
     expect(await saidAbout(name, sample)).toBe('');
   });
 });
@@ -193,7 +195,7 @@ const MISTAKES: readonly (readonly [string, SampleName, Partial<Sample>, readonl
     [
       'Ben, with whom Ann is not shared: the status has to be 404, and is 200',
       'an admin with whom Ann is not shared: the status has to be 404, and is 200',
-      'the answer has something in it that is not for them: mark-of-person-ann',
+      'the answer has something in it that is not for them: personId of ann',
     ],
   ],
   [
@@ -345,9 +347,7 @@ const MISTAKES: readonly (readonly [string, SampleName, Partial<Sample>, readonl
     'an answer for every account that has something of a person in it',
     `GET ${PEOPLE}`,
     { entry: { who: 'signed-in' } },
-    [
-      "Ann: the answer is about somebody (aaaaaaaa-0000-4000-8000-000000000001), so 'signed-in' does not fit",
-    ],
+    ["Ann: the answer is about somebody (personId of ann), so 'signed-in' does not fit"],
   ],
   [
     'a request in the matrix that does not work',
@@ -366,12 +366,12 @@ const MISTAKES: readonly (readonly [string, SampleName, Partial<Sample>, readonl
 ];
 
 describe('[isolation-rule-2] the access matrix notices', () => {
-  it.each(MISTAKES)('%s', async (_what, name, mistake, expected) => {
+  it.each(MISTAKES)('%s', limit, async (_what, name, mistake, expected) => {
     const said = await saidAbout(name, { ...SAMPLES[name], ...mistake });
     for (const each of expected) expect(said).toContain(each);
   });
 
-  it('a HEAD route with another check than its GET route', async () => {
+  it('a HEAD route with another check than its GET route', limit, async () => {
     const [name, right] = ['GET /api/sample/accounts', SAMPLES['GET /api/sample/accounts']];
     const worlds = await makeWorlds((app) => {
       const url = '/api/sample/accounts';

@@ -18,6 +18,9 @@ import { FakeBrowser, origin } from '../../test-support.js';
 import { ANN, BEN, emailOf, type Caller } from './callers.test-helper.js';
 import { NOW, PASSWORD, store } from './stored.test-helper.js';
 
+/** For one route. One that changes something needs another server after each change. */
+export const MATRIX_TIME_LIMIT_MS = 30_000;
+
 /** The real server on a real database, for one or more requests of the access matrix. */
 export interface World {
   /** Ready for requests. */
