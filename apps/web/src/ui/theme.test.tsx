@@ -88,12 +88,20 @@ describe('[theme] a fresh page', () => {
   });
 
   it('loads that file first, and has no script or style in the page itself', () => {
-    const scripts = [...page.matchAll(/<script([^>]*)>([^]*?)<\/script>/g)];
-    expect(scripts.map(([, attributes]) => attributes)).toEqual([
-      ' src="/theme-start.js"',
-      ' type="module" src="/src/main.tsx"',
+    const read = new DOMParser().parseFromString(page, 'text/html');
+    const scripts = [...read.scripts];
+    expect(scripts.map((script) => script.getAttribute('src'))).toEqual([
+      '/theme-start.js',
+      '/src/main.tsx',
     ]);
-    for (const [, , inside] of scripts) expect(inside).toBe('');
-    expect(page).not.toMatch(/<style|style=|\son[a-z]+=|https?:/);
+    for (const script of scripts) expect(script.textContent).toBe('');
+    // The browser waits for the first one, and not for the second.
+    expect(scripts.map((script) => script.type || 'waits')).toEqual(['waits', 'module']);
+    expect(scripts[0]?.getAttributeNames()).toEqual(['src']);
+    expect(read.querySelectorAll('style, [style]')).toHaveLength(0);
+    for (const element of read.querySelectorAll('*')) {
+      expect(element.getAttributeNames().filter((name) => name.startsWith('on'))).toEqual([]);
+    }
+    expect(page).not.toMatch(/https?:/);
   });
 });
