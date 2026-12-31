@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c3c677d8-3dd8-4242-95a9-6f658a4b1dd1",
+  "id": "86099fb2-5f76-4695-93a1-5b8121aa8a96",
   "prevId": "46559acd-47f6-4836-a69b-a649bdd36420",
   "tables": {
     "account": {
@@ -1774,6 +1774,13 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'[]'"
+        },
+        "last_letter_id": {
+          "name": "last_letter_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "checksum": {
           "name": "checksum",

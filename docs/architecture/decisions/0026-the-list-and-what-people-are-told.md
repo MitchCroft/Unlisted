@@ -1,4 +1,4 @@
-# 0025. What a job changed is saved with the list of requests, and told from there
+# 0026. What a job changed is saved with the list of requests, and told from there
 
 **Status:** accepted, 31 Dec 2026 (#175).
 
@@ -27,7 +27,11 @@
 - `stopped`: why sending or reading mail ended early.
 - `happened`: what only the job knows, such as what a reply was about.
 
-**What is told.** `letters_ready` for letters to look at, `action_needed` for forms, for answers about an identity or details, for letters that came back and for answers that did not go, `request_overdue` for a reminder, `final_notice_due` for a second refusal, and `batch_sent` for what went. What a person did by hand is not told as sent. An event holds references of requests and nothing else. The database code refuses anything else before it gets into `untold_news`, as `Events` does.
+**What is told.** `letters_ready` for letters to look at, `action_needed` for forms, for answers about an identity or details, for letters that came back and for answers that did not go, `request_overdue` for a reminder, `final_notice_due` for a second refusal, and `batch_sent` for what went. An event holds references of requests and nothing else. The database code refuses anything else before it gets into `untold_news`, as `Events` does.
+
+**A letter went only when the record says that it was mailed.** That it no longer waits says nothing: it can have been refused or set aside, or the company answered before it went again. Upstream notes the `Message-ID` of each letter that it mailed, and none for a letter that a person marked as sent or that a reply took for sent. So the app stores the newest one with each request. If there is a newer one after the job, the new lines in the history say which letters went. For a letter that goes when another one of its request came back just before, upstream writes no line. Then it is the one that waited last. All of this is in the record, so it is right also after a restart, when nobody knows which job it was.
+
+**When `saveFirst` fails,** the list waits, and no other job of that person starts: it could send again what the app does not know of yet. The app tries again every 15 seconds. The log says so once for each person, as an error with JOB-07, and each job that did not start fails with the reason `not-started`, which the person is told. When it can never work, because of a mistake in the app, that goes on until the app is started again. The jobs then start, and what was to be saved is lost, such as the address and the time of the letters. The letters themselves are in the record.
 
 **A refused password** makes `credentials_failed`, and the mailbox needs a new connection (`MailboxConnections`, for #173). Only `wrong-password` does that. After a lost connection, or when the server refuses a letter, the same password works the next time.
 
@@ -36,11 +40,11 @@
 - A list that cannot be read stays as it is, and is tried every 15 seconds. That is one read of the rows and the file.
 - A job starts only when the list could be brought up to date before it, or the record is the problem. Without the database it would not start anyway.
 - A refused password gives two messages: that the mailbox needs attention, and that the job failed.
-- When nobody knows any more which job it was, a final notice that went is not told. The record looks the same when it was set aside.
 - `reminder_ready` is not used yet. It is for the schedule (#24).
 
 **Not chosen.**
 
+- **Taking what went from the result of the job.** That is gone after a crash. Together with what the record says, the same letter could be told twice.
 - **Working out the news again after a crash.** After the list is saved, there is nothing left to compare with.
 - **Saving the messages in the same step as the list.** Who is told is decided by `AccessService`, not by the database code.
 - **Trying again inside the job until it works.** The person would be held for that long, and a job without a sign of life for a minute counts as failed ([0008](0008-running-jobs-give-signs-of-life.md)).

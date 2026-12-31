@@ -24,7 +24,7 @@ type RequestRow = typeof schema.requestView.$inferSelect;
 type LetterRow = typeof schema.letter.$inferSelect;
 
 /** What a list does not read. */
-type Details = 'log' | 'theirRef' | 'bouncedTo' | 'formText' | 'checksum';
+type Details = 'log' | 'lastLetterId' | 'theirRef' | 'bouncedTo' | 'formText' | 'checksum';
 export type SummaryRow = Omit<RequestRow, Details | 'personId' | 'nextAction'>;
 export type DetailRow = SummaryRow & Pick<RequestRow, Details>;
 export type StoredLetterRow = Omit<LetterRow, 'personId' | 'number'>;
@@ -195,10 +195,10 @@ function toSummary(row: SummaryRow): RequestSummary {
 }
 
 function toRequest(row: DetailRow): KnownRequest {
-  const { log, theirRef, bouncedTo, formText } = row;
+  const { log, lastLetterId, theirRef, bouncedTo, formText } = row;
   // Both databases take any JSON here.
   if (!isListOfTexts(log)) throw new DamagedValue('request_view.log');
-  return { ...toSummary(row), log, ...present({ theirRef, bouncedTo, formText }) };
+  return { ...toSummary(row), log, ...present({ lastLetterId, theirRef, bouncedTo, formText }) };
 }
 
 /**
@@ -354,6 +354,7 @@ export const requestRow = (
   bouncedTo: request.bouncedTo ?? null,
   formText: request.formText ?? null,
   log: request.log,
+  lastLetterId: request.lastLetterId ?? null,
   checksum: checksumOf({
     requestRef: request.ref,
     sentAt: request.sentAt ?? null,

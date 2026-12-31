@@ -7,5 +7,6 @@ CREATE TABLE "untold_news" (
 );
 --> statement-breakpoint
 ALTER TABLE "read_model" ADD COLUMN "read_from" text;--> statement-breakpoint
+ALTER TABLE "request_view" ADD COLUMN "last_letter_id" text;--> statement-breakpoint
 ALTER TABLE "untold_news" ADD CONSTRAINT "untold_news_person_id_person_id_fk" FOREIGN KEY ("person_id") REFERENCES "public"."person"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "untold_news_person_idx" ON "untold_news" USING btree ("person_id");

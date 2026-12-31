@@ -532,9 +532,10 @@ Then start the job again. You do not have to start the app again.
 
 - `error` and `code` are about the database: it did not answer, or refused something. Other entries of the same moment say the same. See whether the database runs, and whether its disk is full.
 - The message says that the requests could not be read from the folder, or that the record is gone, older or another one than expected. Then the trouble is in the folder of that person. `personId` is the name of the folder.
+- The message says that what a job did could not be saved. Then no other job of that person starts until it is saved, and each one that is tried fails with a message to them. Nobody else is held up.
 - The message says that what a person has to be told is damaged in the database. Nobody is told of that one change. The list of requests has it all the same.
 
-**How to fix it.** When the database was away, start it again. Nothing else is needed. When the folder is the trouble, restore the newest copy of it from your backups, together with the database of the same time. Jobs do not start for that person before that, and another entry says why. When the list is still out of date a few minutes after everything works again, restart Unlisted once and look at the log.
+**How to fix it.** When the database was away, start it again. Nothing else is needed. When the folder is the trouble, restore the newest copy of it from your backups, together with the database of the same time. Jobs do not start for that person before that, and another entry says why. When what a job did could not be saved and the database works again, wait a minute, and restart Unlisted if the next job of that person still does not start. Their jobs then start again. The letters that went stay in the history, but the address and the time of the last ones can be missing. When the list is still out of date a few minutes after everything works again, restart Unlisted once and look at the log.
 
 ## Mailboxes
 

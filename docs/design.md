@@ -194,7 +194,7 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | `request_view` | person id, request ref, broker, upstream's state, form or email, law, dates, what became of the answer and the reminder, history lines | Read model for the dashboard, rebuilt after each job. It holds facts, not the status: that is worked out when somebody looks ([decision 0011](architecture/decisions/0011-stored-requests.md)) |
 | `letter` | person id, `waiting` or `sent`, number, request ref, follow-up, kind, broker name, recipient, subject, sent time, full text | The letters that wait, replaced after each job, and the ones that went, which are only added because upstream forgets some |
 | `read_model` | person id, version, when upstream's record was read and its fingerprint then, the fingerprint of the record that the last job left, or the job that is running | Tells when the two tables above were last updated, keeps a late update from replacing a newer one, and tells another copy of the folder (isolation rule 7) |
-| `untold_news` | person id, job id, start of the job, what happened (references of requests) | What people have to be told of a job, from the step that changed the list until they were told ([decision 0025](architecture/decisions/0025-the-list-and-what-people-are-told.md)) |
+| `untold_news` | person id, job id, start of the job, what happened (references of requests) | What people have to be told of a job, from the step that changed the list until they were told ([decision 0026](architecture/decisions/0026-the-list-and-what-people-are-told.md)) |
 | `reply` | person id, request ref, received time, class, sender, subject, text | Stored text of matched broker replies, never their attachments, with a per-person off switch and a retention period |
 
 ### Isolation rules
@@ -484,7 +484,7 @@ Schedule: per person, default weekly, with a Run now button. Upstream writes 20 
 
 ### 5. Replies and actions
 
-After each job, the app updates the read model, compares it with what was there before, and tells people what changed, each change once ([decision 0025](architecture/decisions/0025-the-list-and-what-people-are-told.md)). What a reply was about comes from `read_replies` itself. Each reply class maps to an **action card** written in friendly language by the app, not copied from upstream:
+After each job, the app updates the read model, compares it with what was there before, and tells people what changed, each change once ([decision 0026](architecture/decisions/0026-the-list-and-what-people-are-told.md)). What a reply was about comes from `read_replies` itself. Each reply class maps to an **action card** written in friendly language by the app, not copied from upstream:
 
 | Reply class | What the user sees | User choices |
 | --- | --- | --- |

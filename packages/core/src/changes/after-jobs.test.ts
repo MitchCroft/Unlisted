@@ -257,6 +257,36 @@ describe('[job-cycle] the stored list of requests after a job', () => {
     expect(it.logger.contains(MARKER)).toBe(false);
   });
 
+  it('holds up the next jobs of that person only, and the log says so once', async () => {
+    const it = world();
+    const app = it.start();
+    const saveFirst = (): Promise<void> => Promise.reject(new TypeError(MARKER));
+    const result = { outcome: 'done', saveFirst } as const;
+    await app.job('job-1', ONE, { result });
+    await it.look(app);
+    for (const id of ['job-2', 'job-3']) {
+      expect(await app.job(id, TWO)).toEqual({ outcome: 'failed', failure: 'not-started' });
+      await it.timers.advance(LOOK_MS);
+    }
+    expect(it.folders.get(ann)).toBe(ONE);
+    expect(await app.job('job-4', ONE, { personId: ben })).toEqual({ outcome: 'done' });
+    // Of another person it says so too.
+    await app.job('job-5', TWO, { personId: ben, result });
+    const holdsUp = it.logger.entries.filter(({ level }) => level === 'error');
+    expect(holdsUp).toMatchObject([
+      { fields: { personId: ann, jobId: 'job-1', error: 'TypeError', problemCode: 'JOB-07' } },
+      { fields: { personId: ben, jobId: 'job-5' } },
+    ]);
+    expect(holdsUp[0]?.message).toContain('No other job of this person starts');
+    expect(it.logger.contains(MARKER)).toBe(false);
+
+    // What the record says is not lost with the app.
+    const again = it.start();
+    await it.look(again);
+    expect(await it.stored()).toMatchObject({ readFrom: 'one' });
+    expect(await again.job('job-6', TWO)).toEqual({ outcome: 'done' });
+  });
+
   it.each<Call>(['load', 'save'])(
     'does not change how the job ended when the database refuses %s, and is not tried again there',
     async (call) => {
@@ -501,6 +531,25 @@ describe('[events] what a person is told after a job', () => {
     await it.timers.advance(LOOK_MS);
     await app.job('job-3', undefined);
     expect(await it.told()).toEqual([letters(A), letters(B)]);
+  });
+
+  it.each<[string, string[], unknown[]]>([
+    ['a letter that went', ['<1@example.org>'], [['batch_sent', { firstLetters: [ref(A)] }]]],
+    ['a letter that the person marked as sent, about which it says nothing', [], []],
+  ])('is right after a restart for %s', async (_what, letterIds, expected) => {
+    const it = world();
+    const app = it.start();
+    await app.job('job-1', ONE);
+    const saveFirst = () => {
+      it.away.add('save');
+      return Promise.resolve();
+    };
+    const left = record([sent(A, { letterIds })], [], 'went');
+    await app.job('job-2', left, { kind: 'act', result: { outcome: 'done', saveFirst } });
+    it.away.clear();
+    await it.look(it.start());
+    expect(await it.stored()).toMatchObject({ readFrom: 'went' });
+    expect(await it.told()).toEqual([letters(A), ...expected]);
   });
 
   it('is nothing of an older copy that an admin has accepted, and later only what is new', async () => {

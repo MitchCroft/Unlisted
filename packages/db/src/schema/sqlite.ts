@@ -455,6 +455,8 @@ export const requestView = sqliteTable(
     bouncedTo: text('bounced_to'),
     formText: text('form_text'),
     log: json('log').$type<readonly string[]>().notNull().default([]),
+    /** The `Message-ID` of the newest letter that upstream sent. */
+    lastLetterId: text('last_letter_id'),
     /** Tells whether the reference, `sent_at` and `log` are still what was saved. */
     checksum: text('checksum').notNull().default(''),
   },

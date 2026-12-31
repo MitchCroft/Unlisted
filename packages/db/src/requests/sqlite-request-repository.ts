@@ -49,6 +49,7 @@ const { letter, person, readModel, requestView, untoldNews } = schema;
 const { personId: _ofPerson, nextAction: _unused, ...DETAILS } = getTableColumns(requestView);
 const {
   log: _log,
+  lastLetterId: _lastId,
   theirRef: _theirs,
   bouncedTo: _bounced,
   formText: _form,

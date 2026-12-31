@@ -1,9 +1,9 @@
 import { isEventRequest, type EventKind } from '../events/events.js';
 import type { Happened } from '../events/raise-events.js';
 import type { RequestRef } from '../ids.js';
-import type { JobKind } from '../jobs/job.js';
 import type { StoredRequests } from '../ports/request-repository.js';
 import type { LetterId, WaitingLetter } from '../ports/upstream.js';
+import type { ReadRequests, WhatWent } from '../requests/from-record.js';
 import type { KnownRequest } from '../requests/request.js';
 
 /**
@@ -13,16 +13,14 @@ import type { KnownRequest } from '../requests/request.js';
  * - `before` is undefined when nothing was known of the person. Then everything is new to the app and
  *   nothing of it is news.
  * - A request that was damaged in `before` is left out, because nobody can say what is new about it.
- * - `by` is the job that made the difference, if that is known. What a person did by hand is not told as
- *   sent by the app. That a final notice went is told only of a job that sends, because the record looks
- *   the same when it was set aside.
+ * - A letter went only when the record says that it was mailed. One that no longer waits can also have been
+ *   refused, set aside, answered before it went, or sent by the person.
  *
  * What a company wrote is not told here. The job that reads mail knows that (`JobResult.happened`).
  */
 export function whatHappened(
   before: StoredRequests | undefined,
-  after: Pick<StoredRequests, 'requests' | 'waiting'>,
-  by?: JobKind,
+  after: Pick<ReadRequests, 'requests' | 'waiting' | 'went'>,
 ): readonly Happened[] {
   if (before === undefined) return [];
   const news = new News();
@@ -38,35 +36,46 @@ export function whatHappened(
   for (const now of after.requests) {
     if (isNews(now.ref)) tellOfRequest(news, known.get(now.ref), now);
   }
-  if (by === 'act') return news.all();
-
-  for (const now of after.requests) {
-    if (!isNews(now.ref) || now.via === 'form') continue;
-    const was = known.get(now.ref);
-    const first = nameOf({ ref: now.ref });
-    // A letter that goes again keeps the time of the first one.
-    const isAnother = was?.sentAt === undefined || (waited.has(first) && !waits.has(first));
-    if (now.sentAt !== undefined && now.state !== 'draft' && isAnother) {
-      news.add('batch_sent', 'firstLetters', now.ref);
-    }
-    if (now.answer === 'sent' && was?.answer !== 'sent') {
-      news.add('batch_sent', 'answers', now.ref);
-    }
-    if (now.reminder === 'sent' && was?.reminder !== 'sent') {
-      news.add('batch_sent', 'reminders', now.ref);
-    }
-  }
-  if (by === 'send_approved' || by === 'chase') {
-    const there = new Set(after.requests.map(({ ref }) => ref));
-    for (const letter of before.waiting) {
-      const isGone = there.has(letter.ref) && !waits.has(nameOf(letter));
-      if (letter.kind === 'final-notice' && isGone && isNews(letter.ref)) {
-        news.add('batch_sent', 'finalNotices', letter.ref);
-      }
-    }
+  for (const { ref } of after.requests) {
+    const went = after.went.get(ref);
+    if (went === undefined || !isNews(ref)) continue;
+    const gone = before.waiting.filter(
+      (letter) => letter.ref === ref && !waits.has(nameOf(letter)),
+    );
+    for (const what of whatWent(known.get(ref), went, gone))
+      news.add('batch_sent', SENT[what], ref);
   }
   return news.all();
 }
+
+type What = WhatWent['wentLines'][number]['what'];
+
+const SENT = {
+  'first-letter': 'firstLetters',
+  answer: 'answers',
+  reminder: 'reminders',
+  'final-notice': 'finalNotices',
+} as const satisfies Record<What, string>;
+
+/** Which letters of a request were mailed since. `gone` are those that waited before and do not now. */
+function whatWent(
+  was: KnownRequest | undefined,
+  { letterIds, wentLines }: WhatWent,
+  gone: readonly WaitingLetter[],
+): readonly What[] {
+  const seen = was?.lastLetterId === undefined ? -1 : letterIds.lastIndexOf(was.lastLetterId);
+  const mailed = letterIds.length - 1 - seen;
+  if (mailed === 0) return [];
+  const told = wentLines
+    .filter(({ line }) => line >= (was?.log.length ?? 0))
+    .map(({ what }) => what);
+  if (mailed <= told.length) return told;
+  // Upstream writes no line for a letter that goes when another one of its request came back just before.
+  const untold = gone.map(whatOf).filter((what) => !told.includes(what));
+  return [...told, ...untold.slice(told.length - mailed)];
+}
+
+const whatOf = ({ kind }: WaitingLetter): What => (kind === 'other' ? 'answer' : kind);
 
 /** Whether something about a request can be told as new. */
 function newsAfterDamage(

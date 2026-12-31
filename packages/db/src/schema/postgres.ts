@@ -368,6 +368,8 @@ export const requestView = pgTable(
     bouncedTo: text('bounced_to'),
     formText: text('form_text'),
     log: json('log').$type<readonly string[]>().notNull().default([]),
+    /** The `Message-ID` of the newest letter that upstream sent. */
+    lastLetterId: text('last_letter_id'),
     checksum: text('checksum').notNull().default(''),
   },
   (table) => [primaryKey({ name: 'request_view_pk', columns: [table.personId, table.requestRef] })],

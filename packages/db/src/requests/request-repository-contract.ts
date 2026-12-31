@@ -90,6 +90,7 @@ const whole = (name: string): KnownRequest =>
     byHandOnly: true,
     lastEvent: 'the newest line\nwith "quotes", ünïcode 😀',
     log: ['the oldest line', 'the newest line\nwith "quotes", ünïcode 😀'],
+    lastLetterId: '<10@example.org>',
     theirRef: 'CASE-1',
     bouncedTo: 'old@broker.example.org',
     formText: 'Please delete my data.\n',
@@ -209,7 +210,14 @@ export function describeRequestRepositoryContract(
         expect(await repository.list(ann)).toStrictEqual({
           readAt: at(10),
           requests: requests.map(
-            ({ log: _1, theirRef: _2, bouncedTo: _3, formText: _4, ...summary }) => summary,
+            ({
+              log: _1,
+              lastLetterId: _2,
+              theirRef: _3,
+              bouncedTo: _4,
+              formText: _5,
+              ...summary
+            }) => summary,
           ),
           damaged: [],
         });

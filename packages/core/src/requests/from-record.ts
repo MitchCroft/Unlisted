@@ -1,3 +1,4 @@
+import type { RequestRef } from '../ids.js';
 import type { UpstreamRecord, UpstreamRequest } from '../ports/upstream.js';
 import type { KeptLetter, KnownRequest } from './request.js';
 
@@ -7,7 +8,11 @@ export interface ReadRequests {
   readonly waiting: UpstreamRecord['waiting'];
   /** The last letter of each request that went, where upstream still has it. */
   readonly sent: readonly KeptLetter[];
+  /** What tells which letters went. It is only compared, and not stored. */
+  readonly went: ReadonlyMap<RequestRef, WhatWent>;
 }
+
+export type WhatWent = Required<Pick<UpstreamRequest, 'letterIds' | 'wentLines'>>;
 
 /**
  * Takes what the app knows by name, so that a field that a later upstream adds goes nowhere. The order
@@ -42,6 +47,12 @@ export function fromRecord({ requests, waiting }: UpstreamRecord): ReadRequests 
             },
           ],
     ),
+    went: new Map(
+      requests.map(({ ref, letterIds = [], wentLines = [] }) => [
+        ref,
+        { letterIds: letterIds.map((id) => storable(id)), wentLines },
+      ]),
+    ),
   };
 }
 
@@ -70,6 +81,7 @@ function knownRequest(request: UpstreamRequest, byHandOnly: boolean): KnownReque
       theirRef: storable(request.theirRef),
       bouncedTo: storable(request.bouncedTo),
       formText: storable(request.formText),
+      lastLetterId: storable(request.letterIds?.at(-1)),
     }),
   };
 }

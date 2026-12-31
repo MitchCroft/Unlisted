@@ -1,7 +1,6 @@
 import { whatHappened } from '../changes/what-happened.js';
 import { describeError } from '../errors/describe-error.js';
-import type { JobId, PersonId } from '../ids.js';
-import type { JobKind } from '../jobs/job.js';
+import type { PersonId } from '../ids.js';
 import type { Clock } from '../ports/clock.js';
 import type { Logger } from '../ports/logger.js';
 import { PersonFolderError } from '../ports/person-folders.js';
@@ -64,11 +63,7 @@ export interface RebuildOptions {
    * The job that made the changes. What the person has to be told of it is saved together with them, and
    * `UpToDate` tells it. Left out, nobody is told.
    */
-  readonly tell?: Pick<News, 'startedAt'> & {
-    readonly jobId: JobId;
-    /** Left out when nobody knows it any more. */
-    readonly kind?: JobKind;
-  };
+  readonly tell?: Pick<News, 'jobId' | 'startedAt'>;
   /**
    * For a look between two jobs, without the lock of the person. It takes only the record that the last
    * job left, so it never shows what a job has done halfway, or a copy that no job may start on.
@@ -154,7 +149,7 @@ export class RequestReadModel {
       const before = isFirst ? undefined : stored;
       const { requests, waiting } = read;
       const happened =
-        tell === undefined || problem !== undefined ? [] : whatHappened(before, read, tell.kind);
+        tell === undefined || problem !== undefined ? [] : whatHappened(before, read);
       const changes: RequestChanges = {
         readAt,
         readFrom: record.fingerprint,

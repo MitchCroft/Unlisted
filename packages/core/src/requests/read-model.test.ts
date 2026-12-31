@@ -70,7 +70,8 @@ describe('[read-model] a rebuild from one read', () => {
 
     await model.rebuild(zoe);
 
-    const { sentLetter: _, log: __, ...alpha } = sent('alpha', { answer: 'queued' });
+    const whole = sent('alpha', { answer: 'queued' });
+    const { sentLetter: _, log, wentLines: __, letterIds, ...alpha } = whole;
     const { log: ___, ...bravo } = draft('bravo');
     expect(await repository.list(zoe)).toEqual({
       readAt: START,
@@ -85,7 +86,8 @@ describe('[read-model] a rebuild from one read', () => {
         ...alpha,
         byHandOnly: false,
         lastEvent: '2026-12-01 sent',
-        log: ['2026-12-01 written', '2026-12-01 sent'],
+        log,
+        lastLetterId: letterIds?.[0],
       },
       waiting: [answer],
       sent: [

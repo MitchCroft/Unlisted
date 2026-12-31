@@ -1,7 +1,7 @@
 import { describeError } from '../errors/describe-error.js';
 import { EventError } from '../events/events.js';
 import type { Events, Happened } from '../events/raise-events.js';
-import { asJobId, type PersonId } from '../ids.js';
+import { asJobId, type JobId, type PersonId } from '../ids.js';
 import type { JobResult } from '../jobs/job-handler.js';
 import type { Job } from '../jobs/job.js';
 import type { IdGenerator } from '../ports/id-generator.js';
@@ -27,7 +27,7 @@ export interface UpToDateParts {
 
 /** What is still to do after a job. */
 interface Unfinished {
-  readonly job: Pick<Job, 'id' | 'kind' | 'startedAt'>;
+  readonly job: Pick<Job, 'id' | 'startedAt'>;
   saveFirst: JobResult['saveFirst'];
   happened: readonly Happened[];
 }
@@ -42,7 +42,7 @@ const NEWS_IN_A_ROUND = 100;
 /**
  * Keeps the stored list of requests in step with the record, and tells people what changed. `AfterJobs` uses
  * it in each job. What did not work there is done here, by a look at all people every 15 seconds and at each
- * start (docs/architecture/decisions/0025-the-list-and-what-people-are-told.md).
+ * start (docs/architecture/decisions/0026-the-list-and-what-people-are-told.md).
  *
  * What changed is saved in one step with the list, and removed when it was told. So a change is told also
  * when the app ends in between, and `Events` has one message for each person, kind and job, however many
@@ -53,6 +53,8 @@ export class UpToDate {
   private readonly turns = new Map<PersonId, Promise<unknown>>();
   /** The causes that are in the log since everything last worked. */
   private readonly logged = new Set<string>();
+  /** Those for whom the log says that what a job did could not be saved. */
+  private readonly notSaved = new Set<PersonId>();
   private readonly peopleInTurn = new InTurn<PersonId>();
   private readonly newsInTurn = new InTurn<string>();
   private isStopping = false;
@@ -62,13 +64,13 @@ export class UpToDate {
   constructor(private readonly parts: UpToDateParts) {}
 
   /** A job has ended. Its part is done by the next `bringUpToDate` that works. */
-  note({ id, kind, personId, startedAt }: Job, result: Partial<JobResult>): void {
+  note({ id, personId, startedAt }: Job, result: Partial<JobResult>): void {
     const { saveFirst, happened = [] } = result;
     // Of those that have nothing left to save, only the last one matters: it made the last changes.
     const before = this.leftOf(personId).filter(
       (each) => each.saveFirst !== undefined || each.happened.length > 0,
     );
-    const its = { job: { id, kind, startedAt }, saveFirst, happened };
+    const its = { job: { id, startedAt }, saveFirst, happened };
     this.unfinished.set(personId, [...before, its]);
   }
 
@@ -113,7 +115,6 @@ export class UpToDate {
       tell: {
         // An id of its own when nobody knows the job, so that telling it twice makes one message.
         jobId: job?.id ?? asJobId(ids.newId()),
-        ...(job === undefined ? {} : { kind: job.kind }),
         ...(job?.startedAt === undefined ? {} : { startedAt: job.startedAt }),
       },
     });
@@ -220,14 +221,31 @@ export class UpToDate {
     }
   }
 
+  /** Once for each person: this holds up all their jobs, for as long as the app runs. */
+  private reportNotSaved(personId: PersonId, jobId: JobId, error: unknown): void {
+    if (this.notSaved.has(personId)) return;
+    this.notSaved.add(personId);
+    this.parts.logger.error(
+      'What a job did could not be saved, such as the letters that it sent. No other job of this person ' +
+        'starts before that. Trying again',
+      { personId, jobId, problemCode: PROBLEM_CODE, ...describeError(error) },
+    );
+  }
+
   private leftOf(personId: PersonId): readonly Unfinished[] {
     return this.unfinished.get(personId) ?? [];
   }
 
   private async saveWhatJobSaid(personId: PersonId, left: Unfinished): Promise<void> {
     const { logger, repository } = this.parts;
-    await left.saveFirst?.();
+    try {
+      await left.saveFirst?.();
+    } catch (error) {
+      this.reportNotSaved(personId, left.job.id, error);
+      throw error;
+    }
     left.saveFirst = undefined;
+    this.notSaved.delete(personId);
     if (left.happened.length === 0) return;
     const { id: jobId, startedAt } = left.job;
     const { happened } = left;

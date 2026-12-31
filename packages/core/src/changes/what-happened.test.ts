@@ -1,21 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { checkEvent } from '../events/events.js';
 import type { Happened } from '../events/raise-events.js';
-import type { JobKind } from '../jobs/job.js';
 import type { StoredRequests } from '../ports/request-repository.js';
 import type { UpstreamRequest, WaitingLetter } from '../ports/upstream.js';
-import { fromRecord } from '../requests/from-record.js';
-import { SENT_AT, draft, record, ref, sent, waits } from '../requests/test-support.js';
+import { fromRecord, type ReadRequests } from '../requests/from-record.js';
+import { SENT_AT, draft, record, ref, sent, waits, went } from '../requests/test-support.js';
 import { whatHappened } from './what-happened.js';
 
 const [A, B] = ['0000000a', '0000000b'];
 const NOTHING_DAMAGED = { record: [], requests: [], waiting: [], sent: [] };
 
+/** What is stored, and what was read of it. */
+type Known = StoredRequests & Pick<ReadRequests, 'went'>;
+
 function stored(
   requests: readonly UpstreamRequest[],
   waiting: readonly WaitingLetter[] = [],
   damaged: Partial<StoredRequests['damaged']> = {},
-): StoredRequests {
+): Known {
   return {
     version: '1',
     readAt: SENT_AT,
@@ -38,8 +40,8 @@ function said(happened: readonly Happened[]): string[] {
     )
     .sort();
 }
-const told = (before: StoredRequests | undefined, after: StoredRequests, by?: JobKind): string[] =>
-  said(whatHappened(before, after, by));
+const told = (before: StoredRequests | undefined, after: Known): string[] =>
+  said(whatHappened(before, after));
 
 const answer = (followUp: string): WaitingLetter => waits(A, { kind: 'answer', followUp });
 const reminder = waits(A, { kind: 'reminder', followUp: 'reminder' });
@@ -47,7 +49,7 @@ const notice = waits(A, { kind: 'final-notice', followUp: 'final-notice' });
 const waiting = stored([sent(A)]);
 
 describe('[events] what happened to the requests of a person', () => {
-  it.each<[string, StoredRequests, StoredRequests, string[]]>([
+  it.each<[string, StoredRequests, Known, string[]]>([
     [
       'a first letter was written',
       EMPTY,
@@ -134,27 +136,71 @@ describe('[events] what happened to the requests of a person', () => {
     ],
     [
       'a letter went again',
-      stored([draft(A, { sentAt: SENT_AT })], [waits(A)]),
-      stored([sent(A)]),
+      stored([sent(A, { state: 'draft' })], [waits(A)]),
+      stored([went(sent(A), 'first-letter')]),
       [`batch_sent.firstLetters: req-${A}`],
     ],
     [
       'an answer went',
       stored([sent(A, { state: 'answered', answer: 'queued' })], [answer('answer-refused')]),
-      stored([sent(A, { state: 'answered', answer: 'sent' })]),
+      stored([went(sent(A), 'answer', { state: 'answered', answer: 'sent' })]),
       [`batch_sent.answers: req-${A}`],
     ],
     [
       'a reminder went',
       stored([sent(A, { reminder: 'queued' })], [reminder]),
-      stored([sent(A, { reminder: 'sent' })]),
+      stored([went(sent(A), 'reminder', { reminder: 'sent' })]),
       [`batch_sent.reminders: req-${A}`],
     ],
     [
       'a final notice went',
       stored([sent(A, { state: 'refused' })], [notice]),
-      stored([sent(A, { state: 'refused' })]),
+      stored([went(sent(A), 'final-notice', { state: 'refused' })]),
       [`batch_sent.finalNotices: req-${A}`],
+    ],
+    [
+      'the mail server refused the address of a final notice',
+      stored([sent(A, { state: 'refused' })], [notice]),
+      stored([sent(A, { state: 'bounced' })]),
+      [`action_needed.notDelivered: req-${A}`],
+    ],
+    [
+      'it refused the new address of a letter that goes again, and there is no form',
+      stored([sent(A, { state: 'draft' })], [waits(A)]),
+      stored([sent(A, { state: 'bounced' })]),
+      [`action_needed.notDelivered: req-${A}`],
+    ],
+    [
+      'the company answered before a letter went again, and a job read that',
+      stored([sent(A, { state: 'draft' })], [waits(A)]),
+      stored([went(sent(A), 'first-letter', { byHand: true, state: 'acknowledged' })]),
+      [],
+    ],
+    [
+      'an answer and a reminder of the same request went',
+      stored([sent(A, { state: 'answered' })], [answer('answer-refused'), reminder]),
+      stored([went(went(sent(A), 'answer'), 'reminder', { state: 'answered', answer: 'sent' })]),
+      [`batch_sent.answers: req-${A}`, `batch_sent.reminders: req-${A}`],
+    ],
+    [
+      'an answer went after another one that was sent before',
+      stored([went(sent(A), 'answer', { state: 'answered', answer: 'sent' })]),
+      stored([went(went(sent(A), 'answer'), 'answer', { state: 'answered', answer: 'sent' })]),
+      [`batch_sent.answers: req-${A}`],
+    ],
+    [
+      'a letter was written and went in one job',
+      EMPTY,
+      stored([sent(A)]),
+      [`batch_sent.firstLetters: req-${A}`],
+    ],
+    [
+      'a reminder went although an answer of its request came back just before',
+      stored([sent(A, { state: 'answered' })], [answer('answer-refused'), reminder]),
+      stored([
+        sent(A, { state: 'bounced', letterIds: [...(sent(A).letterIds ?? []), '<2@example.org>'] }),
+      ]),
+      [`action_needed.notDelivered: req-${A}`, `batch_sent.reminders: req-${A}`],
     ],
     [
       'they say it is done, which their reply tells',
@@ -170,38 +216,47 @@ describe('[events] what happened to the requests of a person', () => {
     ],
     ['a request is gone', stored([draft(A)], [waits(A)]), EMPTY, []],
   ])('is told when %s, and once', (_what, before, after, expected) => {
-    expect(told(before, after, 'send_approved')).toEqual(expected);
-    expect(told(after, after, 'send_approved')).toEqual([]);
-    expect(told(undefined, after, 'send_approved')).toEqual([]);
+    expect(told(before, after)).toEqual(expected);
+    expect(told(after, after)).toEqual([]);
+    expect(told(undefined, after)).toEqual([]);
   });
 
   it('is one event for each kind, whatever a job did', () => {
     const after = stored([sent(A), draft(B)], [waits(B)]);
-    expect(whatHappened(stored([draft(A)], [waits(A)]), after, 'chase')).toEqual([
+    expect(whatHappened(stored([draft(A)], [waits(A)]), after)).toEqual([
       { kind: 'letters_ready', payload: { firstLetters: [ref(B)] } },
       { kind: 'batch_sent', payload: { firstLetters: [ref(A)] } },
     ]);
   });
 
   it('is not told as sent by the app when the person did it by hand', () => {
+    const { letterIds: _none, ...byHand } = sent(A);
     const before = stored([draft(A), sent(B, { reminder: 'queued' })], [waits(A)]);
-    const after = stored([sent(A), sent(B, { reminder: 'sent' })]);
-    expect(told(before, after, 'act')).toEqual([]);
-    expect(told(before, after)).toHaveLength(2);
+    const after = stored([byHand, went(sent(B), 'reminder', { byHand: true, reminder: 'sent' })]);
+    expect(told(before, after)).toEqual([]);
   });
 
-  it('is a final notice that went only if letters were sent, because it can also be set aside', () => {
+  it('is not told as sent when only letters from before were mailed', () => {
+    const twice = went(sent(A), 'answer', { reminder: 'queued' });
+    const after = stored([went(twice, 'reminder', { byHand: true, reminder: 'sent' })]);
+    expect(told(stored([twice]), after)).toEqual([]);
+  });
+
+  it('is not that a final notice went when it was set aside', () => {
     const before = stored([sent(A, { state: 'refused' })], [notice]);
-    const after = stored([sent(A, { state: 'refused' })]);
-    for (const by of ['act', 'prepare', undefined] as const) {
-      expect(told(before, after, by)).toEqual([]);
-    }
-    expect(told(before, after, 'chase')).toHaveLength(1);
+    expect(told(before, stored([sent(A, { state: 'refused' })]))).toEqual([]);
+  });
+
+  it('is told of letters that went also when upstream has only the ids of the last ones', () => {
+    const ids = Array.from({ length: 11 }, (_, index) => `<${String(index)}@example.org>`);
+    const before = stored([sent(A, { letterIds: ids.slice(0, 10) })]);
+    const after = stored([went(sent(A), 'reminder', { letterIds: ids.slice(1) })]);
+    expect(told(before, after)).toEqual([`batch_sent.reminders: req-${A}`]);
   });
 
   it('is not told of a form that was sent as if a letter went', () => {
     const before = stored([draft(A, { via: 'form' })]);
-    expect(told(before, stored([sent(A, { via: 'form' })]), 'send_approved')).toEqual([]);
+    expect(told(before, stored([sent(A, { via: 'form', letterIds: [] })]))).toEqual([]);
   });
 
   it('never holds what is no reference of upstream', () => {

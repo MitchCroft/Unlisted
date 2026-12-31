@@ -273,6 +273,7 @@ const ofRequest = <Item extends { readonly ref: RequestRef }>(
 
 function toSummary({
   log: _log,
+  lastLetterId: _lastLetterId,
   theirRef: _theirRef,
   bouncedTo: _bouncedTo,
   formText: _formText,

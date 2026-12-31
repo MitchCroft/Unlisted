@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { UpstreamRecord, UpstreamRequest } from '@unlisted/core';
 import { DamagedStateError } from './errors.js';
-import { followUpReader, type FollowUps } from './follow-ups.js';
+import { followUpReader, wentLines, type FollowUps } from './follow-ups.js';
 import { decode, isRecord, isStrings, own, parseJsonRecord, type JsonRecord } from './json.js';
 import { waitingLetters } from './letters.js';
 import { viewState } from './parse-state.js';
@@ -63,6 +63,7 @@ function toUpstreamRequest(request: RequestView, { answer, reminder }: FollowUps
   const { law, sentAt, dueAt, remindedAt, noticeDueAt, theirRef, bouncedTo } = request;
   const letter = sentLetter(request);
   const reminderAfterDays = daysBetween(sentAt, dueAt);
+  const went = wentLines(log);
   return {
     ...{ ref, brokerKey, brokerName, state, via, log, sendRefused, answer, reminder },
     ownPhoneCompany: brokerKey.startsWith('tel-'),
@@ -76,6 +77,7 @@ function toUpstreamRequest(request: RequestView, { answer, reminder }: FollowUps
     ...(bouncedTo === undefined ? {} : { bouncedTo }),
     ...(letter === undefined ? {} : { sentLetter: letter }),
     ...(request.sentIds.length === 0 ? {} : { letterIds: request.sentIds }),
+    ...(went.length === 0 ? {} : { wentLines: went }),
     ...(via === 'form' && request.body !== undefined
       ? { formText: asUpstreamUses(request.body) }
       : {}),

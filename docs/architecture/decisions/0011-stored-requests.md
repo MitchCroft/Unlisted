@@ -15,7 +15,7 @@
 | `cannot-read` | The folder or the record cannot be read: missing, damaged, in use. When the database does not answer, `rebuild` throws that instead (#175) |
 | `lost`        | There is no record, and there was one before                                                                                               |
 | `older`       | A request that a letter went for is not in the record, went at another time, or has lost a line of its history                             |
-| `other`       | Only for a look between two jobs: it is another record than the last job left ([0025](0025-the-list-and-what-people-are-told.md))          |
+| `other`       | Only for a look between two jobs: it is another record than the last job left ([0026](0026-the-list-and-what-people-are-told.md))          |
 | `gone`        | There is no such person any more, for example because they were deleted during a job                                                       |
 | `busy`        | Other rebuilds of the same person were faster five times                                                                                   |
 

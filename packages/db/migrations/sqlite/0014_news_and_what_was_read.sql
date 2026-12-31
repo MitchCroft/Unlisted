@@ -8,4 +8,5 @@ CREATE TABLE `untold_news` (
 );
 --> statement-breakpoint
 CREATE INDEX `untold_news_person_idx` ON `untold_news` (`person_id`);--> statement-breakpoint
-ALTER TABLE `read_model` ADD `read_from` text;
+ALTER TABLE `read_model` ADD `read_from` text;--> statement-breakpoint
+ALTER TABLE `request_view` ADD `last_letter_id` text;

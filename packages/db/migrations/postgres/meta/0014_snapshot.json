@@ -1,5 +1,5 @@
 {
-  "id": "533fbef9-acad-44d9-85b5-5f125f9a3169",
+  "id": "cdb948e7-e80b-4b88-ba8d-3a5bf11558d2",
   "prevId": "22d4489c-f82f-43dc-a79b-24680b9c63c8",
   "version": "7",
   "dialect": "postgresql",
@@ -1905,6 +1905,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'[]'::jsonb"
+        },
+        "last_letter_id": {
+          "name": "last_letter_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "checksum": {
           "name": "checksum",
