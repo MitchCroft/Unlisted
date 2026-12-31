@@ -6,7 +6,14 @@ import {
   type SendOptions,
   type UpstreamGateway,
 } from '@unlisted/core';
-import { EVERY_BROKER, HELD, RecordingLogger, RecordingRuns } from '@unlisted/testing';
+import {
+  EVERY_BROKER,
+  FakeTimers,
+  HELD,
+  peopleWhoAgreed,
+  RecordingLogger,
+  RecordingRuns,
+} from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
 import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
@@ -55,6 +62,8 @@ describe
           logger,
           mailCertificates: zoe.certificates,
           mailCheck: upstream.mailCheck(zoe.certificates),
+          people: peopleWhoAgreed(person),
+          timers: new FakeTimers(),
         });
         return { zoe, gateway };
       }

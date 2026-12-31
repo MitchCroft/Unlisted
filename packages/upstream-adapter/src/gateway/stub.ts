@@ -14,5 +14,7 @@ export function stubUpstreamGateway(): UpstreamGateway {
     logger: { debug: ignore, info: ignore, warn: ignore, error: ignore },
     mailCertificates: '/etc/ssl/certs/ca-certificates.crt',
     mailCheck: { ask: refuse },
+    people: { find: refuse },
+    timers: { now: () => 0, after: () => ignore },
   });
 }

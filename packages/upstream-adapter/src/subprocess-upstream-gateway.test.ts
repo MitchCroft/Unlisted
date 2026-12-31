@@ -9,7 +9,14 @@ import {
   type PersonProfile,
   type StopSignal,
 } from '@unlisted/core';
-import { FakeMailCheck, NEVER_STOPS, RecordingLogger, RecordingRuns } from '@unlisted/testing';
+import {
+  FakeMailCheck,
+  FakeTimers,
+  NEVER_STOPS,
+  peopleWhoAgreed,
+  RecordingLogger,
+  RecordingRuns,
+} from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EVERY_JOB, EVERY_METHOD } from './gateway/every-method.test-helper.js';
 import { stubUpstreamGateway } from './gateway/stub.js';
@@ -72,6 +79,7 @@ const gateway = (mailCertificates = '/dev/null'): SubprocessUpstreamGateway =>
               calls.push({ tool, args });
               return answer();
             },
+            interrupt: () => false,
           });
         } finally {
           whenEnded();
@@ -83,6 +91,8 @@ const gateway = (mailCertificates = '/dev/null'): SubprocessUpstreamGateway =>
     logger: new RecordingLogger(),
     mailCertificates,
     mailCheck: new FakeMailCheck(),
+    people: peopleWhoAgreed(person),
+    timers: new FakeTimers(),
   });
 
 async function failureOf(work: Promise<unknown>): Promise<unknown> {

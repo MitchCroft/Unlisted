@@ -777,6 +777,71 @@ describe('[mcp-client] being told to stop', () => {
   });
 });
 
+describe('[mcp-client] the interrupt of a call that is under way', () => {
+  const WHY = new Error('Enough letters for now');
+  const warnings = (): unknown[] => logger.entries.filter(({ level }) => level === 'warn');
+
+  it('ends the call with the reason that it is given and the session with it, and logs no failure', async () => {
+    const file = join(job.home, 'tidied');
+    let isOut = false;
+    const work = client({ stopGraceMs: 60_000 }).withSession(job, async (session) => {
+      const call = session.callTool('tidy', { file });
+      await vi.waitFor(() => {
+        expect(existsSync(`${file}.begun`)).toBe(true);
+      });
+      isOut = session.interrupt(WHY);
+      await expect(call).rejects.toBe(WHY);
+      // Nothing can go on in it.
+      expect(session.interrupt(new Error('Another reason'))).toBe(false);
+      await expect(session.callTool('look')).rejects.toMatchObject({ failure: 'cancelled' });
+      return call;
+    });
+    await expect(work).rejects.toBe(WHY);
+    expect(isOut).toBe(true);
+    // It settled only once the process had ended, which had time to clean up.
+    expect(readFileSync(file, 'utf8')).toBe('tidied');
+    expect(warnings()).toEqual([]);
+  });
+
+  it('does nothing before a call, after its answer, or after the job was told to stop', async () => {
+    const controller = new AbortController();
+    const error = await failureOf(
+      client().withSession(
+        job,
+        async (session) => {
+          expect(session.interrupt(WHY)).toBe(false);
+          await session.callTool('look');
+          expect(session.interrupt(WHY)).toBe(false);
+          // The session goes on as before.
+          await session.callTool('look');
+          const call = session.callTool('hang');
+          controller.abort();
+          expect(session.interrupt(WHY)).toBe(false);
+          return call;
+        },
+        controller.signal,
+      ),
+    );
+    expect(error.failure).toBe('cancelled');
+  });
+
+  it('says when the system does not let it out, and settles only once the process has ended', async () => {
+    refuseSignals();
+    let pid = 0;
+    let isOut: boolean | undefined;
+    const work = client({ stopGraceMs: 5_000 }).withSession(job, async (session) => {
+      pid = await pidOf(session);
+      const call = session.callTool('slow');
+      isOut = session.interrupt(WHY);
+      return call;
+    });
+    await expect(work).rejects.toBe(WHY);
+    expect(isOut).toBe(false);
+    expect(pid).toBeGreaterThan(0);
+    expect(isRunning(pid)).toBe(false);
+  });
+});
+
 describe('[no-secrets-in-logs] what the MCP client logs and throws', () => {
   it('logs the tool and outcome, but no arguments, answers or refusals', async () => {
     await client().withSession(job, async (session) => {

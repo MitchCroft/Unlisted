@@ -50,6 +50,38 @@ export function outcomes(
   });
 }
 
+/** An outcome, with what follows from the letters around it. */
+export interface CallOutcome extends Outcome {
+  /** The call was told to send it. All others only waited beside it. */
+  readonly isInCall: boolean;
+  /** It is off the queue, and one of its request bounced: upstream takes the others off along with it. */
+  readonly isWithBounced: boolean;
+}
+
+/**
+ * What a call did with all that waited when it began. `isFinished` says that it came to the end of its
+ * letters. Until then, it has been through all letters before the last one that it wrote something about.
+ */
+export function callOutcomes(
+  inCall: readonly LetterId[],
+  before: UpstreamRecord,
+  after: UpstreamRecord,
+  isFinished: boolean,
+): readonly CallOutcome[] {
+  const names = new Set(inCall.map(nameOf));
+  const all = outcomes(before.waiting, before, after);
+  const passed = isFinished ? all.length : all.findLastIndex(({ fate }) => fate !== undefined);
+  const bounced = new Set(all.filter(({ fate }) => fate === 'bounced').map((o) => o.letter.ref));
+  return all.map((outcome, at) => {
+    const { letter, waits, fate } = outcome;
+    const isInCall = names.has(nameOf(letter));
+    const isWithBounced = !waits && bounced.has(letter.ref);
+    // Upstream still tries it, and has no line for one that the mail server then took.
+    const wentWithoutLine = fate === undefined && isWithBounced && isInCall && at < passed;
+    return { ...outcome, isInCall, isWithBounced, ...(wentWithoutLine ? { fate: 'sent' } : {}) };
+  });
+}
+
 /** Upstream ends a call after this many refusals in a row, and tries nothing after them. */
 const MOST_REFUSED_IN_A_ROW = 3;
 

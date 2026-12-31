@@ -518,7 +518,7 @@ openssl s_client -starttls smtp -verify_hostname smtp.example.org -connect smtp.
 
 **How to check.** Write a mail with the website of the provider to somebody you know. If that does not go, it is not about the companies: see MAILBOX-06. If it does go, search the website of one of the companies for its address.
 
-**How to fix it.** If the account is the problem, fix that first and then send again. If only these few addresses are gone, leave out those letters and send the rest. That can take several tries, because Unlisted stops at the first address that is refused until the mail server has taken a letter. Each try takes one of them off the list, and the other letters keep waiting. You can also send all the same, without asking the mail server first. Do that only when you know that the account can send. If it cannot, one letter to a company and every reminder and answer that waits can be lost.
+**How to fix it.** If the account is the problem, fix that first and then send again. If only these few addresses are gone, leave out those letters and send the rest. That can take several tries, because Unlisted stops at the first address that is refused until the mail server has taken a letter, and after that at the second one in a row. Each try takes one of them off the list, and the other letters keep waiting. You can also send all the same, without asking the mail server first. Do that only when you know that the account can send. If it cannot, each such try can cost two letters, and rarely one more. Nothing brings those back.
 
 ### MAILBOX-08: The mail server cannot use an address with special characters
 
