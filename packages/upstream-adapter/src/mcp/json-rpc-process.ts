@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { Logger } from '@unlisted/core';
 import { leftAFolder, sandboxRefusal, type SandboxCommand } from '../sandbox/index.js';
-import { UpstreamMcpError } from './errors.js';
+import { UpstreamMcpError, type UpstreamMcpFailure } from './errors.js';
 import { isObject, notUnderstood } from './messages.js';
 
 /** In characters. The launcher says in one short line why it did not start a job. */
@@ -8,6 +9,13 @@ const MOST_ERRORS_KEPT = 4_096;
 
 /** In characters. The largest real answer seen, 500 letters written at once, is 174 thousand. */
 const LARGEST_ANSWER = 16 * 1024 * 1024;
+
+interface JsonRpcProcessOptions {
+  /** How long the process gets to end by itself, and again after it was interrupted. */
+  readonly stopGraceMs: number;
+  /** For what no call can say: how the process ended after the last answer. */
+  readonly logger: Logger;
+}
 
 interface RequestOptions {
   /** Names the request in errors. */
@@ -32,10 +40,16 @@ interface PendingRequest {
  */
 export class JsonRpcProcess {
   private readonly child: ChildProcessWithoutNullStreams;
-  private readonly ended: Promise<void>;
+  private readonly ended: Promise<BadEnding | undefined>;
   private pending: PendingRequest | undefined;
   private failure: UpstreamMcpError | undefined;
-  private stopping = false;
+  /** Whether a call ended with that failure, so that its caller knows. */
+  private toldACall = false;
+  /** Why the process was told to stop, if it was. */
+  private stoppedFor: UpstreamMcpFailure | 'too slow' | undefined;
+  /** The system's code when it refused a signal to the process. */
+  private refused: string | undefined;
+  private saidThatItGoesOn = false;
   private lastId = 0;
   private partialLine: string[] = [];
   private partialLength = 0;
@@ -48,7 +62,7 @@ export class JsonRpcProcess {
     command: SandboxCommand,
     environment: Readonly<Record<string, string>>,
     workingDirectory: string,
-    private readonly stopGraceMs: number,
+    private readonly options: JsonRpcProcessOptions,
   ) {
     try {
       this.child = spawn(command.program, command.args, {
@@ -62,13 +76,19 @@ export class JsonRpcProcess {
     }
     this.ended = new Promise((resolve) => {
       this.child.once('close', (code, signal) => {
+        const ending = this.badEnding(code, signal);
         this.fail(this.withoutSandbox(code) ?? stopped(code, signal));
-        resolve();
+        resolve(ending);
       });
-      this.child.once('error', (error: NodeJS.ErrnoException) => {
-        if (this.child.pid !== undefined) return;
-        this.fail(notStarted(command, error.code ?? 'unknown error'));
-        resolve();
+      // For every error, because Node ends the app when nothing listens. Each refused signal is one.
+      this.child.on('error', (error: NodeJS.ErrnoException) => {
+        const code = error.code ?? 'unknown error';
+        if (this.child.pid !== undefined) {
+          this.refused = code;
+          return;
+        }
+        this.fail(notStarted(command, code));
+        resolve(undefined);
       });
     });
     // When upstream stops early its exit says why; the broken pipe does not.
@@ -88,7 +108,10 @@ export class JsonRpcProcess {
   }
 
   request(method: string, params: object, { what, timeoutMs }: RequestOptions): Promise<unknown> {
-    if (this.failure !== undefined) return Promise.reject(this.failure);
+    if (this.failure !== undefined) {
+      this.toldACall = true;
+      return Promise.reject(this.failure);
+    }
     if (this.pending !== undefined) {
       return Promise.reject(new Error(`Upstream takes one call at a time (asked for ${what})`));
     }
@@ -119,14 +142,38 @@ export class JsonRpcProcess {
     );
   }
 
-  /** Lets the process finish, or stops it if it takes too long. Never throws. */
+  /**
+   * Lets the process finish, or stops it if it takes too long. Never throws. The log gets one warning when
+   * it ended badly and no call has said so.
+   */
   async close(): Promise<void> {
     this.child.stdin.end();
     const timer = setTimeout(() => {
-      this.stop();
-    }, this.stopGraceMs);
-    await this.ended;
+      this.stop('too slow');
+    }, this.options.stopGraceMs);
+    const ending = await this.ended;
     clearTimeout(timer);
+    if (ending === undefined || this.toldACall || this.saidThatItGoesOn) return;
+    this.options.logger.warn(
+      'Upstream did not end properly after its last answer. All its answers had come',
+      { ...ending },
+    );
+  }
+
+  /** What was wrong with the way it ended, if anything was. For when all calls had their answer. */
+  private badEnding(exitCode: number | null, signal: string | null): BadEnding | undefined {
+    const end = {
+      ...(signal === null ? { exitCode } : { signal }),
+      ...(this.refused !== undefined && { refused: this.refused }),
+    };
+    const { stoppedFor } = this;
+    if (stoppedFor === 'protocol') return { ending: 'unasked-output', ...end };
+    // That it hung says more than half a line that it left.
+    if (stoppedFor !== undefined && signal === 'SIGKILL') return { ending: 'killed', ...end };
+    if (stoppedFor === 'too slow') return { ending: 'interrupted', ...end };
+    if (this.partialLength > 0) return { ending: 'unasked-output', ...end };
+    // If the app itself was in a hurry, an interrupt is no fault of upstream.
+    return stoppedFor !== undefined || exitCode === 0 ? undefined : { ending: 'failed', ...end };
   }
 
   /**
@@ -211,25 +258,56 @@ export class JsonRpcProcess {
       clearTimeout(this.pending.timer);
       this.pending.reject(error);
       this.pending = undefined;
+      this.toldACall = true;
     }
-    this.stop();
+    this.stop(error.failure);
   }
 
-  private stop(): void {
-    if (this.stopping) return;
-    this.stopping = true;
+  private stop(why: UpstreamMcpFailure | 'too slow'): void {
+    if (this.stoppedFor !== undefined) return;
+    this.stoppedFor = why;
     // An interrupt lets Python remove the temporary copy of the person's data it may be writing.
     this.child.kill('SIGINT');
-    const timer = setTimeout(() => {
+    let timer = setTimeout(() => {
       this.child.kill('SIGKILL');
       // Something upstream started could still hold these open, and "close" waits for them.
       this.child.stdout.destroy();
       this.child.stderr.destroy();
-    }, this.stopGraceMs);
+      timer = setTimeout(() => {
+        this.sayThatItGoesOn();
+      }, this.options.stopGraceMs);
+    }, this.options.stopGraceMs);
     void this.ended.then(() => {
       clearTimeout(timer);
     });
   }
+
+  /**
+   * The system refused the signal, or the process waits for a disk that does not answer. The job must not
+   * end before the process, or the next one would use the folder at the same time. So this is all that
+   * the log would ever hear of it.
+   */
+  private sayThatItGoesOn(): void {
+    this.saidThatItGoesOn = true;
+    this.options.logger.warn(
+      'Upstream goes on although the app tried to kill it. Its job, and all others in that folder, wait until it has ended',
+      this.refused === undefined ? {} : { refused: this.refused },
+    );
+  }
+}
+
+/** For the log. It holds nothing that upstream printed. */
+interface BadEnding {
+  readonly ending:
+    | 'interrupted'
+    | 'killed'
+    /** It ended by itself, with an exit code or because of a signal that the app did not send. */
+    | 'failed'
+    /** It wrote something that nobody had asked for. */
+    | 'unasked-output';
+  readonly exitCode?: number | null;
+  readonly signal?: string;
+  readonly refused?: string;
 }
 
 function notStarted({ program }: SandboxCommand, why: string): UpstreamMcpError {

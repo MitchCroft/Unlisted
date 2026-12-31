@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { ChildProcess, spawn } from 'node:child_process';
 import {
   lstatSync,
   mkdirSync,
@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { vi } from 'vitest';
 import { anyCommand } from './any-command.test-helper.js';
 import { sandboxedCommand, type SandboxCommand, type SandboxedJob } from './command.js';
 
@@ -258,4 +259,22 @@ export async function tryEverything(
   } finally {
     place.remove();
   }
+}
+
+/**
+ * From now on the system refuses every signal to a process that the app started, as it does when that
+ * process has another user or a security module forbids it. Node tells of that with an error of the
+ * process, one for each signal. Gives the signals that were refused. `vi.restoreAllMocks` ends it.
+ */
+export function refuseSignals(): readonly unknown[] {
+  const refused: unknown[] = [];
+  vi.spyOn(ChildProcess.prototype, 'kill').mockImplementation(function (
+    this: ChildProcess,
+    signal,
+  ) {
+    refused.push(signal);
+    this.emit('error', Object.assign(new Error('kill EPERM'), { code: 'EPERM', syscall: 'kill' }));
+    return false;
+  });
+  return refused;
 }

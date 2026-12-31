@@ -2,6 +2,7 @@ import { access, constants, stat } from 'node:fs/promises';
 import { problemCodeOf, UpstreamError, type Logger, type StopSignal } from '@unlisted/core';
 import { buildJobEnvironment, type JobEnvironmentInput } from '../job-environment.js';
 import { upstreamCommand, type SandboxCommand, type SandboxedUpstream } from '../sandbox/index.js';
+import { codeOf } from '../state/state-file.js';
 import { UpstreamMcpError } from './errors.js';
 import { JsonRpcProcess } from './json-rpc-process.js';
 import { parseToolList, parseToolResult, type McpTool, type ToolResult } from './messages.js';
@@ -101,17 +102,21 @@ export class UpstreamMcpClient {
     const { logger } = this.options;
     const environment = buildJobEnvironment(job);
     const command = this.options.command(environment);
-    if (!(await canEnter(job.home))) {
+    const refusal = await refusalToEnter(job.home);
+    if (refusal !== undefined) {
       // The path names the person, so it is left out.
       throw new UpstreamMcpError(
         'folder',
-        "Upstream was not started: the person's folder is missing or cannot be opened",
+        `Upstream was not started: the person's folder is missing or cannot be opened (${refusal})`,
       );
     }
     if (stop.aborted) {
       throw new UpstreamMcpError('cancelled', 'Upstream was not started: the job was told to stop');
     }
-    const server = new JsonRpcProcess(command, environment, job.home, this.stopGraceMs);
+    const server = new JsonRpcProcess(command, environment, job.home, {
+      stopGraceMs: this.stopGraceMs,
+      logger,
+    });
     const cancel = (): void => {
       server.cancel();
     };
@@ -165,11 +170,13 @@ export class UpstreamMcpClient {
   }
 }
 
-async function canEnter(folder: string): Promise<boolean> {
+/** The system's code for why nothing can start in the folder. Its own text would repeat the path. */
+async function refusalToEnter(folder: string): Promise<string | undefined> {
   try {
+    if (!(await stat(folder)).isDirectory()) return 'ENOTDIR';
     await access(folder, constants.X_OK);
-    return (await stat(folder)).isDirectory();
-  } catch {
-    return false;
+    return undefined;
+  } catch (error) {
+    return codeOf(error) ?? 'unknown error';
   }
 }
