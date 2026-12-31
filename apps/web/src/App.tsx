@@ -12,7 +12,6 @@ import { texts as letterTexts } from './letters/texts.js';
 import { useAccount } from './navigation/account.js';
 import { CHECK_LETTERS, COMPLAIN, GROUPS, ownPerson, pageOf } from './navigation/people.js';
 import { nameOfGroup } from './navigation/places.js';
-import { plannedScreens } from './navigation/planned.js';
 import { SignedIn } from './navigation/signed-in.js';
 import { texts as frameTexts } from './navigation/texts.js';
 import { NewSetUp, SetUpOf } from './onboarding/set-up.js';
@@ -45,7 +44,6 @@ const screens: readonly Screen[] = [
     title: requestTexts.runsTitle,
     show: ({ person = '' }) => <Runs personId={person} />,
   },
-  ...plannedScreens,
   {
     address: pageOf.letters(':person'),
     title: reviewTexts.tab,

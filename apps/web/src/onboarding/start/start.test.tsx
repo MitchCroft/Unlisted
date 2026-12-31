@@ -132,7 +132,8 @@ describe('[onboarding] the end of the set-up', () => {
     expect(missing()).toEqual([]);
     expect(start()).toHaveTextContent('Everything is there.');
     expect(start()).toHaveTextContent('Nothing is sent: every letter waits until somebody has');
-    expect(start()).toHaveTextContent('The page where you check and send them is still being');
+    expect(start()).toHaveTextContent('then you find them under “Check and send”.');
+    expect(document.body).not.toHaveTextContent('still being built');
     expect(document.body).toHaveTextContent('4 of 4 parts done');
     await press(WRITE);
     expect(ends(opened)).toEqual([{ byHand: false }]);
@@ -144,6 +145,7 @@ describe('[onboarding] the end of the set-up', () => {
     const opened = await openSetUp(atTheMailbox());
     await press('I send every letter myself', 'radio');
     expect(missing()).toEqual([]);
+    expect(start()).toHaveTextContent('then you find them under “Check and send”.');
     await press(WRITE);
     expect(ends(opened)).toEqual([{ byHand: true }]);
     expect(opened.pretend.world.of(ZOE).person.setUp).toBe('none');
@@ -186,6 +188,7 @@ describe('[onboarding] the end of the set-up', () => {
     await openSetUp(pretend);
     expect(start()).toHaveTextContent('Unlisted cannot write letters for this place yet');
     expect(start()).not.toHaveTextContent('writes the first letters');
+    expect(start()).not.toHaveTextContent('Check and send');
     await press('Finish the set-up');
     expect(pretend.world.of(ZOE).person.setUp).toBe('none');
   });

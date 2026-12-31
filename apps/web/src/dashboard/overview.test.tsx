@@ -281,9 +281,9 @@ describe('[dashboard] why somebody cannot go on', () => {
     ['no-details', /details are missing/i, `/people/${ZOE}/set-up`],
     ['no-consent', /agreement is missing/i, `/people/${ZOE}/set-up`],
     ['no-letters-here', /no letters yet for where/i, undefined],
-    ['no-mailbox', /No mailbox is connected/, `/people/${ZOE}/set-up`],
-    ['mailbox-refused', /no longer accepts/, `/people/${ZOE}/set-up`],
-    ['reconnect-mailbox', /has to be connected again/, `/people/${ZOE}/set-up`],
+    ['no-mailbox', /No mailbox is connected/, `/people/${ZOE}/set-up#your-mailbox`],
+    ['mailbox-refused', /no longer accepts/, `/people/${ZOE}/set-up#your-mailbox`],
+    ['reconnect-mailbox', /has to be connected again/, `/people/${ZOE}/set-up#your-mailbox`],
     ['open-question', /Did these letters go/, `/people/${ZOE}/letters`],
     ['mailbox-stops-reading', /stops the look for replies.*RECORD-01/, undefined],
   ])('says it and leads to the way to fix it: %s', async (stuck, says, href) => {

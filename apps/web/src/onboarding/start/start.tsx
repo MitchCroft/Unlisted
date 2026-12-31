@@ -100,7 +100,6 @@ export function Start(props: {
       ) : (
         <>
           <p>{hasLetters ? texts.what : texts.noLetters}</p>
-          {hasLetters && !byHand ? <p>{texts.notYet}</p> : null}
           {/* Both places are always there: what comes into the first is read out, and the keys can be in the second. */}
           <Outcome>{isReady ? <p>{texts.ready}</p> : null}</Outcome>
           <div id={reason} tabIndex={-1}>

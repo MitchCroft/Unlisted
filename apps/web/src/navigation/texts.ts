@@ -29,9 +29,4 @@ export const texts = {
   checkShort: 'Check',
   sentLetters: 'Sent letters',
   sentShort: 'Sent',
-
-  // Pages that are not built yet
-  stillBuilt: 'This page is still being built.',
-  mailbox: 'Mailbox',
-  notHereYet: 'This page is still being built.',
 } as const;

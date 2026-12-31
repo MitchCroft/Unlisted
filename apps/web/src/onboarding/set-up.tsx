@@ -9,7 +9,7 @@ import {
 import { ACCOUNT } from '../auth/address.js';
 import { texts as authTexts } from '../auth/texts.js';
 import { useAccount } from '../navigation/account.js';
-import { isOwner, ownPerson, pageOf } from '../navigation/people.js';
+import { MAILBOX_PART, isOwner, ownPerson, pageOf } from '../navigation/people.js';
 import { PersonFrame } from '../navigation/person-frame.js';
 import { UnknownPage } from '../pages/unknown-page.js';
 import { useUnsaved } from '../pages/unsaved.js';
@@ -84,9 +84,10 @@ export function SetUpOf({ personId }: { readonly personId: string }): ReactEleme
 
 const ABOUT = 'about-you';
 const AGREEMENT = 'your-agreement';
-const MAILBOX = 'your-mailbox';
+const MAILBOX = MAILBOX_PART;
 const COMPANIES = 'which-companies';
 const START = 'start';
+const PARTS: readonly string[] = [ABOUT, AGREEMENT, MAILBOX, COMPANIES, START];
 
 /** While it loads there is nothing to choose from. */
 const NO_PLACES: PlacesAnswer = { places: [], countries: [], regions: [] };
@@ -154,6 +155,15 @@ function SetUp(props: {
   });
   const isLoaded = waitsFor === undefined;
   useUnsaved(isLoaded && (about.isUnsaved || mailbox.isUnsaved));
+
+  // A link from another page can lead to one of the parts, which are not there before everything is loaded.
+  const isAtPart = useRef(false);
+  useEffect(() => {
+    if (!isLoaded || isAtPart.current) return;
+    isAtPart.current = true;
+    const place = window.location.hash.slice(1);
+    if (PARTS.includes(place)) document.getElementById(place)?.focus();
+  }, [isLoaded]);
 
   // Whoever cannot see the page would not know which field is wrong, or that one is.
   const form = useRef<HTMLFormElement>(null);

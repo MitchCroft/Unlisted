@@ -158,7 +158,6 @@ function ByHand(props: {
   const { part, isConnected, isFinished } = props;
   return (
     <>
-      <Note>{texts.byHandNotYet}</Note>
       {isFinished ? null : <SmallText>{texts.byHandCounts}</SmallText>}
       {isConnected ? (
         <>

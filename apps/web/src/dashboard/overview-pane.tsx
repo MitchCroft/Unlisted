@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import type { Overview, PersonLine } from '@unlisted/core';
 import { CHECK_LETTERS, COMPLAIN, isOwner, pageOf } from '../navigation/people.js';
-import { LeadsTo } from '../navigation/planned.js';
+import { LeadsTo } from '../navigation/leads-to.js';
 import { RequestPane } from '../request/request-pane.js';
 import { longDay } from '../time/dates.js';
 import { Buttons, LinkList, PageTitle, Section } from '../ui/index.js';

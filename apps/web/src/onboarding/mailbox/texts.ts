@@ -30,8 +30,6 @@ export const texts = {
   saveFirst: 'Save the details above first. Then this part opens.',
   theMailbox: 'the mailbox',
   how: 'How the letters go',
-  byHandNotYet:
-    'The page where you copy the letters is still being built. Until it is there, the letters are written and wait.',
   byHandCounts: 'This choice is saved when you finish the set-up under “Start”.',
   stillConnected: 'A mailbox is still connected. Disconnect it if Unlisted should not use it.',
   disconnect: 'Disconnect the mailbox',

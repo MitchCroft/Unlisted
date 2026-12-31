@@ -15,8 +15,7 @@ export const texts = {
   testFailed: 'Get the mailbox through its test',
   companies: 'Answer the question about the companies',
 
-  what: 'Once you press the button, Unlisted writes the first letters. That takes a few minutes. Nothing is sent: every letter waits until somebody has checked it.',
-  notYet: 'The page where you check and send them is still being built.',
+  what: 'Once you press the button, Unlisted writes the first letters. That takes a few minutes, and then you find them under “Check and send”. Nothing is sent: every letter waits until somebody has checked it.',
   noLetters:
     'Unlisted cannot write letters for this place yet, so nothing is written now. You can finish the set-up all the same.',
   write: 'Write the first letters',

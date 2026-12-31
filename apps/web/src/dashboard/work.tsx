@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import type { Overview, PersonLine, RunAnswer, Stuck } from '@unlisted/core';
 import { isOwner, pageOf } from '../navigation/people.js';
-import { LeadsTo } from '../navigation/planned.js';
+import { LeadsTo } from '../navigation/leads-to.js';
 import { moment } from '../time/dates.js';
 import { Note, WithCode } from '../ui/index.js';
 import { texts, type StuckText } from './texts.js';
@@ -12,9 +12,9 @@ type Repairable = Exclude<Stuck, 'on-hold'>;
 const FIXED_AT: Partial<Record<Repairable, (personId: string) => string>> = {
   'no-details': pageOf.setUp,
   'no-consent': pageOf.setUp,
-  'no-mailbox': pageOf.setUp,
-  'mailbox-refused': pageOf.setUp,
-  'reconnect-mailbox': pageOf.setUp,
+  'no-mailbox': pageOf.mailbox,
+  'mailbox-refused': pageOf.mailbox,
+  'reconnect-mailbox': pageOf.mailbox,
   'open-question': pageOf.letters,
 };
 

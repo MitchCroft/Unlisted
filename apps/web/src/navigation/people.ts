@@ -35,6 +35,9 @@ export const COMPLAIN = 'complain';
 /** What came of the last letters is open beside them at this one. */
 export const WHAT_HAPPENED = 'what-happened';
 
+/** The part "Your mailbox" of the set-up, which other pages lead to. */
+export const MAILBOX_PART = 'your-mailbox';
+
 /** The addresses of the pages of a person. Every link takes them from here. */
 export const pageOf = {
   overview: (id: string) => `/people/${id}`,
@@ -50,7 +53,8 @@ export const pageOf = {
   letterByHand: (id: string, letter: string) => `/people/${id}/letters/by-hand/${letter}`,
   sent: (id: string) => `/people/${id}/sent`,
   sentLetter: (id: string, letter: string) => `/people/${id}/sent/${letter}`,
-  mailbox: (id: string) => `/people/${id}/settings/mailbox`,
+  /** The part of the set-up where a mailbox is connected and tested. */
+  mailbox: (id: string) => `/people/${id}/set-up#${MAILBOX_PART}`,
   setUp: (id: string) => `/people/${id}/set-up`,
 } as const;
 export const ADD_PERSON = '/people/new';

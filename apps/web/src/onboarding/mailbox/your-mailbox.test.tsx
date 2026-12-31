@@ -436,15 +436,41 @@ describe('[onboarding] when only the answer of the server got lost', () => {
   });
 });
 
+describe('[onboarding] a link to the mailbox from another page', () => {
+  it('opens the set-up at that part, with the keys there', async () => {
+    const pretend = atTheMailbox();
+    pretend.world.of(ZOE).work = { stuck: 'no-mailbox' };
+    await openApp(`/people/${ZOE}`, pretend);
+    fireEvent.click(screen.getByRole('link', { name: 'Connect a mailbox' }));
+    await settled();
+    expect(window.location.pathname + window.location.hash).toBe(
+      `/people/${ZOE}/set-up#your-mailbox`,
+    );
+    const title = within(mailbox()).getByRole('heading', { name: /Your mailbox/ });
+    expect(title).toHaveFocus();
+    // Only when the page opens: later the keys stay where they are.
+    const box = screen.getByRole('radio', { name: 'I send every letter myself' });
+    box.focus();
+    await byHand();
+    expect(box).toHaveFocus();
+  });
+
+  it('begins at the title without one, and with one that is no part of the page', async () => {
+    for (const place of ['', '#nowhere']) {
+      const { unmount } = await openApp(`/people/${ZOE}/set-up${place}`, atTheMailbox());
+      expect(within(mailbox()).getByRole('heading', { name: /Your mailbox/ })).not.toHaveFocus();
+      unmount();
+    }
+  });
+});
+
 describe('[onboarding] sending every letter by hand', () => {
-  it('needs no mailbox and no password, and says what is not there yet', async () => {
+  it('needs no mailbox and no password', async () => {
     const { changes } = await openSetUp(atTheMailbox());
     type('App password', PASSWORD);
     await byHand();
     expect(screen.queryByLabelText('App password')).toBeNull();
-    expect(mailbox()).toHaveTextContent(
-      'The page where you copy the letters is still being built.',
-    );
+    expect(mailbox()).not.toHaveTextContent('still being built');
     expect(document.body).toHaveTextContent('You send it from your own mail');
     // Only "Start" stores it, so after a reload it would be gone.
     expect(step('Your mailbox')).toHaveTextContent('Not saved yet');
