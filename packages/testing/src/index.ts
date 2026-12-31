@@ -18,6 +18,7 @@ export * from './fake-timers.js';
 export * from './kill-steps.js';
 export * as mailboxWorld from './mailbox-world.js';
 export * from './never-stops.js';
+export * from './nobody-is-told.js';
 export * from './nothing-in-doubt.js';
 export * from './people-who-agreed.js';
 export * from './recording-logger.js';

@@ -34,6 +34,7 @@ import {
   MailLink,
   Note,
   PageTitle,
+  PlainList,
   PlainText,
   Problem,
   Progress,
@@ -409,6 +410,9 @@ function RowsPage(): ReactElement {
             },
           ]}
         />
+      </Section>
+      <Section title="Then">
+        <PlainList points={['Letters that wait have to be checked again.', 'Nothing is lost.']} />
       </Section>
       <Section title="Sign-in service">
         <Facts

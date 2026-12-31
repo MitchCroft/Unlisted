@@ -50,8 +50,8 @@ type Outcome = 'sent' | 'not-wanted' | ChannelError;
  * that fails or hangs only leaves a note on itself, which the person sees in the settings, and an entry
  * in the log. The message is in the message centre in any case, so nothing here is kept over a restart.
  *
- * It asks before each try whether the account is still active and may still manage the person, and whether
- * it still wants the message there. What a channel gets is only `NotifyMessage`.
+ * It asks before each try whether the account is still active and may still manage the person, or is still
+ * an admin for what only admins are told, and whether it still wants the message there. What a channel gets is only `NotifyMessage`.
  */
 export class OutsideMessages {
   private readonly running = new Set<Promise<void>>();
@@ -169,8 +169,12 @@ export class OutsideMessages {
       if (channel === undefined || !isWanted(channel, event)) return 'not-wanted';
       const account = await this.parts.accounts.find(actor.accountId);
       if (account?.status !== 'active') return 'not-wanted';
-      const decision = await this.parts.access.authorise(actor, event.personId, 'manage');
-      if (!decision.allowed) return 'not-wanted';
+      if (event.kind === 'work_on_hold') {
+        if (account.role !== 'admin') return 'not-wanted';
+      } else {
+        const decision = await this.parts.access.authorise(actor, event.personId, 'manage');
+        if (!decision.allowed) return 'not-wanted';
+      }
       const message = {
         text: outsideText(event.kind, requestsIn(event.payload).length),
         severity: event.severity,

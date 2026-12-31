@@ -97,6 +97,10 @@ export class DiskPersonFolders implements PersonFolders {
     return folder;
   }
 
+  placeOf(personId: PersonId): string {
+    return join(this.options.dataRoot, 'people', personId);
+  }
+
   /** Asked before anything on the disk is looked at. */
   private async folderStatus(personId: PersonId): Promise<'never-made' | 'made'> {
     if (!PERSON_ID.test(personId)) throw unknownPerson('This is not the id of a person');

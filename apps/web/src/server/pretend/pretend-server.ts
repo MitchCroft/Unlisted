@@ -84,6 +84,7 @@ export class PretendServer {
     const { world } = this;
     const isPublic = route.access === 'public';
     if (!isPublic && !world.signedIn) throw new Refused(401);
+    if (route.access === 'admin' && world.role !== 'admin') throw new Refused(403);
     const of = world.people.get(params['personId'] ?? '');
     if (typeof route.access === 'object' && of === undefined) throw new Refused(404);
     const shown = new Headers(init.headers).get(PAGE_HEADER);

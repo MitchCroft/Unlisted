@@ -24,6 +24,8 @@ export const texts = {
   companies: 'Companies',
   unknownGroup: 'State not known',
   start: 'Start',
+  onHold: 'On hold',
+  nobodyYet: 'Nobody added yet',
 
   checkAndSend: 'Check and send',
   checkShort: 'Check',

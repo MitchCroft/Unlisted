@@ -28,6 +28,9 @@ type NotSaid = Known<
   | 'no-channel-server'
   | 'mail-server-unusable'
   | 'set-up-not-finished'
+  // The page "On hold" of the admins
+  | 'work-not-over'
+  | 'folder-unreadable'
 >;
 
 const letters = (count: number) => (count === 1 ? '1 letter' : `${String(count)} letters`);

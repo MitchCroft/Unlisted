@@ -141,6 +141,13 @@ export interface PersonRepository {
    */
   listWithoutFolder(): Promise<readonly PersonId[]>;
   /**
+   * Everybody whose folder has been recorded, in the order of their ids. A name that is damaged is
+   * undefined, and somebody whose id is damaged is left out, as above.
+   */
+  listWithFolder(): Promise<
+    readonly { readonly id: PersonId; readonly displayName: string | undefined }[]
+  >;
+  /**
    * Takes back a person whose folder was not recorded. True when the person is not there any more.
    * False, with nothing changed, when their folder was recorded.
    */

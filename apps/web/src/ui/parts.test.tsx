@@ -4,10 +4,13 @@ import { AppLink, OpenPage } from './app-link.js';
 import { Button } from './button.js';
 import { DataTable } from './data-table.js';
 import { Note, Said, useSaid } from './note.js';
-import { Card, Details, Facts, Row, RowGroup, Rows, Section } from './rows.js';
+import { PageTitle } from './page-title.js';
+import { Card, Details, Facts, Row, RowGroup, Rows, Section, Topic } from './rows.js';
 import { Empty, Loading } from './states.js';
 import { StatusLabel } from './status-label.js';
 import { texts } from './texts.js';
+import base from './base.css?raw';
+import parts from './parts.css?raw';
 import timeline from './timeline.css?raw';
 
 describe('[ui-parts] buttons and links', () => {
@@ -316,5 +319,48 @@ describe('[ui-parts] what a stranger can make long', () => {
   // The tests have no layout, so this only guards the rule. It was tried out in a browser.
   it('breaks in the small words of an event, such as a mail address', () => {
     expect(timeline).toMatch(/\.ui-event small \{[^}]*overflow-wrap: anywhere;/);
+  });
+});
+
+describe('[ui-parts] the way back to where a page belongs', () => {
+  it('is hidden on a phone only beside a list, where the frame shows one', () => {
+    const phone = /@media \(max-width: 700px\) \{\n(.*?)\n\}/s.exec(parts)?.[1];
+    if (phone === undefined) throw new Error('Expected styles for a phone');
+    const up = <PageTitle up={{ href: '/list', label: 'Everybody' }}>Alex Example</PageTitle>;
+    const { container } = render(
+      <>
+        <style>{phone}</style>
+        <div className="ui-list">{up}</div>
+        <div className="ui-pane">{up}</div>
+      </>,
+    );
+    const shown = [...container.querySelectorAll('.ui-up')].map(
+      (each) => getComputedStyle(each).display,
+    );
+    expect(shown).toEqual(['block', 'none']);
+  });
+});
+
+describe('[ui-parts] what a page is about', () => {
+  it('stands out as a heading of its own, larger than the text and than every other heading', () => {
+    const { container } = render(
+      <>
+        <style>{base}</style>
+        <style>{parts}</style>
+        <PageTitle>Alex Example</PageTitle>
+        <Topic icon="stopped" title="The folder is empty">
+          <p>Is there a backup?</p>
+        </Topic>
+        <Section title="The last step">Go on</Section>
+      </>,
+    );
+    const topic = screen.getByRole('heading', { level: 2, name: 'The folder is empty' });
+    expect(screen.getByRole('region', { name: 'The folder is empty' })).toContainElement(topic);
+    const size = (name: string) =>
+      parseFloat(getComputedStyle(container.querySelector(name) ?? container).fontSize);
+    expect(size('.ui-topic h2')).toBeGreaterThanOrEqual(1.25);
+    expect(size('.ui-title h1')).toBeGreaterThan(size('.ui-topic h2'));
+    expect(parts).toMatch(/\.ui-section > :is\(h2, h3\) \{[^}]*font-size: var\(--text-section\);/);
+    expect(base).toMatch(/--text-section: 1\.0\d+rem;/);
   });
 });

@@ -4,7 +4,7 @@ import { UnknownPage } from '../pages/unknown-page.js';
 import { Frame, type OtherPerson } from '../ui/index.js';
 import { useAccount } from './account.js';
 import { ADD_PERSON, ownPerson, pageOf } from './people.js';
-import { FOOT, placesOf, type Known } from './places.js';
+import { footOf, placesOf, type Known } from './places.js';
 import { texts } from './texts.js';
 
 /**
@@ -19,9 +19,34 @@ export function PersonFrame(props: {
   readonly known?: Known | undefined;
   readonly children: (person: PersonLine) => ReactNode;
 }): ReactElement {
-  const { people, unreadable } = useAccount();
+  const { people } = useAccount();
   const person = people.find(({ id }) => id === props.personId);
   if (person === undefined) return <UnknownPage />;
+  return (
+    <FrameOf person={person} current={props.current} known={props.known}>
+      {props.children(person)}
+    </FrameOf>
+  );
+}
+
+/** The frame of a page that is about no person of this account. The menu is that of the start page. */
+export function OwnFrame(props: {
+  readonly current: string;
+  readonly children: ReactNode;
+}): ReactElement {
+  const { people } = useAccount();
+  return <FrameOf person={ownPerson(people) ?? people[0]} {...props} />;
+}
+
+function FrameOf(props: {
+  /** Undefined for an account that can see nobody yet. */
+  readonly person: PersonLine | undefined;
+  readonly current: string;
+  readonly known?: Known | undefined;
+  readonly children: ReactNode;
+}): ReactElement {
+  const { who, people, unreadable } = useAccount();
+  const { person } = props;
   const others: readonly OtherPerson[] = [
     ...people
       .filter((other) => other !== person)
@@ -38,14 +63,18 @@ export function PersonFrame(props: {
   ];
   return (
     <Frame
-      person={{ name: person.displayName, role: roleOf(person, people) }}
+      person={
+        person === undefined
+          ? { name: who.displayName, role: texts.nobodyYet }
+          : { name: person.displayName, role: roleOf(person, people) }
+      }
       others={others}
       addPerson={ADD_PERSON}
-      places={placesOf(person, props.known)}
-      foot={FOOT}
+      places={person === undefined ? [] : placesOf(person, props.known)}
+      foot={footOf(who)}
       current={props.current}
     >
-      {props.children(person)}
+      {props.children}
     </Frame>
   );
 }

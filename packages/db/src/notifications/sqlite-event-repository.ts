@@ -13,6 +13,7 @@ import type {
   EventId,
   EventRepository,
   Message,
+  MessageAbout,
   MessagePage,
   MessagePlace,
   NewEvent,
@@ -28,6 +29,7 @@ import {
   gt,
   inArray,
   isNull,
+  ne,
   or,
   sql,
   type Column,
@@ -35,7 +37,7 @@ import {
 } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
-import { toMessage, toPage, type MessageValues } from './event-row.js';
+import { holdFrom, toMessage, toPage, type MessageValues } from './event-row.js';
 import { fromJson } from './stored-json.js';
 
 const { account, event, notification, person, personAccess } = schema;
@@ -80,6 +82,46 @@ export class SqliteEventRepository implements EventRepository {
     });
   }
 
+  admins(): Promise<readonly Actor[]> {
+    return answered(() =>
+      this.db
+        .select({ accountId: account.id, role: account.role })
+        .from(account)
+        .where(and(eq(account.role, 'admin'), eq(account.status, 'active')))
+        .orderBy(account.id)
+        .all()
+        .map(({ accountId, role }) => ({ accountId: accountId as AccountId, role })),
+    );
+  }
+
+  holdOf(personId: PersonId): Promise<{ readonly since: Date } | undefined> {
+    return answered(() => {
+      const rows = this.db
+        .select({ payload: asStored(event.payload), occurredAt: asStored(event.occurredAt) })
+        .from(event)
+        .where(and(holdsOf(personId), isTold))
+        .all();
+      return rows
+        .map(({ payload, occurredAt }) =>
+          holdFrom({
+            payload: fromJson(payload),
+            occurredAt: typeof occurredAt === 'number' ? new Date(occurredAt) : occurredAt,
+          }),
+        )
+        .find((hold) => hold !== undefined);
+    });
+  }
+
+  endHold(personId: PersonId): Promise<void> {
+    return answered(() => {
+      this.db
+        .update(event)
+        .set({ payload: { over: true } })
+        .where(holdsOf(personId))
+        .run();
+    });
+  }
+
   add(added: NewEvent, tell: readonly AccountId[]): Promise<AddedEvent | undefined> {
     return answered(() => {
       checkEvent(added);
@@ -102,11 +144,11 @@ export class SqliteEventRepository implements EventRepository {
   list(
     accountId: AccountId,
     people: readonly PersonId[],
-    { onlyUnread, after, atMost }: PageWanted,
+    { onlyUnread, after, atMost, forAdmins }: PageWanted,
   ): Promise<MessagePage | undefined> {
     return answered(() =>
       this.db.transaction((tx) => {
-        const its = itsMessages(accountId, people);
+        const its = itsMessages(accountId, people, forAdmins);
         if (after !== undefined && !isThere(tx, its, after.id)) return undefined;
         const unread = tx
           .select({ messages: count() })
@@ -133,10 +175,11 @@ export class SqliteEventRepository implements EventRepository {
     );
   }
 
-  personOf(accountId: AccountId, id: EventId): Promise<PersonId | undefined> {
+  aboutOf(accountId: AccountId, id: EventId): Promise<MessageAbout | undefined> {
     return answered(() => {
       const row = this.one(accountId, id);
-      return typeof row?.personId === 'string' ? asPersonId(row.personId) : undefined;
+      if (typeof row?.personId !== 'string') return undefined;
+      return { personId: asPersonId(row.personId), isForAdmins: row.kind === 'work_on_hold' };
     });
   }
 
@@ -163,17 +206,18 @@ export class SqliteEventRepository implements EventRepository {
     people: readonly PersonId[],
     upTo: MessagePlace,
     readAt: Date | undefined,
+    forAdmins?: boolean,
   ): Promise<boolean> {
     return answered(() =>
       this.db.transaction(
         (tx) => {
-          if (!isThere(tx, itsMessages(accountId, people), upTo.id)) return false;
+          if (!isThere(tx, itsMessages(accountId, people, forAdmins), upTo.id)) return false;
           const older = tx
             .select({ id: event.id })
             .from(event)
             .where(
               and(
-                inArray(event.personId, people),
+                isAmong(people, forAdmins),
                 or(
                   sql`${PLACE_IN_TIME} <= ${placeInTime(upTo)}`,
                   gt(event.occurredAt, LATEST_MESSAGE_TIME),
@@ -258,8 +302,21 @@ const answered = <Result>(work: () => Result): Promise<Result> =>
     resolve(work());
   });
 
-const itsMessages = (accountId: AccountId, people: readonly PersonId[]): SQL | undefined =>
-  and(eq(notification.accountId, accountId), inArray(event.personId, people));
+const itsMessages = (
+  accountId: AccountId,
+  people: readonly PersonId[],
+  forAdmins?: boolean,
+): SQL | undefined => and(eq(notification.accountId, accountId), isAmong(people, forAdmins));
+
+const IS_HOLD = eq(event.kind, 'work_on_hold');
+/** About one of these people, or for admins only. */
+const isAmong = (people: readonly PersonId[], forAdmins = false): SQL | undefined => {
+  const isAbout = and(inArray(event.personId, people), ne(event.kind, 'work_on_hold'));
+  return forAdmins ? or(isAbout, IS_HOLD) : isAbout;
+};
+const holdsOf = (personId: PersonId): SQL | undefined => and(eq(event.personId, personId), IS_HOLD);
+/** Somebody was told. */
+const isTold = sql`exists (select 1 from ${notification} where ${notification.eventId} = ${event.id})`;
 
 /** Also right for a damaged time: SQLite can compare any two values. */
 const PLACE_IN_TIME = sql`(${event.occurredAt}, ${event.id})`;

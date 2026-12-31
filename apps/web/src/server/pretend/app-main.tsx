@@ -1,4 +1,4 @@
-import type { Stuck, WhyNotSend } from '@unlisted/core';
+import type { OnHoldAnswer, Stuck, WhyNotSend } from '@unlisted/core';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../ui/ui.css';
@@ -7,14 +7,15 @@ import { NO_OTHER_TABS } from '../../auth/tabs.js';
 import { giveLetters, giveRequests } from './many-requests.js';
 import { ENDS } from './made-up-sends.js';
 import { PretendServer } from './pretend-server.js';
-import { BEN, NOW, ZOE, nameOf, newPerson, run, type PersonWorld } from './world.js';
+import { BEN, NOW, ZOE, nameOf, newPerson, onHold, run, type PersonWorld } from './world.js';
 
 /*
  * The whole app with the pretend server, for developers: `/pretend-app.html`. In the address,
  * `at` is the page to begin with, `new` begins without any people, and `slow` waits for each answer.
  * `out` begins signed out, and `first` before there is an admin. Any password and code but "wrong" is right.
  * `companies=900` gives Zoe so many, none of them with `companies=0`. `work` is `running`, `held`, or a
- * reason why nothing goes on, such as `no-mailbox`.
+ * reason why nothing goes on, such as `no-mailbox`. `on-hold` is the reason on the page of the admins, such as
+ * `cut-off`, or several with commas between, each of another person.
  * `helper=manage` or `helper=view` gives Ben 12 letters, and the account that right about him.
  * `letters=700` gives her so many letters to check. `ends` names what a send ends with, as in `ENDS`, and
  * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone.
@@ -34,6 +35,19 @@ const zoe = pretend.world.people.get(ZOE);
 if (companies !== null && zoe !== undefined) giveRequests(zoe, Number(companies));
 const work = asked.get('work');
 if (work !== null && zoe !== undefined) zoe.work = workLike(work, companies === '0');
+const reasons = asked.get('on-hold');
+if (reasons !== null) {
+  pretend.world.onHold = reasons.split(',').map((each, at) => {
+    const isNothing = each === 'lost' || each === 'cannot-read' || each === 'jobs-left';
+    return onHold({
+      why: each as OnHoldAnswer['why'],
+      ...(isNothing ? { fingerprint: undefined, lastEntryOn: undefined } : {}),
+      ...(at === 0
+        ? {}
+        : { id: `made-up-${String(at)}`, name: `Person ${String(at + 1)} Example` }),
+    });
+  });
+}
 const letters = asked.get('letters');
 if (letters !== null && zoe !== undefined) giveLetters(zoe, Number(letters));
 const ends = Object.entries(ENDS).find(([name]) => name === asked.get('ends'))?.[1];

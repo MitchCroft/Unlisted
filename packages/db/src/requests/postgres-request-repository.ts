@@ -16,6 +16,7 @@ import type {
 } from '@unlisted/core';
 import { and, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
+import { toRow } from '../audit/audit-row.js';
 import * as schema from '../schema/postgres.js';
 import { newsRow, toUntoldNews } from './news-row.js';
 import {
@@ -184,7 +185,12 @@ export class PostgresRequestRepository implements RequestRepository {
     }, COMMITTED);
   }
 
-  async replaceMark(personId: PersonId, was: StoredMark, now: RecordMark): Promise<boolean> {
+  async replaceMark(
+    personId: PersonId,
+    was: StoredMark,
+    now: RecordMark,
+    audited?: Parameters<RequestRepository['replaceMark']>[3],
+  ): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       if (!(await lock(tx, personId))) return false;
       if (!isSameMark((await modelOf(tx, personId)).mark, was)) return false;
@@ -193,6 +199,9 @@ export class PostgresRequestRepository implements RequestRepository {
         .insert(readModel)
         .values({ personId, version: 1, fingerprint })
         .onConflictDoUpdate({ target: readModel.personId, set: { fingerprint } });
+      if (audited !== undefined) {
+        await tx.insert(schema.auditEvent).values(toRow(audited.entry, audited.at));
+      }
       return true;
     }, COMMITTED);
   }

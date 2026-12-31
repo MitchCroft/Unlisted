@@ -35,6 +35,7 @@ import { openDatabase, type SqliteAppDatabase } from '../../../db/src/index.js';
 import { seedAccounts } from '../../../db/src/test-support.js';
 import { DiskPersonFolders, NodeTimers } from '../../../jobs/src/index.js';
 import { expect, vi } from 'vitest';
+import { nobodyIsTold } from '../nobody-is-told.js';
 import { RecordingLogger } from '../recording-logger.js';
 import type { SendingProcess } from './sending-in-own-process.test-helper.js';
 
@@ -152,7 +153,7 @@ export async function across(needs: Needs): Promise<Across> {
   });
   const check = new RecordCheck({
     ...{ gateway, repository: requests, readModel, jobs: repositories.openJobs, folderDetails },
-    ...{ runs: new RunRecords(), logger },
+    ...{ runs: new RunRecords(), logger, clock, ids, holds: nobodyIsTold },
   });
   /** An admin says it. The first time, the app knows nothing about the folder. */
   const useWhatIsThere = async (): Promise<void> => {

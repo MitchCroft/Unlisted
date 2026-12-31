@@ -94,6 +94,10 @@ export class FakePersonFolders implements PersonFolders {
     if (!this.place.folders.has(personId)) {
       throw new PersonFolderError('missing', "The person's folder is gone", 'this-person');
     }
+    return this.placeOf(personId);
+  }
+
+  placeOf(personId: PersonId): string {
     return `/no-such-disk/people/${personId}`;
   }
 

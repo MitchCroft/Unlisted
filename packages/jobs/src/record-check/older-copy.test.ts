@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -26,6 +27,7 @@ import {
   peopleWhoAgreed,
   RecordingLogger,
   SequentialIdGenerator,
+  nobodyIsTold,
   nothingInDoubt,
 } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
@@ -41,7 +43,10 @@ import { NodeTimers } from '../runner/node-timers.js';
 const ann = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
 const ben = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a02');
 const owner = { accountId: asAccountId('account-owner'), role: 'user' } as const;
-const admin = { accountId: asAccountId('account-admin'), role: 'admin' } as const;
+const admin = {
+  accountId: asAccountId('0c6d3b1e-5f0a-4b7e-9d53-0000000000ad'),
+  role: 'admin',
+} as const;
 
 const PROFILE = { name: 'Zoë', email: 'zoe@example.org', place: 'australia' } as const;
 const DATABASE_CALLS = ['folderStatus', 'load', 'replaceMark', 'beat', 'finish'] as const;
@@ -130,6 +135,9 @@ async function world(time?: FakeTimers) {
     jobs: new FakeOpenJobs(),
     runs,
     folderDetails: new FakeFolderDetails(),
+    holds: nobodyIsTold,
+    clock,
+    ids: { newId: randomUUID },
     logger,
   });
   let atEnd: (stop: StopSignal) => unknown = () => undefined;

@@ -66,6 +66,10 @@ export interface Refusals extends SignInRefusals {
    * aside. Do not remember a yes: it is for these letters and this press.
    */
   'may-arrive-twice': { readonly letters: readonly NamedLetter[] };
+  /** A job of this person is still running, or was cut off some minutes ago. Try again soon. */
+  'work-not-over': NoDetails;
+  /** Nothing in the folder of this person can be used. A copy has to be put back. */
+  'folder-unreadable': NoDetails;
 }
 export type Reason = keyof Refusals;
 
@@ -97,6 +101,8 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'nothing-to-send': true,
   'mailbox-not-ready': true,
   'may-arrive-twice': true,
+  'work-not-over': true,
+  'folder-unreadable': true,
 };
 
 export type Refusal = {

@@ -242,6 +242,15 @@ export class PostgresPersonRepository implements PersonRepository {
     return rows.map(({ id }) => asPersonId(id));
   }
 
+  async listWithFolder(): ReturnType<PersonRepository['listWithFolder']> {
+    const rows = await this.db
+      .select({ id: person.id, displayName: person.displayName })
+      .from(person)
+      .where(isNotNull(person.folderMadeAt))
+      .orderBy(person.id);
+    return rows.map(({ id, displayName }) => ({ id: asPersonId(id), displayName }));
+  }
+
   async removeWithoutFolder(personId: PersonId): Promise<boolean> {
     // One statement, so a folder that is recorded at the same moment keeps the person.
     await this.db.delete(person).where(and(eq(person.id, personId), isNull(person.folderMadeAt)));

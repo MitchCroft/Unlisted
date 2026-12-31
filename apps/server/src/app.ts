@@ -7,6 +7,7 @@ import { errorReplies } from './http/errors.js';
 import { installSecurityHeaders } from './http/security-headers.js';
 import { installLettersRoutes } from './letters/letters-routes.js';
 import { installMailboxRoutes } from './mailbox/mailbox-routes.js';
+import { installOnHoldRoutes } from './on-hold/on-hold-routes.js';
 import { installPeopleRoutes } from './people/people-routes.js';
 import { installRequestsRoutes } from './requests/requests-routes.js';
 import { installWebApp } from './web/serve-web-app.js';
@@ -14,14 +15,15 @@ import { installWebApp } from './web/serve-web-app.js';
 /**
  * Builds the HTTP app from an already composed container. It never builds its own dependencies. `holdOf` and
  * `wentSoFar` come from the jobs. Left out, as in most tests, nobody's work is on hold, and nothing is known of
- * a send before its end.
+ * a send before its end. Without `onHold` the routes that need it are not there.
  */
 export function buildApp(
   container: Container,
   {
     holdOf = () => Promise.resolve(undefined),
     wentSoFar = () => Promise.resolve([]),
-  }: Partial<Pick<JobParts, 'holdOf' | 'wentSoFar'>> = {},
+    onHold,
+  }: Partial<Pick<JobParts, 'holdOf' | 'wentSoFar' | 'onHold'>> = {},
 ): FastifyInstance {
   const errors = errorReplies(container.logger);
   const app = Fastify({
@@ -48,6 +50,7 @@ export function buildApp(
   installMailboxRoutes(app, container);
   installRequestsRoutes(app, container, holdOf);
   installLettersRoutes(app, container, { holdOf, wentSoFar });
+  if (onHold !== undefined) installOnHoldRoutes(app, onHold);
 
   installWebApp(app, container.webApp);
   return app;

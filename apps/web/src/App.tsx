@@ -1,4 +1,6 @@
 import { useState, type ReactElement } from 'react';
+import { PeopleOnHold, PersonOnHold } from './admin/on-hold.js';
+import { texts as adminTexts } from './admin/texts.js';
 import { AccountPage } from './auth/account-page.js';
 import { ACCOUNT } from './auth/address.js';
 import type { OtherTabs } from './auth/tabs.js';
@@ -11,7 +13,7 @@ import { SentLetters } from './letters/sent.js';
 import { texts as letterTexts } from './letters/texts.js';
 import { useAccount } from './navigation/account.js';
 import { CHECK_LETTERS, COMPLAIN, GROUPS, ownPerson, pageOf } from './navigation/people.js';
-import { nameOfGroup } from './navigation/places.js';
+import { ON_HOLD, nameOfGroup } from './navigation/places.js';
 import { plannedScreens } from './navigation/planned.js';
 import { SignedIn } from './navigation/signed-in.js';
 import { texts as frameTexts } from './navigation/texts.js';
@@ -46,6 +48,12 @@ const screens: readonly Screen[] = [
     show: ({ person = '' }) => <Runs personId={person} />,
   },
   ...plannedScreens,
+  { address: ON_HOLD, title: adminTexts.title, show: () => <PeopleOnHold /> },
+  {
+    address: `${ON_HOLD}/:held`,
+    title: adminTexts.title,
+    show: ({ held = '' }) => <PersonOnHold key={held} personId={held} />,
+  },
   {
     address: pageOf.letters(':person'),
     title: reviewTexts.tab,
