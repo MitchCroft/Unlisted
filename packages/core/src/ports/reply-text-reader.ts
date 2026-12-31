@@ -16,7 +16,7 @@ import type { MailboxLogin, MailProblem, UpstreamRecord } from './upstream.js';
  */
 export interface ReplyTextReader {
   /** Signs in once, looks for these mails and leaves. */
-  read(mailbox: MailboxLogin, question: ReplyQuestion, stop: StopSignal): Promise<ReplyTexts>;
+  read(mailbox: MailboxLogin, question: ReplyQuestion, stop: StopSignal): Promise<FoundTexts>;
   /** Signs in once, opens the folders and leaves. For the test of a mailbox. It gets no mail. */
   signIn(mailbox: MailboxLogin, stop: StopSignal): Promise<MailboxLook>;
 }
@@ -57,7 +57,7 @@ export interface MailboxLook {
   };
 }
 
-export interface ReplyTexts extends MailboxLook {
+export interface FoundTexts extends MailboxLook {
   /**
    * What was found for each id, in the order of the question. Each id is there at least once, and more
    * than once when different mails with this id name a request.

@@ -29,6 +29,7 @@ import {
 } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { BROKER_WRITES } from './gateway-contract.js';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 
 // What the shared suite cannot show about writing letters and deciding about them: which servers
 // upstream asks, that its record is the one its own commands write, and what happens when its list
@@ -205,6 +206,7 @@ describe
           runs: new RecordingRuns(),
           logger,
           mailCertificates: '/etc/ssl/certs/ca-certificates.crt',
+          mailServers: mailServersOnLoopback(),
           mailCheck: new FakeMailCheck(),
           people: peopleWhoAgreed(person),
           timers: new FakeTimers(),

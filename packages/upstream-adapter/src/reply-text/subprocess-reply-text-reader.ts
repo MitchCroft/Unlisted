@@ -8,7 +8,7 @@ import {
   type NotReadBecause,
   type ReplyQuestion,
   type ReplyTextReader,
-  type ReplyTexts,
+  type FoundTexts,
   type StopSignal,
 } from '@unlisted/core';
 import { mailVariables } from '../gateway/mail-variables.js';
@@ -59,7 +59,7 @@ export class SubprocessReplyTextReader implements ReplyTextReader {
     mailbox: MailboxLogin,
     { mailIds, letters }: ReplyQuestion,
     stop: StopSignal,
-  ): Promise<ReplyTexts> {
+  ): Promise<FoundTexts> {
     const all = [...new Set(mailIds)];
     const askedFor = all.filter(canBeLookedFor).slice(0, MOST_AT_ONCE);
     const question = {

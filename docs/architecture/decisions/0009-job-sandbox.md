@@ -39,7 +39,7 @@ The one way in which this reaches further: a folder that an administrator has mo
 **What each job is given** comes from its own environment, in `upstreamCommand`:
 
 - **To read:** the folder that upstream is installed in, and the file with the certificates for mail servers if the job gets a mailbox. Python loads modules from the folder, after those of its standard library. A `.pth` file in it, which Python would run at each start in an ordinary folder for packages, is never looked at. Compiled files (`__pycache__`) are never used either, because nobody compares them with the list of the installation: a damaged one would run in the place of the right code. So Python compiles upstream, and what upstream loads of the standard library, for each job. That took about 0.3 seconds on the machine where we measured it.
-- **Ports:** those for sending and reading in its mail settings, 443 for the lists that upstream asks a public registry for, and 53 for looking up names. The app's own check of a mail server ([0014](0014-ask-the-mail-server-first.md)) gets no 443, and neither does the program that gets the text of replies ([0020](0020-text-of-replies.md)). A mail server without a port is refused, because upstream would then choose one that is not allowed.
+- **Ports:** those for sending and reading in its mail settings, 443 for the lists that upstream asks a public registry for, and 53 for looking up names. The app's own check of a mail server ([0014](0014-ask-the-mail-server-first.md)) gets no 443, and neither does the program that gets the text of replies ([0022](0022-text-of-replies.md)). A mail server without a port is refused, because upstream would then choose one that is not allowed.
 - **Never a port of the app or of its database.** The sandbox limits ports and not machines, so a mailbox "on port 5432" would let the job reach the database on this computer. Such a job does not start (`MAILBOX-01`).
 
 ## How
@@ -97,7 +97,7 @@ The launcher's exit codes and its message explain why a job did not start. They 
 ## What it does not do
 
 - A job still has its own person's records and the mailbox that it was started for. Pinning and reading each release stay necessary.
-- It limits ports, not addresses. A job can reach any machine at its ports, this one included. If the app itself listens on port 443, a job can connect to it there, because upstream needs that port.
+- It limits ports, not addresses. A job can reach any machine at its ports, this one included. The launcher also keeps an ordinary job to the checked addresses of its mail servers, but the kernel does not enforce that ([decision 0020](0020-checked-mail-servers.md)). If the app itself listens on port 443, a job can connect to it there, because upstream needs that port.
 - UDP is limited to the job's ports only from version 10 of Landlock on, which few systems have yet.
 - It does not limit how much memory, processor time or disk space a job uses.
 - A job can find out whether a file exists whose path it knows, and its size and times. It cannot read or change what is in it.

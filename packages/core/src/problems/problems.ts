@@ -21,8 +21,8 @@ export const PROBLEM_CODES = {
   'BACKUP-01': 'Old copies of the database are not removed',
   'BACKUP-02': 'A copy of the database is damaged or cannot be read',
 
-  // The list of brokers that letters are written from.
-  'BROKERS-01': 'The newest list of data brokers cannot be fetched',
+  // The list of companies that letters are written from.
+  'BROKERS-01': 'The newest list of companies cannot be fetched',
 
   // The database while the app runs.
   'DATABASE-01': 'Postgres does not let Unlisted set the isolation level',
@@ -48,6 +48,7 @@ export const PROBLEM_CODES = {
   'MAILBOX-07': 'The mail server does not take the addresses of the companies',
   'MAILBOX-08': 'The mail server cannot use an address with special characters',
   'MAILBOX-09': 'Unlisted cannot tell whether the mail server takes letters from this person',
+  'MAILBOX-10': 'The mail server was not found, or an admin has to allow it first',
 
   // The start of the server: its settings, the database, and where it listens.
   'START-01': 'A setting that Unlisted needs is missing',

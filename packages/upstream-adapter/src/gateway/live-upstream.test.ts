@@ -29,6 +29,7 @@ import {
   type Installation,
   type RawState,
 } from '../person.test-helper.js';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { endingConsent } from './ending-consent.test-helper.js';
 import {
@@ -154,6 +155,7 @@ describe
           runs: new RecordingRuns(),
           logger: new RecordingLogger(),
           mailCertificates,
+          mailServers: mailServersOnLoopback(),
           mailCheck: installation.mailCheck(mailCertificates),
           people,
           timers: REAL_TIMERS,

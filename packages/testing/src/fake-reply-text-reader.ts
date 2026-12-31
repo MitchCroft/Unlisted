@@ -5,7 +5,7 @@ import {
   type MailboxLook,
   type ReplyQuestion,
   type ReplyTextReader,
-  type ReplyTexts,
+  type FoundTexts,
   type StopSignal,
 } from '@unlisted/core';
 
@@ -19,7 +19,7 @@ export class FakeReplyTextReader implements ReplyTextReader {
   /** With `stopped` in it, nothing is found any more. */
   look: MailboxLook = { foldersNotFound: [] };
 
-  read(_mailbox: MailboxLogin, question: ReplyQuestion, stop: StopSignal): Promise<ReplyTexts> {
+  read(_mailbox: MailboxLogin, question: ReplyQuestion, stop: StopSignal): Promise<FoundTexts> {
     if (stop.aborted) return Promise.reject(toldToStop());
     this.asked.push(question);
     const because = this.look.stopped === undefined ? 'not-found' : 'not-reached';

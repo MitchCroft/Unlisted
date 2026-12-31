@@ -10,6 +10,7 @@ import {
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
@@ -91,6 +92,7 @@ describe.skipIf(upstreamDirectory === undefined)(
         runs: new RecordingRuns(),
         logger,
         mailCertificates: zoe.certificates,
+        mailServers: mailServersOnLoopback(),
         mailCheck: upstream.mailCheck(zoe.certificates),
         people: peopleWhoAgreed(person),
         timers: new FakeTimers(),

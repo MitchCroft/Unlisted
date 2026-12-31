@@ -4,8 +4,10 @@ import type {
   MailCheck,
   MailCheckAnswer,
   MailCheckQuestion,
+  MailServerCheck,
   StopSignal,
 } from '@unlisted/core';
+import { mailServersIn } from '../gateway/mail-servers.js';
 import { mailVariables } from '../gateway/mail-variables.js';
 import type { JobEnvironmentInput } from '../job-environment.js';
 import {
@@ -19,6 +21,8 @@ import { isPlainAddress, whomToAskAbout } from './addresses.js';
 import { meaningOf, TAKES_NO_PASSWORDS, TOO_SLOW, withoutAnswer, type Meaning } from './answer.js';
 
 export interface MailCheckParts extends MailProgramParts {
+  /** As `mailServers` of the gateway. It is asked again, because some time has passed since a job began. */
+  readonly mailServers: Pick<MailServerCheck, 'check'>;
   /** For tests. */
   readonly limits?: MailCheckLimits;
 }
@@ -87,10 +91,12 @@ export class SubprocessMailCheck implements MailCheck {
     { from, to }: MailCheckQuestion,
     stop: StopSignal,
   ): Promise<Meaning> {
+    const servers = await this.parts.mailServers.check(mailServersIn(mail), stop);
+    if (!servers.usable) return notUsable(servers.message);
     const { talkMs, killMs } = this.parts.limits ?? LIMITS;
     const input = JSON.stringify({ sender: from, addresses: to, seconds: talkMs / 1_000 });
-    const ended = await runMailProgram(this.parts, PROGRAM, { mail, input, killMs, stop });
-    return whatCameOut(ended, to);
+    const run = { mail, mailAddresses: servers.addresses, input, killMs, stop };
+    return whatCameOut(await runMailProgram(this.parts, PROGRAM, run), to);
   }
 }
 
@@ -100,3 +106,10 @@ function whatCameOut({ code, signal, output, killedFor }: Ended, to: readonly st
   // What it wrote to the error output can hold anything, so it stays here.
   return killedFor === 'time' ? TOO_SLOW : withoutAnswer(signal ?? code ?? undefined);
 }
+
+const notUsable = (reason: string): Meaning => ({
+  outcome: 'stopped',
+  problem: 'server-not-usable',
+  reason,
+  refused: [],
+});

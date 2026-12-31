@@ -1,4 +1,4 @@
-# 0020. A program of our own gets the text of replies
+# 0022. A program of our own gets the text of replies
 
 **Status:** accepted, 31 Dec 2026 (#169). The owner approved the plan on the issue. Whether the app reads the text at all is a choice of each person (#459).
 

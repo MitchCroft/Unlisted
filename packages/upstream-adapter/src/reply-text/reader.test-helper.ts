@@ -15,7 +15,7 @@ import {
   type FoundMail,
   type LetterThatWent,
   type MailboxLogin,
-  type ReplyTexts,
+  type FoundTexts,
 } from '@unlisted/core';
 import {
   FakeImapServer,
@@ -133,7 +133,7 @@ export class Bench {
     server: { readonly port: number },
     mailIds: readonly string[],
     more: Partial<ReplyTextReaderParts> = {},
-  ): Promise<ReplyTexts> {
+  ): Promise<FoundTexts> {
     return this.reader(more).read(
       mailboxAt(server.port),
       { mailIds, letters: LETTERS },

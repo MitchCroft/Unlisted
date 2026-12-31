@@ -514,7 +514,7 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
       await admin.query(change);
       const shown = await refusal('START-18', admin, connectAsUser('own'));
       expect(shown).toContain(
-        'does not find the tables that this upgrade changes: audit_event, job',
+        'does not find the tables that this upgrade changes: audit_event, event, job',
       );
       expect(shown).toContain('Correct the search path');
       await preparePostgres(connectAsUser('own,public'), { ...APP, backup });
@@ -522,7 +522,9 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
   });
 
   const INSERT_RIGHTS = 'INSERT on drizzle.__drizzle_migrations, INSERT on database_version';
-  const OWNERSHIP = 'ownership of the table audit_event, ownership of the table job';
+  const OWNERSHIP = ['audit_event', 'event', 'job']
+    .map((table) => `ownership of the table ${table}`)
+    .join(', ');
   it.each([
     ['may not create schemas', 0, 'REVOKE CREATE ON DATABASE', 'CREATE on the database'],
     ['may not create tables', 0, 'REVOKE CREATE ON SCHEMA public', 'CREATE on the schema public'],

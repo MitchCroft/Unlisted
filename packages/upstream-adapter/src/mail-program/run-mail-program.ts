@@ -31,6 +31,7 @@ export interface MailProgram {
 export interface MailProgramRun {
   /** The settings for the one server that it talks to, and the password. */
   readonly mail: JobEnvironmentInput['mail'];
+  readonly mailAddresses?: JobEnvironmentInput['mailAddresses'];
   /** Goes to its standard input. Nothing about the person is on its command line. */
   readonly input: string;
   /** It is killed after that. */
@@ -60,7 +61,7 @@ export function checkPaths(
 export async function runMailProgram(
   parts: MailProgramParts,
   { script, name, folder: prefix, mostOutput }: MailProgram,
-  { mail, input, killMs, stop }: MailProgramRun,
+  { mail, mailAddresses, input, killMs, stop }: MailProgramRun,
 ): Promise<Ended> {
   const toldToStop = (): UpstreamError =>
     new UpstreamError('not-finished', `${name.replace(/^t/, 'T')} was told to stop`);
@@ -71,7 +72,12 @@ export async function runMailProgram(
     return mkdtemp(join(parent, prefix));
   });
   try {
-    const environment = buildJobEnvironment({ home: folder, mail, inherited: parts.inherited });
+    const environment = buildJobEnvironment({
+      home: folder,
+      mail,
+      inherited: parts.inherited,
+      ...(mailAddresses === undefined ? {} : { mailAddresses }),
+    });
     const run = { kind: 'script', name: script, arguments: [] } as const;
     const command = upstreamCommand(parts.upstream, run, environment, { websites: false });
     const options = { folder, environment, input, timeoutMs: killMs, stop, mostOutput };
