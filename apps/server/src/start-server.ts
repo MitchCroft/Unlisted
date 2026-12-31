@@ -12,23 +12,26 @@ import { buildApp } from './app.js';
 import { SessionCleanup } from './auth/session-cleanup.js';
 import {
   compose,
+  composeWorker,
   type Adapters,
   type Container,
+  type JobAdapters,
   type OpenRepositories,
-  type Repositories,
+  type UsedByRequests,
 } from './compose.js';
 import { parseAddress } from './config-addresses.js';
-import type { AppConfig, JobIsolation } from './config.js';
+import type { AppConfig, JobIsolation, JobSettings } from './config.js';
 import { describeJobLimits } from './job-isolation/describe-job-limits.js';
 import type { JobLimits } from './job-isolation/find-job-limits.js';
 import { whatWentWrong } from './what-went-wrong.js';
 
-export interface ServerParts extends Omit<Adapters, keyof Repositories | 'allowedMailServers'> {
+export interface ServerParts
+  extends Omit<Adapters, UsedByRequests | 'allowedMailServers'>, JobAdapters {
   /** Recorded in the database with each migration. */
   readonly appVersion: string;
   readonly openDatabase: (options: DatabaseOptions) => Promise<OpenRepositories>;
   /** Finds out what limits the jobs on this system. It never fails, and takes about a minute at most. */
-  readonly findJobLimits: (setting: JobIsolation) => Promise<JobLimits>;
+  readonly findJobLimits: (settings: JobSettings) => Promise<JobLimits>;
   /** For what the operator has to see at each start, whatever LOG_LEVEL says. */
   readonly alwaysLogger: Logger;
   /** Shows the operator the code that the app has made for the first admin, whatever LOG_LEVEL says. */
@@ -38,7 +41,10 @@ export interface ServerParts extends Omit<Adapters, keyof Repositories | 'allowe
 }
 
 export interface StopLimits {
-  /** How long requests in progress may take before their connections are cut. */
+  /**
+   * How long requests in progress may take before their connections are cut. The jobs get as long as this
+   * and one of the later steps together, at the same time (`JOB_LIMITS.stopWithinMs`).
+   */
   readonly requestsMs: number;
   /** How long each of the two later steps may take: cutting connections, and closing the database. */
   readonly closeMs: number;
@@ -66,18 +72,23 @@ export interface RunningServer {
   readonly stop: () => Promise<void>;
 }
 
-/** Opens the database, then answers requests. If any step fails, nothing is left open. */
+/**
+ * Opens the database, sets up what the jobs need, answers requests, and then starts the jobs. If any step
+ * fails, nothing is left open and no job has started.
+ */
 export async function startServer(config: AppConfig, parts: ServerParts): Promise<RunningServer> {
   const {
     openDatabase,
     findJobLimits,
+    createFolders,
+    createGateway,
     alwaysLogger,
     showSetupCode,
     appVersion,
     stopLimits = STOP_LIMITS,
     ...adapters
   } = parts;
-  const { clock, timers, logger } = adapters;
+  const { clock, logger, timers } = adapters;
   // Said beforehand, because waiting for a SQLite file blocks the process, timers included.
   logger.info(
     'Opening the database. This can take a while if another start is using it, if it has to be ' +
@@ -95,9 +106,18 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
   });
   try {
     // Without limits the server starts all the same, so that everybody can still read what is there.
-    logJobLimits(await findJobLimits(config.jobIsolation), config.jobIsolation, logger);
+    logJobLimits(await findJobLimits(config), config.jobIsolation, logger);
     if (config.isSignInWithoutEncryption) alwaysLogger.warn(...WITHOUT_ENCRYPTION);
     const container = compose(config, { ...adapters, ...database });
+    const worker = composeWorker({
+      ...adapters,
+      createFolders,
+      createGateway,
+      access: container.access,
+      mailServers: container.mailServers,
+      repositories: database,
+    });
+    await worker.setUp();
     const app = buildApp(container);
     // Before the first request, so that nobody finds the setup closed.
     const setupCode = await container.firstAdmin.open(config.setupToken);
@@ -117,19 +137,26 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     cleanup.start();
     const closeRest = (): Promise<void> =>
       closeDatabase(database, stopLimits, [container.failedSignIns, cleanup]);
+    // Last, so that no job runs when the start fails.
+    worker.start();
     return {
       container,
       address,
       stop: async () => {
-        try {
-          await closeApp(app, stopLimits, logger);
-        } catch (error) {
+        // At the same moment, because the jobs need most of the time that there is.
+        const [requests, jobs] = await Promise.allSettled([
+          closeApp(app, stopLimits, logger),
+          worker.stop(),
+        ]);
+        // Only now, because a request or a job that has just ended still writes that down.
+        const failed = [requests, jobs].find((one) => one.status === 'rejected');
+        if (failed !== undefined) {
           await closeRest().catch((second: unknown) => {
             // Only one of the two can be passed on.
             const message = 'Could not close the database when the server stopped';
             logger.error(message, whatWentWrong(second));
           });
-          throw error;
+          throw failed.reason;
         }
         await closeRest();
       },

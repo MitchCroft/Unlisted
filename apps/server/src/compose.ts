@@ -1,27 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
 import {
   Argon2PasswordHasher,
   RandomTokenGenerator,
   SignedKnownBrowsers,
 } from '@unlisted/auth-local';
-import type {
-  AccessRepository,
-  AccountRepository,
-  AllowedMailServers,
-  AuditRepository,
-  Clock,
-  IdGenerator,
-  KnownBrowsers,
-  Logger,
-  NameLookup,
-  PasswordAuthProvider,
-  PasswordHasher,
-  SecretBox,
-  SessionRepository,
-  Timers,
-  TokenGenerator,
-  UpstreamGateway,
-} from '@unlisted/core';
 import {
   AccessService,
   Accounts,
@@ -29,27 +13,78 @@ import {
   FirstAdmin,
   MailServerCheck,
   NO_MAIL_SERVER_ALLOWED,
+  NewPersonFolders,
   PasswordSignIn,
+  RecordCheck,
+  ReplyKeeper,
+  RequestReadModel,
+  RunRecords,
   Sessions,
   SignInLimits,
+  type AccessRepository,
+  type AccountRepository,
+  type AllowedMailServers,
+  type AuditRepository,
+  type Clock,
+  type FolderDetails,
+  type IdGenerator,
+  type JobRepository,
+  type KnownBrowsers,
+  type KnownPeople,
+  type Logger,
+  type NameLookup,
+  type OpenJobs,
+  type PasswordAuthProvider,
+  type PasswordHasher,
+  type PersonFolders,
+  type PersonRepository,
+  type ReplyRepository,
+  type RequestRepository,
+  type SecretBox,
+  type SessionRepository,
+  type Timers,
+  type TokenGenerator,
+  type UpstreamRuns,
 } from '@unlisted/core';
 import {
   createAccountRepository,
   createAuditRepository,
+  createFolderDetails,
+  createJobRepository,
+  createKnownPeople,
+  createOpenJobs,
+  createPersonRepository,
+  createReplyRepository,
+  createRequestRepository,
   createSessionRepository,
+  databasePort,
   openDatabase,
   type DatabaseOptions,
 } from '@unlisted/db';
-import { checkSandbox } from '@unlisted/upstream-adapter';
+import { DiskPersonFolders, JobQueue, JobRunner } from '@unlisted/jobs';
+import {
+  checkSandbox,
+  PackageFolderVersionReader,
+  SubprocessMailCheck,
+  SubprocessUpstreamGateway,
+  UpstreamMcpClient,
+  upstreamMcpCommand,
+  VersionCheckedGateway,
+  type SandboxedUpstream,
+} from '@unlisted/upstream-adapter';
 import { SessionActorSource } from './auth/session-actor-source.js';
 import { SignInCookies } from './auth/sign-in-cookies.js';
 import { AesGcmSecretBox } from './infrastructure/aes-gcm-secret-box.js';
 import { SystemNameLookup } from './infrastructure/system-name-lookup.js';
-import type { AppConfig, JobIsolation } from './config.js';
+import type { AppConfig, JobSettings } from './config.js';
 import type { ActorSource } from './http/access/access-gate.js';
 import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
 import { isKeyOpen } from './job-isolation/is-key-open.js';
 import type { WebApp } from './web/read-web-app.js';
+import { createJobHandlers } from './worker/job-handlers.js';
+import { JobStarts } from './worker/job-starts.js';
+import { Worker } from './worker/worker.js';
+import { onlyWriting, type WritingGateway } from './worker/writing-gateway.js';
 
 /** Everything the application needs, built once. Services receive these through constructors. */
 export interface Container {
@@ -59,7 +94,6 @@ export interface Container {
   readonly logger: Logger;
   readonly ids: IdGenerator;
   readonly secretBox: SecretBox;
-  readonly upstream: UpstreamGateway;
   readonly access: AccessService;
   readonly accounts: Accounts;
   readonly sessions: Sessions;
@@ -73,28 +107,21 @@ export interface Container {
   /** Goes before everything that connects to a mail server that somebody typed in. */
   readonly mailServers: MailServerCheck;
   readonly actorSource: ActorSource;
+  /** The only way for a request to have something done by upstream. */
+  readonly jobStarts: JobStarts;
   /** Undefined when it was not built. */
   readonly webApp: WebApp | undefined;
-}
-
-/** What the app stores, as its services see it. */
-export interface Repositories {
-  readonly accessRepository: AccessRepository;
-  readonly accountRepository: AccountRepository;
-  readonly sessionRepository: SessionRepository;
-  readonly auditRepository: AuditRepository;
 }
 
 /**
  * The ports the composition root cannot build on its own. Production wiring in main.ts supplies
  * real ones. Tests supply fakes, so nothing else in the app ever chooses an implementation.
  */
-export interface Adapters extends Repositories {
+export interface Adapters extends Pick<Repositories, UsedByRequests> {
   readonly clock: Clock;
   readonly timers: Timers;
   readonly logger: Logger;
   readonly ids: IdGenerator;
-  readonly upstream: UpstreamGateway;
   /** Optional: defaults to AES-256-GCM with the configured master key. */
   readonly secretBox?: SecretBox;
   /** Optional: defaults to asking the system. */
@@ -118,7 +145,8 @@ export interface Adapters extends Repositories {
  * injection, no container library or decorators). See docs/architecture/dependency-injection.md.
  */
 export function compose(config: AppConfig, adapters: Adapters): Container {
-  const { clock, timers, logger, ids, upstream, accountRepository } = adapters;
+  const { clock, timers, logger, ids, accountRepository, jobRepository } = adapters;
+  const access = new AccessService(adapters.accessRepository);
   const hasher = adapters.passwordHasher ?? new Argon2PasswordHasher();
   const tokens = adapters.tokens ?? new RandomTokenGenerator();
   const ways = config.waysToSignIn;
@@ -155,8 +183,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     logger,
     ids,
     secretBox: adapters.secretBox ?? new AesGcmSecretBox(config.masterKey),
-    upstream,
-    access: new AccessService(adapters.accessRepository),
+    access,
     mailServers: new MailServerCheck({
       names: adapters.names ?? new SystemNameLookup(),
       allowed: adapters.allowedMailServers ?? NO_MAIL_SERVER_ALLOWED,
@@ -171,8 +198,36 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     signInCookies,
     sessionActors,
     actorSource: adapters.actorSource ?? sessionActors,
+    jobStarts: new JobStarts(new JobQueue(jobRepository, access, clock, ids), access, timers),
     webApp: adapters.webApp,
   };
+}
+
+/** What the server keeps in its database. */
+export interface Repositories {
+  readonly accessRepository: AccessRepository;
+  readonly accountRepository: AccountRepository;
+  readonly sessionRepository: SessionRepository;
+  readonly auditRepository: AuditRepository;
+  readonly people: PersonRepository;
+  readonly knownPeople: KnownPeople;
+  readonly folderDetails: FolderDetails;
+  readonly jobRepository: JobRepository;
+  readonly openJobs: OpenJobs;
+  readonly requests: RequestRepository;
+  readonly replies: ReplyRepository;
+}
+
+/** Those that `compose` needs. The others are for the jobs. */
+export type UsedByRequests =
+  | 'accessRepository'
+  | 'accountRepository'
+  | 'sessionRepository'
+  | 'auditRepository'
+  | 'jobRepository';
+
+export interface OpenRepositories extends Repositories {
+  readonly close: () => Promise<void>;
 }
 
 /** Opens the configured database, with everything that the app stores in it. */
@@ -184,21 +239,131 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     accountRepository: createAccountRepository(database, clock),
     sessionRepository: createSessionRepository(database, clock),
     auditRepository: createAuditRepository(database, clock),
+    people: createPersonRepository(database),
+    knownPeople: createKnownPeople(database, clock),
+    folderDetails: createFolderDetails(database),
+    jobRepository: createJobRepository(database),
+    openJobs: createOpenJobs(database),
+    requests: createRequestRepository(database),
+    replies: createReplyRepository(database),
     close: () => database.close(),
   };
 }
 
-export interface OpenRepositories extends Repositories {
-  readonly close: () => Promise<void>;
+/** What a gateway of upstream needs from the rest of the app. */
+export interface GatewayNeeds {
+  readonly folders: PersonFolders;
+  readonly people: PersonRepository;
+  /** The same ones as for the check of the records. With others, upstream is not called. */
+  readonly runs: UpstreamRuns;
+  /** `Container.mailServers`. */
+  readonly mailServers: MailServerCheck;
+  readonly logger: Logger;
+  readonly timers: Timers;
 }
 
-/** The Python that runs the jobs. It becomes a setting with the jobs themselves (#170). */
-const PYTHON = '/usr/bin/python3';
+/** What the jobs need besides the database. Tests supply fakes. */
+export interface JobAdapters {
+  readonly createFolders: (people: KnownPeople) => PersonFolders;
+  readonly createGateway: (needs: GatewayNeeds) => WritingGateway;
+}
+
+/** The folders on the disk, and upstream in its sandbox. */
+export function jobAdaptersFor(config: AppConfig): JobAdapters {
+  return {
+    createFolders: (people) =>
+      new DiskPersonFolders({ dataRoot: config.dataRoot, people, userId: process.geteuid?.() }),
+    createGateway: ({ folders, logger, mailServers, people, runs, timers }) => {
+      const { inheritedByJobs: inherited, mailCertificates } = config;
+      const upstream: SandboxedUpstream = {
+        python: config.jobPython,
+        packageFolder: config.upstreamFolder,
+        ownPorts: ownPorts(config),
+        acceptWeaker: config.jobIsolation === 'weaker',
+      };
+      const gateway = new SubprocessUpstreamGateway({
+        folders,
+        client: new UpstreamMcpClient({ command: upstreamMcpCommand(upstream), logger }),
+        inherited,
+        runs,
+        logger,
+        mailCertificates,
+        mailServers,
+        mailCheck: new SubprocessMailCheck({
+          upstream,
+          inherited,
+          certificates: mailCertificates,
+          temporaryFolder: resolve(tmpdir()),
+          mailServers,
+        }),
+        people,
+        timers,
+      });
+      // The version that was checked is the one that runs, because both look into the same folder.
+      const installed = new PackageFolderVersionReader(upstream.packageFolder);
+      return onlyWriting(new VersionCheckedGateway(gateway, installed));
+    },
+  };
+}
+
+/** A job may connect to none of them. */
+function ownPorts({ databaseUrl, port }: AppConfig): readonly number[] {
+  const ofDatabase = databasePort(databaseUrl);
+  return ofDatabase === undefined ? [port] : [port, ofDatabase];
+}
+
+export interface WorkerNeeds extends JobAdapters {
+  readonly clock: Clock;
+  readonly timers: Timers;
+  readonly logger: Logger;
+  readonly ids: IdGenerator;
+  /** `access` and `mailServers` are the ones of the `Container`. */
+  readonly access: AccessService;
+  readonly mailServers: MailServerCheck;
+  readonly repositories: Repositories;
+}
+
+/**
+ * What runs the jobs. There is one of each part for the whole process: `RecordCheck` remembers what is in
+ * the log, and it and the gateway have to talk about the same `RunRecords`.
+ */
+export function composeWorker(needs: WorkerNeeds): Worker {
+  const { access, clock, ids, logger, mailServers, repositories, timers } = needs;
+  const { folderDetails, people, requests } = repositories;
+  const folders = needs.createFolders(repositories.knownPeople);
+  const runs = new RunRecords();
+  const gateway = needs.createGateway({ folders, people, runs, mailServers, logger, timers });
+  const check = new RecordCheck({
+    gateway,
+    repository: requests,
+    readModel: new RequestReadModel({ gateway, repository: requests, clock, logger }),
+    jobs: repositories.openJobs,
+    runs,
+    folderDetails,
+    logger,
+  });
+  const handlers = createJobHandlers({ people, folderDetails, gateway, logger });
+  return new Worker({
+    folders,
+    newFolders: new NewPersonFolders(people, folders, logger),
+    replies: new ReplyKeeper({ repository: repositories.replies, clock, ids, logger }),
+    // The queue has to be the guarded one too. With the plain one, nobody gets a second job.
+    runner: new JobRunner({
+      ...check.guard(handlers, repositories.jobRepository),
+      access,
+      clock,
+      timers,
+      ids,
+      logger,
+    }),
+    logger,
+  });
+}
 
 /** What limits the jobs on this system, for the server at its start and for the check command. */
-export function findJobLimitsHere(setting: JobIsolation): Promise<JobLimits> {
-  return findJobLimits(setting, {
-    check: (acceptWeaker) => checkSandbox({ python: PYTHON, acceptWeaker }),
+export function findJobLimitsHere({ jobIsolation, jobPython }: JobSettings): Promise<JobLimits> {
+  return findJobLimits(jobIsolation, {
+    check: (acceptWeaker) => checkSandbox({ python: jobPython, acceptWeaker }),
     isKeyOpen: () => isKeyOpen(),
   });
 }

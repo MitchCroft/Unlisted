@@ -1,7 +1,7 @@
 import { PAGE_HEADER, SESSION_ADDRESS, type Actor } from '@unlisted/core';
 import {
   FakeAccessRepository,
-  FakeUpstreamGateway,
+  FakeJobRepository,
   SignInSetup,
   type RecordingLogger,
 } from '@unlisted/testing';
@@ -27,7 +27,7 @@ export function fakeAdapters(
     timers,
     logger,
     ids,
-    upstream: new FakeUpstreamGateway(),
+    jobRepository: new FakeJobRepository(),
     accessRepository: new FakeAccessRepository(),
     accountRepository,
     sessionRepository,

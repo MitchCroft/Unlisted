@@ -108,8 +108,9 @@ export class SignInSetup {
     password: string = this.password,
     from: string | undefined = '192.0.2.1',
     browser?: Secret,
+    session?: Secret,
   ): Promise<SignInResult> {
-    return this.provider.signIn({ email, password: new Secret(password), from, browser });
+    return this.provider.signIn({ email, password: new Secret(password), from, browser, session });
   }
 
   private providerWith(limits: SignInLimits): PasswordSignIn {

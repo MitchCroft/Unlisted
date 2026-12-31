@@ -246,11 +246,20 @@ describe('[local-accounts] signing in with a password', () => {
 
       const restarted = app.restarted();
       const from = (index: number) => `198.51.100.${String(index)}`;
-      const guessed = { email: ANN, password: new Secret('marker wrong password') };
+      const guessed = {
+        email: ANN,
+        password: new Secret('marker wrong password'),
+        session: undefined,
+      };
       for (let index = 0; index < 60; index += 1) {
         await restarted.signIn({ ...guessed, from: from(index), browser: undefined });
       }
-      const own = { email: ANN, password: new Secret(PASSWORD), from: elsewhere };
+      const own = {
+        email: ANN,
+        password: new Secret(PASSWORD),
+        from: elsewhere,
+        session: undefined,
+      };
       expect(await restarted.signIn({ ...own, browser: undefined })).toMatchObject(WAIT);
       expect((await restarted.signIn({ ...own, browser: mark })).ok).toBe(true);
     });

@@ -1,9 +1,9 @@
 import { fileURLToPath } from 'node:url';
-import { stubUpstreamGateway } from '@unlisted/upstream-adapter';
 import { NodeTimers } from '@unlisted/jobs';
 import packageJson from '../package.json' with { type: 'json' };
 import {
   findJobLimitsHere,
+  jobAdaptersFor,
   openRepositories,
   RandomUuidGenerator,
   SystemClock,
@@ -47,10 +47,10 @@ async function main(): Promise<void> {
     logger,
     alwaysLogger,
     ids: new RandomUuidGenerator(),
-    upstream: stubUpstreamGateway(),
     appVersion: packageJson.version,
     openDatabase: openRepositories,
     findJobLimits: findJobLimitsHere,
+    ...jobAdaptersFor(config),
     showSetupCode: setupCodeWriter(clock, output.write),
     webApp: await readWebApp(WEB_APP, logger),
   });

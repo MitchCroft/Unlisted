@@ -1,5 +1,6 @@
 import {
   FakeClock,
+  FakeFolderDetails,
   FakeJobRepository,
   FakeOpenJobs,
   FakeRequestRepository,
@@ -48,7 +49,7 @@ type DatabaseCall = 'load' | 'replaceMark' | 'folderStatus' | 'finish';
 function world() {
   const repository = new FakeRequestRepository();
   const [clock, timers, logger] = [new FakeClock(), new FakeTimers(), new RecordingLogger()];
-  const jobs = new FakeOpenJobs();
+  const [jobs, folderDetails] = [new FakeOpenJobs(), new FakeFolderDetails()];
   const folders = new Map<PersonId, UpstreamRecord | Error>();
   /** Takes the place of what the database does when it is called. */
   const database: Partial<Pick<RequestRepository, 'load' | 'replaceMark'>> = {};
@@ -94,7 +95,7 @@ function world() {
     };
     const readModel = new RequestReadModel({ gateway, repository: connection, clock, logger });
     const runs = new RunRecords();
-    const parts = { gateway, repository: connection, readModel, jobs, runs, logger };
+    const parts = { gateway, repository: connection, readModel, jobs, runs, folderDetails, logger };
     return { readModel, runs, check: new RecordCheck(parts) };
   };
 
@@ -143,6 +144,7 @@ function world() {
     timers,
     logger,
     jobs,
+    folderDetails,
     database,
     away,
     started,
@@ -1064,6 +1066,24 @@ describe('[isolation-rule-7] "use what is there"', () => {
       },
     ]);
     expect(it.logger.contains(MARKER)).toBe(false);
+  });
+
+  // The folder can have later details than the database says after an older database was put back.
+  it('forgets which details the letters there have, before the jobs can run again', async () => {
+    const it = await withOlderCopy();
+    await it.folderDetails.noteVersion(ann, 4);
+    await it.folderDetails.noteVersion(ben, 5);
+    it.away.add('replaceMark');
+    await expect(it.check.useWhatIsThere(admin, ann, 'half')).rejects.toBe(noAnswer);
+    expect(await it.folderDetails.versionIn(ann)).toBeUndefined();
+    expect(await it.folderDetails.versionIn(ben)).toBe(5);
+  });
+
+  it('knows them all the same after a no', async () => {
+    const it = await withOlderCopy();
+    await it.folderDetails.noteVersion(ann, 4);
+    for (const actor of [user, admin]) await it.check.useWhatIsThere(actor, ann, undefined);
+    expect(await it.folderDetails.versionIn(ann)).toBe(4);
   });
 
   it('changes no mark when the list could not be brought up to date', async () => {

@@ -1,3 +1,4 @@
+export * from './database-port.js';
 export * from './open-database.js';
 export * from './accounts/index.js';
 export * from './audit/index.js';

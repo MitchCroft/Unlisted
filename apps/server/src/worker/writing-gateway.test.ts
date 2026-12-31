@@ -1,0 +1,26 @@
+import { asPersonId } from '@unlisted/core';
+import { EVERY_BROKER, FakeUpstreamGateway, NEVER_STOPS } from '@unlisted/testing';
+import { describe, expect, it } from 'vitest';
+import { onlyWriting } from './writing-gateway.js';
+
+/** All data is synthetic. */
+const ann = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
+
+describe('[job-cycle] what the server can use of upstream', () => {
+  it('has no way to send a letter or to look into a mailbox, whatever its type says', () => {
+    const gateway: object = onlyWriting(new FakeUpstreamGateway());
+    expect(Object.keys(gateway).sort()).toEqual(['prepare', 'readRecord', 'setProfile']);
+    expect(Object.getPrototypeOf(gateway)).toBe(Object.prototype);
+  });
+
+  it('passes on the rest as it is', async () => {
+    const upstream = new FakeUpstreamGateway();
+    const gateway = onlyWriting(upstream);
+    const profile = { name: 'Ann', email: 'ann@example.org', place: 'uk' };
+    await gateway.setProfile(ann, profile, NEVER_STOPS);
+    const written = await gateway.prepare(ann, EVERY_BROKER, NEVER_STOPS);
+    const record = await gateway.readRecord(ann);
+    expect(record).toEqual(await upstream.readRecord(ann));
+    expect(record.requests).toHaveLength(written.letters + written.forms);
+  });
+});

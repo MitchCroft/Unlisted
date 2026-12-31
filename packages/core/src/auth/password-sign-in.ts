@@ -46,7 +46,7 @@ export class PasswordSignIn implements PasswordAuthProvider {
     this.tooBusy = new OnceAnHour(parts.timers);
   }
 
-  async signIn({ email, password, from, browser }: TypedLogin): Promise<SignInResult> {
+  async signIn({ email, password, from, browser, session }: TypedLogin): Promise<SignInResult> {
     const { browsers, failed, limits, sessions } = this.parts;
     // It cannot be right, so nobody has guessed anything, and it takes no work and none of the tries.
     if (isTooLong(password)) return REFUSED;
@@ -71,7 +71,7 @@ export class PasswordSignIn implements PasswordAuthProvider {
       }
       const { accountId, passwordHash } = login;
       // It looks at the account only now, so that one that is disabled takes as long as any other.
-      const token = await sessions.start(accountId, this.kind, passwordHash);
+      const token = await sessions.start(accountId, this.kind, passwordHash, session);
       if (token === undefined) {
         failed.add({ why: 'account-not-active', account: accountId });
         return REFUSED;

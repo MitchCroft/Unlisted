@@ -1,6 +1,7 @@
 import { FakeTimers } from '@unlisted/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { MOST_KEPT, SignInLimits, TRIES } from './sign-in-limits.js';
+import { MOST_KEPT } from '../limits/allowance.js';
+import { SignInLimits, TRIES } from './sign-in-limits.js';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;

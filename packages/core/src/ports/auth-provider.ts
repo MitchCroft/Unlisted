@@ -23,6 +23,8 @@ export interface TypedLogin {
   readonly from: string | undefined;
   /** What the browser has kept from the last time that somebody signed in there, see `KnownBrowsers`. */
   readonly browser: Secret | undefined;
+  /** The token of the session that the browser has now. A sign-in that works takes its place. */
+  readonly session: Secret | undefined;
 }
 
 export type SignInResult =

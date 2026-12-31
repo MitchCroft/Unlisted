@@ -61,6 +61,24 @@ describe('[sessions] signing in', () => {
     expect(setup.data.sessions.size).toBe(1);
   });
 
+  it('takes the place of the old one, so that no other session ends for it', async () => {
+    const browsers = Array.from({ length: 20 }, () => new FakeBrowser(app));
+    for (const each of browsers) {
+      await each.signIn(ANN, setup.password);
+      setup.clock.advanceMs(1000);
+    }
+    const [oldest, last] = [browsers[0], browsers[19]];
+    // Fails, so nobody is signed out.
+    expect((await last?.signIn(ANN, MARKER))?.statusCode).toBe(401);
+    expect(setup.data.sessions.size).toBe(20);
+    expect((await last?.signIn(ANN, setup.password))?.statusCode).toBe(200);
+    expect(setup.data.sessions.size).toBe(20);
+    for (const each of browsers) expect(await each.status()).toBe(200);
+    // One more browser is one too many.
+    await browser.signIn(ANN, setup.password);
+    expect([await oldest?.status(), setup.data.sessions.size]).toEqual([401, 20]);
+  });
+
   it('never takes over a session that somebody else has put into the browser', async () => {
     const stranger = new FakeBrowser(app);
     await setup.addAccount(BEN);

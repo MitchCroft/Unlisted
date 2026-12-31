@@ -1,6 +1,7 @@
 import { DatabaseError } from '../ports/database-error.js';
 import { PersonFolderError } from '../ports/person-folders.js';
 import { UpstreamError } from '../ports/upstream.js';
+import { problemCodeOf } from '../problems/problems.js';
 import { UpstreamNotCalledError } from '../record-check/run-records.js';
 
 /** What the log may know about something that was thrown. */
@@ -19,8 +20,8 @@ export type ErrorFields = Readonly<Record<string, string>> & {
  *
  * - `DatabaseError`: the table and the column of the value that is at fault.
  * - `PersonFolderError`: the two fixed words that say what is wrong with a person's folder.
- * - `UpstreamError`: its kind and its message, which by its contract holds nothing personal and none of
- *   upstream's words.
+ * - `UpstreamError`: its kind, its message, which by its contract holds nothing personal and none of
+ *   upstream's words, and its code if it has one of its own.
  * - `UpstreamNotCalledError`: its message, which is fixed.
  *
  * It takes anything that can be thrown, and never throws itself.
@@ -35,8 +36,17 @@ export function describeError(error: unknown): ErrorFields {
     ...(code === undefined ? {} : { code }),
     ...(column === undefined ? {} : { column }),
     ...(isA(error, PersonFolderError) ? { problem: error.problem, affects: error.affects } : {}),
-    ...(isA(error, UpstreamError) ? { failure: error.problem, reason: error.message } : {}),
+    ...(isA(error, UpstreamError) ? aboutUpstream(error) : {}),
     ...(isA(error, UpstreamNotCalledError) ? { reason: error.message } : {}),
+  };
+}
+
+function aboutUpstream(error: UpstreamError): Readonly<Record<string, string>> {
+  const problemCode = problemCodeOf(error);
+  return {
+    failure: error.problem,
+    reason: error.message,
+    ...(problemCode === 'APP-01' ? {} : { problemCode }),
   };
 }
 

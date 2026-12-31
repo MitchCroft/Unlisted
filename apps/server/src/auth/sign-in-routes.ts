@@ -102,19 +102,21 @@ export function installSignInRoutes(
     handler: async (request, reply) => {
       if (passwordSignIn === undefined) return refuse(reply, NO_PASSWORDS);
       const { email, password } = request.body;
+      const before = signInCookies.sessionOf(request);
       const result = await passwordSignIn.signIn({
         email,
         password: new Secret(password),
         from: request.visitorAddress,
         browser: signInCookies.browserOf(request),
+        session: before,
       });
       if (!result.ok) {
         return result.reason === 'wait'
           ? askToWait(reply, result.seconds)
           : refuse(reply, WRONG_LOGIN);
       }
-      // The browser forgets this one now, so nobody could sign out of it any more.
-      const before = signInCookies.sessionOf(request);
+      // One of the same account has ended with the sign-in. The browser forgets one of somebody else now
+      // too, so nobody could sign out of it any more.
       if (before !== undefined) await sessions.end(before);
       const account = await accounts.find(result.accountId);
       if (account === undefined) return refuse(reply, WRONG_LOGIN);

@@ -12,20 +12,14 @@ import {
   type AccountId,
 } from '@unlisted/core';
 import { openDatabase } from '@unlisted/db';
-import {
-  FakeClock,
-  FakeTimers,
-  FakeUpstreamGateway,
-  RecordingLogger,
-  SequentialIdGenerator,
-} from '@unlisted/testing';
+import { FakeClock, FakeTimers, RecordingLogger, SequentialIdGenerator } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as App from './app.js';
-import { openRepositories, type OpenRepositories } from './compose.js';
+import { jobAdaptersFor, openRepositories } from './compose.js';
 import { loadConfig, type AppConfig } from './config.js';
+import { fakeRepositories } from './fake-repositories.test-helper.js';
 import type { JobLimits } from './job-isolation/find-job-limits.js';
 import { startServer, type RunningServer, type ServerParts } from './start-server.js';
-import { fakeAdapters } from './test-support.js';
 
 /** All data is synthetic. */
 const NOW = new Date('2026-12-29T01:02:03Z');
@@ -61,26 +55,20 @@ function configFor(databaseUrl: string, port = 0, listenAddress?: string): AppCo
   return { ...config, port };
 }
 
+/** The real folders and the real upstream, which has nothing to do as long as there is no job. */
 function parts(open: ServerParts['openDatabase'] = openRepositories): ServerParts {
   return {
+    ...jobAdaptersFor(configFor('sqlite::memory:')),
     clock: new FakeClock(NOW),
     timers: new FakeTimers(),
     logger,
     alwaysLogger: logger,
     ids: new SequentialIdGenerator(),
-    upstream: new FakeUpstreamGateway(),
     appVersion: '0.0.0-test',
     openDatabase: open,
     findJobLimits: () => Promise.resolve({ kind: 'full' }),
     showSetupCode: () => undefined,
   };
-}
-
-/** A database that closes in this way, and holds nothing. */
-function databaseThat(close: () => Promise<void>): OpenRepositories {
-  const { accessRepository, accountRepository, sessionRepository, auditRepository } =
-    fakeAdapters();
-  return { accessRepository, accountRepository, sessionRepository, auditRepository, close };
 }
 
 /** Starts a server that the test does not stop itself. */
@@ -186,7 +174,7 @@ describe('[deployment] the server and its database', () => {
       configFor('sqlite::memory:'),
       parts(() =>
         Promise.resolve(
-          databaseThat(async () => {
+          fakeRepositories(async () => {
             answers.push(await ask());
           }),
         ),
@@ -217,7 +205,7 @@ describe('[deployment] the server and its database', () => {
         configFor('sqlite::memory:', port),
         parts(() =>
           Promise.resolve(
-            databaseThat(() => {
+            fakeRepositories(() => {
               closed += 1;
               return Promise.reject(new Error('closing failed too'));
             }),
@@ -246,13 +234,14 @@ describe('[isolation-rule-5] the start says what limits the jobs', () => {
       { ...configFor('sqlite::memory:'), jobIsolation },
       {
         ...parts(),
-        findJobLimits: (setting) => {
-          asked.push(setting);
+        findJobLimits: ({ jobIsolation, jobPython }) => {
+          asked.push({ jobIsolation, jobPython });
           return Promise.resolve(found);
         },
       },
     );
-    expect(asked).toEqual([jobIsolation]);
+    // With the same Python as for the jobs, or the answer says nothing about them.
+    expect(asked).toEqual([{ jobIsolation, jobPython: '/usr/bin/python3' }]);
     expect(logger.entries.map(({ message }) => message)).toEqual([
       expect.stringContaining('Opening the database'),
       expect.stringMatching(/^(Jobs|No job|The check of the limits for jobs) /),
@@ -532,7 +521,7 @@ describe('[deployment] a stop finishes within a fixed time', () => {
 
 /** A server with a database that closes in this way. */
 function withDatabase(close: () => Promise<void>): ServerParts {
-  return parts(() => Promise.resolve(databaseThat(close)));
+  return parts(() => Promise.resolve(fakeRepositories(close)));
 }
 
 describe('[logging] a server that does not end cleanly', () => {

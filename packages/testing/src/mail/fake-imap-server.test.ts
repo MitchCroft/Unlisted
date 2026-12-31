@@ -235,6 +235,18 @@ describe('[mail-contract] FakeImapServer', () => {
     expect((await client.command('SEARCH ALL')).at(-1)).toMatch(/^OK/);
   });
 
+  it('keeps what it was asked, and shows what a client changed', async () => {
+    const { client, server } = await connect({ inbox });
+    const before = server.contents;
+    await client.command('SELECT INBOX');
+    await client.command('FETCH 1 (BODY.PEEK[])');
+    expect(server.talk.slice(1)).toEqual(['SELECT INBOX', 'FETCH 1 (BODY.PEEK[])']);
+    expect(server.contents).toEqual(before);
+
+    await client.command('FETCH 1 (BODY[])');
+    expect(server.contents).not.toEqual(before);
+  });
+
   it('logs out, and stops while a client is still connected', async () => {
     const { client, server } = await connect({});
     const other = await ImapTestClient.connectAndLogIn(server);

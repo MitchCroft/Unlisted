@@ -152,6 +152,7 @@ export const person = pgTable(
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),
     folderMadeAt: time('folder_made_at'),
+    folderProfileVersion: integer('folder_profile_version'),
   },
   (table) => [index('person_owner_idx').on(table.ownerAccountId)],
 );

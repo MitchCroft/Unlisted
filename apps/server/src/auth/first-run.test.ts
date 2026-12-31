@@ -9,9 +9,9 @@ import {
   type Secret,
 } from '@unlisted/core';
 import { openDatabase } from '@unlisted/db';
-import { FakeClock, FakeTimers, FakeUpstreamGateway, RecordingLogger } from '@unlisted/testing';
+import { FakeClock, FakeTimers, RecordingLogger } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openRepositories, RandomUuidGenerator } from '../compose.js';
+import { jobAdaptersFor, openRepositories, RandomUuidGenerator } from '../compose.js';
 import { loadConfig } from '../config.js';
 import { startServer, type RunningServer, type ServerParts } from '../start-server.js';
 import { origin } from '../test-support.js';
@@ -64,7 +64,7 @@ async function start(
       logger,
       alwaysLogger: logger,
       ids: new RandomUuidGenerator(),
-      upstream: new FakeUpstreamGateway(),
+      ...jobAdaptersFor(config),
       appVersion: '0.0.0-test',
       openDatabase: openRepositories,
       findJobLimits: () => Promise.resolve({ kind: 'full' }),
@@ -176,8 +176,12 @@ describe('[first-run] the first admin of a new server', { timeout: 30_000 }, () 
     }
     expect(secrets).toHaveLength(4);
     await stop(server);
-    const files = await readdir(folder);
-    const contents = await Promise.all(files.map((file) => readFile(join(folder, file), 'latin1')));
+    const files = await readdir(folder, { recursive: true, withFileTypes: true });
+    const contents = await Promise.all(
+      files
+        .filter((file) => file.isFile())
+        .map((file) => readFile(join(file.parentPath, file.name), 'latin1')),
+    );
     // To see that this finds what is stored.
     expect(contents.join('\n')).toContain('ann@example.org');
     for (const secret of secrets) expect(contents.join('\n')).not.toContain(secret);

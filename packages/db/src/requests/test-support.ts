@@ -19,6 +19,7 @@ import { createJobRepository } from '../jobs/index.js';
 import { stateOf, waitingJob } from '../jobs/test-support.js';
 import type { AppDatabase, SqliteAppDatabase } from '../open-database.js';
 import { createOpenJobs } from '../open-jobs/index.js';
+import { createFolderDetails } from '../people/index.js';
 import { preparePostgres } from '../postgres.js';
 import {
   APP,
@@ -99,7 +100,9 @@ export function guardedJobs(
   const clock = new FakeClock(START);
   const readModel = new RequestReadModel({ gateway, repository, clock, logger });
   const jobs = createOpenJobs(database);
-  const check = new RecordCheck({ gateway, repository, readModel, jobs, runs, logger });
+  const folderDetails = createFolderDetails(database);
+  const parts = { gateway, repository, readModel, jobs, runs, folderDetails, logger };
+  const check = new RecordCheck(parts);
   const { handlers, repository: guarded } = check.guard(
     {
       prepare: {

@@ -75,6 +75,7 @@ function toUpstreamRequest(request: RequestView, { answer, reminder }: FollowUps
     ...(theirRef === undefined ? {} : { theirRef }),
     ...(bouncedTo === undefined ? {} : { bouncedTo }),
     ...(letter === undefined ? {} : { sentLetter: letter }),
+    ...(request.sentIds.length === 0 ? {} : { letterIds: request.sentIds }),
     ...(via === 'form' && request.body !== undefined
       ? { formText: asUpstreamUses(request.body) }
       : {}),

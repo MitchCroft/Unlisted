@@ -52,8 +52,8 @@ const isCount = (stored: unknown): stored is number =>
  * Of two consents to the same details, the earlier one can then be the last.
  *
  * For a new version give all that anything was ever stored for. Then no earlier consent counts for the new
- * details, whatever the version of the person has become. Whatever else comes to keep a version has to be
- * among them.
+ * details, whatever the version of the person has become, and the folder never seems to have them already.
+ * Whatever else comes to keep a version has to be among them.
  */
 export function nextAfter(stored: readonly unknown[]): number {
   const taken = new Set(stored);

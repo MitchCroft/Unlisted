@@ -138,6 +138,7 @@ describe.each(['sqlite', 'postgres'] as const)('[local-accounts] what %s holds',
           password: new Secret(password),
           from: '192.0.2.77',
           browser: undefined,
+          session: undefined,
         });
       await signIn(email, 'marker wrong password');
       await signIn('marker@example.net', typed);

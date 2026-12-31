@@ -1,10 +1,17 @@
 import { fork, type ChildProcess, type StdioOptions } from 'node:child_process';
-import { randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import { closeSync, constants, existsSync, openSync, readFileSync } from 'node:fs';
-import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
+import { connect } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  cleanUp,
+  emptyFolder,
+  entriesIn,
+  freePort,
+  listen,
+  type Entry,
+} from './server-process.test-helper.js';
 
 /**
  * The server as it really runs: its own entry point in a process of its own, which these tests break or
@@ -16,41 +23,6 @@ const BREAKS = new URL('./breaks.test-helper.ts', import.meta.url);
 const MARKER = 'made-up-marker';
 /** Always says that the disk is full. Only Linux has it. */
 const FULL_DISK = '/dev/full';
-
-const cleanUp: (() => void)[] = [];
-afterEach(() => {
-  for (const undo of cleanUp.splice(0)) undo();
-});
-
-async function listen(port = 0): Promise<{ port: number; stop: () => Promise<void> }> {
-  const sockets: Socket[] = [];
-  const server = createServer((socket) => sockets.push(socket)).listen(port, '127.0.0.1');
-  await once(server, 'listening');
-  return {
-    port: (server.address() as AddressInfo).port,
-    stop: async () => {
-      for (const socket of sockets) socket.destroy();
-      server.close();
-      await once(server, 'close');
-    },
-  };
-}
-
-/**
- * One that nobody else takes before the server does, which needs seconds to start. Other tests let the
- * system choose their ports, and it chooses from 32,768 up.
- */
-async function freePort(): Promise<number> {
-  for (;;) {
-    const port = randomInt(20_000, 32_000);
-    const taken = await listen(port).catch(() => undefined);
-    if (taken === undefined) continue;
-    await taken.stop();
-    return port;
-  }
-}
-
-type Entry = Readonly<Record<string, unknown>>;
 
 class ServerProcess {
   /** What it has written so far. */
@@ -83,7 +55,7 @@ class ServerProcess {
       env: {
         PATH: process.env['PATH'],
         BASE_URL: 'http://localhost:3000',
-        DATA_ROOT: '/made-up-folder',
+        DATA_ROOT: emptyFolder(),
         SECRET_KEY: Buffer.alloc(32, 7).toString('base64'),
         DATABASE_URL: 'sqlite::memory:',
         LISTEN_ADDRESS: '127.0.0.1',
@@ -191,22 +163,6 @@ class ServerProcess {
     this.child.send(what);
     return ended;
   }
-}
-
-/**
- * Every line, without its time, which has to be one of just now. The entry that the web app is missing is
- * left out, because it depends on whether somebody has built it here.
- */
-function entriesIn(text: string): Entry[] {
-  return text
-    .split('\n')
-    .filter((line) => line !== '')
-    .flatMap((line) => {
-      const { time, ...rest } = JSON.parse(line) as Entry;
-      expect(time).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
-      expect(Math.abs(Date.now() - Date.parse(String(time)))).toBeLessThan(120_000);
-      return rest['problemCode'] === 'WEB-01' ? [] : [rest];
-    });
 }
 
 /** Where in the helper this is, as the log names it. */

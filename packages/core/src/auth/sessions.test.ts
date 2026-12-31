@@ -7,7 +7,8 @@ import { UnreadableSessionError } from '../ports/session-repository.js';
 import { DEFAULT_SESSION_LIMITS } from './sessions.js';
 
 const MINUTE = 60_000;
-const DAY = 24 * 60 * MINUTE;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 describe('[sessions] a session', () => {
   let app: SignInSetup;
@@ -152,6 +153,35 @@ describe('[sessions] a session', () => {
     await expect(app.sessions.find(token)).rejects.toThrow('no database');
     find.mockRestore();
     expect(await isOpen()).toBe(true);
+  });
+
+  it('ends when its account has 20 others that were used after it', async () => {
+    const others = [await start(), await start(await app.addAccount('ben@example.org'))];
+    // Asking whether one is open would count as using it.
+    const areThere = (): readonly boolean[] =>
+      [token, ...others].map((each) => app.data.sessions.has(app.tokens.hashOf(each)));
+    app.clock.advanceMs(HOUR);
+    expect(await isOpen()).toBe(true);
+    for (let count = 0; count < 18; count += 1) await start();
+    expect(areThere()).toEqual([true, true, true]);
+    await start();
+    expect(areThere()).toEqual([true, false, true]);
+  });
+
+  it('that is over takes no place of another one, however short ago it was used', async () => {
+    for (let day = 0; day < 29; day += 1) {
+      app.clock.advanceMs(DAY);
+      expect(await isOpen()).toBe(true);
+    }
+    const others: Secret[] = [];
+    for (let count = 0; count < 19; count += 1) others.push(await start());
+    app.clock.advanceMs(DAY / 2);
+    expect(await isOpen()).toBe(true);
+    // 30 days after it began.
+    app.clock.advanceMs(DAY / 2);
+    others.push(await start());
+    for (const other of others) expect(await isOpen(other)).toBe(true);
+    expect(await isOpen()).toBe(false);
   });
 
   it('that has ended is deleted, also when nobody asks for it again', async () => {

@@ -1,0 +1,278 @@
+import {
+  asAccountId,
+  asJobId,
+  asPersonId,
+  JOB_KINDS,
+  UnreadablePersonError,
+  UpstreamError,
+  type Job,
+  type JobArguments,
+  type JobHold,
+  type JobKind,
+  type PersonProfile,
+  type PrepareOptions,
+  type PrepareResult,
+} from '@unlisted/core';
+import {
+  FakeFolderDetails,
+  FakePersonRepository,
+  HELD,
+  heldUntil,
+  RecordingLogger,
+} from '@unlisted/testing';
+import { describe, expect, it } from 'vitest';
+import { createJobHandlers } from './job-handlers.js';
+
+/** All data is synthetic. */
+const ann = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
+const owner = asAccountId('account-owner');
+/** Stands for everything that the app knows about her. */
+const MARKER = 'made-up-marker';
+const PROFILE = { name: MARKER, email: `${MARKER}@example.org`, place: 'uk' } as const;
+const RESULT: PrepareResult = {
+  letters: 3,
+  forms: 2,
+  reminders: 1,
+  takenOut: 4,
+  notTakenOut: [],
+};
+
+/** Ann, whose details are the first ones, and what upstream is asked, in order. */
+async function world() {
+  const [people, folderDetails, logger] = [
+    new FakePersonRepository(),
+    new FakeFolderDetails(),
+    new RecordingLogger(),
+  ];
+  await people.add({
+    id: ann,
+    owner,
+    displayName: MARKER,
+    startingSet: 'all',
+    workContacts: true,
+    reviewMode: 'every_batch',
+    profile: PROFILE,
+    consent: undefined,
+  });
+  const asked: (readonly [string, unknown])[] = [];
+  /** Called while upstream works. */
+  const during: { setProfile?: () => unknown; prepare?: () => unknown } = {};
+  const signals: unknown[] = [];
+  const gateway = {
+    setProfile: async (_id: unknown, profile: PersonProfile, stop: unknown) => {
+      asked.push(['setProfile', profile]);
+      signals.push(stop);
+      await during.setProfile?.();
+    },
+    prepare: async (_id: unknown, what: PrepareOptions, stop: unknown) => {
+      asked.push(['prepare', what]);
+      signals.push(stop);
+      await during.prepare?.();
+      return RESULT;
+    },
+  };
+  const handlers = createJobHandlers({ people, folderDetails, gateway, logger });
+  const run = (
+    kind: 'update_profile' | 'prepare',
+    hold: JobHold = HELD,
+    about: JobArguments = {},
+  ) => handlers[kind].run(jobOf(kind, about), hold);
+  return { people, folderDetails, logger, asked, signals, during, handlers, run };
+}
+
+const jobOf = (kind: JobKind, about: JobArguments): Job => ({
+  id: asJobId('job-1'),
+  personId: ann,
+  kind,
+  state: 'running',
+  arguments: about,
+  requestedBy: owner,
+  createdAt: new Date(0),
+  startedAt: new Date(0),
+  finishedAt: undefined,
+  exitCode: undefined,
+});
+
+/** Says yes so many times, and then that the job has lost its person. */
+const yesTimes = (times: number): JobHold => {
+  let left = times;
+  return { ...HELD, confirm: () => Promise.resolve((left -= 1) >= 0) };
+};
+
+const both = ['update_profile', 'prepare'] as const;
+
+describe('[job-cycle] the jobs that this version of the app can do', () => {
+  it('only write: none of them sends a letter or looks into a mailbox', async () => {
+    const { handlers } = await world();
+    expect(Object.keys(handlers).sort()).toEqual(['prepare', 'update_profile']);
+    const without = JOB_KINDS.filter((kind) => !Object.hasOwn(handlers, kind));
+    expect(without).toEqual(['send_approved', 'read_replies', 'chase', 'act']);
+  });
+
+  it.each(both)('%s fails for somebody whose details nobody has filled in', async (kind) => {
+    const { people, asked, logger, run } = await world();
+    people.addWithoutProfile(ann, owner);
+    expect(await run(kind)).toEqual({ outcome: 'failed' });
+    expect(asked).toEqual([]);
+    expect(logger.entries).toEqual([
+      {
+        level: 'warn',
+        message: 'A job cannot be done: nobody has filled in the details of the person yet',
+        fields: { jobId: 'job-1', kind },
+      },
+    ]);
+  });
+
+  it.each(both)('%s fails for somebody who is not there any more', async (kind) => {
+    const { people, asked, logger, run } = await world();
+    await people.removeWithoutFolder(ann);
+    expect(await run(kind)).toEqual({ outcome: 'failed' });
+    expect(asked).toEqual([]);
+    expect(logger.entries).toMatchObject([
+      { message: 'A job cannot be done: the person is not in the app any more' },
+    ]);
+  });
+
+  it.each(both)('%s passes on that the record of the person is damaged', async (kind) => {
+    const { people, asked, run } = await world();
+    people.makeUnreadable(ann);
+    await expect(run(kind)).rejects.toThrow(UnreadablePersonError);
+    expect(asked).toEqual([]);
+  });
+
+  it.each(both)('%s gives upstream the signal to stop', async (kind) => {
+    const { signals, run } = await world();
+    const { signal } = new AbortController();
+    await run(kind, heldUntil(signal));
+    expect(signals.length).toBeGreaterThan(0);
+    for (const given of signals) expect(given).toBe(signal);
+  });
+
+  it.each(both)('%s writes nothing about the person into the log', async (kind) => {
+    const { logger, run } = await world();
+    await run(kind);
+    expect(logger.contains(MARKER)).toBe(false);
+    expect(logger.contains(ann)).toBe(false);
+  });
+});
+
+describe('[job-cycle] update_profile', () => {
+  it('hands over the details, and then notes which ones the folder has', async () => {
+    const { asked, folderDetails, run } = await world();
+    expect(await run('update_profile')).toEqual({ outcome: 'done' });
+    expect(asked).toEqual([['setProfile', PROFILE]]);
+    expect(await folderDetails.versionIn(ann)).toBe(1);
+  });
+
+  it('reads the details when it runs, and does it again also when the folder has them', async () => {
+    const { people, asked, folderDetails, run } = await world();
+    const moved = { ...PROFILE, city: 'Leeds' };
+    expect(await people.changeProfile(ann, 1, { profile: moved })).toBe('saved');
+    await folderDetails.noteVersion(ann, 2);
+    await run('update_profile');
+    expect(asked).toEqual([['setProfile', moved]]);
+    expect(await folderDetails.versionIn(ann)).toBe(2);
+  });
+
+  it('says that nobody knows from before it begins until upstream has said yes', async () => {
+    const { during, folderDetails, run } = await world();
+    await folderDetails.noteVersion(ann, 1);
+    let meanwhile: unknown = 'not asked';
+    during.setProfile = async () => {
+      meanwhile = await folderDetails.versionIn(ann);
+      throw new UpstreamError('not-finished', 'It was cut off');
+    };
+    await expect(run('update_profile')).rejects.toThrow('It was cut off');
+    expect(meanwhile).toBeUndefined();
+    expect(await folderDetails.versionIn(ann)).toBeUndefined();
+  });
+
+  it('notes the version that it has handed over when there is a newer one by then', async () => {
+    const { people, during, folderDetails, run } = await world();
+    during.setProfile = () => people.changeProfile(ann, 1, { profile: { ...PROFILE, city: 'X' } });
+    expect(await run('update_profile')).toEqual({ outcome: 'done' });
+    expect((await people.find(ann))?.profileVersion).toBe(2);
+    expect(await folderDetails.versionIn(ann)).toBe(1);
+  });
+
+  it('calls nothing once the job has lost its person', async () => {
+    const { asked, folderDetails, run } = await world();
+    expect(await run('update_profile', yesTimes(0))).toEqual({ outcome: 'failed' });
+    expect(asked).toEqual([]);
+    // It has done nothing, so at most nobody knows.
+    expect(await folderDetails.versionIn(ann)).toBeUndefined();
+  });
+});
+
+describe('[job-cycle] prepare', () => {
+  it('writes to the chosen companies, with the limits of the job', async () => {
+    const { asked, folderDetails, run } = await world();
+    await folderDetails.noteVersion(ann, 1);
+    const about = { atMostLetters: 5, atMostForms: 0 };
+    expect(await run('prepare', HELD, about)).toEqual({ outcome: 'done' });
+    expect(asked).toEqual([
+      ['prepare', { brokers: 'all', workContacts: true, mayHaveGone: [], letters: 5, forms: 0 }],
+    ]);
+  });
+
+  it('says in the log how much it wrote, and nothing else', async () => {
+    const { folderDetails, logger, run } = await world();
+    await folderDetails.noteVersion(ann, 1);
+    await run('prepare');
+    expect(logger.entries).toEqual([
+      {
+        level: 'info',
+        message: 'Wrote letters. They wait until somebody has looked at them',
+        fields: { jobId: 'job-1', letters: 3, forms: 2, reminders: 1, takenOut: 4, notTakenOut: 0 },
+      },
+    ]);
+  });
+
+  // A job before it was cut off, or never ran. The letters would have the old name.
+  it.each([
+    ['unknown', undefined],
+    ['older', 1],
+    ['higher, which is not newer', 9],
+  ])('first hands over the details when those in the folder are %s', async (_what, version) => {
+    const { people, asked, folderDetails, run } = await world();
+    const moved = { ...PROFILE, city: 'Leeds' };
+    await people.changeProfile(ann, 1, { profile: moved });
+    await folderDetails.noteVersion(ann, version);
+    expect(await run('prepare')).toEqual({ outcome: 'done' });
+    expect(asked).toMatchObject([
+      ['setProfile', moved],
+      ['prepare', {}],
+    ]);
+    expect(await folderDetails.versionIn(ann)).toBe(2);
+  });
+
+  it('writes nothing when upstream does not take the details', async () => {
+    const { asked, during, run } = await world();
+    during.setProfile = () => {
+      throw new UpstreamError('refused', 'Not done');
+    };
+    await expect(run('prepare')).rejects.toThrow('Not done');
+    expect(asked).toHaveLength(1);
+  });
+
+  // Handing over the details of somebody with many letters can take minutes.
+  it('goes by the choice of companies as it is right before it writes', async () => {
+    const { people, asked, during, run } = await world();
+    during.setProfile = () =>
+      people.changeSettings(ann, { startingSet: 'people-search', workContacts: false });
+    await run('prepare');
+    expect(asked[1]).toEqual([
+      'prepare',
+      { brokers: 'people-search', workContacts: false, mayHaveGone: [] },
+    ]);
+  });
+
+  it.each([
+    [0, []],
+    [1, ['setProfile']],
+  ])('asks before each call: after %d yes it has made only these', async (times, calls) => {
+    const { asked, run } = await world();
+    expect(await run('prepare', yesTimes(times))).toEqual({ outcome: 'failed' });
+    expect(asked.map(([name]) => name)).toEqual(calls);
+  });
+});

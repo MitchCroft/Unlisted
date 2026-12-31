@@ -1,0 +1,101 @@
+import {
+  whatToPrepare,
+  type FolderDetails,
+  type Job,
+  type JobHandler,
+  type JobHold,
+  type JobKind,
+  type JobResult,
+  type Logger,
+  type Person,
+  type PersonProfile,
+  type PersonRepository,
+} from '@unlisted/core';
+import type { WritingGateway } from './writing-gateway.js';
+
+export interface JobHandlerParts {
+  readonly people: Pick<PersonRepository, 'find'>;
+  readonly folderDetails: FolderDetails;
+  /** Has no way to send a letter or to look into a mailbox. */
+  readonly gateway: Pick<WritingGateway, 'setProfile' | 'prepare'>;
+  readonly logger: Logger;
+}
+
+/** The jobs that this version of the app can do. No other kind can be started. */
+export type HandledKind = Extract<JobKind, 'update_profile' | 'prepare'>;
+
+/**
+ * What the app can do in a job so far: hand over the details of a person, and write letters, which then
+ * wait. A job of any other kind fails, because it has no handler. The kinds that send need a look at the
+ * consent before each batch (#178), and none of them may be added before that.
+ */
+export function createJobHandlers(
+  parts: JobHandlerParts,
+): Readonly<Record<HandledKind, JobHandler>> {
+  const jobs = new WritingJobs(parts);
+  return {
+    update_profile: { run: (job, hold) => jobs.updateProfile(job, hold) },
+    prepare: { run: (job, hold) => jobs.prepare(job, hold) },
+  };
+}
+
+const DONE: JobResult = { outcome: 'done' };
+/** The log has the reason: from here, or from the runner when the job was told to stop. */
+const FAILED: JobResult = { outcome: 'failed' };
+
+type PersonWithDetails = Person & { readonly profile: PersonProfile };
+
+/** All that is thrown here is for the runner, which logs it with the id of the job. */
+class WritingJobs {
+  constructor(private readonly parts: JobHandlerParts) {}
+
+  async updateProfile(job: Job, hold: JobHold): Promise<JobResult> {
+    const person = await this.findPerson(job);
+    if (person === undefined) return FAILED;
+    return (await this.handOver(person, hold)) ? DONE : FAILED;
+  }
+
+  async prepare(job: Job, hold: JobHold): Promise<JobResult> {
+    const { folderDetails, gateway, logger } = this.parts;
+    let person = await this.findPerson(job);
+    if (person === undefined) return FAILED;
+    // An `update_profile` job that failed has left the old details there, and new letters would get them.
+    if ((await folderDetails.versionIn(person.id)) !== person.profileVersion) {
+      if (!(await this.handOver(person, hold))) return FAILED;
+      // That can take minutes. Going back to fewer companies in between counts at once.
+      person = await this.findPerson(job);
+      if (person === undefined) return FAILED;
+    }
+    if (!(await hold.confirm())) return FAILED;
+    // Nothing is sent yet, so there is no letter that may have gone (#178).
+    const what = whatToPrepare(person, job.arguments, []);
+    const { notTakenOut, ...counts } = await gateway.prepare(person.id, what, hold.stop);
+    logger.info('Wrote letters. They wait until somebody has looked at them', {
+      jobId: job.id,
+      ...counts,
+      notTakenOut: notTakenOut.length,
+    });
+    return DONE;
+  }
+
+  /** False when the job has to end. Whatever goes wrong, nobody then takes the old details for the new. */
+  private async handOver(person: PersonWithDetails, hold: JobHold): Promise<boolean> {
+    const { folderDetails, gateway } = this.parts;
+    await folderDetails.noteVersion(person.id, undefined);
+    if (!(await hold.confirm())) return false;
+    await gateway.setProfile(person.id, person.profile, hold.stop);
+    await folderDetails.noteVersion(person.id, person.profileVersion);
+    return true;
+  }
+
+  private async findPerson({ id, kind, personId }: Job): Promise<PersonWithDetails | undefined> {
+    const person = await this.parts.people.find(personId);
+    if (person?.profile !== undefined) return { ...person, profile: person.profile };
+    const why =
+      person === undefined
+        ? 'the person is not in the app any more'
+        : 'nobody has filled in the details of the person yet';
+    this.parts.logger.warn(`A job cannot be done: ${why}`, { jobId: id, kind });
+    return undefined;
+  }
+}
