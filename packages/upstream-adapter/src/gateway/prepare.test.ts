@@ -52,10 +52,13 @@ const callsOf = ({ calls }: ScriptedUpstream, tool: string): object[] =>
 describe('[job-cycle] prepare', () => {
   it('fetches the list first, and then writes in parts as large as upstream allows', async () => {
     const upstream = writingFor({ letters: 1_203, forms: 501 });
-    expect(await upstream.gateway.prepare(person, { brokers: 'all' }, NEVER_STOPS)).toEqual({
+    expect(
+      await upstream.gateway.prepare(person, { brokers: 'all', workContacts: false }, NEVER_STOPS),
+    ).toEqual({
       letters: 1_203,
       forms: 501,
       reminders: 0,
+      takenOut: 0,
     });
     expect(upstream.jobs).toBe(1);
     expect(upstream.calls[0]).toEqual(['fdb_import_brokers', {}]);
@@ -69,13 +72,15 @@ describe('[job-cycle] prepare', () => {
 
   it('stops at the numbers it was given, and passes on which brokers', async () => {
     const upstream = writingFor({ letters: 2_000, forms: 2_000 });
+    // Nothing waits, so nothing can be taken out.
+    upstream.edit((state) => Object.assign(state, { requests: {}, mail: [] }));
     expect(
       await upstream.gateway.prepare(
         person,
-        { brokers: 'people-search', letters: 700, forms: 500 },
+        { brokers: 'people-search', workContacts: false, letters: 700, forms: 500 },
         NEVER_STOPS,
       ),
-    ).toEqual({ letters: 700, forms: 500, reminders: 0 });
+    ).toEqual({ letters: 700, forms: 500, reminders: 0, takenOut: 0 });
     const type = 'people-search';
     expect(callsOf(upstream, 'fdb_write_letters')).toEqual([
       { limit: '500', type },
@@ -92,7 +97,11 @@ describe('[job-cycle] prepare', () => {
   ])('starts nothing for a number that is none: %o', async (wrong) => {
     const upstream = writingFor({ letters: 1, forms: 1 });
     await expect(
-      upstream.gateway.prepare(person, { brokers: 'all', ...wrong }, NEVER_STOPS),
+      upstream.gateway.prepare(
+        person,
+        { brokers: 'all', workContacts: false, ...wrong },
+        NEVER_STOPS,
+      ),
     ).rejects.toMatchObject({ name: 'UpstreamError', problem: 'refused' });
     expect(upstream.jobs).toBe(0);
   });
@@ -106,7 +115,7 @@ describe('[job-cycle] prepare', () => {
     async (tool, brokers) => {
       const upstream = writingFor(brokers);
       const error = await failureOf(
-        upstream.gateway.prepare(person, { brokers: 'all' }, NEVER_STOPS),
+        upstream.gateway.prepare(person, { brokers: 'all', workContacts: false }, NEVER_STOPS),
       );
       expect(error).toMatchObject({
         name: 'UpstreamError',
@@ -119,6 +128,9 @@ describe('[job-cycle] prepare', () => {
 
   it.each<readonly [string, wrong: unknown]>([
     ['fdb_import_brokers', 'MARKER'],
+    ['fdb_business', { written_to: 'MARKER' }],
+    // With the switch off, this is not what it was told.
+    ['fdb_business', { written_to: true }],
     ['fdb_write_letters', { letters: 'MARKER' }],
     ['fdb_forms', { forms: [{ broker: 'MARKER' }] }],
     ['fdb_chase', { reminders: undefined }],
@@ -130,7 +142,7 @@ describe('[job-cycle] prepare', () => {
       [tool]: answers(wrong),
     });
     const error = await failureOf(
-      upstream.gateway.prepare(person, { brokers: 'all' }, NEVER_STOPS),
+      upstream.gateway.prepare(person, { brokers: 'all', workContacts: false }, NEVER_STOPS),
     );
     expect(error).toMatchObject({ name: 'UpstreamError', problem: 'not-finished' });
     expect(String(error)).toContain(tool);
@@ -142,7 +154,7 @@ describe('[job-cycle] prepare', () => {
       fdb_import_brokers: says("It failed: [Errno 28] No space left on device: '/MARKER'"),
     });
     const error = await failureOf(
-      upstream.gateway.prepare(person, { brokers: 'all' }, NEVER_STOPS),
+      upstream.gateway.prepare(person, { brokers: 'all', workContacts: false }, NEVER_STOPS),
     );
     expect(error).toMatchObject({ problem: 'disk' });
     expect(String(error)).not.toContain('MARKER');
@@ -152,7 +164,7 @@ describe('[job-cycle] prepare', () => {
 
 describe('[contract-tests] prepare when the public registry does not answer', () => {
   const MINUTE = 60_000;
-  const EVERYONE = { brokers: 'all' } as const;
+  const EVERYONE = { brokers: 'all', workContacts: false } as const;
   const namesOf = ({ calls }: ScriptedUpstream): string[] => calls.map(([tool]) => tool);
   const SILENT = { fdb_import_brokers: stopped('timeout') };
 
@@ -162,12 +174,14 @@ describe('[contract-tests] prepare when the public registry does not answer', ()
       letters: 3,
       forms: 2,
       reminders: 0,
+      takenOut: 0,
     });
     expect(upstream.jobs).toBe(2);
     expect(namesOf(upstream)).toEqual([
       'fdb_import_brokers',
       // Brings a list from before an update up to date, for which upstream has to ask as well.
       'fdb_status',
+      'fdb_business',
       'fdb_write_letters',
       'fdb_forms',
       'fdb_chase',

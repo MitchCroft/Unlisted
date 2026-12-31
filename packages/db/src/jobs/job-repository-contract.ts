@@ -138,7 +138,7 @@ export function describeJobRepositoryContract(
     });
 
     it('starts a job once, whoever asks', async () => {
-      const job = newJob('job-1', ann, { arguments: { brokers: 'all', atMostLetters: 20 } });
+      const job = newJob('job-1', ann, { arguments: { atMostForms: 5, atMostLetters: 20 } });
       await add(job);
       expect(await jobs.claimNext(next())).toEqual({
         ...job,

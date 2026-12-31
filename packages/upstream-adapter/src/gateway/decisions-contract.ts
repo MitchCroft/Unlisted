@@ -37,7 +37,11 @@ async function answerAndReminder(
   await harness.letterWent(asked.ref);
   await harness.brokerAsksFor('an ID', asked.ref);
   harness.waitingTimeIsOver();
-  await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+  await gateway.prepare(
+    person,
+    { brokers: 'all', workContacts: false, letters: 0, forms: 0 },
+    NEVER_STOPS,
+  );
   const [answer, reminder, first, ...more] = (await gateway.readRecord(person)).waiting;
   if (!answer || !reminder || !first || more.length > 0) throw new Error('Expected 3 letters');
   expect([answer.kind, reminder.kind, first.kind]).toEqual(['answer', 'reminder', 'first-letter']);
@@ -49,7 +53,11 @@ async function answerAndReminder(
 async function formsOf(harness: GatewayHarness, forms: number): Promise<WaitingForm[]> {
   const { gateway, person, publishBrokerList } = harness;
   publishBrokerList();
-  await gateway.prepare(person, { brokers: 'all', letters: 0, forms }, NEVER_STOPS);
+  await gateway.prepare(
+    person,
+    { brokers: 'all', workContacts: false, letters: 0, forms },
+    NEVER_STOPS,
+  );
   const listed = await gateway.listForms(person, NEVER_STOPS);
   expect(listed).toHaveLength(forms);
   return [...listed];

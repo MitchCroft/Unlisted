@@ -10,7 +10,7 @@ import {
 } from './version-checked-gateway.js';
 
 const person = 'p1' as PersonId;
-const all = { brokers: 'all' } as const;
+const all = { brokers: 'all', workContacts: false } as const;
 
 function installed(version: string | undefined): InstalledVersionReader {
   return { read: () => Promise.resolve(version) };

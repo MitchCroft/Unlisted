@@ -5,7 +5,7 @@ import {
   type PersonId,
   type UpstreamGateway,
 } from '@unlisted/core';
-import { HELD } from '@unlisted/testing';
+import { EVERY_BROKER, HELD } from '@unlisted/testing';
 
 const ref = asRequestRef('req-00000000');
 const server = { host: 'mail.example.org', port: 465, security: 'ssl' } as const;
@@ -27,7 +27,8 @@ const CALLS: Readonly<Record<keyof UpstreamGateway, Call>> = {
       { name: 'Zoë', email: 'zoe@example.org', place: 'australia' },
       stop,
     ),
-  prepare: (gateway, personId, { stop }) => gateway.prepare(personId, { brokers: 'all' }, stop),
+  prepare: (gateway, personId, { stop }) =>
+    gateway.prepare(personId, { brokers: 'all', workContacts: false }, stop),
   setAside: (gateway, personId, { stop }) =>
     gateway.setAside(personId, { ref, formText: '' }, stop),
   markSent: (gateway, personId, { stop }) =>
@@ -37,7 +38,12 @@ const CALLS: Readonly<Record<keyof UpstreamGateway, Call>> = {
   addReply: (gateway, personId, { stop }) =>
     gateway.addReply(personId, { ref, text: 'Dear Zoë' }, stop),
   sendQueued: (gateway, personId, hold) =>
-    gateway.sendQueued(personId, MAILBOX, { approved: [], acceptFirstLetterWarning: true }, hold),
+    gateway.sendQueued(
+      personId,
+      MAILBOX,
+      { approved: [], acceptFirstLetterWarning: true, chosen: EVERY_BROKER },
+      hold,
+    ),
   readReplies: (gateway, personId, hold) => gateway.readReplies(personId, MAILBOX, hold),
   readRecord: (gateway, personId) => gateway.readRecord(personId),
 };

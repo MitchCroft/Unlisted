@@ -1,5 +1,5 @@
 import type { SendOptions, SendResult, UpstreamRecord, WaitingLetter } from '@unlisted/core';
-import { HELD, heldUntil, NEVER_STOPS } from '@unlisted/testing';
+import { EVERY_BROKER, HELD, heldUntil, NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import {
   requestIn,
@@ -25,7 +25,7 @@ const send = (
   gateway.sendQueued(
     person,
     mailbox(),
-    { approved, acceptFirstLetterWarning: true, ...more },
+    { approved, acceptFirstLetterWarning: true, chosen: EVERY_BROKER, ...more },
     hold,
   );
 
@@ -108,7 +108,9 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       const approved = await answerAndLetter(harness);
       const before = await gateway.readRecord(person);
 
-      expect(await send(harness, approved, { acceptFirstLetterWarning: false })).toEqual({
+      expect(
+        await send(harness, approved, { acceptFirstLetterWarning: false, chosen: EVERY_BROKER }),
+      ).toEqual({
         ...NOTHING_WENT,
         heldForConsent: 1,
         mayHaveGone: 'none',
@@ -123,7 +125,9 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       const [answer, letter] = await answerAndLetter(harness);
       await harness.letterWent(letter.ref);
 
-      expect(await send(harness, [answer], { acceptFirstLetterWarning: false })).toMatchObject({
+      expect(
+        await send(harness, [answer], { acceptFirstLetterWarning: false, chosen: EVERY_BROKER }),
+      ).toMatchObject({
         sent: [{ ref: answer.ref, followUp: 'answer-wants_id' }],
         heldForConsent: 0,
       });
@@ -137,7 +141,7 @@ export function describeSendContract(create: CreateGatewayHarness): void {
         gateway.sendQueued(
           newPerson,
           mailbox(),
-          { approved: [], acceptFirstLetterWarning: true },
+          { approved: [], acceptFirstLetterWarning: true, chosen: EVERY_BROKER },
           HELD,
         ),
       ).rejects.toMatchObject({ problem: 'refused' });
@@ -380,7 +384,11 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       const { gateway, person } = harness;
       const [answer, letter] = await answerAndLetter(harness);
       harness.waitingTimeIsOver();
-      await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+      await gateway.prepare(
+        person,
+        { brokers: 'all', workContacts: false, letters: 0, forms: 0 },
+        NEVER_STOPS,
+      );
       const { waiting } = await gateway.readRecord(person);
       expect(waiting).toMatchObject([
         answer,

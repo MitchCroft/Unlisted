@@ -40,6 +40,9 @@ export const says =
   (reason: string): Answers =>
   () => ({ ok: false, reason });
 
+/** What upstream says to a choice when a test does not say otherwise. */
+const DOES_AS_TOLD: Answers = ({ on }) => ({ ok: true, value: { written_to: on === 'yes' } });
+
 /** The real gateway on a recorded folder, with answers that a test writes in place of upstream. */
 export class ScriptedUpstream {
   readonly calls: [tool: string, args: ToolArguments][] = [];
@@ -58,6 +61,11 @@ export class ScriptedUpstream {
   readonly gateway: SubprocessUpstreamGateway;
   readonly parts: GatewayParts;
   private readonly file: string;
+
+  /** The names of the tools that were called. */
+  get toolsCalled(): string[] {
+    return this.calls.map(([tool]) => tool);
+  }
 
   constructor(
     cleanUp: (remove: () => void) => void,
@@ -132,7 +140,8 @@ export class ScriptedUpstream {
   ): ToolResult | Promise<ToolResult> {
     this.calls.push([tool, args]);
     this.timeouts.set(tool, options?.timeoutMs);
-    return this.tools[tool]?.(args, this) ?? { ok: true, value: {} };
+    const tools = { fdb_business: DOES_AS_TOLD, ...this.tools };
+    return tools[tool]?.(args, this) ?? { ok: true, value: {} };
   }
 }
 
