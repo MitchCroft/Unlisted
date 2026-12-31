@@ -96,6 +96,7 @@ describe('[mail-presets] the settings of a preset', () => {
     const { appPassword } = find('gmail');
     expect(appPassword?.link).toMatch(/^https:\/\/myaccount\.google\.com\//);
     expect(appPassword?.steps.length).toBeGreaterThan(2);
+    expect(appPassword?.steps[appPassword.stepWithLink]).toContain('Open the app passwords page');
   });
 });
 
