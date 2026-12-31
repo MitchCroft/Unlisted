@@ -6,8 +6,9 @@ import {
   type WaitingLetter,
 } from '@unlisted/core';
 import { A_CONSENT, HELD, heldUntil, takeBack } from '@unlisted/testing';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { UpstreamMcpError } from '../mcp/index.js';
+import { MailStop } from './failures.js';
 import { MAILBOX } from './every-method.test-helper.js';
 import { answers, failureOf, person, ScriptedUpstream } from './scripted-upstream.test-helper.js';
 import {
@@ -19,6 +20,7 @@ import {
   writeReminders,
   type Taken,
 } from './send-scripted.test-helper.js';
+import { SendWatch } from './send-watch.js';
 
 // The app looks at the record while a call sends, and can end the call in the pause between two letters.
 // Time only passes in those pauses here. live-upstream.test.ts and mail-live-upstream.test.ts show the
@@ -290,27 +292,29 @@ describe('[failure-contract] a stop that misses the pause between two letters', 
     });
   });
 
-  it('tells what upstream did after that when the system did not let the interrupt out', async () => {
-    let mostTried = 21;
-    const { scripted, letters, tried } = await reminders(20, (at) => {
-      // It ends for a reason of its own, in the middle of a letter.
-      if (at === mostTried) throw new UpstreamMcpError('stopped', 'Upstream stopped');
-      return refusesAfterOne(at);
-    });
-    scripted.refusesSignals = true;
-    mostTried = 6;
-    const ids = letters.map(idOf);
-    expect(await send(scripted)).toEqual({
-      ...NOTHING_WENT,
-      sent: ids.slice(0, 1),
-      bounced: ids.slice(1, 5),
-      doubtfulBounces: ids.slice(1, 5),
-      stopped: 'addresses-refused',
-      mayHaveGone: 'one',
-      stoppedAt: ids[5],
-    });
-    expect(tried).toHaveLength(6);
-  });
+  // The first of them ends with the record as it was at the interrupt.
+  it.each([4, 6])(
+    'says that the letter may have gone that upstream was at when the system did not let the interrupt out, letter %i',
+    async (endsAt) => {
+      const { scripted, letters, tried } = await reminders(20, (at) => {
+        // It ends for a reason of its own, in the middle of a letter.
+        if (at === endsAt) throw new UpstreamMcpError('stopped', 'Upstream stopped');
+        return refusesAfterOne(at);
+      });
+      scripted.refusesSignals = true;
+      const ids = letters.map(idOf);
+      expect(await send(scripted)).toEqual({
+        ...NOTHING_WENT,
+        sent: ids.slice(0, 1),
+        bounced: ids.slice(1, endsAt - 1),
+        doubtfulBounces: ids.slice(1, endsAt - 1),
+        stopped: 'addresses-refused',
+        mayHaveGone: 'one',
+        stoppedAt: ids[endsAt - 1],
+      });
+      expect(tried).toHaveLength(endsAt);
+    },
+  );
 
   it('is not taken for a pause when the record changes without a letter', async () => {
     let isChanged = false;
@@ -325,6 +329,55 @@ describe('[failure-contract] a stop that misses the pause between two letters', 
     });
     expect(isChanged).toBe(true);
     expect(tried).toHaveLength(3);
+  });
+
+  it('counts the pause from before each look, however long that takes', async () => {
+    const { home, timers, edit } = new ScriptedUpstream(onTestFinished);
+    let told = 0;
+    /** How late it is after a look at the clock. */
+    let [late, takes] = [0, 0];
+    const interrupted: number[] = [];
+    const now = (): number => {
+      const at = timers.now() + late;
+      late += takes;
+      return at;
+    };
+    const watch = new SendWatch({
+      home,
+      timers: { now, after: (milliseconds, callback) => timers.after(milliseconds, callback) },
+      consent: { whyNot: () => Promise.resolve(undefined) },
+      soFar: () => ({
+        told,
+        isThrough: false,
+        why: new MailStop({ stopped: 'addresses-refused', reason: 'synthetic' }),
+      }),
+      interrupt: () => interrupted.push(now()) > 0,
+    });
+    onTestFinished(() => {
+      watch.end();
+    });
+    const look = async (): Promise<void> => {
+      await timers.advance(100);
+      await vi.waitFor(() => {
+        expect(timers.count + interrupted.length).toBeGreaterThan(0);
+      });
+    };
+    const letterIsDone = (): void => {
+      told += 1;
+      edit((state) => Object.assign(state, { lists: told }));
+    };
+    await look();
+    takes = 1_600;
+    await look();
+    takes = 0;
+    // At any moment since the last look began, so this pause can be nearly over.
+    letterIsDone();
+    await look();
+    expect(interrupted).toEqual([]);
+    letterIsDone();
+    await look();
+    expect(interrupted).toEqual([2_000]);
+    expect(timers.count).toBe(0);
   });
 
   it('looks no more once the call is over, whatever ended it', async () => {
@@ -498,6 +551,29 @@ describe('[consent] a consent that ends while letters go out', () => {
       stopped: 'addresses-refused',
       mayHaveGone: 'none',
     });
+  });
+
+  it('does not forget why it has to stop when it was too late for one pause, whatever comes after that', async () => {
+    let saved = '';
+    let agrees: () => void = () => undefined;
+    const { scripted, tried } = await reminders(
+      20,
+      (at) => (at <= 2 ? 'no such address' : 'taken'),
+      (passed, { length }) => {
+        if (length !== 2) return;
+        if (passed === 0) saved = scripted.replaceRecord('');
+        if (passed === PAUSE_MS - 400) scripted.replaceRecord(saved);
+        if (passed === PAUSE_MS - 200) agrees();
+      },
+    );
+    const find = scripted.people.find.bind(scripted.people);
+    scripted.people.find = async (id) => {
+      if (tried.length === 1) await new Promise<void>((resolve) => (agrees = resolve));
+      return find(id);
+    };
+    const result = await send(scripted, { sendAllTheSame: true });
+    expect(result).toMatchObject({ stopped: 'addresses-refused', mayHaveGone: 'none' });
+    expect([result.bounced.length, result.sent.length]).toEqual([2, 1]);
   });
 
   it('stops nothing when every letter went by then', async () => {
