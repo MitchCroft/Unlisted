@@ -1,0 +1,43 @@
+import type { StartCheckPoint } from '@unlisted/core';
+
+const nameOf = {
+  address: 'The address',
+  data: 'The place for the data',
+  key: 'The key for passwords',
+  limits: 'The limits for the work in the background',
+} satisfies Record<StartCheckPoint['what'], string>;
+
+/** The check after the first start, in one place so that it can be translated. */
+export const texts = {
+  tab: 'The check',
+  what: 'what the check has found',
+  looking: 'Unlisted is looking at its settings. This can take a minute.',
+
+  ready: 'Everything is ready',
+  readyText: 'Unlisted has looked at its settings.',
+  weaker: 'Unlisted is ready',
+  weakerText: (count: number) =>
+    count === 1
+      ? 'It works, and one thing could be safer.'
+      : 'It works, and some things could be safer.',
+  wrong: (count: number) =>
+    count === 1 ? 'One thing is not right yet' : `${String(count)} things are not right yet`,
+  wrongText: (count: number) =>
+    `Put ${count === 1 ? 'it' : 'them'} right and look again. Your account is made.`,
+
+  nameOf,
+  address: (address: string) => `${address}. Links and sign-in use it.`,
+  data: 'Unlisted may write there, and nobody else may.',
+  keyOpens: 'It opens every saved mailbox password. Keep a copy of it apart from your backups.',
+  keyIsSet: 'It is set. Keep a copy of it apart from your backups.',
+  more: 'The troubleshooting page has more about each code.',
+
+  lookAgain: 'Look again',
+  lookingAgain: 'Looking…',
+  looked: 'Looked again just now.',
+  notAgain: 'Unlisted could not look again',
+  notAgainText: 'What you see here is from before.',
+  whatNow: 'What now?',
+  setUp: 'Set up my requests',
+  toRequests: 'Go to the requests',
+} as const;

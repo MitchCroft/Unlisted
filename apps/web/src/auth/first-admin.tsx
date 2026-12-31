@@ -8,6 +8,7 @@ import {
   type AccountField,
   type FieldProblem,
 } from '@unlisted/core';
+import { START_CHECK } from '../navigation/places.js';
 import { useSaving, useServer } from '../server/use-server.js';
 import { Button, Buttons, Checkbox, Command, Details, DoorSteps, TextField } from '../ui/index.js';
 import { DoorPage } from './door-page.js';
@@ -71,6 +72,8 @@ export function FirstAdmin(props: {
         body: { code: code.trim(), displayName: name, ...login },
       });
       if (sent.ok) {
+        // Whoever makes the first account sees the check next, also when they have to sign in once more.
+        window.history.replaceState(null, '', START_CHECK);
         const signedIn = await server.send(ROUTES.signIn, { body: login });
         await (signedIn.ok ? props.onSignedIn(email) : props.onMade(email));
         return undefined;

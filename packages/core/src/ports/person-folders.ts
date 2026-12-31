@@ -16,6 +16,11 @@ export interface PersonFolders {
    */
   setUp(): Promise<void>;
   /**
+   * Looks whether the folder that all the others go in is there, can be changed by the app, and by nobody
+   * else. It makes nothing, and asks the database nothing. Refuses as `open` does.
+   */
+  check(): Promise<void>;
+  /**
    * Makes the folder of a new person, who must be saved in the database by then, and records that
    * there is one. Refuses a person who had one before, also when it is gone. After any other failure,
    * or a call that was cut off, call it again: it goes on from there.

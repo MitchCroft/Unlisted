@@ -117,6 +117,7 @@ import { KnownPlaces } from './people/known-places.js';
 import { PersonAnswers } from './people/person-answers.js';
 import { SetUpEnd } from './people/set-up-end.js';
 import { RequestAnswers, type HoldOf } from './requests/request-answers.js';
+import { StartCheck } from './start-check/start-check.js';
 import type { WebApp } from './web/read-web-app.js';
 import { createWritingHandlers } from './worker/job-handlers.js';
 import { JobStarts } from './worker/job-starts.js';
@@ -639,6 +640,25 @@ function composeMailboxTests(
     ...createMailboxTester({ mailServers, logger }),
     ...{ people, credentials, clock, logger },
     store: new CredentialStore(credentialRepository, secretBox, ids),
+  });
+}
+
+/** `worker` and `folders` are the ones of the jobs. */
+export function composeStartCheck(
+  { config, ids, logger, secretBox }: Container,
+  needs: {
+    readonly folders: PersonFolders;
+    readonly worker: Worker;
+    readonly repositories: Pick<Repositories, 'credentialRepository' | 'people'>;
+    readonly findJobLimits: (settings: JobSettings) => Promise<JobLimits>;
+  },
+): StartCheck {
+  const { findJobLimits, folders, repositories, worker } = needs;
+  const { credentialRepository, people } = repositories;
+  return new StartCheck({
+    ...{ config, folders, logger, people, worker },
+    mailboxes: new CredentialStore(credentialRepository, secretBox, ids),
+    findJobLimits: () => findJobLimits(config),
   });
 }
 

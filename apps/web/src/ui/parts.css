@@ -235,6 +235,35 @@ select.ui-input {
   color: var(--colour-bad);
   font-weight: 550;
 }
+.ui-checks {
+  margin-top: 18px;
+  border-bottom: 1px solid var(--colour-rule);
+}
+.ui-checks > li {
+  display: flex;
+  gap: 11px;
+  padding-block: 11px;
+  border-top: 1px solid var(--colour-rule);
+}
+.ui-checks > li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ui-checks p {
+  margin: 0;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+}
+.ui-checks .ui-icon {
+  color: var(--colour-accent);
+}
+.ui-checks > .ui-check-wrong > .ui-icon {
+  color: var(--colour-bad);
+}
+.ui-count {
+  margin-block: 10px;
+  font-weight: 600;
+}
 .ui-below {
   margin-top: 6px;
   color: var(--colour-text-quiet);
@@ -505,7 +534,8 @@ select.ui-input {
   padding-top: var(--space-4);
   border-top: 1px solid var(--colour-rule);
 }
-/* Right below a title there is nothing to divide it from. */
+/* Right below a title there is nothing to divide it from, and these have a line of their own. */
+.ui-checks + .ui-outcome:empty + .ui-section,
 .ui-title:not(:has(p)) + .ui-section {
   margin-top: var(--space-2);
   padding-top: 10px;

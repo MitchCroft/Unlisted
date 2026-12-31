@@ -415,7 +415,7 @@ Upstream's Australian letter relies on Australian Privacy Principle 7.6 (stop di
 ### 1. First run (admin)
 
 1. Open the app, enter the setup token from the container log, create the local admin.
-2. Set the public base URL, the data folder check and the encryption key check.
+2. See whether the settings are right: the public base URL, the data folder, the encryption key and, where something is wrong with them, the limits of the jobs. Each problem has its code. The app says only what it has looked at in that moment, and “Look again” looks at all of it anew. Somebody can go on while something is wrong, because everything but the letters still works. HTTPS belongs to the reverse proxy, so the app only says whether the address fits. Only an admin can see this page.
 3. Optionally add OIDC providers, a system mail sender and a default ntfy server.
 4. Invite users or enable auto-provisioning.
 
@@ -431,7 +431,7 @@ Upstream's Australian letter relies on Australian Privacy Principle 7.6 (stop di
 4. **Mailbox.** Choose or confirm the preset, follow the guide, press Test connection. Alternatively choose the manual send page. The server lets nobody finish the set-up without one of the two.
 5. **Choose brokers.** Default to a small starting set, likely people-search sites, with an option for all. Explain the trade-off: a letter tells a broker who the person is, and some brokers hold nothing until they get one. Per-broker exclusion is available, and two optional classes are explained here and off by default: sellers of work contact details, and platform entries such as social media and shops. Choosing all brokers, or the sellers of work contact details, lets more companies get the name and address. So the screen says how many more, and saves the choice only after a yes from the owner of the person. That is no new consent, and going back to fewer needs no yes. After a move to another place both start again with the fewest, and the screen says so and asks again ([decision 0010](architecture/decisions/0010-people-and-consent.md)). Letters that wait for companies that are not chosen any more are taken out the next time that letters are prepared, and the screen says how many. For non-US jurisdictions, state that many listed brokers may not be bound by local law and show how many local brokers upstream already lists for their place.
 6. **Review mode and alerts.** Default: review every batch. Pick alert channels.
-7. **First run.** Finishing the set-up queues a `prepare` job, once, and the app shows progress.
+7. **First run.** Finishing the set-up queues a `prepare` job, once, and the app shows progress: how many letters are written so far. Nobody knows the total before the end ([why](research/upstream-findings.md#leaving-out-marking-as-sent-and-forms)), so the app shows none.
 
 ### 3. Job cycle
 

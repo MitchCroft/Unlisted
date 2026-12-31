@@ -26,7 +26,7 @@ export interface WorkerParts {
  * that started it. Call `setUp` once the database is open, and then `start`.
  */
 export class Worker {
-  private canStart = false;
+  private isReady = false;
 
   constructor(private readonly parts: WorkerParts) {}
 
@@ -53,12 +53,17 @@ export class Worker {
       return;
     }
     await newFolders.makeMissing();
-    this.canStart = true;
+    this.isReady = true;
+  }
+
+  /** Whether jobs can start. When `setUp` found something wrong, that stays so until the next start of the app. */
+  get hasSetUp(): boolean {
+    return this.isReady;
   }
 
   /** Starts no job unless `setUp` has found all that it needs. */
   start(): void {
-    if (!this.canStart) return;
+    if (!this.isReady) return;
     this.parts.upToDate.start();
     this.parts.runner.start();
   }

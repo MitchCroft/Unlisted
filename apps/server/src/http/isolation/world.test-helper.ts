@@ -17,6 +17,7 @@ import { buildApp } from '../../app.js';
 import {
   RandomUuidGenerator,
   compose,
+  composeStartCheck,
   composeWorker,
   jobAdaptersFor,
   openRepositories,
@@ -197,7 +198,7 @@ async function openServer(
   });
   // A connection of its own, so that it sees everything, whatever the app says.
   const database = await openSqlite(folder);
-  const { onHold } = composeWorker({
+  const { onHold, worker } = composeWorker({
     ...options,
     access: container.access,
     lettersSoFar: container.lettersSoFar,
@@ -214,7 +215,11 @@ async function openServer(
       reader: new FakeReplyTextReader(),
     }),
   });
-  const app = buildApp(container, { onHold });
+  const startCheck = composeStartCheck(container, {
+    ...{ folders, worker, repositories },
+    findJobLimits: () => Promise.resolve({ kind: 'full' }),
+  });
+  const app = buildApp(container, { onHold, startCheck });
   addRoutes(app, { container, repositories, database });
   await app.ready();
   return {

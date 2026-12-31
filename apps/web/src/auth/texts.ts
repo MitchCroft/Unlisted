@@ -52,7 +52,7 @@ export const texts = {
 
   // The first admin
   firstStart: 'Making an admin',
-  steps: ['The code', 'Your account'],
+  steps: ['The code', 'Your account', 'The check'],
   welcome: 'Welcome to Unlisted',
   welcomeText:
     'No admin has a password yet. To make sure that this Unlisted is yours, enter the code from its log.',

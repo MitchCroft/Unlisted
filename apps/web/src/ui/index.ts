@@ -1,5 +1,6 @@
 export * from './app-link.js';
 export * from './button.js';
+export * from './checks.js';
 export * from './choice.js';
 export * from './data-table.js';
 export * from './dialog.js';

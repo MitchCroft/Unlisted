@@ -76,6 +76,10 @@ export class FakePersonFolders implements PersonFolders {
     this.place.isSetUp = true;
   }
 
+  check(): Promise<void> {
+    return this.place.isSetUp ? Promise.resolve() : Promise.reject(noData());
+  }
+
   async create(personId: PersonId): Promise<void> {
     if ((await this.statusOf(personId)) === 'made') {
       throw new PersonFolderError('already-made', 'The person had a folder before', 'this-person');
