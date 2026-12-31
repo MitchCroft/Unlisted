@@ -1684,35 +1684,47 @@ describe.skipIf(serverUrl === undefined)('[logging] [error-codes] a start that h
     },
   );
 
-  it('says that another start is not finished, and goes on when it is', async () => {
-    await withServerDatabase(async (connect, url) => {
-      let finish = (): void => undefined;
-      const other = connect().exclusively(() => new Promise<void>((resolve) => (finish = resolve)));
-      const logger = new RecordingLogger();
-      const timers = new FakeTimers();
-      const starting = openDatabase({ url, ...APP, timers, logger });
-      const { db } = connect();
-      const waitingForLock = db
-        .select({ pid: sql`pid` })
-        .from(sql`pg_locks`)
-        .where(sql`locktype = 'advisory' and not granted`);
-      try {
-        await expect.poll(async () => (await waitingForLock).length).toBe(1);
-        await timers.advance(LONG);
-      } finally {
-        finish();
-        await other;
-      }
-      await (await starting).close();
-      expect(logger.entries).toEqual([
-        {
-          level: 'warn',
-          message: expect.stringContaining('It waits for its turn') as string,
-          fields: { problemCode: 'START-24' },
-        },
-      ]);
-    });
-  });
+  it(
+    'says that another start is not finished, and goes on when it is',
+    { timeout: 30_000 },
+    async () => {
+      await withServerDatabase(async (connect, url) => {
+        let finish = (): void => undefined;
+        let other: Promise<void> = Promise.resolve();
+        // The other one has its turn before this start begins.
+        await new Promise<void>((resolve, reject) => {
+          other = connect().exclusively(() => {
+            resolve();
+            return new Promise<void>((done) => (finish = done));
+          });
+          other.catch(reject);
+        });
+        const logger = new RecordingLogger();
+        const timers = new FakeTimers();
+        const starting = openDatabase({ url, ...APP, timers, logger });
+        const { db } = connect();
+        const waitingForLock = db
+          .select({ pid: sql`pid` })
+          .from(sql`pg_locks`)
+          .where(sql`locktype = 'advisory' and not granted`);
+        try {
+          await expect.poll(async () => (await waitingForLock).length, { timeout: 20_000 }).toBe(1);
+          await timers.advance(LONG);
+        } finally {
+          finish();
+          await other;
+        }
+        await (await starting).close();
+        expect(logger.entries).toEqual([
+          {
+            level: 'warn',
+            message: expect.stringContaining('It waits for its turn') as string,
+            fields: { problemCode: 'START-24' },
+          },
+        ]);
+      });
+    },
+  );
 });
 
 describe.skipIf(serverUrl === undefined)('[database-version] a server with another level', () => {

@@ -55,6 +55,15 @@ describe
         expect(letter).toContain('Full legal name: Zoë\n');
       });
 
+      it('accepts a profile without a city, and the letter then leaves it out without a word', async (test) => {
+        const place = { place: 'australia', country: 'Australia' };
+        const letter = await letterFor(test, { ...place, region: 'Tasmania' });
+        expect(letter).toContain('Location (no street address): Tasmania, Australia\n');
+        const nowhere = await letterFor(test, { place: 'australia' });
+        expect(nowhere).toContain('Full legal name: ');
+        expect(nowhere).not.toContain('Location');
+      });
+
       it('refuses Hong Kong as the country if another place is chosen', async (test) => {
         const person = await Person.create(upstream, test.onTestFinished);
         const refusal = await person.refusal('fdb_setup', {

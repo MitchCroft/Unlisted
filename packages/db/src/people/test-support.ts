@@ -39,7 +39,13 @@ export async function seedOwner(database: AppDatabase): Promise<void> {
 }
 
 export const named = (name: string): NewPersonInput => ({
-  profile: { name, email: 'requests@example.org', country: 'United Kingdom', place: 'uk' },
+  profile: {
+    name,
+    email: 'requests@example.org',
+    city: 'Leeds',
+    country: 'United Kingdom',
+    place: 'uk',
+  },
   consent: { givenFor: 'self', wording: `The text that ${name} saw` },
 });
 
