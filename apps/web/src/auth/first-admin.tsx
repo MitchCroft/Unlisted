@@ -1,5 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import {
+  LONGEST_SETUP_CODE,
   ROUTES,
   Secret,
   checkNewLogin,
@@ -21,7 +22,7 @@ type Errors = Readonly<Partial<Record<AccountField, string>>>;
  * together with the account, so a wrong one shows at the end, and leads back to the first step.
  */
 export function FirstAdmin(props: {
-  readonly onSignedIn: () => Promise<void>;
+  readonly onSignedIn: (email: string) => Promise<void>;
   /** The account is there, and signing in did not work. */
   readonly onMade: (email: string) => Promise<void>;
   /** There is an admin already. */
@@ -42,9 +43,12 @@ export function FirstAdmin(props: {
   const aside = <DoorSteps name={texts.firstStart} steps={texts.steps} current={step} />;
 
   const goOn = () => {
-    const isEmpty = code.trim() === '';
-    setCodeError(isEmpty ? { text: texts.noCode } : undefined);
-    if (!isEmpty) setStep(1);
+    const typed = code.trim();
+    // The server would not even look at one that is too long, such as the whole line of the log.
+    const isTooLong = Array.from(typed).length > LONGEST_SETUP_CODE;
+    const wrong = typed === '' ? texts.noCode : isTooLong ? texts.wrongCode : undefined;
+    setCodeError(wrong === undefined ? undefined : { text: wrong });
+    if (wrong === undefined) setStep(1);
   };
   const backToCode = () => {
     setNo(undefined);
@@ -68,15 +72,16 @@ export function FirstAdmin(props: {
       });
       if (sent.ok) {
         const signedIn = await server.send(ROUTES.signIn, { body: login });
-        await (signedIn.ok ? props.onSignedIn() : props.onMade(email));
+        await (signedIn.ok ? props.onSignedIn(email) : props.onMade(email));
         return undefined;
       }
       const { reason, problems = [] } = sent.error ?? {};
+      const wrongFields = errorsFrom(problems);
       if (reason === 'nothing-to-set-up') await props.onTaken();
       else if (reason === 'wrong-code' || problems.some(({ field }) => field === 'code')) {
         setCodeError({ text: texts.wrongCode });
         setStep(0);
-      } else if (problems.length > 0) setErrors(errorsFrom(problems));
+      } else if (Object.keys(wrongFields).length > 0) setErrors(wrongFields);
       else setNo(sent);
       return undefined;
     });
@@ -119,7 +124,7 @@ export function FirstAdmin(props: {
   }
   return (
     <DoorPage key="account" title={texts.account} lead={texts.yourAccountText} aside={aside}>
-      {no === undefined ? null : <Refusal no={no} />}
+      {no === undefined ? null : <Refusal no={no} signingIn={false} />}
       <form
         ref={form}
         method="post"

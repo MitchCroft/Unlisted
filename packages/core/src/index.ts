@@ -13,6 +13,7 @@ export * from './mail/mail-password.js';
 export * from './mail/mail-presets.js';
 export * from './mail/mail-server-check.js';
 export * from './mail/mail-settings.js';
+export { isSameMachine } from './mail/server-name.js';
 export * from './network/public-address.js';
 export * from './notify/index.js';
 export * from './people/index.js';

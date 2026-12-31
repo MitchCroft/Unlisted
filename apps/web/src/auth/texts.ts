@@ -44,18 +44,21 @@ export const texts = {
   notSafe: 'This address is not safe for a password',
   notSafeText: (address: string) =>
     `You are at ${address}, without encryption, so others in the network could read what you type. Open Unlisted at its own address. It begins with https://.`,
+  needsHttpsText: (address: string) =>
+    `You are at ${address}. Unlisted takes a password only at its own address. It begins with https://.`,
   notSafeAsk: 'If you do not know it, ask your admin. It is what they set as BASE_URL.',
   noAccess: 'You do not have access',
   noAccessText: 'Your sign-in worked, but this account may not use Unlisted. Ask your admin.',
 
   // The first admin
-  firstStart: 'First start',
+  firstStart: 'Making an admin',
   steps: ['The code', 'Your account'],
   welcome: 'Welcome to Unlisted',
-  welcomeText: 'It was just installed. To make sure that it is yours, enter the code from its log.',
+  welcomeText:
+    'No admin has a password yet. To make sure that this Unlisted is yours, enter the code from its log.',
   code: 'Code',
   codeHint:
-    'Unlisted writes it into its log at each start, until there is an admin. It works once.',
+    'Unlisted writes it into its log at each start, until an admin has a password. It works once.',
   noCode: 'Enter the code from the log.',
   wrongCode: 'This is not the code. Copy it again from the newest start in the log.',
   where: 'Where to find it',
@@ -64,8 +67,7 @@ export const texts = {
   whereLast: 'Look for setupCode. If it is there more than once, the last one counts.',
   whereChosen: 'If you set SETUP_TOKEN yourself, the code is what you chose.',
   goOn: 'Go on',
-  yourAccountText:
-    'It is the first one, so it looks after this Unlisted: it is the one that sees when something is wrong.',
+  yourAccountText: 'It looks after this Unlisted: it is the one that sees when something is wrong.',
   name: 'Your name',
   nameHint: 'Shown to people you share with. It is in no letter.',
   emailHint: 'You sign in with it.',

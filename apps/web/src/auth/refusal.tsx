@@ -7,8 +7,13 @@ import { texts } from './texts.js';
 export type No = Extract<Sent<unknown>, { ok: false }>;
 
 /** Why the server did not let somebody in, in words for them. The sentences in the answer are for programs. */
-export function Refusal({ no }: { readonly no: No }): ReactElement {
-  const said = no.error === undefined ? undefined : explain(no.error);
+export function Refusal(props: {
+  readonly no: No;
+  /** Somebody signed in with an account. Otherwise there is none yet that anything could be wrong with. */
+  readonly signingIn: boolean;
+}): ReactElement {
+  const { no, signingIn } = props;
+  const said = no.error === undefined ? undefined : explain(no.error, signingIn);
   if (said === undefined) return <Problem failure={no.failure} />;
   const { title, text, code } = said;
   return (
@@ -23,12 +28,13 @@ export function Refusal({ no }: { readonly no: No }): ReactElement {
 
 function explain(
   error: ErrorAnswer,
+  signingIn: boolean,
 ): { readonly title: string; readonly text: string; readonly code?: string } | undefined {
   const { statusCode, reason, problemCode } = error;
   if (reason === 'wait') return tooMany(minutesOf(error.details.seconds));
   if (statusCode === 429) return tooMany(texts.someMinutes);
   // The server gives a 400 for what is too long to be right.
-  if (reason === 'wrong-login' || statusCode === 400) {
+  if (signingIn && (reason === 'wrong-login' || statusCode === 400)) {
     return { title: texts.wrong, text: texts.wrongText };
   }
   if (problemCode === 'ADDRESS-01') {

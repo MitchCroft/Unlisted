@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { ROUTES, type Door as AboutTheDoor } from '@unlisted/core';
+import { ROUTES, isSameMachine, type Door as AboutTheDoor } from '@unlisted/core';
 import { useAnswer, type Again } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import { DoorFrame, Note } from '../ui/index.js';
@@ -39,8 +39,13 @@ function OpenDoor(
   const [first, setFirst] = useState<{ readonly why: 'made' | 'taken'; readonly email?: string }>();
 
   if (door.needsHttps && window.location.protocol === 'http:') {
+    const { origin, hostname } = window.location;
+    // What goes to this computer itself is in no network. The server takes no password there all the same.
+    const [title, lead] = isSameMachine(hostname.replace(/^\[|\]$/g, ''))
+      ? [texts.elsewhere, texts.needsHttpsText(origin)]
+      : [texts.notSafe, texts.notSafeText(origin)];
     return (
-      <DoorPage title={texts.notSafe} lead={texts.notSafeText(window.location.origin)}>
+      <DoorPage title={title} lead={lead}>
         <p>{texts.notSafeAsk}</p>
       </DoorPage>
     );
@@ -50,7 +55,11 @@ function OpenDoor(
   if (door.needsFirstAdmin && first === undefined) {
     return (
       <FirstAdmin
-        onSignedIn={onSignedIn}
+        onSignedIn={async (email) => {
+          await onSignedIn();
+          // Still here if the browser has kept nothing. The account is there, whatever `door` said before.
+          setFirst({ why: 'made', email });
+        }}
         onMade={async (email) => {
           setFirst({ why: 'made', email });
           await askAgain();
