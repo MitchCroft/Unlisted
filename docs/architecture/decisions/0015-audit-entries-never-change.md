@@ -39,7 +39,7 @@ The ids of the entry, the person and the account must have the form of the app's
 
 So nothing that somebody typed fits anywhere, also not a first name or a password in small letters, which look like a fixed word. The error repeats none of it. What the check cannot know is whether an id or a number is the right one: the tests of each feature have to show that (#73, #164, #171, #178, #183).
 
-**A new action** gets a line in the list, in the pull request of the feature that writes it. The list has what the design names and what the issues of phase 1 ask for. Later ones, such as those of #354, #371 and #428, come with their features. An entry has at most 10 details, which a test checks. An action that was written once keeps its name, because old entries keep theirs. Reading an entry does not ask the list, so an entry from another version of the app can still be shown.
+**A new action** gets a line in the list, in the pull request of the feature that writes it. The list has what the design names and what the issues of phase 1 ask for, among them accounts that are added, disabled or enabled, new passwords, and who gave or took the admin's right to or from which account (#73). Later ones, such as those of #354, #371 and #428, come with their features. An entry has at most 10 details, which a test checks. None of them can be left out. So a refused login is one of two actions: `login-refused-to-account` names the account that was meant, and `login-refused` is for all others. Neither says who tried, because nobody knows. An action that was written once keeps its name, because old entries keep theirs. Reading an entry does not ask the list, so an entry from another version of the app can still be shown.
 
 **The time of an entry** comes from the clock of the app inside the repository. No caller can choose it.
 
@@ -77,7 +77,7 @@ A clock that jumps ahead finds the same two entries as before.
 
 **Consequences.**
 
-- Nothing writes or removes entries yet. The features do the first, and #423 the second.
+- Accounts and sign-ins write entries (#73), as soon as the app uses them (#74). The other features add theirs. Nothing removes entries yet: #423 does.
 - The number in an entry cannot grow. What is counted, such as repeated failed sign-ins (#73), gets its entry when the stretch of time is over. One entry for each try would let somebody who tries passwords fill the database.
 - Entries that somebody should not see any more, for example after a wrong use of a detail, can only be deleted.
 - An entry has about the same size whatever is in it, because the list limits its details.

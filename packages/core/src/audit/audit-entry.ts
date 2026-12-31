@@ -99,7 +99,7 @@ interface WhoAndWhom {
   readonly id: AuditEntryId;
   /** Whom it is about. Undefined when it is about nobody, such as a login. */
   readonly personId: PersonId | undefined;
-  /** Who did it. Undefined when that is not known, such as a login with a name that no account has. */
+  /** Who did it. Undefined when that is not known, such as for every refused login. */
   readonly accountId: AccountId | undefined;
 }
 
