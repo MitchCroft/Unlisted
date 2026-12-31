@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { cp, readFile, readdir, readlink } from 'node:fs/promises';
 import { join, relative } from 'node:path';
-import type { ReplyContent } from '@unlisted/core';
+import { lookAt, type ReplyContent } from '@unlisted/core';
+import { RecordingLogger } from '@unlisted/testing';
 import Database from 'better-sqlite3';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +13,7 @@ import {
   ann,
   ben,
   content,
+  daysLater,
   mail,
   reply,
 } from './replies/reply-repository-contract.js';
@@ -34,6 +36,7 @@ const contentWith = (marker: string, text: string): ReplyContent =>
 interface Setup {
   readonly path: string;
   readonly migrationsFolder: string;
+  readonly logger: RecordingLogger;
   readonly open: () => Promise<SqliteAppDatabase>;
   /** The files in the folder of the database, and in the folders below, that have this in their bytes. */
   readonly filesWith: (marker: string) => Promise<string[]>;
@@ -45,10 +48,12 @@ async function withDatabaseFile(run: (setup: Setup) => Promise<void>): Promise<v
     const path = join(data, 'unlisted.db');
     const migrationsFolder = join(folder, 'migrations');
     await cp(migrationsFolderFor('sqlite'), migrationsFolder, { recursive: true });
+    const logger = new RecordingLogger();
     await run({
       path,
       migrationsFolder,
-      open: () => openSqlite({ path, ...APP, migrationsFolder }),
+      logger,
+      open: () => openSqlite({ path, ...APP, migrationsFolder, logger }),
       filesWith: async (marker) => {
         const entries = await readdir(data, { recursive: true, withFileTypes: true });
         const files = entries
@@ -229,4 +234,167 @@ describe('[retention] deleted data in the files of a SQLite database', () => {
       });
     },
   );
+});
+
+/** Ann's replies are stored right before they are deleted, so that they are in the log of SQLite too. */
+async function withFreshReplies(
+  setup: Setup,
+  run: (database: SqliteAppDatabase) => Promise<void>,
+): Promise<void> {
+  await createWithReplies(setup);
+  const database = await setup.open();
+  try {
+    const added = Array.from({ length: 20 }, (_, number) =>
+      mail(reply(`new${String(number)}`, 'alpha', { content: contentWith(GONE, long(GONE)) })),
+    );
+    await createReplyRepository(database).add(ann, added);
+    expect(await setup.filesWith(GONE)).toEqual(['unlisted.db', 'unlisted.db-wal']);
+    setup.logger.entries.length = 0;
+    await run(database);
+  } finally {
+    await database.close();
+  }
+}
+
+const waitsFor = ({ db }: SqliteAppDatabase): unknown => db.get('PRAGMA busy_timeout');
+/** What the app sets when it opens the database. */
+const AS_BEFORE = { timeout: 5000 };
+
+describe('[retention] deleted texts while the app goes on', () => {
+  it.each<[string, (database: SqliteAppDatabase) => Promise<unknown>, unknown]>([
+    [
+      'nobody wants to keep them',
+      (database) => createReplyRepository(database).stopKeeping(ann, 100),
+      { stopped: true },
+    ],
+    [
+      'they are too old',
+      async (database) => {
+        const repository = createReplyRepository(database);
+        // Ben's are newer.
+        database.db
+          .update(replies)
+          .set({ storedAt: daysLater(200) })
+          .where(eq(replies.personId, ben))
+          .run();
+        // The first look only notes that they are old.
+        expect(await repository.removeOld(lookAt(daysLater(200), 100))).toBe(0);
+        return repository.removeOld(lookAt(daysLater(210), 100));
+      },
+      40,
+    ],
+  ])(
+    'are in no file any more as soon as they are deleted because %s',
+    async (_, remove, result) => {
+      await withDatabaseFile(async (setup) => {
+        await withFreshReplies(setup, async (database) => {
+          expect(await remove(database)).toEqual(result);
+          expect(await setup.filesWith(GONE)).toEqual([]);
+          expect(await setup.filesWith(KEPT)).toEqual(['unlisted.db']);
+          expect(waitsFor(database)).toEqual(AS_BEFORE);
+          expect(setup.logger.entries).toEqual([]);
+        });
+      });
+    },
+  );
+
+  it('are deleted without a wait while another program reads, and leave the files with the next deletion', async () => {
+    await withDatabaseFile(async (setup) => {
+      await withFreshReplies(setup, async (database) => {
+        const repository = createReplyRepository(database);
+        const reader = new Database(setup.path);
+        try {
+          reader.exec('BEGIN');
+          reader.prepare('SELECT count(*) FROM reply').get();
+          const startedAt = performance.now();
+          expect(await repository.stopKeeping(ann, 100)).toEqual({ stopped: true });
+          // Far less than the 5 seconds that a query waits for another program.
+          expect(performance.now() - startedAt).toBeLessThan(2500);
+        } finally {
+          reader.close();
+        }
+        expect(await setup.filesWith(GONE)).not.toEqual([]);
+        const { replies: hers } = await repository.list(ann);
+        expect(new Set(hers.map((each) => each.content))).toEqual(new Set(['switched-off']));
+        expect(waitsFor(database)).toEqual(AS_BEFORE);
+        expect(setup.logger.entries).toEqual([
+          {
+            level: 'warn',
+            message: expect.stringContaining('Another program is using the database') as string,
+            fields: {},
+          },
+        ]);
+
+        await repository.stopKeeping(ben, 100);
+        expect(await setup.filesWith(GONE)).toEqual([]);
+      });
+    });
+  });
+
+  it.each([
+    ['SQLITE_FULL', 'DISK-01'],
+    ['SQLITE_IOERR_WRITE', 'DISK-01'],
+    ['SQLITE_CORRUPT', 'APP-01'],
+  ])(
+    'count as deleted if they cannot be taken out of the files (%s), and the log says so',
+    async (code, problemCode) => {
+      await withDatabaseFile(async (setup) => {
+        await withFreshReplies(setup, async (database) => {
+          const pragma: Pragma = Reflect.get(Database.prototype, 'pragma');
+          vi.spyOn(Database.prototype, 'pragma').mockImplementation(function (
+            this: Database.Database,
+            source,
+            options,
+          ) {
+            if (source.startsWith('wal_checkpoint')) throw new Database.SqliteError(GONE, code);
+            return pragma.call(this, source, options);
+          });
+          const repository = createReplyRepository(database);
+          expect(await repository.stopKeeping(ann, 100)).toEqual({ stopped: true });
+          expect(await repository.keepsContent(ann)).toBe(false);
+          expect(waitsFor(database)).toEqual(AS_BEFORE);
+          expect(setup.logger.entries).toEqual([
+            {
+              level: 'warn',
+              message: expect.stringContaining('could not be taken out') as string,
+              fields: { problemCode, error: 'SqliteError', code },
+            },
+          ]);
+          expect(setup.logger.contains(GONE)).toBe(false);
+        });
+      });
+    },
+  );
+
+  it('count as deleted even if the log fails as well', async () => {
+    await withDatabaseFile(async (setup) => {
+      await withFreshReplies(setup, async (database) => {
+        const reader = new Database(setup.path);
+        vi.spyOn(setup.logger, 'warn').mockImplementation(() => {
+          throw new Error('The log is gone');
+        });
+        try {
+          reader.exec('BEGIN');
+          reader.prepare('SELECT count(*) FROM reply').get();
+          const stopped = createReplyRepository(database).stopKeeping(ann, 100);
+          expect(await stopped).toEqual({ stopped: true });
+        } finally {
+          reader.close();
+        }
+        expect(waitsFor(database)).toEqual(AS_BEFORE);
+      });
+    });
+  });
+
+  it('are the only reason to do it', async () => {
+    await withDatabaseFile(async (setup) => {
+      await withFreshReplies(setup, async (database) => {
+        const pragma = vi.spyOn(Database.prototype, 'pragma');
+        const repository = createReplyRepository(database);
+        expect(await repository.stopKeeping(ann, 1)).toEqual({ stopped: false, replies: 40 });
+        expect(await repository.removeOld(lookAt(daysLater(1), 100))).toBe(0);
+        expect(pragma).not.toHaveBeenCalled();
+      });
+    });
+  });
 });
