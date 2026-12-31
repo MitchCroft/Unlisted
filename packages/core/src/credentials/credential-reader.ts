@@ -47,7 +47,8 @@ export class CredentialReader {
     const { kind, preset, settings, lastTest, sealedSecret } = stored;
     const context = { kind: 'mail-connection', personId, connectionId } as const;
     const credential = this.open(sealedSecret, context, 'mailbox', connectionId);
-    const version = sealedSecret === undefined ? undefined : new Secret(sealedSecret);
+    // An empty one is damaged. It does not open, so nobody can test it.
+    const version = sealedSecret ? new Secret(sealedSecret) : undefined;
     return { id: connectionId, personId, kind, preset, settings, lastTest, credential, version };
   }
 

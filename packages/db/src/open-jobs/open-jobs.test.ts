@@ -18,6 +18,10 @@ describe.each(testDatabases())('[isolation-rule-7] open jobs in %s', (_name, ope
 
       await queue.add(waitingJob('first', ann));
       expect(await both()).toEqual([true, false]);
+      const { kind } = waitingJob('first', ann);
+      expect(await jobs.hasOpenJobs(ann, kind)).toBe(true);
+      expect(await jobs.hasOpenJobs(ben, kind)).toBe(false);
+      expect(await jobs.hasOpenJobs(ann, 'test_mailbox')).toBe(false);
       await queue.claimNext(claimAs('mark'));
       expect(await both()).toEqual([true, false]);
       const start = { id: asJobId('first'), mark: 'mark' };

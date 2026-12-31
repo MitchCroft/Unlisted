@@ -1,5 +1,6 @@
 import { PAGE_HEADER, SESSION_ADDRESS, type Actor } from '@unlisted/core';
 import {
+  FakeCredentialRepository,
   FakeFolderDetails,
   FakeJobRepository,
   FakePersonFolders,
@@ -27,12 +28,15 @@ export function fakeAdapters(
 ): Adapters & { readonly logger: RecordingLogger } {
   const { clock, timers, logger, ids, accountRepository, sessionRepository, hasher } = setup;
   const people = new FakePersonRepository();
+  const jobs = new FakeJobRepository();
   return {
     clock,
     timers,
     logger,
     ids,
-    jobRepository: new FakeJobRepository(),
+    jobRepository: jobs,
+    openJobs: jobs,
+    credentialRepository: new FakeCredentialRepository(),
     accessRepository: people,
     people,
     knownPeople: people,

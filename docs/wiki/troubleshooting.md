@@ -545,7 +545,7 @@ Then start the job again. You do not have to start the app again.
 
 ### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses
 
-**What it means.** Somebody has saved a mailbox whose server for sending or for reading has the same port as Unlisted itself, or as its database. A job may connect only to the ports of its mailbox, and it can do that on any computer, also on this one. With such a port it could reach the app or the database, so it does not start. `reason` says whether it is the port for sending or for reading mail.
+**What it means.** Somebody has saved a mailbox whose server for sending or for reading has the same port as Unlisted itself, or as its database. A job may connect only to the ports of its mailbox, and it can do that on any computer, also on this one. With such a port it could reach the app or the database, so it does not start. Today the page refuses such a port when somebody saves it, and shows this code beside the field. A job finds one when `PORT` or `DATABASE_URL` was changed later. `reason` says whether it is the port for sending or for reading mail.
 
 **How to check.** Compare the port in the settings of that mailbox with `PORT`, and with the port in `DATABASE_URL`. Without a number there, Unlisted uses 3000 and Postgres 5432.
 

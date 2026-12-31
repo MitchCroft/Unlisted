@@ -38,8 +38,19 @@ export interface CredentialRepository {
   ): Promise<StoredMailConnection | undefined>;
   /** Fails when the id is taken. */
   addMailConnection(connection: StoredMailConnection): Promise<void>;
-  /** Replaces everything about a mailbox. False, with nothing changed, when it does not exist. */
-  replaceMailConnection(connection: StoredMailConnection): Promise<boolean>;
+  /**
+   * Adds the first mailbox of a person. False, with nothing added, when they have one, also when both
+   * are added at the same moment. Fails when the id is taken.
+   */
+  addOnlyMailConnection(connection: StoredMailConnection): Promise<boolean>;
+  /**
+   * Replaces everything about a mailbox. False, with nothing changed, when it does not exist, or when
+   * `whileItHas` is given and it holds another sealed value by now.
+   */
+  replaceMailConnection(
+    connection: StoredMailConnection,
+    whileItHas?: Pick<StoredMailConnection, 'sealedSecret'>,
+  ): Promise<boolean>;
   /**
    * Records a test if the mailbox still holds the sealed value it was tested with. Every save seals
    * anew, so another value means that something was saved since. False when nothing was recorded.

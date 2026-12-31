@@ -34,6 +34,7 @@ import {
   toListed,
   toPerson,
   toRecorded,
+  SET_UP,
 } from './person-row.js';
 
 const { consent, consentTakenBack, person, personAccess } = schema;
@@ -53,6 +54,7 @@ const READ = {
   profileVersion: person.profileVersion,
   startingSet: person.startingSet,
   workContacts: person.workContacts,
+  status: person.status,
 };
 /** As they are stored, whatever that is. See `sameAsAnother`. */
 const NAMES = {
@@ -165,6 +167,11 @@ export class SqlitePersonRepository implements PersonRepository {
         ),
       );
     return changes > 0;
+  }
+
+  async noteSetUpFinished(personId: PersonId): Promise<boolean> {
+    const its = eq(person.id, personId);
+    return (await this.db.update(person).set({ status: SET_UP }).where(its)).changes > 0;
   }
 
   addConsent(personId: PersonId, basedOn: number, given: NewConsent): Promise<boolean> {

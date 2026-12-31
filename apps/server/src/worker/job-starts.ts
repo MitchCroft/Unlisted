@@ -24,7 +24,7 @@ export type StartResult =
   | { readonly queued: false; readonly reason: 'too-often'; readonly seconds: number };
 
 /**
- * The only way for a request to start a job. Each job takes one of the few places that everybody shares,
+ * The only way for a request to start a job, except for the test of a mailbox (`Mailboxes`). Each job takes one of the few places that everybody shares,
  * and most ask the servers of others for the list of companies, so nobody can start any number of them.
  *
  * It counts in the memory of this process. A restart clears it, and two processes count by themselves.

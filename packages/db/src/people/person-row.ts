@@ -36,6 +36,7 @@ type ReadRow = Pick<
   | 'profileVersion'
   | 'startingSet'
   | 'workContacts'
+  | 'status'
 >;
 
 /**
@@ -149,6 +150,12 @@ function profileColumns(profile: PersonProfile): {
 /** The first version of the details. Version 0 has none. */
 const FIRST = 1;
 
+/**
+ * `person.status` of somebody whose set-up is finished. Before that it is `active`, as it always was. Any
+ * other word says nothing about it, so then the set-up is asked for again, and nothing is lost by that.
+ */
+export const SET_UP = 'set-up';
+
 type ProfileColumns = ReturnType<typeof profileColumns>;
 
 export function addedPerson(person: NewPerson): ProfileColumns & {
@@ -170,7 +177,6 @@ export function addedPerson(person: NewPerson): ProfileColumns & {
     startingSet: person.startingSet,
     workContacts: person.workContacts,
     reviewMode: person.reviewMode,
-    // Nothing reads it yet. The feature that pauses or finishes a person defines the other values.
     status: 'active',
   };
 }
@@ -196,7 +202,10 @@ export function changedProfile(
   };
 }
 
-/** Writes every column that `toPerson` reads, because any of them may be the damaged one. */
+/**
+ * Writes every column that `toPerson` reads, because any of them may be the damaged one. Only the status
+ * stays, because it can be read whatever it is.
+ */
 export function replacedPerson(
   profileVersion: number,
   profile: PersonProfile,
@@ -308,6 +317,7 @@ export function toPerson({ person: row, consent, isTakenBack }: FoundRow): Perso
     profile,
     profileVersion: row.profileVersion,
     consent: profile === undefined || consent === null ? undefined : toConsent(consent),
+    isSetUp: row.status === SET_UP,
   };
 }
 
