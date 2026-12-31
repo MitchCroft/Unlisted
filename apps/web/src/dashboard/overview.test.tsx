@@ -84,10 +84,9 @@ describe('[dashboard] what there is to do', () => {
     expect(within(pane()).getByRole('heading', { name: '9: Draft ready' })).toBeInTheDocument();
     const send = within(pane()).getByRole('link', { name: 'Read and send them' });
     expect(send).toHaveAttribute('href', `/people/${ZOE}/letters`);
-    expect(pane()).toHaveTextContent('This page is still being built.');
+    expect(pane()).not.toHaveTextContent('still being built');
     await press('Read and send them');
-    expect(heading('Check and send')).toHaveFocus();
-    expect(document.body).toHaveTextContent('Nothing goes');
+    expect(heading(/letters? to check/)).toHaveFocus();
   });
 
   it('keeps complaints apart, because nobody has to complain', async () => {

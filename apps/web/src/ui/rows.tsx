@@ -113,22 +113,53 @@ export function Numbered({ steps }: { readonly steps: readonly ReactNode[] }): R
   );
 }
 
+interface SheetFact {
+  readonly name: string;
+  readonly hint?: string;
+  readonly value: ReactNode;
+}
+
 /** A whole letter on paper: who, to whom and when, and its words. */
 export function LetterSheet(props: {
-  readonly facts: readonly { readonly name: string; readonly value: ReactNode }[];
+  readonly facts: readonly SheetFact[];
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <Sheet facts={props.facts}>
+      <LetterText>{props.children}</LetterText>
+    </Sheet>
+  );
+}
+
+/** The same with the words of a letter as they were written. */
+export function LetterSheetOf(props: {
+  readonly facts: readonly SheetFact[];
+  readonly text: string;
+  readonly marked?: readonly string[];
+}): ReactElement {
+  const { facts, ...words } = props;
+  return (
+    <Sheet facts={facts}>
+      <PlainText {...words} />
+    </Sheet>
+  );
+}
+
+function Sheet(props: {
+  readonly facts: readonly SheetFact[];
   readonly children: ReactNode;
 }): ReactElement {
   return (
     <article className="ui-sheet">
       <dl>
-        {props.facts.map(({ name, value }) => (
+        {props.facts.map(({ name, hint, value }) => (
           <div key={name}>
-            <dt>{name}</dt>
+            <dt>{hint === undefined ? name : <Hint label={name} text={hint} />}</dt>
             <dd>{value}</dd>
           </div>
         ))}
       </dl>
-      <LetterText>{props.children}</LetterText>
+      {props.children}
     </article>
   );
 }
@@ -148,16 +179,39 @@ export function LetterText({ children }: { readonly children: ReactNode }): Reac
  * Words that somebody else wrote, as plain text: each empty line begins a paragraph, and every other line
  * ends where it ended there. No link in it leads anywhere.
  */
-export function PlainText({ text }: { readonly text: string }): ReactElement {
+export function PlainText(props: {
+  readonly text: string;
+  /** Marks these words wherever they stand, such as the name of the person. */
+  readonly marked?: readonly string[];
+}): ReactElement {
+  const { text, marked = [] } = props;
+  const pattern = patternOf(marked);
   return (
     <LetterText>
       {text.split(/\n\s*\n/).map((part, at) => (
         <p key={at} className="ui-as-written">
-          {part}
+          {pattern === undefined
+            ? part
+            : part
+                .split(pattern)
+                .map((words, index) =>
+                  index % 2 === 1 ? <mark key={index}>{words}</mark> : words,
+                )}
         </p>
       ))}
     </LetterText>
   );
+}
+
+/** Finds each of these as a whole word, the longest first, and keeps what it has found when it splits. */
+function patternOf(words: readonly string[]): RegExp | undefined {
+  const found = words.filter((word) => word.trim() !== '');
+  if (found.length === 0) return undefined;
+  const any = found
+    .toSorted((a, b) => b.length - a.length)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|');
+  return new RegExp(`(?<![\\p{L}\\p{N}])(${any})(?![\\p{L}\\p{N}])`, 'u');
 }
 
 /** Links below each other. Short ones are in two columns where there is room. */
@@ -258,12 +312,15 @@ export function RowGroup(props: {
   readonly hint?: string;
   /** Another kind of list than `Rows`, or several. */
   readonly bare?: boolean;
+  /** Whether the rows stand further in than the heading. Left out, they do where it has an icon. */
+  readonly indent?: boolean;
   readonly children: ReactNode;
 }): ReactElement {
+  const indent = props.indent ?? props.icon !== undefined;
   const id = useId();
   const { Section: Heading } = useHeadings();
   return (
-    <section className="ui-group" aria-labelledby={id}>
+    <section className={`ui-group${indent ? ' ui-group-in' : ''}`} aria-labelledby={id}>
       <Heading id={id}>
         {props.icon === undefined ? null : <Icon name={props.icon} />}
         {props.hint === undefined ? (
@@ -283,9 +340,15 @@ interface RowProps {
   readonly text?: string;
   /** Short, at the end of the row, such as a count or "On". */
   readonly end?: string;
+  /** Before what stands at the end. */
+  readonly endIcon?: IconName;
+  /** It stands back behind the others, because nothing is to do about it. */
+  readonly quiet?: boolean;
   /** It waits for the person, or needs a look. Its sign and what stands at its end say so in colour too. */
   readonly needsYou?: boolean;
   readonly icon?: IconName;
+  /** It is left out: struck through, and still there. */
+  readonly out?: boolean;
   /** Low and without lines between, for a list to go through quickly. */
   readonly compact?: boolean;
   /** It is what the page shows beside the list. */
@@ -308,12 +371,15 @@ export function Row(
     icon,
     needsYou = false,
     compact = false,
+    out = false,
+    quiet = false,
+    endIcon,
     current = false,
     href,
     onPress,
   } = props;
   const leads = href !== undefined || onPress !== undefined;
-  const className = `ui-row${compact ? ' ui-row-compact' : ''}${leads ? ' ui-row-leads' : ''}${needsYou ? ' ui-row-needs-you' : ''}`;
+  const className = `ui-row${compact ? ' ui-row-compact' : ''}${leads ? ' ui-row-leads' : ''}${needsYou ? ' ui-row-needs-you' : ''}${out ? ' ui-row-out' : ''}${quiet ? ' ui-row-quiet' : ''}`;
   const inside = (
     <>
       {icon === undefined ? null : <Icon name={icon} />}
@@ -326,7 +392,12 @@ export function Row(
           </>
         )}
       </span>{' '}
-      {end === undefined ? null : <span className="ui-row-end">{end}</span>}
+      {end === undefined ? null : (
+        <span className="ui-row-end">
+          {endIcon === undefined ? null : <Icon name={endIcon} />}
+          {end}
+        </span>
+      )}
       {leads && !compact ? <Icon name="right" /> : null}
     </>
   );

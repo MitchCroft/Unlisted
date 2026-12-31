@@ -11,6 +11,7 @@ import {
   DataTable,
   DateRow,
   DayList,
+  Days,
   Details,
   Command,
   DoorFrame,
@@ -23,16 +24,20 @@ import {
   Facts,
   Frame,
   HistoryHead,
+  LetterSheetOf,
   LetterText,
+  LetterTools,
   LifeLine,
   LinkList,
   ListPart,
   Loading,
+  MailLink,
   Note,
   Numbered,
   PageTitle,
   PlainText,
   Problem,
+  Progress,
   Question,
   Row,
   RowGroup,
@@ -46,10 +51,14 @@ import {
   ShowAll,
   SmallText,
   StatusLabel,
+  Steps,
   Switch,
   TextArea,
   TextField,
+  TheirWords,
   ThemeSwitch,
+  TitleWithSteps,
+  ToCopy,
   TrackChart,
   TrackGroup,
   TrackLegend,
@@ -126,6 +135,7 @@ const PAGES: Readonly<Record<string, readonly [name: string, page: () => ReactEl
   choices: ['Choices and switches', () => <ChoicesPage />],
   notes: ['Notes and failures', () => <Notes />],
   rows: ['Cards, rows and the table', () => <RowsPage />],
+  letters: ['Letters', Letters],
   states: ['Empty, loading, status', () => <States />],
   dialogs: ['Buttons and dialogs', () => <Dialogs />],
   time: ['Lines of time', () => <Time />],
@@ -584,6 +594,65 @@ function Time(): ReactElement {
         <LinkList links={[{ href: '#time', label: 'Example Records' }]} />
         <SmallText>This page is still being built.</SmallText>
       </Section>
+    </>
+  );
+}
+
+function Letters(): ReactElement {
+  const [at, setAt] = useState(0);
+  return (
+    <>
+      <TitleWithSteps at={at} count={3} onStep={setAt}>
+        <PageTitle>A letter, and what stands around it</PageTitle>
+      </TitleWithSteps>
+      <LetterTools>
+        <Switch label="Mark what it says about you" checked onChange={() => undefined} />
+        <Button>Set this one aside</Button>
+      </LetterTools>
+      <TheirWords title="What they wrote on 28 December">
+        <p>Please send us your date of birth.</p>
+      </TheirWords>
+      <LetterSheetOf
+        facts={[
+          { name: 'To', value: 'Example Records' },
+          { name: 'Law', hint: 'It follows from where you live.', value: 'UK GDPR' },
+        ]}
+        text="I am Alex Example. Please delete what you hold about me."
+        marked={['Alex Example']}
+      />
+      <Section title="On their way">
+        <Progress label="Letters that have gone" done={6} of={11} />
+        <Rows name="Each letter">
+          <Row compact title="Example Records" endIcon="check" end="Went" />
+          <Row compact title="Sample Directory" end="Not yet" quiet />
+          <Row compact title="Made-up Data" end="Set aside" out />
+        </Rows>
+      </Section>
+      <Days
+        title="What comes next"
+        days={[{ day: '9 January', until: 'in 9 days', text: '1 company: a reminder is written.' }]}
+      />
+      <Steps
+        steps={[
+          {
+            title: 'Send the letter from your own mail',
+            children: (
+              <>
+                <MailLink to="privacy@example.org" subject="Request" text="Please delete it.">
+                  Open in my mail program
+                </MailLink>
+                <ToCopy
+                  pieces={[
+                    { name: 'Address', text: 'privacy@example.org' },
+                    { name: 'Letter', text: 'Please delete what you hold about me.', long: true },
+                  ]}
+                />
+              </>
+            ),
+          },
+          { title: 'Say when it went', children: <Button look="main">I sent it</Button> },
+        ]}
+      />
     </>
   );
 }

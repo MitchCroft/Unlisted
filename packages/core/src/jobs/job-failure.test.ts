@@ -30,6 +30,14 @@ describe('[job-cycle] why a job failed', () => {
       'wrong-password':
         'The mailbox did not accept the password. Connect the mailbox again, and then start this ' +
         `again. ${ONE_LETTER}`,
+      'nothing-sent':
+        'No letter was sent. The page with the letters says why. Look at them there, and approve them ' +
+        'again.',
+      'letters-changed':
+        'Something had changed since you looked, so some of it stayed as it was. Look at it again.',
+      'sending-stopped':
+        'Sending stopped before it was done. The page with the letters says what came of each one. ' +
+        'Unlisted does not go on by itself.',
       upstream: `The removal tool did not finish this. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
       other:
         `Something went wrong, and Unlisted cannot say what. Start it again. ${ONE_LETTER} ` +
@@ -41,13 +49,24 @@ describe('[job-cycle] why a job failed', () => {
     expect(whyJobFailed(undefined)).toBe(whyJobFailed('other'));
   });
 
-  it('says that nothing was sent only when the job never started', () => {
+  it('says that nothing was sent only when that is certain', () => {
     const saying = (words: string) =>
       JOB_FAILURES.filter((each) => whyJobFailed(each).includes(words));
     expect(saying('nothing was sent')).toEqual(['not-started']);
+    expect(saying('No letter was sent')).toEqual(['nothing-sent']);
     expect(saying('arrive twice')).toEqual(
       JOB_FAILURES.filter(
-        (each) => !['not-started', 'not-allowed', 'no-details', 'letters-in-doubt'].includes(each),
+        (each) =>
+          ![
+            'not-started',
+            'not-allowed',
+            'no-details',
+            'letters-in-doubt',
+            'letters-changed',
+            // The page with the letters says it of each one.
+            'nothing-sent',
+            'sending-stopped',
+          ].includes(each),
       ),
     );
   });

@@ -25,13 +25,13 @@ export const texts = {
   detailsTitle: 'They want more details',
   detailsText: 'An answer is written. Look at what it says about the person before it goes.',
   wentAlready:
-    'The same text went to the same address before. If it goes again, they can get it twice.',
+    'The same text went to this company before. If it goes again, they can get it twice.',
   checkIt: 'Check it and send',
   onlyOwnerSends: (name: string) => `Only whoever added ${name} can send it.`,
   byHandTitle: 'Send this letter yourself',
   byHandText:
     'Unlisted does not write to this address by itself. Look at the company first, and see whether the address is theirs.',
-  byHand: 'Copy and send it',
+  byHandNoted: (company: string) => `Letter to ${company} sent by you`,
   formTitle: 'Fill in their form',
   formText: 'They take requests only through a form on their own page.',
   formPage: 'Page',
@@ -169,5 +169,6 @@ export const texts = {
       `It can belong to ${plural(count, 'request', 'requests')}. Say which one.`,
     'still-waits': 'The letter of this request still waits. Say first whether you sent it.',
     'letters-stayed': (names: string) => `These letters had changed, and stayed: ${names}.`,
+    'your-ok': 'The letters are waiting for your OK.',
   },
 } as const;

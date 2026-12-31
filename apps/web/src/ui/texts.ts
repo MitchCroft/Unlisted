@@ -16,6 +16,15 @@ export const texts = {
   backTo: 'Back to',
   opensOutside: '(opens in a new tab)',
 
+  // A letter, and going from one to the next
+  copy: 'Copy',
+  copied: 'Copied',
+  selectToCopy: 'This browser did not copy it. It is selected now, so copy it with the keys.',
+  before: 'Letter before',
+  next: 'Next letter',
+  /** Between two numbers: "4 of 12". */
+  of: 'of',
+
   // Dialogs and hints
   close: 'Close',
   goBack: 'Go back',

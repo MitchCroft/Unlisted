@@ -9,7 +9,7 @@
  * it when they run (`whatToPrepare`, `chosenCompanies`).
  */
 export interface JobArguments {
-  /** `prepare` and `send_approved`: at most this many first letters. */
+  /** `prepare`: at most this many first letters. A send with it sends nothing: its limit is of the day. */
   readonly atMostLetters?: number;
   /** `prepare`: at most this many new forms. */
   readonly atMostForms?: number;
@@ -22,6 +22,11 @@ export interface JobArguments {
    * upstream's name for a follow-up behind it: `req-549c0580` or `req-549c0580:final-notice`.
    */
   readonly letters?: readonly string[];
+  /**
+   * `act`: a SHA-256 hash of each of `letters` as the person was shown it, in the same order. Nothing is
+   * done with one that says something else when the job runs (`fingerprintOf`, `formFingerprint`).
+   */
+  readonly shown?: readonly string[];
   /** `act`: what is wrong with a form. */
   readonly problem?: 'demands-id' | 'broken' | 'asks-for-more' | 'try-again';
   /** `test_mailbox`: the id that the app gave the mailbox. Nothing else about it is here. */
@@ -85,6 +90,7 @@ const CHECKS = new Map<string, (value: unknown) => boolean>(
     approved: matches(SHA_256),
     action: oneOf('set-aside', 'mark-sent', 'report-form'),
     letters: (value) => Array.isArray(value) && value.every(isLetter),
+    shown: (value) => Array.isArray(value) && value.every(matches(SHA_256)),
     problem: oneOf('demands-id', 'broken', 'asks-for-more', 'try-again'),
     mailbox: matches(APP_ID),
   } satisfies Record<keyof JobArguments, (value: unknown) => boolean>),

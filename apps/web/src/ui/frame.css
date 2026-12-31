@@ -163,8 +163,48 @@
   background: var(--colour-page);
   box-shadow: inset -1px 0 var(--colour-rule);
 }
-.ui-columns-one > .ui-list {
+.ui-columns-one .ui-list {
   box-shadow: none;
+}
+/* The list, and below it what stays in sight */
+.ui-list-side {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  min-height: 0;
+}
+/* Above what stays in sight, whatever its height is */
+.ui-list-side > .ui-said {
+  position: relative;
+  z-index: 15;
+  height: 0;
+}
+.ui-list-side > .ui-said > div {
+  position: absolute;
+  bottom: 12px;
+}
+.ui-list-foot {
+  padding: 13px 20px 15px;
+  border-top: 1px solid var(--colour-line);
+  background: var(--colour-page);
+  box-shadow: inset -1px 0 var(--colour-rule);
+}
+.ui-list-foot > p {
+  margin-bottom: 10px;
+}
+.ui-list-foot > p:last-child {
+  margin: 8px 0 0;
+}
+.ui-list-foot > strong {
+  display: block;
+  margin-bottom: 4px;
+}
+.ui-list-foot > .ui-button + p {
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+  text-align: center;
+}
+.ui-list-foot > .ui-buttons {
+  margin-top: 0;
 }
 .ui-list > * {
   margin-inline: 20px;
@@ -203,7 +243,7 @@
   font-size: var(--text-title);
 }
 .ui-columns-wide > .ui-list > .ui-title :is(h1, h2),
-.ui-columns-one > .ui-list > .ui-title :is(h1, h2) {
+.ui-columns-one .ui-list > .ui-title :is(h1, h2) {
   font-size: var(--text-title-large);
 }
 .ui-list > .ui-title p {
@@ -504,8 +544,15 @@
   .ui-columns {
     grid-template-columns: minmax(0, 1fr);
   }
-  .ui-list {
+  .ui-list,
+  .ui-list-foot {
     box-shadow: none;
+  }
+  .ui-list-foot {
+    padding: 10px 16px 11px;
+  }
+  .ui-list-foot > .ui-wide-only {
+    display: none;
   }
   .ui-steps {
     grid-template-columns: minmax(0, 1fr);

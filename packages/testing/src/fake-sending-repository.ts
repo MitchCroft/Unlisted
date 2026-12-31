@@ -5,11 +5,13 @@ import {
   changesBySettling,
   checkAuditEntry,
   cutOff,
+  decideAct,
   decideApproval,
   inDoubt,
   isYesFor,
   keptOf,
   letterName,
+  undoneDecisions,
 } from '@unlisted/core';
 import type {
   Answer,
@@ -17,6 +19,7 @@ import type {
   Approval,
   ApproveResult,
   AuditRepository,
+  JobArguments,
   JobId,
   JobToQueue,
   KeptLetter,
@@ -24,6 +27,7 @@ import type {
   NewAuditEntry,
   Person,
   PersonId,
+  SaidOnPage,
   SendingBegin,
   SendingEnd,
   SendingLetter,
@@ -33,6 +37,7 @@ import type {
   StateChange,
   StoredSending,
   Tries,
+  UndoneDecision,
   WaitingLetter,
 } from '@unlisted/core';
 import type { FakeJobRepository } from './fake-job-repository.js';
@@ -79,21 +84,33 @@ export class FakeSendingRepository implements SendingRepository {
     entry.isDamaged = true;
   }
 
-  approve(approval: Approval, job: JobToQueue, entry: NewAuditEntry): Promise<ApproveResult> {
+  approve(
+    approval: Approval,
+    job: JobToQueue,
+    entry: NewAuditEntry,
+    said: SaidOnPage = {},
+  ): Promise<ApproveResult> {
     return this.alone(async () => {
       const { audit, jobs, people, requests } = this.parts;
       const { personId } = approval;
       checkAuditEntry(entry);
       const unfinished = this.of(personId).find(({ sending }) => sending.ended === undefined);
-      const { closesUnfinished, result } = decideApproval(
+      const { closesUnfinished, letters, result } = decideApproval(
         {
           profileVersion: (await people.find(personId))?.profileVersion,
           listVersion: (await requests.load(personId))?.lettersVersion ?? '',
           isAnyInDoubt: this.inDoubt(personId).length > 0,
+          closed: this.of(personId).flatMap(({ sending }) =>
+            sending.letters.filter(({ said }) => said === 'close-anyway'),
+          ),
+          isActing: await jobs.hasOpenJobs(personId, 'act'),
+          undone: await this.listUndone(personId),
           unfinished: unfinished && { isJobOpen: await this.isJobOpen(unfinished.sending) },
         },
         approval,
+        said,
       );
+      if (result === 'may-arrive-twice') return { result, letters };
       if (result === 'on-their-way' && unfinished !== undefined) {
         return { result, sendId: unfinished.sending.id };
       }
@@ -124,6 +141,30 @@ export class FakeSendingRepository implements SendingRepository {
       });
       return { result };
     });
+  }
+
+  act(
+    personId: PersonId,
+    about: JobArguments,
+    job: JobToQueue,
+  ): Promise<ReturnType<typeof decideAct>> {
+    return this.alone(async () => {
+      const { jobs, people } = this.parts;
+      const unfinished = this.of(personId).find(({ sending }) => sending.ended === undefined);
+      const result = decideAct({
+        isPersonThere: (await people.find(personId)) !== undefined,
+        isSendOpen: unfinished !== undefined && (await this.isJobOpen(unfinished.sending)),
+        inDoubt: this.inDoubt(personId).map(({ state }) => state),
+      });
+      if (result === 'queued') {
+        await jobs.add({ ...job, personId, kind: 'act', arguments: about });
+      }
+      return result;
+    });
+  }
+
+  async listUndone(personId: PersonId): Promise<readonly UndoneDecision[]> {
+    return undoneDecisions(await this.parts.jobs.listInTurn(personId, 'act'));
   }
 
   find(personId: PersonId, sendId: SendId): Promise<StoredSending | undefined> {
@@ -209,6 +250,8 @@ export class FakeSendingRepository implements SendingRepository {
       if (await this.isJobOpen(entry.sending)) return 'on-their-way';
       const changes = changesByAnswer(lettersOf(entry), letters, said);
       if (changes === undefined) return 'look-again';
+      const isTelling = await this.parts.jobs.hasOpenJobs(personId, 'act');
+      if (said === 'close-anyway' && isTelling) return 'still-telling';
       checkAuditEntry(auditEntry);
       if (entry.sending.ended === undefined) giveUp(entry, at);
       entry.isDamaged = false;

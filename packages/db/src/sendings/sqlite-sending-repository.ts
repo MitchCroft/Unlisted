@@ -4,19 +4,23 @@ import {
   changesByAnswer,
   changesBySettling,
   cutOff,
+  decideAct,
   decideApproval,
   inDoubt,
   keepOnce,
   keptOf,
   letterName,
   isYesFor,
+  undoneDecisions,
 } from '@unlisted/core';
 import type {
   Answer,
   AnswerResult,
   Approval,
   ApproveResult,
+  ClosedLetter,
   Clock,
+  JobArguments,
   JobId,
   JobToQueue,
   KeptLetter,
@@ -24,6 +28,7 @@ import type {
   NewAuditEntry,
   PersonId,
   Said,
+  SaidOnPage,
   SendingBegin,
   SendingEnd,
   SendingRepository,
@@ -32,6 +37,7 @@ import type {
   StateChange,
   StoredSending,
   Tries,
+  UndoneDecision,
 } from '@unlisted/core';
 import {
   and,
@@ -43,10 +49,12 @@ import {
   inArray,
   isNotNull,
   isNull,
+  sql,
   type SQL,
 } from 'drizzle-orm';
 import { toRow } from '../audit/audit-row.js';
-import { queued } from '../jobs/job-row.js';
+import { counted, queued } from '../jobs/job-row.js';
+import { fromJson } from '../notifications/stored-json.js';
 import { inPortions } from '../requests/request-row.js';
 import {
   answered,
@@ -85,7 +93,12 @@ export class SqliteSendingRepository implements SendingRepository {
     private readonly clock: Clock,
   ) {}
 
-  approve(approval: Approval, added: JobToQueue, entry: NewAuditEntry): Promise<ApproveResult> {
+  approve(
+    approval: Approval,
+    added: JobToQueue,
+    entry: NewAuditEntry,
+    said: SaidOnPage = {},
+  ): Promise<ApproveResult> {
     const { personId } = approval;
     return this.alone(personId, (tx): ApproveResult => {
       const { profileVersion } = person;
@@ -95,15 +108,19 @@ export class SqliteSendingRepository implements SendingRepository {
         .from(sending)
         .where(and(eq(sending.personId, personId), isNull(sending.endedAt)))
         .get();
-      const { closesUnfinished, result } = decideApproval(
+      const { closesUnfinished, letters, result } = decideApproval(
         {
           profileVersion: known?.profileVersion,
           listVersion: modelOf(tx, personId).lettersVersion,
           isAnyInDoubt: doubtsOf(tx, personId).length > 0,
+          closed: closedOf(tx, personId),
+          ...actsOf(tx, personId),
           unfinished: unfinished && { isJobOpen: isJobOpen(tx, unfinished.jobId) },
         },
         approval,
+        said,
       );
+      if (result === 'may-arrive-twice') return { result, letters };
       if (result === 'on-their-way') {
         if (unfinished === undefined) throw new Error('There is no unfinished send');
         return { result, sendId: unfinished.id as SendId };
@@ -131,6 +148,36 @@ export class SqliteSendingRepository implements SendingRepository {
       tx.insert(auditEvent).values(toRow(entry, this.clock.now())).run();
       return { result };
     });
+  }
+
+  act(
+    personId: PersonId,
+    about: JobArguments,
+    added: JobToQueue,
+  ): Promise<ReturnType<typeof decideAct>> {
+    return this.alone(personId, (tx) => {
+      const { id } = person;
+      const unfinished = tx
+        .select({ jobId: sending.jobId })
+        .from(sending)
+        .where(and(eq(sending.personId, personId), isNull(sending.endedAt)))
+        .get();
+      const result = decideAct({
+        isPersonThere: tx.select({ id }).from(person).where(eq(id, personId)).get() !== undefined,
+        isSendOpen: unfinished !== undefined && isJobOpen(tx, unfinished.jobId),
+        inDoubt: doubtsOf(tx, personId).map(({ state }) => state),
+      });
+      if (result === 'queued') {
+        tx.insert(job)
+          .values(queued({ ...added, personId, kind: 'act', arguments: about }))
+          .run();
+      }
+      return result;
+    });
+  }
+
+  listUndone(personId: PersonId): Promise<readonly UndoneDecision[]> {
+    return this.reading(personId, (tx) => actsOf(tx, personId).undone);
   }
 
   find(personId: PersonId, sendId: SendId): Promise<StoredSending | undefined> {
@@ -227,6 +274,7 @@ export class SqliteSendingRepository implements SendingRepository {
       if (isJobOpen(tx, found.jobId)) return 'on-their-way';
       const changes = changesByAnswer(lettersOf(tx, sendId), letters, said);
       if (changes === undefined) return 'look-again';
+      if (said === 'close-anyway' && actsOf(tx, personId).isActing) return 'still-telling';
       if (found.endedAt === null) giveUp(tx, sendId, at, found.beganAt !== null);
       save(tx, personId, found, changes, { said });
       if (changes.some(({ state }) => state === 'to-mark')) {
@@ -356,6 +404,37 @@ function doubtsOf(tx: Transaction, personId: PersonId): LetterInDoubt[] {
 function isJobOpen(tx: Transaction, jobId: string): boolean {
   const row = tx.select({ state: job.state }).from(job).where(eq(job.id, jobId)).get();
   return row?.state === 'queued' || row?.state === 'running';
+}
+
+/** Whether a job is open that may tell upstream something, and what those before it have left undone. */
+function actsOf(
+  tx: Transaction,
+  personId: PersonId,
+): { readonly isActing: boolean; readonly undone: readonly UndoneDecision[] } {
+  const { id, state } = job;
+  const jobs = tx
+    // As they are stored, because one that is damaged would fail the whole query.
+    .select({ id, state: sql<unknown>`${state}`, about: sql<unknown>`${job.arguments}` })
+    .from(job)
+    .where(and(eq(job.personId, personId), eq(job.kind, 'act')))
+    .orderBy(counted(job.sequence), id)
+    .all()
+    .map(({ about, ...row }) => ({ ...row, id: row.id as JobId, arguments: fromJson(about) }));
+  return {
+    isActing: jobs.some((each) => each.state === 'queued' || each.state === 'running'),
+    undone: undoneDecisions(jobs),
+  };
+}
+
+/** Whatever is in the state of such a letter: what the person said is what counts. */
+function closedOf(tx: Transaction, personId: PersonId): ClosedLetter[] {
+  return tx
+    .select({ letter: LETTER })
+    .from(sendingLetter)
+    .innerJoin(sending, eq(sending.id, sendingLetter.sendId))
+    .where(and(eq(sending.personId, personId), eq(sendingLetter.said, 'close-anyway')))
+    .all()
+    .map((row) => toLetterOfRow(row.letter));
 }
 
 function giveUp(tx: Transaction, sendId: string, at: Date, isBegun: boolean): void {

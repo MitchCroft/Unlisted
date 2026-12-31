@@ -65,7 +65,8 @@ export class OpenQuestions {
     personId,
   }: Job): Promise<readonly LetterInDoubt[]> {
     const { readModel, sendings } = this.parts;
-    if (kind === 'act' && about.action === 'mark-sent') return [];
+    // One that names letters is about what somebody sent by hand. It would answer the question for them.
+    if (kind === 'act' && about.action === 'mark-sent' && about.letters === undefined) return [];
     if ((await sendings.listInDoubt(personId)).length === 0) return [];
     // Upstream may have written down since what became of them.
     await readModel.rebuild(personId);

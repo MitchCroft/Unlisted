@@ -1,8 +1,12 @@
 import type {
   Bucket,
   LetterName,
+  NamedLetter,
   RequestLine,
   RunAnswer,
+  SaidToHaveGone,
+  SendingEnded,
+  SentLine,
   WhatToDo,
   WhyNotSend,
 } from '@unlisted/core';
@@ -17,19 +21,69 @@ interface Shown extends LetterName {
 const bucketOf = ({ status }: PersonWorld['requests'][number]): Bucket | 'unknown' =>
   status.kind === 'mapped' ? status.bucket : 'unknown';
 
-function whyNotSend({ person, mailbox, letters }: PersonWorld): WhyNotSend | undefined {
+function whyNotSend(of: PersonWorld): WhyNotSend | undefined {
+  const { mailbox, person, sending } = of;
   if (person.mayDo !== 'everything') return 'only-the-owner';
+  if (of.whyNotSend !== undefined) return of.whyNotSend;
   if (!person.hasConsent) return 'no-consent';
-  if (letters.some(({ isChosen }) => !isChosen)) return 'not-chosen';
+  if (sending.state === 'ended' && sending.open.length > 0) return 'open-question';
+  if (sending.state === 'ended' && sending.toTell.length > 0) return 'still-telling';
+  if (of.runs.some(({ kind, state }) => kind === 'act' && isOpen(state))) return 'still-telling';
   if (mailbox.state === 'none') return 'no-mailbox';
-  return mailbox.test.state === 'passed' ? undefined : 'mailbox-not-tested';
+  if (mailbox.test.state !== 'passed') return 'mailbox-not-ready';
+  if (of.folderBehind === true) return 'folder-behind';
+  return foundNotChosen(of) ? 'not-chosen' : undefined;
 }
+
+const isOpen = (state: RunAnswer['state']): boolean => state === 'queued' || state === 'running';
+
+const foundNotChosen = ({ notChosen = [], sending }: PersonWorld): boolean =>
+  notChosen.length > 0 && sending.state === 'ended' && sending.stopped?.why === 'not-chosen';
+
+/** Another one after each change, as the fingerprints of the real server. */
+const consentOf = ({ consents, person }: PersonWorld): string | undefined =>
+  person.hasConsent && person.mayDo === 'everything'
+    ? `consent-${String(consents.length)}`
+    : undefined;
+const mailboxOf = ({ mailbox: { settings }, person }: PersonWorld): string | undefined =>
+  settings !== undefined && person.mayDo === 'everything'
+    ? `mailbox-${settings.username}`
+    : undefined;
+
+const isAmong = (letters: readonly LetterName[] | undefined, letter: LetterName): boolean =>
+  letters?.some((one) => sameLetter(one, letter)) ?? false;
 
 /** Starts something, which is done at once. */
 function start(world: World, of: PersonWorld, kind: RunAnswer['kind']): RunAnswer {
   const started = run(world.newId('run'), kind);
   of.runs = [started, ...of.runs];
   return started;
+}
+
+/** Starts something that can fail and can take long. Only when it is over, what it did or did not do is there. */
+function work(
+  world: World,
+  of: PersonWorld,
+  kind: RunAnswer['kind'],
+  { done, failed }: { readonly done: () => void; readonly failed: () => void },
+): RunAnswer {
+  const begun: RunAnswer = { ...run(world.newId('run'), kind), state: 'running' };
+  of.runs = [begun, ...of.runs];
+  const finish = (): RunAnswer => {
+    const isDone = of.cannotAct !== true;
+    (isDone ? done : failed)();
+    const over: RunAnswer = { ...begun, state: isDone ? 'done' : 'failed' };
+    of.runs = of.runs.map((one) => (one.id === begun.id ? over : one));
+    return over;
+  };
+  if (of.takesLong !== true) return finish();
+  const others = of.finishWork;
+  of.finishWork = () => {
+    others?.();
+    finish();
+    of.finishWork = undefined;
+  };
+  return begun;
 }
 
 /** Those of the waiting letters that were on the screen, exactly as they were there. */
@@ -47,7 +101,22 @@ function form(of: PersonWorld, ref: string, fingerprint: string): void {
 }
 
 function takeOut(of: PersonWorld, letters: readonly LetterName[]): void {
-  of.letters = of.letters.filter((one) => !letters.some((other) => sameLetter(one, other)));
+  of.letters = of.letters.filter((one) => !isAmong(letters, one));
+  of.listVersion += 1;
+}
+
+function notDone(
+  of: PersonWorld,
+  letters: readonly LetterName[],
+  didNotWork: 'set-aside' | 'mark-sent',
+): void {
+  // That somebody sent it needs an answer before it goes, so that stays.
+  const now = (waiting: PersonWorld['letters']) =>
+    waiting.map((one) =>
+      isAmong(letters, one) && one.didNotWork !== 'mark-sent' ? { ...one, didNotWork } : one,
+    );
+  of.letters = now(of.letters);
+  of.requests = of.requests.map((one) => ({ ...one, waiting: now(one.waiting) }));
   of.listVersion += 1;
 }
 
@@ -84,6 +153,7 @@ export const requestAnswers: Answers<
   | 'sayWhatWent'
   | 'setAsideLetters'
   | 'markLetterSent'
+  | 'takeOutNotChosen'
   | 'sentLetters'
   | 'replies'
   | 'lookForReplies'
@@ -150,34 +220,62 @@ export const requestAnswers: Answers<
     detailsVersion: of.person.detailsVersion,
     letters: of.letters,
     hasLetters: of.person.hasLetters,
-    today: { limit: 50, left: 50 },
+    consent: consentOf(of),
+    mailbox: mailboxOf(of),
+    ...(of.person.mayDo === 'view' ? {} : { hasMailbox: of.mailbox.state !== 'none' }),
+    today: of.today ?? { limit: 50, left: 50, isOneMoreUsed: false },
     whyNotSend: whyNotSend(of),
-    damaged: 0,
+    damaged: of.damagedLetters ?? 0,
   }),
 
   sendLetters: ({ world, of, asks: { body } }) => {
     // A second press starts nothing.
-    if (of.sending.state === 'running') return of.sending;
+    if (of.sending.state === 'running') return { ...of.sending, startedBefore: true };
     const why = whyNotSend(of);
-    if (why === 'only-the-owner' || why === 'no-consent') throw refuse(why);
-    if (why !== undefined) throw refuse('set-up-not-finished');
+    if (why === 'only-the-owner') throw refuse(why, 403);
+    if (why === 'no-consent') throw refuse(why);
     const named = [...body.letters, ...body.setAside];
     const list = of.letters.filter(({ byHandOnly }) => !byHandOnly);
     const isSame =
       body.listVersion === String(of.listVersion) &&
       body.basedOn === of.person.detailsVersion &&
+      body.consent === consentOf(of) &&
+      body.mailbox === mailboxOf(of) &&
       shownLetters(of, named).every(({ byHandOnly }) => !byHandOnly) &&
       named.length === list.length;
     if (!isSame) throw refuse('letters-changed');
+    if (why === 'mailbox-not-ready' || why === 'open-question' || why === 'still-telling')
+      throw refuse(why);
+    if (body.letters.length === 0) throw refuse('nothing-to-send');
+    const again = list.filter((letter) => {
+      const asked = body.letters.find((one) => sameLetter(one, letter));
+      return asked?.mayArriveTwice !== true && asked && isAmong(of.mayArriveTwice, letter);
+    });
+    if (again.length > 0) {
+      const details = { letters: again.map(nameOf) };
+      throw new Refused(409, { refusal: { reason: 'may-arrive-twice', details } });
+    }
     const isIn = (names: readonly LetterName[]) =>
       list.filter((letter) => names.some((one) => sameLetter(one, letter))).map(nameOf);
     const [went, setAside] = [isIn(body.letters), isIn(body.setAside)];
-    takeOut(of, named);
-    of.sent = [
-      ...went.map((letter) => ({ ...letter, at: NOW, kind: 'first-letter', how: 'mail' }) as const),
-      ...of.sent,
-    ];
-    ended.set(of, { went, setAside });
+    if (of.folderBehind === true) {
+      ended.set(of, { went: [], setAside: [], stopped: FOLDER_BEHIND });
+    } else if (went.some((letter) => isAmong(of.notChosen, letter))) {
+      ended.set(of, { went: [], setAside: [], stopped: NOT_CHOSEN });
+    } else if (of.sendEnds !== undefined) {
+      const approved = list
+        .filter((one) => isAmong(went, one))
+        .map((one) => ({ ...nameOf(one), fingerprint: one.fingerprint }));
+      const result = { went: [], setAside, stopped: undefined, ...of.sendEnds(approved) };
+      const gone = [...result.went, ...result.setAside, ...(result.notDelivered ?? [])];
+      of.sent = [...list.filter((one) => isAmong(result.went, one)).map(sentLine), ...of.sent];
+      takeOut(of, gone);
+      ended.set(of, result);
+    } else {
+      of.sent = [...list.filter((one) => isAmong(went, one)).map(sentLine), ...of.sent];
+      takeOut(of, named);
+      ended.set(of, { went, setAside, stopped: undefined });
+    }
     of.sending = { state: 'running', id: world.newId('send'), went: [], of: went.length };
     return of.sending;
   },
@@ -190,49 +288,132 @@ export const requestAnswers: Answers<
         state: 'ended',
         id: of.sending.id,
         at: NOW,
-        ...result,
         notDelivered: [],
         doubtful: [],
         refused: [],
         refusedWhenAsked: [],
-        stillWait: of.letters.length,
-        stopped: undefined,
+        stillWait: of.letters.filter(({ byHandOnly }) => !byHandOnly).map(nameOf),
         open: [],
+        toTell: [],
+        canCloseAnyway: false,
         mayHaveGone: 'none',
+        saidToHaveGone: [],
+        of: of.sending.of,
+        ...result,
       };
+      of.answers = [];
+    } else if (of.sending.state === 'ended' && of.sending.toTell.length > 0) {
+      const { toTell, went } = of.sending;
+      if (of.cannotBeTold === true) of.sending = { ...of.sending, canCloseAnyway: true };
+      else {
+        takeOut(of, toTell);
+        of.sending = {
+          ...of.sending,
+          went: [...went, ...toTell],
+          saidToHaveGone: answersAbout(of, [...went, ...toTell]),
+          toTell: [],
+        };
+      }
+    }
+    return onlyWaiting(of);
+  },
+
+  sayWhatWent: ({ world, of, asks: { body } }) => {
+    const { said, sendId } = body;
+    if (of.sending.state !== 'ended' || of.sending.id !== sendId) throw refuse('letters-changed');
+    const { open, stillWait, toTell } = of.sending;
+    const isNamed = (letter: LetterName) => isAmong(body.letters, letter);
+    // Said once more about one that the removal tool still has to be told of, it is only tried again.
+    if ((said === 'went' || said === 'count-as-sent') && toTell.some(isNamed)) {
+      start(world, of, 'act');
+      note(of, toTell.filter(isNamed), said);
+      of.sending = { ...of.sending, toTell: answersAbout(of, toTell), canCloseAnyway: false };
+      return of.sending;
+    }
+    const about = said === 'close-anyway' ? toTell.filter(isNamed) : open.filter(isNamed);
+    const isAnswer =
+      !(said === 'send-again' || said === 'count-as-sent') ||
+      about.every((letter) => 'said' in letter && letter.said === 'cannot-tell');
+    if (about.length !== body.letters.length || about.length === 0 || !isAnswer)
+      throw refuse('letters-changed');
+    if (said === 'close-anyway' && !of.sending.canCloseAnyway) throw refuse('still-telling');
+    const names = about.map(nameOf);
+    const others = open.filter((letter) => !isNamed(letter));
+    switch (said) {
+      case 'cannot-tell':
+        of.sending = {
+          ...of.sending,
+          open: open.map((letter) => (isNamed(letter) ? { ...letter, said } : letter)),
+        };
+        break;
+      case 'went':
+      case 'count-as-sent':
+        start(world, of, 'act');
+        note(of, names, said);
+        of.sending = {
+          ...of.sending,
+          open: others,
+          toTell: answersAbout(of, [...toTell, ...names]),
+        };
+        break;
+      case 'did-not-go':
+      case 'send-again':
+        of.sending = { ...of.sending, open: others, stillWait: [...stillWait, ...names] };
+        break;
+      case 'close-anyway':
+        of.mayArriveTwice = [...(of.mayArriveTwice ?? []), ...names];
+        note(of, names, said);
+        of.sending = {
+          ...of.sending,
+          went: [...of.sending.went, ...names],
+          saidToHaveGone: answersAbout(of, [...of.sending.went, ...names]),
+          toTell: toTell.filter((letter) => !isNamed(letter)),
+          canCloseAnyway: toTell.length > names.length,
+        };
     }
     return of.sending;
   },
 
-  sayWhatWent: ({ of, asks: { body } }) => {
-    if (of.sending.state !== 'ended' || of.sending.id !== body.sendId)
-      throw refuse('letters-changed');
-    const isNamed = (letter: LetterName) => body.letters.some((one) => sameLetter(one, letter));
-    const open =
-      body.said === 'cannot-tell'
-        ? of.sending.open.map((letter) =>
-            isNamed(letter) ? ({ ...letter, said: 'cannot-tell' } as const) : letter,
-          )
-        : of.sending.open.filter((letter) => !isNamed(letter));
-    of.sending = { ...of.sending, open };
-    return of.sending;
-  },
-
   setAsideLetters: ({ world, of, asks: { body } }) => {
-    takeOut(of, shownLetters(of, body.letters));
-    return start(world, of, 'act');
+    const letters = shownLetters(of, body.letters);
+    return work(world, of, 'act', {
+      done: () => {
+        takeOut(of, letters);
+      },
+      failed: () => {
+        notDone(of, letters, 'set-aside');
+      },
+    });
   },
 
   markLetterSent: ({ world, of, asks: { body } }) => {
     const [letter] = shownLetters(of, [body]);
     if (letter === undefined) throw refuse('letters-changed');
-    takeOut(of, [body]);
-    of.sent = [{ ...nameOf(letter), at: NOW, kind: letter.kind, how: 'by-hand' }, ...of.sent];
-    return start(world, of, 'act');
+    return work(world, of, 'act', {
+      done: () => {
+        takeOut(of, [body]);
+        of.sent = [{ ...sentLine(letter), how: 'not-by-the-app', to: undefined }, ...of.sent];
+      },
+      failed: () => {
+        notDone(of, [letter], 'mark-sent');
+        of.mayArriveTwice = [...(of.mayArriveTwice ?? []), nameOf(letter)];
+      },
+    });
   },
+
+  takeOutNotChosen: ({ world, of }) =>
+    work(world, of, 'prepare', {
+      done: () => {
+        takeOut(of, of.notChosen ?? []);
+        of.notChosen = [];
+        of.folderBehind = false;
+      },
+      failed: () => undefined,
+    }),
 
   sentLetters: ({ of, asks: { query } }) => ({
     sent: of.sent.filter(({ company }) => contains(company, query?.search)),
+    total: of.sent.length,
     damaged: 0,
   }),
 
@@ -289,11 +470,46 @@ export const requestAnswers: Answers<
   },
 };
 
+function note(
+  of: PersonWorld,
+  letters: readonly NamedLetter[],
+  said: SaidToHaveGone['said'],
+): void {
+  const others = (of.answers ?? []).filter((one) => !isAmong(letters, one));
+  of.answers = [...others, ...letters.map((letter) => ({ ...nameOf(letter), said }))];
+}
+const answersAbout = (
+  { answers = [] }: PersonWorld,
+  letters: readonly LetterName[],
+): readonly SaidToHaveGone[] => answers.filter((one) => isAmong(letters, one));
+
+/** The last send, without the letters that somebody has taken out since. */
+function onlyWaiting({ letters, sending }: PersonWorld): PersonWorld['sending'] {
+  if (sending.state !== 'ended') return sending;
+  const { refused, refusedWhenAsked, stillWait } = sending;
+  const waits = (one: LetterName) => isAmong(letters, one);
+  return {
+    ...sending,
+    refused: refused.filter(waits),
+    refusedWhenAsked: refusedWhenAsked.filter(waits),
+    stillWait: stillWait.filter(waits),
+  };
+}
+
+const FOLDER_BEHIND = {
+  why: 'folder-behind',
+  problemCode: undefined,
+  letter: undefined,
+} as const;
+const NOT_CHOSEN = { why: 'not-chosen', problemCode: undefined, letter: undefined } as const;
+
+const sentLine = (letter: PersonWorld['letters'][number]): SentLine => {
+  const { subject, text, to } = letter;
+  return { ...nameOf(letter), at: NOW, how: 'mail', to, subject, text };
+};
+
 /** What a send that is on will have done. */
 const ended = new WeakMap<
   PersonWorld,
-  {
-    readonly went: readonly ReturnType<typeof nameOf>[];
-    readonly setAside: readonly ReturnType<typeof nameOf>[];
-  }
+  Partial<SendingEnded> & Pick<SendingEnded, 'went' | 'setAside' | 'stopped'>
 >();

@@ -1,0 +1,444 @@
+import {
+  connectedSettings,
+  connectionFingerprint,
+  consentFingerprint,
+  isAbout,
+  isMailProblem,
+  letterName,
+  lettersToday,
+  listVersionShown,
+  mailProblemCode,
+  triesSince,
+  type AccessDecision,
+  type AccessService,
+  type Actor,
+  type Clock,
+  type CredentialStore,
+  type DailyLimit,
+  type FolderDetails,
+  type JobRepository,
+  type LetterId,
+  type LetterInDoubt,
+  type LettersToCheck,
+  type Logger,
+  type MailConnection,
+  type NamedLetter,
+  type OpenJobs,
+  type People,
+  type Person,
+  type PersonId,
+  type ProblemCode,
+  type RefusedLetter,
+  type RequestRepository,
+  type SaidToHaveGone,
+  type Sending,
+  type SendingEnded,
+  type SendingLetter,
+  type SendingRepository,
+  type SendStop,
+  type SentLetters,
+  type SentLine,
+  type StoredRequests,
+  type StoredSending,
+  type TextHash,
+  type WhyNotSend,
+} from '@unlisted/core';
+import type { HistoryLine } from '@unlisted/upstream-adapter';
+import type { KnownPlaces } from '../people/known-places.js';
+import { DamageReports } from '../requests/damage-reports.js';
+import type { HoldOf } from '../requests/request-answers.js';
+import { timelineOf } from '../requests/timeline.js';
+import { lastSend, type LastSend } from './last-send.js';
+import { waitingLetterAnswer } from './waiting-letter.js';
+
+export interface LetterAnswersParts {
+  readonly access: Pick<AccessService, 'authorise'>;
+  readonly people: Pick<People, 'find'>;
+  readonly requests: Pick<RequestRepository, 'load' | 'list'>;
+  readonly sendings: Pick<
+    SendingRepository,
+    'find' | 'findLast' | 'listInDoubt' | 'listTries' | 'listUndone'
+  >;
+  readonly folderDetails: Pick<FolderDetails, 'versionIn'>;
+  readonly jobs: Pick<JobRepository, 'find' | 'listNewest'>;
+  readonly openJobs: Pick<OpenJobs, 'hasOpenJobs'>;
+  readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
+  readonly places: KnownPlaces;
+  readonly readHistoryLine: (line: string) => HistoryLine;
+  readonly daily: DailyLimit;
+  readonly hash: TextHash;
+  readonly clock: Clock;
+  readonly logger: Logger;
+}
+
+/**
+ * Those of these letters that have gone by now, from what the removal tool has noted while it sends. It comes
+ * from the jobs, because only they have the folder of a person.
+ */
+export type WentSoFar = (
+  personId: PersonId,
+  letters: readonly LetterInDoubt[],
+) => Promise<readonly LetterId[]>;
+
+type Answer<Value, Reason> =
+  { readonly ok: true; readonly answer: Value } | { readonly ok: false; readonly reason: Reason };
+type No = 'no_such_person' | 'no_access' | 'insufficient_right';
+
+/** As many as the page with the runs shows. */
+const MOST_RUNS = 100;
+
+/**
+ * What the pages with letters get to know: those that wait, what became of the last send, and all that went.
+ * Each method asks first who may see the person, and says nothing else to those who may not. Nothing of a
+ * letter is ever in the log.
+ */
+export class LetterAnswers {
+  private readonly damage: DamageReports;
+
+  constructor(private readonly parts: LetterAnswersParts) {
+    this.damage = new DamageReports(parts.logger);
+  }
+
+  async letters(
+    actor: Actor,
+    personId: PersonId,
+    holdOf: HoldOf,
+  ): Promise<Answer<LettersToCheck, No | 'unreadable'>> {
+    const { access, clock, daily, hash, mailboxes, places, requests, sendings } = this.parts;
+    const decision = await access.authorise(actor, personId, 'view');
+    if (!decision.allowed) return { ok: false, reason: decision.reason };
+    const found = await this.parts.people.find(actor, personId);
+    if (!found.ok) {
+      const isGone = found.reason === 'no_such_person';
+      return { ok: false, reason: isGone ? 'no_such_person' : 'unreadable' };
+    }
+    const { person } = found;
+    const stored = await requests.load(personId);
+    if (stored === undefined) return { ok: false, reason: 'no_such_person' };
+    const damaged = stored.damaged.waiting;
+    this.damage.report(`the waiting letters of ${personId}`, personId, damaged);
+
+    const now = clock.now();
+    const { isOneMoreUsed, left, limit } = lettersToday({
+      ...{ now, timeZone: daily.timeZone, limit: daily.letters, letters: [] },
+      tries: await sendings.listTries(personId, triesSince(now)),
+    });
+    const [mailbox] = await mailboxes.listMailConnections(personId);
+    const undone = (await sendings.listUndone(personId)).filter((each) =>
+      stored.waiting.some((letter) => isAbout(each, letter)),
+    );
+    const mayApprove = decision.via === 'owner';
+    const maySeeMailbox = (await access.authorise(actor, personId, 'manage')).allowed;
+    const { consent } = person;
+    const laws = new Map(stored.requests.map(({ law, ref }) => [ref, law]));
+    const answer: LettersToCheck = {
+      listVersion: listVersionShown(stored.lettersVersion, undone, hash),
+      detailsVersion: person.profileVersion,
+      consent: mayApprove && consent ? consentFingerprint(consent, hash) : undefined,
+      mailbox: mayApprove && mailbox ? connectionFingerprint(mailbox, hash) : undefined,
+      ...(maySeeMailbox ? { hasMailbox: mailbox !== undefined } : {}),
+      letters: stored.waiting.map((letter) =>
+        waitingLetterAnswer(
+          this.parts,
+          letter,
+          laws.get(letter.ref),
+          stored.sent.filter(({ ref }) => ref === letter.ref),
+          undone,
+        ),
+      ),
+      hasLetters: places.of(person.profile)?.hasLetters ?? false,
+      today: { limit, left, isOneMoreUsed },
+      whyNotSend: await this.whyNotSend({ decision, person, mailbox, stored }, holdOf),
+      damaged: damaged.length,
+    };
+    return { ok: true, answer };
+  }
+
+  /** What became of the last send, or how far the one is that is on. */
+  async sending(
+    actor: Actor,
+    personId: PersonId,
+    wentSoFar: WentSoFar,
+  ): Promise<Answer<Sending, No | 'unreadable'>> {
+    const decision = await this.parts.access.authorise(actor, personId, 'view');
+    if (!decision.allowed) return { ok: false, reason: decision.reason };
+    const last = await lastSend(this.parts, personId);
+    const { inDoubt, isAtWork, job, sending } = last;
+    if (sending === undefined) return { ok: true, answer: { state: 'none' } };
+    if (sending === 'unreadable') return this.damagedSending(personId, last);
+    const { id } = sending;
+    if (isAtWork) {
+      const toSend = sending.letters.filter(({ part }) => part === 'send');
+      const its = inDoubt.filter(({ sendId }) => sendId === id);
+      const gone = new Set((await this.goneOf(personId, its, wentSoFar)).map(letterName));
+      const went = toSend.filter(
+        (letter) => letter.state === 'went' || gone.has(letterName(letter)),
+      );
+      const state = job?.state === 'running' ? 'running' : 'waiting';
+      return { ok: true, answer: { state, id, went: went.map(named), of: toSend.length } };
+    }
+    const { waiting } = await this.parts.requests.list(personId);
+    const stillWaits = new Set(waiting.map(letterName));
+    const answer = {
+      ...endedAnswer(sending, stillWaits, job?.finishedAt),
+      canCloseAnyway: await this.canCloseAnyway(personId, sending.letters),
+    };
+    return { ok: true, answer };
+  }
+
+  /** Everything that went, also what the person sent or submitted. */
+  async sent(actor: Actor, personId: PersonId, search = ''): Promise<Answer<SentLetters, No>> {
+    const decision = await this.parts.access.authorise(actor, personId, 'view');
+    if (!decision.allowed) return { ok: false, reason: decision.reason };
+    const stored = await this.parts.requests.load(personId);
+    if (stored === undefined) return { ok: false, reason: 'no_such_person' };
+    this.damage.report(`the sent letters of ${personId}`, personId, stored.damaged.sent);
+    const lines = this.linesOf(stored);
+    const part = search.trim().toLowerCase();
+    const sent = lines.filter(({ company }) => company.toLowerCase().includes(part));
+    return {
+      ok: true,
+      answer: { sent, total: lines.length, damaged: stored.damaged.sent.length },
+    };
+  }
+
+  private async whyNotSend(
+    {
+      decision,
+      mailbox,
+      person,
+      stored,
+    }: {
+      readonly decision: Extract<AccessDecision, { readonly allowed: true }>;
+      readonly person: Person;
+      readonly mailbox: MailConnection | undefined;
+      readonly stored: StoredRequests;
+    },
+    holdOf: HoldOf,
+  ): Promise<WhyNotSend | undefined> {
+    if (decision.via !== 'owner') return 'only-the-owner';
+    const last = await lastSend(this.parts, person.id);
+    if (last.isAtWork) return 'letters-on-their-way';
+    const jobs = await this.parts.jobs.listNewest(person.id, MOST_RUNS);
+    // While a job is at work, nobody can say whether it leaves the folder as it should be.
+    const isAtWork = jobs.some(({ state }) => state === 'running');
+    if (!isAtWork && (await holdOf(person.id)) !== undefined) return 'on-hold';
+    if (person.consent === undefined) return 'no-consent';
+    if (last.inDoubt.some(({ state }) => state !== 'to-mark')) return 'open-question';
+    const isTelling = await this.parts.openJobs.hasOpenJobs(person.id, 'act');
+    if (last.inDoubt.length > 0 || isTelling) return 'still-telling';
+    if (mailbox === undefined) return 'no-mailbox';
+    if (connectedSettings(mailbox) === undefined) return 'mailbox-not-ready';
+    if (stored.damaged.waiting.length > 0) return 'unreadable';
+    const inFolder = await this.parts.folderDetails.versionIn(person.id);
+    if (stored.waiting.length > 0 && inFolder !== person.profileVersion) return 'folder-behind';
+    const ended = last.sending === 'unreadable' ? undefined : last.sending?.ended;
+    if (ended?.stopped !== 'not-chosen') return undefined;
+    const isTakenOut = jobs.some(
+      ({ createdAt, kind, state }) =>
+        kind === 'prepare' && state === 'done' && createdAt >= ended.at,
+    );
+    return isTakenOut ? undefined : 'not-chosen';
+  }
+
+  private async goneOf(
+    personId: PersonId,
+    letters: readonly LetterInDoubt[],
+    wentSoFar: WentSoFar,
+  ): Promise<readonly LetterId[]> {
+    if (letters.length === 0) return [];
+    // The removal tool writes to the file at this moment. The next question comes soon.
+    return wentSoFar(personId, letters).catch(() => []);
+  }
+
+  private async canCloseAnyway(
+    personId: PersonId,
+    letters: readonly Pick<SendingLetter, 'state'>[],
+  ): Promise<boolean> {
+    return (
+      letters.some(({ state }) => state === 'to-mark') &&
+      !(await this.parts.openJobs.hasOpenJobs(personId, 'act'))
+    );
+  }
+
+  /** The letters in doubt can be read one by one, so somebody can still say what became of them. */
+  private async damagedSending(
+    personId: PersonId,
+    { inDoubt, isAtWork, job }: LastSend,
+  ): Promise<Answer<Sending, 'unreadable'>> {
+    const [first] = inDoubt;
+    if (first === undefined) return { ok: false, reason: 'unreadable' };
+    const { sendId: id } = first;
+    const its = inDoubt.filter(({ sendId }) => sendId === id);
+    if (isAtWork) return { ok: true, answer: { state: 'running', id, went: [], of: its.length } };
+    const answer: SendingEnded = {
+      ...{ state: 'ended', id, at: job?.finishedAt?.toISOString() },
+      ...{ went: [], notDelivered: [], doubtful: [], refused: [], refusedWhenAsked: [] },
+      ...{ setAside: [], stillWait: [] },
+      stopped: { why: 'damaged', problemCode: codeOf('damaged'), letter: undefined },
+      ...questionsAbout(its),
+      canCloseAnyway: await this.canCloseAnyway(personId, its),
+      mayHaveGone: 'any',
+    };
+    return { ok: true, answer };
+  }
+
+  private linesOf({ requests, sent }: StoredRequests): readonly SentLine[] {
+    const known = new Set<string>(requests.map(({ ref }) => ref));
+    const lines = requests.flatMap((request) =>
+      timelineOf({
+        request,
+        sent: sent.filter(({ ref }) => ref === request.ref),
+        replies: [],
+        history: request.log.map(this.parts.readHistoryLine),
+      }).flatMap((entry): SentLine[] => {
+        const { ref, brokerName: company } = request;
+        if (entry.kind === 'form') {
+          const { at, text } = entry;
+          return [
+            {
+              ref,
+              company,
+              at,
+              kind: undefined,
+              how: 'form',
+              to: undefined,
+              subject: undefined,
+              text,
+            },
+          ];
+        }
+        return entry.kind === 'letter' ? [lineOf(company, entry.at, entry.letter)] : [];
+      }),
+    );
+    // The removal tool has forgotten their requests, or those cannot be read. The letters went all the same.
+    const others = sent
+      .filter(({ ref }) => !known.has(ref))
+      .map(({ brokerName, sentAt, subject, to, ...letter }) =>
+        lineOf(brokerName, sentAt?.toISOString(), { ...letter, subject, to }),
+      );
+    const timeOf = ({ at }: SentLine): number => (at === undefined ? -Infinity : Date.parse(at));
+    // Of those at the same time, the last one that went comes first as well.
+    return [...lines, ...others].reverse().sort((a, b) => {
+      const [first, second] = [timeOf(a), timeOf(b)];
+      return first === second ? 0 : second - first;
+    });
+  }
+}
+
+const lineOf = (
+  company: string,
+  at: string | undefined,
+  { followUp, kind, ref, subject, text, to }: Omit<SentLine, 'at' | 'company' | 'how'>,
+): SentLine => ({
+  ref,
+  ...(followUp === undefined ? {} : { followUp }),
+  company,
+  at,
+  kind,
+  // The app always notes where a letter goes. Upstream does not.
+  how: to === undefined ? 'not-by-the-app' : 'mail',
+  to,
+  subject,
+  text,
+});
+
+const named = ({
+  brokerName: company,
+  followUp,
+  kind,
+  ref,
+}: Pick<SendingLetter, 'brokerName' | 'followUp' | 'kind' | 'ref'>): NamedLetter => ({
+  ref,
+  ...(followUp === undefined ? {} : { followUp }),
+  company,
+  kind,
+});
+
+/** Whether a letter went only because somebody said so. */
+const wentAsSaid = (letter: SendingLetter): readonly SaidToHaveGone[] => {
+  const { said } = letter;
+  return said === 'went' || said === 'count-as-sent' || said === 'close-anyway'
+    ? [{ ...named(letter), said }]
+    : [];
+};
+
+const questionsAbout = (
+  letters: readonly Pick<
+    SendingLetter,
+    'brokerName' | 'followUp' | 'kind' | 'ref' | 'state' | 'said'
+  >[],
+): Pick<SendingEnded, 'open' | 'toTell'> => ({
+  open: letters
+    .filter(({ state }) => state === 'open' || state === 'cannot-tell')
+    .map((letter) => ({
+      ...named(letter),
+      said: letter.state === 'open' ? 'nothing' : 'cannot-tell',
+    })),
+  toTell: letters
+    .filter(({ state }) => state === 'to-mark')
+    .map((letter) =>
+      letter.said === 'went' || letter.said === 'count-as-sent'
+        ? { ...named(letter), said: letter.said }
+        : named(letter),
+    ),
+});
+
+function endedAnswer(
+  { approvedAt, beganAt, ended, id, letters }: StoredSending,
+  stillWaits: ReadonlySet<string>,
+  /** When its job was over. */
+  jobEnded: Date | undefined,
+): Omit<SendingEnded, 'canCloseAnyway'> {
+  // Its job is over, and has not said how it ended. The next approval or answer notes the same.
+  const { at, mayHaveGone, stopped, stoppedAt }: NonNullable<StoredSending['ended']> = ended ?? {
+    at: jobEnded ?? approvedAt,
+    stopped: 'cut-off',
+    mayHaveGone: beganAt === undefined ? 'none' : 'any',
+  };
+  const those = (...states: readonly SendingLetter['state'][]): readonly SendingLetter[] =>
+    letters.filter(({ state }) => states.includes(state));
+  // Somebody can have set one aside since, or sent it by hand.
+  const waitsStill = (letter: SendingLetter): boolean => stillWaits.has(letterName(letter));
+  const withPrint = (letter: SendingLetter): RefusedLetter => ({
+    ...named(letter),
+    fingerprint: letter.fingerprint,
+  });
+  const stoppedLetter =
+    stoppedAt && letters.find((letter) => letterName(letter) === letterName(stoppedAt));
+  return {
+    state: 'ended',
+    id,
+    at: at.toISOString(),
+    went: those('went').map(named),
+    saidToHaveGone: those('went').flatMap(wentAsSaid),
+    of: letters.filter(({ part, state }) => part !== 'by-hand' && state !== 'set-aside').length,
+    notDelivered: those('not-delivered', 'doubtful').map(named),
+    doubtful: those('doubtful').map(named),
+    refused: those('refused').filter(waitsStill).map(withPrint),
+    refusedWhenAsked: those('refused-when-asked').filter(waitsStill).map(withPrint),
+    setAside: those('set-aside').map(named),
+    stillWait: those('waits')
+      .filter((letter) => letter.part !== 'by-hand' && waitsStill(letter))
+      .map(named),
+    stopped: stopped && {
+      why: stopped,
+      problemCode: codeOf(stopped),
+      letter: stoppedLetter && named(stoppedLetter),
+    },
+    ...questionsAbout(letters),
+    mayHaveGone,
+  };
+}
+
+/** What somebody decided, or time. The page says it in words of its own, and there is nothing to repair. */
+const NO_FAILURE: readonly SendStop[] = ['no-consent', 'not-chosen'];
+
+/** Undefined when nothing went wrong in the app or at the mail server. */
+function codeOf(stop: SendStop): ProblemCode | undefined {
+  if (NO_FAILURE.includes(stop)) return undefined;
+  if (isMailProblem(stop)) return mailProblemCode(stop);
+  return stop === 'cut-off' || stop === 'damaged' || stop === 'not-set-aside'
+    ? 'APP-01'
+    : undefined;
+}

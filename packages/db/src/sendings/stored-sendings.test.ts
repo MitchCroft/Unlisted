@@ -142,7 +142,7 @@ describe('[review-approve] waiting for a process', () => {
   });
 });
 
-describe.each(testDatabases())('[review-approve] sends stored in %s', (_name, open) => {
+describe.each(testDatabases())('[review-approve] sends stored in %s', (name, open) => {
   it('are unfinished once for a person, whatever writes to the database', async () => {
     const database = await open();
     try {
@@ -155,6 +155,38 @@ describe.each(testDatabases())('[review-approve] sends stored in %s', (_name, op
       const second = async (): Promise<unknown> =>
         db.insert(schema.sending).values({ ...row, id: send(2), number: 2 });
       await expect(second()).rejects.toThrow();
+    } finally {
+      await database.close();
+    }
+  });
+
+  it('need a yes for every letter when nobody can read which one was marked as sent by hand', async () => {
+    const database = await open();
+    try {
+      const version = await withLetters(database);
+      const sendings = createSendingRepository(database, APP.clock);
+      const jobs = createJobRepository(database);
+      const about = { action: 'mark-sent', letters: [FIRST.ref] } as const;
+      expect(await sendings.act(ann, about, jobOf(1))).toBe('queued');
+      const { db, schema } = database;
+      // Postgres keeps only what is JSON, and that can still be something else.
+      const damaged = name === 'SQLite' ? sql`'marker'` : sql`'"marker"'`;
+      await db.update(schema.job).set({ arguments: damaged });
+      const press = async (said?: Parameters<typeof sendings.approve>[3]) =>
+        sendings.approve(approvalOf(2, version), jobOf(2), approvedEntry(), said);
+      expect(await press()).toEqual({ result: 'still-telling' });
+      await jobs.claimNext({ mark: 'mark', startedAt: APP.clock.now(), except: [] }).catch(() => 0);
+      const [running] = await jobs.listRunning();
+      if (running === undefined) throw new Error('No job was running');
+      expect(await jobs.failAbandoned(running, APP.clock.now(), 'cut-off')).toBe(true);
+      expect(await sendings.listUndone(ann)).toEqual([
+        { jobId: jobOf(1).id, action: 'mark-sent', letter: undefined },
+      ]);
+      expect(await press()).toEqual({ result: 'look-again' });
+      expect(await press({ undoneShown: [jobOf(1).id] })).toMatchObject({
+        result: 'may-arrive-twice',
+        letters: TO_SEND.map(({ ref }) => ({ ref })),
+      });
     } finally {
       await database.close();
     }

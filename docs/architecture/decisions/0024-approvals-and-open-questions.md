@@ -1,6 +1,6 @@
 # 0024. An approval counts once, for exactly what was shown, and a letter in doubt stops the others
 
-**Status:** accepted, 31 Dec 2026 (#178, part one). The plan is the owner's. This says how it is stored and checked. Part one sends nothing: the job that sends is part two.
+**Status:** accepted, 31 Dec 2026 (#178, part one). The plan is the owner's. This says how it is stored and checked. Part one sends nothing: the job that sends is part two ([0028](0028-the-job-that-sends.md)).
 
 **Decision.** Pressing "Send" stores one row in `sending` and one row in `sending_letter` for each letter that was on the page. Both stay for good, until the person is deleted. All rules are pure functions in `packages/core/src/sending`, and both databases decide with them, inside one transaction.
 
@@ -16,7 +16,7 @@ A fingerprint of all of that is stored too and is what the job names. If somethi
 
 **It counts once.** A person has one unfinished send at most, which a unique index keeps, also when two processes ask at the same moment. The second press gets the answer "on their way" and the id of the first send. The approval, its job and the entry of the audit trail are saved in one step.
 
-**The version of the list** (`read_model.letters_version`) is random. It changes when the letters that wait are replaced by others, when an admin says "use what is there", and whenever something comes of a send. A look for replies that finds nothing new does not change it, so nobody loses the page they are reading. No version is used twice, so an approval of an older list cannot fit by chance.
+**The version of the list** (`read_model.letters_version`) is random. It changes when the letters that wait are replaced by others, when an admin says "use what is there", and whenever something comes of a send. A look for replies that finds nothing new does not change it, so nobody loses the page they are reading. No version is used twice, so an approval of an older list cannot fit by chance. The page gets it with an addition while a letter waits that could not be set aside or marked ([0028](0028-the-job-that-sends.md#letters-without-a-send)).
 
 ## May it be sent now?
 

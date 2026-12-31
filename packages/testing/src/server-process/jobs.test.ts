@@ -250,7 +250,8 @@ describe.skipIf(isSkipped)('[job-cycle] the server does the jobs in the queue', 
     await server.end();
   });
 
-  it('does nothing for a kind of job that sends letters or reads mail', async () => {
+  // Those that send get their letters from an approval, and `act` says which letters it is about.
+  it('does nothing for a job that reads mail, or that sends what nobody has approved', async () => {
     const { settings, ann, notes, queue, ends } = await world();
     const sending = JOB_KINDS.filter((kind) => kind !== 'prepare' && kind !== 'update_profile');
     const queued: JobId[] = [];

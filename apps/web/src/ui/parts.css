@@ -725,7 +725,7 @@ select.ui-input {
   margin-top: 0;
 }
 
-.ui-group:has(> :is(h2, h3) > .ui-icon) .ui-row-compact {
+.ui-group-in .ui-row-compact {
   padding-left: 45px;
 }
 .ui-row-part > :is(h3, h4) {
@@ -839,6 +839,7 @@ select.ui-input {
   gap: 10px;
 }
 .ui-sheet dt,
+.ui-sheet dd > span,
 .ui-sheet small {
   color: var(--colour-text-quiet);
 }
@@ -868,6 +869,171 @@ select.ui-input {
 .ui-gap {
   border-bottom: 1.5px dashed var(--colour-text-quiet);
   color: var(--colour-text-quiet);
+}
+
+.ui-row-out b {
+  color: var(--colour-text-quiet);
+  text-decoration: line-through;
+}
+.ui-row-quiet b {
+  color: var(--colour-text-quiet);
+  font-weight: 400;
+}
+.ui-row-end > .ui-icon {
+  margin-right: 5px;
+  vertical-align: -3px;
+}
+
+/* What stands around a letter: how many there are, and what can be done with it */
+.ui-progress {
+  height: 8px;
+  margin: 12px 0 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--colour-rule);
+}
+.ui-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--colour-button);
+  transition: width 0.3s;
+}
+.ui-title-steps {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.ui-steps-within {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  white-space: nowrap;
+}
+.ui-paragraphs > p {
+  margin-top: 12px;
+}
+.ui-card + .ui-buttons,
+.ui-next-days + .ui-buttons,
+.ui-paragraphs + .ui-buttons {
+  margin-top: 20px;
+}
+.ui-button-step {
+  padding: 0 8px;
+}
+.ui-letter-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  align-items: center;
+  margin: 15px 0 14px;
+}
+.ui-letter-tools > .ui-button {
+  margin-left: auto;
+}
+.ui-letter-tools > .ui-note {
+  flex: 1 1 100%;
+  order: -1;
+  margin: 0;
+  font-weight: 550;
+}
+/* What they wrote stands back, so that nobody takes it for the letter. */
+.ui-words {
+  margin: 0 0 14px 26px;
+  padding: 12px 16px;
+  border: 1px solid var(--colour-rule);
+  border-radius: 3px;
+  background: var(--colour-paper);
+}
+.ui-words > :is(h2, h3) {
+  margin-bottom: 3px;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+  font-weight: 550;
+}
+.ui-before > div {
+  display: grid;
+  grid-template-columns: 128px 1fr;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--colour-rule);
+}
+.ui-before dt,
+.ui-next-days-list span {
+  color: var(--colour-text-quiet);
+}
+.ui-before dd {
+  overflow-wrap: anywhere;
+}
+.ui-before dd > span {
+  display: block;
+  margin-top: 7px;
+  line-height: 1.9;
+}
+.ui-next-days {
+  margin: 22px 0 18px;
+}
+.ui-next-days > :is(h2, h3) {
+  margin-bottom: 7px;
+  font-size: 0.9688rem;
+}
+.ui-next-days-list > li {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  grid-template-columns: 140px 1fr;
+  gap: 0 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--colour-rule);
+}
+.ui-next-days-list span {
+  grid-row: 2;
+  font-size: var(--text-small);
+}
+.ui-next-days-list p {
+  grid-row: 1 / 3;
+  grid-column: 2;
+}
+.ui-to-copy {
+  margin-top: 7px;
+}
+.ui-to-copy > div {
+  display: grid;
+  grid-template-columns: 96px 1fr auto;
+  gap: 4px 12px;
+  align-items: center;
+  padding: 7px 0;
+  border-top: 1px solid var(--colour-line);
+}
+.ui-to-copy > .ui-copy-long {
+  align-items: start;
+}
+.ui-to-copy dt {
+  color: var(--colour-text-quiet);
+}
+.ui-to-copy dd {
+  overflow-wrap: anywhere;
+}
+.ui-to-copy > div > p {
+  grid-column: 1 / -1;
+}
+.ui-copy-long > dd {
+  max-height: 88px;
+  overflow: auto;
+  font-family: var(--font-letter);
+  white-space: pre-line;
+}
+.ui-card > .ui-button {
+  margin-top: var(--space-3);
+}
+.ui-card > :is(h2, h3):not(:first-child) {
+  margin-top: 18px;
+}
+.ui-card > .ui-button + p {
+  margin-top: 10px;
+}
+.ui-card p + p {
+  margin-top: var(--space-2);
 }
 
 /* Nothing here, and not here yet */
@@ -939,7 +1105,7 @@ select.ui-input {
   .ui-list-part > :is(h2, h3) {
     padding: 22px 16px 7px;
   }
-  .ui-group:has(> :is(h2, h3) > .ui-icon) .ui-row-compact,
+  .ui-group-in .ui-row-compact,
   .ui-row-part > :is(h3, h4),
   .ui-show-all {
     padding-inline: 16px;
@@ -979,6 +1145,33 @@ select.ui-input {
   .ui-dialog > div > .ui-buttons > .ui-button {
     flex: 1 1 auto;
   }
+  .ui-title-steps {
+    display: block;
+  }
+  .ui-steps-within {
+    margin-top: 9px;
+  }
+  .ui-letter-tools > .ui-button {
+    margin-left: 0;
+  }
+  .ui-before > div {
+    grid-template-columns: 1fr;
+    gap: 1px;
+    padding: 10px 0;
+  }
+  .ui-next-days-list > li {
+    grid-template-columns: 1fr;
+  }
+  .ui-next-days-list :is(span, p) {
+    grid-row: auto;
+    grid-column: 1;
+  }
+  .ui-to-copy > div {
+    grid-template-columns: 1fr auto;
+  }
+  .ui-to-copy dt {
+    grid-column: 1 / -1;
+  }
   .ui-row-compact {
     min-height: 46px;
     padding-inline: 16px;
@@ -1013,6 +1206,7 @@ select.ui-input {
     background: Canvas;
   }
   .ui-dot,
+  .ui-progress > span,
   .ui-loading i {
     forced-color-adjust: none;
     background: CanvasText;

@@ -38,6 +38,29 @@ function setUp(repository: JobRepository = new FakeJobRepository()): JobQueue {
 }
 
 describe('[isolation-rule-2] JobQueue', () => {
+  it('saves a job as the caller does it, and passes on why that did not', async () => {
+    const repository = new FakeJobRepository();
+    const queue = setUp(repository);
+    const about = { action: 'mark-sent', letters: ['req-1a2b3c4d'] } as const;
+    const no = () => Promise.resolve('on-their-way' as const);
+    expect(await queue.add(owner, ann, 'act', about, no)).toEqual({
+      ...{ queued: false, reason: 'on-their-way' },
+    });
+    expect(await repository.listNewest(ann, 9)).toEqual([]);
+    // It was saved, and only the answer was lost.
+    const lost: typeof no = async (...[job]: Parameters<JobRepository['add']> | []) => {
+      if (job !== undefined) await repository.add(job);
+      throw new Error('The line is cut');
+    };
+    expect(await queue.add(owner, ann, 'act', about, lost)).toMatchObject({ queued: true });
+    const never = () => Promise.reject(new Error('The database is away'));
+    await expect(queue.add(owner, ann, 'act', about, never)).rejects.toThrow('away');
+    // Whoever may not is refused before that.
+    const stranger = user('account-stranger', 'admin');
+    expect(await queue.add(stranger, ann, 'act', about, lost)).toMatchObject({ queued: false });
+    expect(await repository.listNewest(ann, 9)).toHaveLength(1);
+  });
+
   it('queues a job for somebody who may manage the person, and records who asked', async () => {
     const repository = new FakeJobRepository();
     const queue = setUp(repository);

@@ -69,7 +69,7 @@ export const AUDIT_ACTIONS = {
   'batch-approved': { letters: 'count' },
   /** What somebody said about so many letters of which nobody knows whether they went (#178). */
   'letters-in-doubt-answered': {
-    said: ['went', 'did-not-go', 'cannot-tell', 'send-again', 'count-as-sent'],
+    said: ['went', 'did-not-go', 'cannot-tell', 'send-again', 'count-as-sent', 'close-anyway'],
     letters: 'count',
   },
   'letter-skipped': { request: 'request-ref' },

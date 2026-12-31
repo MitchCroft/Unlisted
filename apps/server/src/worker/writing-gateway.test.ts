@@ -1,13 +1,26 @@
 import { asPersonId } from '@unlisted/core';
 import { EVERY_BROKER, FakeUpstreamGateway, NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
-import { onlyWriting } from './writing-gateway.js';
+import { onlyWriting, withoutReadingMail } from './writing-gateway.js';
 
 /** All data is synthetic. */
 const ann = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
 
 describe('[job-cycle] what the server can use of upstream', () => {
-  it('has no way to send a letter or to look into a mailbox, whatever its type says', () => {
+  it('has no way to look into a mailbox, whatever its type says', () => {
+    const gateway: object = withoutReadingMail(new FakeUpstreamGateway());
+    expect(Object.keys(gateway).sort()).toEqual([
+      'markSent',
+      'prepare',
+      'readRecord',
+      'sendQueued',
+      'setAside',
+      'setProfile',
+    ]);
+    expect(Object.getPrototypeOf(gateway)).toBe(Object.prototype);
+  });
+
+  it('has no way to send a letter for the jobs that write, whatever its type says', () => {
     const gateway: object = onlyWriting(new FakeUpstreamGateway());
     expect(Object.keys(gateway).sort()).toEqual(['prepare', 'readRecord', 'setProfile']);
     expect(Object.getPrototypeOf(gateway)).toBe(Object.prototype);

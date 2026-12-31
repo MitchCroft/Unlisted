@@ -15,6 +15,8 @@ export type QuestionProps = {
   /** What happens then, and what cannot be undone. */
   readonly children: ReactNode;
   readonly wide?: boolean;
+  /** Large buttons, for the question that matters most. */
+  readonly big?: boolean;
   /** Somebody goes back: with the button, Escape, or a press beside the dialog. */
   readonly onClose: () => void;
 } & (
@@ -25,8 +27,15 @@ export type QuestionProps = {
       readonly onYes: () => void;
       /** What was asked for is still going on, so the button is off. Going back is still possible. */
       readonly busy?: boolean;
+      /** Another answer that does something too. Going back does nothing. */
+      readonly other?: { readonly label: string; readonly onPress: () => void };
     }
-  | { readonly yes?: never; readonly onYes?: never; readonly busy?: never }
+  | {
+      readonly yes?: never;
+      readonly onYes?: never;
+      readonly busy?: never;
+      readonly other?: never;
+    }
 );
 
 /**
@@ -34,7 +43,17 @@ export type QuestionProps = {
  * rest of the page out of reach, and gives the focus back at the end.
  */
 export function Question(props: QuestionProps): ReactElement {
-  const { title, children, wide = false, onClose, yes, onYes, busy = false } = props;
+  const {
+    title,
+    children,
+    wide = false,
+    big = false,
+    onClose,
+    yes,
+    onYes,
+    busy = false,
+    other,
+  } = props;
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -70,6 +89,7 @@ export function Question(props: QuestionProps): ReactElement {
     // The inside fills the whole dialog, so only a press beside it is on the dialog itself.
     if (pressedBeside.current && event.target === dialog.current) onClose();
   };
+  const size = big ? 'big' : 'normal';
   return (
     <dialog
       ref={dialog}
@@ -96,11 +116,18 @@ export function Question(props: QuestionProps): ReactElement {
         {children}
         <div className="ui-buttons">
           {yes === undefined ? null : (
-            <Button look="main" onClick={onPressYes} disabled={busy}>
+            <Button look="main" size={size} onClick={onPressYes} disabled={busy}>
               {yes}
             </Button>
           )}
-          <Button onClick={onClose}>{yes === undefined ? texts.close : texts.goBack}</Button>
+          {other === undefined ? null : (
+            <Button size={size} onClick={other.onPress} disabled={busy}>
+              {other.label}
+            </Button>
+          )}
+          <Button size={size} onClick={onClose}>
+            {yes === undefined ? texts.close : texts.goBack}
+          </Button>
         </div>
       </div>
     </dialog>

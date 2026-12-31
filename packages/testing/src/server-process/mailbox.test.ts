@@ -3,8 +3,6 @@ import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import {
   CONSENT_WORDINGS,
-  DOOR_ADDRESS,
-  FIRST_ADMIN_ADDRESS,
   asPersonId,
   type MailboxAnswer,
   type PersonAnswer,
@@ -13,18 +11,8 @@ import {
 } from '@unlisted/core';
 import { describe, expect, it, vi } from 'vitest';
 // By path, not by name: this package does not depend on the other ones, only these tests do.
-import { buildApp } from '../../../../apps/server/src/app.js';
-import {
-  RandomUuidGenerator,
-  SystemClock,
-  compose,
-  composeWorker,
-  jobAdaptersFor,
-  openRepositories,
-} from '../../../../apps/server/src/compose.js';
 import { loadConfig } from '../../../../apps/server/src/config.js';
-import { FakeBrowser, origin } from '../../../../apps/server/src/test-support.js';
-import { NodeTimers } from '../../../jobs/src/index.js';
+import { origin } from '../../../../apps/server/src/test-support.js';
 import {
   LIVE_TEST_LIMIT_MS,
   liveUpstreamDirectory,
@@ -34,12 +22,9 @@ import {
   installStandIn,
   StandInNotes,
 } from '../../../upstream-adapter/src/stand-in-installation.test-helper.js';
-import { FakePasswordHasher } from '../auth/index.js';
-import { FakeAllowedMailServers } from '../fake-allowed-mail-servers.js';
-import { FakeNameLookup } from '../fake-name-lookup.js';
 import { FakeImapServer, FakeSmtpServer } from '../mail/index.js';
-import { RecordingLogger } from '../recording-logger.js';
 import { cleanUp, emptyFolder } from './server-process.test-helper.js';
+import { wholeApp } from './whole-app.test-helper.js';
 
 /**
  * The app as `main.ts` puts it together, with its real queue, worker, launcher and programs. Two servers on
@@ -83,51 +68,9 @@ async function world(upstreamFolder?: string) {
     PATH: process.env['PATH'],
     LANG: 'C.UTF-8',
   });
-  const [clock, timers, logger] = [new SystemClock(), new NodeTimers(), new RecordingLogger()];
-  const url = config.databaseUrl;
-  const repositories = await openRepositories({
-    ...{ url, clock, timers, logger },
-    appVersion: '0.0.0-test',
-  });
-  undo.push(() => repositories.close());
-  const { createFolders, createGateway, createMailboxTester } = jobAdaptersFor(config);
-  const folders = createFolders(repositories.knownPeople);
-  const allowed = new FakeAllowedMailServers();
-  const parts = { clock, timers, logger, ids: new RandomUuidGenerator(), folders };
-  const container = compose(config, {
-    ...parts,
-    ...repositories,
-    passwordHasher: new FakePasswordHasher(),
-    allowedMailServers: allowed,
-    names: new FakeNameLookup().set('localhost', ['127.0.0.1']),
-  });
-  const { access, mailServers, secretBox } = container;
-  const { worker } = composeWorker({
-    ...parts,
-    ...{ createGateway, createMailboxTester, access, mailServers, secretBox, repositories },
-  });
-  await worker.setUp();
-  const app = buildApp(container);
-  await app.ready();
-  worker.start();
-  undo.push(async () => {
-    await Promise.all([app.close(), worker.stop()]);
-  });
-
-  /** Everything that a browser has got. */
-  const answers: string[] = [];
-  const browser = new FakeBrowser(app);
-  const ask: FakeBrowser['ask'] = async (...given) => {
-    const response = await browser.ask(...given);
-    answers.push(JSON.stringify(response.headers) + response.body);
-    return response;
-  };
-  const code = (await container.firstAdmin.open(undefined))?.reveal() ?? '';
-  const email = 'ann@example.org';
-  const password = 'marker horse battery staple';
-  await ask('GET', DOOR_ADDRESS);
-  await ask('POST', FIRST_ADMIN_ADDRESS, { code, displayName: 'Ann Example', email, password });
-  expect((await browser.signIn(email, password)).statusCode).toBe(200);
+  const { allowed, answers, ask, logger, repositories } = await wholeApp(config, (step) =>
+    undo.push(step),
+  );
 
   const server = (use: 'sending' | 'reading', port: number) => {
     allowed.allow({ host: 'localhost', port, use });

@@ -2,8 +2,8 @@ import { checkMailSettings, type MailSettings } from '../mail/mail-settings.js';
 import type { Consent } from '../people/person.js';
 import type { MailConnectionDetails } from '../ports/credential-repository.js';
 import type { TextHash } from '../ports/text-hash.js';
-import type { WaitingLetter } from '../ports/upstream.js';
-import { stableText, storedLetter } from '../requests/stored-text.js';
+import type { ShownForm, WaitingLetter } from '../ports/upstream.js';
+import { stableText, storable, storedLetter } from '../requests/stored-text.js';
 import { letterName, type Approval } from './sending.js';
 
 /**
@@ -13,6 +13,10 @@ import { letterName, type Approval } from './sending.js';
  */
 export const fingerprintOf = (letter: WaitingLetter, hash: TextHash): string =>
   hash.sha256(stableText(storedLetter(letter)));
+
+/** The same of a form: whose request it is, and the text for it. */
+export const formFingerprint = ({ formText, ref }: ShownForm, hash: TextHash): string =>
+  hash.sha256(stableText({ ref, formText: storable(formText) }));
 
 /**
  * Of one agreement. Each has its own time, so one that was given again is another one, also when the

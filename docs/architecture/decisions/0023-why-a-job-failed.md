@@ -2,7 +2,7 @@
 
 **Status:** accepted, 31 Dec 2026 (#255). The owner chose it over saying only that a job failed, with two additions: a job that was cut off is told apart from one that never started, and one sentence for each reason says what to do.
 
-**Decision.** A job that fails gets one of twelve words in its record (`JOB_FAILURES` in `core/src/jobs`). `whyJobFailed` has the sentence for each. The runner tells people of every failed job once, with the event `job_failed`, which carries the same word. Handlers never raise that event.
+**Decision.** A job that fails gets one of fifteen words in its record (`JOB_FAILURES` in `core/src/jobs`). `whyJobFailed` has the sentence for each. The runner tells people of every failed job once, with the event `job_failed`, which carries the same word. Handlers never raise that event.
 
 | Word               | When                                                                                                                                                                  |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -16,6 +16,9 @@
 | `took-too-long`    | It was told to stop after 30 minutes                                                                                                                                  |
 | `app-stopped`      | The app was stopped while it ran                                                                                                                                      |
 | `wrong-password`   | The mail server refused the login ([0026](0026-the-list-and-what-people-are-told.md))                                                                                 |
+| `nothing-sent`     | The job that sends letters sent none ([0028](0028-the-job-that-sends.md)). Everything still waits                                                                     |
+| `sending-stopped`  | Some letters went or may have gone, and then the send ended                                                                                                           |
+| `letters-changed`  | A letter to set aside or to mark as sent says something else by now, so it was left as it is                                                                          |
 | `upstream`         | Upstream did not do its work                                                                                                                                          |
 | `other`            | Nobody knows more. Also what is shown for a word that this version does not know, and for a job that failed before there were reasons                                 |
 

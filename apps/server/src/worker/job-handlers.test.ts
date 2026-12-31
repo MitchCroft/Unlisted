@@ -23,7 +23,7 @@ import {
   RecordingLogger,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
-import { createJobHandlers } from './job-handlers.js';
+import { createWritingHandlers } from './job-handlers.js';
 
 /** All data is synthetic. */
 const ann = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
@@ -75,7 +75,7 @@ async function world() {
   };
   const inDoubt: RequestRef[] = [];
   const questions = { mayHaveGone: () => Promise.resolve(inDoubt) };
-  const handlers = createJobHandlers({ people, folderDetails, gateway, questions, logger });
+  const handlers = createWritingHandlers({ people, folderDetails, gateway, questions, logger });
   const run = (
     kind: 'update_profile' | 'prepare',
     hold: JobHold = HELD,
@@ -106,8 +106,8 @@ const yesTimes = (times: number): JobHold => {
 
 const both = ['update_profile', 'prepare'] as const;
 
-describe('[job-cycle] the jobs that this version of the app can do', () => {
-  it('only write: none of them sends a letter or looks into a mailbox', async () => {
+describe('[job-cycle] the jobs that write', () => {
+  it('are only these two: neither of them sends a letter or looks into a mailbox', async () => {
     const { handlers } = await world();
     expect(Object.keys(handlers).sort()).toEqual(['prepare', 'update_profile']);
     const without = JOB_KINDS.filter((kind) => !Object.hasOwn(handlers, kind));

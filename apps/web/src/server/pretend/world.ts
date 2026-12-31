@@ -3,6 +3,7 @@ import type {
   ChannelAnswer,
   ConsentAnswer,
   LetterName,
+  LettersToCheck,
   MailboxAnswer,
   MessageAnswer,
   NamedLetter,
@@ -10,15 +11,19 @@ import type {
   PersonAnswer,
   PlaceAnswer,
   PlacesAnswer,
+  RefusedLetter,
   ReplyAnswer,
   RequestAnswer,
   RequestLine,
   RunAnswer,
+  SaidToHaveGone,
   Sending,
+  SendingEnded,
   SentLine,
   StatusView,
   WaitingLetterAnswer,
   WhatToDo,
+  WhyNotSend,
 } from '@unlisted/core';
 
 /** Everybody and everything here is made up. */
@@ -42,7 +47,30 @@ export interface PersonWorld {
   /** Goes up whenever the list of letters is another one. */
   listVersion: number;
   letters: readonly WaitingLetterAnswer[];
+  /** Those of them whose company is not chosen any more. A send finds out. */
+  notChosen?: readonly LetterName[];
+  /** Those of them that somebody said went, and closed. They need a yes before they go again. */
+  mayArriveTwice?: readonly LetterName[];
+  /** It does not work to tell the removal tool what went. */
+  cannotBeTold?: boolean;
+  /** Why nothing can be sent, where that does not follow from the rest. */
+  whyNotSend?: WhyNotSend;
+  /** Letters that wait and cannot be read. */
+  damagedLetters?: number;
+  /** What is left of the day. Left out, there is room for 50. */
+  today?: LettersToCheck['today'];
+  /** What the next send ends with, from the letters that were approved. Left out, all of them go. */
+  sendEnds?: (letters: readonly RefusedLetter[]) => Partial<SendingEnded>;
+  /** Setting letters aside, "I sent this myself" and handing over the details do not get done. */
+  cannotAct?: boolean;
+  /** Such work goes on until `finishWork`. */
+  takesLong?: boolean;
+  finishWork?: (() => void) | undefined;
+  /** The removal tool does not have the details of now. */
+  folderBehind?: boolean;
   sending: Sending;
+  /** What somebody said about letters of the last send. */
+  answers?: readonly SaidToHaveGone[];
   sent: readonly SentLine[];
   requests: readonly RequestAnswer[];
   replies: readonly ReplyAnswer[];
@@ -97,6 +125,12 @@ export function mapped(bucket: Bucket, label: string, note?: string): StatusView
 export const refOf = (at: number): string => `req-${String(at).padStart(8, '0')}`;
 const company = (at: number): string => COMPANIES[at] ?? 'Another Example';
 
+const textOf = (at: number) => ({
+  to: `privacy${String(at)}@example.org`,
+  subject: 'Request to delete my personal data',
+  text: `To ${company(at)},\n\nPlease delete what you hold about me.\n\nZoe Example`,
+});
+
 export const waitingLetter = (
   at: number,
   more: Partial<WaitingLetterAnswer> = {},
@@ -104,12 +138,9 @@ export const waitingLetter = (
   ref: refOf(at),
   company: company(at),
   kind: 'first-letter',
-  to: `privacy${String(at)}@example.org`,
-  subject: 'Request to delete my personal data',
-  text: `To ${company(at)},\n\nPlease delete what you hold about me.\n\nZoe Example`,
+  ...textOf(at),
   law: 'UK GDPR',
   byHandOnly: false,
-  isChosen: true,
   fingerprint: `letter-${String(at)}`,
   wentAlready: undefined,
   ...more,
@@ -259,8 +290,9 @@ const zoe = (): PersonWorld => ({
     ref: refOf(at),
     company: company(at),
     at: day(at),
-    kind: 'first-letter',
-    how: at === 3 ? 'form' : 'mail',
+    ...(at === 3
+      ? { kind: undefined, how: 'form', to: undefined, subject: undefined, text: 'For the form.' }
+      : { ...textOf(at), kind: 'first-letter', how: 'mail' }),
   })),
   requests: COMPANIES.map((_, at) => requestAt(at)),
   replies: REPLIES,
@@ -349,9 +381,10 @@ export const lineOf = ({
 export const sameLetter = (some: LetterName, other: LetterName): boolean =>
   some.ref === other.ref && some.followUp === other.followUp;
 
-export const nameOf = ({ ref, followUp, company: name }: NamedLetter): NamedLetter => ({
+export const nameOf = ({ ref, followUp, company: name, kind }: NamedLetter): NamedLetter => ({
   ref,
   company: name,
+  kind,
   ...(followUp === undefined ? {} : { followUp }),
 });
 

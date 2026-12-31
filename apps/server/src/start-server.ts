@@ -114,7 +114,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     if (config.isSignInWithoutEncryption) alwaysLogger.warn(...WITHOUT_ENCRYPTION);
     const folders = createFolders(database.knownPeople);
     const container = compose(config, { ...adapters, ...database, folders });
-    const { worker, holdOf } = composeWorker({
+    const { worker, ...fromJobs } = composeWorker({
       ...adapters,
       folders,
       createGateway,
@@ -122,10 +122,11 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       secretBox: container.secretBox,
       access: container.access,
       mailServers: container.mailServers,
+      daily: config.daily,
       repositories: database,
     });
     await worker.setUp();
-    const app = buildApp(container, { holdOf });
+    const app = buildApp(container, fromJobs);
     // Before the first request, so that nobody finds the setup closed.
     const setupCode = await container.firstAdmin.open(config.setupToken);
     const isCodeChosen = setupCode === undefined && (await container.firstAdmin.isOpen());

@@ -29,6 +29,8 @@ services:
       SECRET_KEY_FILE: /run/secrets/unlisted_key
       LOG_LEVEL: ${UNLISTED_LOG_LEVEL:-info}
       TZ: ${UNLISTED_TIME_ZONE:-Etc/UTC}
+      # For each person. It is 50 if this is empty.
+      LETTERS_A_DAY: ${UNLISTED_LETTERS_A_DAY:-}
 
       # Only for a home network without https, where you trust everybody. Others in the network can then
       # read the passwords that people type, and take over the app in their name. Each start says so in the

@@ -1,0 +1,370 @@
+import { randomUUID } from 'node:crypto';
+import { once, type EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Readable } from 'node:stream';
+import {
+  AccessService,
+  asAccountId,
+  asJobId,
+  asPersonId,
+  consentFingerprint,
+  connectionFingerprint,
+  CredentialStore,
+  fingerprintOf,
+  letterName,
+  NewPersonFolders,
+  RecordCheck,
+  RequestReadModel,
+  RunRecords,
+  Secret,
+  Sendings,
+  storeMailTest,
+  type Actor,
+  type MailSettings,
+  type SendId,
+  type StoredSending,
+  type UpstreamGateway,
+  type WaitingLetter,
+  type WhatWasShown,
+} from '@unlisted/core';
+import { openRepositories, SystemClock } from '../../../../apps/server/src/compose.js';
+import { AesGcmSecretBox } from '../../../../apps/server/src/infrastructure/aes-gcm-secret-box.js';
+import { NodeTextHash } from '../../../../apps/server/src/infrastructure/node-text-hash.js';
+import { openDatabase, type SqliteAppDatabase } from '../../../db/src/index.js';
+import { seedAccounts } from '../../../db/src/test-support.js';
+import { DiskPersonFolders, NodeTimers } from '../../../jobs/src/index.js';
+import { expect, vi } from 'vitest';
+import { RecordingLogger } from '../recording-logger.js';
+import type { SendingProcess } from './sending-in-own-process.test-helper.js';
+
+/** Zoë, whose letters are approved here and sent by other processes, which end. All data is synthetic. */
+export const PASSWORD = 'synthetic-app-password';
+const KEY = Buffer.from('made-up-secret-of-32-characters!');
+const owner: Actor = { accountId: asAccountId(randomUUID()), role: 'user' };
+const admin: Actor = { accountId: asAccountId(randomUUID()), role: 'admin' };
+const PROFILE = { name: 'Zoë Example', email: 'zoe@example.org', place: 'australia' };
+
+/** What this needs of a `ChildProcess`. */
+export interface StartedProcess extends EventEmitter {
+  readonly stdout: Readable | null;
+  readonly stderr: Readable | null;
+  readonly exitCode: number | null;
+  readonly signalCode: string | null;
+  readonly killed: boolean;
+  kill(signal: 'SIGKILL' | 'SIGTERM'): boolean;
+}
+
+export interface Needs {
+  readonly folder: string;
+  readonly databaseUrl: string;
+  readonly mail: MailSettings;
+  /** Puts letters that wait into the folder of the person, as the tool would have written them. */
+  readonly write: (home: string) => void;
+  /** What the tool has in this folder. */
+  readonly readRecord: (home: string) => ReturnType<UpstreamGateway['readRecord']>;
+  /** What the mail server has now, in the order in which it came. */
+  readonly delivered: () => readonly Pick<WaitingLetter, 'to' | 'text'>[];
+  readonly settings?: Readonly<Record<string, string>>;
+  readonly deliverTo?: string;
+  /** Starts a process that does the jobs. Only the tests themselves may start one. */
+  readonly start: (given: SendingProcess) => StartedProcess;
+}
+
+export interface Across {
+  /** The person types the password of the mailbox in again, and its test passes. */
+  readonly connect: () => Promise<void>;
+  readonly approve: (setAside?: number) => Promise<SendId | string>;
+  /** What came of each letter of the last approval. */
+  readonly last: () => Promise<StoredSending>;
+  /** Until no job is left, or until the process has ended: by `end`, or because the test stopped it. */
+  readonly runUntil: (end?: SendingProcess['end']) => Promise<'ended' | 'stopped' | 'done'>;
+  /** What an admin and time do after a process was cut off. */
+  readonly recover: () => Promise<void>;
+  /** Fails when the database says of a letter what the mail server does not bear out. */
+  readonly compare: () => Promise<{ readonly gone: number; readonly inDoubt: number }>;
+  /** The person says the truth about each letter in doubt, and lets the rest go. Then all is compared. */
+  readonly finish: () => Promise<void>;
+  readonly steps: () => readonly string[];
+  readonly output: () => string;
+  readonly waiting: () => Promise<readonly WaitingLetter[]>;
+  /** The folder of the person. */
+  readonly home: string;
+  readonly close: () => Promise<void>;
+}
+
+export async function across(needs: Needs): Promise<Across> {
+  const { databaseUrl, folder, start } = needs;
+  const [clock, timers, logger, hash] = [
+    new SystemClock(),
+    new NodeTimers(),
+    new RecordingLogger(),
+    new NodeTextHash(),
+  ];
+  const [dataRoot, notes] = [join(folder, 'data'), join(folder, 'notes')];
+  mkdirSync(dataRoot, { recursive: true, mode: 0o755 });
+  const options = { url: databaseUrl, clock, timers, logger, appVersion: '0.0.0-test' };
+  const repositories = await openRepositories(options);
+  await addAccounts(options);
+  const {
+    credentialRepository,
+    folderDetails,
+    jobRepository: jobs,
+    people,
+    requests,
+  } = repositories;
+  const { sendings } = repositories;
+  const zoe = asPersonId(randomUUID());
+  await people.add({
+    ...{ id: zoe, owner: owner.accountId, displayName: 'Zoë', profile: PROFILE },
+    ...{ startingSet: 'all', workContacts: true, reviewMode: 'every_batch' },
+    consent: { givenBy: owner.accountId, givenAt: clock.now(), givenFor: 'self', wording: 'Yes' },
+  });
+  const folders = new DiskPersonFolders({
+    ...{ dataRoot, people: repositories.knownPeople, userId: process.geteuid?.() },
+  });
+  await folders.setUp();
+  await new NewPersonFolders(people, folders, logger).makeMissing();
+  const home = await folders.open(zoe);
+  needs.write(home);
+
+  const ids = { newId: randomUUID };
+  const store = new CredentialStore(credentialRepository, new AesGcmSecretBox(KEY), ids);
+  const connect: Across['connect'] = async () => {
+    const saved = { personId: zoe, kind: 'smtp', preset: undefined, settings: { ...needs.mail } };
+    const { mailbox } = await store.saveOnlyMailbox({ ...saved, secret: new Secret(PASSWORD) });
+    // It passed its test. That job has tests of its own.
+    const { sealedSecret = '' } =
+      (await credentialRepository.findMailConnection(zoe, mailbox.id)) ?? {};
+    const passed = storeMailTest({ state: 'passed', refused: 0 }, clock.now());
+    expect(await credentialRepository.recordMailTest(zoe, mailbox.id, sealedSecret, passed)).toBe(
+      true,
+    );
+  };
+  await connect();
+  const access = new AccessService(repositories.accessRepository);
+  const service = new Sendings({
+    ...{ access, people, mailboxes: store, requests, sendings, hash, clock, ids },
+  });
+  const gateway = { readRecord: () => needs.readRecord(home) };
+  const readModel = new RequestReadModel({
+    ...{ gateway, repository: requests, sendings, clock, logger },
+  });
+  const check = new RecordCheck({
+    ...{ gateway, repository: requests, readModel, jobs: repositories.openJobs, folderDetails },
+    ...{ runs: new RunRecords(), logger },
+  });
+  /** An admin says it. The first time, the app knows nothing about the folder. */
+  const useWhatIsThere = async (): Promise<void> => {
+    const look = await check.look(admin, zoe);
+    if (!look.ok) throw new Error(`The admin cannot look: ${look.reason}`);
+    if (look.problem === undefined) return;
+    expect(await check.useWhatIsThere(admin, zoe, look.fingerprint)).toEqual({ ok: true });
+  };
+  await useWhatIsThere();
+  await folderDetails.noteVersion(zoe, 1);
+
+  const written: string[] = [];
+  const running = new Set<StartedProcess>();
+  const startOne = (end?: SendingProcess['end']): StartedProcess => {
+    const child = start({
+      settings: {
+        BASE_URL: 'http://localhost:3000',
+        ...{ DATA_ROOT: dataRoot, DATABASE_URL: databaseUrl, SECRET_KEY: KEY.toString('base64') },
+        ...needs.settings,
+      },
+      ...(needs.deliverTo === undefined ? {} : { deliverTo: needs.deliverTo }),
+      mailServers: (['sending', 'reading'] as const).map((use) => {
+        const { host, port } = needs.mail[use];
+        return { host, port, use };
+      }),
+      notes,
+      ...(end === undefined ? {} : { end }),
+    });
+    running.add(child);
+    for (const stream of [child.stdout, child.stderr]) {
+      stream?.on('data', (text: Buffer) => written.push(text.toString()));
+    }
+    return child;
+  };
+  const isOver = (child: StartedProcess): boolean =>
+    child.exitCode !== null || child.signalCode !== null;
+  const stopOne = async (child: StartedProcess): Promise<void> => {
+    if (!isOver(child)) {
+      const over = once(child, 'exit');
+      child.kill('SIGTERM');
+      await over;
+    }
+    running.delete(child);
+  };
+  const { openJobs } = repositories;
+  const steps = (): readonly string[] =>
+    existsSync(notes)
+      ? readFileSync(notes, 'utf8')
+          .split('\n')
+          .filter((line) => line !== '')
+      : [];
+
+  const untilNoJob = (child: StartedProcess): Promise<void> =>
+    vi.waitFor(
+      async () => {
+        if (isOver(child)) return;
+        expect(await openJobs.hasOpenJobs(zoe), written.join('')).toBe(false);
+      },
+      { timeout: 90_000, interval: 20 },
+    );
+  const runUntil: Across['runUntil'] = async (end) => {
+    const child = startOne(end);
+    await untilNoJob(child);
+    // One that is told to stop can have saved the end of its job before it is gone.
+    const hasEnded = end !== undefined && steps().some((step) => step.startsWith('ends '));
+    if (hasEnded && !isOver(child)) await once(child, 'exit');
+    if (!hasEnded && child.killed) {
+      if (!isOver(child)) await once(child, 'exit');
+      return 'stopped';
+    }
+    if (!hasEnded && isOver(child)) throw new Error(`It ended by itself: ${written.join('')}`);
+    await stopOne(child);
+    return hasEnded ? 'ended' : 'done';
+  };
+
+  const page = async (setAside = 0): Promise<WhatWasShown> => {
+    const [person, stored] = [await people.find(zoe), await requests.load(zoe)];
+    const [mailbox] = await store.listMailConnections(zoe);
+    if (person?.consent === undefined || stored === undefined) throw new Error('No Zoë');
+    if (mailbox === undefined) throw new Error('No mailbox');
+    const shown = stored.waiting.map(({ followUp, ref, ...letter }) => ({
+      ref,
+      ...(followUp === undefined ? {} : { followUp }),
+      fingerprint: fingerprintOf(
+        { ref, ...(followUp === undefined ? {} : { followUp }), ...letter },
+        hash,
+      ),
+    }));
+    // From the end, where the first letters are.
+    const count = shown.length - setAside;
+    return {
+      ...{ listVersion: stored.lettersVersion, profileVersion: person.profileVersion },
+      ...{ letters: shown.slice(0, count), setAside: shown.slice(count) },
+      consent: consentFingerprint(person.consent, hash),
+      mailbox: connectionFingerprint(mailbox, hash) ?? '',
+      sendAllTheSame: false,
+    };
+  };
+  const approve: Across['approve'] = async (setAside) => {
+    const answer = await service.approve(owner, zoe, await page(setAside));
+    return answer.ok ? answer.sendId : answer.reason;
+  };
+  const last = async (): Promise<StoredSending> => {
+    const found = await sendings.findLast(zoe);
+    if (found === undefined) throw new Error('Nothing was approved');
+    return found;
+  };
+  const waiting = async (): Promise<readonly WaitingLetter[]> =>
+    (await needs.readRecord(home)).waiting;
+
+  const recover = async (): Promise<void> => {
+    // The app that is back takes two minutes for that.
+    for (const job of await jobs.listRunning()) {
+      expect(await jobs.failAbandoned(job, clock.now(), 'cut-off')).toBe(true);
+    }
+    // A stop can come before the job has begun. It then still waits.
+    if (await openJobs.hasOpenJobs(zoe)) return;
+    await useWhatIsThere();
+  };
+
+  /** Of everything that was ever shown here, by its name. */
+  const known = new Map<string, WaitingLetter>();
+  const learn = async (): Promise<void> => {
+    for (const letter of await waiting()) known.set(letterName(letter), letter);
+  };
+  await learn();
+  const isGone = (letter: WaitingLetter): boolean =>
+    needs.delivered().some(({ text, to }) => to === letter.to && text === letter.text);
+  const compare: Across['compare'] = async () => {
+    const inDoubt = await sendings.listInDoubt(zoe);
+    const { letters } = await last();
+    for (const { state, ...letter } of letters) {
+      const its = known.get(letterName(letter));
+      if (its === undefined) throw new Error('Nobody was shown this letter');
+      const what = [letterName(letter), state, isGone(its) ? 'gone' : 'not gone'];
+      if (isGone(its)) expect(['went', 'open'], String(what)).toContain(state);
+      else expect(['waits', 'open', 'set-aside'], String(what)).toContain(state);
+    }
+    return { gone: needs.delivered().length, inDoubt: inDoubt.length };
+  };
+
+  /** One process does all the jobs that are left. */
+  const finish: Across['finish'] = async () => {
+    const child = startOne();
+    try {
+      await finishWith(child);
+      if (isOver(child)) throw new Error('It ended by itself');
+    } finally {
+      await stopOne(child);
+    }
+  };
+  const finishWith = async (child: StartedProcess): Promise<void> => {
+    const { letters } = await last();
+    const leftOut = letters.filter(({ part }) => part === 'set-aside').map(letterName);
+    const inDoubt = await sendings.listInDoubt(zoe);
+    if (inDoubt.length > 0) expect(await approve()).toBe('open-question');
+    for (const letter of inDoubt) {
+      const { followUp, ref, sendId } = letter;
+      const its = known.get(letterName(letter));
+      if (its === undefined) throw new Error('Nobody was shown this letter');
+      const id = { ref, ...(followUp === undefined ? {} : { followUp }) };
+      const said = isGone(its) ? 'went' : 'did-not-go';
+      expect(await service.answer(owner, zoe, { sendId, letters: [id], said })).toEqual({
+        ok: true,
+      });
+    }
+    await untilNoJob(child);
+    expect(await sendings.listInDoubt(zoe)).toEqual([]);
+    // "Use what is there" makes the app forget which details the tool has, and this brings them there.
+    await jobs.add({
+      ...{ id: asJobId(randomUUID()), personId: zoe, kind: 'update_profile', arguments: {} },
+      ...{ requestedBy: owner.accountId, createdAt: clock.now() },
+    });
+    await untilNoJob(child);
+    await learn();
+    const still = await waiting();
+    const setAside = still.filter((letter) => leftOut.includes(letterName(letter))).length;
+    if (still.length > setAside) {
+      const answer = await approve(setAside);
+      await untilNoJob(child);
+      expect([answer, (await last()).ended]).toEqual([
+        expect.stringMatching(/^[0-9a-f-]{36}$/),
+        expect.not.objectContaining({ stopped: expect.anything() as unknown }),
+      ]);
+    }
+    // Each company has its letter once, whatever happened in between, and the database has each once.
+    const { sent = [] } = (await requests.load(zoe)) ?? {};
+    const wanted = [...known.values()].filter((each) => !leftOut.includes(letterName(each)));
+    const byAddress = (letters: readonly { readonly to: string }[]): readonly string[] =>
+      letters.map(({ to }) => to).sort();
+    expect(byAddress(needs.delivered())).toEqual(byAddress(wanted));
+    for (const { followUp, ref, text } of wanted) {
+      const its = sent.filter((each) => each.ref === ref && each.followUp === followUp);
+      expect(its.map((each) => each.text)).toEqual([text]);
+    }
+  };
+
+  return {
+    connect,
+    ...{ approve, compare, finish, home, last, recover, runUntil, waiting },
+    steps,
+    output: () => written.join(''),
+    close: async () => {
+      for (const child of running) if (!isOver(child)) child.kill('SIGKILL');
+      await repositories.close();
+    },
+  };
+}
+
+async function addAccounts(options: Parameters<typeof openDatabase>[0]): Promise<void> {
+  // The two databases have the same tables, so the SQLite types describe the Postgres ones too.
+  const { db, schema, close } = (await openDatabase(options)) as SqliteAppDatabase;
+  await db.insert(schema.account).values(seedAccounts([owner.accountId, admin.accountId]));
+  await close();
+}
