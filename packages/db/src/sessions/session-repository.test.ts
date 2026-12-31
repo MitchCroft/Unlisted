@@ -130,4 +130,100 @@ describe.each(accountHarnesses())('[contract-tests] SessionRepository: %s', (_na
       expect(await open()).toEqual(['b']);
     });
   });
+
+  describe('[sessions] an account with 20 open sessions', () => {
+    const names = (count: number, prefix = 's'): readonly string[] =>
+      Array.from({ length: count }, (_, index) => `${prefix}${String(index + 1)}`);
+    const signIn = async (
+      hashes: readonly string[],
+      over?: Parameters<AccountHarness['sessions']['add']>[3],
+    ): Promise<void> => {
+      for (const hash of hashes) {
+        harness.clock.advanceMs(1000);
+        expect(await harness.sessions.add(session(hash, ann), entry(), undefined, over)).toBe(true);
+      }
+    };
+    const openOf = async (hashes: readonly string[]): Promise<readonly string[]> => {
+      const found = await Promise.all(hashes.map((each) => harness.sessions.find(each)));
+      return hashes.filter((_, index) => found[index] !== undefined);
+    };
+    const twenty = names(20);
+
+    it('loses the one that was not used for the longest time with one more', async () => {
+      const { clock, sessions } = harness;
+      await sessions.add(session('b', ben), entry());
+      await signIn(twenty);
+      expect(await openOf(twenty)).toEqual(twenty);
+      clock.advanceMs(1000);
+      for (const used of ['s1', 's3']) await sessions.touch(used);
+      const before = await harness.entries();
+      await signIn(['new1', 'new2']);
+      expect(await openOf([...twenty, 'new1', 'new2', 'b'])).toEqual([
+        ...twenty.filter((each) => !['s2', 's4'].includes(each)),
+        'new1',
+        'new2',
+        'b',
+      ]);
+      // Only the two sign-ins, as when a session ends in another way.
+      expect(await harness.entries()).toHaveLength(before.length + 2);
+    });
+
+    it.each([
+      ['equal', 0],
+      ['from before all others, because the clock went back', -3_600_000],
+    ])('never loses the new one, when its time is %s', async (_case, change) => {
+      const { clock, sessions } = harness;
+      for (const hash of twenty) await sessions.add(session(hash, ann), entry());
+      clock.advanceMs(change);
+      // Before and after the others in the order of their names.
+      const added = ['a', 'z', 'b', 'y'];
+      for (const [index, hash] of added.entries()) {
+        expect(await sessions.add(session(hash, ann), entry())).toBe(true);
+        expect(await openOf([hash])).toEqual([hash]);
+        expect(await openOf([...twenty, ...added.slice(0, index + 1)])).toHaveLength(20);
+      }
+    });
+
+    it('loses none for those that are over already', async () => {
+      const { clock, sessions } = harness;
+      // Two began too long ago, but are in use, and three were not used for too long.
+      await signIn(['old1', 'old2']);
+      const startedBefore = clock.now();
+      await signIn(['idle1', 'idle2', 'idle3']);
+      const seenBefore = clock.now();
+      const over = { startedBefore, seenBefore };
+      await signIn(names(10));
+      for (const used of ['old1', 'old2']) await sessions.touch(used);
+      await signIn(names(9, 't'), over);
+      const live = [...names(10), ...names(9, 't')];
+      expect(await openOf(live)).toEqual(live);
+      await signIn(['new1'], over);
+      expect(await openOf([...live, 'new1'])).toEqual([...live, 'new1']);
+      await signIn(['new2'], over);
+      expect(await openOf([...live, 'new1', 'new2'])).toEqual([...live.slice(1), 'new1', 'new2']);
+    });
+
+    it('has 20 again after one more, when it had more', async () => {
+      await signIn(twenty);
+      const over = { startedBefore: harness.clock.now(), seenBefore: harness.clock.now() };
+      const more = names(15, 'more');
+      await signIn(more, over);
+      // As after the limits of a session became longer, so that those that were over are not any more.
+      await signIn(['new']);
+      expect(await openOf([...twenty, ...more, 'new'])).toEqual([
+        ...twenty.slice(-4),
+        ...more,
+        'new',
+      ]);
+    });
+
+    it('loses none when the sign-in does not work', async () => {
+      const { sessions } = harness;
+      await signIn(twenty);
+      await expect(sessions.add(session('x', ann), refusedEntry())).rejects.toThrow();
+      await expect(sessions.add(session('s1', ann), entry())).rejects.toThrow();
+      expect(await sessions.add(session('x', ann), entry(), 'hash-of-ben')).toBe(false);
+      expect(await openOf([...twenty, 'x'])).toEqual(twenty);
+    });
+  });
 });

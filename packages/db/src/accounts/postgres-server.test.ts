@@ -64,6 +64,9 @@ const idOf = (name: string): AccountId => asAccountId(`account-${name}`);
 const named = (name: string, role: 'admin' | 'user' = 'user') =>
   local(idOf(name), { role, loginName: `${name}@example.org` });
 
+const count = async ({ database }: App): Promise<number> =>
+  database.db.$count(database.schema.session);
+
 // These take a few seconds. The limit is for a machine that is busy with others. A connection can
 // have a stricter level than the first one, so each change asks for the one that it needs itself.
 describe
@@ -141,5 +144,57 @@ describe
         }
       });
     });
+
+    it('[sessions] leaves 20 sessions after many sign-ins from two processes at once', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        await one.accounts.addLocal(local(ann), entry());
+        for (const round of rounds.slice(0, 10)) {
+          const added = await Promise.all(
+            Array.from({ length: 30 }, (_, index) =>
+              (index % 2 === 0 ? one : two).sessions.add(
+                session(`${round}-${String(index)}`, ann),
+                entry(),
+                'hash-of-ann',
+              ),
+            ),
+          );
+          expect(added).toEqual(Array.from({ length: 30 }, () => true));
+          expect(await count(one)).toBe(20);
+        }
+      });
+    });
   },
 );
+
+// Every connection of the app is at this level. At a stricter one, a single statement fails when it had to
+// wait for another one.
+describe.skipIf(serverUrl === undefined)('real Postgres server', { timeout: 60_000 }, () => {
+  it('[sessions] lets people sign in while sessions end in every other way', async () => {
+    await withProcesses('read committed', async (one, two) => {
+      await one.accounts.addLocal(local(ann), entry());
+      for (const round of rounds) {
+        // More than an account can have, so that a sign-in ends many. They stand in the table in another
+        // order than that of their last use, and some of them are over.
+        await one.database.db.execute(`
+          insert into session (token_hash, account_id, method, started_at, last_seen_at)
+          select '${round}-old-' || n, '${ann}', 'local', timestamptz '2026-12-29T00:00:00Z',
+            timestamptz '2026-12-28T00:00:00Z' + ((n * 7919) % 2000) * interval '1 second'
+          from generate_series(1, 2000) as n
+        `);
+        const over = new Date('2026-12-28T00:10:00Z');
+        const add = (app: App, name: string): Promise<boolean> =>
+          app.sessions.add(session(`${round}-${name}`, ann), entry());
+        const [first, , second] = await Promise.all([
+          add(one, 'a'),
+          two.sessions.removeOlder({ startedBefore: new Date(0), seenBefore: over }),
+          add(two, 'b'),
+          one.sessions.removeAll(ann),
+          two.sessions.removeOlder({ startedBefore: new Date(0), seenBefore: over }),
+          two.sessions.touch(`${round}-old-1`),
+        ]);
+        expect([first, second]).toEqual([true, true]);
+        expect(await count(one)).toBeLessThanOrEqual(20);
+      }
+    });
+  });
+});
