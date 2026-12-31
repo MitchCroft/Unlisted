@@ -178,7 +178,7 @@ export class FakeSessionRepository implements SessionRepository {
   ): Promise<boolean> {
     return later(() => {
       const { accounts, clock, logins, sessions } = this.data;
-      const { accountId, method, tokenHash } = session;
+      const { accountId, method, tokenHash, replaces } = session;
       if (accounts.get(accountId)?.status !== 'active') return false;
       const isCurrent = [...logins.values()].some(
         (login) => login.accountId === accountId && login.passwordHash === passwordHash,
@@ -186,6 +186,7 @@ export class FakeSessionRepository implements SessionRepository {
       if (passwordHash !== undefined && !isCurrent) return false;
       if (sessions.has(tokenHash)) throw new Error('This hash is taken');
       this.data.record(entry);
+      if (sessions.get(replaces ?? '')?.accountId === accountId) sessions.delete(replaces ?? '');
       const surplus = [...sessions.values()]
         .filter((each) => each.accountId === accountId && !isOver(each, over))
         .sort(lastUsedFirst)

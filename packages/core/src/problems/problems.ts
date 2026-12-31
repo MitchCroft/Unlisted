@@ -17,6 +17,9 @@ export const PROBLEM_CODES = {
   // The end of the server.
   'APP-02': 'Unlisted did not stop cleanly',
 
+  // The address at which people open the app.
+  'ADDRESS-01': 'Unlisted is opened at another address than the one in BASE_URL',
+
   // The copies of a SQLite database that the app makes before an upgrade.
   'BACKUP-01': 'Old copies of the database are not removed',
   'BACKUP-02': 'A copy of the database is damaged or cannot be read',
@@ -78,6 +81,11 @@ export const PROBLEM_CODES = {
   'START-22': 'JOB_ISOLATION is neither required nor weaker',
   'START-23': 'With weaker protection, a job could read a file that holds a secret',
   'START-24': 'The start is still waiting for Postgres',
+  'START-25': 'BASE_URL has no https, and signing in without it is not allowed',
+  'START-26': 'People sign in without encryption',
+  'START-27': 'ALLOW_HTTP_SIGN_IN is neither true nor false',
+  'START-28': 'SETUP_TOKEN is too short or too long',
+  'START-29': 'The time after which people are signed out is not a number of hours',
 
   // What the app keeps about the requests of a person, in their folder.
   'RECORD-01': 'Mail in the mailbox made the record of the requests unusable',

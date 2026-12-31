@@ -61,17 +61,24 @@ export class Sessions {
    * its password was replaced since `passwordHash` was read: then the sign-in did not work.
    *
    * An account has at most `MOST_SESSIONS`. With one more, the one that was not used for the longest time
-   * ends.
+   * ends. `before` is the session that the browser had until now. It ends only when the new one starts, and
+   * only when it is one of this account.
    */
   async start(
     accountId: AccountId,
     method: SignInMethod,
     passwordHash?: string,
+    before?: Secret,
   ): Promise<Secret | undefined> {
     const { repository, tokens, ids } = this.parts;
     const token = tokens.newToken();
     const isStarted = await repository.add(
-      { tokenHash: tokens.hashOf(token), accountId, method },
+      {
+        tokenHash: tokens.hashOf(token),
+        accountId,
+        method,
+        replaces: before && tokens.hashOf(before),
+      },
       {
         id: asAuditEntryId(ids.newId()),
         personId: undefined,

@@ -1,15 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import {
-  FakeAccessRepository,
-  FakeAllowedMailServers,
-  FakeClock,
-  FakeJobRepository,
-  FakeNameLookup,
-  RecordingLogger,
-  SequentialIdGenerator,
-} from '@unlisted/testing';
+import { FakeAllowedMailServers, FakeNameLookup } from '@unlisted/testing';
 import { compose, type Adapters } from './compose.js';
 import { loadConfig } from './config.js';
+import { fakeAdapters } from './test-support.js';
 
 const config = loadConfig({
   BASE_URL: 'https://unlisted.example.org',
@@ -18,11 +11,7 @@ const config = loadConfig({
 });
 
 const adapters = {
-  clock: new FakeClock(),
-  logger: new RecordingLogger(),
-  ids: new SequentialIdGenerator(),
-  jobRepository: new FakeJobRepository(),
-  accessRepository: new FakeAccessRepository(),
+  ...fakeAdapters(),
   names: new FakeNameLookup().set('mail.home', ['192.168.1.10']),
 } satisfies Adapters;
 

@@ -11,6 +11,7 @@ import {
 import { loadConfig } from './config.js';
 import { ConsoleLogger } from './infrastructure/console-logger.js';
 import { placesInCode } from './infrastructure/places-in-code.js';
+import { setupCodeWriter } from './infrastructure/setup-code-writer.js';
 import { StandardOutput } from './infrastructure/standard-output.js';
 import { startServer, type RunningServer } from './start-server.js';
 import { readWebApp } from './web/read-web-app.js';
@@ -21,8 +22,10 @@ const WEB_APP = fileURLToPath(new URL('../../web/dist', import.meta.url));
 
 const clock = new SystemClock();
 const output = new StandardOutput();
+/** For what the operator has to see, whatever LOG_LEVEL says. */
+const alwaysLogger = new ConsoleLogger('info', clock, output.write);
 /** Replaced once the settings are read. Until then, problems with the settings are logged at `info`. */
-let logger = new ConsoleLogger('info', clock, output.write);
+let logger = alwaysLogger;
 
 let server: RunningServer | undefined;
 let stopping = false;
@@ -42,11 +45,13 @@ async function main(): Promise<void> {
     clock,
     timers: new NodeTimers(),
     logger,
+    alwaysLogger,
     ids: new RandomUuidGenerator(),
     appVersion: packageJson.version,
     openDatabase: openRepositories,
     findJobLimits: findJobLimitsHere,
     ...jobAdaptersFor(config),
+    showSetupCode: setupCodeWriter(clock, output.write),
     webApp: await readWebApp(WEB_APP, logger),
   });
 }

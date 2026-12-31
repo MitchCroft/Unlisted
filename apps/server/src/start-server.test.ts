@@ -62,10 +62,12 @@ function parts(open: ServerParts['openDatabase'] = openRepositories): ServerPart
     clock: new FakeClock(NOW),
     timers: new FakeTimers(),
     logger,
+    alwaysLogger: logger,
     ids: new SequentialIdGenerator(),
     appVersion: '0.0.0-test',
     openDatabase: open,
     findJobLimits: () => Promise.resolve({ kind: 'full' }),
+    showSetupCode: () => undefined,
   };
 }
 

@@ -2,6 +2,7 @@ import {
   Accounts,
   DEFAULT_SESSION_LIMITS,
   FailedSignIns,
+  FirstAdmin,
   PasswordSignIn,
   Secret,
   Sessions,
@@ -14,6 +15,7 @@ import type {
   NewAuditEntry,
   SessionLimits,
   SignInResult,
+  WaysToSignIn,
 } from '@unlisted/core';
 import { FakeAuditRepository } from '../fake-audit-repository.js';
 import { FakeClock } from '../fake-clock.js';
@@ -24,6 +26,7 @@ import {
   FakeAccountRepository,
   FakeSessionRepository,
 } from './fake-account-repository.js';
+import { FakeKnownBrowsers } from './fake-known-browsers.js';
 import { FakePasswordHasher } from './fake-password-hasher.js';
 import { FakeTokenGenerator } from './fake-token-generator.js';
 import { SequentialAppIds } from './sequential-app-ids.js';
@@ -60,6 +63,7 @@ export class SignInSetup {
   readonly sessionRepository = new FakeSessionRepository(this.data);
   readonly hasher = new FakePasswordHasher();
   readonly tokens = new FakeTokenGenerator();
+  readonly browsers = new FakeKnownBrowsers(this.clock);
   readonly audit = new RecordingAudit(this.clock);
 
   readonly limits = new SignInLimits(this.timers);
@@ -71,15 +75,19 @@ export class SignInSetup {
     ids: this.ids,
     ways: { password: true, service: undefined },
   });
-  readonly provider = new PasswordSignIn({
-    accounts: this.accountRepository,
-    sessions: this.sessions,
-    hasher: this.hasher,
-    limits: this.limits,
-    failed: this.failed,
-    logger: this.logger,
-    timers: this.timers,
-  });
+  readonly provider = this.providerWith(this.limits);
+  readonly firstAdmin = this.firstAdminWith({ password: true, service: undefined });
+
+  /** Signing in after a restart, which forgets all tries. */
+  restarted(): PasswordSignIn {
+    return this.providerWith(new SignInLimits(this.timers));
+  }
+
+  /** The same setup when these are the ways to sign in. */
+  firstAdminWith(ways: WaysToSignIn): FirstAdmin {
+    const { accounts, tokens, timers, logger } = this;
+    return new FirstAdmin({ accounts, tokens, timers, logger, ways });
+  }
 
   /** The same sessions with other limits. */
   sessionsWith(limits: SessionLimits): Sessions {
@@ -99,7 +107,31 @@ export class SignInSetup {
     email: string,
     password: string = this.password,
     from: string | undefined = '192.0.2.1',
+    browser?: Secret,
+    session?: Secret,
   ): Promise<SignInResult> {
-    return this.provider.signIn({ email, password: new Secret(password), from });
+    return this.provider.signIn({ email, password: new Secret(password), from, browser, session });
+  }
+
+  private providerWith(limits: SignInLimits): PasswordSignIn {
+    const {
+      accountRepository: accounts,
+      sessions,
+      hasher,
+      browsers,
+      failed,
+      logger,
+      timers,
+    } = this;
+    return new PasswordSignIn({
+      accounts,
+      sessions,
+      hasher,
+      browsers,
+      limits,
+      failed,
+      logger,
+      timers,
+    });
   }
 }
