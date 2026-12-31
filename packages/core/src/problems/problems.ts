@@ -84,6 +84,9 @@ export const PROBLEM_CODES = {
   'START-28': 'SETUP_TOKEN is too short or too long',
   'START-29': 'The time after which people are signed out is not a number of hours',
 
+  // What the app keeps about the requests of a person, in their folder.
+  'RECORD-01': 'Mail in the mailbox made the record of the requests unusable',
+
   // The saved passwords and tokens, and the key that protects them.
   'KEY-01': 'A saved password or token does not open with this SECRET_KEY',
 

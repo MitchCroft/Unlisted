@@ -7,16 +7,22 @@ export const FIELD_NAMES: Readonly<Record<PersonField, string>> = {
   name: 'Full name',
   email: 'Email address for the requests',
   otherEmails: 'Other email addresses',
-  replyOnly: 'Address only for replies',
+  replyOnly: 'I use the first address only for these requests',
   city: 'Town or city',
   region: 'State or region',
   country: 'Country',
   place: 'Where the person lives',
   displayName: 'Name in this app',
-  startingSet: 'Companies to start with',
-  workContacts: 'Sellers of work contact details',
+  startingSet: 'Which companies',
+  workContacts: 'Also companies that sell work contact details',
   reviewMode: 'Checking letters',
-  consent: 'Consent',
+  consent: 'Your agreement',
+};
+
+/** The settings have a page called "Which companies", so the choice on it has another name there. */
+export const FIELD_NAMES_IN_SETTINGS: typeof FIELD_NAMES = {
+  ...FIELD_NAMES,
+  startingSet: 'Who gets a letter',
 };
 
 export const PROBLEMS = {
@@ -35,6 +41,7 @@ export const PROBLEMS = {
   notYesOrNo: 'Choose yes or no.',
   nothingToSearch:
     'Add another email address, or let companies search for this one. Otherwise there is no address that they can search for.',
+  noCity: 'Enter your town or city. The letters state it.',
   noPlace: 'Choose a place from the list. It decides which law the letters use.',
   noCountry: 'Enter the country. The letters state it.',
   countryElsewhere: 'This is not in the place that was chosen. Correct the country or the place.',

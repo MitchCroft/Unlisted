@@ -4,7 +4,7 @@
 
 **Decision.** `RequestReadModel` in `packages/core` copies what the app shows of a person's requests and letters from upstream's record into the database: `request_view`, `letter`, and one row for each person in `read_model`. It reads the record once and saves what differs in one transaction. The rows hold facts, such as upstream's state and the date of the reminder. The dashboard bucket, the label and the note are not stored. `statusOf` works them out from a row and the time now.
 
-**Why no stored status.** A status goes out of date by itself. A request moves to "Needs escalation" when 14 days have passed since its reminder, and nothing in upstream's record changes that day. A stored status would be wrong until the next job, up to a week later. It would also be wrong after every change of the wording or of the mapping.
+**Why no stored status.** A status goes out of date by itself. A request moves to "You can complain" when 14 days have passed since its reminder, and nothing in upstream's record changes that day. A stored status would be wrong until the next job, up to a week later. It would also be wrong after every change of the wording or of the mapping.
 
 **How the dashboard gets lists and filters.** `RequestRepository.list` reads one person's rows, by the start of the primary key, and only the columns that a list shows: no letters, no form texts and no history. That is about 1,000 small rows. The server calls `statusOf` for each, and then filters, sorts, searches and counts in memory. It never reads the rows of somebody whom it does not show. A page with several people asks once for each. Letters and history are read for one request, when somebody opens it (`find`), and all waiting letters for the review (`listWaiting`).
 

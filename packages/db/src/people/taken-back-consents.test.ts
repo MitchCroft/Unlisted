@@ -460,13 +460,16 @@ describe.each([
           const profile = {
             name: `Example of ${id}`,
             email: 'requests@example.org',
+            city: 'Leeds',
             country: 'United Kingdom',
             place: 'uk',
           };
           await people.giveConsent(actor, id, { basedOn: 1, ...consent });
           // Also the empty one of a person who could not be read, from before.
           for (const basedOn of [1, 0]) {
-            await people.changeProfile(actor, id, { basedOn, profile, consent });
+            const result = await people.changeProfile(actor, id, { basedOn, profile, consent });
+            // Else nothing would have been asked of the database.
+            expect(result).not.toMatchObject({ reason: 'invalid' });
           }
           expect(await wordingThatCounts(database, id)).toBeUndefined();
         },

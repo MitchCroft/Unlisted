@@ -1,7 +1,9 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
+  BUCKET_NAMES,
   DAYS_AFTER_REMINDER,
   mapStatus,
+  REPLY_TO_READ,
   type AnswerProgress,
   type ReminderProgress,
   type RequestFacts,
@@ -257,6 +259,50 @@ describe('[status-mapping] a reminder that waits to be sent', () => {
       bucket: 'needs_you',
       label: 'Reminder ready',
     });
+  });
+});
+
+describe('[status-labels] the words of the approved screens', () => {
+  it('name the groups of requests', () => {
+    expect(BUCKET_NAMES).toEqual({
+      needs_you: 'Needs you',
+      waiting_on_broker: 'Waiting for them',
+      they_say_resolved: 'They say resolved',
+      needs_escalation: 'You can complain',
+      closed: 'Closed',
+    });
+  });
+
+  it('name a request whose reply waits to be read', () => {
+    expect(REPLY_TO_READ).toBe('Reply to read');
+  });
+
+  const SET_ASIDE =
+    'You set the reminder aside. A new one is written the next time Unlisted looks for replies.';
+
+  it.each(WAITING)('say that the person set the reminder aside: %s', (_name, input, before) => {
+    const { bucket, label } = mapStatus({ ...base, ...input }) as { bucket: string; label: string };
+    const facts: StatusInput = {
+      ...base,
+      ...input,
+      reminder: 'not_written',
+      setAsideByPerson: true,
+    };
+    // What is said of an opt-out is in its label while the request waits.
+    const known = input.upstreamState === 'suppressed' ? '' : before;
+    expect(mapStatus(facts)).toEqual({
+      kind: 'mapped',
+      bucket,
+      label,
+      note: `${known}${SET_ASIDE}`,
+    });
+  });
+
+  it('do not say so where the app does not know it', () => {
+    for (const known of [{}, { setAsideByPerson: false }]) {
+      const facts: StatusInput = { ...base, reminder: 'not_written', ...known };
+      expect(mapStatus(facts)).toMatchObject({ bucket: 'waiting_on_broker', note: WAIT });
+    }
   });
 });
 
