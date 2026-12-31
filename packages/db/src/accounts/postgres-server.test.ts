@@ -30,11 +30,15 @@ async function withProcesses(
   await admin.connect();
   const name = `unlisted_accounts_test_${String(process.pid)}`;
   await admin.query(`CREATE DATABASE ${name}`);
-  await admin.query(`ALTER DATABASE ${name} SET default_transaction_isolation = '${isolation}'`);
   const url = new URL(serverUrl ?? '');
   url.pathname = name;
   const open = async (): Promise<App> => {
     const connection = connectPostgres(url.href, new RecordingLogger());
+    // As behind a pooler that does not let the app set the level of its connections.
+    const { $client: pool } = connection.db as typeof connection.db & { readonly $client: pg.Pool };
+    pool.on('connect', (client) => {
+      void client.query(`SET default_transaction_isolation = '${isolation}'`);
+    });
     const database = await preparePostgres(connection, APP);
     return {
       database,
@@ -60,14 +64,21 @@ const idOf = (name: string): AccountId => asAccountId(`account-${name}`);
 const named = (name: string, role: 'admin' | 'user' = 'user') =>
   local(idOf(name), { role, loginName: `${name}@example.org` });
 
-// These take a few seconds. The limit is for a machine that is busy with others. An operator can choose a
-// stricter level than the first one, so the app asks for the one that it needs itself.
+// These take a few seconds. The limit is for a machine that is busy with others. A connection can
+// have a stricter level than the first one, so each change asks for the one that it needs itself.
 describe
   .skipIf(serverUrl === undefined)
   .each(['read committed', 'repeatable read', 'serializable'])(
   'real Postgres server (%s)',
   { timeout: 60_000 },
   (isolation) => {
+    it('[local-accounts] is asked at another level than the usual one', async () => {
+      await withProcesses(isolation, async ({ database }) => {
+        const answer = (await database.db.execute('show transaction_isolation')) as pg.QueryResult;
+        expect(answer.rows).toEqual([{ transaction_isolation: isolation }]);
+      });
+    });
+
     it('[local-accounts] keeps an admin when two take the right from each other at once', async () => {
       await withProcesses(isolation, async (one, two) => {
         for (const round of rounds) {

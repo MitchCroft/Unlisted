@@ -1,0 +1,71 @@
+# 0016. How passwords, sign-ins and sessions are kept
+
+**Status:** accepted, 31 Dec 2026 (#73). The owner decided the parts about admins and about counting failed sign-ins (#78, #423). The numbers are defaults and easy to change.
+
+**Decision.** `account` says who somebody is, and has no password. `local_login` has the address and the hash of the password of those who sign in with one. `identity` has the accounts of a sign-in service. An account can have both, several or none. `session` has who is signed in. Every way to sign in starts its sessions in the same place (`Sessions`), so all of them end in the same way.
+
+## Passwords
+
+**argon2id with 64 MiB of memory, 3 passes and one thread,** a salt of 16 random bytes for each password, and a hash of 32 bytes. This is the second choice of RFC 9106, for when 2 GiB are too much, but with one thread and not four, so that one sign-in does not take four processors from everything else. OWASP asks for at least 19 MiB and 2 passes. Measured on a busy server: about 0.2 seconds for each. An estimate for a small computer at home: up to a second.
+
+- The package is `@node-rs/argon2`. It is prebuilt for the systems that the app runs on, also for ARM and Alpine, so nothing is compiled during an installation.
+- Two are worked out at once, which takes 128 MiB. Fifty more can wait. Whoever comes after that is asked to try again in a few seconds.
+- What is stored names its settings, so a password from before a change of them still works. **If the settings are raised one day, hashes have to be made anew when somebody signs in.** Until then, a sign-in with an older hash takes less time than one with an address that nobody has, and that would tell who has an account.
+- There is no extra secret in front of the hash ("pepper"). It would protect a stolen database only if the key was not stolen with it, and a lost key would lock everybody out.
+
+**At least 12 characters and at most 256, and no other rule.** Length is what makes a password hard to guess. Rules about capitals and digits lead people to the same few patterns. The app does not look a password up in a list of known ones: such a list would have to come with the app, or the app would have to ask somebody on the internet.
+
+**People sign in with their email address.** Capitals and spaces around it do not matter. Only `local_login` makes it unique: the address in `account` never says whose account it is, because a sign-in service can bring the same one.
+
+## An answer that tells nothing
+
+A wrong password, an address that nobody has and a disabled account give the same answer. Each try looks for the address once and does the work of one hash: where there is none, against a fixed hash with the same settings. Whether the account is active is looked at only after that. So whoever does not have the password learns nothing, also not from the time.
+
+## Limits against guessing
+
+| Counted for                                                        | Failed tries at once | Then one more every |
+| ------------------------------------------------------------------ | -------------------- | ------------------- |
+| One address, by one visitor                                        | 5                    | 3 minutes           |
+| Any addresses, by one visitor                                      | 20                   | 45 seconds          |
+| One address, by all visitors who have not signed in with it before | 50                   | 18 seconds          |
+
+- **Nobody is ever locked out for good.** That is what a stranger could do to somebody else. A wait takes 3 minutes at most, and trying on does not make it longer. A right password does not count.
+- **What a stranger does keeps only the stranger waiting,** except when both come from the same address, such as from the same home.
+- **The third limit** is for guessing from very many places. It does not count for somebody who has signed in from where they are in the last 30 days. Others have to wait while such an attack goes on. Open sessions go on in any case.
+- They count what was typed, whether or not somebody has the address, so a wait tells nothing either.
+- They are in the memory of the process, at most 10,000 of each kind, and never in the database. A restart clears them.
+
+## Failed sign-ins in the audit trail
+
+One entry with a count for each reason and each account when an hour is over, however often somebody tries. Entries stay for good, so one for each try would let a stranger fill the database. The entry has a fixed word for the reason and, if the address belongs to an account, its id under `account`. It never says that this account did it, because nobody knows who it was. What was typed is nowhere: some people type their password where the address goes.
+
+The count of the last hour is written when the app stops. After a crash it is missing.
+
+## Sessions
+
+- The browser gets 32 random bytes. The database has only their SHA-256, so nobody can sign in with what is in a copy of the database. A slow hash is of no use here, because nobody can try all random tokens.
+- A session ends after 7 days without use and after 30 days in any case, when somebody signs out, when the account is disabled and when its password changes. The last two happen in the same step as the change.
+- Whether the account is active and whether it is an admin is read with each request, so a change counts at once in all sessions.
+- The last use is written down every 10 minutes at most, not with each request.
+- A session that began more than 5 minutes in the future does not count, because the clock was wrong then or is now. It is not removed.
+
+**A sign-in while something changes.** Checking a password takes a moment. A session is added only if the account is still active and still has the hash that was checked, in one step that takes turns with disabling and with a new password. So none is left behind.
+
+## There is always an admin
+
+An admin cannot be disabled or lose the right while no other one is left who can really sign in: an active account that has a password while passwords are switched on, or an identity of the sign-in service that is set up. Admins can give up their own right, by the same rule. The first admin is added only while no active admin has a password.
+
+All these changes take turns: on SQLite one process writes at a time, and on Postgres they lock the table `account` against each other, though not against reading or signing in. So two admins who take the right from each other at the same moment cannot both succeed.
+
+**What later issues have to keep to.**
+
+- Whatever else takes the right from an admin, such as the group of a sign-in service (#159) or deleting an account (#78), goes through the same lock and says what happens to the last one.
+- An `identity` of a service that is no longer set up does not count as a way to sign in.
+- `account.status` is a word, not yes or no, so more can be added (an account that is only invited). Only `active` can sign in.
+
+**Alternatives considered.**
+
+- **Limits in the database.** They would survive a restart, but a stranger could then make the app write with each try.
+- **Locking an account after too many tries.** Anybody who knows an address could keep its owner out.
+- **Signed tokens instead of rows** (such as JWT). They cannot be ended before their time without a list of those that are over, which is a table again.
+- **bcrypt or scrypt.** Both are still fine. The design asks for argon2id, which needs more memory for each guess in a way that is easier to set.

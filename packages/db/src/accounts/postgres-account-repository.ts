@@ -162,7 +162,7 @@ export class PostgresAccountRepository implements AccountRepository {
         await tx.execute(sql`lock table account in share row exclusive mode`);
         return work(tx);
       },
-      // Each statement has to see what was committed while this one waited.
+      // Each statement has to see what was committed while an earlier one waited.
       { isolationLevel: 'read committed' },
     );
   }

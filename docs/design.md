@@ -177,6 +177,8 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | Entity | Key fields | Purpose |
 | --- | --- | --- |
 | `account` | id (uuid), display name, email, role (`admin`, `user`), status, timestamps | A login |
+| `local_login` | account id, address to sign in with (unique), hash of the password | For accounts that sign in with a password |
+| `session` | hash of the token, account id, how somebody signed in, start, last use | Who is signed in. The token itself is only in the browser. |
 | `identity` | account id, provider id, issuer, subject, email at login, email verified | One way an account signs in. Unique on (issuer, subject). One account may have several. |
 | `auth_provider` | kind (`local`, `oidc`), non-secret config, encrypted secret (an OIDC client secret), enabled, auto-provision flag, allowed email domains, group rules, default role | Admin-managed login methods |
 | `person` | id (random uuid), owner account id, display name, the details that letters state (full name, email, other emails, whether the first one is only for replies, city, region, country, jurisdiction) and their version, starting set of brokers, whether sellers of work contact details are written to, review mode, autopilot flag, status, when their folder was made | Someone whose data is being removed. Names their upstream folder. |
@@ -227,11 +229,13 @@ Each provider declares a configuration schema, so the admin UI renders its setti
 ### Local accounts
 
 - The first-run wizard creates the admin. To stop a stranger claiming an exposed fresh install, it requires a one-time setup token printed in the container log.
-- Passwords use argon2id with a minimum length. Failed logins are rate-limited per account and per address.
+- People sign in with their email address, which is unique among the accounts with a password.
+- Passwords use argon2id and have at least 12 characters, with no rule about which ones. A wrong password and an address that nobody has give the same answer after the same work.
+- Failed logins are rate-limited per account and per address. Nobody is locked out for good, because a stranger could do that to somebody else. Repeated failures become one entry in the audit trail with a count, once an hour. The numbers and the reasons are in [decision 0016](architecture/decisions/0016-passwords-and-sessions.md).
 - Optional TOTP second factor per account.
 - The admin creates users and sends single-use, expiring invite links, or turns on self-registration (off by default).
 - Password reset by email works only if a system mail sender is configured. Otherwise the admin issues a reset link.
-- At least one local admin always exists as break-glass access, even when OIDC is in use.
+- An admin can give up their own right, or lose it, only while another admin is left who can really sign in as the app is set up now. The same goes for disabling the account. Two admins who do it at the same moment cannot both succeed (decided by the owner on 31 December 2026, [#78](https://github.com/MitchCroft/Unlisted/issues/78)).
 
 ### Generic OIDC
 
@@ -260,7 +264,7 @@ Rules that must hold:
 
 ### Sessions
 
-Server-side sessions in an HttpOnly, Secure, SameSite=Lax cookie, with CSRF tokens on state-changing requests and configurable idle and absolute timeouts. Disabling an account ends its sessions. Logout ends the local session, with optional provider logout.
+Server-side sessions in an HttpOnly, Secure, SameSite=Lax cookie, with CSRF tokens on state-changing requests and configurable idle and absolute timeouts. A session ends after 7 days without use and after 30 days in any case, unless the settings say otherwise. Disabling an account ends its sessions, and so does a new password. A new role counts at once in open sessions. The database holds only a hash of each session's token. Logout ends the local session, with optional provider logout.
 
 ### Later extensions
 

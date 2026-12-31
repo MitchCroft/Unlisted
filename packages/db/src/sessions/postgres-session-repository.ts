@@ -46,7 +46,7 @@ export class PostgresSessionRepository implements SessionRepository {
         await tx.insert(auditEvent).values(toRow(entry, now));
         return true;
       },
-      // Each statement has to see what was committed while the first one waited.
+      // Each statement has to see what was committed while an earlier one waited.
       { isolationLevel: 'read committed' },
     );
   }
