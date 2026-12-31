@@ -553,8 +553,8 @@ Each waiting request has a note that says what happens next. Upstream reminds **
 | Written, for a broker whose letters go by hand only | “A reminder is written. This one does not go by itself: you have to send it yourself.” The request is under “Needs you” |
 | Gone, up to 14 days ago | “The reminder has gone. We wait 14 days after it for a result, then tell you who to complain to: …” Where the place has no regulator: “The reminder has gone. We have no regulator to name for this place.”, however long ago it went |
 | Gone, more than 14 days ago, where the place has a regulator | “The reminder went more than 14 days ago. You can complain to …” The request is under “Needs escalation” |
-| None went and none will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this broker.” |
-| Gone, and then the person skipped the broker, or upstream took it off its list. Upstream does no more then, and names no regulator | “No further reminder will go to this broker.” |
+| None went and none will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this company.” |
+| Gone, and then the person skipped the broker, or upstream took it off its list. Upstream does no more then, and names no regulator | “No further reminder will go to this company.” |
 | Upstream's record does not tell whether it went | “We cannot tell whether a reminder went.” |
 
 The notes about a waiting reminder also stand beside “Answer not sent” and “Answer may not have gone”.
