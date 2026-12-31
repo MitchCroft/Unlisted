@@ -545,7 +545,7 @@ export const auditEvent = sqliteTable(
     /** Null when no account is known, such as a failed login with an unknown name. */
     accountId: text('account_id'),
     action: text('action').notNull(),
-    /** Never letter text, reply text or secrets. See `checkAuditEntry` in the core package. */
+    /** Never letter text, reply text or secrets. See `AUDIT_ACTIONS` in the core package. */
     details: json('details').$type<AuditDetails>().notNull(),
     occurredAt: time('occurred_at').notNull(),
   },

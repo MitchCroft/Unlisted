@@ -12,11 +12,12 @@ import {
   connectPglite,
   keepFirstMigrations,
   openTestSqlite,
+  ownWords,
   readJournal,
   sharedPostgres,
   withTempFolder,
 } from '../test-support.js';
-import { ann, ben, entry, owner } from './audit-repository-contract.js';
+import { ann, ben, entry, idOf, owner } from './audit-repository-contract.js';
 import { createAuditRepository } from './index.js';
 import { acceptedChanges, insertEntry, makeAnew, run, type TestDatabase } from './test-support.js';
 
@@ -98,7 +99,7 @@ describe.each(testDatabases())('[audit-trail] a damaged entry in %s', (name, ope
       expect(await repository.removeOlderThan(7)).toBe(0);
       await repository.add(entry('two'));
       const { entries, damaged } = await repository.list(ann);
-      expect(entries.map(({ id }) => id)).toEqual(['two']);
+      expect(entries.map(({ id }) => id)).toEqual([idOf('two')]);
       const id = column === 'id' ? undefined : 'one';
       expect(damaged).toEqual([{ id, place: `audit_event.${column}` }]);
     });
@@ -229,12 +230,69 @@ describe.each(['sqlite', 'postgres'] as const)('[migrations] audit entries on %s
       const text = await readFile(join(migrations, `${tag ?? 'missing'}.sql`), 'utf8');
       const triggers = text
         .split('--> statement-breakpoint')
-        .filter((statement) => /^CREATE TRIGGER/m.test(statement));
+        .filter((statement) => /^(?:CREATE TRIGGER|ALTER TABLE)/m.test(statement));
       await addMigration(migrations, 'later', [...makeAnew(dialect), ...triggers]);
       await withDatabase(open, async (database) => {
         await run(database, insertEntry(dialect));
         expect(await acceptedChanges(database)).toEqual([]);
       });
     });
+  });
+});
+
+describe('[audit-trail] what Postgres says', () => {
+  const backup = (): Promise<void> => Promise.resolve();
+
+  it('is true: an entry cannot be changed, and only TRUNCATE is refused for all of them', async () => {
+    const client = await emptyPostgres();
+    const database = await preparePostgres(connectPglite(client), APP);
+    await run(database as unknown as TestDatabase, insertEntry('postgres'));
+    // To the driver itself, because the app shows no words of the server.
+    for (const change of [`update audit_event set action = 'other'`, 'truncate audit_event']) {
+      await expect(client.query(change)).rejects.toThrow(
+        'An audit entry cannot be changed, and TRUNCATE is refused for this table',
+      );
+    }
+    await client.query('delete from audit_event');
+    expect((await client.query('select * from audit_event')).rows).toEqual([]);
+  });
+
+  it('names the step of the upgrade that its user may not do, and not a remark in it', async () => {
+    await withTempFolder(async (older) => {
+      await cp(migrationsFolderFor('postgres'), older, { recursive: true });
+      const before = shipped.findIndex(({ tag }) => tag.endsWith('audit_event_not_changed'));
+      await keepFirstMigrations(older, before);
+      const client = await emptyPostgres();
+      const [{ name = '' } = {}] = (
+        await client.query<{ name?: string }>('select current_database() as name')
+      ).rows;
+      await client.exec(`
+        CREATE ROLE ordinary;
+        GRANT CREATE ON DATABASE "${name}" TO ordinary;
+        GRANT USAGE, CREATE ON SCHEMA public TO ordinary;
+        SET ROLE ordinary;
+      `);
+      try {
+        await preparePostgres(connectPglite(client), { ...APP, migrationsFolder: older });
+        await client.exec(`
+          RESET ROLE;
+          REVOKE CREATE ON SCHEMA public FROM ordinary;
+          SET ROLE ordinary;
+        `);
+        const start = preparePostgres(connectPglite(client), { ...APP, backup });
+        await expect(start).rejects.toMatchObject(
+          ownWords('START-18', 'It was refused at: CREATE FUNCTION audit_event_not_changed()'),
+        );
+      } finally {
+        await client.exec('RESET ROLE');
+      }
+    });
+  });
+
+  it('would name each other step of it too', async () => {
+    const file = shipped.find(({ tag }) => tag.endsWith('audit_event_not_changed'))?.tag ?? '';
+    const text = await readFile(join(migrationsFolderFor('postgres'), `${file}.sql`), 'utf8');
+    const steps = text.split('--> statement-breakpoint').map((step) => step.trim());
+    expect(steps.filter((step) => !/^(?:CREATE|ALTER) /.test(step))).toEqual([]);
   });
 });

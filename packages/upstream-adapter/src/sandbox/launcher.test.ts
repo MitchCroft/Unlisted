@@ -8,6 +8,7 @@ import {
   openSync,
   readFileSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -213,6 +214,36 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] how a job starts and 
       output: "__main__ ['one', 'two words'] True\n",
       problem: '',
     });
+  });
+
+  // Python runs a compiled file if the code beside it has the time and size that it notes. Only the code is
+  // compared with the list of the installation.
+  it('runs the code, and never a compiled file in its place', async () => {
+    const folder = join(place.readable, 'made_up');
+    mkdirSync(folder);
+    const write = (word: string) => {
+      for (const name of ['__init__', '__main__', 'part']) {
+        const path = join(folder, `${name}.py`);
+        const more = name === '__main__' ? 'from made_up import part\n' : '';
+        writeFileSync(path, `${more}print('${word} ${name}')\n`);
+        utimesSync(path, 1_767_000_000, 1_767_000_000);
+      }
+    };
+    write('old');
+    await runToEnd(anyCommand(python, ['-I', '-S', '-m', 'compileall', '-q', folder]), {});
+    write('new');
+
+    const load = `import runpy, sys\nsys.path.append(sys.argv[1])\nrunpy.run_module('made_up')`;
+    const plain = anyCommand(python, ['-I', '-S', '-B', '-c', load, place.readable]);
+    expect((await runToEnd(plain, {})).output).toBe('old __init__\nold part\nold __main__\n');
+    const run = { kind: 'module', name: 'made_up', arguments: [] } as const;
+    for (const strict of [false, true]) {
+      expect(await start({ run, strict })).toMatchObject({
+        code: 0,
+        output: 'new __init__\nnew part\nnew __main__\n',
+        problem: '',
+      });
+    }
   });
 
   it('passes on how the job ended', async () => {

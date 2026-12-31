@@ -20,8 +20,21 @@ export async function run({ db, dialect }: TestDatabase, statement: string): Pro
   return [];
 }
 
+/** The same from a session that has set its replication role, as programs that copy data into Postgres do. */
+async function runAsReplica({ db }: TestDatabase, statement: string): Promise<void> {
+  // For this one transaction, so that no later statement gets it.
+  await (db as unknown as PostgresDatabase).transaction(async (transaction) => {
+    await transaction.execute(sql`set local session_replication_role = replica`);
+    await transaction.execute(sql.raw(statement));
+  });
+}
+
 const COLUMNS = 'id, person_id, account_id, action, details, occurred_at';
 const OTHER = `select id, person_id, account_id, 'other', details, occurred_at from audit_event`;
+
+/** The same entry about another person, or about nobody. */
+const ABOUT = (person: string): string =>
+  `select id, ${person}, account_id, action, details, occurred_at from audit_event`;
 
 /** Every way to make a stored entry say something else, for both databases. */
 const CHANGES: readonly string[] = [
@@ -45,6 +58,10 @@ const CHANGES_IN: Readonly<Record<Dialect, readonly string[]>> = {
     `insert or replace into audit_event (${COLUMNS}) ${OTHER}`,
     `replace into audit_event (${COLUMNS}) ${OTHER}`,
     `insert or ignore into audit_event (${COLUMNS}) ${OTHER}`,
+    ...[`'other'`, 'null'].flatMap((person) => [
+      `insert or replace into audit_event (${COLUMNS}) ${ABOUT(person)}`,
+      `replace into audit_event (${COLUMNS}) ${ABOUT(person)}`,
+    ]),
   ],
   postgres: [
     `merge into audit_event using (select 'other' as word) as given on true
@@ -67,14 +84,26 @@ export async function acceptedChanges(database: TestDatabase): Promise<readonly 
   const before = JSON.stringify(await stored(database));
   await run(database, `create table audit_copy as select ${COLUMNS} from audit_event`);
   const accepted: string[] = [];
-  for (const change of [...CHANGES, ...CHANGES_IN[database.dialect as Dialect]]) {
-    const isRefused = await run(database, change).then(
+  const dialect = database.dialect as Dialect;
+  const changes = [...CHANGES, ...CHANGES_IN[dialect]];
+  const tries = changes.map((change) => ({ name: change, attempt: () => run(database, change) }));
+  if (dialect === 'postgres') {
+    for (const change of changes) {
+      const attempt = async (): Promise<unknown[]> => {
+        await runAsReplica(database, change);
+        return [];
+      };
+      tries.push({ name: `${change} (as a replica)`, attempt });
+    }
+  }
+  for (const { name, attempt } of tries) {
+    const isRefused = await attempt().then(
       () => false,
       () => true,
     );
     const isSame = JSON.stringify(await stored(database)) === before;
     if (isRefused && isSame) continue;
-    accepted.push(change);
+    accepted.push(name);
     await run(database, 'delete from audit_event');
     await run(database, `insert into audit_event (${COLUMNS}) select ${COLUMNS} from audit_copy`);
   }

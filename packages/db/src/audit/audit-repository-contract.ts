@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { inspect } from 'node:util';
 import {
   AuditEntryError,
@@ -30,14 +31,32 @@ export const owner = asAccountId('9f3f0c5e-7a51-4a0f-8a37-0d6b1c2e3f40');
 export const ann = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-2f6a8f0e1c11');
 export const ben = asPersonId('7a1f9c42-3e8d-4c06-8b9a-d5e4c3b2a190');
 
-export const entry = (id: string, more: Partial<NewAuditEntry> = {}): NewAuditEntry => ({
-  id: asAuditEntryId(id),
-  personId: ann,
-  accountId: owner,
-  action: 'batch-approved',
-  details: { letters: 3 },
-  ...more,
-});
+/** The id of the entry with this name, in the form that the app's own ids have. Always the same one. */
+export function idOf(name: string): AuditEntryId {
+  const hex = createHash('sha256').update(name).digest('hex');
+  const parts = [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `4${hex.slice(13, 16)}`,
+    `8${hex.slice(17, 20)}`,
+  ];
+  return asAuditEntryId([...parts, hex.slice(20, 32)].join('-'));
+}
+
+/** As code without types, or with a wrong cast, could give it too. */
+type Given = Readonly<Partial<Record<keyof NewAuditEntry, unknown>>>;
+
+export const entry = (name: string, more: Given = {}): NewAuditEntry =>
+  ({
+    id: idOf(name),
+    personId: ann,
+    accountId: owner,
+    action: 'batch-approved',
+    details: { letters: 3 },
+    ...more,
+  }) as NewAuditEntry;
+/** Makes it one about nobody. */
+export const login = { personId: undefined, action: 'login', details: {} } as const;
 
 /** The behaviour every `AuditRepository` must have, whether a fake or a real database. */
 export function describeAuditRepositoryContract(
@@ -70,12 +89,17 @@ export function describeAuditRepositoryContract(
       it('are given back as they were written, with the time of the clock', async () => {
         const plain = entry('one');
         const full = entry('two', {
-          action: 'sharing-granted',
-          details: { rights: 'manage', letters: 0, kept: false, request: 'req-549c0580' },
+          action: 'more-companies-agreed',
+          details: { startingSet: 'people-search', workContacts: true, companies: 0 },
         });
-        const unknown = entry('three', { accountId: undefined, details: {} });
+        const skipped = entry('three', {
+          action: 'letter-skipped',
+          details: { request: 'req-549c0580' },
+        });
+        const shared = entry('four', { action: 'sharing-granted', details: { account: owner } });
+        const unknown = entry('five', { ...login, personId: ann, accountId: undefined });
         const expected: AuditEntry[] = [];
-        for (const each of [plain, full, unknown]) {
+        for (const each of [plain, full, skipped, shared, unknown]) {
           expected.unshift({ ...each, occurredAt: clock.now() });
           await repository.add(each);
           clock.advanceMs(1);
@@ -86,16 +110,16 @@ export function describeAuditRepositoryContract(
       it('are only those about the person', async () => {
         await repository.add(entry('one'));
         await repository.add(entry('two', { personId: ben }));
-        await repository.add(entry('three', { personId: undefined, action: 'login' }));
-        expect(await idsOf()).toEqual(['one']);
-        expect(await idsOf(ben)).toEqual(['two']);
-        expect(await idsOf(asPersonId('nobody'))).toEqual([]);
+        await repository.add(entry('three', login));
+        expect(await idsOf()).toEqual([idOf('one')]);
+        expect(await idsOf(ben)).toEqual([idOf('two')]);
+        expect(await idsOf(asPersonId(idOf('nobody')))).toEqual([]);
       });
 
       it('of the same moment always come in the same order', async () => {
         for (const id of ['b', 'd', 'a', 'c']) await repository.add(entry(id));
         const ids = await idsOf();
-        expect(ids.toSorted()).toEqual(['a', 'b', 'c', 'd']);
+        expect(ids.toSorted()).toEqual(['a', 'b', 'c', 'd'].map(idOf).toSorted());
         await repository.add(entry('other', { personId: ben }));
         expect(await idsOf()).toEqual(ids);
       });
@@ -114,8 +138,15 @@ export function describeAuditRepositoryContract(
 
       it('are never written twice, and the first one stays', async () => {
         await repository.add(entry('one'));
-        for (const again of [entry('one'), entry('one', { personId: ben, action: 'login' })]) {
-          await expect(repository.add(again)).rejects.toThrow();
+        const others = [
+          {},
+          { personId: ben },
+          { personId: undefined },
+          { ...login, personId: ben },
+        ];
+        for (const other of others) {
+          const refused = repository.add(entry('one', other));
+          await expect(refused).rejects.not.toBeInstanceOf(AuditEntryError);
         }
         expect((await repository.list(ann)).entries).toEqual([
           { ...entry('one'), occurredAt: START },
@@ -126,12 +157,17 @@ export function describeAuditRepositoryContract(
       it.each([
         ['the action', { action: 'Marker Name' }],
         ['a detail', { details: { reason: 'Marker Name' } }],
-        ['the name of a detail', { details: { 'Marker Name': true } }],
+        ['the name of a detail', { details: { letters: 3, 'Marker Name': true } }],
+        ...['id', 'personId', 'accountId'].flatMap((id): [string, Given][] => [
+          [`${id} (a mail address)`, { [id]: 'Marker@example.org' }],
+          [`${id} (a name)`, { [id]: 'Marker Name' }],
+          [`${id} (a long text)`, { [id]: 'Marker'.repeat(200_000) }],
+        ]),
       ])('are refused with a text in %s', async (_where, more) => {
         const error: unknown = await repository.add(entry('one', more)).catch((e: unknown) => e);
         expect(error).toBeInstanceOf(AuditEntryError);
         expect(inspect(error, { depth: Infinity, showHidden: true })).not.toContain('Marker');
-        expect(await idsOf()).toEqual([]);
+        expect(await repository.list(ann)).toEqual({ entries: [], damaged: [] });
       });
 
       it('hold only what was checked, also when the details turn into a text by themselves', async () => {
@@ -146,10 +182,10 @@ export function describeAuditRepositoryContract(
 
       it('are all there when one is damaged, which is named', async () => {
         await writeOn([0, 1, 2]);
-        await harness.damage(asAuditEntryId('day-1'));
+        await harness.damage(idOf('day-1'));
         const { entries, damaged } = await repository.list(ann);
-        expect(entries.map(({ id }) => id)).toEqual(['day-2', 'day-0']);
-        expect(damaged).toEqual([{ id: 'day-1', place: 'audit_event.details' }]);
+        expect(entries.map(({ id }) => id)).toEqual([idOf('day-2'), idOf('day-0')]);
+        expect(damaged).toEqual([{ id: idOf('day-1'), place: 'audit_event.details' }]);
       });
     });
 
@@ -159,14 +195,14 @@ export function describeAuditRepositoryContract(
 
       it('removes what is older, whomever it is about, and nothing else', async () => {
         await repository.add(entry('about-ben', { personId: ben }));
-        await repository.add(entry('about-nobody', { personId: undefined }));
+        await repository.add(entry('about-nobody', login));
         await writeOn(every);
         expect(await repository.removeOlderThan(30)).toBe(6);
         expect(await idsOf()).toEqual(
           every
             .slice(4)
             .toReversed()
-            .map((day) => `day-${String(day)}`),
+            .map((day) => idOf(`day-${String(day)}`)),
         );
         expect(await idsOf(ben)).toEqual([]);
         expect(await repository.removeOlderThan(30)).toBe(0);
@@ -176,10 +212,10 @@ export function describeAuditRepositoryContract(
 
       it('removes damaged ones too', async () => {
         await writeOn(every);
-        await harness.damage(asAuditEntryId('day-0'));
-        await harness.damage(asAuditEntryId('day-40'));
+        await harness.damage(idOf('day-0'));
+        await harness.damage(idOf('day-40'));
         expect(await repository.removeOlderThan(30)).toBe(4);
-        expect((await repository.list(ann)).damaged.map(({ id }) => id)).toEqual(['day-40']);
+        expect((await repository.list(ann)).damaged.map(({ id }) => id)).toEqual([idOf('day-40')]);
       });
 
       it.each([0, 1, 6, -1, -36_500, 7.5, 36_501, Number.NaN, Infinity, -Infinity])(
@@ -221,7 +257,7 @@ export function describeAuditRepositoryContract(
         clock.advanceMs(START.getTime());
         await writeOn(every);
         expect(await repository.removeOlderThan(7)).toBe(27);
-        expect((await idsOf()).at(-1)).toBe('without-a-clock');
+        expect((await idsOf()).at(-1)).toBe(idOf('without-a-clock'));
       });
     });
   });
