@@ -1,9 +1,11 @@
 export * from './fake-clock.js';
 export * from './fake-access-repository.js';
+export * from './fake-allowed-mail-servers.js';
 export * from './fake-audit-repository.js';
 export * from './fake-credential-repository.js';
 export * from './fake-job-repository.js';
 export * from './fake-mail-check.js';
+export * from './fake-name-lookup.js';
 export * from './fake-open-jobs.js';
 export * from './fake-person-folders.js';
 export * from './fake-person-repository.js';
@@ -17,4 +19,5 @@ export * from './recording-runs.js';
 export * from './sequential-id-generator.js';
 export * from './fake-upstream-gateway.js';
 export * from './mail/index.js';
+export * from './notify/index.js';
 export * from './auth/index.js';

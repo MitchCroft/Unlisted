@@ -13,7 +13,7 @@ const server = { host: 'mail.example.org', port: 465, security: 'ssl' } as const
 export const MARKER_PASSWORD = 'synthetic-marker-password';
 
 export const MAILBOX = {
-  settings: { username: 'zoe@example.org', sending: server, reading: server },
+  settings: { username: 'zoe@example.org', sending: server, reading: { ...server, port: 993 } },
   password: new Secret(MARKER_PASSWORD),
 };
 

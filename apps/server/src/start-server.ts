@@ -23,7 +23,7 @@ export interface OpenDatabase {
   readonly close: () => Promise<void>;
 }
 
-export interface ServerParts extends Omit<Adapters, 'accessRepository'> {
+export interface ServerParts extends Omit<Adapters, 'accessRepository' | 'allowedMailServers'> {
   readonly timers: Timers;
   /** Recorded in the database with each migration. */
   readonly appVersion: string;
@@ -81,7 +81,11 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
   try {
     // Without limits the server starts all the same, so that everybody can still read what is there.
     logJobLimits(await findJobLimits(config.jobIsolation), config.jobIsolation, logger);
-    const container = compose(config, { ...adapters, accessRepository: database.accessRepository });
+    const container = compose(config, {
+      ...adapters,
+      timers,
+      accessRepository: database.accessRepository,
+    });
     const app = buildApp(container);
     const address = await app
       .listen({ port: config.port, host: config.listenAddress })

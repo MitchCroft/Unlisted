@@ -22,7 +22,7 @@ tools/reference-lab/ Python scripts from the research, kept as a reference for t
 .github/             Issue and pull request templates, CI
 ```
 
-Planned additions, each its own issue: `packages/auth-oidc`, `packages/notify-ntfy`, `packages/notify-inapp`. A new package follows the same rules as the existing ones.
+Planned additions, each its own issue: `packages/auth-oidc`, `packages/notify-ntfy`. A new package follows the same rules as the existing ones.
 
 ## Dependency rules (enforced by lint)
 
@@ -69,7 +69,11 @@ core ──► nothing
 | `SessionRepository`    | Who is signed in                                            | `SqliteSessionRepository`, `PostgresSessionRepository` (db)       | `FakeSessionRepository`     |
 | `PasswordHasher`       | Hash a password, and check one                              | `Argon2PasswordHasher` (auth-local)                               | `FakePasswordHasher`        |
 | `TokenGenerator`       | Random tokens, and the hash that is stored                  | `RandomTokenGenerator` (auth-local)                               | `FakeTokenGenerator`        |
-| `NotifyChannel`        | In-app inbox, ntfy, later webhook                           | Planned                                                           | Planned fake ntfy           |
+| `NameLookup`           | Every address of the name of a machine                      | `SystemNameLookup` (server)                                       | `FakeNameLookup`            |
+| `AllowedMailServers`   | Mail servers that an admin allowed, by name, port and use   | `NO_MAIL_SERVER_ALLOWED` (core) until #460                        | `FakeAllowedMailServers`    |
+| `EventRepository`      | Events, and who was told of them                            | `SqliteEventRepository`, `PostgresEventRepository` (db)           | `FakeEventRepository`       |
+| `ChannelRepository`    | Where the messages of an account go outside the app         | `SqliteChannelRepository`, `PostgresChannelRepository` (db)       | `FakeChannelRepository`     |
+| `NotifyChannel`        | One way out of the app: ntfy, later others                  | Planned (#76)                                                     | `FakeNotifyChannel`         |
 
 Mail transports are not a separate port in version 1: the adapter only assembles the environment variables upstream needs (see `buildJobEnvironment`). A delivery-by-the-app transport is a later extension.
 
@@ -86,6 +90,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `core/src/replies`: `Replies`, which every request about a stored reply goes through and which asks `AccessService` first, and `ReplyKeeper`, which stores what a look into a mailbox found and deletes what is too old ([decision 0013](decisions/0013-stored-replies.md)). Nothing uses them yet: #183 reads the mailbox and adds the routes, and #170 has to call `ReplyKeeper.removeOld` at the start.
 - `core/src/audit`: every action that the audit trail can have, with its details (`AUDIT_ACTIONS`, checked by `checkAuditEntry`), and which entries go when there is a limit (`removableBefore`, [decision 0015](decisions/0015-audit-entries-never-change.md)). `core/src/auth` writes entries, and so will other features (#164, #171, #178, #183). Nothing uses the limit yet: #423 does.
 - `core/src/auth`: `Accounts` (who has one, who is an admin, passwords), `PasswordSignIn` with `SignInLimits`, `FailedSignIns`, which counts failures for the audit trail, and `Sessions` ([decision 0017](decisions/0017-passwords-and-sessions.md)). `SignInSetup` in `testing` puts them together with fakes. Nothing uses them yet: #74 adds the routes. It has to call `FailedSignIns.stop` before the database is closed, and `Sessions.removeEnded` at the start and once a day.
+- `core/src/events` and `core/src/notify`: `Events`, with which a job says what happened to a person; `Messages`, which every request about the message centre goes through and which asks `AccessService` first; and `OutsideMessages`, which sends to all channels alike ([decision 0019](decisions/0019-events-and-messages.md)). `messagesSetup` in `testing` puts them together with fakes. Nothing uses them yet: #175 raises the events, #76 adds ntfy, and #22 the routes. `OutsideMessages.stop` has to be called before the database is closed.
 - `core/src/record-check`: `RecordCheck`, which goes around the handlers of the jobs and the queue, and lets no job start on another copy of a person's folder. The gateway tells its `RunRecords` what each call of upstream left there ([decision 0012](decisions/0012-no-job-on-another-copy.md)). Nothing uses it yet: #170 puts it around the handlers, and #354 adds "use what is there" for admins.
 - `core/src/http`: what the server and the screens say to each other: `ROUTES`, `checkShape` and `readError`. See [below](#what-the-server-and-the-screens-say-to-each-other). The routes themselves come with their features.
 - `core/src/errors`: `describeError`, which says what the log may know about something that was thrown. The server and the job runner use it too.

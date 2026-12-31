@@ -24,6 +24,7 @@ import {
 import { fixtureText } from '../state/fixtures.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import type { GatewayParts } from './job.js';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 
 export const person = asPersonId('11111111-1111-4111-8111-111111111111');
 
@@ -146,6 +147,7 @@ export class ScriptedUpstream {
       runs,
       logger: this.logger,
       mailCertificates: '/dev/null',
+      mailServers: mailServersOnLoopback(),
       mailCheck: this.mailCheck,
       people: this.people,
       timers: {

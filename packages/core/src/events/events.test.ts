@@ -1,6 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { asPersonId } from '../ids.js';
-import { EVENT_SEVERITY, newEvent } from './events.js';
+import { asPersonId, asRequestRef } from '../ids.js';
+import {
+  EVENT_SEVERITY,
+  EventError,
+  KINDS_SENT_OUTSIDE,
+  checkEvent,
+  joinPayloads,
+  newEvent,
+  readPayload,
+  requestsIn,
+  type EventKind,
+  type EventPayload,
+} from './events.js';
+
+const [one, two, three] = ['req-00000001', 'req-00000002', 'req-00000003'].map(asRequestRef) as [
+  ReturnType<typeof asRequestRef>,
+  ReturnType<typeof asRequestRef>,
+  ReturnType<typeof asRequestRef>,
+];
 
 describe('newEvent', () => {
   it('uses the default severity for the kind (Notifications, Events)', () => {
@@ -12,7 +29,7 @@ describe('newEvent', () => {
     expect(event.severity).toBe('critical');
   });
 
-  it('defines the nine event kinds from the design', () => {
+  it('defines the ten event kinds from the design', () => {
     expect(Object.keys(EVENT_SEVERITY).sort()).toEqual(
       [
         'action_needed',
@@ -21,10 +38,113 @@ describe('newEvent', () => {
         'final_notice_due',
         'job_failed',
         'letters_ready',
+        'reminder_ready',
         'reply_received',
         'request_overdue',
         'weekly_digest',
       ].sort(),
     );
   });
+});
+
+describe('[notify-routing] what goes outside when nobody chose', () => {
+  it('is what needs the person, as the approved mock-ups show it', () => {
+    expect([...KINDS_SENT_OUTSIDE].sort()).toEqual([
+      'action_needed',
+      'credentials_failed',
+      'final_notice_due',
+      'job_failed',
+      'reminder_ready',
+      'request_overdue',
+    ]);
+    const important = Object.entries(EVENT_SEVERITY).filter(([, severity]) => severity !== 'info');
+    expect(important.map(([kind]) => kind).sort()).toEqual([...KINDS_SENT_OUTSIDE].sort());
+  });
+});
+
+describe('[notify-privacy] what an event can hold', () => {
+  const eventWith = (kind: string, payload: unknown) => ({
+    ...newEvent('job_failed', asPersonId('p1'), new Date(0)),
+    kind: kind as EventKind,
+    payload: payload as EventPayload,
+  });
+
+  it('is the references of requests, under the names of its kind', () => {
+    expect(() => {
+      checkEvent(eventWith('letters_ready', { firstLetters: [one, two], reminders: [three] }));
+      checkEvent(eventWith('action_needed', { identity: [one] }));
+      checkEvent(eventWith('job_failed', {}));
+    }).not.toThrow();
+  });
+
+  it.each([
+    ['a name as a reference', 'reply_received', { requests: ['Pellworth Contacts'] }],
+    ['an address as a reference', 'reply_received', { requests: ['privacy@broker.example.org'] }],
+    ['text behind a reference', 'reply_received', { requests: ['req-00000001\nDear Ann'] }],
+    ['a text for the list', 'reply_received', { requests: 'req-00000001' }],
+    ['a number', 'reply_received', { requests: [12345678] }],
+    ['another name', 'reply_received', { requests: [one], text: 'Dear Ann' }],
+    ['a name of another kind', 'job_failed', { requests: [one] }],
+    ['a name that every object has', 'reply_received', { requests: [one], toString: [two] }],
+    ['no request', 'reply_received', {}],
+    ['only an empty list', 'letters_ready', { firstLetters: [] }],
+    ['no object', 'job_failed', 'Dear Ann'],
+    ['a list', 'job_failed', ['Dear Ann']],
+    ['nothing', 'job_failed', null],
+    ['a kind that is none', 'constructor', {}],
+  ])('is not %s', (_what, kind, payload) => {
+    let thrown: unknown;
+    try {
+      checkEvent(eventWith(kind, payload));
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(EventError);
+    expect((thrown as Error).message).not.toMatch(/Ann|Pellworth|example|12345678/);
+  });
+});
+
+describe('[notify-dedup] payloads of the same kind', () => {
+  it('are joined, with each request once', () => {
+    const first = { firstLetters: [one, one, two] };
+    const joined = joinPayloads('letters_ready', first, { firstLetters: [two, three] });
+    expect(joined).toEqual({ payload: { firstLetters: [one, two, three] }, hasMore: true });
+  });
+
+  it('say whether the second one had anything new', () => {
+    const both = { firstLetters: [one, two], answers: [three] };
+    expect(joinPayloads('letters_ready', both, { answers: [three] })).toEqual({
+      payload: both,
+      hasMore: false,
+    });
+    expect(joinPayloads('letters_ready', both, { answers: [one] }).hasMore).toBe(true);
+  });
+
+  it('name each request once, whatever it is there for', () => {
+    expect(requestsIn({ firstLetters: [one, two], answers: [two, three] })).toEqual([
+      one,
+      two,
+      three,
+    ]);
+    expect(requestsIn({})).toEqual([]);
+  });
+});
+
+describe('[data-model] a stored payload', () => {
+  it('is read as it was saved', () => {
+    const payload = { forms: [one], unclear: [two] };
+    expect(readPayload('action_needed', payload)).toEqual(payload);
+  });
+
+  it('loses what another version of the app had in it', () => {
+    const stored = { forms: [one], brokerName: 'Pellworth Contacts', requests: [two] };
+    expect(readPayload('action_needed', stored)).toEqual({ forms: [one] });
+  });
+
+  it.each([null, 'text', 5, [one], { forms: 'req-00000001' }, { forms: ['text'] }])(
+    'is damaged when it can be none (%#)',
+    (stored) => {
+      expect(readPayload('action_needed', stored)).toBeUndefined();
+    },
+  );
 });

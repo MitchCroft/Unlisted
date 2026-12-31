@@ -13,6 +13,7 @@ export function stubUpstreamGateway(): UpstreamGateway {
     runs: { starts: () => undefined, ended: () => undefined },
     logger: { debug: ignore, info: ignore, warn: ignore, error: ignore },
     mailCertificates: '/etc/ssl/certs/ca-certificates.crt',
+    mailServers: { check: refuse },
     mailCheck: { ask: refuse },
     people: { find: refuse },
     timers: { now: () => 0, after: () => ignore },

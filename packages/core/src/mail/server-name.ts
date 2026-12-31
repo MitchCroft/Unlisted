@@ -1,3 +1,5 @@
+import { readIpv4, readIpv6 } from '../network/ip-address.js';
+
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const LONGEST_NAME = 253;
 
@@ -20,7 +22,7 @@ export function parseServerName(text: string): string | undefined {
   const labels = name.split('.');
   if (name.length > LONGEST_NAME || !labels.every((label) => LABEL.test(label))) return undefined;
   const isNumber = /^(?:[0-9]+|0x[0-9a-f]*)$/.test(labels.at(-1) ?? '');
-  return isNumber && !isIpv4(labels) ? undefined : name;
+  return isNumber && readIpv4(name) === undefined ? undefined : name;
 }
 
 /**
@@ -31,27 +33,5 @@ export function parseServerName(text: string): string | undefined {
 export function isSameMachine(host: string): boolean {
   if (host === 'localhost') return true;
   if (host.includes(':')) return readIpv6(host)?.join(':') === '0:0:0:0:0:0:0:1';
-  const labels = host.split('.');
-  return isIpv4(labels) && labels[0] === '127';
-}
-
-/** Four plain decimal numbers. A zero in front is refused, because some programs then read octal. */
-export function isIpv4(labels: readonly string[]): boolean {
-  return (
-    labels.length === 4 &&
-    labels.every((label) => /^(?:0|[1-9][0-9]{0,2})$/.test(label) && Number(label) <= 255)
-  );
-}
-
-/** The eight groups of an IPv6 address. Undefined when it is none, or has an IPv4 address in it. */
-export function readIpv6(address: string): readonly number[] | undefined {
-  const [start = [], end, ...more] = address
-    .split('::')
-    .map((half) => (half === '' ? [] : half.split(':')));
-  const missing = 8 - start.length - (end?.length ?? 0);
-  if (more.length > 0 || (end === undefined ? missing !== 0 : missing < 1)) return undefined;
-  const groups = [...start, ...Array<string>(missing).fill('0'), ...(end ?? [])];
-  return groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))
-    ? groups.map((group) => parseInt(group, 16))
-    : undefined;
+  return readIpv4(host)?.[0] === 127;
 }

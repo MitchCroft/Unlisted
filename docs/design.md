@@ -162,10 +162,10 @@ The web app never runs upstream. It writes a job to the database, the worker pic
 ### Component rules
 
 1. **Web app:** serves the UI and API, handles login through auth plug-ins, enforces the central access check, and queues jobs. It holds no upstream knowledge.
-2. **Worker:** runs the scheduler and the job queue, takes the per-person lock, calls the adapter, turns state changes into events, and sends them through notify plug-ins.
+2. **Worker:** runs the scheduler and the job queue, takes the per-person lock, calls the adapter, turns state changes into events, and sends them to the message centre and through notify plug-ins.
 3. **Adapter:** the single module that knows upstream's commands, environment variables and `state.json` shape. It builds each job's environment from the person's decrypted mail settings, runs upstream, reads the result, updates the read model and reports what changed.
 4. **Upstream:** installed unmodified at a pinned version. It runs only as a short-lived subprocess with a scrubbed environment and the person's own folder as `FDB_HOME`.
-5. **Provider plug-ins:** registered by name, each with a settings schema and a `test()` action. Auth plug-ins turn a login into an external identity. Mail plug-ins prepare transport settings and, later, deliver mail. Notify plug-ins send an event to a target.
+5. **Provider plug-ins:** registered by name, each with a settings schema and a `test()` action. Auth plug-ins turn a login into an external identity. Mail plug-ins prepare transport settings and, later, deliver mail. Notify plug-ins send a short message to a target; the test message comes from the part that they share.
 6. **External systems** are reached by one part each: the identity provider by the web app, ntfy and other channels by the worker, and the user's mail servers and the broker registry by upstream.
 
 ## Data model and isolation
@@ -187,10 +187,10 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | `person_access` | person id, account id, rights (`view`: see all details and every consent; `manage`: also change the details and the settings, but not agree for the person or let more companies get their data) | Sharing with delegates |
 | `person_permission` | person id, account id, permission (`take-back-consent`) | What the owner allowed a delegate besides the rights, one row for each. Goes with the sharing. |
 | `mail_connection` | person id, kind, preset, non-secret settings, encrypted secret, last test time and result | How that person's letters are sent and replies read |
-| `notification_channel` | account id, kind, settings, encrypted secret, enabled, event filters | Where alerts go |
+| `notification_channel` | account id, kind, settings, encrypted secret, enabled, event filters, when the last message failed and why (a fixed word) | Where alerts go outside the app |
 | `job` | person id, kind, state (`queued`, `running`, `done`, `failed`), arguments (references, fingerprints, counts and fixed words only), requested by, timestamps, exit code, log reference, attempt, place in the order, mark of the start, signs of life | A single upstream run |
-| `event` | person id, kind, severity, payload, timestamp | Something worth showing or notifying |
-| `notification` | account id, event id, read time | The in-app inbox |
+| `event` | person id, kind, severity, payload (references of requests only), timestamp, job id | Something worth showing or notifying. One for each person, kind and job. |
+| `notification` | account id, event id, read time | The in-app inbox, also called the message centre |
 | `request_view` | person id, request ref, broker, upstream's state, form or email, law, dates, what became of the answer and the reminder, history lines | Read model for the dashboard, rebuilt after each job. It holds facts, not the status: that is worked out when somebody looks ([decision 0011](architecture/decisions/0011-stored-requests.md)) |
 | `letter` | person id, `waiting` or `sent`, number, request ref, follow-up, kind, broker name, recipient, subject, sent time, full text | The letters that wait, replaced after each job, and the ones that went, which are only added because upstream forgets some |
 | `read_model` | person id, version, when upstream's record was read, the fingerprint of the record that the last job left, or the job that is running | Tells when the two tables above were last updated, keeps a late update from replacing a newer one, and tells another copy of the folder (isolation rule 7) |
@@ -316,6 +316,7 @@ The wizard detects the preset from the profile email's domain and preselects it.
 - If a later job fails to authenticate, the person's jobs pause, an alert is raised, and a reconnect prompt appears. The app never retries a failing login repeatedly.
 - Sending is rate-limited. Upstream already pauses between messages. The app adds a per-person daily cap, to avoid triggering provider abuse limits, with a conservative default to be tuned during the spike.
 - Credentials are encrypted at rest and decrypted only inside the worker, per job.
+- **The app looks at each mail server before it connects** (approved by the owner in [#346](https://github.com/MitchCroft/Unlisted/issues/346)). Without an admin's permission it uses only servers on the internet, at 465 or 587 for sending and at 993 for reading. All addresses behind a name are looked at, and one that is not public refuses it. The permission is for exactly one name, port and use. The person reads the same sentence for a server that nobody knows and for one that is not allowed, and the log says which it was, without the name (`MAILBOX-10`). This happens when a mailbox is saved and tested ([#173](https://github.com/MitchCroft/Unlisted/issues/173)) and before each job, and the job then connects only to the addresses that were looked at.
 - Two programs get the password: upstream, and the app's own check of the mail server before a send. Both run in the sandbox, and get it only through the environment of that one process.
 
 ### Connection health
@@ -341,7 +342,7 @@ Upstream already has Gmail API and Microsoft Graph transports, which remove app 
 
 ## Notifications
 
-The app turns state changes into typed **events**. Events become entries in the in-app inbox and, depending on each user's settings, messages on external channels. Channels are plug-ins behind one interface, `send(target, message)`, with a declared settings schema and a `test()` action.
+The app turns state changes into typed **events**. Events become entries in the in-app inbox and, depending on each user's settings, messages on external channels. Channels are plug-ins behind one interface: a name, the fields that a person fills in, and `send(target, message)`. Everything else is the same for all of them: who gets what, further tries, the test message, and the note about a failure. The inbox is not a plug-in: it is saved in the same step as the event, so nothing can keep a message from it ([decision 0019](architecture/decisions/0019-events-and-messages.md)).
 
 ### Channels
 
@@ -362,7 +363,8 @@ The app turns state changes into typed **events**. Events become entries in the 
 | `letters_ready` | Info | A batch is drafted and awaits review |
 | `action_needed` | Warning | A broker needs something from the user: a form, an ID decision, a link to check, an unclear reply |
 | `reply_received` | Info | A broker answered and it was classified |
-| `request_overdue` | Info | A broker did not answer within upstream's waiting time and a reminder was queued |
+| `reminder_ready` | Warning | A reminder is written and awaits review |
+| `request_overdue` | Warning | A broker did not answer within upstream's waiting time |
 | `batch_sent` | Info | A batch was sent |
 | `final_notice_due` | Warning | A broker refused twice and the regulator step is next |
 | `credentials_failed` | Critical | Mailbox login failed and the person's jobs are paused |
@@ -372,10 +374,11 @@ The app turns state changes into typed **events**. Events become entries in the 
 ### Behaviour
 
 - Users choose channels and which events go to each. Defaults: critical and warning events go to every enabled channel, the rest go only to the inbox.
-- Messages never contain letter text, broker reply text, email addresses or credentials. They carry a short summary and a link into the app, since ntfy and webhook messages leave the system.
-- Events are de-duplicated and rate-limited. A burst of replies becomes one grouped message.
-- A delivery failure on an external channel is recorded and shown to the user, but never blocks the job that raised the event.
-- A shared person notifies every account that has `manage` rights, unless that account turned the event off.
+- Messages never contain letter text, broker reply text, email addresses or credentials. They carry one of a few fixed sentences, with a number at most, and a link into the app, since ntfy and webhook messages leave the system. An event itself holds only references of requests, so nothing else can get out. Names go into a message only if the person switches that on ([#428](https://github.com/MitchCroft/Unlisted/issues/428)).
+- A person gets one message for each kind of event and job, so a burst of replies becomes one. What the same job adds later goes into the same message, which becomes unread again, and gives no second message outside.
+- Opening a message in the inbox marks it as read. One message, or all, can be marked as read or as unread. Reading a message finishes nothing: what has to be done stays on the overview until it is done.
+- A delivery failure on an external channel is recorded and shown to the user, but never blocks the job that raised the event. There are three tries within a minute, and none after a restart, because the inbox has the message.
+- A shared person notifies every account that has `manage` rights, unless that account turned the event off for its channels. The access check is asked when the event is raised, before each try to send, and whenever the inbox is read. So the messages about a person are gone from an account as soon as it may not see the person any more.
 
 ## Jurisdictions and coverage
 
@@ -604,7 +607,7 @@ The app holds mailbox credentials and personal details for several people, which
 | Authorisation | One central check for (account, person, right), used by every handler and worker. Cross-user tests on every endpoint in CI. |
 | Secrets | Mail and notification secrets encrypted at rest with a key from an environment variable or secret file. Replacing the key means users reconnect their mailboxes. Secrets never appear in logs, job records, error pages or person folders. |
 | Transport | Run behind TLS. Secure, HttpOnly, SameSite cookies. HSTS and a strict content security policy. |
-| Outbound URLs | Destinations that a user can set (ntfy, webhook, Apprise) are checked against private, loopback, link-local and cloud-metadata ranges and refused by default. The admin can allow-list LAN targets such as a home ntfy server. OIDC issuers on private addresses need the explicit per-provider switch. |
+| Outbound URLs | Destinations that a user can set (mail servers, ntfy, webhook, Apprise) may only have addresses on the internet (`isPublicAddress`). Everything else, such as private, loopback, link-local and cloud-metadata ranges, is refused by default. The admin can allow-list LAN targets such as a home mail or ntfy server. OIDC issuers on private addresses need the explicit per-provider switch. For mail servers, see [Rules](#rules) under the mailbox and [decision 0020](architecture/decisions/0020-checked-mail-servers.md). |
 | Untrusted content | Broker replies are untrusted input. Render as escaped plain text, cap sizes, never execute or auto-follow links, and show link domains in plain view. |
 | Abuse limits | Rate-limit logins, invite redemption, test-connection and run-now actions. Cap sends per person per day. |
 | Process isolation | Containers run as non-root with a read-only root filesystem where practical. Only the data volume is writable. No container-runtime socket is mounted. Jobs run as separate processes with a scrubbed environment, each in a sandbox of its own ([decision 0009](architecture/decisions/0009-job-sandbox.md)). |

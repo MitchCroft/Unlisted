@@ -2,11 +2,13 @@ import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   UpstreamError,
+  type CheckedAddresses,
   type Logger,
   type MailboxLogin,
   type MailCheck,
   type MailCheckAnswer,
   type MailCheckQuestion,
+  type MailServerCheck,
   type PersonFolders,
   type PersonId,
   type PersonRepository,
@@ -19,6 +21,8 @@ import type { JobEnvironmentInput, MailEnvironment } from '../job-environment.js
 import { UpstreamMcpError, type UpstreamMcpClient } from '../mcp/index.js';
 import { readUpstreamRecord } from '../state/index.js';
 import { codeOf } from '../state/state-file.js';
+import { MailStop } from './failures.js';
+import { mailServersIn } from './mail-servers.js';
 import { mailVariables } from './mail-variables.js';
 import { WatchedCalls, type FolderSession } from './watched-calls.js';
 
@@ -37,6 +41,8 @@ export interface GatewayParts {
    * those of the system. It can be the system's own.
    */
   readonly mailCertificates: string;
+  /** Says before each job with a mailbox whether its servers may be used, and at which addresses. */
+  readonly mailServers: Pick<MailServerCheck, 'check'>;
   /** Asks a mail server before the first letter of a send. It has to trust the same certificates. */
   readonly mailCheck: MailCheck;
   /** Says whether the person has a consent, before a letter goes and between two letters. */
@@ -101,12 +107,20 @@ export class PersonJob {
     return this.parts.timers;
   }
 
-  /** As `run`, and upstream can reach this mailbox. */
+  /**
+   * As `run`, and upstream can reach this mailbox. Throws a `MailStop`, and starts nothing, when one of its
+   * two servers may not be used.
+   */
   async runWithMail<T>(
     mailbox: MailboxLogin,
     work: (upstream: FolderSession) => Promise<T>,
   ): Promise<T> {
-    return this.run(work, await mailVariables(mailbox, this.parts.mailCertificates));
+    const mail = await mailVariables(mailbox, this.parts.mailCertificates);
+    const servers = await this.parts.mailServers.check(mailServersIn(mail), this.stop);
+    if (!servers.usable) {
+      throw new MailStop({ stopped: 'server-not-usable', reason: servers.message });
+    }
+    return this.run(work, mail, servers.addresses);
   }
 
   /** Asks the mail server, and starts nothing in the person's folder. */
@@ -139,6 +153,7 @@ export class PersonJob {
   async run<T>(
     work: (upstream: FolderSession) => Promise<T>,
     mail: MailEnvironment = {},
+    mailAddresses?: CheckedAddresses,
   ): Promise<T> {
     const { client, inherited, runs } = this.parts;
     const { home } = this.folder;
@@ -151,7 +166,7 @@ export class PersonJob {
       }
       return await client
         .withSession(
-          { home, mail, inherited },
+          { home, mail, inherited, ...(mailAddresses === undefined ? {} : { mailAddresses }) },
           (session) => {
             const watched = calls.around(session);
             return work({
