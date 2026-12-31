@@ -553,8 +553,8 @@ Each waiting request has a note that says what happens next. Upstream reminds **
 | Written, for a broker whose letters go by hand only | “A reminder is written. This one does not go by itself: you have to send it yourself.” The request is under “Needs you” |
 | Gone, up to 14 days ago | “The reminder has gone. We wait 14 days after it for a result, then tell you who to complain to: …” Where the place has no regulator: “The reminder has gone. We have no regulator to name for this place.”, however long ago it went |
 | Gone, more than 14 days ago, where the place has a regulator | “The reminder went more than 14 days ago. You can complain to …” The request is under “Needs escalation” |
-| None went and none will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this broker.” |
-| Gone, and then the person skipped the broker, or upstream took it off its list. Upstream does no more then, and names no regulator | “No further reminder will go to this broker.” |
+| None went and none will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this company.” |
+| Gone, and then the person skipped the broker, or upstream took it off its list. Upstream does no more then, and names no regulator | “No further reminder will go to this company.” |
 | Upstream's record does not tell whether it went | “We cannot tell whether a reminder went.” |
 
 The notes about a waiting reminder also stand beside “Answer not sent” and “Answer may not have gone”.
@@ -865,6 +865,7 @@ Decided on 29 December 2026 and recorded in [architecture/decisions](architectur
 - **Light, dark, or the same as the system.** The system is the default. The browser keeps the choice for now. Later the account keeps it too.
 - **A hint explains a field,** and opens with the mouse, the keyboard or a tap. Each field has one, or the code says why it needs none. Warnings, errors, consent, costs and whatever somebody needs to finish the step are never only in a hint.
 - **One part shows every failure,** with its code in brackets after the sentence. An answer without a code, or no answer at all, gets a sentence of its own and no made-up code.
+- **Every screen has an address,** in the list in `apps/web/src/App.tsx` ([#442](https://github.com/MitchCroft/Unlisted/issues/442)). Each address starts its page anew, so nothing of one person can stay on the page of another. Only a list stays while something opens beside it. After each change the title gets the focus anew, so that a screen reader can say it, and the tab gets its title. So a screen shows its title at once, also while the rest is loading. The browser's back and forward buttons work, and a page comes back where somebody left it. An id in an address takes only letters, digits, `-` and `_`. Any other address shows a page that says so. A form that says so (`useUnsaved`) is never left without a question while something in it is not saved. Whoever leaves all the same gets an empty form.
 - **Nothing comes from another server,** fonts included, and no script or style is written into the page, so that the strict content security policy can stay strict.
 - **Browsers from about 2024 on:** Chrome and Edge 114, Firefox 125, Safari 17. The reason is in [decision 0018](architecture/decisions/0018-own-parts-for-the-look.md).
 

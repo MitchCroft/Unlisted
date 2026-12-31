@@ -93,7 +93,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `core/src/jobs`: what a job is, what its handler must do (`JobHandler`), and `checkJobArguments`, which keeps text out of job records.
 - `jobs`: `DiskPersonFolders` (isolation rule 1), `JobQueue` for requests that start a job, and `JobRunner`, which runs the jobs (isolation rule 4). Nothing uses them yet: the server starts the runner once there is a real handler (#170).
 - `testing`: fakes for each existing port, and local SMTP and IMAP servers (`FakeSmtpServer`, `FakeImapServer`) for testing mail without a real mailbox, and the guard that keeps tests from reaching other machines (`src/egress`). Its tests of the server as a process (`src/server-process`) are here because tests in the apps may not start one.
-- `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow; the leak scan and the licence check, which run as tests (`src/checks`); the rules of the dependency audit (`src/audit`), which its workflow runs with Node alone, without installing anything.
+- `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow; the leak scan and the licence check, which run as tests (`src/checks`); the rules of the dependency audit (`src/audit`), which its workflow runs with Node alone, without installing anything; and which test files GitHub runs side by side (`src/ci`).
 
 ## Build order
 

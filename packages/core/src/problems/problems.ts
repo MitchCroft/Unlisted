@@ -24,8 +24,8 @@ export const PROBLEM_CODES = {
   'BACKUP-01': 'Old copies of the database are not removed',
   'BACKUP-02': 'A copy of the database is damaged or cannot be read',
 
-  // The list of brokers that letters are written from.
-  'BROKERS-01': 'The newest list of data brokers cannot be fetched',
+  // The list of companies that letters are written from.
+  'BROKERS-01': 'The newest list of companies cannot be fetched',
 
   // The database while the app runs.
   'DATABASE-01': 'Postgres does not let Unlisted set the isolation level',

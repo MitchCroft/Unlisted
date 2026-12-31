@@ -200,7 +200,7 @@ function answered(input: StatusInput): StatusView {
         'needs_you',
         'Answer not sent',
         joined(
-          'The broker asked for something, and no answer went from here.',
+          'The company asked for something, and no answer went from here.',
           besideTheAnswer(input),
         ),
       );
@@ -209,7 +209,7 @@ function answered(input: StatusInput): StatusView {
         'needs_you',
         'Answer may not have gone',
         joined(
-          'The broker asked for something, and we cannot tell whether an answer went.',
+          'The company asked for something, and we cannot tell whether an answer went.',
           besideTheAnswer(input),
         ),
       );
@@ -270,9 +270,9 @@ function whatComesNext(input: StatusInput): string {
         ? 'The reminder has gone. We have no regulator to name for this place.'
         : `The reminder has gone. We wait ${String(DAYS_AFTER_REMINDER)} days after it for a result, then tell you who to complain to: ${input.regulator}.`;
     case 'none':
-      return 'No reminder will go to this broker.';
+      return 'No reminder will go to this company.';
     case 'no_further':
-      return 'No further reminder will go to this broker.';
+      return 'No further reminder will go to this company.';
     case 'unknown':
       return 'We cannot tell whether a reminder went.';
   }
