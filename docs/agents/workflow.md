@@ -106,8 +106,23 @@ A pull request is ready when all of these hold:
 - One issue per pull request. Keep them small. Use a plain, specific title: it becomes the release-notes line (see [../releases.md](../releases.md)).
 - Give the pull request one category label (`breaking-change`, `security`, `enhancement`, `bug`, `docs`, or `skip-changelog`). If it changes configuration, environment variables, the data layout or a migration, say so in the description.
 - Do not edit `CHANGELOG.md`; only the release pull request does.
-- Another agent or the owner reviews. To check that the test came first, a reviewer runs the first commit locally, because CI never ran it alone. A reviewer also checks the definition of done, that each weak point in the description and in the reviews has its link to an issue, the dependency rules in `eslint.config.js`, and that the isolation rules from the design doc still hold.
+- Another agent or the owner reviews. To check that the test came first, a reviewer runs the first commit locally, because CI never ran it alone. A reviewer also checks [what CodeQL says](#what-codeql-says), the definition of done, that each weak point in the description and in the reviews has its link to an issue, the dependency rules in `eslint.config.js`, and that the isolation rules from the design doc still hold.
 - Merge by squash after CI passes. The owner merges anything that changes security-sensitive code (access check, secret handling, job environment) or the upstream adapter's supported versions.
+
+### What CodeQL says
+
+GitHub scans each pull request, and `main`, for mistakes that make code unsafe.
+
+1. **Read the result on the newest commit.** It is in the check named `CodeQL`, which should say "No new alerts in code changed by this pull request". The green `Analyze (…)` checks only say that the scan ran. The second command shows where each new finding is, with the number that the first one gives:
+
+   ```
+   gh api 'repos/MitchCroft/Unlisted/commits/SHA/check-runs?check_name=CodeQL' --jq '.check_runs[] | .id, .output.title'
+   gh api repos/MitchCroft/Unlisted/check-runs/ID/annotations
+   ```
+
+2. **Fix a finding in the same pull request,** or open an issue that says why it can wait. For one about security, rules 5 and 6 [above](#weak-points-that-a-pull-request-leaves) say where it goes. If the code is right as it is, write it so that CodeQL has nothing to say, as long as it stays clear and a test still tests the same.
+3. **Never switch off a check or leave out a file to get rid of a finding.** Only the owner dismisses one.
+4. **Agents cannot open GitHub's list of findings.** The agent that coordinates the work checks GitHub's scan before each merge, and runs the full scan at the end of each phase.
 
 ## Dependency update pull requests
 
