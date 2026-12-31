@@ -44,6 +44,8 @@ export interface PersonWorld {
   isDamaged?: boolean;
   consents: readonly ConsentAnswer[];
   mailbox: MailboxAnswer;
+  /** How the tests of the mailbox end from now on. They pass unless something is here. */
+  testEnds?: MailboxAnswer['test'];
   /** Goes up whenever the list of letters is another one. */
   listVersion: number;
   letters: readonly WaitingLetterAnswer[];

@@ -17,6 +17,7 @@ export const GMAIL: SupportedMailPreset = {
   appPassword: {
     link: 'https://myaccount.google.com/apppasswords',
     steps: GMAIL_APP_PASSWORD_STEPS,
+    stepWithLink: 1,
   },
 };
 

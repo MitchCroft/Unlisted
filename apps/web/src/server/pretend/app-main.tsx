@@ -1,4 +1,10 @@
-import type { OnHoldAnswer, Stuck, WhyNotSend } from '@unlisted/core';
+import {
+  mailProblemCode,
+  type MailProblem,
+  type OnHoldAnswer,
+  type Stuck,
+  type WhyNotSend,
+} from '@unlisted/core';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../ui/ui.css';
@@ -16,6 +22,8 @@ import { BEN, NOW, ZOE, nameOf, newPerson, onHold, run, type PersonWorld } from 
  * `companies=900` gives Zoe so many, none of them with `companies=0`. `work` is `running`, `held`, or a
  * reason why nothing goes on, such as `no-mailbox`. `on-hold` is the reason on the page of the admins, such as
  * `cut-off`, or several with commas between, each of another person.
+ * `mailbox=none` shows Zoe's set-up before there is one, and `mailbox=wrong-password`, or another problem,
+ * lets each test of it end that way.
  * `helper=manage` or `helper=view` gives Ben 12 letters, and the account that right about him.
  * `letters=700` gives her so many letters to check. `ends` names what a send ends with, as in `ENDS`, and
  * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone.
@@ -35,6 +43,16 @@ const zoe = pretend.world.people.get(ZOE);
 if (companies !== null && zoe !== undefined) giveRequests(zoe, Number(companies));
 const work = asked.get('work');
 if (work !== null && zoe !== undefined) zoe.work = workLike(work, companies === '0');
+const mailbox = asked.get('mailbox');
+if (mailbox !== null && zoe !== undefined) {
+  zoe.person.setUp = 'mailbox';
+  zoe.mailbox = { state: 'none', settings: undefined, test: { state: 'never' } };
+  if (mailbox !== 'none') {
+    const problem = mailbox as MailProblem;
+    const problemCode = mailProblemCode(problem);
+    zoe.testEnds = { state: 'failed', at: NOW, about: 'sending', problem, problemCode };
+  }
+}
 const reasons = asked.get('on-hold');
 if (reasons !== null) {
   pretend.world.onHold = reasons.split(',').map((each, at) => {

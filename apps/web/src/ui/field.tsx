@@ -109,6 +109,11 @@ export function FieldGroup(props: {
   );
 }
 
+/** Two fields that belong together, beside each other where there is room. Each keeps its own error. */
+export function FieldPair({ children }: { readonly children: ReactNode }): ReactElement {
+  return <div className="ui-field-pair">{children}</div>;
+}
+
 export function TextField({
   type = 'text',
   ...props
