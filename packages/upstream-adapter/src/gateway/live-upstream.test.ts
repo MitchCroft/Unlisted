@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
+import { LARGEST_RECORD } from '../state/state-file.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import {
   BROKER_MAILS,
@@ -252,6 +253,24 @@ describe
               subject: `Re: ${ref}`,
               body: BROKER_MAILS[what],
             });
+          },
+          brokerSpoilsRecord: async (ref) => {
+            // Almost as large as the app reads, as after many years. Upstream itself has no limit.
+            zoe.editState((state) => {
+              const room = LARGEST_RECORD - JSON.stringify(state).length - 200_000;
+              Object.assign(state, { read: [`<${'m'.repeat(room)}@example.com>`] });
+            });
+            // It writes the record its own way, which is another one for the app.
+            await zoe.call('fdb_status');
+            zoe.receive({
+              from: `privacy@${domainOf(ref)}`,
+              subject: `Re: ${ref}`,
+              body: BROKER_MAILS.done,
+              messageId: `<${'n'.repeat(400_000)}@example.com>`,
+            });
+            return () => {
+              zoe.imap.empty('INBOX');
+            };
           },
         };
       });

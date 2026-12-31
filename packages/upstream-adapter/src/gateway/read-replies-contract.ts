@@ -125,5 +125,39 @@ export function describeReadRepliesContract(create: CreateGatewayHarness): void 
         expect(await gateway.readRecord(person)).toEqual(before);
       },
     );
+
+    it('gives the record from before back when a mail makes it unusable, and no letter goes twice', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person, mailbox } = harness;
+      const [first, second] = await twoLetters(harness);
+      await harness.letterWent(first.ref);
+      const takeMailAway = await harness.brokerSpoilsRecord(first.ref);
+      const fingerprint = async (): Promise<string | undefined> =>
+        (await gateway.readRecord(person)).fingerprint;
+      const send = async (): Promise<unknown> => {
+        const { waiting } = await gateway.readRecord(person);
+        const what = { approved: waiting, acceptFirstLetterWarning: true };
+        return gateway.sendQueued(person, mailbox(), what, HELD);
+      };
+      const putBack = { ...NOTHING_READ, stopped: 'record-put-back' };
+
+      const before = await fingerprint();
+      expect(await read(harness)).toEqual(putBack);
+      expect(await fingerprint()).toBe(before);
+      expect(await send()).toMatchObject({ sent: [{ ref: second.ref }], mayHaveGone: 'none' });
+      const sent = await fingerprint();
+      expect(sent).not.toBe(before);
+      expect(await read(harness)).toEqual(putBack);
+      expect(await fingerprint()).toBe(sent);
+      expect(await send()).toMatchObject({ sent: [], mayHaveGone: 'none' });
+      expect(harness.delivered()).toEqual([second.to]);
+
+      takeMailAway();
+      harness.brokerWrites('done', first.ref);
+      expect(await read(harness)).toEqual({
+        ...NOTHING_READ,
+        replies: [{ ref: first.ref, kind: 'done' }],
+      });
+    });
   });
 }

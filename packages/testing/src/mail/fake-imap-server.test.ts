@@ -89,6 +89,19 @@ describe('[mail-contract] FakeImapServer', () => {
     }).toThrow('No such folder');
   });
 
+  it('can lose its messages, and never gives the number of one to another', async () => {
+    const { client, server } = await connect({ inbox });
+    await client.command('SELECT INBOX');
+    const [last] = /\d+$/.exec((await client.command('UID SEARCH SUBJECT req-2'))[0] ?? '') ?? [];
+
+    server.empty('INBOX');
+    expect(await client.command('SEARCH ALL')).toContain('* SEARCH');
+    server.deliver('INBOX', reply('Re: request [req-3]', '2026-12-28'));
+    expect(await client.command('UID SEARCH ALL')).toContain(
+      `* SEARCH ${String(Number(last) + 1)}`,
+    );
+  });
+
   it.each([
     ['ALL', '1 2'],
     ['SINCE 20-Dec-2026', '2'],

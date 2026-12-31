@@ -58,6 +58,11 @@ export interface GatewayHarness {
   readonly delivered: () => readonly string[];
   /** The broker of this request writes to the person's mailbox. */
   readonly brokerWrites: (what: keyof typeof BROKER_MAILS, ref: RequestRef) => void;
+  /**
+   * The broker of this request writes a mail that makes the person's record too large to be used. Gives
+   * what takes that mail out of the mailbox again.
+   */
+  readonly brokerSpoilsRecord: (ref: RequestRef) => Promise<() => void>;
 }
 
 /** What a broker writes, in words that upstream understands. */

@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   asPersonId,
   asRequestRef,
@@ -73,6 +73,15 @@ def last(source, target, **more):
 
 imaplib.IMAP4.login = then_last
 `;
+/** The same, and only half of it is saved. */
+const KILLED_WITH_HALF_SAVED = KILLED_AFTER_READING.replace(
+  '    replace(source, target, **more)\n',
+  `    if str(target).endswith('state.json'):
+        with open(source, 'r+b') as file:
+            file.truncate(os.path.getsize(source) // 2)
+    replace(source, target, **more)
+`,
+);
 
 const NOTHING_READ = { replies: [], unconfirmed: [], takenAsSent: [], foldersNotFound: [] };
 
@@ -87,6 +96,7 @@ describe
       let fullAfterMail: Installation;
       let fullOnce: Installation;
       let killedAfterReading: Installation;
+      let killedWithHalfSaved: Installation;
 
       beforeAll(() => {
         const directory = upstreamDirectory ?? '';
@@ -98,6 +108,7 @@ describe
         fullAfterMail = installUpstream(directory, FAST + diskFullAfter('imaplib.IMAP4', 'login'));
         fullOnce = installUpstream(directory, FAST + diskFullAfter('imaplib.IMAP4', 'login', 1));
         killedAfterReading = installUpstream(directory, KILLED_AFTER_READING);
+        killedWithHalfSaved = installUpstream(directory, KILLED_WITH_HALF_SAVED);
       });
       afterAll(() => {
         for (const { remove } of [
@@ -106,6 +117,7 @@ describe
           fullAfterMail,
           fullOnce,
           killedAfterReading,
+          killedWithHalfSaved,
         ]) {
           remove();
         }
@@ -901,6 +913,35 @@ describe
         });
         // No later look tells of them.
         expect(await zoe.checkInbox()).toMatchObject({ new_replies: 0 });
+      });
+
+      it('[failure-contract] has the record from before again when upstream was killed with half of the new one saved, and all goes on from there', async (test) => {
+        const { zoe, gateway, letters, problems } = await personWith(
+          test,
+          [ALPHA, BRAVO],
+          killedWithHalfSaved,
+        );
+        const ref = letters[0]?.ref ?? '';
+        await zoe.call('fdb_mark_sent', { refs: ref });
+        zoe.receive({ from: ALPHA.email, subject: `Re: ${ref}`, body: 'We received it.' });
+        const before = zoe.savedState;
+        expect(await gateway.readReplies(person, zoe.mailbox, HELD)).toEqual({
+          ...NOTHING_READ,
+          stopped: 'record-put-back',
+        });
+        expect(zoe.savedState).toBe(before);
+        expect(readdirSync(dirname(zoe.home)).filter((name) => name.includes('.before'))).toEqual(
+          [],
+        );
+        expect(problems()).toMatchObject([
+          { message: 'Upstream job failed' },
+          { fields: { problemCode: 'RECORD-01', reason: expect.any(String) as string } },
+        ]);
+
+        // Upstream itself takes the record, sends what still waits, and reads the same mail again.
+        await zoe.call('fdb_send', { accept_warning: 'yes' });
+        expect(zoe.delivered).toEqual([BRAVO.email]);
+        expect(await zoe.checkInbox()).toMatchObject({ replies: [{ ref, kind: 'received' }] });
       });
 
       it('[mail-contract] reads the mailboxes that exist, and names those that do not', async (test) => {
