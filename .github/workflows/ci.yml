@@ -32,6 +32,9 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm run build -w @unlisted/web
+      # Checks this file. It runs among the tests below too, but if `check` no longer waited for those,
+      # nobody would see it fail there.
+      - run: npx vitest run --project @unlisted/repo-automation src/ci/ci-workflow.test.ts
 
   postgres:
     runs-on: ubuntu-latest

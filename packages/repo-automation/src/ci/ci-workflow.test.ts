@@ -22,6 +22,49 @@ function readJobs(text: string): ReadonlyMap<string, string> {
 
 const stepsOf = (job: string): string[] => job.split(/^ {6}- /m).slice(1);
 
+/** The name of a step, or all of it if it has none. */
+const nameOf = (step: string): string => /^name: .*/.exec(step)?.[0] ?? step.trimEnd();
+
+const checkout = 'uses: actions/checkout@v7\n        with:\n          persist-credentials: false';
+const setUpNode = [
+  'uses: actions/setup-node@v7',
+  '        with:',
+  '          node-version-file: .nvmrc',
+  '          package-manager-cache: false',
+].join('\n');
+
+/** A second copy of the steps, on purpose: one that goes missing needs a look by whoever reviews that. */
+const STEPS: Readonly<Record<string, readonly string[]>> = {
+  static: [
+    checkout,
+    setUpNode,
+    'run: npm ci',
+    'run: npm run typecheck',
+    'run: npm run lint',
+    'run: npm run format:check',
+    'run: npm run build -w @unlisted/web',
+    'run: npx vitest run --project @unlisted/repo-automation src/ci/ci-workflow.test.ts',
+  ],
+  postgres: [
+    checkout,
+    setUpNode,
+    'run: npm ci',
+    'name: Test on a real Postgres 16 server',
+    'name: Test on a real Postgres 19 server',
+  ],
+  tests: [
+    'name: Read the disk in advance',
+    checkout,
+    setUpNode,
+    'run: npm ci',
+    'name: Install the pinned upstream release',
+    'name: Test without a network',
+  ],
+  check: ['name: Every job has passed'],
+};
+
+// Also runs in the job `static`. So whichever job `check` no longer waits for, this fails in one that it
+// still does.
 describe('[repo-automation] the checks that run for each pull request', () => {
   const jobs = readJobs(workflow);
   const job = (name: string): string => jobs.get(name) ?? '';
@@ -52,6 +95,9 @@ describe('[repo-automation] the checks that run for each pull request', () => {
   });
 
   it('leave out no job or step, and hide no failure', () => {
+    expect(
+      Object.fromEntries([...jobs].map(([name, text]) => [name, stepsOf(text).map(nameOf)])),
+    ).toEqual(STEPS);
     // Only the last job has a condition: to run always.
     expect(workflow.match(/^[\s-]*if:/gm)).toHaveLength(1);
     expect(workflow).not.toContain('continue-on-error');
@@ -74,11 +120,42 @@ describe('[repo-automation] the checks that run for each pull request', () => {
     expect(last).toMatch(
       /^ {8}run: bash \.github\/scripts\/without-network\.sh npm test -- "--shard=\$PART\/\$PARTS"/m,
     );
-    // The real servers are the only other place where tests run.
+    // Besides this test itself, the real servers are the only other place where tests run.
     const testing = steps.filter((step) => /npm (run )?test\b|vitest/.test(step));
-    expect(testing).toHaveLength(2);
-    expect(testing[0]).toContain('npx vitest run --project @unlisted/db postgres-server');
-    expect(testing[0]).toContain('.numTotalTests > 0 and .numPassedTests == .numTotalTests');
+    expect(testing.map(nameOf)).toEqual([
+      STEPS['static']?.at(-1),
+      'name: Test on a real Postgres 16 server',
+      'name: Test without a network',
+    ]);
+  });
+
+  it('install only the pinned file of upstream, and run none of its code for that', () => {
+    const install = stepsOf(job('tests')).at(-2)?.trimEnd().split('\n').slice(1);
+    expect(install).toEqual([
+      '        run: |',
+      '          npx tsx packages/upstream-adapter/src/install/cli.ts requirement > "$RUNNER_TEMP/upstream-requirements.txt"',
+      '          python3 -I -m pip install --require-hashes --only-binary :all: --no-deps --no-compile \\',
+      '            --target "$RUNNER_TEMP/upstream" -r "$RUNNER_TEMP/upstream-requirements.txt"',
+    ]);
+  });
+
+  it('run the tests for a real Postgres on the oldest and the newest version, and allow none to be skipped', () => {
+    const [oldest = '', newest = ''] = stepsOf(job('postgres')).slice(-2);
+    const script = [
+      '[ "${version%%.*}" = "$POSTGRES_MAJOR" ]',
+      'npx vitest run --project @unlisted/db postgres-server \\',
+      `jq --exit-status '.numTotalTests > 0 and .numPassedTests == .numTotalTests' "$results"`,
+    ];
+    expect(oldest).toContain('        run: &test-on-postgres |\n');
+    for (const line of script) expect(oldest).toContain(`\n          ${line}\n`);
+    expect(newest).toContain('        run: *test-on-postgres\n');
+    for (const [step, major, port] of [
+      [oldest, '16', '5432'],
+      [newest, '19', '5433'],
+    ] as const) {
+      expect(step).toContain(`POSTGRES_MAJOR: ${major}\n`);
+      expect(step).toContain(`UNLISTED_TEST_POSTGRES_URL: postgres://postgres@127.0.0.1:${port}/`);
+    }
   });
 
   it('have the right to read the code, and no other, and no secret', () => {
