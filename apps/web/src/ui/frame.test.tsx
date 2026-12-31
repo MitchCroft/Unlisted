@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { OpenPage } from './app-link.js';
 import { setNarrow } from './narrow.test-helper.js';
 import { Columns, DoorFrame, Frame, type Place } from './frame.js';
 import { PageTitle } from './page-title.js';
@@ -22,21 +23,23 @@ const foot: Place[] = [
 
 function show(current: string, open = true) {
   return render(
-    <Frame
-      person={{ name: 'Tess Example', role: 'You' }}
-      others={[{ href: '/people/ruth', name: 'Ruth Example', says: '1 thing to do' }]}
-      places={places}
-      foot={foot}
-      current={current}
-    >
-      <Columns
-        list={<PageTitle>Settings</PageTitle>}
-        pane={{ name: 'Mailbox', back: { href: '/settings', label: 'Settings' }, open }}
+    <OpenPage value={() => undefined}>
+      <Frame
+        person={{ name: 'Tess Example', role: 'You' }}
+        others={[{ href: '/people/ruth', name: 'Ruth Example', says: '1 thing to do' }]}
+        places={places}
+        foot={foot}
+        current={current}
       >
-        <PageTitle>Mailbox</PageTitle>
-        <Section title="Test it">Text</Section>
-      </Columns>
-    </Frame>,
+        <Columns
+          list={<PageTitle>Settings</PageTitle>}
+          pane={{ name: 'Mailbox', back: { href: '/settings', label: 'Settings' }, open }}
+        >
+          <PageTitle>Mailbox</PageTitle>
+          <Section title="Test it">Text</Section>
+        </Columns>
+      </Frame>
+    </OpenPage>,
   );
 }
 const menus = () => screen.getAllByRole('navigation', { name: 'Main' });
