@@ -93,7 +93,10 @@ export type FoundMail = {
 );
 
 export type NotReadBecause =
-  /** It names no request, so it is about something else, and no business of the app. */
+  /**
+   * It names no request, so it is about something else, and no business of the app. Rarely it is a reply
+   * that names only the company's own number: upstream knows which request that is, and the app does not.
+   */
   | 'names-no-request'
   /**
    * It names a request only in its text, for example in a copy of the letter below the answer, or in a
