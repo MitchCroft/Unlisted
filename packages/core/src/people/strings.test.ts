@@ -19,3 +19,23 @@ describe('[plain-language] what a person reads about details and mail settings',
     expect(sentences.filter((sentence) => /broker/i.test(sentence))).toEqual([]);
   });
 });
+
+describe('[status-labels] the names of the fields', () => {
+  it('are those of the approved screens', () => {
+    expect(people.FIELD_NAMES).toMatchObject({
+      startingSet: 'Which companies',
+      workContacts: 'Also companies that sell work contact details',
+      replyOnly: 'I use the first address only for these requests',
+      consent: 'Your agreement',
+      city: 'Town or city',
+    });
+    expect(people.PROBLEMS.noCity).toBe('Enter your town or city. The letters state it.');
+  });
+
+  it('are the same in the settings, but for the choice of companies', () => {
+    expect(people.FIELD_NAMES_IN_SETTINGS).toEqual({
+      ...people.FIELD_NAMES,
+      startingSet: 'Who gets a letter',
+    });
+  });
+});
