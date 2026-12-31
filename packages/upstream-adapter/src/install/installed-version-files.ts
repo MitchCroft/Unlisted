@@ -6,7 +6,15 @@ import { buffer } from 'node:stream/consumers';
 import { codeOf } from '../state/state-file.js';
 
 /** The message says what is wrong, as a part of a sentence. It holds no path of this server. */
-export class InstallationProblem extends Error {}
+export class InstallationProblem extends Error {
+  constructor(
+    message: string,
+    /** A sentence without its full stop. */
+    readonly whatToDo = 'Install it again, into an empty folder',
+  ) {
+    super(message);
+  }
+}
 
 /**
  * The largest one, the list of companies, has 458 KB. If a release ever has a larger one, the tests that
@@ -17,26 +25,26 @@ const MAX_FILE_BYTES = 1024 * 1024;
 /** Reads one file of the installation. `path` starts at the folder of the installation. */
 export async function readInstalledFile(folder: string, path: string): Promise<Buffer> {
   try {
-    return await readOrdinaryFile(join(folder, path), path);
+    return await readOrdinaryFile(join(folder, path), nameOf(path));
   } catch (error) {
-    throw withoutPath(error, path);
+    throw withoutPath(error, nameOf(path));
   }
 }
 
-async function readOrdinaryFile(absolute: string, path: string): Promise<Buffer> {
+async function readOrdinaryFile(absolute: string, name: string): Promise<Buffer> {
   // Refuses a link, and does not wait for a writer when the file is a named pipe.
   const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
   const file = await open(absolute, flags);
   try {
     const before = await file.stat({ bigint: true });
-    if (!before.isFile()) throw new InstallationProblem(`${path} is not an ordinary file`);
+    if (!before.isFile()) throw new InstallationProblem(`${name} is not an ordinary file`);
     // `end` is included, so this reads one byte more than is allowed and never the rest.
     const stream = file.createReadStream({ end: MAX_FILE_BYTES, autoClose: false });
     const content = await buffer(stream);
-    if (content.length > MAX_FILE_BYTES) throw new InstallationProblem(`${path} is too large`);
+    if (content.length > MAX_FILE_BYTES) throw new InstallationProblem(`${name} is too large`);
     const after = await file.stat({ bigint: true });
     if (after.ctimeNs !== before.ctimeNs || after.size !== BigInt(content.length)) {
-      throw new InstallationProblem(`${path} changed while it was read`);
+      throw new InstallationProblem(`${name} changed while it was read`);
     }
     return content;
   } finally {
@@ -47,7 +55,14 @@ async function readOrdinaryFile(absolute: string, path: string): Promise<Buffer>
 /** The system's own errors repeat the whole path, so only their code goes on. */
 export function withoutPath(error: unknown, what: string): unknown {
   const code = codeOf(error);
-  return code === undefined ? error : new InstallationProblem(`${what} cannot be read (${code})`);
+  if (code === undefined) return error;
+  const problem = `${what} cannot be read (${code})`;
+  if (code !== 'EACCES') return new InstallationProblem(problem);
+  // Installed in the same way again, it would be closed again.
+  return new InstallationProblem(
+    problem,
+    'Let the user that the app runs as read the folder of the installation and everything in it',
+  );
 }
 
 /**
@@ -59,7 +74,7 @@ export function withoutPath(error: unknown, what: string): unknown {
  *
  * - The start script. Jobs do not use it, and pip lists it in a place where it is not.
  * - `__pycache__`, where Python keeps compiled code. pip lists those files without a hash, and Python
- *   makes more of them.
+ *   makes more of them. Jobs do not use them: see `pycache_prefix` in launcher.py.
  * - A name that is somewhere else. No such name is opened: the list is damaged then.
  *
  * It finds an installation that is damaged or mixed. It cannot help against somebody who changes the list
@@ -86,13 +101,13 @@ export async function compareWithList(
   const found = new Map([...code, ...(await filesIn(folder, versionFiles))]);
   for (const [path, expected] of list) {
     const isOrdinary = found.get(path);
-    if (isOrdinary === undefined) throw new InstallationProblem(`${path} is missing`);
-    if (!isOrdinary) throw new InstallationProblem(`${path} is not an ordinary file`);
+    if (isOrdinary === undefined) throw new InstallationProblem(`${nameOf(path)} is missing`);
+    if (!isOrdinary) throw new InstallationProblem(`${nameOf(path)} is not an ordinary file`);
     if (expected === 'not known') continue;
     const content = await readInstalledFile(folder, path);
     const hash = createHash('sha256').update(content).digest('base64url');
     if (content.length !== expected.size || hash !== expected.hash) {
-      throw new InstallationProblem(`${path} is not the file that was installed`);
+      throw new InstallationProblem(`${nameOf(path)} is not the file that was installed`);
     }
   }
 }
@@ -154,6 +169,6 @@ async function filesIn(root: string, folder: string): Promise<Map<string, boolea
   return files;
 }
 
-/** Upstream has only plain names. Any other can hold anything, so it is left out. */
+/** Upstream has only plain and short names. Any other can hold anything, so it is left out. */
 const nameOf = (path: string): string =>
   /^[\w./-]{1,200}$/.test(path) ? path : 'a file in its folder';

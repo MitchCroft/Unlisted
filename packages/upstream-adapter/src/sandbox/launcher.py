@@ -875,6 +875,9 @@ def run(job, version):
         print(json.dumps({**limits, 'landlock': version}))
         return
     sys.argv = [name, *job['run']['arguments']]
+    # Python looks for compiled files below this, where none can be. It would run one that is damaged or
+    # left over, and nobody compares those: see installed-version-files.ts.
+    sys.pycache_prefix = '/dev/null'
     # At the end, so that upstream cannot replace a module of the standard library.
     sys.path += filter(os.path.isdir, job['readable'])
     # Python would first try the folders that programs usually take, and be refused.

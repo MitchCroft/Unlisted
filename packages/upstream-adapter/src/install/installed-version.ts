@@ -60,7 +60,7 @@ export class PackageFolderVersionReader implements InstalledVersionReader {
       throw new UpstreamError(
         'not-finished',
         'Upstream was not started, because something is wrong with its installation: ' +
-          `${error.message}. Install it again, into an empty folder`,
+          `${error.message}. ${error.whatToDo}`,
       );
     }
   }
