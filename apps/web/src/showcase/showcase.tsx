@@ -10,7 +10,9 @@ import {
   Columns,
   DataTable,
   Details,
+  Command,
   DoorFrame,
+  DoorSteps,
   Empty,
   Facts,
   Frame,
@@ -499,7 +501,9 @@ function Dialogs(): ReactElement {
 function Door(): ReactElement {
   const [email, setEmail] = useState('');
   return (
-    <DoorFrame>
+    <DoorFrame
+      aside={<DoorSteps name="First start" steps={['The code', 'Your account']} current={1} />}
+    >
       <PageTitle>Sign in</PageTitle>
       <TextField
         label="Email address"
@@ -525,6 +529,7 @@ function Door(): ReactElement {
       <p>
         <AppLink href="#list">I forgot my password</AppLink>
       </p>
+      <Command>docker compose logs unlisted</Command>
     </DoorFrame>
   );
 }

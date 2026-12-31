@@ -482,11 +482,19 @@ describe('[first-run] making the first admin in the browser', () => {
 
   it('works once with the code, and then the admin signs in like everybody', async () => {
     const code = (await container.firstAdmin.open(undefined))?.reveal() ?? '';
-    expect(await door()).toEqual({ needsFirstAdmin: true, takesPasswords: true, needsHttps: false });
+    expect(await door()).toEqual({
+      needsFirstAdmin: true,
+      takesPasswords: true,
+      needsHttps: false,
+    });
     const response = await send(code);
     expect([response.statusCode, response.body]).toEqual([204, '']);
     expect(response.headers).not.toHaveProperty('set-cookie');
-    expect(await door()).toEqual({ needsFirstAdmin: false, takesPasswords: true, needsHttps: false });
+    expect(await door()).toEqual({
+      needsFirstAdmin: false,
+      takesPasswords: true,
+      needsHttps: false,
+    });
     const second = await send(code, { email: 'eve@example.org' });
     expect(second.statusCode).toBe(409);
     expect(second.json()).toMatchObject({ reason: 'nothing-to-set-up', details: {} });

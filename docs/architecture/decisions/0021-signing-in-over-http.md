@@ -59,6 +59,15 @@ A content security policy that allows only what the app itself serves, and no sc
 - **`Referrer-Policy: same-origin`,** so that companies do not learn where the app is. With `no-referrer`, browsers would leave out the origin of a form, and the check above would refuse it.
 - **No `Strict-Transport-Security`, also not with `https`.** The owner decided on 31 December 2026 (#77) that this is left to the reverse proxy. [The design](../../design.md#network-and-reverse-proxy) says why, and what to know before setting it there.
 
+## What the pages do
+
+- **They have no address of their own.** The page to sign in stands in place of whatever was asked for, and signing in leads there because the address never changed. So no part of an address says where to go next, and no link can lead anybody to another website.
+- **An app with an `https` address takes no password on a page that was opened over `http`.** The server would refuse it, but only after others in the network could have read it. `/api/door` says whether that is so (`needsHttps`), and not what the address is, because strangers can ask that too. Whoever can change what goes over the network can change the page as well: only `https` from the start protects against them.
+- **What is typed is only in the memory of the page.** It never gets into an address, the storage of the browser or the log. The code is typed, and a link cannot fill it in.
+- **Signing out takes everything off the page, in every tab of the browser, without asking the server again.** The tabs tell each other two words, "signed-in" and "signed-out", and never who it is. After "signed-in" each tab asks the server. If signing out does not work, the page says so and stays, because no script can take the session away. The choice of light or dark stays.
+- **The server looks at the code together with the account.** So a wrong code shows after the second step, and leads back to the first one with everything still there. An answer about the code alone would be one more thing that strangers can ask.
+- **The pretend server is in no build for users,** and its page tells the tabs of the real app nothing.
+
 **What later issues have to keep to.**
 
 - Every new address of the server begins with `/api/`, so that it is never taken for a page.

@@ -357,6 +357,13 @@
   padding-bottom: 26px;
   font-size: 1.3125rem;
 }
+.ui-door-steps {
+  display: grid;
+  gap: 2px;
+}
+.ui-door-steps > .ui-step:not([aria-current]):hover {
+  background: none;
+}
 .ui-door > main {
   overflow: auto;
 }
@@ -585,6 +592,13 @@
   .ui-door > header > .ui-brand {
     padding: 0;
     font-size: 1.125rem;
+  }
+  .ui-door-steps {
+    display: flex;
+    margin-top: 10px;
+  }
+  .ui-door-steps > .ui-step {
+    border-radius: var(--radius);
   }
   .ui-door > main > div {
     box-sizing: border-box;

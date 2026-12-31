@@ -43,11 +43,16 @@ export const accountAnswers: Answers<
   | 'removeChannel'
   | 'testChannel'
 > = {
-  door: ({ world }) => ({ needsFirstAdmin: world.needsFirstAdmin, takesPasswords: true }),
+  door: ({ world }) => ({
+    needsFirstAdmin: world.needsFirstAdmin,
+    takesPasswords: world.takesPasswords,
+    needsHttps: world.needsHttps,
+  }),
 
   whoIsSignedIn: ({ world }) => who(world),
 
   signIn: ({ world, asks: { body } }) => {
+    if (!world.takesPasswords) throw refuse('passwords-off', 403);
     if (body.password === WRONG) throw refuse('wrong-login', 401);
     world.signedIn = true;
     return who(world);

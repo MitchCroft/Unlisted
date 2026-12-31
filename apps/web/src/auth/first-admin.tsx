@@ -1,0 +1,192 @@
+import { useState, type ReactElement } from 'react';
+import {
+  ROUTES,
+  Secret,
+  checkNewLogin,
+  withoutFieldName,
+  type AccountField,
+  type FieldProblem,
+} from '@unlisted/core';
+import { useSaving, useServer } from '../server/use-server.js';
+import { Button, Buttons, Checkbox, Command, Details, DoorSteps, TextField } from '../ui/index.js';
+import { DoorPage } from './door-page.js';
+import { useFocusOnWrong } from './focus-wrong.js';
+import { Refusal, type No } from './refusal.js';
+import { texts } from './texts.js';
+
+type Errors = Readonly<Partial<Record<AccountField, string>>>;
+
+/**
+ * Makes the first admin, with the code that only whoever runs the app can read. The server looks at the code
+ * together with the account, so a wrong one shows at the end, and leads back to the first step.
+ */
+export function FirstAdmin(props: {
+  readonly onSignedIn: () => Promise<void>;
+  /** The account is there, and signing in did not work. */
+  readonly onMade: (email: string) => Promise<void>;
+  /** There is an admin already. */
+  readonly onTaken: () => Promise<void>;
+}): ReactElement {
+  const server = useServer();
+  const { save, saving } = useSaving();
+  const [step, setStep] = useState<0 | 1>(0);
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [isShown, setShown] = useState(false);
+  const [codeError, setCodeError] = useState<{ readonly text: string }>();
+  const [errors, setErrors] = useState<Errors>();
+  const [no, setNo] = useState<No>();
+  const form = useFocusOnWrong(step === 0 ? codeError : errors);
+  const aside = <DoorSteps name={texts.firstStart} steps={texts.steps} current={step} />;
+
+  const goOn = () => {
+    const isEmpty = code.trim() === '';
+    setCodeError(isEmpty ? { text: texts.noCode } : undefined);
+    if (!isEmpty) setStep(1);
+  };
+  const backToCode = () => {
+    setNo(undefined);
+    setStep(0);
+  };
+
+  const make = () => {
+    setNo(undefined);
+    // The same rules as in the server, so that nobody waits for an answer to a password that is too short.
+    if (password === '') {
+      setErrors({ ...check(name, email, 'nothing'), password: texts.noPassword });
+      return;
+    }
+    const wrong = check(name, email, password);
+    setErrors(wrong);
+    if (wrong !== undefined) return;
+    save(async () => {
+      const login = { email, password };
+      const sent = await server.send(ROUTES.makeFirstAdmin, {
+        body: { code: code.trim(), displayName: name, ...login },
+      });
+      if (sent.ok) {
+        const signedIn = await server.send(ROUTES.signIn, { body: login });
+        await (signedIn.ok ? props.onSignedIn() : props.onMade(email));
+        return undefined;
+      }
+      const { reason, problems = [] } = sent.error ?? {};
+      if (reason === 'nothing-to-set-up') await props.onTaken();
+      else if (reason === 'wrong-code' || problems.some(({ field }) => field === 'code')) {
+        setCodeError({ text: texts.wrongCode });
+        setStep(0);
+      } else if (problems.length > 0) setErrors(errorsFrom(problems));
+      else setNo(sent);
+      return undefined;
+    });
+  };
+
+  if (step === 0) {
+    return (
+      <DoorPage key="code" title={texts.welcome} lead={texts.welcomeText} aside={aside}>
+        <form
+          ref={form}
+          method="post"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            goOn();
+          }}
+        >
+          <TextField
+            label={texts.code}
+            hint={texts.codeHint}
+            exact
+            value={code}
+            onChange={setCode}
+            error={codeError?.text}
+          />
+          <Details summary={texts.where} boxed open={codeError?.text === texts.wrongCode}>
+            <p>{texts.whereText}</p>
+            <Command>{texts.command}</Command>
+            <p>{texts.whereLast}</p>
+            <p>{texts.whereChosen}</p>
+          </Details>
+          <Buttons>
+            <Button type="submit" look="main" size="big">
+              {texts.goOn}
+            </Button>
+          </Buttons>
+        </form>
+      </DoorPage>
+    );
+  }
+  return (
+    <DoorPage key="account" title={texts.account} lead={texts.yourAccountText} aside={aside}>
+      {no === undefined ? null : <Refusal no={no} />}
+      <form
+        ref={form}
+        method="post"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          make();
+        }}
+      >
+        <TextField
+          label={texts.name}
+          hint={texts.nameHint}
+          autoComplete="name"
+          value={name}
+          onChange={setName}
+          error={errors?.displayName}
+        />
+        <TextField
+          label={texts.email}
+          hint={texts.emailHint}
+          type="email"
+          autoComplete="username"
+          value={email}
+          onChange={setEmail}
+          error={errors?.email}
+        />
+        <TextField
+          label={texts.password}
+          hint={texts.passwordHint}
+          below={texts.passwordBelow}
+          type={isShown ? 'text' : 'password'}
+          exact
+          autoComplete="new-password"
+          value={password}
+          onChange={setPassword}
+          error={errors?.password}
+        />
+        <Checkbox label={texts.show} checked={isShown} onChange={setShown} />
+        <Buttons>
+          <Button type="submit" look="main" size="big">
+            {saving ? texts.making : texts.make}
+          </Button>
+          <Button look="link" onClick={backToCode}>
+            {texts.backToCode}
+          </Button>
+        </Buttons>
+      </form>
+    </DoorPage>
+  );
+}
+
+function check(displayName: string, email: string, password: string): Errors | undefined {
+  const checked = checkNewLogin({ displayName, email, password: new Secret(password) });
+  return checked.ok ? undefined : errorsFrom(checked.problems);
+}
+
+const FIELDS: readonly string[] = [
+  'displayName',
+  'email',
+  'password',
+] satisfies readonly AccountField[];
+
+/** The first one for each field. Its name stands above it already. */
+const errorsFrom = (problems: readonly FieldProblem[]): Errors =>
+  Object.fromEntries(
+    problems
+      .filter(({ field }) => FIELDS.includes(field))
+      .reverse()
+      .map(({ field, message }) => [field, withoutFieldName(message)]),
+  );

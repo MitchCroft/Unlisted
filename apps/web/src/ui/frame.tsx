@@ -231,6 +231,28 @@ export function Columns({ list, width = 'normal', pane, children }: ColumnsProps
   );
 }
 
+/** Beside a page of several steps, for `aside` of `DoorFrame`: which one it is. Nobody can press them. */
+export function DoorSteps(props: {
+  /** What they are the steps of, for a screen reader. */
+  readonly name: string;
+  readonly steps: readonly string[];
+  /** The first one is 0. */
+  readonly current: number;
+}): ReactElement {
+  return (
+    <ol className="ui-door-steps" aria-label={props.name}>
+      {props.steps.map((step, at) => (
+        <li key={step} className="ui-step" aria-current={at === props.current ? 'step' : undefined}>
+          <i className={at < props.current ? 'ui-step-done' : undefined}>
+            {at < props.current ? <Icon name="check" /> : at + 1}
+          </i>{' '}
+          <span>{step}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** The frame before somebody is signed in: the name of the app, and one thing to do. */
 export function DoorFrame(props: {
   /** Below the name of the app, such as the steps of the first start. */

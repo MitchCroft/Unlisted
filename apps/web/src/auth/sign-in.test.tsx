@@ -50,7 +50,7 @@ describe('[sessions] the page to sign in', () => {
       { method: 'POST', url: ROUTES.signIn.url, body: { email: EMAIL, password: PASSWORD } },
     ]);
     expect(window.location.pathname).toBe(`/people/${BEN}/set-up`);
-    expect(heading('The requests of Ben Example')).toHaveFocus();
+    expect(heading(/Ben Example/)).toHaveFocus();
     expect(tabs.told).toEqual(['signed-in']);
   });
 
@@ -223,7 +223,7 @@ describe('[sessions] what was typed', () => {
       document.cookie,
     ]);
     expect(everywhere).not.toContain('marker-');
-    expect(asked.filter(({ body }) => JSON.stringify(body)?.includes('marker-'))).toHaveLength(3);
+    expect(asked.filter(({ body }) => JSON.stringify([body]).includes('marker-'))).toHaveLength(3);
   });
 });
 

@@ -16,7 +16,7 @@ export function scrolled(): readonly number[] {
  * Puts the focus on the title of a new page, so that it is read out and the keys go on from there. A page
  * begins at its top, and after a step back or forward where somebody left it.
  */
-export function arrive({ leftAt }: Here, beside: boolean): void {
+export function arrive({ leftAt }: Pick<Here, 'leftAt'>, beside: boolean): void {
   parts().forEach((part, at) => {
     // The list stays where it is while something opens beside it.
     if (leftAt !== undefined) part.scrollTop = leftAt[at] ?? 0;

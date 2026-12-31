@@ -404,6 +404,14 @@ select.ui-input {
 .ui-outcome:not(:empty) {
   margin-top: var(--space-3);
 }
+.ui-command {
+  display: block;
+  margin-block: 6px;
+  font-family: ui-monospace, monospace;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 /* A code stays on one line, and one press selects it whole. */
 .ui-code {
   white-space: nowrap;

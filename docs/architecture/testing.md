@@ -16,6 +16,7 @@ The principles are in [../design.md](../design.md), Testing strategy. This is th
 | ---------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Unit                   | Vitest                                                                                              | `*.test.ts` beside the code                                                |
 | Component (UI)         | Vitest, jsdom, Testing Library                                                                      | `apps/web/src/*.test.tsx`                                                  |
+| Page with the server   | The page in jsdom asks the real server, with a database of its own                                  | `apps/web/src/auth/with-the-server.test.tsx`                               |
 | Adapter contract       | Vitest against a temporary `FDB_HOME` and the pinned upstream                                       | `*live-upstream.test.ts` in `packages/upstream-adapter` (split by subject) |
 | Provider contract      | One shared suite per port, run against each implementation                                          | Beside the port in `packages/testing` (planned)                            |
 | Server as a process    | Vitest starts the entry points of the server in a process of their own, and stops or breaks them    | `packages/testing/src/server-process`                                      |
