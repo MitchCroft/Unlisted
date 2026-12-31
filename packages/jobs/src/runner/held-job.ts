@@ -1,6 +1,7 @@
 import { JOB_KINDS } from '@unlisted/core';
 import type {
   Job,
+  JobFailure,
   JobHold,
   JobRepository,
   JobStart,
@@ -20,6 +21,14 @@ const WHY: Readonly<Record<StopReason, string>> = {
   'no-contact': 'the database could not be told that it is still running',
   'taken-away':
     'it was removed, another process took it for abandoned, or the database lost its start',
+};
+
+/** What the record of a job says that was told to stop while it was at work. */
+const FAILURE: Readonly<Record<StopReason, JobFailure>> = {
+  'time-limit': 'took-too-long',
+  shutdown: 'app-stopped',
+  'no-contact': 'cut-off',
+  'taken-away': 'cut-off',
 };
 
 /** How long a job may take to end after it was told to stop, before the operator hears about it. */
@@ -50,6 +59,8 @@ export class HeldJob implements JobHold {
   private readonly over: Promise<undefined>;
   private setOver: () => void = () => undefined;
   private hasEnded = false;
+  /** Set once it was told to stop. */
+  private failure: JobFailure | undefined;
   /** Until the database says yes for the first time, only when this began. Nothing runs before that. */
   private confirmedAt: number;
   /** Why the last sign of life was not confirmed, for the log. */
@@ -97,6 +108,11 @@ export class HeldJob implements JobHold {
     return this.controller.signal.aborted;
   }
 
+  /** Why it failed if it was at work when it was told to stop. Undefined when nobody told it to. */
+  whyStopped(): JobFailure | undefined {
+    return this.failure;
+  }
+
   /** Whether it takes one of the places for running jobs. One that does not stop must not block them. */
   takesPlace(): boolean {
     return !this.isOver();
@@ -121,6 +137,7 @@ export class HeldJob implements JobHold {
         this.logFields,
       );
     });
+    this.failure = FAILURE[reason];
     this.controller.abort();
     this.setOver();
   }

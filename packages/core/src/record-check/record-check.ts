@@ -2,6 +2,7 @@ import type { Actor } from '../access/authorise.js';
 import { describeError } from '../errors/describe-error.js';
 import type { JobId, PersonId } from '../ids.js';
 import type { JobHandler, JobHandlers, JobHold, JobResult } from '../jobs/job-handler.js';
+import type { JobFailure } from '../jobs/job-failure.js';
 import type { Job } from '../jobs/job.js';
 import type { FolderDetails } from '../ports/folder-details.js';
 import type { JobRepository } from '../ports/job-repository.js';
@@ -123,7 +124,8 @@ interface Unsaved {
   tries: number;
 }
 
-const FAILED: JobResult = { outcome: 'failed' };
+/** Upstream was not called. */
+const refused = (failure: JobFailure): JobResult => ({ outcome: 'failed', failure });
 
 /**
  * Lets a job start only when the person's folder has the record that their last job left there
@@ -176,7 +178,9 @@ export class RecordCheck {
           await this.saveLeft(start.id);
           return queue.finish(start, end);
         },
-        failAbandoned: (job, finishedAt) => queue.failAbandoned(job, finishedAt),
+        failAbandoned: (job, at, failure) => queue.failAbandoned(job, at, failure),
+        listUntold: () => queue.listUntold(),
+        markTold: (jobId, at) => queue.markTold(jobId, at),
       },
     };
   }
@@ -234,11 +238,11 @@ export class RecordCheck {
     // What this throws goes to the runner, which logs it.
     const found = await this.find(personId);
     // The person was deleted, and the job with them. The runner says that its end was not saved.
-    if (found === undefined) return FAILED;
+    if (found === undefined) return refused('not-started');
     const { mark, fingerprint, problem } = found;
     if (problem !== undefined) {
       this.report(personId, MESSAGES[problem]);
-      return FAILED;
+      return refused('folder');
     }
     this.reported.delete(personId);
     const own: JobMark = {
@@ -259,7 +263,7 @@ export class RecordCheck {
           'person at the same time',
         { personId, jobId },
       );
-      return FAILED;
+      return refused('not-started');
     } finally {
       if (isMarked) {
         const left = runs.end(personId) ?? markOf(fingerprint);

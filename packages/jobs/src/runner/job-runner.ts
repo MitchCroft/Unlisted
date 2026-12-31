@@ -1,11 +1,13 @@
-import { UnreadableJobError, checkJobArguments } from '@unlisted/core';
+import { UnreadableJobError, checkJobArguments, jobFailureOf } from '@unlisted/core';
 import type {
   AccessDecision,
   AccessService,
   Clock,
+  Events,
   IdGenerator,
   Job,
   JobEnd,
+  JobFailure,
   JobHandlers,
   JobId,
   JobRepository,
@@ -24,11 +26,14 @@ import {
   STANDS_STILL_AFTER_MS,
   type JobLimits,
 } from './job-limits.js';
+import { UntoldFailures } from './untold-failures.js';
 
 export interface JobRunnerParts {
   readonly repository: JobRepository;
   readonly access: AccessService;
   readonly handlers: JobHandlers;
+  /** Gets `job_failed` for every failed job. No handler raises it. */
+  readonly events: Pick<Events, 'raise'>;
   readonly clock: Clock;
   readonly timers: Timers;
   /** For the marks that tell one start of a job from another. */
@@ -38,11 +43,17 @@ export interface JobRunnerParts {
   readonly limits?: Partial<JobLimits>;
 }
 
-type Outcome = Omit<JobEnd, 'finishedAt'>;
+type Outcome = { readonly exitCode: number | undefined } & (
+  { readonly state: 'done' } | { readonly state: 'failed'; readonly failure: JobFailure }
+);
 /** The log uses these words. */
 type Work = 'starting jobs' | 'finding jobs that were cut off' | 'saving the end of a job';
 
-const FAILED: Outcome = { state: 'failed', exitCode: undefined };
+const failed = (failure: JobFailure, exitCode?: number): Outcome => ({
+  state: 'failed',
+  exitCode,
+  failure,
+});
 
 /**
  * Runs the jobs in the queue: a few at a time, and never two for one person (docs/design.md, isolation
@@ -50,7 +61,8 @@ const FAILED: Outcome = { state: 'failed', exitCode: undefined };
  *
  * - A person is free again only when their job has really ended, also after it was told to stop.
  * - A job is started once, by the runner that claimed it. Whatever goes wrong after the claim, it ends
- *   as failed, and only a person starts it again.
+ *   as failed, and only a person starts it again. Everybody who may manage the person is told, with the
+ *   reason.
  * - Right before a job starts, the database confirms that it is still ours. So a job may also start
  *   when the answer to its claim came late.
  * - Whether a process is still there is told by signs of life, never by the time of day.
@@ -62,6 +74,7 @@ export class JobRunner {
   private readonly limits: JobLimits;
   private readonly answers: AnswerLimit;
   private readonly abandoned: AbandonedJobs;
+  private readonly untold: UntoldFailures;
   /** By their marks. A job is here from its claim until its end is saved. */
   private readonly held = new Map<string, HeldJob>();
   /**
@@ -95,10 +108,12 @@ export class JobRunner {
   private cancelAlarm: () => void = () => undefined;
 
   constructor(private readonly parts: JobRunnerParts) {
-    const { repository, clock, logger, timers } = parts;
+    const { repository, clock, events, logger, timers } = parts;
     this.limits = { ...JOB_LIMITS, ...parts.limits };
     this.answers = new AnswerLimit(timers, this.limits.answerWithinMs, this.limits.callsAtOnce);
     this.abandoned = new AbandonedJobs(repository, clock, logger, this.answers);
+    const forTelling = new AnswerLimit(timers, this.limits.answerWithinMs, 1);
+    this.untold = new UntoldFailures(repository, events, clock, logger, forTelling);
   }
 
   /** Call it once, when the database is open and the person folders are set up. */
@@ -109,12 +124,14 @@ export class JobRunner {
         await this.abandoned.look((mark) => this.held.has(mark));
         return true;
       }),
+      this.tellOfFailures(),
     ];
   }
 
   /**
    * Starts no more jobs, tells the running ones to stop, and waits for them. They count as failed.
-   * Jobs that have not started stay in the queue.
+   * Jobs that have not started stay in the queue. People are told of those that failed now at the next
+   * start.
    *
    * False when some have not ended in time. They stay marked as running, and are marked as failed by
    * the next runner once this process is gone. So end the process soon after this returns.
@@ -167,6 +184,14 @@ export class JobRunner {
         this.notAnswered(what, error);
       }
       await this.pause(everyMs);
+    }
+  }
+
+  /** Apart from the work of the queue: whether people can be told says nothing about that. */
+  private async tellOfFailures(): Promise<void> {
+    while (!this.stopping) {
+      await this.untold.tell(() => !this.stopping);
+      await this.pause(this.limits.beatEveryMs);
     }
   }
 
@@ -285,7 +310,7 @@ export class JobRunner {
       ...(column === undefined ? {} : { column }),
       ...describeError(cause),
     });
-    this.run(() => this.record({ id: jobId, mark }, FAILED));
+    this.run(() => this.record({ id: jobId, mark }, failed('not-started')));
   }
 
   private run(work: () => Promise<unknown>): void {
@@ -312,9 +337,11 @@ export class JobRunner {
           'Check that Postgres keeps every change it has confirmed (docs/design.md, Packaging)',
         fields,
       );
-      return FAILED;
+      // It is new to the database alone. Nobody knows how far it came the first time.
+      return failed('cut-off');
     }
-    if (!(await this.mayRun(job, held))) return FAILED;
+    const refused = await this.whyNotAllowed(job, held);
+    if (refused !== undefined) return failed(refused);
     // Last, because everything before it takes time, in which the job can be taken away.
     if (!(await held.confirm())) return this.notStarted(held, 'it was told to stop before that');
     this.startedBefore.add(job.id);
@@ -327,19 +354,20 @@ export class JobRunner {
       held.tellToStop('time-limit');
     });
     try {
-      const { outcome, exitCode: reported } = await handler.run(job, held);
+      const { outcome, exitCode: reported, failure } = await handler.run(job, held);
       const exitCode = isExitCode(reported) ? reported : undefined;
       // Nobody can tell from outside how far a job came that was told to stop. That is in the log.
-      if (held.isToldToStop()) return { state: 'failed', exitCode };
+      const stopped = held.whyStopped();
+      if (stopped !== undefined) return failed(stopped, exitCode);
       if (outcome === 'done') return { state: 'done', exitCode };
       logger.warn('A job failed, as its handler says', {
         ...fields,
         ...(exitCode === undefined ? {} : { exitCode }),
       });
-      return { state: 'failed', exitCode };
+      return failed(failure ?? 'other', exitCode);
     } catch (error) {
       logger.warn('A job failed', { ...fields, ...describeError(error) });
-      return FAILED;
+      return failed(held.whyStopped() ?? jobFailureOf(error));
     } finally {
       cancelLimit();
     }
@@ -347,11 +375,14 @@ export class JobRunner {
 
   private notStarted(held: HeldJob, why: string): Outcome {
     this.parts.logger.warn(`A job did not start: ${why}`, held.logFields);
-    return FAILED;
+    return failed('not-started');
   }
 
-  /** Access can have been taken away since the job was queued (isolation rule 2). */
-  private async mayRun(job: Job, held: HeldJob): Promise<boolean> {
+  /**
+   * Access can have been taken away since the job was queued (isolation rule 2). Undefined when the job may
+   * run.
+   */
+  private async whyNotAllowed(job: Job, held: HeldJob): Promise<JobFailure | undefined> {
     const { access, logger } = this.parts;
     let decision: AccessDecision | undefined;
     // Nobody is named when that account was deleted. Without somebody to ask about, nothing runs.
@@ -367,16 +398,16 @@ export class JobRunner {
           ...held.logFields,
           ...describeError(error),
         });
-        return false;
+        return 'not-started';
       }
       if (decision === undefined) {
         this.notStarted(held, 'it was told to stop before that');
-        return false;
+        return 'not-started';
       }
-      if (decision.allowed) return true;
+      if (decision.allowed) return undefined;
     }
     this.notStarted(held, 'whoever asked for it may not manage the person');
-    return false;
+    return 'not-allowed';
   }
 
   /**
