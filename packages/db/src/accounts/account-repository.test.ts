@@ -1,0 +1,266 @@
+import type { AccountId, WaysToSignIn } from '@unlisted/core';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  PASSWORD_ONLY,
+  accountHarnesses,
+  ann,
+  ben,
+  cas,
+  entry,
+  local,
+  nobody,
+  refusedEntry,
+  session,
+  type AccountHarness,
+} from './test-support.js';
+
+const ISSUER = 'https://sign-in.example.org';
+const SERVICE_ONLY: WaysToSignIn = { password: false, service: ISSUER };
+const BOTH: WaysToSignIn = { password: true, service: ISSUER };
+
+describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_name, create) => {
+  let harness: AccountHarness;
+  beforeEach(async () => {
+    harness = await create();
+  });
+  afterEach(() => harness.close());
+
+  const actions = async (): Promise<readonly string[]> =>
+    (await harness.entries()).map(({ action }) => action);
+  const isSignedIn = async (tokenHash: string): Promise<boolean> =>
+    (await harness.sessions.find(tokenHash)) !== undefined;
+
+  describe('[local-accounts] an account with a password', () => {
+    it('is stored with its login and its entry in the audit trail', async () => {
+      const { accounts } = harness;
+      const added = local(ann, { role: 'admin', email: 'Ann@Example.org' });
+      const details = { account: ann, role: 'admin' };
+      const what = { ...entry('account-added', details), accountId: ben };
+      expect(await accounts.addLocal(added, what)).toBe('added');
+      expect(await accounts.find(ann)).toEqual({
+        id: ann,
+        displayName: 'ann Example',
+        email: 'Ann@Example.org',
+        role: 'admin',
+        status: 'active',
+      });
+      expect(await accounts.findLogin('ann@example.org')).toEqual({
+        accountId: ann,
+        passwordHash: 'hash-of-ann',
+      });
+      expect(await harness.entries()).toEqual([
+        { accountId: ben, action: 'account-added', details },
+      ]);
+    });
+
+    it('is found only by its own address', async () => {
+      const { accounts } = harness;
+      await accounts.addLocal(local(ann), entry());
+      for (const other of ['', 'ben@example.org', 'Ann@example.org', 'ann@example.or_', '%']) {
+        expect(await accounts.findLogin(other)).toBeUndefined();
+      }
+      expect(await accounts.find(nobody)).toBeUndefined();
+    });
+
+    it('is not added when somebody signs in with this address already', async () => {
+      const { accounts } = harness;
+      await accounts.addLocal(local(ann), entry('one'));
+      const same = local(ben, { loginName: 'ann@example.org' });
+      expect(await accounts.addLocal(same, entry('two'))).toBe('login-name-taken');
+      expect(await accounts.find(ben)).toBeUndefined();
+      expect(await actions()).toEqual(['one']);
+      expect(await accounts.findLogin('ann@example.org')).toMatchObject({ accountId: ann });
+    });
+
+    it('is not added without its entry', async () => {
+      const { accounts } = harness;
+      await expect(accounts.addLocal(local(ann), refusedEntry())).rejects.toThrow();
+      expect(await accounts.find(ann)).toBeUndefined();
+      expect(await accounts.findLogin('ann@example.org')).toBeUndefined();
+    });
+  });
+
+  describe('[local-accounts] the first admin', () => {
+    it('is added only while no active admin has a password', async () => {
+      const { accounts } = harness;
+      await accounts.addLocal(local(ann), entry());
+      expect(await accounts.hasLocalAdmin()).toBe(false);
+      expect(await accounts.addFirstAdmin(local(ben, { role: 'admin' }), entry())).toBe('added');
+      expect(await accounts.hasLocalAdmin()).toBe(true);
+      expect(await accounts.addFirstAdmin(local(cas, { role: 'admin' }), entry('late'))).toBe(
+        'has-admin',
+      );
+      expect(await accounts.find(cas)).toBeUndefined();
+      expect(await actions()).not.toContain('late');
+    });
+
+    it('is one of several that are asked for at the same moment', async () => {
+      const { accounts } = harness;
+      const answers = await Promise.all(
+        [ann, ben, cas].map((id) => accounts.addFirstAdmin(local(id, { role: 'admin' }), entry())),
+      );
+      expect(answers.toSorted()).toEqual(['added', 'has-admin', 'has-admin']);
+    });
+
+    it('cannot have an address that somebody signs in with', async () => {
+      const { accounts } = harness;
+      await accounts.addLocal(local(ann), entry());
+      const same = local(ben, { role: 'admin', loginName: 'ann@example.org' });
+      expect(await accounts.addFirstAdmin(same, entry())).toBe('login-name-taken');
+    });
+  });
+
+  describe('[local-accounts] the role', () => {
+    it('changes with its entry, and counts at once in open sessions', async () => {
+      const { accounts, sessions } = harness;
+      await accounts.addLocal(local(ann), entry('one'));
+      await sessions.add(session('a', ann), entry('two'));
+      harness.clock.advanceMs(1);
+      expect(await accounts.setRole(ann, 'admin', PASSWORD_ONLY, entry('three'))).toBe('changed');
+      expect(await accounts.find(ann)).toMatchObject({ role: 'admin' });
+      expect(await sessions.find('a')).toMatchObject({ role: 'admin' });
+      expect((await actions()).at(-1)).toBe('three');
+    });
+
+    it('stays when the entry is refused, when it is the same, and when nobody is there', async () => {
+      const { accounts } = harness;
+      await accounts.addLocal(local(ann), entry('one'));
+      await expect(accounts.setRole(ann, 'admin', PASSWORD_ONLY, refusedEntry())).rejects.toThrow();
+      expect(await accounts.find(ann)).toMatchObject({ role: 'user' });
+      expect(await accounts.setRole(ann, 'user', PASSWORD_ONLY, entry())).toBe('unchanged');
+      expect(await accounts.setRole(nobody, 'user', PASSWORD_ONLY, entry())).toBe(
+        'no-such-account',
+      );
+      expect(await actions()).toEqual(['one']);
+    });
+  });
+
+  describe('[local-accounts] disabling', () => {
+    it('ends all sessions of the account and no other, and enabling brings none back', async () => {
+      const { accounts, sessions } = harness;
+      for (const id of [ann, ben]) await accounts.addLocal(local(id), entry());
+      await sessions.add(session('a1', ann), entry());
+      await sessions.add(session('a2', ann), entry());
+      await sessions.add(session('b', ben), entry());
+      harness.clock.advanceMs(1);
+      expect(await accounts.disable(ann, PASSWORD_ONLY, entry('disabled'))).toBe('changed');
+      expect(await accounts.find(ann)).toMatchObject({ status: 'disabled' });
+      expect([await isSignedIn('a1'), await isSignedIn('a2')]).toEqual([false, false]);
+      expect(await isSignedIn('b')).toBe(true);
+      expect(await sessions.add(session('a3', ann), entry())).toBe(false);
+      harness.clock.advanceMs(1);
+      expect(await accounts.disable(ann, PASSWORD_ONLY, entry('again'))).toBe('unchanged');
+      expect(await accounts.enable(ann, entry('enabled'))).toBe('changed');
+      expect(await accounts.enable(ann, entry('again'))).toBe('unchanged');
+      expect(await isSignedIn('a1')).toBe(false);
+      expect(await sessions.add(session('a3', ann), entry())).toBe(true);
+      expect((await actions()).filter((action) => action !== 'something-done')).toEqual([
+        'disabled',
+        'enabled',
+      ]);
+    });
+
+    it('changes nothing without its entry, or for nobody', async () => {
+      const { accounts, sessions } = harness;
+      await accounts.addLocal(local(ann), entry());
+      await sessions.add(session('a', ann), entry());
+      await expect(accounts.disable(ann, PASSWORD_ONLY, refusedEntry())).rejects.toThrow();
+      expect(await isSignedIn('a')).toBe(true);
+      expect(await accounts.disable(nobody, PASSWORD_ONLY, entry())).toBe('no-such-account');
+      expect(await accounts.enable(nobody, entry())).toBe('no-such-account');
+      await accounts.disable(ann, PASSWORD_ONLY, entry());
+      await expect(accounts.enable(ann, refusedEntry())).rejects.toThrow();
+      expect(await accounts.find(ann)).toMatchObject({ status: 'disabled' });
+    });
+  });
+
+  describe('[local-accounts] the last admin who can sign in', () => {
+    const addAdmin = async (id: AccountId, way: keyof WaysToSignIn): Promise<void> => {
+      if (way === 'service') await harness.addServiceAdmin(id, ISSUER);
+      else await harness.accounts.addLocal(local(id, { role: 'admin' }), entry());
+    };
+    const tryBoth = async (ways: WaysToSignIn, id = ann): Promise<readonly string[]> => [
+      await harness.accounts.setRole(id, 'user', ways, entry('refused')),
+      await harness.accounts.disable(id, ways, entry('refused')),
+    ];
+    const LAST = ['last-admin', 'last-admin'];
+
+    it('keeps the right, and nothing is written down', async () => {
+      await addAdmin(ann, 'password');
+      await harness.accounts.addLocal(local(ben), entry());
+      expect(await tryBoth(PASSWORD_ONLY)).toEqual(LAST);
+      expect(await harness.accounts.find(ann)).toMatchObject({ role: 'admin', status: 'active' });
+      expect(await actions()).not.toContain('refused');
+    });
+
+    it('is the last one also when others are disabled, or cannot sign in as the app is set up', async () => {
+      await addAdmin(ann, 'password');
+      await addAdmin(ben, 'password');
+      await addAdmin(cas, 'service');
+      await harness.accounts.disable(ben, PASSWORD_ONLY, entry());
+      expect(await tryBoth(PASSWORD_ONLY, ann)).toEqual(LAST);
+      expect(await tryBoth(SERVICE_ONLY, cas)).toEqual(LAST);
+      const other = { password: true, service: 'https://other.example.org' };
+      expect(await tryBoth(other, ann)).toEqual(LAST);
+      // The app would not lose anybody who can sign in now.
+      expect(await harness.accounts.setRole(cas, 'user', other, entry())).toBe('changed');
+    });
+
+    it.each([
+      ['password', PASSWORD_ONLY, 'password'],
+      ['service', SERVICE_ONLY, 'service'],
+      ['password', BOTH, 'service'],
+      ['service', BOTH, 'password'],
+    ] as const)('with the %s is not the last one while there is another (%#)', async (...given) => {
+      const [way, ways, otherWay] = given;
+      await addAdmin(ann, way);
+      await addAdmin(ben, otherWay);
+      expect(await harness.accounts.setRole(ann, 'user', ways, entry())).toBe('changed');
+      expect(await tryBoth(ways, ben)).toEqual(LAST);
+    });
+
+    it('is still there when two admins take the right from each other at the same moment', async () => {
+      const { accounts } = harness;
+      await addAdmin(ann, 'password');
+      await addAdmin(ben, 'password');
+      const answers = await Promise.all([
+        accounts.setRole(ann, 'user', PASSWORD_ONLY, entry()),
+        accounts.disable(ben, PASSWORD_ONLY, entry()),
+      ]);
+      expect(answers.toSorted()).toEqual(['changed', 'last-admin']);
+    });
+  });
+
+  describe('[local-accounts] a new password', () => {
+    it('replaces the old one and ends all sessions of the account', async () => {
+      const { accounts, sessions } = harness;
+      for (const id of [ann, ben]) await accounts.addLocal(local(id), entry());
+      await sessions.add(session('a', ann), entry());
+      await sessions.add(session('b', ben), entry());
+      harness.clock.advanceMs(1);
+      expect(await accounts.setPassword(ann, 'new-hash', entry('password-changed'))).toBe(true);
+      expect(await accounts.findLogin('ann@example.org')).toEqual({
+        accountId: ann,
+        passwordHash: 'new-hash',
+      });
+      expect(await accounts.findLogin('ben@example.org')).toMatchObject({
+        passwordHash: 'hash-of-ben',
+      });
+      expect([await isSignedIn('a'), await isSignedIn('b')]).toEqual([false, true]);
+      expect((await actions()).at(-1)).toBe('password-changed');
+    });
+
+    it('is not set without its entry, or for nobody', async () => {
+      const { accounts, sessions } = harness;
+      await accounts.addLocal(local(ann), entry('one'));
+      await sessions.add(session('a', ann), entry('two'));
+      await expect(accounts.setPassword(ann, 'new-hash', refusedEntry())).rejects.toThrow();
+      expect(await accounts.findLogin('ann@example.org')).toMatchObject({
+        passwordHash: 'hash-of-ann',
+      });
+      expect(await isSignedIn('a')).toBe(true);
+      expect(await accounts.setPassword(nobody, 'new-hash', entry('three'))).toBe(false);
+      expect(await actions()).not.toContain('three');
+    });
+  });
+});

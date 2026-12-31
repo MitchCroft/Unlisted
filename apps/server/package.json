@@ -9,6 +9,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@unlisted/auth-local": "*",
     "@unlisted/core": "*",
     "@unlisted/db": "*",
     "@unlisted/jobs": "*",

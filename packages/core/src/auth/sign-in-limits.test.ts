@@ -1,0 +1,143 @@
+import { FakeTimers } from '@unlisted/testing';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { MOST_KEPT, SignInLimits, TRIES } from './sign-in-limits.js';
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const ANN = 'ann@example.org';
+
+describe('[sign-in-limits] tries to sign in', () => {
+  let timers: FakeTimers;
+  let limits: SignInLimits;
+  beforeEach(() => {
+    timers = new FakeTimers();
+    limits = new SignInLimits(timers);
+  });
+
+  /** How many of so many failed tries get through. */
+  const through = (howMany: number, next: (index: number) => readonly [string, string]): number =>
+    Array.from({ length: howMany }, (_, index) => limits.take(...next(index))).filter(
+      ({ ok }) => ok,
+    ).length;
+
+  it('are 5 with one address, and then one more every 3 minutes', async () => {
+    expect(through(10, () => [ANN, 'here'])).toBe(5);
+    expect(limits.take(ANN, 'here')).toEqual({ ok: false, seconds: 180 });
+    await timers.advance(3 * MINUTE - 1);
+    expect(limits.take(ANN, 'here')).toEqual({ ok: false, seconds: 1 });
+    await timers.advance(1);
+    expect(through(5, () => [ANN, 'here'])).toBe(1);
+    await timers.advance(15 * MINUTE);
+    expect(through(10, () => [ANN, 'here'])).toBe(5);
+    // No more than that after a long time either.
+    await timers.advance(DAY);
+    expect(through(10, () => [ANN, 'here'])).toBe(5);
+  });
+
+  it('are 20 by one visitor, whatever addresses they try', async () => {
+    const other = (index: number): readonly [string, string] => [
+      `${String(index)}@example.org`,
+      'here',
+    ];
+    expect(through(50, other)).toBe(20);
+    await timers.advance(15 * MINUTE);
+    expect(through(50, (index) => other(100 + index))).toBe(20);
+  });
+
+  it('are 50 with one address by all visitors together', async () => {
+    expect(through(100, (index) => [ANN, String(index)])).toBe(50);
+    await timers.advance(MINUTE);
+    expect(through(100, (index) => [ANN, String(1000 + index)])).toBe(3);
+  });
+
+  it('do not make a wait longer while it goes on', async () => {
+    through(5, () => [ANN, 'here']);
+    for (let second = 0; second < 179; second += 1) {
+      await timers.advance(1000);
+      expect(limits.take(ANN, 'here').ok).toBe(false);
+    }
+    await timers.advance(1000);
+    expect(limits.take(ANN, 'here').ok).toBe(true);
+  });
+
+  it('by one visitor keep no other one waiting', () => {
+    through(100, () => [ANN, 'stranger']);
+    through(100, (index) => [`${String(index)}@example.org`, 'stranger']);
+    expect(limits.take(ANN, 'home').ok).toBe(true);
+    expect(limits.take('ben@example.org', 'home').ok).toBe(true);
+  });
+
+  it('by many visitors do not keep somebody out who has signed in from there before', async () => {
+    const signIn = limits.take(ANN, 'home');
+    if (signIn.ok) signIn.succeeded();
+    through(100, (index) => [ANN, String(index)]);
+    expect(limits.take(ANN, 'elsewhere').ok).toBe(false);
+    // Not without a limit, because that could be somebody else at the same place.
+    expect(through(10, () => [ANN, 'home'])).toBe(5);
+    await timers.advance(30 * DAY);
+    through(100, (index) => [ANN, String(index)]);
+    expect(limits.take(ANN, 'home').ok).toBe(false);
+  });
+
+  it('that worked do not count', () => {
+    for (let round = 0; round < 100; round += 1) {
+      const attempt = limits.take(ANN, 'here');
+      expect(attempt.ok).toBe(true);
+      if (attempt.ok) attempt.succeeded();
+    }
+    expect(through(10, () => [ANN, 'here'])).toBe(5);
+  });
+
+  it('that worked with an account of their own give nobody more tries with another one', () => {
+    let tries = 0;
+    for (let round = 0; round < 100; round += 1) {
+      if (limits.take(`${String(round)}@example.org`, 'here').ok) tries += 1;
+      const own = limits.take('mallory@example.org', 'here');
+      if (own.ok) own.succeeded();
+    }
+    expect(tries).toBe(TRIES.perVisitor);
+  });
+
+  it('that could not be checked do not count', () => {
+    for (let round = 0; round < 100; round += 1) {
+      const attempt = limits.take(ANN, 'here');
+      expect(attempt.ok).toBe(true);
+      if (attempt.ok) attempt.notChecked();
+    }
+  });
+
+  it('count at once, so many at the same moment do not get through', () => {
+    const open = Array.from({ length: 10 }, () => limits.take(ANN, 'here'));
+    expect(open.filter(({ ok }) => ok)).toHaveLength(5);
+  });
+
+  it('by visitors that nobody knows count together', () => {
+    const tries = Array.from({ length: 30 }, (_, index) =>
+      limits.take(`${String(index)}@example.org`, undefined),
+    );
+    expect(tries.filter(({ ok }) => ok)).toHaveLength(20);
+  });
+
+  it('from very many places fill no memory, and those who wait are not forgotten first', async () => {
+    through(1, () => [ANN, 'first']);
+    await timers.advance(1);
+    through(5, () => [ANN, 'here']);
+    through(MOST_KEPT, (index) => [`${String(index)}@example.org`, `place-${String(index)}`]);
+    // All 5 again, so the one from before was forgotten to make room.
+    expect(through(10, () => [ANN, 'first'])).toBe(5);
+    expect(limits.take(ANN, 'here').ok).toBe(false);
+  });
+
+  it('that worked are kept only for the last visitors, as many as fit', () => {
+    const signIn = (login: string): void => {
+      const attempt = limits.take(login, 'here');
+      if (attempt.ok) attempt.succeeded();
+    };
+    signIn(ANN);
+    for (let index = 1; index < MOST_KEPT; index += 1) signIn(`${String(index)}@example.org`);
+    through(50, (index) => [ANN, String(index)]);
+    expect(limits.take(ANN, 'here').ok).toBe(true);
+    signIn('one-more@example.org');
+    expect(limits.take(ANN, 'here').ok).toBe(false);
+  });
+});
