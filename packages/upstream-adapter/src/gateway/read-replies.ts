@@ -14,6 +14,7 @@ import { requireRecord } from './decisions-upstream.js';
 import { MailStop, readingFailure } from './failures.js';
 import type { PersonJob } from './job.js';
 import { beginWithMail, confirm, isToldToStop, MailLog } from './mail-job.js';
+import { copyRecord, settleCopy, type Settled } from './record-copy.js';
 import { newLines } from './send-outcome.js';
 
 const TOOL = 'fdb_check_inbox';
@@ -33,6 +34,9 @@ interface Answer extends Pick<ReadRepliesResult, 'replies' | 'unconfirmed' | 'fo
  * Reads the mailbox once, and tries nothing again. Upstream saves the record once, after the last
  * mail, and answers after that. So when there is no answer, this compares the record from before with
  * the one from after: it says which mail was acted on, if any.
+ *
+ * When upstream leaves a record that cannot be used, the person gets the one from before back, and nothing
+ * counts as read.
  */
 export async function readReplies(
   job: PersonJob,
@@ -40,8 +44,13 @@ export async function readReplies(
   hold: JobHold,
 ): Promise<ReadRepliesResult> {
   const log = new MailLog(job.logger, 'Reading the mailbox stopped');
-  /** The record as it was right before upstream opened the mailbox. None when it was not called for that. */
-  const begun: { record?: UpstreamRecord } = {};
+  const begun: {
+    /** There can be a copy of the record from now on. */
+    copied?: true;
+    /** The record as it was right before upstream opened the mailbox. None when it was not called for that. */
+    record?: UpstreamRecord;
+  } = {};
+  let thrown: { readonly error: unknown } | undefined;
   let answer: Answer | undefined;
   let stopped: ReadRepliesResult['stopped'];
   try {
@@ -49,6 +58,8 @@ export async function readReplies(
       await requireRecord(job);
       await beginWithMail(upstream, hold);
       const record = job.leftRecord();
+      await copyRecord(job.folder.home, record);
+      begun.copied = true;
       await confirm(hold);
       const onStart = (): void => {
         begun.record = record;
@@ -58,10 +69,37 @@ export async function readReplies(
       return toAnswer(result.value);
     });
   } catch (error) {
+    thrown = { error };
+  }
+  // Upstream's process has ended, whatever became of its answer.
+  const { insteadOf, failed }: Settled = begun.copied
+    ? await settleCopy(job.folder, job.logger, { wasCalled: begun.record !== undefined })
+    : {};
+  if (thrown !== undefined) {
+    const { error } = thrown;
     if (!begun.record && !(error instanceof MailStop) && !isToldToStop(error, hold)) throw error;
     log.add(error, true);
     if (error instanceof MailStop) stopped = error.failure.stopped;
     else stopped = hold.stop.aborted ? 'interrupted' : 'mailbox-not-read';
+  }
+  /** Whether the app has seen the record that upstream made of the mail. */
+  const isSaved = (): boolean => {
+    try {
+      return job.leftRecord().fingerprint !== begun.record?.fingerprint;
+    } catch {
+      // The log has why: `failed` is about the same disk.
+      return false;
+    }
+  };
+  if (insteadOf !== undefined || (failed?.problem === 'disk' && !isSaved())) {
+    // Whatever upstream did with the mail is in no record that counts.
+    return {
+      replies: [],
+      unconfirmed: [],
+      takenAsSent: [],
+      foldersNotFound: [],
+      stopped: failed === undefined ? 'record-put-back' : 'disk-full',
+    };
   }
 
   let changes: Changes = { replies: [], takenAsSent: [], mailRead: 0 };

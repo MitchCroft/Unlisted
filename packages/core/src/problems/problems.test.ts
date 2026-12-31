@@ -49,6 +49,7 @@ const KNOWN = [
   'START-21: A pooler shares the connections to Postgres in a way that Unlisted cannot work with',
   'START-22: JOB_ISOLATION is neither required nor weaker',
   'START-23: With weaker protection, a job could read a file that holds a secret',
+  'RECORD-01: Mail in the mailbox made the record of the requests unusable',
   'KEY-01: A saved password or token does not open with this SECRET_KEY',
 ];
 

@@ -1,6 +1,6 @@
 import type { UpstreamRecord } from '@unlisted/core';
-import { readUpstreamRecord } from '../state/index.js';
 import type { OpenedFolder } from './job.js';
+import { readCountingRecord } from './record-copy.js';
 
 const NOTHING_SAVED: UpstreamRecord = {
   fingerprint: undefined,
@@ -13,7 +13,7 @@ const NOTHING_SAVED: UpstreamRecord = {
 export async function readRecord(folder: OpenedFolder): Promise<UpstreamRecord> {
   let record: UpstreamRecord | undefined;
   try {
-    record = await readUpstreamRecord(folder.home);
+    ({ record } = await readCountingRecord(folder.home));
   } catch (error) {
     await folder.checkAgain();
     throw error;

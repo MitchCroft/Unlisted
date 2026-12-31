@@ -66,6 +66,9 @@ export const PROBLEM_CODES = {
   'START-22': 'JOB_ISOLATION is neither required nor weaker',
   'START-23': 'With weaker protection, a job could read a file that holds a secret',
 
+  // What the app keeps about the requests of a person, in their folder.
+  'RECORD-01': 'Mail in the mailbox made the record of the requests unusable',
+
   // The saved passwords and tokens, and the key that protects them.
   'KEY-01': 'A saved password or token does not open with this SECRET_KEY',
 } as const;
