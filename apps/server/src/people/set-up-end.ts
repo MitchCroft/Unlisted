@@ -21,7 +21,6 @@ export interface SetUpEndParts {
 
 export type SetUpEndResult =
   | FoundPerson
-  | { readonly ok: false; readonly reason: 'insufficient_right' }
   | { readonly ok: false; readonly reason: 'no-consent' | 'set-up-not-finished' }
   | { readonly ok: false; readonly reason: 'too-often'; readonly seconds: number };
 

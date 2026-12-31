@@ -7,7 +7,11 @@ import { list, object, oneOf, optional, text, wholeNumber, yesOrNo, type Shape }
 /** What this account may do with a person. */
 export type MayDo = 'everything' | 'manage' | 'view';
 
-/** What the set-up of a person needs next. `none` when it is finished. */
+/**
+ * What the set-up of a person needs next. `none` when it is finished. Everything after the mailbox has an
+ * answer from the beginning, so the server says `reply-texts` from there on, and never `companies`: how far
+ * somebody has read is for the page to know.
+ */
 export type SetUpStep = 'details' | 'consent' | 'mailbox' | 'reply-texts' | 'companies' | 'none';
 
 export interface PersonLine {
