@@ -12,13 +12,22 @@ export function find<Screen extends { readonly address: string }>(
   screens: readonly Screen[],
   path: string,
 ): { readonly screen: Screen; readonly parts: AddressParts } | undefined {
-  // `/settings/` is the same page as `/settings`.
-  const asked = path.replace(/(?<=[^/])\/$/, '').split('/');
+  const asked = tidy(path).split('/');
   for (const screen of screens) {
     const parts = partsOf(screen.address.split('/'), asked);
     if (parts !== undefined) return { screen, parts };
   }
   return undefined;
+}
+
+/** `/settings/` is the same page as `/settings`. */
+export function tidy(path: string): string {
+  return path.replace(/(?<=[^/])\/$/, '');
+}
+
+/** The path of the list that something is open beside: `/letters` for `/letters/one`. */
+export function pathOfList(path: string): string {
+  return tidy(path).replace(/\/[^/]*$/, '');
 }
 
 function partsOf(known: readonly string[], asked: readonly string[]): AddressParts | undefined {

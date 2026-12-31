@@ -8,6 +8,8 @@ export interface Here {
   readonly search: string;
   /** How many pages of the app the browser's back button can go back from here. */
   readonly at: number;
+  /** How often somebody left something unsaved behind. */
+  readonly dropped: number;
   /** After a step back or forward: how far each part of the page was scrolled when somebody left it. */
   readonly leftAt?: readonly number[] | undefined;
 }
@@ -27,13 +29,13 @@ function numberOfEntry(): number | undefined {
   return typeof state.at === 'number' ? state.at : undefined;
 }
 
-function read(at: number): Here {
-  return { path: window.location.pathname, search: window.location.search, at };
+function read(at: number, dropped: number): Here {
+  return { path: window.location.pathname, search: window.location.search, at, dropped };
 }
 
 /** Follows the address in the browser, and changes it without loading the app again. */
 export function useAddress(unsaved: ReadonlySet<string>): AddressBar {
-  const [here, setHere] = useState(() => read(numberOfEntry() ?? 0));
+  const [here, setHere] = useState(() => read(numberOfEntry() ?? 0, 0));
   const [wanted, setWanted] = useState<{ readonly href: string }>();
   const [asked, setAsked] = useState<{ readonly leave: () => void }>();
   const now = useRef(here);
@@ -62,9 +64,10 @@ export function useAddress(unsaved: ReadonlySet<string>): AddressBar {
     const same = isSamePage(href, now.current);
     const leave = () => {
       const at = now.current.at + (same ? 0 : 1);
+      const dropped = now.current.dropped + (unsaved.size > 0 && !same ? 1 : 0);
       if (same) window.history.replaceState({ at }, '', href);
       else window.history.pushState({ at }, '', href);
-      show(read(at));
+      show(read(at, dropped));
     };
     if (unsaved.size > 0 && !same) setAsked({ leave });
     else leave();
@@ -84,7 +87,7 @@ export function useAddress(unsaved: ReadonlySet<string>): AddressBar {
       // A link to a place on this page makes an entry of its own, without a number.
       const at = known ?? now.current.at + 1;
       if (known === undefined) window.history.replaceState({ at }, '');
-      const next = { ...read(at), leftAt: positions.current.get(at) ?? [] };
+      const next = { ...read(at, now.current.dropped), leftAt: positions.current.get(at) ?? [] };
       if (isSamePage(window.location.href, now.current)) {
         now.current = next;
         return;
@@ -102,7 +105,7 @@ export function useAddress(unsaved: ReadonlySet<string>): AddressBar {
         return;
       }
       mayLeave = false;
-      show(next);
+      show(unsaved.size > 0 ? { ...next, dropped: next.dropped + 1 } : next);
     };
     window.addEventListener('popstate', follow);
     return () => {

@@ -121,6 +121,13 @@ const click = (name: string) => {
 const press = (name: string) => {
   fireEvent.click(screen.getByRole('button', { name }));
 };
+/**
+ * Lets the browser finish what it began. One step can bring about another, and each takes a turn or two of
+ * its own, so this counts turns: on a busy machine a fixed time could be over before they come.
+ */
+const settled = async () => {
+  for (let turn = 0; turn < 15; turn += 1) await new Promise((resolve) => setTimeout(resolve, 1));
+};
 /** The browser goes back or forward a little later, as after a press on its button. */
 const go = async (steps: number) => {
   await act(async () => {
@@ -130,7 +137,7 @@ const go = async (steps: number) => {
     window.history.go(steps);
     await moved;
     // Taking a step back is a step of its own.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settled();
   });
 };
 const type = (text: string) => {
@@ -336,7 +343,7 @@ describe('[ui-pages] a place on the page that is open', () => {
       await waitFor(() => {
         expect(window.location.hash).toBe('#mail');
       });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await settled();
     });
     // The browser moves the focus along, so the app must not take it to the title.
     expect(link).toHaveFocus();
@@ -431,7 +438,7 @@ describe('[ui-pages] something that is not saved', () => {
     await typeInForm();
     await act(async () => {
       window.location.hash = 'more';
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await settled();
     });
     await go(-2);
     expect(question()).toBeInTheDocument();
@@ -444,7 +451,7 @@ describe('[ui-pages] something that is not saved', () => {
     click('Ben link');
     await act(async () => {
       click('Mail link');
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await settled();
     });
     click('Form link');
     type('made-up text');

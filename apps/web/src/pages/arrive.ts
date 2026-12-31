@@ -24,5 +24,8 @@ export function arrive({ leftAt }: Here, beside: boolean): void {
     `${beside ? '.ui-pane ' : ''}.ui-title > [tabindex="-1"]`,
   );
   const place = title ?? document.querySelector<HTMLElement>('main[tabindex="-1"]');
+  // Where the page stays and only its words change, the title can have the focus already. Nothing would
+  // tell a screen reader of it then.
+  if (place === document.activeElement) place?.blur();
   place?.focus({ preventScroll: true });
 }

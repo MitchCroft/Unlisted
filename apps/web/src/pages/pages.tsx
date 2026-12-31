@@ -1,6 +1,6 @@
-import { useLayoutEffect, useState, type ReactElement } from 'react';
+import { Fragment, useLayoutEffect, useState, type ReactElement } from 'react';
 import { OpenPage, Question } from '../ui/index.js';
-import { find, type AddressParts } from './address.js';
+import { find, pathOfList, tidy, type AddressParts } from './address.js';
 import { arrive } from './arrive.js';
 import { texts } from './texts.js';
 import { UnknownPage } from './unknown-page.js';
@@ -14,14 +14,14 @@ export interface Screen {
   /** For the tab of the browser, without the name of the app. */
   readonly title: string;
   /**
-   * What the address adds is open beside a list (`Columns`), so the focus goes to the title there, and not
-   * to the one of the list. The list stays where it is scrolled to, so give the `Columns` of another list
-   * another `key`.
+   * The last part of the address is open beside a list (`Columns`), so the focus goes to the title there.
+   * The page stays as it is, with the list, if it begins with the same parts as that of the list. So give
+   * whatever keeps something of its own beside the list a `key` made of the last part.
    */
   readonly beside?: boolean;
   /**
-   * The page. Two screens that both begin with the same part, such as `Frame`, keep it as it is. Each
-   * shows its `PageTitle` at once, also while the rest is loading, because the focus goes there.
+   * The page. It starts anew for each address, so nothing of one person can stay on the page of another.
+   * It shows its `PageTitle` at once, also while the rest is loading, because the focus goes there.
    */
   readonly show: (parts: AddressParts) => ReactElement;
 }
@@ -33,6 +33,8 @@ export function Pages({ screens }: { readonly screens: readonly Screen[] }): Rea
   const found = find(screens, here.path);
   const title = texts.tabTitle(found?.screen.title ?? texts.unknownTitle);
   const beside = found?.screen.beside === true;
+  // Whoever leaves something unsaved behind gets a new page in any case, so that it is really gone.
+  const page = `${String(here.dropped)} ${beside ? pathOfList(here.path) : tidy(here.path)}`;
 
   useLayoutEffect(() => {
     document.title = title;
@@ -44,7 +46,9 @@ export function Pages({ screens }: { readonly screens: readonly Screen[] }): Rea
   return (
     <OpenPage value={open}>
       <UnsavedForms value={unsaved}>
-        {found === undefined ? <UnknownPage /> : found.screen.show(found.parts)}
+        <Fragment key={page}>
+          {found === undefined ? <UnknownPage /> : found.screen.show(found.parts)}
+        </Fragment>
         {question === undefined ? null : (
           <Question
             title={texts.leaveTitle}
