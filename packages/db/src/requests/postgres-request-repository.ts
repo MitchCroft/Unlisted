@@ -1,5 +1,7 @@
+import { asPersonId } from '@unlisted/core';
 import type {
   KeptLetter,
+  News,
   PersonId,
   RecordMark,
   RequestChanges,
@@ -9,12 +11,14 @@ import type {
   RequestWithLetters,
   StoredMark,
   StoredRequests,
+  UntoldNews,
   WaitingLetter,
 } from '@unlisted/core';
 import { and, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { toRow } from '../audit/audit-row.js';
 import * as schema from '../schema/postgres.js';
+import { newsRow, toUntoldNews } from './news-row.js';
 import {
   HIGHEST_VERSION,
   NO_MODEL,
@@ -38,11 +42,12 @@ import {
   type StoredLetterRow,
 } from './request-row.js';
 
-const { letter, person, readModel, requestView } = schema;
+const { letter, person, readModel, requestView, untoldNews } = schema;
 
 const { personId: _ofPerson, nextAction: _unused, ...DETAILS } = getTableColumns(requestView);
 const {
   log: _log,
+  lastLetterId: _lastId,
   theirRef: _theirs,
   bouncedTo: _bounced,
   formText: _form,
@@ -120,7 +125,16 @@ export class PostgresRequestRepository implements RequestRepository {
   async save(
     personId: PersonId,
     basedOn: string,
-    { readAt, changed, removed, waiting, sent, isOtherCopy = false }: RequestChanges,
+    {
+      readAt,
+      readFrom,
+      changed,
+      removed,
+      waiting,
+      sent,
+      news,
+      isOtherCopy = false,
+    }: RequestChanges,
   ): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       if (!(await lock(tx, personId))) return false;
@@ -143,14 +157,15 @@ export class PostgresRequestRepository implements RequestRepository {
         await addLetters(tx, letterRows(personId, 'waiting', waiting));
       }
       await keep(tx, personId, sent);
+      const model = { readAt, readFrom: readFrom ?? null };
       await tx
         .insert(readModel)
-        .values({ personId, version: 1, readAt, lettersVersion: ANOTHER_LIST })
+        .values({ personId, version: 1, ...model, lettersVersion: ANOTHER_LIST })
         .onConflictDoUpdate({
           target: readModel.personId,
           set: {
             version: NEXT_VERSION,
-            readAt,
+            ...model,
             lettersVersion:
               waiting === undefined && !isOtherCopy
                 ? sql`case when ${readModel.lettersVersion} = '' then ${ANOTHER_LIST}
@@ -158,6 +173,7 @@ export class PostgresRequestRepository implements RequestRepository {
                 : ANOTHER_LIST,
           },
         });
+      if (news !== undefined) await tx.insert(untoldNews).values(newsRow(personId, news));
       return true;
     }, COMMITTED);
   }
@@ -191,6 +207,42 @@ export class PostgresRequestRepository implements RequestRepository {
       return true;
     }, COMMITTED);
   }
+
+  async listBehind(): Promise<readonly PersonId[]> {
+    const { fingerprint, personId, readFrom } = readModel;
+    const rows = await this.db
+      .select({ personId })
+      .from(readModel)
+      .where(
+        sql`${fingerprint} like 'left:%' and ${fingerprint} is distinct from 'left:' || ${readFrom}`,
+      )
+      .orderBy(personId);
+    return rows.map((row) => asPersonId(row.personId));
+  }
+
+  async addNews(personId: PersonId, news: News): Promise<boolean> {
+    const row = newsRow(personId, news);
+    return this.db.transaction(async (tx) => {
+      if (!(await lock(tx, personId))) return false;
+      await tx.insert(untoldNews).values(row);
+      return true;
+    }, COMMITTED);
+  }
+
+  async listNews(personId?: PersonId): Promise<readonly UntoldNews[]> {
+    const rows = await this.db
+      .select()
+      .from(untoldNews)
+      .where(personId === undefined ? undefined : eq(untoldNews.personId, personId))
+      .orderBy(untoldNews.id);
+    return rows.map(toUntoldNews);
+  }
+
+  async removeNews(ids: readonly number[]): Promise<void> {
+    for (const portion of inPortions(ids)) {
+      await this.db.delete(untoldNews).where(inArray(untoldNews.id, portion));
+    }
+  }
 }
 
 export type Transaction = Parameters<Parameters<PostgresDatabase['transaction']>[0]>[0];
@@ -207,12 +259,12 @@ export async function lock(tx: Transaction, personId: PersonId): Promise<boolean
 }
 
 export async function modelOf(db: Reader, personId: PersonId): Promise<ModelRow> {
-  const { readAt, fingerprint, lettersVersion } = readModel;
+  const { readAt, fingerprint, lettersVersion, readFrom } = readModel;
   const [row] = await db
-    .select({ version: VERSION, lettersVersion, readAt, fingerprint })
+    .select({ version: VERSION, lettersVersion, readAt, fingerprint, readFrom })
     .from(readModel)
     .where(eq(readModel.personId, personId));
-  return row === undefined ? NO_MODEL : toModel(row, row.readAt, row.fingerprint);
+  return row === undefined ? NO_MODEL : toModel(row, row.readAt, row.fingerprint, row.readFrom);
 }
 
 const requestsOf = (

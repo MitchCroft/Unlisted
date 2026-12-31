@@ -99,6 +99,13 @@
       "when": 1798714497734,
       "tag": "0013_approvals_and_sends",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1798721531757,
+      "tag": "0014_news_and_what_was_read",
+      "breakpoints": true
     }
   ]
 }

@@ -84,4 +84,6 @@ const WHY_NOT: Readonly<Record<Extract<UseResult, { ok: false }>['reason'], Http
   'not-stopped': CHANGED,
   lost: CHANGED,
   older: CHANGED,
+  other: CHANGED,
+  'at-work': NOT_OVER,
 };

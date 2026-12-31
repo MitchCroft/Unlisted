@@ -149,7 +149,8 @@ describe('[review-approve] whether an approval may be sent now', () => {
     const it = await approvedWorld();
     const stored = await it.requests.load(zoe);
     await it.requests.save(zoe, stored?.version ?? '', {
-      ...{ readAt: NOW, changed: [], removed: [], waiting: undefined, sent: [] },
+      ...{ readAt: NOW, readFrom: undefined, changed: [], removed: [] },
+      ...{ waiting: undefined, sent: [] },
       isOtherCopy: true,
     });
     expect(mayBeSent(it.sending, await nowIn(it), testHash)).toEqual(no('list-changed'));

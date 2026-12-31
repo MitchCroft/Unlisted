@@ -1,3 +1,5 @@
+import type { Happened } from '../events/raise-events.js';
+import type { MailProblem } from '../ports/upstream.js';
 import type { JobFailure } from './job-failure.js';
 import type { Job } from './job.js';
 
@@ -17,6 +19,21 @@ export interface JobResult {
    * called. A job that was told to stop has the reason for that instead.
    */
   readonly failure?: JobFailure;
+  /** Why sending or reading mail ended early. `AfterJobs` decides whether the mailbox needs the person. */
+  readonly stopped?: MailProblem;
+  /**
+   * What only the handler knows and the record does not say, such as what a reply was about. Everything
+   * else is told by itself: see `whatHappened`.
+   */
+  readonly happened?: readonly Happened[];
+  /**
+   * Has to be saved before the stored list of requests is brought up to date, such as the letters that went
+   * (`RequestRepository.addSent`). When it fails, the list waits, and both are done later.
+   *
+   * It can be called again after a call that seemed to fail, also after one whose answer was lost. So it has
+   * to save the same thing once, however often it is called.
+   */
+  readonly saveFirst?: () => Promise<unknown>;
 }
 
 /** What a handler gets to keep to the rules while it runs. Pass it on to whatever starts upstream. */
@@ -47,7 +64,8 @@ export interface JobHandler {
    * whatever is returned. Throwing also fails the job. The runner logs only the class and code of an
    * error.
    *
-   * A handler never raises `job_failed`. The runner does, once for each job that failed.
+   * A handler raises no events itself. `AfterJobs` tells people what a job did, and the runner that it
+   * failed (`job_failed`), each once.
    */
   run(job: Job, hold: JobHold): Promise<JobResult>;
 }

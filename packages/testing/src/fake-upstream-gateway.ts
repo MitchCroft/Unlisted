@@ -33,6 +33,7 @@ import {
   type UpstreamRequest,
   type WaitingForm,
   type WaitingLetter,
+  type WentLine,
 } from '@unlisted/core';
 import { FakeClock } from './fake-clock.js';
 
@@ -167,6 +168,8 @@ export class FakeUpstreamGateway implements UpstreamGateway {
         text: '',
         reported: new Set(),
         log: [],
+        wentLines: [],
+        letterIds: [],
       };
       write(request, profile);
       person.requests.push(request);
@@ -387,6 +390,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
         return { ...nothing, stopped: 'interrupted', mayHaveGone: this.cutOff, ...stoppedAt };
       }
       markSent(person, letter, this.clock.now());
+      requestOf(person, letter.ref).letterIds.push(`<${this.nextId()}@example.org>`);
       sent.push(letter);
     }
     /** With what else waited for the same requests. */
@@ -534,6 +538,9 @@ interface FakeRequest {
   /** What became of the newest answer, unless it waits. */
   answer?: Extract<AnswerProgress, 'sent' | 'set_aside'>;
   readonly log: string[];
+  readonly wentLines: WentLine[];
+  /** Of the letters that were mailed. */
+  readonly letterIds: string[];
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -722,6 +729,7 @@ function markSent(person: FakePerson, letter: LetterId, now: Date): void {
   const request = requestOf(person, letter.ref);
   if (letter.followUp !== undefined) {
     takeFollowUp(person, letter, 'sent');
+    noteSent(request, letter.followUp);
     if (letter.followUp === 'reminder')
       Object.assign(request, { remindedAt: now, reminderSent: true });
     if (letter.followUp.startsWith('answer-form_')) {
@@ -745,9 +753,22 @@ function markSent(person: FakePerson, letter: LetterId, now: Date): void {
   const isReminder = request.remindedAt !== undefined;
   if (isReminder) request.remindedAt = now;
   if (isReminder && request.via === 'form') request.reminderSent = true;
+  noteSent(request, undefined);
   request.state = 'sent';
   request.sentAt ??= now;
   request.dueAt = new Date(now.getTime() + (isReminder ? 14 : 30) * DAY);
+}
+
+/** In the history. Upstream has other words for it. */
+function noteSent({ log, wentLines }: FakeRequest, followUp: string | undefined): void {
+  const what =
+    followUp === undefined
+      ? 'first-letter'
+      : followUp === 'reminder' || followUp === 'final-notice'
+        ? followUp
+        : 'answer';
+  wentLines.push({ line: log.length, what });
+  log.push(`Sent: ${what}.`);
 }
 
 /**
@@ -840,6 +861,8 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     state,
     via,
     log: [...request.log],
+    ...(request.wentLines.length === 0 ? {} : { wentLines: [...request.wentLines] }),
+    ...(request.letterIds.length === 0 ? {} : { letterIds: [...request.letterIds] }),
     sendRefused: false,
     answer: waits('answer') ? 'queued' : (request.answer ?? 'not_sent'),
     reminder: waits('reminder') ? 'queued' : reminderOf(request),

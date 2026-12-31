@@ -19,11 +19,15 @@ import type {
   StoredMark,
   StoredRequests,
 } from '../ports/request-repository.js';
-import { UpstreamError, type UpstreamGateway, type UpstreamRecord } from '../ports/upstream.js';
+import type { UpstreamGateway, UpstreamRecord } from '../ports/upstream.js';
 import { problemCodeOf, type ProblemCode } from '../problems/problems.js';
 import { whyNotNewest } from '../requests/changes.js';
 import { fromRecord } from '../requests/from-record.js';
-import type { RebuildProblem, RequestReadModel } from '../requests/read-model.js';
+import {
+  isAboutFolder,
+  type RebuildProblem,
+  type RequestReadModel,
+} from '../requests/read-model.js';
 import { isAsLeft, markOf, type LeftRecord, type RunRecords } from './run-records.js';
 
 export interface RecordCheckParts {
@@ -212,7 +216,7 @@ export class RecordCheck {
    *
    * The stored requests are replaced by what is there. The letters that went stay. What waits there has
    * to be looked at again before it goes: no job from before is left by then, and an approval is good for
-   * one job.
+   * one job. The person is told what a job did that was cut off, and nothing of any other difference.
    *
    * Throws only the errors of the database. Then the jobs are still stopped, or all of this is done.
    */
@@ -230,7 +234,10 @@ export class RecordCheck {
     // After the look. A job that was at work then has either not ended, or has changed the mark.
     if (await jobs.hasOpenJobs(personId)) return JOBS_LEFT;
     // The mark comes last. If anything fails before it, the jobs are still stopped.
-    const rebuilt = await readModel.rebuild(personId, { acceptOlder: true });
+    const rebuilt = await readModel.rebuild(personId, {
+      acceptOlder: true,
+      ...(mark.kind === 'job' ? { tell: { jobId: mark.jobId } } : {}),
+    });
     if (!rebuilt.ok) return { ok: false, reason: rebuilt.problem };
     // After an older database was put back, the letters there can have later details than it says.
     await folderDetails.noteVersion(personId, undefined);
@@ -389,10 +396,6 @@ function codeOf(error: unknown): ProblemCode {
 
 const JOBS_LEFT = { ok: false, reason: 'jobs-left' } as const;
 const CHANGED_SINCE = { ok: false, reason: 'changed-since' } as const;
-
-/** False for what the database throws when the gateway asks it for the folder of the person. */
-const isAboutFolder = (error: unknown): boolean =>
-  error instanceof PersonFolderError || error instanceof UpstreamError;
 
 const WITHOUT_RULE: Readonly<Record<StoredMark['kind'], RecordProblem>> = {
   none: 'unknown',

@@ -97,6 +97,15 @@ export function describeSendContract(create: CreateGatewayHarness): void {
         state: 'sent',
         sentLetter: { subject: letter.subject, text: letter.text },
       });
+      // The person marked the first letter to that one, so only the answer has an id.
+      expect(await requestIn(harness, answer.ref)).toMatchObject({
+        letterIds: [expect.any(String)],
+        wentLines: [{ what: 'first-letter' }, { what: 'answer' }],
+      });
+      expect(await requestIn(harness, letter.ref)).toMatchObject({
+        letterIds: [expect.any(String)],
+        wentLines: [{ what: 'first-letter' }],
+      });
       // Nothing is left, so nothing goes twice.
       expect(await send(harness, [])).toEqual({ ...NOTHING_WENT, mayHaveGone: 'none' });
       expect(harness.delivered()).toHaveLength(2);

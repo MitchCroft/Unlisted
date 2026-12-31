@@ -105,6 +105,7 @@ async function storeHousehold(
   const to = 'privacy@broker.example.org';
   await createRequestRepository(database).save(personId, '', {
     readAt: NOW,
+    readFrom: undefined,
     changed: [
       {
         ref,

@@ -376,3 +376,36 @@ describe('[read-state-defensively] the other facts for a status', () => {
     );
   });
 });
+
+describe('[events] the lines that say that something went', () => {
+  it.each<[string, readonly string[], readonly string[]]>([
+    ['nothing', [], []],
+    ['an answer', [...DEMAND, 'Answer wants id sent.'], ['4 answer']],
+    ['a reminder', ['Reminder written.', 'Reminder sent.'], ['3 reminder']],
+    ['a final notice', ['Reply: refused.', 'Final notice sent.'], ['3 final-notice']],
+    ['the same letter to another address', ['Reply: moved.', SENT], ['3 first-letter']],
+    ['a letter that upstream takes for a form', ['Form submitted. They have.'], ['2 first-letter']],
+    [
+      'one that was refused, set aside, or came back',
+      [
+        'Your mail server refused this email: 5.7.1 marker sent.',
+        'Final notice set aside, not sent.',
+        'Bounced: privacy@alpha.example.org does not exist.',
+        'Reply: Reminder sent.',
+      ],
+      [],
+    ],
+    [
+      'an answer that was only noted along with the letter',
+      [...DEMAND, 'Reply: moved.', SENT, 'Answer wants id sent.'],
+      ['5 first-letter'],
+    ],
+  ])('are right for %s', (_what, log, expected) => {
+    const lines = read({ log }).wentLines?.map(({ line, what }) => `${String(line)} ${what}`);
+    expect(lines).toEqual(['1 first-letter', ...expected]);
+  });
+
+  it('are left out when nothing went', () => {
+    expect(read({ request: { log: ['2026-12-29  Letter written.'] } }).wentLines).toBeUndefined();
+  });
+});

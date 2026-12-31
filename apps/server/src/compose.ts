@@ -9,6 +9,7 @@ import {
 import {
   AccessService,
   Accounts,
+  AfterJobs,
   Events,
   FailedSignIns,
   FirstAdmin,
@@ -27,6 +28,7 @@ import {
   RunRecords,
   Sessions,
   SignInLimits,
+  UpToDate,
   type AccessRepository,
   type AccountRepository,
   type AllowedMailServers,
@@ -39,6 +41,7 @@ import {
   type KnownBrowsers,
   type KnownPeople,
   type Logger,
+  type MailboxConnections,
   type NameLookup,
   type OpenJobs,
   type PasswordAuthProvider,
@@ -423,36 +426,54 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     folderDetails,
     logger,
   });
+  const events = new Events({
+    repository: repositories.events,
+    access,
+    // There is no channel outside the app yet. #76 puts `OutsideMessages` here.
+    outside: { send: () => undefined },
+    clock,
+    ids,
+    logger,
+  });
+  const upToDate = new UpToDate({
+    readModel,
+    repository: requests,
+    events,
+    mailboxes: NO_MAILBOXES,
+    ids,
+    timers,
+    logger,
+  });
   const questions = new OpenQuestions({ sendings, readModel, logger });
-  const handlers = createJobHandlers({ people, folderDetails, gateway, questions, logger });
+  const afterJobs = new AfterJobs({ upToDate, repository: requests, timers });
+  // `AfterJobs` is around the questions: the look at the record that they take tells nobody what is new.
+  // Both are inside the check, so that the person is still held, and only a folder that was checked is read.
+  const handlers = afterJobs.around(
+    questions.guard(createJobHandlers({ people, folderDetails, gateway, questions, logger })),
+  );
   const worker = new Worker({
     folders,
     newFolders: new NewPersonFolders(people, folders, logger),
     replies: new ReplyKeeper({ repository: repositories.replies, clock, ids, logger }),
     // The queue has to be the guarded one too. With the plain one, nobody gets a second job.
     runner: new JobRunner({
-      // Whether a letter may have gone is looked at in every job, and only once its folder was checked.
-      ...check.guard(questions.guard(handlers), repositories.jobRepository),
+      ...check.guard(handlers, repositories.jobRepository),
       access,
-      events: new Events({
-        repository: repositories.events,
-        access,
-        // There is no channel outside the app yet. #76 puts `OutsideMessages` here.
-        outside: { send: () => undefined },
-        clock,
-        ids,
-        logger,
-      }),
+      events,
       clock,
       timers,
       ids,
       logger,
     }),
+    upToDate,
     logger,
   });
   const onHold = new PeopleOnHold({ check, people, folders, holds: repositories.events });
   return { worker, onHold };
 }
+
+/** Nobody can connect a mailbox yet, so no job uses one. #173 puts the real one here. */
+const NO_MAILBOXES: MailboxConnections = { needsNewConnection: () => Promise.resolve() };
 
 /** What limits the jobs on this system, for the server at its start and for the check command. */
 export function findJobLimitsHere({ jobIsolation, jobPython }: JobSettings): Promise<JobLimits> {
