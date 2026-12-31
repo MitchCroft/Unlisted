@@ -32,6 +32,13 @@ readonly job_check=apps/server/src/job-isolation/cli.ts
 
 step() { printf '\n== %s\n' "$*"; }
 ok() { printf '   ok: %s\n' "$*"; }
+# The rest is tried all the same, so that one run shows everything that is wrong.
+failures=0
+wrong() {
+  printf '   WRONG: %s\n' "$*" >&2
+  failures=$((failures + 1))
+}
+# For what everything after it needs.
 fail() {
   printf '\nFAILED: %s\n' "$*" >&2
   exit 1
@@ -65,20 +72,17 @@ trap clean_up EXIT
 
 # expect <what> <wanted> <found>
 expect() {
-  [ "$2" = "$3" ] || fail "$1: expected '$2', found '$3'"
-  ok "$1"
+  if [ "$2" = "$3" ]; then ok "$1"; else wrong "$1: expected '$2', found '$3'"; fi
 }
 
 # expect_in <what> <text to find> <where>
 expect_in() {
-  grep --quiet --fixed-strings -- "$2" <<< "$3" || fail "$1: no '$2' in: $3"
-  ok "$1"
+  if grep --quiet --fixed-strings -- "$2" <<< "$3"; then ok "$1"; else wrong "$1: no '$2' in: $3"; fi
 }
 
 # expect_not_in <what> <text not to find> <where>
 expect_not_in() {
-  if grep --quiet --fixed-strings -- "$2" <<< "$3"; then fail "$1: '$2' is in: $3"; fi
-  ok "$1"
+  if grep --quiet --fixed-strings -- "$2" <<< "$3"; then wrong "$1: '$2' is in: $3"; else ok "$1"; fi
 }
 
 # must_fail <what> <command...>: prints what the command said.
@@ -216,37 +220,54 @@ expect_in 'without a key' '"problemCode":"START-01"' "$said"
 
 step 'Weaker protection, on a system that cannot limit files'
 
-docker run --detach --name "$alone" --volume "$volume:/data" --env BASE_URL=http://localhost:3000 \
-  --env "SECRET_KEY=$key" --env JOB_ISOLATION=weaker \
-  --security-opt "seccomp=$work/no-landlock.json" "$image" > /dev/null
-for _try in $(seq 60); do
-  [ "$(docker inspect --format '{{.State.Health.Status}}' "$alone")" = healthy ] && break
+# start_weaker [option of docker run...]: sets $log to what the app says, and $programs to who shows the
+# variables of the app to other programs. The app, what it starts, and what a health check would be are
+# asked, and as a comparison a program that everybody may read.
+start_weaker() {
+  docker run --detach --name "$alone" --volume "$volume:/data" --env BASE_URL=http://localhost:3000 \
+    --env "SECRET_KEY=$key" --env JOB_ISOLATION=weaker \
+    --security-opt "seccomp=$work/no-landlock.json" "$@" "$image" > /dev/null
+  for _try in $(seq 60); do
+    [ "$(docker inspect --format '{{.State.Health.Status}}' "$alone")" = healthy ] && break
+    sleep 1
+  done
+  expect 'the app starts, and the health check of the image says so' healthy \
+    "$(docker inspect --format '{{.State.Health.Status}}' "$alone")"
+  log=$(docker logs "$alone")
+  docker exec --detach "$alone" node -e 'setTimeout(() => {}, 60000)'
+  docker exec --detach "$alone" sleep 60
   sleep 1
-done
-expect 'the app starts, and the health check of the image says so' healthy \
-  "$(docker inspect --format '{{.State.Health.Status}}' "$alone")"
-said=$(docker logs "$alone")
-expect_in 'it warns' '"problemCode":"JOB-03"' "$said"
-expect_not_in 'it finds its key out of the reach of a job' 'It can also read SECRET_KEY' "$said"
-# Everything that the image starts by itself, and what a health check would be. The third is a program that
-# everybody may read, and shows that this would find an open one.
-docker exec --detach "$alone" node -e 'setTimeout(() => {}, 60000)'
-docker exec --detach "$alone" sleep 60
-sleep 1
-said=$(docker exec --interactive "$alone" sh << 'SH'
+  programs=$(docker exec --interactive "$alone" sh << 'SH'
 for process in /proc/[0-9]*; do
   name=$(tr '\0' ' ' < "$process/cmdline") 2> /dev/null || continue
   case $name in "" | sh*) continue ;; esac
   if cat "$process/environ" > /dev/null 2>&1; then echo "OPEN $name"; else echo "closed $name"; fi
 done
 SH
-)
-printf '%s\n' "$said" | sed 's/^/      /'
-expect_in 'the server is among those that were asked' 'closed node --import tsx' "$said"
-expect_in 'and so is what a health check starts' 'closed node -e' "$said"
+  )
+  printf '%s\n' "$programs" | sed 's/^/      /'
+  docker exec "$alone" grep -E '^(Uid|Cap|NoNewPrivs)' /proc/1/status | sed 's/^/      /'
+  docker container rm --force "$alone" > /dev/null
+}
+printf '      Linux %s, fs.suid_dumpable=%s, %s\n' "$(uname -r)" "$(cat /proc/sys/fs/suid_dumpable)" \
+  "$(docker version --format '{{range .Server.Components}}{{.Name}} {{.Version}} {{end}}')"
+
+# With the protection that the compose files give.
+start_weaker --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges
+expect_in 'it warns' '"problemCode":"JOB-03"' "$log"
+expect_not_in 'it finds its key out of the reach of a job' 'It can also read SECRET_KEY' "$log"
+expect_in 'the server is among those that were asked' 'closed node --import tsx' "$programs"
+expect_in 'and so is what a health check starts' 'closed node -e' "$programs"
 expect 'no other program than the one for comparison shows the variables of the app' 'OPEN sleep 60 ' \
-  "$(grep OPEN <<< "$said")"
-docker container rm --force "$alone" > /dev/null
+  "$(grep OPEN <<< "$programs")"
+
+# Without it, that depends on Docker. The app has to say what is true.
+start_weaker
+if grep --quiet 'OPEN node --import tsx' <<< "$programs"; then
+  expect_in 'without that protection its key is open, and it says so' 'It can also read SECRET_KEY' "$log"
+else
+  expect_not_in 'its key is closed also without that protection' 'It can also read SECRET_KEY' "$log"
+fi
 
 # ---------------------------------------------------------------------------------------------------
 step 'A new installation, from the compose file alone'
@@ -321,15 +342,14 @@ person=$(helper add-person)
 job=$(helper prepare "$person")
 expect 'the job is done' 'done' "$(helper wait "$person" "$job")"
 letters=$(helper letters "$person")
-[[ $letters =~ ^[1-9][0-9]*\ wait,\ 0\ sent$ ]] || fail "Letters: $letters"
-ok "letters: $letters"
+if [[ $letters =~ ^[1-9][0-9]*\ wait,\ 0\ sent$ ]]; then ok "letters: $letters"; else wrong "letters: $letters"; fi
 expect 'nothing in the log is a warning or an error' '' "$(problems)"
 
 step 'Stop, and start again'
 
 from=$SECONDS
 docker compose stop 2> /dev/null
-[ $((SECONDS - from)) -lt 12 ] || fail 'The stop took too long'
+[ $((SECONDS - from)) -lt 12 ] || wrong 'the stop took too long'
 expect 'it stops by itself, and cleanly' 0 "$(docker inspect --format '{{.State.ExitCode}}' "$(container_of unlisted)")"
 docker compose down 2> /dev/null
 expect 'the container is gone' '' "$(container_of unlisted)"
@@ -437,4 +457,5 @@ start_proxy X-Forwarded-For
 visit 10 / > /dev/null
 expect_in 'without the line for the address, the app says what is missing' '"problemCode":"PROXY-02"' "$(problems)"
 
+[ "$failures" -eq 0 ] || fail "$failures of the checks above, marked with WRONG"
 printf '\nEverything works.\n'
