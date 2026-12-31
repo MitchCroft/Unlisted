@@ -74,8 +74,10 @@ export interface About {
   readonly isAgreed: boolean;
   /** There was a yes, and it was for something else than what stands here now. */
   readonly isStale: boolean;
-  /** The server has another text than the one that somebody agreed to. */
+  /** The server has another text than the one that was on the page. */
   readonly newWording: boolean;
+  /** The yes that counts was given to an older text. Whether it still counts is not for this page. */
+  readonly isOlderWording: boolean;
   /** Done is only what the server has. */
   readonly isDetailsDone: boolean;
   readonly isAgreementDone: boolean;
@@ -133,10 +135,13 @@ export function useAbout(props: AboutProps): About {
   const givenFor = chosenFor ?? storedFor;
   /** What the tick was for. It counts only while that is still what stands on the page. */
   const subject = JSON.stringify([givenFor, wordings[givenFor].id, { ...typed, displayName: '' }]);
+  /** An earlier yes ticks the box only for the text that it was given to. */
+  const isToThisWording = person?.hasConsent === true && isNewest(person, wordings);
   const storedSubject =
     person?.hasConsent === true
-      ? JSON.stringify([storedFor, wordings[storedFor].id, { ...stored, displayName: '' }])
+      ? JSON.stringify([storedFor, person.wordingId, { ...stored, displayName: '' }])
       : undefined;
+  const isOlderWording = person?.hasConsent === true && !isToThisWording;
   const [tick, setTick] = useState<{ readonly for: string | undefined }>();
   const tickedFor = tick === undefined ? storedSubject : tick.for;
   const isAgreed = tickedFor === subject;
@@ -244,7 +249,10 @@ export function useAbout(props: AboutProps): About {
       if (!store(sent.answer.person)) return undefined;
     }
 
-    if (mayAgree && isAgreed && (!now.hasConsent || now.givenFor !== givenFor)) {
+    const isGiven = now.hasConsent && now.givenFor === givenFor && isNewest(now, wordings);
+    // The box is empty because there is a newer text, and nobody has touched it.
+    const isLeftEmpty = isOlderWording && tick === undefined && chosenFor === undefined;
+    if (mayAgree && isAgreed && !isGiven) {
       const basedOn = versionIfSeen(now, details);
       // Without a tick on this page the box only shows an earlier yes, which somebody has ended since.
       if (basedOn === undefined || tick === undefined) {
@@ -259,7 +267,7 @@ export function useAbout(props: AboutProps): About {
       if (!sent.ok) return refused(sent, texts.notAgreedNow);
       if (!store(sent.answer)) return undefined;
       setNewWording(false);
-    } else if (mayAgree && !isAgreed && now.hasConsent) {
+    } else if (mayAgree && !isAgreed && now.hasConsent && !isLeftEmpty) {
       if (yes.takeBack !== true) {
         setAsking({ what: 'take-back' });
         return undefined;
@@ -275,7 +283,11 @@ export function useAbout(props: AboutProps): About {
     setChosenFor((before) => (before === chosenFor ? undefined : before));
     if (!outcome.includes(texts.savedForOwner)) {
       outcome.unshift(
-        !mayAgree ? texts.saved : now.hasConsent ? texts.savedAgreed : texts.savedNotAgreed,
+        !mayAgree || (now.hasConsent && !isNewest(now, wordings))
+          ? texts.saved
+          : now.hasConsent
+            ? texts.savedAgreed
+            : texts.savedNotAgreed,
       );
     }
     setSaid(outcome);
@@ -310,10 +322,11 @@ export function useAbout(props: AboutProps): About {
     isAgreed,
     isStale: tickedFor !== undefined && !isAgreed,
     newWording,
+    isOlderWording,
     isDetailsDone: person?.details !== undefined && checked.ok && !isChanged,
     isAgreementDone: person?.hasConsent === true && isAgreed,
     isChanged,
-    isUnsaved: isChanged || isAgreed !== (person?.hasConsent === true),
+    isUnsaved: isChanged || isAgreed !== isToThisWording,
     isDamaged: personId !== undefined && person === undefined,
     setUp: person?.setUp ?? 'details',
     startingSet: person?.startingSet ?? 'people-search',
@@ -362,6 +375,12 @@ export function useAbout(props: AboutProps): About {
     },
   };
 }
+
+/** Whether the yes that counts was given to the text that is on the page now. */
+const isNewest = (
+  { givenFor, wordingId }: PersonAnswer,
+  wordings: AboutProps['wordings'],
+): boolean => givenFor !== undefined && wordingId === wordings[givenFor].id;
 
 const isAnother = (some: Typed, other: Typed): boolean =>
   (Object.keys(some) as FieldName[]).some((name) => some[name] !== other[name]);

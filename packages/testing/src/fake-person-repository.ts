@@ -16,6 +16,7 @@ import type {
   PersonSettings,
   ProfileChange,
   ProfileSaved,
+  Reach,
   RecordedConsent,
   TakenBack,
 } from '@unlisted/core';
@@ -149,7 +150,14 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     personId: PersonId,
     settings: Partial<PersonSettings>,
     basedOn?: number,
+    countedFrom?: Reach,
   ): Promise<boolean> {
+    const stored = this.people.get(personId)?.person;
+    const isCounted =
+      countedFrom === undefined ||
+      (stored?.startingSet === countedFrom.startingSet &&
+        stored.workContacts === countedFrom.workContacts);
+    if (!isCounted) return Promise.resolve(false);
     return this.change(personId, basedOn, (known) => ({
       ...known,
       person: { ...known.person, ...settings },

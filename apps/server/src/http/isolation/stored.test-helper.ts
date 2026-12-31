@@ -21,7 +21,6 @@ import {
   credentialRepositoryFor,
   type SqliteAppDatabase,
 } from '@unlisted/db';
-import { FakeClock } from '@unlisted/testing';
 import {
   ANN,
   CALLERS,
@@ -88,6 +87,7 @@ async function storeHousehold(
     profile: { name: text, email: `${text}@example.org`, city: text, place: 'uk' },
     consent: { givenBy: accountId, givenAt: NOW, givenFor: 'self', wording: text },
   });
+  await createKnownPeople(database, { now: () => NOW }).recordFolder(personId);
   for (const helper of helpers) {
     const share = { personId, accountId: helper.accountId };
     await db.insert(schema.personAccess).values({ ...share, rights: helper.right });
@@ -161,7 +161,6 @@ async function storeHousehold(
   // Their folder is empty now, so they are on hold.
   const left = { kind: 'left', fingerprint: 'made-up' } as const;
   await createRequestRepository(database).replaceMark(personId, { kind: 'none' }, left);
-  await createKnownPeople(database, new FakeClock(NOW)).recordFolder(personId);
   // For the page of the admins. Nobody else is told.
   const admins = CALLERS.flatMap((caller) => (caller.kind === 'admin' ? [caller.accountId] : []));
   const held = newEvent('work_on_hold', personId, NOW);

@@ -6,7 +6,7 @@ import {
   type Actor,
   type Route,
 } from '@unlisted/core';
-import { FakeAccessRepository } from '@unlisted/testing';
+import { FakePersonRepository } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
 import { compose } from '../compose.js';
@@ -17,14 +17,12 @@ const owner: Actor = { accountId: asAccountId('owner'), role: 'user' };
 
 /** The real app with every shared route. Those that no feature has added yet answer with what they were given. */
 async function started() {
-  const accessRepository = new FakeAccessRepository().addPerson(
-    asPersonId(PERSON),
-    owner.accountId,
-  );
+  const people = new FakePersonRepository().addWithoutProfile(asPersonId(PERSON), owner.accountId);
   const app = buildApp(
     compose(fakeApp().container.config, {
       ...fakeAdapters(),
-      accessRepository,
+      people,
+      accessRepository: people,
       actorSource: signedInAs(owner),
     }),
   );

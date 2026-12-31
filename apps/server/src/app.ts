@@ -6,6 +6,7 @@ import { installAccessGate } from './http/access/access-gate.js';
 import { errorReplies } from './http/errors.js';
 import { installSecurityHeaders } from './http/security-headers.js';
 import { installOnHoldRoutes } from './on-hold/on-hold-routes.js';
+import { installPeopleRoutes } from './people/people-routes.js';
 import { installWebApp } from './web/serve-web-app.js';
 
 /**
@@ -37,6 +38,7 @@ export function buildApp(
     time: container.clock.now().toISOString(),
   }));
   installSignInRoutes(app, container);
+  installPeopleRoutes(app, container);
   if (onHold !== undefined) installOnHoldRoutes(app, onHold);
 
   installWebApp(app, container.webApp);

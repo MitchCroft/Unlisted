@@ -87,6 +87,8 @@ type PeopleParts = Pick<RunningApp, 'repository' | 'logger'> & {
 export const peopleWith = ({ database, ...parts }: PeopleParts): People =>
   new People({
     ...parts,
+    // The trail has tests of its own, and takes no account with a name for an id.
+    audit: { add: () => Promise.resolve() },
     access: new AccessService(database.accessRepository),
     places: PLACES,
     clock: APP.clock,

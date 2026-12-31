@@ -1,23 +1,14 @@
 import {
   ROUTES,
   asPersonId,
-  type ErrorAnswer,
   type Meant,
   type OnHoldListAnswer,
   type PeopleOnHold,
   type PersonOnHold,
-  type Route,
   type UseResult,
 } from '@unlisted/core';
-import type { FastifyInstance, FastifyReply } from 'fastify';
-
-/** The address, who may call it and what goes in, from the one list that the pages of the app use as well. */
-const optionsOf = ({ method, url, access, body }: Route) => ({
-  method,
-  url,
-  config: { access },
-  ...(body === undefined ? {} : { schema: { body: body.schema } }),
-});
+import type { FastifyInstance } from 'fastify';
+import { optionsOf, refuse, type HttpRefusal } from '../http/shared-route.js';
 
 /** The page "On hold" of the admins. `onHold` has to be the one that uses the check of the jobs. */
 export function installOnHoldRoutes(app: FastifyInstance, onHold: PeopleOnHold): void {
@@ -55,57 +46,42 @@ const toAnswer = (its: PersonOnHold): OnHoldListAnswer['people'][number] => ({
   fingerprint: its.fingerprint,
 });
 
-const answer = (
-  statusCode: number,
-  error: string,
-  message: string,
-  reason?: 'changed-since' | 'work-not-over' | 'folder-unreadable',
-): ErrorAnswer => {
-  const said = { statusCode, error, message };
-  return reason === undefined ? said : { ...said, reason, details: {} };
+const ONLY_ADMINS: HttpRefusal = { statusCode: 403, message: 'Only an admin may do this' };
+const NOT_THERE: HttpRefusal = { statusCode: 404, message: 'This person is not there' };
+const SAY_WHICH: HttpRefusal = {
+  statusCode: 400,
+  message: 'Say what was on the page, or that this person begins from nothing',
 };
-
-const ONLY_ADMINS = answer(403, 'Forbidden', 'Only an admin may do this');
-const SAY_WHICH = answer(
-  400,
-  'Bad Request',
-  'Say what was on the page, or that this person begins from nothing',
-);
-const CHANGED = answer(
-  409,
-  'Conflict',
-  'The folder is not as it was on the page, so nothing was done. Look at it again',
-  'changed-since',
-);
-const NOT_OVER = answer(
-  409,
-  'Conflict',
-  'The last work for this person is not over yet. Try again in a few minutes',
-  'work-not-over',
-);
-const UNREADABLE: ErrorAnswer = {
-  ...answer(
-    409,
-    'Conflict',
-    'Nothing in this folder can be used. Put a copy back first',
-    'folder-unreadable',
-  ),
+const CHANGED: HttpRefusal = {
+  statusCode: 409,
+  message: 'The folder is not as it was on the page, so nothing was done. Look at it again',
+  reason: 'changed-since',
+  details: {},
+};
+const NOT_OVER: HttpRefusal = {
+  statusCode: 409,
+  message: 'The last work for this person is not over yet. Try again in a few minutes',
+  reason: 'work-not-over',
+  details: {},
+};
+const UNREADABLE: HttpRefusal = {
+  statusCode: 409,
+  message: 'Nothing in this folder can be used. Put a copy back first',
+  reason: 'folder-unreadable',
+  details: {},
   problemCode: 'RECORD-02',
 };
 
-const WHY_NOT: Readonly<Record<Extract<UseResult, { ok: false }>['reason'], ErrorAnswer>> = {
+const WHY_NOT: Readonly<Record<Extract<UseResult, { ok: false }>['reason'], HttpRefusal>> = {
   'only-admins': ONLY_ADMINS,
-  no_such_person: answer(404, 'Not Found', 'This person is not there'),
+  no_such_person: NOT_THERE,
+  gone: NOT_THERE,
   'jobs-left': NOT_OVER,
   busy: NOT_OVER,
   'cannot-read': UNREADABLE,
-  gone: answer(404, 'Not Found', 'This person is not there'),
   // Each of these means that the page is out of date.
   'changed-since': CHANGED,
   'not-stopped': CHANGED,
   lost: CHANGED,
   older: CHANGED,
 };
-
-const refuse = (reply: FastifyReply, why: ErrorAnswer): FastifyReply =>
-  reply.code(why.statusCode).send(why);

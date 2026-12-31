@@ -11,6 +11,7 @@ import {
   type PlaceList,
 } from '@unlisted/core';
 import {
+  createAuditRepository,
   createJobRepository,
   createKnownPeople,
   createPersonRepository,
@@ -36,7 +37,10 @@ import { ConsoleLogger } from './infrastructure/console-logger.js';
  *   wait <person> <job>     waits until the job has ended, and prints its state
  *   letters <person>    prints how many letters wait, and how many were sent
  */
-const owner: Actor = { accountId: asAccountId('smoke-test'), role: 'user' };
+const owner: Actor = {
+  accountId: asAccountId('5a0ce7e5-0000-4000-8000-000000000001'),
+  role: 'user',
+};
 const PLACES: PlaceList = {
   places: [{ key: 'uk', countries: ['GB'] }],
   countries: [{ code: 'GB', name: 'United Kingdom', otherNames: [] }],
@@ -71,6 +75,7 @@ async function addPerson(database: AppDatabase): Promise<string> {
       userId: process.geteuid?.(),
     }),
     access: new AccessService(database.accessRepository),
+    audit: createAuditRepository(database, clock),
     places: PLACES,
     clock,
     ids: { newId: randomUUID },

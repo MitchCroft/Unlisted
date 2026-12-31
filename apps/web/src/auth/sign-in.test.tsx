@@ -205,13 +205,11 @@ describe('[sessions] the page to sign in', () => {
     expect(document.body).toHaveTextContent('Ask your admin');
   });
 
-  it('says that there is nothing yet where the server has no people', async () => {
+  it('lets somebody sign out when the server does not say which people there are', async () => {
     const pretend = new PretendServer();
     pretend.behave(answers(404), 'people');
     await openApp('/', pretend);
-    expect(heading('You are signed in')).toHaveFocus();
-    expect(document.body).toHaveTextContent('still being built');
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
     pretend.behave({ kind: 'works' }, 'people');
     await press('Sign out');
     expect(heading('Sign in')).toHaveFocus();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONSENT_WORDINGS, wordingAsText } from './consent-wording.js';
+import { CONSENT_WORDINGS, wordingAsText, wordingIdOf } from './consent-wording.js';
 
 describe('[consent] the text that somebody agrees to', () => {
   const { self, guardian } = CONSENT_WORDINGS;
@@ -53,5 +53,16 @@ describe('[consent] the text that somebody agrees to', () => {
       I agree to this for the person I look after"
     `);
     expect(guardian.id).toBe('guardian-1');
+  });
+
+  it('is found from the text that was stored, and an older one is not', () => {
+    expect(wordingIdOf({ givenFor: 'self', wording: wordingAsText(self) })).toBe('self-1');
+    expect(wordingIdOf({ givenFor: 'guardian', wording: wordingAsText(guardian) })).toBe(
+      'guardian-1',
+    );
+    const older = wordingAsText({ ...self, yes: 'I agree' });
+    expect(wordingIdOf({ givenFor: 'self', wording: older })).toBeUndefined();
+    // The words for somebody themselves say nothing about a child.
+    expect(wordingIdOf({ givenFor: 'guardian', wording: wordingAsText(self) })).toBeUndefined();
   });
 });

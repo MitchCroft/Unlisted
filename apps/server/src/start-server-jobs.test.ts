@@ -197,6 +197,34 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
     expect(upstream.calls.filter(({ method }) => method === 'prepare')).toHaveLength(1);
   });
 
+  it('brings saved details into the folder, the newest ones last, also when a job runs already', async () => {
+    const { database, holdUpstream, start, timers, upstream } = await world();
+    const { container } = await start();
+    const profile = {
+      name: 'Ann',
+      email: 'ann@example.org',
+      country: 'United Kingdom',
+      place: 'uk',
+    };
+    const save = async (basedOn: number, city: string) => {
+      const input = { basedOn, profile: { ...profile, city } };
+      const result = await container.people.changeProfile(owner, ann, input);
+      if (!result.ok) throw new Error(`Refused: ${result.reason}`);
+      await container.detailsHandOver.start(owner, result.person);
+    };
+    const { hasBegun, end } = holdUpstream();
+    await save(1, 'Leeds');
+    await timers.advance(POLL_MS);
+    await hasBegun;
+    await save(2, 'York');
+    end();
+    await timers.advance(2 * POLL_MS);
+    const handedOver = upstream.calls.filter(({ method }) => method === 'setProfile');
+    expect(handedOver).toHaveLength(2);
+    // The version of the second change.
+    expect(await database.folderDetails.versionIn(ann)).toBe(3);
+  });
+
   // The approved limit of this version: it writes letters and sends none.
   it.each<Environment>([{}, { JOB_ISOLATION: 'weaker' }, { LOG_LEVEL: 'debug' }])(
     'sends no letter and reads no mail, whatever waits and is set: %j',

@@ -5,7 +5,6 @@ import { openDatabase, type DatabaseOptions, type SqliteAppDatabase } from '@unl
 import {
   FakeClock,
   FakePasswordHasher,
-  FakePersonFolders,
   FakeTimers,
   FakeUpstreamGateway,
   RecordingLogger,
@@ -16,6 +15,7 @@ import {
   RandomUuidGenerator,
   compose,
   composeWorker,
+  jobAdaptersFor,
   openRepositories,
   type Container,
   type OpenRepositories,
@@ -175,9 +175,12 @@ async function openServer(
   const options = optionsFor(folder);
   const repositories = await openRepositories(options);
   // Put together as the server does it, with real sessions. Only the hashes of the passwords are fake.
-  const container = compose(configFor(folder), {
+  const config = configFor(folder);
+  const folders = jobAdaptersFor(config).createFolders(repositories.knownPeople);
+  const container = compose(config, {
     ...options,
     ...repositories,
+    folders,
     ids: new RandomUuidGenerator(),
     passwordHasher,
   });
@@ -189,7 +192,7 @@ async function openServer(
     mailServers: container.mailServers,
     ids: new RandomUuidGenerator(),
     repositories,
-    createFolders: (people) => new FakePersonFolders(people),
+    folders,
     // No job runs, and nobody has anything in their folder.
     createGateway: () => new FakeUpstreamGateway(),
   });

@@ -1,7 +1,14 @@
 import type { AccessDecision, AccessService, Actor } from '../access/authorise.js';
+import {
+  asAuditEntryId,
+  type AuditAction,
+  type DetailsOf,
+  type NewAuditEntry,
+} from '../audit/audit-entry.js';
 import { describeError } from '../errors/describe-error.js';
 import { asPersonId, type PersonId } from '../ids.js';
 import type { PlaceList } from '../places/places.js';
+import type { AuditRepository } from '../ports/audit-repository.js';
 import type { Clock } from '../ports/clock.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import type { Logger } from '../ports/logger.js';
@@ -13,6 +20,8 @@ import {
   type PersonRepository,
   type ProfileSaved,
 } from '../ports/person-repository.js';
+import type { PersonProfile } from '../ports/upstream.js';
+import type { ProblemCode } from '../problems/problems.js';
 import {
   FEWEST_COMPANIES,
   addsCompanies,
@@ -20,8 +29,9 @@ import {
   withoutRepeats,
   type AddsCompanies,
   type MoreCompanies,
+  type Reach,
 } from './more-companies.js';
-import { makeFolderOnce } from './person-folder.js';
+import { folderProblemCode, makeFolderOnce } from './person-folder.js';
 import type {
   ConsentFor,
   Person,
@@ -38,6 +48,11 @@ export interface PeopleParts {
   readonly repository: PersonRepository;
   readonly access: AccessService;
   readonly folders: PersonFolders;
+  /**
+   * Gets an entry for each change that was saved, and never what was changed. Another name in the app,
+   * another review mode and a choice for fewer companies leave none.
+   */
+  readonly audit: Pick<AuditRepository, 'add'>;
   /** The places that upstream supports, to check where the person lives. */
   readonly places: PlaceList;
   readonly clock: Clock;
@@ -69,6 +84,12 @@ export interface NewPersonInput extends ProfileInput, Partial<PersonSettings> {
   readonly moreCompaniesConfirmed?: MoreCompanies;
 }
 
+/** What a number of companies was counted from. When either is another one by now, so is the number. */
+interface CountedFrom extends BasedOn {
+  /** Both choices as they were stored then. */
+  readonly countedFrom: Reach;
+}
+
 interface BasedOn {
   /** `Person.profileVersion` of the details that were on the screen. 0 when there were none. */
   readonly basedOn: number;
@@ -76,7 +97,7 @@ interface BasedOn {
 
 export interface SettingsInput extends Partial<PersonSettings> {
   /** Needed for each setting that lets more companies get the name and address than it does now. */
-  readonly moreCompaniesConfirmed?: MoreCompanies & BasedOn;
+  readonly moreCompaniesConfirmed?: MoreCompanies & CountedFrom;
 }
 
 export interface Refused {
@@ -119,14 +140,38 @@ export type PersonResult =
   /** Nothing was saved. Only the account that owns a person can say that yes. */
   | { readonly ok: false; readonly reason: 'only-owner-adds-companies' }
   /**
-   * Nothing was saved: the details are other ones by now, or a consent was taken back since. Show them,
-   * and ask again.
+   * Nothing was saved: the details are other ones by now, a consent was taken back since, or a yes was to
+   * a number that was counted from other choices. Show the person, and ask again.
    */
   | { readonly ok: false; readonly reason: 'changed-since'; readonly person: Person }
   /** Nothing was saved: this account has the same person already. */
   | { readonly ok: false; readonly reason: 'already-added'; readonly personId: PersonId }
   /** Only from `add`: the log says why. Adding the same person again goes on from there. */
-  | { readonly ok: false; readonly reason: 'folder-failed' };
+  | {
+      readonly ok: false;
+      readonly reason: 'folder-failed';
+      readonly problemCode: ProblemCode;
+    };
+
+/** Only from `add` and `changeSettings`, which choose the companies. */
+export type NeedsYes = Extract<PersonResult, { readonly reason: 'confirm-more-companies' }>;
+/** From everything else that is about one person. */
+export type FoundPerson = Exclude<PersonResult, NeedsYes>;
+type NotSaved = Extract<FoundPerson, { readonly ok: false }>;
+
+export type ProfileResult =
+  | {
+      readonly ok: true;
+      readonly person: Person;
+      /**
+       * A consent counted before, and none does now. Also after a damaged record was entered again,
+       * because nobody can tell whether one counted.
+       */
+      readonly mustAgreeAgain: boolean;
+      /** What went back to the fewest companies, because the person lives in another place now. */
+      readonly backToFewest: readonly AddsCompanies[];
+    }
+  | NotSaved;
 
 export type ConsentsResult =
   { readonly ok: true; readonly consents: readonly RecordedConsent[] } | Refused | Unreadable;
@@ -140,7 +185,6 @@ export interface PeopleList {
 const NO_SUCH_PERSON: Refused = { ok: false, reason: 'no_such_person' };
 const ONLY_OWNER_CONSENTS = { ok: false, reason: 'only-owner-consents' } as const;
 const ONLY_OWNER_ADDS_COMPANIES = { ok: false, reason: 'only-owner-adds-companies' } as const;
-const FOLDER_FAILED = { ok: false, reason: 'folder-failed' } as const;
 
 /**
  * The people whose data is removed: who may see them, what may be saved, and their folders. Everything
@@ -171,9 +215,9 @@ export class People {
       return { ok: false, reason: 'confirm-place', unclear: details.unclear };
     }
     const adds = addsCompanies(FEWEST_COMPANIES, settings.settings);
-    if (adds.length > 0 && !isConfirmed(adds, input.moreCompaniesConfirmed)) {
-      return confirmMoreCompanies(adds);
-    }
+    const yes = input.moreCompaniesConfirmed;
+    const isMore = adds.length > 0;
+    if (isMore && !isConfirmed(adds, yes)) return confirmMoreCompanies(adds);
 
     const { profile } = details;
     const id = asPersonId(ids.newId());
@@ -192,15 +236,24 @@ export class People {
       try {
         await makeFolderOnce(folders, personId);
       } catch (error) {
+        const problemCode = folderProblemCode(error);
         logger.error(
           'The folder of somebody who was added before could not be made. Nothing is sent for them',
-          describeError(error),
+          { ...describeError(error), problemCode },
         );
-        return FOLDER_FAILED;
+        return folderFailed(problemCode);
       }
       return { ok: false, reason: 'already-added', personId };
     }
-    return (await this.makeFolderOrTakeBack(id)) ? this.find(actor, id) : FOLDER_FAILED;
+    const problemCode = await this.makeFolderOrTakeBack(id);
+    if (problemCode !== undefined) return folderFailed(problemCode);
+    await this.note(actor, id, 'person-added', {});
+    if (consent.consent !== undefined) await this.note(actor, id, 'consent-given', {});
+    if (isMore && yes !== undefined) {
+      const after = { ...FEWEST_COMPANIES, ...settings.settings };
+      await this.noteMoreCompanies(actor, id, after, yes);
+    }
+    return this.find(actor, id);
   }
 
   /**
@@ -221,7 +274,7 @@ export class People {
     return { people, unreadable };
   }
 
-  async find(actor: Actor, personId: PersonId): Promise<PersonResult> {
+  async find(actor: Actor, personId: PersonId): Promise<FoundPerson> {
     const decision = await this.parts.access.authorise(actor, personId, 'view');
     return decision.allowed ? this.read(personId) : refused(decision);
   }
@@ -240,7 +293,7 @@ export class People {
     actor: Actor,
     personId: PersonId,
     input: ProfileInput & BasedOn,
-  ): Promise<PersonResult> {
+  ): Promise<ProfileResult> {
     const { access, repository, places } = this.parts;
     const decision = await access.authorise(actor, personId, 'manage');
     if (!decision.allowed) return refused(decision);
@@ -254,13 +307,13 @@ export class People {
     if (!current.ok && (current.reason !== 'unreadable' || consent.consent !== undefined)) {
       return current;
     }
-    const profile = current.ok ? current.person.profile : undefined;
-    if (profile !== undefined && isSameProfile(profile, details.profile)) {
-      if (consent.consent === undefined) return current;
-      return this.answer(
-        personId,
-        await repository.addConsent(personId, input.basedOn, consent.consent),
-      );
+    const before = current.ok ? current.person : undefined;
+    if (before?.profile !== undefined && isSameProfile(before.profile, details.profile)) {
+      if (consent.consent === undefined) return changed(before, before);
+      const isGiven = await repository.addConsent(personId, input.basedOn, consent.consent);
+      if (isGiven) await this.note(actor, personId, 'consent-given', {});
+      const now = await this.answer(personId, isGiven);
+      return now.ok ? changed(before, now.person) : now;
     }
     if (details.unclear !== undefined && input.placeConfirmed !== true) {
       return { ok: false, reason: 'confirm-place', unclear: details.unclear };
@@ -270,19 +323,27 @@ export class People {
       consent: consent.consent,
       owner: isOwner ? actor.accountId : undefined,
     };
-    return this.answer(
-      personId,
-      current.ok
-        ? await repository.changeProfile(personId, input.basedOn, change)
-        : await repository.replaceUnreadable(personId, change),
-    );
+    const saved =
+      before === undefined
+        ? await repository.replaceUnreadable(personId, change)
+        : await repository.changeProfile(personId, input.basedOn, change);
+    const backToFewest = before === undefined ? [] : goBack(before, details.profile);
+    if (saved === 'saved') {
+      await this.note(actor, personId, 'profile-changed', {});
+      if (backToFewest.length > 0) {
+        await this.note(actor, personId, 'companies-back-to-fewest', {});
+      }
+      if (consent.consent !== undefined) await this.note(actor, personId, 'consent-given', {});
+    }
+    const now = await this.answer(personId, saved);
+    return now.ok ? changed(before, now.person, backToFewest) : now;
   }
 
   /**
    * Changes what is given and leaves the rest. The consent still counts. Whoever may change the person
    * can go back to fewer companies. Only the owner can let more of them get the name and address, after a
-   * yes to how many more they are, and for the details that were on the screen then: another place has
-   * another number.
+   * yes to how many more they are, and for the details and the choices that they were counted from:
+   * another place has another number, and so has another choice.
    */
   async changeSettings(
     actor: Actor,
@@ -308,7 +369,16 @@ export class People {
     if (!isConfirmed(adds, yes) || !Number.isSafeInteger(yes.basedOn)) {
       return confirmMoreCompanies(adds);
     }
-    return this.answer(personId, await repository.changeSettings(personId, settings, yes.basedOn));
+    const isSaved = await repository.changeSettings(
+      personId,
+      settings,
+      yes.basedOn,
+      yes.countedFrom,
+    );
+    if (isSaved) {
+      await this.noteMoreCompanies(actor, personId, { ...current.person, ...settings }, yes);
+    }
+    return this.answer(personId, isSaved);
   }
 
   /**
@@ -319,7 +389,7 @@ export class People {
     actor: Actor,
     personId: PersonId,
     given: AgreedTo & BasedOn,
-  ): Promise<PersonResult> {
+  ): Promise<FoundPerson> {
     const { access, repository } = this.parts;
     const decision = await access.authorise(actor, personId, 'manage');
     if (!decision.allowed) return refused(decision);
@@ -334,10 +404,9 @@ export class People {
       problems.add('profile', 'noDetails');
       return { ok: false, reason: 'invalid', problems: problems.list };
     }
-    return this.answer(
-      personId,
-      await repository.addConsent(personId, given.basedOn, checked.consent),
-    );
+    const isGiven = await repository.addConsent(personId, given.basedOn, checked.consent);
+    if (isGiven) await this.note(actor, personId, 'consent-given', {});
+    return this.answer(personId, isGiven);
   }
 
   /**
@@ -345,7 +414,7 @@ export class People {
    * again. Replies are still read. It needs no version of the details: it only ever stops something, and
    * does nothing when no consent counts. For the owner, and for a helper whom the owner allowed it.
    */
-  async takeBackConsent(actor: Actor, personId: PersonId): Promise<PersonResult> {
+  async takeBackConsent(actor: Actor, personId: PersonId): Promise<FoundPerson> {
     const { access, repository, clock } = this.parts;
     const decision = await access.authorise(actor, personId, 'take-back-consent');
     if (!decision.allowed) return refused(decision);
@@ -353,7 +422,9 @@ export class People {
     const ended = await this.unlessDamaged(personId, () =>
       repository.takeBackConsent(personId, takenBack),
     );
-    return typeof ended === 'boolean' ? this.read(personId) : ended;
+    if (typeof ended !== 'boolean') return ended;
+    if (ended) await this.note(actor, personId, 'consent-taken-back', {});
+    return this.read(personId);
   }
 
   /** Every consent there ever was, oldest first, also those that no longer count. */
@@ -367,7 +438,7 @@ export class People {
     }));
   }
 
-  private read(personId: PersonId): Promise<PersonResult> {
+  private read(personId: PersonId): Promise<FoundPerson> {
     return this.unlessDamaged(personId, async () =>
       found(await this.parts.repository.find(personId)),
     );
@@ -416,6 +487,41 @@ export class People {
     }
   }
 
+  /**
+   * Writes down what was saved. It is saved all the same when that fails, so the answer has to say so. The
+   * log then has who, whom and what, which is all that an entry has.
+   */
+  private async note<Action extends AuditAction>(
+    { accountId }: Actor,
+    personId: PersonId,
+    action: Action,
+    details: DetailsOf<Action>,
+  ): Promise<void> {
+    const { audit, ids, logger } = this.parts;
+    try {
+      const id = asAuditEntryId(ids.newId());
+      // The compiler does not see that `action` and `details` belong together, although the caller's do.
+      await audit.add({ id, personId, accountId, action, details } as NewAuditEntry);
+    } catch (error) {
+      logger.error('A change was saved, and the audit trail has no entry about it', {
+        ...describeError(error),
+        action,
+        accountId,
+        personId,
+      });
+    }
+  }
+
+  private noteMoreCompanies(
+    actor: Actor,
+    personId: PersonId,
+    { startingSet, workContacts }: Pick<PersonSettings, AddsCompanies>,
+    { companies }: MoreCompanies,
+  ): Promise<void> {
+    const details = { startingSet, workContacts, companies };
+    return this.note(actor, personId, 'more-companies-agreed', details);
+  }
+
   /** Who gives a consent and when is never taken from the request. */
   private checkConsent(actor: Actor, given: AgreedTo | undefined): ConsentCheck {
     if (given === undefined) return { ok: true, consent: undefined };
@@ -434,7 +540,7 @@ export class People {
   }
 
   /** The new state after a save, or why nothing was saved. */
-  private async answer(personId: PersonId, saved: ProfileSaved | boolean): Promise<PersonResult> {
+  private async answer(personId: PersonId, saved: ProfileSaved | boolean): Promise<FoundPerson> {
     if (typeof saved === 'object') {
       return { ok: false, reason: 'already-added', personId: saved.sameAs };
     }
@@ -460,18 +566,19 @@ export class People {
     }
   }
 
-  /** Whether the person has a folder now. */
-  private async makeFolderOrTakeBack(personId: PersonId): Promise<boolean> {
+  /** Undefined when the person has a folder now, and otherwise the code of what was in the way. */
+  private async makeFolderOrTakeBack(personId: PersonId): Promise<ProblemCode | undefined> {
     const { repository, folders, logger } = this.parts;
     try {
       await makeFolderOnce(folders, personId);
-      return true;
+      return undefined;
     } catch (error) {
-      const cause = describeError(error);
+      const problemCode = folderProblemCode(error);
+      const cause = { ...describeError(error), problemCode };
       try {
         if (!(await repository.removeWithoutFolder(personId))) {
           logger.warn('Adding a person failed after their folder was made', cause);
-          return true;
+          return undefined;
         }
         logger.error('A person was not added: their folder could not be made', cause);
       } catch (removal) {
@@ -481,7 +588,7 @@ export class People {
           { ...cause, takingBack: describeError(removal) },
         );
       }
-      return false;
+      return problemCode;
     }
   }
 }
@@ -533,18 +640,41 @@ function invalid(
   ...checks: readonly (
     { readonly ok: true } | { readonly ok: false; readonly problems: readonly PersonProblem[] }
   )[]
-): PersonResult {
+): NotSaved {
   const problems = checks.flatMap((check) => (check.ok ? [] : check.problems));
   return { ok: false, reason: 'invalid', problems };
 }
 
-const confirmMoreCompanies = (settings: readonly AddsCompanies[]): PersonResult => ({
+/** What a person has to be told after the details were saved. */
+const changed = (
+  before: Person | undefined,
+  person: Person,
+  backToFewest: readonly AddsCompanies[] = [],
+): ProfileResult => ({
+  ok: true,
+  person,
+  mustAgreeAgain:
+    person.consent === undefined && (before === undefined || before.consent !== undefined),
+  backToFewest,
+});
+
+/** Which choices of these settings end with a move to where these details are. */
+const goBack = (before: Person, { place }: PersonProfile): readonly AddsCompanies[] =>
+  before.profile?.place === place ? [] : addsCompanies(FEWEST_COMPANIES, before);
+
+const folderFailed = (problemCode: ProblemCode): PersonResult => ({
+  ok: false,
+  reason: 'folder-failed',
+  problemCode,
+});
+
+const confirmMoreCompanies = (settings: readonly AddsCompanies[]): NeedsYes => ({
   ok: false,
   reason: 'confirm-more-companies',
   settings,
 });
 
-const found = (person: Person | undefined): PersonResult =>
+const found = (person: Person | undefined): FoundPerson =>
   person === undefined ? NO_SUCH_PERSON : { ok: true, person };
 
 const refused = ({ reason }: Extract<AccessDecision, { readonly allowed: false }>): Refused => ({

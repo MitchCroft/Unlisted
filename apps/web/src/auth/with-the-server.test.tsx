@@ -64,13 +64,16 @@ describe('[first-run] the pages with the real server', { timeout: 60_000 }, () =
     await heading('Your account');
     // Nothing has to be typed again.
     press('Make my account');
-    await heading('You are signed in');
-    expect(document.body).toHaveTextContent('Dia Example');
+    await heading('Set up your requests');
   });
 
   it('is signed in after a reload, and signs out', async () => {
     open(browser);
-    await heading('You are signed in');
+    await heading('Set up your requests');
+    cleanup();
+    open(browser, '/account');
+    await heading('Your account');
+    expect(document.body).toHaveTextContent('Dia Example');
     press('Sign out');
     await heading('Sign in');
     expect(document.body).not.toHaveTextContent('Dia Example');
@@ -87,7 +90,8 @@ describe('[first-run] the pages with the real server', { timeout: 60_000 }, () =
       'The email address or the password is wrong',
     );
     signIn(PASSWORD);
-    await heading('You are signed in');
+    // Nobody has a person with this id, and the page says no more than that.
+    await heading('This page does not exist');
     expect(window.location.pathname).toBe('/people/some-id');
   });
 

@@ -1,4 +1,5 @@
 import type { AccountId, PersonId } from '../ids.js';
+import type { Reach } from '../people/more-companies.js';
 import type {
   Consent,
   Person,
@@ -105,12 +106,14 @@ export interface PersonRepository {
   replaceUnreadable(personId: PersonId, change: ProfileChange): Promise<ProfileSaved>;
   /**
    * Changes what is given and leaves the rest. False, with nothing changed, when there is no such person,
-   * or when `basedOn` is given and their profile has another version by now.
+   * or when `basedOn` is given and their profile has another version by now, or when `countedFrom` is
+   * given and either of the two choices is another one by now. All of it is one step.
    */
   changeSettings(
     personId: PersonId,
     settings: Partial<PersonSettings>,
     basedOn?: number,
+    countedFrom?: Reach,
   ): Promise<boolean>;
   /**
    * Adds a consent to the profile that has the version `basedOn`. False, with nothing saved, when there

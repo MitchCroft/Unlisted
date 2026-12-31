@@ -10,6 +10,7 @@ import type {
   PersonSettings,
   ProfileChange,
   ProfileSaved,
+  Reach,
   RecordedConsent,
   TakenBack,
 } from '@unlisted/core';
@@ -150,6 +151,7 @@ export class SqlitePersonRepository implements PersonRepository {
     personId: PersonId,
     settings: Partial<PersonSettings>,
     basedOn?: number,
+    countedFrom?: Reach,
   ): Promise<boolean> {
     const { changes } = await this.db
       .update(person)
@@ -158,6 +160,8 @@ export class SqlitePersonRepository implements PersonRepository {
         and(
           eq(person.id, personId),
           basedOn === undefined ? undefined : eq(person.profileVersion, basedOn),
+          countedFrom && eq(person.startingSet, countedFrom.startingSet),
+          countedFrom && eq(person.workContacts, countedFrom.workContacts),
         ),
       );
     return changes > 0;
