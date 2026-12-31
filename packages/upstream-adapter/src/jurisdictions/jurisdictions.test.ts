@@ -157,15 +157,18 @@ describe('[jurisdictions] countries and regions', () => {
     expect(suggested('Australia')).toBe('australia');
     expect(suggested('Germany')).toBe('eu');
     expect(suggested('Spain')).toBe('spain');
+    expect(suggested('France')).toBe('france');
+    expect(suggested('Sweden')).toBe('sweden');
+    expect(suggested('Vietnam')).toBe('vietnam');
     expect(suggested('Kenya')).toBe('other');
     expect(suggested('United States')).toBeNull();
   });
 });
 
-describe('[jurisdictions] recorded facts for 1.0.0.post202612281558', () => {
-  it('has 77 places and 69 laws', () => {
-    expect(listJurisdictions()).toHaveLength(77);
-    expect(new Set(listJurisdictions().map((row) => row.law)).size).toBe(69);
+describe('[jurisdictions] recorded facts for 1.0.0.post202612301158', () => {
+  it('has 80 places and 72 laws', () => {
+    expect(listJurisdictions()).toHaveLength(80);
+    expect(new Set(listJurisdictions().map((row) => row.law)).size).toBe(72);
   });
 
   it('has these deadlines', () => {
@@ -173,7 +176,7 @@ describe('[jurisdictions] recorded facts for 1.0.0.post202612281558', () => {
     for (const { deadlineDays } of listJurisdictions()) {
       counts[deadlineDays] = (counts[deadlineDays] ?? 0) + 1;
     }
-    expect(counts).toEqual({ 21: 1, 30: 53, 35: 1, 40: 1, 45: 20, 90: 1 });
+    expect(counts).toEqual({ 21: 1, 30: 56, 35: 1, 40: 1, 45: 20, 90: 1 });
   });
 
   it('knows 250 countries and 52 regions, and 30 countries in the EU choice', () => {
@@ -328,6 +331,14 @@ describe('[jurisdictions] parseJurisdictionExport', () => {
       'a number of companies that is not whole',
       { ...header, places: [{ ...row, companies: { ...row.companies, all: 70.5 } }] },
       'companies.all',
+    ],
+    [
+      'a number of companies with sellers of work contacts that is not whole',
+      {
+        ...header,
+        places: [{ ...row, companies: { ...row.companies, allWithWorkContacts: 72.5 } }],
+      },
+      'companies.allWithWorkContacts',
     ],
     [
       'a place without them',

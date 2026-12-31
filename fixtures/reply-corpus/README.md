@@ -15,7 +15,7 @@ Broker reply texts with the class upstream's `replies.classify` gives them. Repl
 ## Where the texts come from
 
 - `upstream-…` (875): texts that upstream's own `tests/test_replies.py` passes to `classify` with no taught rule, letter or company, at commit `e60a35a`. Many are brokers' own wording that upstream had already anonymised. Left out: its letters quoted back sentence by sentence, texts over 3,000 characters, and calls with other arguments.
-- `written-…` (39): short replies made up for this corpus, each with an expected class. They cover ordinary wording that upstream's tests do not, such as "driver licence".
+- `written-…` (47): short replies made up for this corpus, each with an expected class. They cover ordinary wording that upstream's tests do not, such as "driver licence".
 - `research-001`: the ID request used in the 29 Dec 2026 research.
 
 Before recording, addresses and links were moved to `example.org`, and two company names and two personal names were replaced. No class changed because of that.
