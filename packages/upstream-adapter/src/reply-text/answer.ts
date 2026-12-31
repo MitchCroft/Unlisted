@@ -51,7 +51,7 @@ export function toldBy(output: string, asked: Asked): Told {
   return { mails, look: look ?? { foldersNotFound: [], stopped: NOT_UNDERSTOOD } };
 }
 
-type Stopped = NonNullable<MailboxLook['stopped']>;
+export type Stopped = NonNullable<MailboxLook['stopped']>;
 
 const stop = (problem: MailProblem, reason: string, code?: string | number): Stopped => ({
   problem,
@@ -63,6 +63,8 @@ export const TOO_SLOW = stop('server-unreachable', 'the mail server takes too lo
 /** The program ended without an answer: with this exit code or signal, if that is known. */
 export const withoutAnswer = (how?: string | number): Stopped =>
   stop('mailbox-not-read', 'the reading of replies ended without an answer', how);
+/** The program was not started, for this reason in the words of `MailServerCheck`. */
+export const notUsable = (reason: string): Stopped => stop('server-not-usable', reason);
 const NOT_UNDERSTOOD = stop(
   'mailbox-not-read',
   'the reading of replies gave an answer that the app cannot read',

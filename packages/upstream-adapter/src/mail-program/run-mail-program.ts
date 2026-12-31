@@ -1,6 +1,7 @@
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { UpstreamError, type StopSignal } from '@unlisted/core';
+import { UpstreamError, type MailServerCheck, type StopSignal } from '@unlisted/core';
+import { mailServersIn } from '../gateway/mail-servers.js';
 import { buildJobEnvironment, type JobEnvironmentInput } from '../job-environment.js';
 import { sandboxRefusal, upstreamCommand, type SandboxedUpstream } from '../sandbox/index.js';
 import { runToEnd, type Ended } from '../sandbox/run-to-end.js';
@@ -12,6 +13,8 @@ export interface MailProgramParts {
   readonly inherited: JobEnvironmentInput['inherited'];
   /** As `mailCertificates` of the gateway: it has to trust the servers that upstream trusts. */
   readonly certificates: string;
+  /** As `mailServers` of the gateway. It is asked before each run, because a name can lead elsewhere by then. */
+  readonly mailServers: Pick<MailServerCheck, 'check'>;
   /** Where the empty folder is made that each run gets. Never a person's folder. */
   readonly temporaryFolder: string;
 }
@@ -31,12 +34,16 @@ export interface MailProgram {
 export interface MailProgramRun {
   /** The settings for the one server that it talks to, and the password. */
   readonly mail: JobEnvironmentInput['mail'];
-  readonly mailAddresses?: JobEnvironmentInput['mailAddresses'];
   /** Goes to its standard input. Nothing about the person is on its command line. */
   readonly input: string;
   /** It is killed after that. */
   readonly killMs: number;
   readonly stop: StopSignal;
+}
+
+/** Nothing was started, because the app may not use this server. The words are for the person. */
+export interface ServerNotUsable {
+  readonly notUsable: string;
 }
 
 /** For the constructor of what runs such a program. */
@@ -54,18 +61,24 @@ export function checkPaths(
 /**
  * Runs a script in the sandbox, with a folder of its own. The password is only in the environment of that
  * one process, and all else goes through its standard input: other users of the machine can read a command
- * line. It may use the port of its mail server and the one for looking up names.
+ * line. It may use the port of its mail server and the one for looking up names, and reaches that server only
+ * at the addresses that were checked right before.
+ *
+ * When the server may not be used, nothing is made or started. `MailServerCheck` has logged why then, so the
+ * caller logs nothing.
  *
  * Throws an `UpstreamError` when the script did not run, or was told to stop.
  */
 export async function runMailProgram(
   parts: MailProgramParts,
   { script, name, folder: prefix, mostOutput }: MailProgram,
-  { mail, mailAddresses, input, killMs, stop }: MailProgramRun,
-): Promise<Ended> {
+  { mail, input, killMs, stop }: MailProgramRun,
+): Promise<Ended | ServerNotUsable> {
   const toldToStop = (): UpstreamError =>
     new UpstreamError('not-finished', `${name.replace(/^t/, 'T')} was told to stop`);
   if (stop.aborted) throw toldToStop();
+  const servers = await parts.mailServers.check(mailServersIn(mail), stop);
+  if (!servers.usable) return { notUsable: servers.message };
   const folder = await onDisk(`make a folder for ${name}`, async () => {
     // The launcher takes only a path without a link in it.
     const parent = await realpath(parts.temporaryFolder);
@@ -75,8 +88,8 @@ export async function runMailProgram(
     const environment = buildJobEnvironment({
       home: folder,
       mail,
+      mailAddresses: servers.addresses,
       inherited: parts.inherited,
-      ...(mailAddresses === undefined ? {} : { mailAddresses }),
     });
     const run = { kind: 'script', name: script, arguments: [] } as const;
     const command = upstreamCommand(parts.upstream, run, environment, { websites: false });

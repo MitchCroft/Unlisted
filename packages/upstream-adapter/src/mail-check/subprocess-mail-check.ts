@@ -4,10 +4,8 @@ import type {
   MailCheck,
   MailCheckAnswer,
   MailCheckQuestion,
-  MailServerCheck,
   StopSignal,
 } from '@unlisted/core';
-import { mailServersIn } from '../gateway/mail-servers.js';
 import { mailVariables } from '../gateway/mail-variables.js';
 import type { JobEnvironmentInput } from '../job-environment.js';
 import {
@@ -21,8 +19,6 @@ import { isPlainAddress, whomToAskAbout } from './addresses.js';
 import { meaningOf, TAKES_NO_PASSWORDS, TOO_SLOW, withoutAnswer, type Meaning } from './answer.js';
 
 export interface MailCheckParts extends MailProgramParts {
-  /** As `mailServers` of the gateway. It is asked again, because some time has passed since a job began. */
-  readonly mailServers: Pick<MailServerCheck, 'check'>;
   /** For tests. */
   readonly limits?: MailCheckLimits;
 }
@@ -91,12 +87,10 @@ export class SubprocessMailCheck implements MailCheck {
     { from, to }: MailCheckQuestion,
     stop: StopSignal,
   ): Promise<Meaning> {
-    const servers = await this.parts.mailServers.check(mailServersIn(mail), stop);
-    if (!servers.usable) return notUsable(servers.message);
     const { talkMs, killMs } = this.parts.limits ?? LIMITS;
     const input = JSON.stringify({ sender: from, addresses: to, seconds: talkMs / 1_000 });
-    const run = { mail, mailAddresses: servers.addresses, input, killMs, stop };
-    return whatCameOut(await runMailProgram(this.parts, PROGRAM, run), to);
+    const ended = await runMailProgram(this.parts, PROGRAM, { mail, input, killMs, stop });
+    return 'notUsable' in ended ? notUsable(ended.notUsable) : whatCameOut(ended, to);
   }
 }
 

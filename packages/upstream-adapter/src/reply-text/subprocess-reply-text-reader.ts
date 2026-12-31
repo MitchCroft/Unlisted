@@ -19,7 +19,7 @@ import {
   type MailProgram,
   type MailProgramParts,
 } from '../mail-program/run-mail-program.js';
-import { toldBy, TOO_SLOW, withoutAnswer, type Told } from './answer.js';
+import { notUsable, toldBy, TOO_SLOW, withoutAnswer, type Stopped, type Told } from './answer.js';
 import { canBeLookedFor } from './mail-ids.js';
 
 export interface ReplyTextReaderParts extends MailProgramParts {
@@ -100,15 +100,14 @@ export class SubprocessReplyTextReader implements ReplyTextReader {
     const limits = { seconds: talkMs / 1000, each: mailMs / 1000 };
     const input = JSON.stringify({ ...question, ...limits });
     const run = { mail, input, killMs, stop };
-    const { output, code, signal, killedFor } = await runMailProgram(this.parts, PROGRAM, run);
+    const ended = await runMailProgram(this.parts, PROGRAM, run);
+    if ('notUsable' in ended) return withoutMail(notUsable(ended.notUsable));
+    const { output, code, signal, killedFor } = ended;
     // Without this setting, the first folder is the inbox.
     const folders = mail.FDB_IMAP_FOLDERS?.split(',') ?? ['INBOX'];
     // What it wrote to the error output can hold anything, so it stays here.
     const stopped = killedFor === 'time' ? TOO_SLOW : withoutAnswer(signal ?? code ?? undefined);
-    const told =
-      output === ''
-        ? { mails: new Map<number, never>(), look: { foldersNotFound: [], stopped } }
-        : toldBy(output, { ...asked, folders });
+    const told = output === '' ? withoutMail(stopped) : toldBy(output, { ...asked, folders });
     this.logStop(told.look);
     return told;
   }
@@ -151,6 +150,10 @@ export class SubprocessReplyTextReader implements ReplyTextReader {
 }
 
 const NOTHING: Told = { mails: new Map(), look: { foldersNotFound: [] } };
+const withoutMail = (stopped: Stopped): Told => ({
+  mails: new Map(),
+  look: { foldersNotFound: [], stopped },
+});
 
 const FAILED: ReadonlySet<NotReadBecause> = new Set([
   'not-found',
