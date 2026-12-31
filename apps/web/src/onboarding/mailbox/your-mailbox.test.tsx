@@ -107,6 +107,45 @@ describe('[onboarding] [mail-connection] connecting a mailbox', () => {
     expect(field(NAMES.username)).toHaveValue(AT_GMAIL);
   });
 
+  it('keeps the user name while somebody types it, and never saves half of it for Gmail', async () => {
+    const old = ['zoe.old', 'gmail.com'].join('@');
+    const now = ['zoe', 'gmail.com'].join('@');
+    const pretend = atTheMailbox({}, saved(undefined, { ...GMAIL, username: old }));
+    const { person } = pretend.world.of(ZOE);
+    if (person.details) person.details = { ...person.details, email: now };
+    const opened = await openSetUp(pretend);
+    await press('Change it');
+    for (const typed of ['', 'z', 'zoe']) {
+      type(NAMES.username, typed);
+      expect(field(NAMES.username)).toHaveValue(typed);
+    }
+    type('App password', PASSWORD);
+    await press(TEST);
+    expect(field(NAMES.username)).toHaveFocus();
+    expect(said(NAMES.username)).toContain('the whole email address');
+    expect(sentTo(opened, '/mailbox')).toEqual([]);
+    type(NAMES.username, now);
+    expect(field(NAMES.username)).toHaveValue(now);
+    await press(TEST);
+    expect(sentTo(opened, '/mailbox')[0]?.body).toMatchObject({ settings: { username: now } });
+  });
+
+  it('signs in to Gmail with the whole address where it does not ask for the user name', async () => {
+    const pretend = atTheMailbox();
+    const { person } = pretend.world.of(ZOE);
+    if (person.details) person.details = { ...person.details, email: AT_GMAIL };
+    const opened = await openSetUp(pretend);
+    provider('custom');
+    type(NAMES.username, 'zoe.example');
+    provider('gmail');
+    expect(screen.queryByLabelText(NAMES.username)).toBeNull();
+    type('App password', PASSWORD);
+    await press(TEST);
+    expect(sentTo(opened, '/mailbox')[0]?.body).toMatchObject({
+      settings: { username: AT_GMAIL },
+    });
+  });
+
   it('takes the servers of any other provider, with the usual ports', async () => {
     const opened = await openSetUp(atTheMailbox());
     provider('custom');
@@ -348,6 +387,55 @@ describe('[onboarding] [plain-language] each result of a test in words of its ow
   });
 });
 
+describe('[onboarding] when only the answer of the server got lost', () => {
+  const alert = () => within(mailbox()).getByRole('alert');
+
+  it('shows the mailbox that the server has saved, and how its test goes', async () => {
+    const pretend = atTheMailbox();
+    pretend.behave({ kind: 'loses-answer' }, 'saveMailbox');
+    const opened = await openSetUp(pretend);
+    type('App password', PASSWORD);
+    await press(TEST);
+    await later();
+    expect(within(mailbox()).queryByRole('alert')).toBeNull();
+    expect(mailbox()).toHaveTextContent(IT_WORKS);
+    expect(sentTo(opened, '/mailbox').filter(({ method }) => method === 'PUT')).toHaveLength(1);
+  });
+
+  it('says that nothing was saved when the server says so, and keeps what was typed', async () => {
+    const pretend = atTheMailbox();
+    pretend.behave({ kind: 'no-connection' }, 'saveMailbox');
+    await openSetUp(pretend);
+    type(NAMES.username, 'main@example.org');
+    type('App password', PASSWORD);
+    await press(TEST);
+    expect(alert()).toHaveTextContent('The mailbox could not be saved');
+    expect(field(NAMES.username)).toHaveValue('main@example.org');
+  });
+
+  it.each([
+    ['Test again', 'whether the test was started'],
+    ['Disconnect the mailbox', 'whether the mailbox was disconnected'],
+  ])('says that it does not know when it cannot ask either: %s', async (button, words) => {
+    const pretend = atTheMailbox({}, saved());
+    await openSetUp(pretend);
+    if (button !== 'Test again') await byHand();
+    pretend.behave({ kind: 'no-connection' });
+    await press(button);
+    expect(alert()).toHaveTextContent(`Unlisted does not know ${words}`);
+  });
+
+  it('says that the mailbox is disconnected when it is', async () => {
+    const pretend = atTheMailbox({}, saved());
+    pretend.behave({ kind: 'loses-answer' }, 'removeMailbox');
+    await openSetUp(pretend);
+    await byHand();
+    await press('Disconnect the mailbox');
+    expect(mailbox()).toHaveTextContent('The mailbox is disconnected');
+    expect(within(mailbox()).queryByRole('alert')).toBeNull();
+  });
+});
+
 describe('[onboarding] sending every letter by hand', () => {
   it('needs no mailbox and no password, and says what is not there yet', async () => {
     const { changes } = await openSetUp(atTheMailbox());
@@ -358,7 +446,9 @@ describe('[onboarding] sending every letter by hand', () => {
       'The page where you copy the letters is still being built.',
     );
     expect(document.body).toHaveTextContent('You send it from your own mail');
-    expect(step('Your mailbox')).toHaveTextContent('Done');
+    // Only "Start" stores it, so after a reload it would be gone.
+    expect(step('Your mailbox')).toHaveTextContent('Not saved yet');
+    expect(mailbox()).toHaveTextContent('This choice is saved when you finish the set-up');
     expect(changes()).toEqual([]);
     await press('Connect my mailbox', 'radio');
     expect(field('App password')).toHaveValue('');
@@ -367,6 +457,8 @@ describe('[onboarding] sending every letter by hand', () => {
   it('is what the page shows to whoever finished the set-up that way', async () => {
     await openSetUp(atTheMailbox({ setUp: 'none' }));
     expect(screen.getByRole('radio', { name: 'I send every letter myself' })).toBeChecked();
+    expect(step('Your mailbox')).toHaveTextContent('Done');
+    expect(mailbox()).not.toHaveTextContent('This choice is saved when');
   });
 
   it('says that a mailbox stays connected, and disconnects it', async () => {
@@ -449,6 +541,16 @@ describe('[secrets] [no-secrets-logged] the password of the mailbox', () => {
       ...logs.flatMap((log) => log.mock.calls.flat().map(String)),
     ].join('\n');
     expect(elsewhere).not.toContain(PASSWORD);
+  });
+
+  it('goes from the page when a provider is chosen that takes none', async () => {
+    await openSetUp(atTheMailbox());
+    type('App password', PASSWORD);
+    provider('microsoft');
+    provider('gmail');
+    expect(field('App password')).toHaveValue('');
+    provider('custom');
+    expect(field('Password')).toHaveValue('');
   });
 
   it('is asked about before somebody leaves the page with it', async () => {

@@ -132,6 +132,29 @@ describe('[onboarding] the end of the set-up', () => {
     expect(window.location.pathname).toBe(`/people/${ZOE}/set-up`);
   });
 
+  it('goes on when only the answer got lost, because the server has finished it', async () => {
+    const pretend = atTheMailbox({ setUp: 'reply-texts' }, connected());
+    pretend.behave({ kind: 'loses-answer' }, 'finishSetUp');
+    const opened = await openSetUp(pretend);
+    await press(WRITE);
+    expect(ends(opened)).toHaveLength(1);
+    expect(window.location.pathname).toBe(`/people/${ZOE}`);
+  });
+
+  it('says that it does not know when the server cannot be asked either, or that it is not finished', async () => {
+    const pretend = atTheMailbox({ setUp: 'reply-texts' }, connected());
+    await openSetUp(pretend);
+    pretend.behave({ kind: 'no-connection' });
+    await press(WRITE);
+    const alert = () => within(start()).getByRole('alert');
+    expect(alert()).toHaveTextContent('Unlisted does not know whether the set-up is finished');
+    pretend.behave({ kind: 'works' });
+    pretend.behave({ kind: 'no-connection' }, 'finishSetUp');
+    await press(WRITE);
+    expect(alert()).toHaveTextContent('The set-up could not be finished');
+    expect(window.location.pathname).toBe(`/people/${ZOE}/set-up`);
+  });
+
   it('says that it is finished to whoever comes back', async () => {
     await openSetUp(atTheMailbox({ setUp: 'none' }, connected()));
     expect(start()).toHaveTextContent('The set-up is finished.');

@@ -174,8 +174,77 @@ describe('[onboarding] test 20: which companies get a letter', () => {
     type(DETAILS.country, 'China');
     await press('Save');
     expect(question()).toBeNull();
+    expect(document.body).toHaveTextContent('letters go only to people-search sites again.');
+    expect(document.body).not.toHaveTextContent('asks whether to write to more again');
     expect(companies()).toHaveTextContent('Unlisted cannot write letters for this place yet.');
     expect(companies()).not.toHaveTextContent(/about \d/);
+  });
+
+  it('in a place without letters asks about the choice that was made, without a number', async () => {
+    const opened = await openSetUp(atTheMailbox());
+    type(DETAILS.country, 'China');
+    await press('Save');
+    await press(ALL, 'radio');
+    expect(question()).toBeInTheDocument();
+    expect(companies()).toHaveTextContent('can go to all companies on the list');
+    expect(companies()).not.toHaveTextContent('Once all companies are chosen');
+    expect(screen.queryByRole('button', { name: YES })).toBeNull();
+    await press('Yes, choose all');
+    await press(WORK, 'checkbox');
+    expect(companies()).toHaveTextContent('Later, companies that sell work contact details');
+    expect(companies()).not.toHaveTextContent(/about \d|once all companies are chosen/i);
+    expect(screen.queryByRole('button', { name: YES })).toBeNull();
+    await press('Yes, write to them too');
+    expect(choices(opened)).toMatchObject([
+      { startingSet: 'all', moreCompanies: { settings: ['startingSet'], companies: 0 } },
+      { workContacts: true, moreCompanies: { settings: ['workContacts'], companies: 0 } },
+    ]);
+  });
+
+  it('asks right under the choice that the question is about', async () => {
+    await openSetUp(atTheMailbox());
+    const isAfter = (one: HTMLElement, other: HTMLElement) =>
+      (one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    await press(ALL, 'radio');
+    const about = screen.getByRole('button', { name: YES });
+    expect([isAfter(radio(ALL), about), isAfter(about, work())]).toEqual([true, true]);
+    await press(WORK, 'checkbox');
+    expect(isAfter(work(), screen.getByRole('button', { name: 'Yes, write to them too' }))).toBe(
+      true,
+    );
+  });
+
+  it('[isolation-rule-1] never asks a helper who moves somebody, and says who can choose', async () => {
+    const pretend = atTheMailbox({ mayDo: 'manage', startingSet: 'all', workContacts: true });
+    const opened = await openSetUp(pretend);
+    type(DETAILS.country, 'Australia');
+    await press('Save');
+    expect(pretend.world.of(ZOE).person.startingSet).toBe('people-search');
+    expect(question()).toBeNull();
+    expect(document.body).toHaveTextContent(
+      'letters go only to people-search sites again. Only the owner of these requests can choose more.',
+    );
+    expect(document.body).not.toHaveTextContent('asks whether to write to more again');
+    expect(step('Which companies')).toHaveTextContent('Done');
+    expect(part('Start')).not.toHaveTextContent('Answer the question');
+    expect(choices(opened)).toEqual([]);
+  });
+
+  it('asks the server what is so when the answer got lost', async () => {
+    const pretend = atTheMailbox();
+    await openSetUp(pretend);
+    pretend.behave({ kind: 'loses-answer' }, 'saveChoices');
+    await press(ALL, 'radio');
+    await press(YES);
+    expect(companies()).toHaveTextContent('Saved.');
+    expect(within(companies()).queryByRole('alert')).toBeNull();
+    expect(radio(ALL)).toBeChecked();
+    // Now the server cannot be asked either.
+    pretend.behave({ kind: 'no-connection' }, 'person');
+    await press(FEW, 'radio');
+    expect(within(companies()).getByRole('alert')).toHaveTextContent(
+      'Unlisted does not know whether the choice was saved',
+    );
   });
 
   it('[isolation-rule-1] lets a helper go back to fewer, and nothing else', async () => {
