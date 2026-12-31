@@ -6,9 +6,11 @@ import type {
   JobEnd,
   JobFailure,
   JobId,
+  JobKind,
   JobRepository,
   JobStart,
   NewJob,
+  OpenJobs,
   PersonId,
   RunningJob,
   UntoldJob,
@@ -30,7 +32,7 @@ interface Entry {
  * (`packages/db/src/jobs`), but does not check that the person or account exists. Several runners can
  * share one, as processes share a database.
  */
-export class FakeJobRepository implements JobRepository {
+export class FakeJobRepository implements JobRepository, OpenJobs {
   private entries = new Map<JobId, Entry>();
   private lastSequence = 0;
 
@@ -82,6 +84,16 @@ export class FakeJobRepository implements JobRepository {
   find(personId: PersonId, jobId: JobId): Promise<Job | undefined> {
     const job = this.entries.get(jobId)?.job;
     return Promise.resolve(job?.personId === personId ? structuredClone(job) : undefined);
+  }
+
+  hasOpenJobs(personId: PersonId, kind?: JobKind): Promise<boolean> {
+    return Promise.resolve(
+      this.entriesOf(personId).some(
+        ({ job }) =>
+          (job.state === 'queued' || job.state === 'running') &&
+          (kind === undefined || job.kind === kind),
+      ),
+    );
   }
 
   claimNext({ mark, startedAt, except }: JobClaim): Promise<Job | undefined> {

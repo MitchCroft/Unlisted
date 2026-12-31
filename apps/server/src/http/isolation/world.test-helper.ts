@@ -2,7 +2,13 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase, type DatabaseOptions, type SqliteAppDatabase } from '@unlisted/db';
-import { FakeClock, FakePasswordHasher, FakeTimers, RecordingLogger } from '@unlisted/testing';
+import {
+  FakeClock,
+  FakeNameLookup,
+  FakePasswordHasher,
+  FakeTimers,
+  RecordingLogger,
+} from '@unlisted/testing';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../app.js';
 import {
@@ -176,6 +182,10 @@ async function openServer(
     folders,
     ids: new RandomUuidGenerator(),
     passwordHasher,
+    // A mailbox that somebody saves is looked up, and no test asks a real name server.
+    names: new FakeNameLookup()
+      .set('smtp.example.org', ['198.17.0.1'])
+      .set('imap.example.org', ['198.17.0.2']),
   });
   // A connection of its own, so that it sees everything, whatever the app says.
   const database = await openSqlite(folder);

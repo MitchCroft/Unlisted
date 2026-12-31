@@ -5,6 +5,7 @@ import type { Container } from './compose.js';
 import { installAccessGate } from './http/access/access-gate.js';
 import { errorReplies } from './http/errors.js';
 import { installSecurityHeaders } from './http/security-headers.js';
+import { installMailboxRoutes } from './mailbox/mailbox-routes.js';
 import { installPeopleRoutes } from './people/people-routes.js';
 import { installWebApp } from './web/serve-web-app.js';
 
@@ -32,6 +33,7 @@ export function buildApp(container: Container): FastifyInstance {
   }));
   installSignInRoutes(app, container);
   installPeopleRoutes(app, container);
+  installMailboxRoutes(app, container);
 
   installWebApp(app, container.webApp);
   return app;

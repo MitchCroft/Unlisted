@@ -18,7 +18,10 @@ import {
 import {
   FakeClock,
   FakeEventRepository,
+  FakeMailCheck,
+  FakeNameLookup,
   FakePersonFolders,
+  FakeReplyTextReader,
   FakeTimers,
   FakeUpstreamGateway,
   RecordingLogger,
@@ -83,6 +86,7 @@ async function world(settings: Environment = {}) {
     new RecordingLogger(),
   ];
   const folders = new FakePersonFolders(database.knownPeople);
+  const [mailCheck, reader] = [new FakeMailCheck(), new FakeReplyTextReader()];
   const config: AppConfig = {
     ...loadConfig({
       BASE_URL: 'http://localhost:3000',
@@ -98,6 +102,9 @@ async function world(settings: Environment = {}) {
     timers,
     logger,
     alwaysLogger: logger,
+    names: new FakeNameLookup()
+      .set('smtp.example.org', ['198.17.0.1'])
+      .set('imap.example.org', ['198.17.0.2']),
     showSetupCode: () => undefined,
     // As in the app, because the audit trail takes no others.
     ids: new RandomUuidGenerator(),
@@ -122,6 +129,7 @@ async function world(settings: Environment = {}) {
         readRecord: (id) => upstream.readRecord(id),
       } satisfies WritingGateway);
     },
+    createMailboxTester: () => ({ mailCheck, reader }),
     stopLimits: { requestsMs: 100, closeMs: 100 },
   };
   const start = async (): Promise<RunningServer> => {
@@ -164,6 +172,8 @@ async function world(settings: Environment = {}) {
     folders,
     holdUpstream,
     logger,
+    mailCheck,
+    reader,
     messages,
     parts,
     queue,

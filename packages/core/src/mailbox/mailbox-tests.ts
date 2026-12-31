@@ -7,6 +7,7 @@ import { checkMailSettings } from '../mail/mail-settings.js';
 import type { Clock } from '../ports/clock.js';
 import type { Logger } from '../ports/logger.js';
 import type { MailCheck } from '../ports/mail-check.js';
+import type { MailboxConnections } from '../ports/mailbox-connections.js';
 import type { PersonRepository } from '../ports/person-repository.js';
 import type { ReplyTextReader } from '../ports/reply-text-reader.js';
 import type { MailboxLogin, MailProblem } from '../ports/upstream.js';
@@ -51,7 +52,7 @@ interface Trouble {
  * A mailbox that does not work is a result and no failure of the job: the person looks at it on the page,
  * and nobody gets a message about it.
  */
-export class MailboxTests implements JobHandler {
+export class MailboxTests implements JobHandler, MailboxConnections {
   constructor(private readonly parts: MailboxTestsParts) {}
 
   async run({ id: jobId, personId, arguments: about }: Job, hold: JobHold): Promise<JobResult> {
@@ -89,7 +90,7 @@ export class MailboxTests implements JobHandler {
   }
 
   /**
-   * As `MailboxConnections.needsNewConnection`. Only a mailbox that has passed its test is used by a job, so
+   * Only a mailbox that has passed its test is used by a job, so
    * one that is not tested yet was saved since that job, and one that was tested after it began works again.
    */
   async needsNewConnection(personId: PersonId, jobStartedAt: Date | undefined): Promise<void> {

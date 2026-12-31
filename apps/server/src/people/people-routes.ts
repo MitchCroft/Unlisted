@@ -18,16 +18,19 @@ import {
   type SavedPerson,
 } from '@unlisted/core';
 import type { FastifyInstance, FastifyReply } from 'fastify';
+import { askToWait } from '../http/ask-to-wait.js';
 import { addRoute, refuse, withStatus } from '../http/shared-route.js';
 import type { DetailsHandOver } from './details-hand-over.js';
 import type { KnownPlaces } from './known-places.js';
 import type { PersonAnswers } from './person-answers.js';
+import type { SetUpEnd, SetUpEndResult } from './set-up-end.js';
 
 export interface PeopleRoutesDependencies {
   readonly people: People;
   readonly personAnswers: PersonAnswers;
   readonly places: KnownPlaces;
   readonly detailsHandOver: DetailsHandOver;
+  readonly setUpEnd: SetUpEnd;
 }
 
 /**
@@ -37,7 +40,7 @@ export interface PeopleRoutesDependencies {
  */
 export function installPeopleRoutes(
   app: FastifyInstance,
-  { people, personAnswers, places, detailsHandOver }: PeopleRoutesDependencies,
+  { people, personAnswers, places, detailsHandOver, setUpEnd }: PeopleRoutesDependencies,
 ): void {
   addRoute(app, ROUTES.places, () => Promise.resolve(places.answer));
 
@@ -112,6 +115,12 @@ export function installPeopleRoutes(
     return { consents: await personAnswers.consents(result.consents) };
   });
 
+  addRoute(app, ROUTES.finishSetUp, async ({ actor, personId, body, reply }) => {
+    const result = await setUpEnd.finish(actor, personId, body.byHand);
+    if (!result.ok && result.reason === 'too-often') return askToWait(reply, result.seconds);
+    return result.ok ? personAnswers.person(actor, result.person) : no(reply, result);
+  });
+
   const answer = async (actor: Actor, reply: FastifyReply, result: FoundPerson) =>
     result.ok ? personAnswers.person(actor, result.person) : no(reply, result);
 
@@ -170,7 +179,8 @@ type No =
   | Extract<FoundPerson, { readonly ok: false }>
   | Question
   | typeof UNKNOWN_PLACE
-  | { readonly ok: false; readonly reason: 'wording-changed' };
+  | { readonly ok: false; readonly reason: 'wording-changed' }
+  | Exclude<SetUpEndResult, { readonly ok: true } | { readonly reason: 'too-often' }>;
 
 const NOTHING = {} as const;
 
@@ -189,6 +199,20 @@ function no(reply: FastifyReply, result: No): FastifyReply {
         statusCode: 403,
         message: 'Only the owner of this person may do this',
         reason: 'only-the-owner',
+        details: NOTHING,
+      });
+    case 'no-consent':
+      return refuse(reply, {
+        statusCode: 409,
+        message: 'Nobody has agreed yet that letters are sent for this person',
+        reason: 'no-consent',
+        details: NOTHING,
+      });
+    case 'set-up-not-finished':
+      return refuse(reply, {
+        statusCode: 409,
+        message: 'The mailbox has not passed its test yet. Test it, or choose to send by hand',
+        reason: 'set-up-not-finished',
         details: NOTHING,
       });
     case 'unreadable':
