@@ -1,9 +1,13 @@
 import { fileURLToPath } from 'node:url';
-import { stubUpstreamGateway } from '@unlisted/upstream-adapter';
-import { openDatabase } from '@unlisted/db';
 import { NodeTimers } from '@unlisted/jobs';
 import packageJson from '../package.json' with { type: 'json' };
-import { findJobLimitsHere, RandomUuidGenerator, SystemClock } from './compose.js';
+import {
+  findJobLimitsHere,
+  jobAdaptersFor,
+  openRepositories,
+  RandomUuidGenerator,
+  SystemClock,
+} from './compose.js';
 import { loadConfig } from './config.js';
 import { ConsoleLogger } from './infrastructure/console-logger.js';
 import { placesInCode } from './infrastructure/places-in-code.js';
@@ -39,10 +43,10 @@ async function main(): Promise<void> {
     timers: new NodeTimers(),
     logger,
     ids: new RandomUuidGenerator(),
-    upstream: stubUpstreamGateway(),
     appVersion: packageJson.version,
-    openDatabase,
+    openDatabase: openRepositories,
     findJobLimits: findJobLimitsHere,
+    ...jobAdaptersFor(config),
     webApp: await readWebApp(WEB_APP, logger),
   });
 }

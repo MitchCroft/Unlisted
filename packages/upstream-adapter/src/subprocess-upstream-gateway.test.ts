@@ -19,7 +19,6 @@ import {
 } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EVERY_JOB, EVERY_METHOD } from './gateway/every-method.test-helper.js';
-import { stubUpstreamGateway } from './gateway/stub.js';
 import type { JobEnvironmentInput } from './job-environment.js';
 import { UpstreamMcpError, type ToolArguments, type ToolResult } from './mcp/index.js';
 import { fixtureText } from './state/fixtures.test-helper.js';
@@ -389,11 +388,5 @@ describe('[state-contract] readRecord', () => {
     await expect(gateway().readRecord(person)).rejects.toMatchObject({
       problem: 'unreadable-record',
     });
-  });
-});
-
-describe('[isolation-rule-1] the stub that the server has until the gateway is wired in', () => {
-  it.each(EVERY_METHOD)('refuses %s', async (_method, call) => {
-    await expect(call(stubUpstreamGateway(), person)).rejects.toThrow('not implemented yet');
   });
 });

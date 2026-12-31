@@ -1,0 +1,312 @@
+import { once } from 'node:events';
+import { connect } from 'node:net';
+import {
+  asAccountId,
+  asJobId,
+  asPersonId,
+  JOB_KINDS,
+  PersonFolderError,
+  type Actor,
+  type JobKind,
+  type PersonId,
+} from '@unlisted/core';
+import {
+  FakeClock,
+  FakePersonFolders,
+  FakeTimers,
+  FakeUpstreamGateway,
+  RecordingLogger,
+  SequentialIdGenerator,
+} from '@unlisted/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as App from './app.js';
+import type { OpenRepositories } from './compose.js';
+import { loadConfig, type AppConfig, type Environment } from './config.js';
+import { fakeRepositories } from './fake-repositories.test-helper.js';
+import type { WritingGateway } from './worker/writing-gateway.js';
+import { startServer, type RunningServer, type ServerParts } from './start-server.js';
+
+/** All data is synthetic. */
+const owner: Actor = { accountId: asAccountId('account-owner'), role: 'user' };
+const ann = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
+const POLL_MS = 2_000;
+
+/** Is called when the web framework closes. */
+const onClose = vi.hoisted(() => vi.fn<() => Promise<void>>());
+vi.mock('./app.js', async (importOriginal) => {
+  const real = await importOriginal<typeof App>();
+  const buildApp: typeof real.buildApp = (container) => {
+    const app = real.buildApp(container);
+    app.addHook('onClose', () => onClose());
+    return app;
+  };
+  return { ...real, buildApp };
+});
+beforeEach(() => {
+  onClose.mockReset().mockResolvedValue();
+});
+
+const undo: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const step of undo.splice(0)) await step();
+});
+
+/** Ann, whose folder is not there yet, and everything around the server in memory. */
+async function world(settings: Environment = {}) {
+  const steps: string[] = [];
+  const database: OpenRepositories = fakeRepositories(() => {
+    steps.push('the database is closed');
+    return Promise.resolve();
+  });
+  await database.people.add({
+    id: ann,
+    owner: owner.accountId,
+    displayName: 'Ann',
+    startingSet: 'all',
+    workContacts: false,
+    reviewMode: 'every_batch',
+    profile: { name: 'Ann', email: 'ann@example.org', place: 'uk' },
+    consent: undefined,
+  });
+  const [upstream, timers, logger] = [
+    new FakeUpstreamGateway(),
+    new FakeTimers(),
+    new RecordingLogger(),
+  ];
+  const folders = new FakePersonFolders(database.knownPeople);
+  const config: AppConfig = {
+    ...loadConfig({
+      BASE_URL: 'http://localhost:3000',
+      DATA_ROOT: '/made-up-folder',
+      SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
+      ...settings,
+    }),
+    // Any free port. Only tests can ask for that: the setting does not take it.
+    port: 0,
+  };
+  const parts: ServerParts = {
+    clock: new FakeClock(),
+    timers,
+    logger,
+    ids: new SequentialIdGenerator(),
+    appVersion: '0.0.0-test',
+    openDatabase: () => Promise.resolve(database),
+    findJobLimits: () => Promise.resolve({ kind: 'full' }),
+    createFolders: () => folders,
+    createGateway: ({ runs }) => {
+      /** Tells of each call, as the real one does, so that the check of the records knows what is left. */
+      const telling = async <T>(personId: PersonId, call: () => Promise<T>): Promise<T> => {
+        runs.starts(personId, (await upstream.readRecord(personId)).fingerprint);
+        try {
+          return await call();
+        } finally {
+          runs.ended(personId, await upstream.readRecord(personId));
+        }
+      };
+      // With all the other methods too, so that a job that sends would be noticed here.
+      return Object.assign(Object.create(upstream) as FakeUpstreamGateway, {
+        setProfile: (id, ...rest) => telling(id, () => upstream.setProfile(id, ...rest)),
+        prepare: (id, ...rest) => telling(id, () => upstream.prepare(id, ...rest)),
+        readRecord: (id) => upstream.readRecord(id),
+      } satisfies WritingGateway);
+    },
+    stopLimits: { requestsMs: 100, closeMs: 100 },
+  };
+  const start = async (): Promise<RunningServer> => {
+    const server = await startServer(config, parts);
+    let stopped: Promise<void> | undefined;
+    const stop = () => (stopped ??= server.stop());
+    undo.push(() => stop().catch(() => undefined));
+    return { ...server, stop };
+  };
+  let queued = 0;
+  /** Goes past the limits for a request. */
+  const queue = async (kind: JobKind, personId: PersonId = ann) => {
+    const id = asJobId(`job-${String((queued += 1))}`);
+    const [requestedBy, createdAt] = [owner.accountId, new Date(queued)];
+    await database.jobRepository.add({ id, personId, kind, arguments: {}, requestedBy, createdAt });
+    return async () => (await database.jobRepository.find(personId, id))?.state;
+  };
+  /** A job of Ann that stays in upstream until it is told to stop, and then as long as a test wants. */
+  const holdUpstream = () => {
+    let begun: () => void = () => undefined;
+    let end: () => void = () => undefined;
+    const hasBegun = new Promise<void>((resolve) => (begun = resolve));
+    const mayEnd = new Promise<void>((resolve) => (end = resolve));
+    upstream.whileRunning = async () => {
+      begun();
+      await mayEnd;
+      steps.push('the job has ended');
+    };
+    return { hasBegun, end };
+  };
+  return {
+    config,
+    database,
+    folders,
+    holdUpstream,
+    logger,
+    parts,
+    queue,
+    start,
+    steps,
+    timers,
+    upstream,
+  };
+}
+
+describe('[job-cycle] the server does the jobs in the queue', () => {
+  it('makes the missing folders first, and then does what waits', async () => {
+    const { queue, start, timers, upstream, folders } = await world();
+    const stateOf = await queue('prepare');
+    await start();
+    await timers.advance(0);
+    expect(await stateOf()).toBe('done');
+    expect(upstream.calls.map(({ method }) => method)).toEqual(
+      expect.arrayContaining(['setProfile', 'prepare']),
+    );
+    await expect(folders.open(ann)).resolves.toContain(ann);
+  });
+
+  it('does a job that a request has started, once', async () => {
+    const { start, timers, upstream } = await world();
+    const { container } = await start();
+    expect(await container.jobStarts.add(owner, ann, 'prepare')).toMatchObject({ queued: true });
+    await timers.advance(3 * POLL_MS);
+    expect(upstream.calls.filter(({ method }) => method === 'prepare')).toHaveLength(1);
+  });
+
+  // The approved limit of this version: it writes letters and sends none.
+  it.each<Environment>([{}, { JOB_ISOLATION: 'weaker' }, { LOG_LEVEL: 'debug' }])(
+    'sends no letter and reads no mail, whatever waits and is set: %j',
+    async (settings) => {
+      const { queue, start, timers, upstream } = await world(settings);
+      const states = new Map<JobKind, () => Promise<string | undefined>>();
+      for (const kind of JOB_KINDS) states.set(kind, await queue(kind));
+      await start();
+      await timers.advance(JOB_KINDS.length * POLL_MS);
+      for (const [kind, stateOf] of states) {
+        const isWriting = kind === 'prepare' || kind === 'update_profile';
+        expect([kind, await stateOf()]).toEqual([kind, isWriting ? 'done' : 'failed']);
+      }
+      const called = new Set(upstream.calls.map(({ method }) => method));
+      expect([...called].sort()).toEqual(['prepare', 'readRecord', 'setProfile']);
+      expect(upstream.delivered).toEqual([]);
+    },
+  );
+
+  it('starts no job for somebody whose record was changed since the last one', async () => {
+    const { queue, start, timers, upstream, logger } = await world();
+    await queue('update_profile');
+    await start();
+    await timers.advance(0);
+    const record = { ...(await upstream.readRecord(ann)), fingerprint: 'made-up' };
+    vi.spyOn(upstream, 'readRecord').mockResolvedValue(record);
+    const stateOf = await queue('prepare');
+    await timers.advance(POLL_MS);
+    expect(await stateOf()).toBe('failed');
+    expect(upstream.calls.map(({ method }) => method)).not.toContain('prepare');
+    expect(logger.entries.map(({ message }) => message)).toContainEqual(
+      expect.stringMatching(/^No job starts for a person/),
+    );
+  });
+});
+
+describe('[job-cycle] a start without jobs', () => {
+  it('answers requests when the folders of the people are gone, and says so', async () => {
+    const { folders, queue, start, timers, upstream, logger } = await world();
+    const stateOf = await queue('prepare');
+    vi.spyOn(folders, 'setUp').mockRejectedValue(
+      new PersonFolderError('no-data', 'The folders are not there', 'everybody'),
+    );
+    const { address } = await start();
+    await timers.advance(5 * POLL_MS);
+    expect((await fetch(`${address}/healthz`)).status).toBe(200);
+    expect(await stateOf()).toBe('queued');
+    expect(upstream.calls).toEqual([]);
+    expect(logger.entries).toContainEqual(
+      expect.objectContaining({
+        level: 'error',
+        fields: expect.objectContaining({ problemCode: 'DISK-02' }) as unknown,
+      }),
+    );
+  });
+
+  it.each(['listen', 'the folders'])('starts no job when the start fails: %s', async (what) => {
+    const { config, database, parts, queue, steps, timers, upstream } = await world();
+    const stateOf = await queue('prepare');
+    if (what === 'the folders') {
+      vi.spyOn(database.people, 'listWithoutFolder').mockRejectedValue(new Error('No answer'));
+    }
+    const listenAddress = what === 'listen' ? '192.0.2.1' : config.listenAddress;
+    await expect(startServer({ ...config, listenAddress }, parts)).rejects.toThrow();
+    await timers.advance(5 * POLL_MS);
+    expect(await stateOf()).toBe('queued');
+    expect(upstream.calls).toEqual([]);
+    expect(steps).toEqual(['the database is closed']);
+    expect(timers.count).toBe(0);
+  });
+});
+
+describe('[job-cycle] a stop with a job that runs', () => {
+  it('tells it to stop at once, and closes the database only when it has ended', async () => {
+    const { holdUpstream, queue, start, steps, timers, upstream } = await world();
+    const setProfile = vi.spyOn(upstream, 'setProfile');
+    const [stateOf, waits] = [await queue('update_profile'), await queue('prepare')];
+    const held = holdUpstream();
+    const server = await start();
+    await held.hasBegun;
+    // A request that has not finished either. The job does not wait for its end.
+    const socket = connect(Number(new URL(server.address).port), '127.0.0.1');
+    socket.on('error', () => undefined);
+    undo.push(() => Promise.resolve(socket.destroy()));
+    await once(socket, 'connect');
+    socket.write('POST /healthz HTTP/1.1\r\n');
+    await fetch(`${server.address}/healthz`);
+
+    const stopped = server.stop();
+    expect(setProfile.mock.calls[0]?.[2].aborted).toBe(true);
+    await timers.advance(0);
+    // Its connections are cut after 0.1 seconds.
+    await once(socket, 'close');
+    expect(steps).toEqual([]);
+    held.end();
+    await stopped;
+    expect(steps).toEqual(['the job has ended', 'the database is closed']);
+    expect([await stateOf(), await waits()]).toEqual(['failed', 'queued']);
+  });
+
+  it('waits for the job also when the rest of the server does not close', async () => {
+    const { holdUpstream, queue, start, steps } = await world();
+    await queue('update_profile');
+    const held = holdUpstream();
+    onClose.mockRejectedValue(new Error('made-up'));
+    const server = await start();
+    await held.hasBegun;
+    const stopped = server.stop().catch((error: unknown) => error);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(steps).toEqual([]);
+    held.end();
+    expect(await stopped).toMatchObject({ problemCode: 'APP-02' });
+    expect(steps).toEqual(['the job has ended', 'the database is closed']);
+  });
+
+  it('goes on after 6.5 seconds without the job', async () => {
+    const { holdUpstream, queue, start, steps, timers, logger } = await world();
+    await queue('update_profile');
+    const held = holdUpstream();
+    const server = await start();
+    await held.hasBegun;
+    const stopped = server.stop();
+    await timers.advance(6_499);
+    expect(steps).toEqual([]);
+    await timers.advance(1);
+    await stopped;
+    expect(steps).toEqual(['the database is closed']);
+    expect(logger.entries.map(({ message }) => message)).toContainEqual(
+      expect.stringMatching(/^A job has not ended in time/),
+    );
+    held.end();
+  });
+});

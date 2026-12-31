@@ -3,6 +3,7 @@ export * from './fake-access-repository.js';
 export * from './fake-allowed-mail-servers.js';
 export * from './fake-audit-repository.js';
 export * from './fake-credential-repository.js';
+export * from './fake-folder-details.js';
 export * from './fake-job-repository.js';
 export * from './fake-mail-check.js';
 export * from './fake-name-lookup.js';

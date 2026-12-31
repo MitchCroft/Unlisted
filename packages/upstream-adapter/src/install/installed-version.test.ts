@@ -372,6 +372,7 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
         failure: 'not-finished',
         reason:
           'Upstream was not started, because something is wrong with its installation: fuck_data_brokers/replies.py is not the file that was installed. Install it again, into an empty folder',
+        problemCode: 'JOB-05',
       });
     });
 

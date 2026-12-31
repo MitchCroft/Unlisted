@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import {
   FakeAccessRepository,
   FakeClock,
-  FakeUpstreamGateway,
+  FakeJobRepository,
   RecordingLogger,
   SequentialIdGenerator,
 } from '@unlisted/testing';
@@ -63,7 +63,7 @@ async function start(): Promise<FastifyInstance> {
       clock: new FakeClock(new Date('2026-12-31T01:02:03Z')),
       logger,
       ids: new SequentialIdGenerator(),
-      upstream: new FakeUpstreamGateway(),
+      jobRepository: new FakeJobRepository(),
       accessRepository: new FakeAccessRepository(),
       ...(webApp && { webApp }),
     }),

@@ -8,15 +8,18 @@ import { fileURLToPath } from 'node:url';
 import type * as Core from '@unlisted/core';
 import type * as UpstreamAdapter from '@unlisted/upstream-adapter';
 import type { SandboxCheck } from '@unlisted/upstream-adapter';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ServerParts } from './start-server.js';
 
 /** All data is synthetic. */
 const SECRET_KEY = Buffer.alloc(32, 7).toString('base64');
 const port = await freePort();
+/** Has the folders of the people, of which there are none. */
+const dataRoot = await mkdtemp(join(tmpdir(), 'unlisted-main-'));
+afterAll(() => rm(dataRoot, { recursive: true, force: true }));
 const settings = {
   BASE_URL: 'http://localhost:3000',
-  DATA_ROOT: '/made-up-folder',
+  DATA_ROOT: dataRoot,
   SECRET_KEY,
   DATABASE_URL: 'sqlite::memory:',
   PORT: String(port),

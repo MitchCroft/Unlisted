@@ -78,6 +78,13 @@
       "when": 1798688639551,
       "tag": "0010_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798705184258,
+      "tag": "0011_folder_details",
+      "breakpoints": true
     }
   ]
 }

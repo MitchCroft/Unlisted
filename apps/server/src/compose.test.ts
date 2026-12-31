@@ -3,8 +3,8 @@ import {
   FakeAccessRepository,
   FakeAllowedMailServers,
   FakeClock,
+  FakeJobRepository,
   FakeNameLookup,
-  FakeUpstreamGateway,
   RecordingLogger,
   SequentialIdGenerator,
 } from '@unlisted/testing';
@@ -21,7 +21,7 @@ const adapters = {
   clock: new FakeClock(),
   logger: new RecordingLogger(),
   ids: new SequentialIdGenerator(),
-  upstream: new FakeUpstreamGateway(),
+  jobRepository: new FakeJobRepository(),
   accessRepository: new FakeAccessRepository(),
   names: new FakeNameLookup().set('mail.home', ['192.168.1.10']),
 } satisfies Adapters;

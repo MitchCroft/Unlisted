@@ -16,6 +16,7 @@ import {
   FakeClock,
   FakeJobRepository,
   FakeMailCheck,
+  FakeFolderDetails,
   FakeOpenJobs,
   FakeRequestRepository,
   FakeTimers,
@@ -181,6 +182,7 @@ describe.skipIf(upstreamDirectory === undefined)(
         readModel,
         jobs: new FakeOpenJobs(),
         runs,
+        folderDetails: new FakeFolderDetails(),
         logger,
       });
       let number = 0;

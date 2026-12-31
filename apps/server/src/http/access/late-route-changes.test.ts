@@ -4,7 +4,8 @@ import { asAccountId, asPersonId, type Actor } from '@unlisted/core';
 import {
   FakeAccessRepository,
   FakeClock,
-  FakeUpstreamGateway,
+  FakeJobRepository,
+  FakeTimers,
   RecordingLogger,
   SequentialIdGenerator,
 } from '@unlisted/testing';
@@ -36,7 +37,8 @@ function setup() {
     clock: new FakeClock(new Date('2026-12-29T01:02:03Z')),
     logger: new RecordingLogger(),
     ids: new SequentialIdGenerator(),
-    upstream: new FakeUpstreamGateway(),
+    timers: new FakeTimers(),
+    jobRepository: new FakeJobRepository(),
     accessRepository: new FakeAccessRepository().addPerson(asPersonId(PERSON), owner.accountId),
     actorSource: {
       actorFor: ({ headers }) =>

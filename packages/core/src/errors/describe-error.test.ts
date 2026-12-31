@@ -63,6 +63,16 @@ describe('[logging] what the log may know about an error', () => {
       { error: 'UpstreamError', failure: 'unreadable-record', reason: 'The record is damaged' },
     ],
     [
+      'names the code of a problem with upstream that somebody can solve',
+      new UpstreamError('no-sandbox', 'The job was not started', 'JOB-01'),
+      {
+        error: 'UpstreamError',
+        failure: 'no-sandbox',
+        reason: 'The job was not started',
+        problemCode: 'JOB-01',
+      },
+    ],
+    [
       'takes the words of the app about a call that was not made',
       new RecordReplacedError(),
       {

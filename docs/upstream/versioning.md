@@ -15,10 +15,10 @@ npx tsx packages/upstream-adapter/src/install/cli.ts requirement > upstream-requ
 pip install --require-hashes --only-binary :all: --no-deps --no-compile --target <package folder> -r upstream-requirements.txt
 ```
 
-pip refuses a file whose hash differs. `--no-compile` leaves out the compiled files, which no job uses ([below](#a-damaged-or-mixed-installation)). The app needs two paths, and both have to be absolute:
+pip refuses a file whose hash differs. `--no-compile` leaves out the compiled files, which no job uses ([below](#a-damaged-or-mixed-installation)). The app needs two paths, and both have to be absolute. Two settings name them:
 
-- **The package folder**, which holds `fuck_data_brokers` and its `.dist-info`. That is the `--target` above, or the `site-packages` of a virtual environment. Give `PackageFolderVersionReader` and the sandbox the same folder, so that the version that was checked is the one that runs. A job can read everything in it, so nothing else should be there.
-- **The system's own Python**, such as `/usr/bin/python3`, and not the one of a virtual environment. The launcher starts it with nothing but its standard library, limits it, and only then lets it load the package folder.
+- **The package folder** (`UPSTREAM_FOLDER`, `/opt/unlisted/upstream` if it is not set), which holds `fuck_data_brokers` and its `.dist-info`. That is the `--target` above, or the `site-packages` of a virtual environment. The version is read from this folder, and jobs load the package from it, so the version that was checked is the one that runs. A job can read everything in it, so nothing else should be there.
+- **The system's own Python** (`JOB_PYTHON`, `/usr/bin/python3` if it is not set), and not the one of a virtual environment. The launcher starts it with nothing but its standard library, limits it, and only then lets it load the package folder.
 
 **Start with an empty folder each time.** pip leaves an older version in a `--target` folder and says all the same that it has installed the new one. The app refuses such a folder.
 
