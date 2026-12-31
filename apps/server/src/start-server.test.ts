@@ -228,10 +228,11 @@ describe('[isolation-rule-5] the start says what limits the jobs', () => {
   async function startOn(
     found: JobLimits,
     jobIsolation: AppConfig['jobIsolation'],
+    isContainer = false,
   ): Promise<{ status: number; entry: unknown }> {
     const asked: unknown[] = [];
     const server = await start(
-      { ...configFor('sqlite::memory:'), jobIsolation },
+      { ...configFor('sqlite::memory:'), jobIsolation, isContainer },
       {
         ...parts(),
         findJobLimits: ({ jobIsolation, jobPython }) => {
@@ -307,6 +308,34 @@ describe('[isolation-rule-5] the start says what limits the jobs', () => {
         },
       });
     }
+  });
+
+  it('does not start in the container when a job could read the key, and leaves nothing open', async () => {
+    let closed = 0;
+    const error = await failedStart(
+      { ...configFor('sqlite::memory:'), jobIsolation: 'weaker', isContainer: true },
+      {
+        ...parts(() =>
+          Promise.resolve(
+            fakeRepositories(() => {
+              closed += 1;
+              return Promise.resolve();
+            }),
+          ),
+        ),
+        findJobLimits: () => Promise.resolve({ kind: 'weaker', reason, isKeyOpen: true }),
+      },
+    );
+    expect(error).toMatchObject({ problemCode: 'START-31' });
+    expect(closed).toBe(1);
+  });
+
+  it('starts in the container with weaker protection when the key is out of reach', async () => {
+    const found = { kind: 'weaker', reason, isKeyOpen: false } as const;
+    expect(await startOn(found, 'weaker', true)).toMatchObject({
+      status: 200,
+      entry: { level: 'warn', fields: { problemCode: 'JOB-03' } },
+    });
   });
 
   it('says that the limits on ports are missing, with the page to read', async () => {

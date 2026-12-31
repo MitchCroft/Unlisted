@@ -18,8 +18,8 @@ afterEach(async () => {
   await rm(folder, { recursive: true, force: true });
 });
 
-const line = (path: string, type = 'ext4') =>
-  `613 595 254:1 /volumes/one ${path} rw,relatime master:1 - ${type} /dev/vda1 rw`;
+const line = (path: string, type = 'ext4', root = '/volumes/one') =>
+  `613 595 254:1 ${root} ${path} rw,relatime master:1 - ${type} /dev/vda1 rw`;
 const ROOT = line('/', 'overlay');
 
 interface Setting {
@@ -75,6 +75,32 @@ describe('[deployment] the container starts only if its data outlives it', () =>
       );
     },
   );
+
+  // Docker and Podman give a volume without a name 64 letters and digits as one.
+  const NO_NAME = '0123456789abcdef'.repeat(4);
+
+  it.each([
+    `/var/lib/docker/volumes/${NO_NAME}/_data`,
+    `/docker/volumes/${NO_NAME}/_data/below`,
+    `/home/somebody/.local/share/containers/storage/volumes/${NO_NAME}/_data`,
+  ])('does not start on a volume that nobody has given a name: %s', async (root) => {
+    const mounts = [line(join(folder, 'data'), 'ext4', root)];
+    expect(await refusal(mounts)).toMatch(
+      /^The folder in DATA_ROOT is on a volume without a name.* Give the volume a name/,
+    );
+  });
+
+  it.each([
+    '/var/lib/docker/volumes/unlisted_data/_data',
+    // A folder of the computer, and names that only look a little like it.
+    `/srv/${NO_NAME}`,
+    `/srv/volumes/${NO_NAME}`,
+    `/var/lib/docker/volumes/${NO_NAME}0/_data`,
+    `/var/lib/docker/volumes/${NO_NAME.slice(1)}/_data`,
+    `/var/lib/docker/volumes/a${NO_NAME}/_data`,
+  ])('starts on a volume with a name, and on a folder: %s', async (root) => {
+    expect(await refusal([line(join(folder, 'data'), 'ext4', root)])).toBeUndefined();
+  });
 
   it('goes by the last of two that are mounted at the same place', async () => {
     const data = join(folder, 'data');
