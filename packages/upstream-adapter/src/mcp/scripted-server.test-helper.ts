@@ -4,7 +4,7 @@ import type { SandboxCommand } from '../sandbox/index.js';
 /**
  * A stand-in for upstream's MCP server: a Node script that answers like it, one JSON line per
  * message, and has a "tool" for each way a server can misbehave. The shape of the answers was
- * copied from upstream 1.0.0.post202612281558; live-upstream.test.ts runs the real one.
+ * copied from upstream 1.0.0.post202612301158; live-upstream.test.ts runs the real one.
  */
 const SCRIPT = String.raw`
 const write = (message) => process.stdout.write(JSON.stringify(message) + '\n');

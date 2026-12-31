@@ -241,7 +241,11 @@ describe.skipIf(!machine?.landlock)(
       ['450 4.7.0 marker: try again later', { problem: 'refused-for-now' }],
       ['252 2.0.0 marker', { problem: 'addresses-refused', code: 252 }],
       ['354 marker', { problem: 'sender-not-checked' }],
-      ['553 5.7.1 marker: Sender address rejected', { problem: 'sender-refused' }],
+      ['553 5.7.1 marker: Sender address rejected', { problem: 'sender-refused', refused: [] }],
+      ['553 marker: Sender address rejected', { problem: 'sender-refused', refused: [] }],
+      ['550 #5.7.1 marker', { problem: 'sender-refused', refused: [] }],
+      ['550 5.1.7 marker', { problem: 'sender-refused', refused: [] }],
+      ['550 5.7.1 marker: User unknown', { problem: 'addresses-refused', refused: TO.slice(0, 5) }],
     ] as const)('understands "%s"', async (words, means) => {
       const answer = await ask(await serverWith({ recipientAnswer: () => words }));
       expect(answer).toMatchObject(means);

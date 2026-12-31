@@ -106,7 +106,7 @@ describe
         },
       );
 
-      it('take the same answers for a limit and for a full mailbox', async () => {
+      it('take the same answers for a limit, for a full mailbox and for a refusal by the rules of the server', async () => {
         const words = [
           '5.7.1 marker',
           '4.7.0 marker',
@@ -131,6 +131,31 @@ describe
           `${'marker '.repeat(60)}limit`,
           'd\u00e9passement: LIMIT',
           '',
+          'Sender address rejected: not owned by user',
+          'Sender verify failed',
+          'Sender denied',
+          'sender ok, recipient unknown',
+          'Relay access denied',
+          'relaying denied',
+          'we do not relay',
+          'You may not send as this sender',
+          '5.1.7 marker',
+          '5.1.8 marker',
+          '5.1.1 marker',
+          '5.1.10 marker',
+          '#5.7.1 marker',
+          '5.7.1 marker: User unknown',
+          '5.7.1 Relay access denied: user unknown',
+          '5.7.1 No such user here',
+          '5.7.1 mailbox unavailable',
+          '5.7.1 recipient does not exist',
+          '5.7.1 Recipient address rejected: Access denied',
+          '5.7.26 unauthenticated',
+          'marker 5.7.1',
+          'marker\n  5.7.1 marker',
+          `${'marker '.repeat(60)}5.7.1`,
+          `${'marker '.repeat(60)}Relay access denied`,
+          `5.7.1 ${'marker '.repeat(60)}user unknown`,
         ];
         const answers = [250, 251, 354, 421, 450, 499, 500, 550, 552, 600].flatMap((code) =>
           words.map((text) => [code, text] as const),
@@ -144,13 +169,13 @@ differ, seen = [], set()
 for code, text in json.loads(${JSON.stringify(JSON.stringify(answers))}):
     answer = (code, text.encode())
     ours = check.in_numbers(*answer)
-    full, limit = outbound.mailbox_full(answer), outbound.sending_limit(answer)
-    seen.add((full, limit))
-    if (ours['full'], ours['limit']) != (full, limit):
+    theirs = (outbound.mailbox_full(answer), outbound.sending_limit(answer), outbound.not_the_address(answer))
+    seen.add(theirs)
+    if (ours['full'], ours['limit'], ours['by_rules']) != theirs:
         differ.append([code, text])
 print(json.dumps({'differ': differ, 'seen': len(seen)}))
 `);
-        expect(told).toEqual({ differ: [], seen: 3 });
+        expect(told).toEqual({ differ: [], seen: 4 });
       });
 
       // It waits a minute for each answer, which is too long for a test, so the connection is made up.
