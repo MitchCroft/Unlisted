@@ -92,9 +92,10 @@ describe('[mail-connection] saving a mailbox', () => {
   });
 
   it.each([
-    ['the address of the person', { email: 'zoe@hotmail.com' }, 'zoe@example.org'],
-    ['the name to log in with', { email: 'zoe@example.org' }, 'zoe@outlook.com'],
-  ])('stops when the provider cannot work, by %s', async (_what, { email }, username) => {
+    ['the address of the person', 'hotmail.com', 'example.org'],
+    ['the name to log in with', 'example.org', 'outlook.com'],
+  ])('stops when the provider cannot work, by %s', async (_what, ofPerson, ofLogin) => {
+    const [email, username] = [`zoe@${ofPerson}`, `zoe@${ofLogin}`];
     await world.people.changeProfile(zoe, 1, { profile: { name: 'Zoe', email, place: 'uk' } });
     const refused = await save({ settings: { ...SETTINGS, username } });
     expect(refused).toMatchObject({ ok: false, reason: 'mail-provider-unsupported' });

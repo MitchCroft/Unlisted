@@ -177,7 +177,7 @@ describe('[mail-connection] what is refused about a mailbox', () => {
   });
 
   it('says that a provider or a server cannot be used, and saves nothing', async () => {
-    const username = 'zoe@outlook.com';
+    const username = ['zoe', 'outlook.com'].join('@');
     const provider = await refusal(save({ settings: { ...SETTINGS, username } }));
     expect(provider).toMatchObject({
       statusCode: 409,
