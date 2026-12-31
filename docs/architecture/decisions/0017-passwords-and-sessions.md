@@ -9,11 +9,11 @@
 **argon2id with 64 MiB of memory, 3 passes and one thread,** a salt of 16 random bytes for each password, and a hash of 32 bytes. This is the second choice of RFC 9106, for when 2 GiB are too much, but with one thread and not four, so that one sign-in does not take four processors from everything else. OWASP asks for at least 19 MiB and 2 passes. Measured on a busy server: about 0.2 seconds for each. An estimate for a small computer at home: up to a second.
 
 - The package is `@node-rs/argon2`. It is prebuilt for the systems that the app runs on, also for ARM and Alpine, so nothing is compiled during an installation.
-- Two are worked out at once, which takes 128 MiB. Fifty more can wait. Whoever comes after that is asked to try again in a few seconds.
+- Two are worked out at once, which takes 128 MiB. Fifty more can wait. Whoever comes after that is asked to try again in a few seconds, which counts as nobody's failed try. The log says so once an hour at most. **Strangers can keep the queue full,** and then nobody new gets in: three visitors for a moment, and for longer about a hundred on a slow computer and several hundred on a fast one. Whoever is signed in goes on.
 - What is stored names its settings, so a password from before a change of them still works. **If the settings are raised one day, hashes have to be made anew when somebody signs in.** Until then, a sign-in with an older hash takes less time than one with an address that nobody has, and that would tell who has an account.
 - There is no extra secret in front of the hash ("pepper"). It would protect a stolen database only if the key was not stolen with it, and a lost key would lock everybody out.
 
-**At least 12 characters and at most 256, and no other rule.** Length is what makes a password hard to guess. Rules about capitals and digits lead people to the same few patterns. The app does not look a password up in a list of known ones: such a list would have to come with the app, or the app would have to ask somebody on the internet.
+**At least 12 characters and at most 256, and no other rule.** Length is what makes a password hard to guess. Rules about capitals and digits lead people to the same few patterns. The app does not look a password up in a list of known ones: such a list would have to come with the app, or the app would have to ask somebody on the internet. A short list of its own is suggested in #450.
 
 **People sign in with their email address.** Capitals and spaces around it do not matter. Only `local_login` makes it unique: the address in `account` never says whose account it is, because a sign-in service can bring the same one.
 
@@ -29,11 +29,12 @@ A wrong password, an address that nobody has and a disabled account give the sam
 | Any addresses, by one visitor                                      | 20                   | 45 seconds          |
 | One address, by all visitors who have not signed in with it before | 50                   | 18 seconds          |
 
-- **Nobody is ever locked out for good.** That is what a stranger could do to somebody else. A wait takes 3 minutes at most, and trying on does not make it longer. A right password does not count.
-- **What a stranger does keeps only the stranger waiting,** except when both come from the same address, such as from the same home.
-- **The third limit** is for guessing from very many places. It does not count for somebody who has signed in from where they are in the last 30 days. Others have to wait while such an attack goes on. Open sessions go on in any case.
+- **Nobody is ever locked out for good.** That is what a stranger could do to somebody else. Once the guessing stops, there is a try again after 3 minutes at most, and trying on does not make a wait longer. A right password does not count.
+- **One visitor** is an IPv4 address, or all IPv6 addresses that begin with the same 56 bits, which is what a home usually gets. A connection with more than that still counts as several: one with 48 bits is up to 256 visitors. To count by 48 bits would put up to 65,536 homes together where a provider gives each of them less.
+- **What one stranger does keeps only that stranger waiting,** except when both count as the same visitor, such as in the same home, or behind one address that a provider shares between its customers.
+- **The third limit** stops guessing at one person's password from many places. **Its price: strangers at about a dozen places are enough to use it up,** and one connection with very many IPv6 addresses can be that many. For as long as they go on, that person is told to wait each time they sign in from somewhere new, also with the right password. It does not count for somebody who has signed in from where they are in the last 30 days, and open sessions go on. But a restart forgets who has, so then it can be anybody without an open session. #74 looks at a browser that is known, and not only a place.
 - They count what was typed, whether or not somebody has the address, so a wait tells nothing either.
-- They are in the memory of the process, at most 10,000 of each kind, and never in the database. A restart clears them.
+- They are in the memory of the process, at most 10,000 of each kind, and never in the database. A restart clears them, and also who has signed in from where.
 
 ## Failed sign-ins in the audit trail
 

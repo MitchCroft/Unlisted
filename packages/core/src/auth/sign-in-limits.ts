@@ -6,7 +6,7 @@ export const TRIES = {
   perLogin: 5,
   /** With any addresses, by one visitor. */
   perVisitor: 20,
-  /** With one address, by all visitors together who have not signed in with it before. */
+  /** With one address, by all visitors together who have not signed in with it from where they are. */
   perAddress: 50,
 } as const;
 const IN_MS = 15 * 60_000;
@@ -29,14 +29,16 @@ export type Try =
  * Limits how often passwords can be guessed. Nobody is ever locked out for good, because that is what a
  * stranger could do to somebody else:
  *
- * - Each limit gives one try back after a while, so a wait takes minutes at most.
- * - What a stranger does counts for the stranger. It keeps nobody else waiting, unless they come from the
- *   same address.
- * - Many strangers together can use up the tries for one email address. Whoever has signed in with it
- *   from where they are now does not notice, and open sessions go on.
+ * - Each limit gives one try back after a while, so a wait is over minutes after the guessing at most.
+ * - What one stranger does counts for that stranger. It keeps nobody else waiting, unless they count as
+ *   the same visitor.
+ * - Strangers at about a dozen places can use up the tries for one email address, for as long as they go
+ *   on. One connection with very many IPv6 addresses can be that many. Then its owner has to wait too,
+ *   unless they have signed in from where they are now. Open sessions go on.
  *
  * It counts what was typed, whether or not somebody has that address, so a wait says nothing about it. All
- * of it is in the memory of this process: a restart clears it, and two processes count by themselves.
+ * of it is in the memory of this process: a restart clears it, also who has signed in from where, and two
+ * processes count by themselves.
  */
 export class SignInLimits {
   private readonly perLogin: Allowance;

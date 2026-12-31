@@ -3,11 +3,14 @@ import type { LocalLogin, AccountRepository } from '../ports/account-repository.
 import type { PasswordAuthProvider, SignInResult, TypedLogin } from '../ports/auth-provider.js';
 import type { Logger } from '../ports/logger.js';
 import { TooManyPasswordsError, type PasswordHasher } from '../ports/password-hasher.js';
+import type { Timers } from '../ports/timers.js';
 import { problemCodeOf } from '../problems/problems.js';
 import type { FailedSignIns } from './failed-sign-ins.js';
 import { loginNameOf } from './login-name.js';
 import { isDamage, type Sessions } from './sessions.js';
+import { isTooLong } from './new-login.js';
 import type { SignInLimits } from './sign-in-limits.js';
+import { visitorOf } from './visitor.js';
 
 export interface PasswordSignInParts {
   readonly accounts: Pick<AccountRepository, 'findLogin'>;
@@ -16,11 +19,13 @@ export interface PasswordSignInParts {
   readonly limits: SignInLimits;
   readonly failed: FailedSignIns;
   readonly logger: Logger;
+  readonly timers: Pick<Timers, 'now'>;
 }
 
 const REFUSED = { ok: false, reason: 'refused' } as const;
 /** When many people sign in at the same moment, the next one gets a turn after about this long. */
 const SECONDS_WHEN_BUSY = 5;
+const HOUR_MS = 60 * 60_000;
 
 /**
  * Signs somebody in with the email address and the password of their account.
@@ -33,13 +38,18 @@ const SECONDS_WHEN_BUSY = 5;
 export class PasswordSignIn implements PasswordAuthProvider {
   readonly kind = 'local';
 
+  /** When the log last said that too many wait. */
+  private busyLoggedAt: number | undefined;
+
   constructor(private readonly parts: PasswordSignInParts) {}
 
   async signIn({ email, password, from }: TypedLogin): Promise<SignInResult> {
     const { failed, limits, sessions } = this.parts;
+    // It cannot be right, so nobody has guessed anything, and it takes no work and none of the tries.
+    if (isTooLong(password)) return REFUSED;
     // Something that is no address is looked for all the same. Nobody has it.
     const loginName = loginNameOf(email) ?? '';
-    const attempt = limits.take(loginName, from);
+    const attempt = limits.take(loginName, visitorOf(from));
     if (!attempt.ok) {
       failed.add({ why: 'too-many-tries' });
       return { ok: false, reason: 'wait', seconds: attempt.seconds };
@@ -68,9 +78,20 @@ export class PasswordSignIn implements PasswordAuthProvider {
       // The database failed, or the app is too busy. That is nobody's failed try.
       attempt.notChecked();
       if (!(error instanceof TooManyPasswordsError)) throw error;
-      failed.add({ why: 'too-many-tries' });
+      this.logBusy();
       return { ok: false, reason: 'wait', seconds: SECONDS_WHEN_BUSY };
     }
+  }
+
+  private logBusy(): void {
+    const { logger, timers } = this.parts;
+    const now = timers.now();
+    if (this.busyLoggedAt !== undefined && now - this.busyLoggedAt < HOUR_MS) return;
+    this.busyLoggedAt = now;
+    logger.warn(
+      'Too many people sign in at the same moment, so somebody was asked to try again. This is ' +
+        'logged once an hour at most',
+    );
   }
 
   /** Undefined also for a login that is damaged. Nobody can sign in with it, and the log says why. */

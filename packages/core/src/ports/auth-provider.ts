@@ -17,9 +17,8 @@ export interface TypedLogin {
   /** A `Secret` cannot be empty, so without a password there is nothing to ask. */
   readonly password: Secret;
   /**
-   * What counts as one visitor for the limits: an IPv4 address, or the first 64 bits of an IPv6 one,
-   * because one connection has all addresses that begin with them. Undefined when it is not known. All
-   * of those count together.
+   * The IP address of the visitor, for the limits. Undefined when it is not known. All of those count
+   * together, and so does anything that is no address.
    */
   readonly from: string | undefined;
 }

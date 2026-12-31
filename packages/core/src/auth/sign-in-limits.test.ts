@@ -79,6 +79,22 @@ describe('[sign-in-limits] tries to sign in', () => {
     expect(limits.take(ANN, 'home').ok).toBe(false);
   });
 
+  // What decision 0017 says about the third limit.
+  it('from about a dozen places keep everybody waiting who is new, as long as they go on', async () => {
+    const signIn = limits.take(ANN, 'home');
+    if (signIn.ok) signIn.succeeded();
+    for (let minute = 0; minute < 120; minute += 1) {
+      for (let place = 0; place < 12; place += 1) limits.take(ANN, `stranger-${String(place)}`);
+      if (minute >= 60) expect(limits.take(ANN, `new-${String(minute)}`).ok).toBe(false);
+      await timers.advance(MINUTE);
+    }
+    expect(limits.take(ANN, 'home').ok).toBe(true);
+    // A restart forgets who is known.
+    const restarted = new SignInLimits(timers);
+    for (let index = 0; index < 50; index += 1) restarted.take(ANN, String(index));
+    expect(restarted.take(ANN, 'home').ok).toBe(false);
+  });
+
   it('that worked do not count', () => {
     for (let round = 0; round < 100; round += 1) {
       const attempt = limits.take(ANN, 'here');
