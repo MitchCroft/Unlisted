@@ -114,7 +114,7 @@ describe('[first-run] the first admin of a new server', { timeout: 30_000 }, () 
     const server = await start();
     expect(codes).toEqual([expect.stringMatching(/^[\w-]{43}$/)]);
     const [code = ''] = codes;
-    expect(await door(server)).toEqual({ needsFirstAdmin: true, takesPasswords: true });
+    expect(await door(server)).toEqual({ needsFirstAdmin: true, takesPasswords: true, needsHttps: false });
     expect(await makeAdmin(server, 'made-up')).toBe(403);
     // Two at the same moment, with another address each.
     const both = await Promise.all([
@@ -123,7 +123,7 @@ describe('[first-run] the first admin of a new server', { timeout: 30_000 }, () 
     ]);
     expect(both.sort()).toEqual([204, 409]);
     expect(await makeAdmin(server, code, { email: 'eva@example.org' })).toBe(409);
-    expect(await door(server)).toEqual({ needsFirstAdmin: false, takesPasswords: true });
+    expect(await door(server)).toEqual({ needsFirstAdmin: false, takesPasswords: true, needsHttps: false });
     await stop(server);
     const accounts = await stored('account');
     expect(accounts).toHaveLength(1);

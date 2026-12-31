@@ -482,11 +482,11 @@ describe('[first-run] making the first admin in the browser', () => {
 
   it('works once with the code, and then the admin signs in like everybody', async () => {
     const code = (await container.firstAdmin.open(undefined))?.reveal() ?? '';
-    expect(await door()).toEqual({ needsFirstAdmin: true, takesPasswords: true });
+    expect(await door()).toEqual({ needsFirstAdmin: true, takesPasswords: true, needsHttps: false });
     const response = await send(code);
     expect([response.statusCode, response.body]).toEqual([204, '']);
     expect(response.headers).not.toHaveProperty('set-cookie');
-    expect(await door()).toEqual({ needsFirstAdmin: false, takesPasswords: true });
+    expect(await door()).toEqual({ needsFirstAdmin: false, takesPasswords: true, needsHttps: false });
     const second = await send(code, { email: 'eve@example.org' });
     expect(second.statusCode).toBe(409);
     expect(second.json()).toMatchObject({ reason: 'nothing-to-set-up', details: {} });
@@ -554,7 +554,11 @@ describe('[first-run] making the first admin in the browser', () => {
     expect(await run.container.firstAdmin.open(new Secret('chosen-by-operator'))).toBeUndefined();
     const visitor = new FakeBrowser(run.app);
     const asked = await visitor.ask('GET', DOOR_ADDRESS);
-    expect(asked.json()).toEqual({ needsFirstAdmin: false, takesPasswords: false });
+    expect(asked.json()).toEqual({
+      needsFirstAdmin: false,
+      takesPasswords: false,
+      needsHttps: false,
+    });
     const made = await visitor.ask('POST', FIRST_ADMIN_ADDRESS, {
       ...typed,
       code: 'chosen-by-operator',
@@ -562,8 +566,25 @@ describe('[first-run] making the first admin in the browser', () => {
     expect(made.statusCode).toBe(409);
     const signedIn = await visitor.signIn(ANN, run.setup.password);
     expect(signedIn.statusCode).toBe(403);
+    expect(signedIn.json()).toMatchObject({ reason: 'passwords-off', details: {} });
     expect(signedIn.headers).not.toHaveProperty('set-cookie');
     expect(run.setup.data.accounts.size).toBe(1);
+  });
+});
+
+describe('[session-cookie] the page to sign in', () => {
+  it.each([
+    [{ BASE_URL: 'https://unlisted.example.org' }, true],
+    [{ BASE_URL: 'https://unlisted.example.org', ALLOW_HTTP_SIGN_IN: 'true' }, true],
+    [{ BASE_URL: 'http://unlisted.example.org', ALLOW_HTTP_SIGN_IN: 'true' }, false],
+    [{ BASE_URL: 'http://localhost:3000' }, false],
+  ])('gets to know whether a password may only go over https: %o', async (settings, needsHttps) => {
+    const run = fakeApp(settings);
+    onTestFinished(() => run.app.close());
+    const response = await new FakeBrowser(run.app).ask('GET', DOOR_ADDRESS);
+    expect(response.json()).toMatchObject({ needsHttps });
+    // Strangers can ask this, so it does not say where the app is.
+    expect(response.body).not.toContain('example.org');
   });
 });
 
