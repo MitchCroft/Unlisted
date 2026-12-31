@@ -11,7 +11,7 @@ export interface Tries {
   /** Undefined while it is at work, or when it was cut off. */
   readonly endedAt: Date | undefined;
   readonly count: number;
-  /** It took one first letter along above the limit (`Today.isOneMore`). */
+  /** It took one first letter along above the limit (`MayGoToday.isOneMore`). */
   readonly isOneMore: boolean;
 }
 
@@ -26,11 +26,20 @@ export interface TodayNeeds {
   readonly letters: readonly Pick<WaitingLetter, 'followUp' | 'byHandOnly'>[];
 }
 
-export interface Today {
+/** What is left of a day, whatever is to go. */
+export interface LeftToday {
+  readonly left: number;
+  /** The one first letter that a day has above the limit (`MayGoToday.isOneMore`) was used. */
+  readonly isOneMoreUsed: boolean;
+}
+
+export interface Today extends LeftToday, MayGoToday {
   readonly limit: number;
   /** How many were tried today, also those that the mail server refused. */
   readonly tried: number;
-  readonly left: number;
+}
+
+export interface MayGoToday {
   /** How many first letters may go now. */
   readonly firstLetters: number;
   /** First letters that wait for another day, and for another approval. */
@@ -66,15 +75,28 @@ export function lettersToday({ now, timeZone, limit, tries, letters }: TodayNeed
   );
   const tried = ofToday.reduce((sum, { count }) => sum + count, 0);
   const left = Math.max(0, limit - tried);
+  const isOneMoreUsed = ofToday.some((each) => each.isOneMore);
+  return { limit, tried, left, isOneMoreUsed, ...mayGoToday({ left, isOneMoreUsed }, letters) };
+}
+
+/**
+ * Which of these may go with what is left of the day. The page works it out again each time that somebody
+ * sets a letter aside.
+ */
+export function mayGoToday(
+  { left, isOneMoreUsed }: LeftToday,
+  letters: TodayNeeds['letters'],
+): MayGoToday {
   const sent = letters.filter(({ byHandOnly }) => !byHandOnly);
   const first = sent.filter(({ followUp }) => followUp === undefined).length;
   const followUps = sent.length - first;
   const room = Math.min(first, Math.max(0, left - followUps));
   const needsOneMore = room === 0 && first > 0 && followUps > 0;
-  const isOneMore = needsOneMore && !ofToday.some((each) => each.isOneMore);
+  const isOneMore = needsOneMore && !isOneMoreUsed;
   const firstLetters = isOneMore ? 1 : room;
   return {
-    ...{ limit, tried, left, firstLetters, isOneMore },
+    firstLetters,
+    isOneMore,
     heldBack: first - firstLetters,
     followUpsHeldBack: needsOneMore && !isOneMore ? followUps : 0,
   };

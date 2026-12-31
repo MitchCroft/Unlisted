@@ -14,7 +14,9 @@ import {
 import type { FastifyInstance, FastifyReply, RouteOptions } from 'fastify';
 
 /** Nobody types more than this, and strangers can send to some of the routes. */
-const bodyLimit = 16 * 1024;
+const BODY_LIMIT = 16 * 1024;
+/** 2,000 letters, each with its reference and its fingerprint, take about 400 KB. Only for those signed in. */
+const BODY_LIMIT_FOR_LONG_LISTS = 512 * 1024;
 
 /** The address, who may call it and what goes in, from the one list that the pages of the app use as well. */
 export const optionsOf = ({
@@ -23,11 +25,12 @@ export const optionsOf = ({
   access,
   body,
   query,
+  takesLongLists,
 }: Route): Pick<RouteOptions, 'method' | 'url' | 'config' | 'bodyLimit' | 'schema'> => ({
   method,
   url,
   config: { access },
-  bodyLimit,
+  bodyLimit: takesLongLists ? BODY_LIMIT_FOR_LONG_LISTS : BODY_LIMIT,
   schema: {
     ...(body === undefined ? {} : { body: body.schema }),
     ...(query === undefined ? {} : { querystring: query.schema }),

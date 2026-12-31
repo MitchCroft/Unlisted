@@ -30,10 +30,12 @@ import {
   RequestReadModel,
   RunRecords,
   SendApproved,
+  Sendings,
   Sessions,
   SignInLimits,
   StoredMailboxes,
   UpToDate,
+  settledBy,
   type AccessRepository,
   type AccountRepository,
   type AllowedMailServers,
@@ -106,6 +108,8 @@ import type { AppConfig, JobSettings } from './config.js';
 import type { ActorSource } from './http/access/access-gate.js';
 import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
 import { isKeyOpen } from './job-isolation/is-key-open.js';
+import { LetterAnswers, type WentSoFar } from './letters/letter-answers.js';
+import { LetterDecisions } from './letters/letter-decisions.js';
 import { DetailsHandOver } from './people/details-hand-over.js';
 import { KnownPlaces } from './people/known-places.js';
 import { PersonAnswers } from './people/person-answers.js';
@@ -151,6 +155,10 @@ export interface Container {
   readonly setUpEnd: SetUpEnd;
   /** The only way for a request to see the requests of a person, and what the app did for them. */
   readonly requestAnswers: RequestAnswers;
+  /** The only way for a request to see the letters of a person. */
+  readonly letterAnswers: LetterAnswers;
+  /** The only way for a request to let letters go, or to decide anything else about them. */
+  readonly letterDecisions: LetterDecisions;
   /** Undefined when it was not built. */
   readonly webApp: WebApp | undefined;
 }
@@ -256,6 +264,9 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     ownPorts: ownPorts(config),
   });
   const replies = new Replies({ repository: adapters.replies, access, clock, logger });
+  const { openJobs, sendings } = adapters;
+  const hash = new NodeTextHash();
+  const credentials = new CredentialStore(adapters.credentialRepository, secretBox, ids);
   return {
     config,
     clock,
@@ -298,13 +309,24 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       requests,
       replies,
       jobs: jobRepository,
-      sendings: adapters.sendings,
-      mailboxes: new CredentialStore(adapters.credentialRepository, secretBox, ids),
+      sendings,
+      mailboxes: credentials,
       places,
       readHistoryLine,
-      hash: new NodeTextHash(),
+      hash,
       clock,
       logger,
+    }),
+    letterAnswers: new LetterAnswers({
+      ...{ access, people, requests, sendings, openJobs, places, readHistoryLine },
+      ...{ hash, clock, logger, jobs: jobRepository, mailboxes: credentials, daily: config.daily },
+    }),
+    letterDecisions: new LetterDecisions({
+      ...{ access, sendings, requests, jobStarts, hash, timers, jobs: jobRepository },
+      decide: new Sendings({
+        ...{ access, requests, sendings, hash, clock, ids },
+        ...{ people: adapters.people, mailboxes: credentials },
+      }),
     }),
     webApp: adapters.webApp,
   };
@@ -475,6 +497,8 @@ export interface JobParts {
   readonly worker: Worker;
   /** For the overview of a person. It uses the check that guards the jobs. */
   readonly holdOf: HoldOf;
+  /** For the page of a send that is on. It only reads. */
+  readonly wentSoFar: WentSoFar;
 }
 
 /**
@@ -570,7 +594,9 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     // #354 has the messages to the admins, and with them both of the other answers.
     return why && { why, since: undefined, adminsWereTold: false };
   };
-  return { worker, holdOf };
+  const wentSoFar: WentSoFar = async (personId, letters) =>
+    settledBy(await gateway.readRecord(personId), letters).filter(({ state }) => state === 'went');
+  return { worker, holdOf, wentSoFar };
 }
 
 function composeMailboxTests(

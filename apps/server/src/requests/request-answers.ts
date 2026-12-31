@@ -1,17 +1,14 @@
 import {
   UnreadableRequestError,
   checkMailSettings,
-  fingerprintOf,
   type AccessService,
   type Actor,
   type AnswerOf,
   type Clock,
   type CredentialStore,
-  type Damage,
   type Hold,
   type Job,
   type JobRepository,
-  type KeptLetter,
   type Logger,
   type People,
   type Person,
@@ -25,14 +22,15 @@ import {
   type StatusContext,
   type Stuck,
   type TextHash,
-  type WaitingLetter,
-  type WaitingLetterAnswer,
   readMailTest,
 } from '@unlisted/core';
 import type { HistoryLine } from '@unlisted/upstream-adapter';
+import { waitingLetterAnswer } from '../letters/waiting-letter.js';
 import type { KnownPlaces } from '../people/known-places.js';
+import { DamageReports } from './damage-reports.js';
 import { filtered, lineOf, linesOf, sorted, summaryOf, type Wanted } from './request-lines.js';
-import { openJobOf, runAnswer } from './run-answer.js';
+import { isOpen, openJobOf, runAnswer } from './run-answer.js';
+import { RunsNeed } from './runs-need.js';
 import { timelineOf } from './timeline.js';
 
 export interface RequestAnswersParts {
@@ -41,7 +39,7 @@ export interface RequestAnswersParts {
   readonly requests: Pick<RequestRepository, 'list' | 'find'>;
   readonly replies: Pick<Replies, 'list'>;
   readonly jobs: Pick<JobRepository, 'listNewest'>;
-  readonly sendings: Pick<SendingRepository, 'listInDoubt'>;
+  readonly sendings: Pick<SendingRepository, 'findLast' | 'listInDoubt'>;
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
   readonly places: KnownPlaces;
   readonly readHistoryLine: (line: string) => HistoryLine;
@@ -66,10 +64,13 @@ const MOST_RUNS = 100;
  * company wrote is in none of the answers, only that it did.
  */
 export class RequestAnswers {
-  /** Which damage is in the log. What can be read again is taken out. */
-  private readonly reported = new Map<string, string>();
+  private readonly damage: DamageReports;
+  private readonly runsNeed: RunsNeed;
 
-  constructor(private readonly parts: RequestAnswersParts) {}
+  constructor(private readonly parts: RequestAnswersParts) {
+    this.damage = new DamageReports(parts.logger);
+    this.runsNeed = new RunsNeed(parts);
+  }
 
   async overview(
     actor: Actor,
@@ -131,7 +132,7 @@ export class RequestAnswers {
       answer: {
         ...lineOf(request, waiting, replies, this.context()),
         timeline: timelineOf({ request, sent, replies, history }),
-        waiting: waiting.map((letter) => this.waitingLetter(letter, law, sent)),
+        waiting: waiting.map((letter) => waitingLetterAnswer(this.parts, letter, law, sent)),
         damagedLetters: damaged.length,
         // Only upstream knows the page of a form, and no request may start it. That comes with #183.
         form: undefined,
@@ -144,14 +145,15 @@ export class RequestAnswers {
     const decision = await this.parts.access.authorise(actor, personId, 'view');
     if (!decision.allowed) return { ok: false, reason: decision.reason };
     const jobs = await this.parts.jobs.listNewest(personId, MOST_RUNS);
-    return { ok: true, answer: { runs: jobs.map(runAnswer) } };
+    const needs = await this.runsNeed.of(personId, jobs);
+    return { ok: true, answer: { runs: jobs.map((job) => runAnswer(job, needs.get(job.id))) } };
   }
 
   private async readLines(actor: Actor, personId: PersonId) {
     const received = await this.parts.replies.list(actor, personId);
     if (!received.ok) return received;
     const { readAt, damaged, ...list } = await this.parts.requests.list(personId);
-    this.reportDamaged(`the list of ${personId}`, personId, damaged);
+    this.damage.report(`the list of ${personId}`, personId, damaged);
     const lines = linesOf({ ...list, replies: received.replies }, this.context());
     const answer = { lines, readAt: readAt?.toISOString(), damaged: damaged.length };
     return { ok: true, answer } as const;
@@ -167,42 +169,13 @@ export class RequestAnswers {
     const what = `${ref} of ${personId}`;
     try {
       const found = await this.parts.requests.find(personId, ref);
-      this.reportDamaged(what, personId, found?.damaged ?? []);
+      this.damage.report(what, personId, found?.damaged ?? []);
       return found;
     } catch (error) {
       if (!(error instanceof UnreadableRequestError)) throw error;
-      this.reportDamaged(what, personId, [error.damage]);
+      this.damage.report(what, personId, [error.damage]);
       return 'unreadable' as const;
     }
-  }
-
-  private waitingLetter(
-    letter: WaitingLetter,
-    law: string | undefined,
-    sent: readonly (KeptLetter | 'unreadable')[],
-  ): WaitingLetterAnswer {
-    const { ref, followUp, kind, brokerName: company, to, subject, text, byHandOnly } = letter;
-    const before = sent.findLast(
-      (one) => one !== 'unreadable' && one.text === text && (one.to ?? to) === to,
-    );
-    return {
-      ref,
-      ...(followUp === undefined ? {} : { followUp }),
-      company,
-      kind,
-      to,
-      subject,
-      text,
-      byHandOnly,
-      law: law === undefined ? undefined : this.parts.places.lawNameOf(law),
-      fingerprint: fingerprintOf(letter, this.parts.hash),
-      // The letters of all companies say which one is not chosen any more (#184).
-      isChosen: true,
-      wentAlready:
-        before === undefined || before === 'unreadable'
-          ? undefined
-          : { at: before.sentAt?.toISOString() },
-    };
   }
 
   /** Undefined for somebody whose details are damaged. The jobs are the newest first. */
@@ -232,26 +205,8 @@ export class RequestAnswers {
     const isRefused = test.state === 'failed' && test.problem === 'wrong-password';
     return isRefused ? 'mailbox-refused' : undefined;
   }
-
-  /** One entry for each damage, and the next one when it is another. A page may ask often. */
-  private reportDamaged(what: string, personId: PersonId, damaged: readonly Damage[]): void {
-    if (damaged.length === 0) {
-      this.reported.delete(what);
-      return;
-    }
-    const column = [...new Set(damaged.map(({ place }) => place))].sort().join(', ');
-    const known = `${String(damaged.length)} ${column}`;
-    if (this.reported.get(what) === known) return;
-    this.reported.set(what, known);
-    this.parts.logger.error(
-      'Something stored about the requests of a person cannot be read and is left out. The next ' +
-        'job of the person that reads their folder writes requests again, but not letters that went',
-      { personId, damaged: damaged.length, column },
-    );
-  }
 }
 
 const NO_SUCH_REQUEST = { ok: false, reason: 'no-such-request' } as const;
 /** Not how upstream writes one, only what a database can look for. */
 const CAN_BE_REF = /^[\w-]{1,100}$/;
-const isOpen = ({ state }: Job): boolean => state === 'queued' || state === 'running';

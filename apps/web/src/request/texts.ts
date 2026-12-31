@@ -169,5 +169,6 @@ export const texts = {
       `It can belong to ${plural(count, 'request', 'requests')}. Say which one.`,
     'still-waits': 'The letter of this request still waits. Say first whether you sent it.',
     'letters-stayed': (names: string) => `These letters had changed, and stayed: ${names}.`,
+    'your-ok': 'The letters are waiting for your OK.',
   },
 } as const;

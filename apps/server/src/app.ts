@@ -5,18 +5,23 @@ import type { Container, JobParts } from './compose.js';
 import { installAccessGate } from './http/access/access-gate.js';
 import { errorReplies } from './http/errors.js';
 import { installSecurityHeaders } from './http/security-headers.js';
+import { installLettersRoutes } from './letters/letters-routes.js';
 import { installMailboxRoutes } from './mailbox/mailbox-routes.js';
 import { installPeopleRoutes } from './people/people-routes.js';
 import { installRequestsRoutes } from './requests/requests-routes.js';
 import { installWebApp } from './web/serve-web-app.js';
 
 /**
- * Builds the HTTP app from an already composed container. It never builds its own dependencies. `holdOf`
- * comes from the jobs. Left out, as in most tests, nobody's work is on hold.
+ * Builds the HTTP app from an already composed container. It never builds its own dependencies. `holdOf` and
+ * `wentSoFar` come from the jobs. Left out, as in most tests, nobody's work is on hold, and nothing is known of
+ * a send before its end.
  */
 export function buildApp(
   container: Container,
-  { holdOf = () => Promise.resolve(undefined) }: Partial<Pick<JobParts, 'holdOf'>> = {},
+  {
+    holdOf = () => Promise.resolve(undefined),
+    wentSoFar = () => Promise.resolve([]),
+  }: Partial<Pick<JobParts, 'holdOf' | 'wentSoFar'>> = {},
 ): FastifyInstance {
   const errors = errorReplies(container.logger);
   const app = Fastify({
@@ -42,6 +47,7 @@ export function buildApp(
   installPeopleRoutes(app, container);
   installMailboxRoutes(app, container);
   installRequestsRoutes(app, container, holdOf);
+  installLettersRoutes(app, container, { holdOf, wentSoFar });
 
   installWebApp(app, container.webApp);
   return app;
