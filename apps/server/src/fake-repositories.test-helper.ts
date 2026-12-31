@@ -6,6 +6,7 @@ import {
   FakePersonRepository,
   FakeReplyRepository,
   FakeRequestRepository,
+  FakeSendingRepository,
   SignInSetup,
 } from '@unlisted/testing';
 import type { OpenRepositories } from './compose.js';
@@ -16,6 +17,7 @@ export function fakeRepositories(
   { accountRepository, sessionRepository, audit } = new SignInSetup(),
 ): OpenRepositories {
   const people = new FakePersonRepository();
+  const [jobs, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
   return {
     accessRepository: people,
     accountRepository,
@@ -24,10 +26,11 @@ export function fakeRepositories(
     people,
     knownPeople: people,
     folderDetails: new FakeFolderDetails(),
-    jobRepository: new FakeJobRepository(),
+    jobRepository: jobs,
     openJobs: new FakeOpenJobs(),
-    requests: new FakeRequestRepository(),
+    requests,
     replies: new FakeReplyRepository(),
+    sendings: new FakeSendingRepository({ people, jobs, requests, audit }),
     events: new FakeEventRepository(people, []),
     close,
   };

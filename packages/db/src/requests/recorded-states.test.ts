@@ -6,7 +6,12 @@ import {
   type RequestRepository,
   type UpstreamRecord,
 } from '@unlisted/core';
-import { FakeClock, FakeRequestRepository, RecordingLogger } from '@unlisted/testing';
+import {
+  FakeClock,
+  FakeRequestRepository,
+  RecordingLogger,
+  nothingInDoubt,
+} from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import {
   fixtureHome,
@@ -64,6 +69,7 @@ describe.each(testDatabases())('[read-model] recorded states in %s', (_name, ope
           fake,
           logger,
           model: new RequestReadModel({
+            sendings: nothingInDoubt,
             ...parts,
             repository: {
               load: (person) => repository.load(person),
@@ -73,7 +79,7 @@ describe.each(testDatabases())('[read-model] recorded states in %s', (_name, ope
               },
             },
           }),
-          fakeModel: new RequestReadModel({ ...parts, repository: fake }),
+          fakeModel: new RequestReadModel({ sendings: nothingInDoubt, ...parts, repository: fake }),
           written,
           home,
           alter: (change) => {
@@ -92,7 +98,8 @@ describe.each(testDatabases())('[read-model] recorded states in %s', (_name, ope
       await fakeModel.rebuild(ann);
       const stored = await storedOf(repository, ann);
       expect(stored.requests.length).toBeGreaterThan(0);
-      expect(stored).toStrictEqual({ ...(await storedOf(fake, ann)), version: stored.version });
+      const { version, lettersVersion } = stored;
+      expect(stored).toStrictEqual({ ...(await storedOf(fake, ann)), version, lettersVersion });
       expect(await repository.list(ann)).toStrictEqual(await fake.list(ann));
       for (const { ref } of stored.requests) {
         expect(await repository.find(ann, ref)).toStrictEqual(await fake.find(ann, ref));

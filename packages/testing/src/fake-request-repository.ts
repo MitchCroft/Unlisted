@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { UnreadableRequestError } from '@unlisted/core';
+import { UnreadableRequestError, keepOnce } from '@unlisted/core';
 import type {
   Damage,
   KeptLetter,
@@ -26,6 +26,7 @@ interface Stored<Item> {
 
 interface FakePerson {
   readonly version: number;
+  readonly lettersVersion: string;
   readonly readAt: Date | undefined;
   readonly mark: StoredMark;
   readonly requests: readonly Stored<KnownRequest>[];
@@ -35,6 +36,7 @@ interface FakePerson {
 
 const NOTHING: FakePerson = {
   version: 0,
+  lettersVersion: '',
   readAt: undefined,
   mark: { kind: 'none' },
   requests: [],
@@ -50,6 +52,7 @@ export class FakeRequestRepository implements RequestRepository {
   private readonly stored = new Map<PersonId, FakePerson>();
   private readonly people: ReadonlySet<PersonId> | undefined;
   private readonly deleted = new Set<PersonId>();
+  private lists = 0;
 
   constructor(people?: Iterable<PersonId>) {
     this.people = people === undefined ? undefined : new Set(people);
@@ -119,9 +122,11 @@ export class FakeRequestRepository implements RequestRepository {
 
   load(personId: PersonId): Promise<StoredRequests | undefined> {
     if (!this.isThere(personId)) return Promise.resolve(undefined);
-    const { version, readAt, mark, requests, waiting, sent } = this.person(personId);
+    const { version, lettersVersion, readAt, mark, requests, waiting, sent } =
+      this.person(personId);
     return answer({
       version: version === 0 ? '' : String(version),
+      lettersVersion,
       readAt,
       mark,
       requests: whole(requests),
@@ -146,7 +151,7 @@ export class FakeRequestRepository implements RequestRepository {
   }
 
   async save(personId: PersonId, basedOn: string, given: RequestChanges): Promise<boolean> {
-    const { readAt, changed, removed, waiting, sent } = structuredClone(given);
+    const { readAt, changed, removed, waiting, sent, isOtherCopy } = structuredClone(given);
     if ((await this.load(personId))?.version !== basedOn) return false;
     const gone = new Set([...(removed === 'all' ? [] : removed), ...changed.map(({ ref }) => ref)]);
     return this.change(personId, (person) => ({
@@ -157,6 +162,9 @@ export class FakeRequestRepository implements RequestRepository {
       ].sort((a, b) => (a.item.ref < b.item.ref ? -1 : 1)),
       waiting: waiting?.map((item) => ({ item })) ?? person.waiting,
       sent: [...person.sent, ...sent.map((item) => ({ item }))],
+      ...(waiting === undefined && isOtherCopy !== true && person.lettersVersion !== ''
+        ? {}
+        : { lettersVersion: this.nextList() }),
     }));
   }
 
@@ -170,7 +178,38 @@ export class FakeRequestRepository implements RequestRepository {
 
   addSent(personId: PersonId, letters: readonly KeptLetter[]): Promise<boolean> {
     const added = structuredClone(letters).map((item) => ({ item }));
-    return Promise.resolve(this.change(personId, ({ sent }) => ({ sent: [...sent, ...added] })));
+    return Promise.resolve(
+      this.change(personId, ({ sent }) => ({
+        sent: [...sent, ...added],
+        lettersVersion: this.nextList(),
+      })),
+    );
+  }
+
+  /** For `FakeSendingRepository`: how many letters are kept. */
+  countSent(personId: PersonId): number {
+    return this.person(personId).sent.length;
+  }
+
+  /** For `FakeSendingRepository`: something came of a send. `since` is how many were kept when it began. */
+  afterSend(personId: PersonId, since: number, letters: readonly KeptLetter[]): void {
+    this.change(personId, ({ sent }) => {
+      const kept = sent.slice(since).map(({ item }) => item);
+      const { added, completed } = keepOnce(kept, structuredClone(letters));
+      const filledIn = new Map(completed.map(({ row, letter }) => [row, letter]));
+      return {
+        sent: [
+          ...sent.map((each) => ({ ...each, item: filledIn.get(each.item) ?? each.item })),
+          ...added.map((item) => ({ item })),
+        ],
+        lettersVersion: this.nextList(),
+      };
+    });
+  }
+
+  private nextList(): string {
+    this.lists += 1;
+    return `list-${String(this.lists)}`;
   }
 
   private isThere(personId: PersonId): boolean {

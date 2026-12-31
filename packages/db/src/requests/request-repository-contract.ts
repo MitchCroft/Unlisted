@@ -162,6 +162,7 @@ export function describeRequestRepositoryContract(
         expect(await storedOf(repository, ann)).toEqual({
           ...nothing,
           version: '',
+          lettersVersion: '',
           mark: NO_MARK,
           waiting: [],
           sent: [],
@@ -192,6 +193,7 @@ export function describeRequestRepositoryContract(
         // `toStrictEqual`: what was left out is left out here too, and not there without a value.
         expect(await storedOf(repository, ann)).toStrictEqual({
           version: expect.stringMatching(/./) as string,
+          lettersVersion: expect.stringMatching(/./) as string,
           readAt: at(10),
           mark: NO_MARK,
           requests,
