@@ -18,6 +18,7 @@ describe('[notify-privacy] the words that leave the app', () => {
       '3 replies came, and they need nothing from you.',
     ],
     ['batch_sent', 'Your letter has gone.', 'Your 3 letters have gone.'],
+    ['work_on_hold', 'The work for somebody is on hold.', 'The work for somebody is on hold.'],
     ['weekly_digest', 'Your week in Unlisted is ready.', 'Your week in Unlisted is ready.'],
   ])('are fixed for %s, with a number at most', (kind, one, many) => {
     expect(outsideText(kind, 1)).toBe(one);

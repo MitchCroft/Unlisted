@@ -13,6 +13,7 @@ import {
   type Actor,
   type JobKind,
   type LetterInDoubt,
+  type PeopleOnHold,
   type PersonId,
 } from '@unlisted/core';
 import {
@@ -34,15 +35,22 @@ import { startServer, type RunningServer, type ServerParts } from './start-serve
 
 /** All data is synthetic. */
 const owner: Actor = { accountId: asAccountId('account-owner'), role: 'user' };
+const admin: Actor = {
+  accountId: asAccountId('0c6d3b1e-5f0a-4b7e-9d53-0000000000ad'),
+  role: 'admin',
+};
 const ann = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
 const POLL_MS = 2_000;
 
 /** Is called when the web framework closes. */
 const onClose = vi.hoisted(() => vi.fn<() => Promise<void>>());
+/** What the web framework was given last. */
+const given = vi.hoisted(() => ({ onHold: undefined as PeopleOnHold | undefined }));
 vi.mock('./app.js', async (importOriginal) => {
   const real = await importOriginal<typeof App>();
-  const buildApp: typeof real.buildApp = (container) => {
-    const app = real.buildApp(container);
+  const buildApp: typeof real.buildApp = (...parts) => {
+    given.onHold = parts[1]?.onHold;
+    const app = real.buildApp(...parts);
     app.addHook('onClose', () => onClose());
     return app;
   };
@@ -65,7 +73,8 @@ async function world(settings: Environment = {}) {
     steps.push('the database is closed');
     return Promise.resolve();
   });
-  const events = new FakeEventRepository(repositories.accessRepository, [owner]).addPerson(ann);
+  const accounts = [owner, admin];
+  const events = new FakeEventRepository(repositories.accessRepository, accounts).addPerson(ann);
   const database: OpenRepositories = { ...repositories, events };
   await database.people.add({
     id: ann,
@@ -270,6 +279,33 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
     expect(logger.entries.map(({ message }) => message)).toContainEqual(
       expect.stringMatching(/^No job starts for a person/),
     );
+  });
+
+  it('[isolation-rule-7] does them again once an admin said to use what is there', async () => {
+    const { database, queue, start, timers, upstream } = await world();
+    await queue('update_profile');
+    const { address } = await start();
+    await timers.advance(0);
+    const record = { ...(await upstream.readRecord(ann)), fingerprint: 'made-up' };
+    const read = vi.spyOn(upstream, 'readRecord').mockResolvedValue(record);
+    await queue('prepare');
+    await timers.advance(POLL_MS);
+    const all = { onlyUnread: false, after: undefined, atMost: 10, forAdmins: true };
+    expect(await database.events.list(admin.accountId, [], all)).toMatchObject({
+      messages: [{ kind: 'work_on_hold', personId: ann }],
+    });
+    expect((await fetch(`${address}/api/admin/on-hold`)).status).toBe(401);
+    const { onHold } = given;
+    if (onHold === undefined) throw new Error('Expected the page of the admins');
+    expect(await onHold.list(admin)).toMatchObject({
+      people: [{ id: ann, why: 'other', since: expect.any(Date) as Date }],
+    });
+    expect(await onHold.useWhatIsThere(admin, ann, 'made-up')).toEqual({ ok: true });
+    expect(await onHold.list(admin)).toEqual({ ok: true, people: [] });
+    const stateOf = await queue('prepare');
+    await timers.advance(POLL_MS);
+    expect(await stateOf()).toBe('done');
+    read.mockRestore();
   });
 });
 

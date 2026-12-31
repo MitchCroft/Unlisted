@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   FakeClock,
   FakeFolderDetails,
@@ -7,6 +8,7 @@ import {
   FakeTimers,
   RecordingLogger,
   asUpstream,
+  nobodyIsTold,
   nothingInDoubt,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
@@ -24,7 +26,10 @@ import { RecordReplacedError, RunRecords } from './run-records.js';
 
 const ann = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-000000000001');
 const ben = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-000000000002');
-const admin = { accountId: asAccountId('account-admin'), role: 'admin' } as const;
+const admin = {
+  accountId: asAccountId('0c6d3b1e-5f0a-4b7e-9d53-0000000000ad'),
+  role: 'admin',
+} as const;
 const user = { accountId: asAccountId('account-user'), role: 'user' } as const;
 /** Stands for anything personal. */
 const MARKER = 'marker-of-something-personal';
@@ -102,7 +107,10 @@ function world() {
       logger,
     });
     const runs = new RunRecords();
-    const parts = { gateway, repository: connection, readModel, jobs, runs, folderDetails, logger };
+    const parts = {
+      ...{ gateway, repository: connection, readModel, jobs, runs, folderDetails, logger },
+      ...{ holds: nobodyIsTold, clock, ids: { newId: () => randomUUID() } },
+    };
     return { readModel, runs, check: new RecordCheck(parts) };
   };
 
@@ -340,7 +348,7 @@ describe('[isolation-rule-7] a job for a person whose folder is another one', ()
       {
         level: 'error',
         message: expect.stringMatching(words) as string,
-        fields: { personId: ann },
+        fields: { personId: ann, problemCode: 'RECORD-02' },
       },
     ]);
     expect(it.logger.entries[0]?.message).toContain('use what is there');
@@ -945,6 +953,7 @@ describe('[isolation-rule-7] "use what is there"', () => {
       ok: true,
       problem: 'older',
       fingerprint: 'half',
+      lastEntryOn: '2026-12-01',
     });
     expect(await it.check.useWhatIsThere(admin, ann, 'half')).toEqual({ ok: true });
 
@@ -1079,6 +1088,7 @@ describe('[isolation-rule-7] "use what is there"', () => {
           error: 'PersonFolderError',
           problem: 'missing',
           affects: 'this-person',
+          problemCode: 'RECORD-02',
         },
       },
     ]);

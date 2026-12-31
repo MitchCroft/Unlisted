@@ -1289,6 +1289,42 @@ If it fails also without any new mail, the record itself is nearly full. Unliste
 
 If `reason` says that the record is gone, another program has probably deleted or moved it. Look whether a virus scanner or a backup program works in that folder.
 
+### RECORD-02: The work for a person is on hold, because their folder is not as Unlisted left it
+
+**What it means.** Unlisted keeps a folder for each person, and remembers how its last work left it. What is there now is something else, or cannot be read. So no letter goes for this person and no reply is read, and everybody else's work goes on. If Unlisted went on by itself, companies could get a letter a second time. Nothing in the folder was changed.
+
+The most usual reasons are a backup that was put back, a power cut in the middle of the work, and a disk that is not connected. `personId` in the entry says who it is. `message` says what is different, and also when the admins of the app could not be told.
+
+**How to check.** Sign in as an admin and open **On hold** in the menu. The page has everybody whose work has stopped, with the reason, the folder, and the day of the newest entry in what is there now. Then look whether you have a newer copy of that folder, for example in another backup. If nothing is there at all, look first whether the disk is connected.
+
+**How to fix it.** If you have the newest copy, put it back:
+
+1. Stop Unlisted. A folder that is replaced while it works can be mixed up with what it is just saving.
+2. Keep what is there now. Take the folder from the page:
+
+   ```sh
+   sudo mv /path/to/the/data/people/THE-ID /path/to/somewhere/else/
+   ```
+
+3. Copy the whole folder of this person from your backup to the same place, with the same name:
+
+   ```sh
+   sudo cp -a /path/to/the/backup/people/THE-ID /path/to/the/data/people/
+   ```
+
+4. Give it to the user that the app runs as, and close it to others. Replace `1000` with the number of that user. START-02 says how to find it:
+
+   ```sh
+   sudo chown -R 1000 /path/to/the/data/people/THE-ID
+   sudo chmod -R u+rwX,go= /path/to/the/data/people/THE-ID
+   ```
+
+5. Start Unlisted, open **On hold**, and press **Look at the folder again**. If it was the newest copy, the person is not in the list any more, and the work goes on by itself.
+
+In a container, the page shows the folder as it is inside the container. On the computer it is in the place that stands before the colon under `volumes:` in the compose file.
+
+If there is no newer copy, open the person on that page and press **Use what is there**. The page says before what follows: letters that wait have to be checked again, and companies that got a letter after the copy was made may get a second one. If nothing is there, the person begins from nothing, and every company is written to again. This cannot be undone. It does not work while the last job is not over, which takes a few minutes at most, and not when the folder cannot be read: then a copy has to be put back.
+
 ## Saved passwords
 
 ### KEY-01: A saved password or token does not open with this SECRET_KEY

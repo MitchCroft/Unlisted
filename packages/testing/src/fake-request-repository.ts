@@ -1,9 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
-import { UnreadableRequestError, keepOnce } from '@unlisted/core';
+import { UnreadableRequestError, checkAuditEntry, keepOnce } from '@unlisted/core';
 import type {
   Damage,
   KeptLetter,
   KnownRequest,
+  NewAuditEntry,
   PersonId,
   RecordMark,
   RequestChanges,
@@ -168,12 +169,28 @@ export class FakeRequestRepository implements RequestRepository {
     }));
   }
 
-  replaceMark(personId: PersonId, was: StoredMark, now: RecordMark): Promise<boolean> {
-    if (!this.isThere(personId)) return Promise.resolve(false);
+  /** What `replaceMark` wrote down. */
+  readonly audited: NewAuditEntry[] = [];
+
+  // Async, so that a refused entry is a rejection as with the real ones.
+  async replaceMark(
+    personId: PersonId,
+    was: StoredMark,
+    now: RecordMark,
+    audited?: Parameters<RequestRepository['replaceMark']>[3],
+  ): Promise<boolean> {
+    await Promise.resolve();
+    if (!this.isThere(personId)) return false;
     const person = this.person(personId);
     const isSame = isDeepStrictEqual(person.mark, was);
-    if (isSame) this.stored.set(personId, { ...person, mark: structuredClone(now) });
-    return Promise.resolve(isSame);
+    if (isSame) {
+      if (audited !== undefined) {
+        checkAuditEntry(audited.entry);
+        this.audited.push(audited.entry);
+      }
+      this.stored.set(personId, { ...person, mark: structuredClone(now) });
+    }
+    return isSame;
   }
 
   addSent(personId: PersonId, letters: readonly KeptLetter[]): Promise<boolean> {

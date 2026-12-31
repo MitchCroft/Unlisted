@@ -662,6 +662,8 @@ export function describePersonRepositoryContract(
         await harness.known.recordFolder(ben);
         expect(await people.listWithoutFolder()).toEqual([ann]);
         const before = await people.find(ben);
+        const withFolder = [{ id: ben, displayName: before?.displayName }];
+        expect(await people.listWithFolder()).toEqual(withFolder);
 
         expect(await people.removeWithoutFolder(ben)).toBe(false);
         expect(await people.find(ben)).toEqual(before);

@@ -10,6 +10,8 @@ import {
 /** What an address or a body can name, by the names that it has in the addresses of the app. */
 export interface Things {
   readonly personId: string;
+  /** The same person, in the address of a route for admins. */
+  readonly held: string;
   readonly ref: string;
   readonly replyId: string;
   readonly messageId: string;
@@ -21,6 +23,7 @@ export interface Things {
 /** Ids that nothing has. */
 export const NOTHING: Things = {
   personId: 'ffffffff-0000-4000-8000-000000000001',
+  held: 'ffffffff-0000-4000-8000-000000000001',
   ref: 'req-ffffffff',
   replyId: 'ffffffff-0000-4000-8000-000000000003',
   messageId: 'ffffffff-0000-4000-8000-000000000004',
@@ -54,6 +57,7 @@ function household(name: string, digit: string, owner?: AccountId): Household {
     `${digit.repeat(8)}-0000-4000-8000-00000000000${String(number)}`;
   const ofPerson = {
     personId: id(1),
+    held: id(1),
     ref: `req-${digit.repeat(8)}`,
     replyId: id(3),
     messageId: id(4),

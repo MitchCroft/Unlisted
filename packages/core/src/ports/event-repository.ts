@@ -76,6 +76,15 @@ export interface PageWanted {
   /** `MessagePage.after` of the page before. */
   readonly after: PageEnd | undefined;
   readonly atMost: number;
+  /** With what is for admins only, whomever it is about. Left out, none of that is there. */
+  readonly forAdmins?: boolean;
+}
+
+/** Whom a message is about, and who may see it. */
+export interface MessageAbout {
+  readonly personId: PersonId;
+  /** Only admins may, and for them the person does not matter. */
+  readonly isForAdmins: boolean;
 }
 
 /** What is stored of a message is damaged. Holds no stored value. */
@@ -99,6 +108,15 @@ export class UnreadableMessageError extends DatabaseError {
 export interface EventRepository {
   /** The owner, and everybody with whom the person is shared, whatever their right is. */
   accountsNear(personId: PersonId): Promise<readonly Actor[]>;
+  /** Every admin whose account is active. */
+  admins(): Promise<readonly Actor[]>;
+  /**
+   * Since when the work for this person is on hold, as the last event `work_on_hold` says. Undefined when
+   * that is over, or when no account has a message about it: then nobody was told.
+   */
+  holdOf(personId: PersonId): Promise<{ readonly since: Date } | undefined>;
+  /** Marks every event `work_on_hold` of this person as over. Nobody's message becomes unread again. */
+  endHold(personId: PersonId): Promise<void>;
   /**
    * Saves an event together with a message for each of these accounts. An account that is gone by now is
    * left out.
@@ -119,8 +137,8 @@ export interface EventRepository {
     people: readonly PersonId[],
     wanted: PageWanted,
   ): Promise<MessagePage | undefined>;
-  /** Whom one message of this account is about. Undefined when it has no such message. */
-  personOf(accountId: AccountId, id: EventId): Promise<PersonId | undefined>;
+  /** Undefined when this account has no such message. */
+  aboutOf(accountId: AccountId, id: EventId): Promise<MessageAbout | undefined>;
   /**
    * Undefined when the account has no such message. Fails with an `UnreadableMessageError` when it is
    * damaged.
@@ -131,12 +149,13 @@ export interface EventRepository {
   /**
    * The same for everything about these people that stands at `upTo` now or is older, and for what has a
    * time that cannot be read. False, with nothing changed, when `upTo` is not a message of this account
-   * about one of them.
+   * about one of them. `forAdmins` is as in `PageWanted`.
    */
   markAll(
     accountId: AccountId,
     people: readonly PersonId[],
     upTo: MessagePlace,
     readAt: Date | undefined,
+    forAdmins?: boolean,
   ): Promise<boolean>;
 }

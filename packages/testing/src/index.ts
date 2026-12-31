@@ -16,6 +16,7 @@ export * from './fake-request-repository.js';
 export * from './fake-sending-repository.js';
 export * from './fake-timers.js';
 export * from './never-stops.js';
+export * from './nobody-is-told.js';
 export * from './nothing-in-doubt.js';
 export * from './people-who-agreed.js';
 export * from './recording-logger.js';

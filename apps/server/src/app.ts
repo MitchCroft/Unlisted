@@ -1,14 +1,21 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { installVisitorAddress } from './app-visitor-address.js';
 import { installSignInRoutes } from './auth/sign-in-routes.js';
-import type { Container } from './compose.js';
+import type { Container, JobParts } from './compose.js';
 import { installAccessGate } from './http/access/access-gate.js';
 import { errorReplies } from './http/errors.js';
 import { installSecurityHeaders } from './http/security-headers.js';
+import { installOnHoldRoutes } from './on-hold/on-hold-routes.js';
 import { installWebApp } from './web/serve-web-app.js';
 
-/** Builds the HTTP app from an already composed container. It never builds its own dependencies. */
-export function buildApp(container: Container): FastifyInstance {
+/**
+ * Builds the HTTP app from an already composed container. It never builds its own dependencies. Without the
+ * parts that the jobs share with it, the routes that need them are not there.
+ */
+export function buildApp(
+  container: Container,
+  { onHold }: Partial<Pick<JobParts, 'onHold'>> = {},
+): FastifyInstance {
   const errors = errorReplies(container.logger);
   const app = Fastify({
     logger: false,
@@ -30,6 +37,7 @@ export function buildApp(container: Container): FastifyInstance {
     time: container.clock.now().toISOString(),
   }));
   installSignInRoutes(app, container);
+  if (onHold !== undefined) installOnHoldRoutes(app, onHold);
 
   installWebApp(app, container.webApp);
   return app;

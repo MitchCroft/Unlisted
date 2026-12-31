@@ -29,6 +29,8 @@ export const texts = {
   companies: 'Companies',
   unknownGroup: 'State not known',
   start: 'Start',
+  onHold: 'On hold',
+  nobodyYet: 'Nobody added yet',
 
   // Pages that are not built yet
   stillBuilt: 'This page is still being built.',

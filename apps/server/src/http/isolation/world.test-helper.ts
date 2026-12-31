@@ -2,12 +2,20 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase, type DatabaseOptions, type SqliteAppDatabase } from '@unlisted/db';
-import { FakeClock, FakePasswordHasher, FakeTimers, RecordingLogger } from '@unlisted/testing';
+import {
+  FakeClock,
+  FakePasswordHasher,
+  FakePersonFolders,
+  FakeTimers,
+  FakeUpstreamGateway,
+  RecordingLogger,
+} from '@unlisted/testing';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../app.js';
 import {
   RandomUuidGenerator,
   compose,
+  composeWorker,
   openRepositories,
   type Container,
   type OpenRepositories,
@@ -175,7 +183,17 @@ async function openServer(
   });
   // A connection of its own, so that it sees everything, whatever the app says.
   const database = await openSqlite(folder);
-  const app = buildApp(container);
+  const { onHold } = composeWorker({
+    ...options,
+    access: container.access,
+    mailServers: container.mailServers,
+    ids: new RandomUuidGenerator(),
+    repositories,
+    createFolders: (people) => new FakePersonFolders(people),
+    // No job runs, and nobody has anything in their folder.
+    createGateway: () => new FakeUpstreamGateway(),
+  });
+  const app = buildApp(container, { onHold });
   addRoutes(app, { container, repositories, database });
   await app.ready();
   return {

@@ -1,4 +1,4 @@
-import { BUCKET_NAMES, type PersonLine } from '@unlisted/core';
+import { BUCKET_NAMES, type PersonLine, type WhoIsSignedIn } from '@unlisted/core';
 import { BUCKET_ICONS, type Place } from '../ui/index.js';
 import { GROUPS, pageOf, type Group } from './people.js';
 import { texts } from './texts.js';
@@ -38,5 +38,8 @@ export function placesOf({ id }: PersonLine, known?: Known): readonly Place[] {
 export const nameOfGroup = (group: Group): string =>
   group === 'unknown' ? texts.unknownGroup : BUCKET_NAMES[group];
 
-/** The foot of the menu, which is the same for everybody: messages, settings and the pages of an admin. */
-export const FOOT: readonly Place[] = [];
+export const ON_HOLD = '/admin/on-hold';
+
+/** The foot of the menu, whoever it is about: messages, settings and the pages of an admin. */
+export const footOf = ({ role }: WhoIsSignedIn): readonly Place[] =>
+  role === 'admin' ? [{ href: ON_HOLD, label: texts.onHold, icon: 'stopped', top: true }] : [];

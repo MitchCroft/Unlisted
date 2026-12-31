@@ -23,6 +23,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 export interface EventRepositoryHarness {
   readonly repository: EventRepository;
   share(personId: PersonId, accountId: AccountId, right: 'view' | 'manage'): Promise<void>;
+  makeAdmin(accountId: AccountId): Promise<void>;
+  disable(accountId: AccountId): Promise<void>;
   removePerson(personId: PersonId): Promise<void>;
   /** Makes the payload of an event one that the app cannot have written. */
   damage(id: EventId): Promise<void>;
@@ -101,6 +103,73 @@ export function describeEventRepositoryContract(
       });
     });
 
+    describe('[isolation-rule-7] work that is on hold', () => {
+      const hold = (name: string, minutes: number, job: string, personId = ann): NewEvent => ({
+        ...newEvent('work_on_hold', personId, minutesLater(minutes)),
+        id: id(name),
+        jobId: asJobId(job),
+      });
+
+      it('is told to every admin whose account is active', async () => {
+        expect(await repository.admins()).toEqual([]);
+        await harness.makeAdmin(cora);
+        await harness.makeAdmin(bert);
+        expect(await repository.admins()).toEqual([
+          { accountId: bert, role: 'admin' },
+          { accountId: cora, role: 'admin' },
+        ]);
+        await harness.disable(bert);
+        expect(await repository.admins()).toEqual([{ accountId: cora, role: 'admin' }]);
+      });
+
+      it('has a beginning until it is over, for each person and each time', async () => {
+        expect(await repository.holdOf(ann)).toBeUndefined();
+        await repository.add(hold('h1', 1, 'job-1'), [cora]);
+        await repository.add(hold('h2', 2, 'job-2', ben), [cora]);
+        expect(await repository.holdOf(ann)).toEqual({ since: minutesLater(1) });
+        await repository.mark(cora, id('h1'), START);
+        await repository.endHold(ann);
+        expect(await repository.holdOf(ann)).toBeUndefined();
+        expect(await repository.holdOf(ben)).toEqual({ since: minutesLater(2) });
+        expect(await repository.find(cora, id('h1'))).toMatchObject({
+          payload: { over: true },
+          isRead: true,
+        });
+        // Also after the clock was put back.
+        await repository.add(hold('h3', 0, 'job-3'), [cora]);
+        expect(await repository.holdOf(ann)).toEqual({ since: START });
+        await harness.damage(id('h3'));
+        expect(await repository.holdOf(ann)).toBeUndefined();
+      });
+
+      it('is known to nobody when no account has the message', async () => {
+        await repository.add(hold('h1', 1, 'job-1'), []);
+        expect(await repository.holdOf(ann)).toBeUndefined();
+      });
+
+      it('is in the list only for whoever asks as an admin, whomever it is about', async () => {
+        await repository.add(event('e1'), [alma]);
+        await repository.add(hold('h1', 1, 'job-1'), [alma]);
+        const asAdmin = { ...ALL, forAdmins: true };
+        expect(idsOf(await repository.list(alma, [ann, ben], ALL))).toEqual(['e1']);
+        expect(idsOf(await repository.list(alma, [], asAdmin))).toEqual(['h1']);
+        const page = await repository.list(alma, [ann], asAdmin);
+        expect(idsOf(page)).toEqual(['h1', 'e1']);
+        expect(page?.unread).toBe(2);
+        const [ofHold, ofOther] = [id('h1'), id('e1')];
+        expect(await repository.aboutOf(alma, ofHold)).toEqual({
+          personId: ann,
+          isForAdmins: true,
+        });
+        expect(await repository.aboutOf(alma, ofOther)).toMatchObject({ isForAdmins: false });
+
+        expect(await repository.markAll(alma, [ann], at('h1', 1), START)).toBe(false);
+        expect(await repository.markAll(alma, [], at('h1', 1), START, true)).toBe(true);
+        const unread = await repository.list(alma, [ann], { ...asAdmin, onlyUnread: true });
+        expect(idsOf(unread)).toEqual(['e1']);
+      });
+    });
+
     describe('[notify-inbox] messages', () => {
       it('are given back as they were saved, unread, to the accounts that were told', async () => {
         const payloads: Partial<Record<EventKind, EventPayload>> = {
@@ -133,8 +202,8 @@ export function describeEventRepositoryContract(
         expect(idsOf(page)).toEqual(['e1']);
         expect(page?.unread).toBe(1);
         expect(await repository.list(alma, [], ALL)).toMatchObject({ messages: [], unread: 0 });
-        expect(await repository.personOf(alma, id('e2'))).toBe(ben);
-        expect(await repository.personOf(bert, id('e2'))).toBeUndefined();
+        expect(await repository.aboutOf(alma, id('e2'))).toMatchObject({ personId: ben });
+        expect(await repository.aboutOf(bert, id('e2'))).toBeUndefined();
       });
 
       it('come in pages, newest first, and those of one moment always in the same order', async () => {

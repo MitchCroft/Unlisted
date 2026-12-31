@@ -1,10 +1,14 @@
 import type { Actor } from '../access/authorise.js';
+import { asAuditEntryId } from '../audit/audit-entry.js';
 import { describeError } from '../errors/describe-error.js';
 import type { JobId, PersonId } from '../ids.js';
 import type { JobHandler, JobHandlers, JobHold, JobResult } from '../jobs/job-handler.js';
-import type { JobFailure } from '../jobs/job-failure.js';
+import { jobFailureOf, type JobFailure } from '../jobs/job-failure.js';
 import type { Job } from '../jobs/job.js';
+import type { Holds } from '../on-hold/hold-messages.js';
+import type { Clock } from '../ports/clock.js';
 import type { FolderDetails } from '../ports/folder-details.js';
+import type { IdGenerator } from '../ports/id-generator.js';
 import type { JobRepository } from '../ports/job-repository.js';
 import type { Logger } from '../ports/logger.js';
 import type { OpenJobs } from '../ports/open-jobs.js';
@@ -16,6 +20,7 @@ import type {
   StoredRequests,
 } from '../ports/request-repository.js';
 import { UpstreamError, type UpstreamGateway, type UpstreamRecord } from '../ports/upstream.js';
+import { problemCodeOf, type ProblemCode } from '../problems/problems.js';
 import { whyNotNewest } from '../requests/changes.js';
 import { fromRecord } from '../requests/from-record.js';
 import type { RebuildProblem, RequestReadModel } from '../requests/read-model.js';
@@ -29,6 +34,9 @@ export interface RecordCheckParts {
   /** The one that the gateway tells of each call of upstream. */
   readonly runs: RunRecords;
   readonly folderDetails: Pick<FolderDetails, 'noteVersion'>;
+  readonly holds: Holds;
+  readonly clock: Clock;
+  readonly ids: IdGenerator;
   readonly logger: Logger;
 }
 
@@ -67,6 +75,8 @@ export type LookResult =
       readonly problem: RecordProblem;
       /** Of the record that is there. Undefined when there is none. */
       readonly fingerprint: string | undefined;
+      /** The day of its newest entry, such as `2026-12-01`. Undefined when none has one. */
+      readonly lastEntryOn: string | undefined;
     };
 
 export type UseResult =
@@ -114,6 +124,7 @@ interface Found {
   readonly mark: StoredMark;
   readonly fingerprint: string | undefined;
   readonly problem: RecordProblem | undefined;
+  readonly lastEntryOn: string | undefined;
 }
 type JobMark = Extract<RecordMark, { readonly kind: 'job' }>;
 /** A job that has done its work, and how it left the record. The database does not know it yet. */
@@ -189,10 +200,10 @@ export class RecordCheck {
   async look(actor: Actor, personId: PersonId): Promise<LookResult> {
     const found = await this.findFor(actor, personId);
     if ('ok' in found) return found;
-    const { problem, fingerprint } = found;
+    const { problem, fingerprint, lastEntryOn } = found;
     if (problem === undefined) return { ok: true, problem };
     if (await this.parts.jobs.hasOpenJobs(personId)) return JOBS_LEFT;
-    return { ok: true, problem, fingerprint };
+    return { ok: true, problem, fingerprint, lastEntryOn };
   }
 
   /**
@@ -210,7 +221,7 @@ export class RecordCheck {
     personId: PersonId,
     shown: string | undefined,
   ): Promise<UseResult> {
-    const { folderDetails, jobs, logger, readModel, repository } = this.parts;
+    const { clock, folderDetails, holds, ids, jobs, logger, readModel, repository } = this.parts;
     const found = await this.findFor(actor, personId);
     if ('ok' in found) return found;
     const { mark, fingerprint, problem } = found;
@@ -223,28 +234,44 @@ export class RecordCheck {
     if (!rebuilt.ok) return { ok: false, reason: rebuilt.problem };
     // After an older database was put back, the letters there can have later details than it says.
     await folderDetails.noteVersion(personId, undefined);
-    if (!(await repository.replaceMark(personId, mark, markOf(fingerprint)))) return CHANGED_SINCE;
+    const isDone = await repository.replaceMark(personId, mark, markOf(fingerprint), {
+      entry: {
+        id: asAuditEntryId(ids.newId()),
+        personId,
+        accountId: actor.accountId,
+        action: 'used-what-is-there',
+        details: { problem },
+      },
+      at: clock.now(),
+    });
+    if (!isDone) return CHANGED_SINCE;
     this.reported.delete(personId);
     logger.info('An admin said "use what is there" for a person. Their jobs can start again', {
       personId,
       problem,
     });
+    await holds.over(personId);
     return { ok: true };
   }
 
   private async run(handler: JobHandler, job: Job, hold: JobHold): Promise<JobResult> {
-    const { logger, repository, runs } = this.parts;
+    const { holds, logger, repository, runs } = this.parts;
     const { id: jobId, personId } = job;
     // What this throws goes to the runner, which logs it.
-    const found = await this.find(personId);
+    const found = await this.find(personId).catch(async (error: unknown) => {
+      if (jobFailureOf(error) === 'folder') await holds.stopped(personId, jobId);
+      throw error;
+    });
     // The person was deleted, and the job with them. The runner says that its end was not saved.
     if (found === undefined) return refused('not-started');
     const { mark, fingerprint, problem } = found;
     if (problem !== undefined) {
       this.report(personId, MESSAGES[problem]);
+      await holds.stopped(personId, jobId);
       return refused('folder');
     }
     this.reported.delete(personId);
+    await holds.over(personId);
     const own: JobMark = {
       kind: 'job',
       jobId,
@@ -309,6 +336,7 @@ export class RecordCheck {
           left.error,
         );
       }
+      await this.parts.holds.stopped(personId, jobId);
     }
     this.unsaved.delete(jobId);
   }
@@ -338,12 +366,25 @@ export class RecordCheck {
 
   /** Each problem of a person is in the log once, until a job has started again. */
   private report(personId: PersonId, message: string, error?: unknown): void {
-    const fields = error === undefined ? {} : describeError(error);
+    const fields = {
+      ...(error === undefined ? {} : describeError(error)),
+      problemCode: codeOf(error),
+    };
     const entry = JSON.stringify([message, fields]);
     if (this.reported.get(personId) === entry) return;
     this.reported.set(personId, entry);
     this.parts.logger.error(message, { personId, ...fields });
   }
+}
+
+/** Of the problem behind it, where that has an own way to fix it. */
+function codeOf(error: unknown): ProblemCode {
+  if (error instanceof PersonFolderError) {
+    if (error.problem === 'disk') return 'DISK-01';
+    return error.affects === 'everybody' ? 'DISK-02' : 'RECORD-02';
+  }
+  const own = problemCodeOf(error);
+  return own === 'APP-01' ? 'RECORD-02' : own;
 }
 
 const JOBS_LEFT = { ok: false, reason: 'jobs-left' } as const;
@@ -367,5 +408,14 @@ function compare(stored: StoredRequests, record: UpstreamRecord): Found {
   const problem = isAsLeft(mark, fingerprint)
     ? undefined
     : (whyNotNewest(stored, record, fromRecord(record)) ?? WITHOUT_RULE[mark.kind]);
-  return { mark, fingerprint, problem };
+  return { mark, fingerprint, problem, lastEntryOn: lastEntryOf(record) };
 }
+
+/** Upstream begins each line of its history with the day. */
+function lastEntryOf({ requests }: UpstreamRecord): string | undefined {
+  const days = requests.flatMap(({ log }) => log.map((line) => DAY.exec(line)?.[0] ?? ''));
+  const newest = days.reduce((latest, day) => (day > latest ? day : latest), '');
+  return newest === '' ? undefined : newest;
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}(?=\s)/;

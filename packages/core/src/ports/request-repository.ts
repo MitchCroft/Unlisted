@@ -1,3 +1,4 @@
+import type { NewAuditEntry } from '../audit/audit-entry.js';
 import type { JobId, PersonId, RequestRef } from '../ids.js';
 import type { KeptLetter, KnownRequest, RequestSummary } from '../requests/request.js';
 import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
@@ -152,8 +153,16 @@ export interface RequestRepository {
   /**
    * Puts `now` in the place of `was`. False, with nothing changed, when another mark is there by now or
    * there is no such person. Only `RecordCheck` calls this, and nothing else changes a mark.
+   *
+   * With an entry for the audit trail, that is one step with the change: there is never one without the
+   * other. One that `checkAuditEntry` refuses undoes the change as well.
    */
-  replaceMark(personId: PersonId, was: StoredMark, now: RecordMark): Promise<boolean>;
+  replaceMark(
+    personId: PersonId,
+    was: StoredMark,
+    now: RecordMark,
+    audited?: { readonly entry: NewAuditEntry; readonly at: Date },
+  ): Promise<boolean>;
   /**
    * Keeps letters that have just gone, in this order, with what only the app knows of them: the
    * address and the time. False when there is no such person.

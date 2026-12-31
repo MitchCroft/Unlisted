@@ -1,6 +1,7 @@
 import {
   UnreadableRequestError,
   asAccountId,
+  asAuditEntryId,
   asJobId,
   asPersonId,
   asRequestRef,
@@ -35,8 +36,11 @@ export interface RequestRepositoryHarness {
   ): Promise<void>;
   /** Puts something in place of the person's mark that is none. */
   damageMark(personId: PersonId): Promise<void>;
+  /** The entries about this person in the audit trail. */
+  auditIds(personId: PersonId): Promise<readonly string[]>;
   close(): Promise<void>;
 }
+type Audited = NonNullable<Parameters<RequestRepository['replaceMark']>[3]>;
 
 const owner = asAccountId('account-owner');
 export const ann = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-2f6a8f0e1c11');
@@ -460,6 +464,31 @@ export function describeRequestRepositoryContract(
         expect(await repository.replaceMark(ann, left('0a1b'), left('2c3d'))).toBe(false);
         expect(await repository.replaceMark(ann, { kind: 'damaged' }, left('2c3d'))).toBe(true);
         expect(await markOf()).toStrictEqual(left('2c3d'));
+      });
+
+      it('is replaced in one step with an entry for the audit trail', async () => {
+        const entry = (id: string, action = 'used-what-is-there'): Audited => ({
+          entry: {
+            id: asAuditEntryId(id),
+            personId: ann,
+            action,
+            details: { problem: 'older' },
+          } as Audited['entry'],
+          at: at(20),
+        });
+        const [first, second] = [
+          'a1b2c3d4-0000-4000-8000-000000000001',
+          'a1b2c3d4-0000-4000-8000-000000000002',
+        ] as const;
+        expect(await repository.replaceMark(ann, NO_MARK, left('0a1b'), entry(first))).toBe(true);
+        expect(await harness.auditIds(ann)).toEqual([first]);
+        // Nothing is changed, so nothing is written down.
+        expect(await repository.replaceMark(ann, NO_MARK, left('2c3d'), entry(second))).toBe(false);
+        // Nothing can be written down, so nothing is changed.
+        const wrong = repository.replaceMark(ann, left('0a1b'), left('2c3d'), entry(second, 'x'));
+        await expect(wrong).rejects.toThrow();
+        expect(await harness.auditIds(ann)).toEqual([first]);
+        expect(await markOf()).toStrictEqual(left('0a1b'));
       });
 
       it('belongs to one person, and goes with them', async () => {

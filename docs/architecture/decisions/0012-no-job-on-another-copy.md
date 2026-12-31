@@ -62,10 +62,12 @@ A job may start only by changing the value to its own, and only from the value t
 
 The rule of decision 0011 only chooses these words. Whether a job starts depends on the fingerprint alone.
 
-**"Use what is there".** `useWhatIsThere` is for admins only. It needs the fingerprint that `look` showed, so nobody agrees to a folder that has changed since. It replaces the stored requests by what is in the folder and keeps the letters that went. Then jobs run again. The button and the route are #354.
+**"Use what is there".** `useWhatIsThere` is for admins only. It needs the fingerprint that `look` showed, so nobody agrees to a folder that has changed since. It replaces the stored requests by what is in the folder and keeps the letters that went. Then jobs run again. The entry in the audit trail (who, for whom, which of the problems above) is saved in one step with it.
 
 - It is refused while a job of the person waits or runs. Those that wait fail by themselves within seconds. So no approval from before is left when the folder is accepted. Every later send needs an approval of the letters that wait then (#178).
-- It also works when the record is gone. The person then starts again from nothing, and every company is written to again. The screen has to say so.
+- It also works when the record is gone. The person then starts again from nothing, and every company is written to again. The screen says so and asks twice, and the route refuses a request without a fingerprint that does not say `fromNothing`.
+
+**Who is told.** `HoldMessages` gives every active admin one message (`work_on_hold`) when a job is refused, when the folder cannot be read, or when a job is what lost the record. Whether they were told is in the database: the stored event of that kind stays open until a job starts again or an admin says "use what is there". So a restart gives no second message, and the next stop is a new one. While nobody could be told, because there is no admin or the message was not saved, `EventRepository.holdOf` says nothing, the log has it under RECORD-02, and each refused job tries it again.
 
 **One older record is put back by the app itself:** the one from right before a mailbox check, when the check has left one that cannot be used. The app itself sends no letter between the two, and it puts nothing back when something else has saved the record in between. [Decision 0016](0016-record-put-back.md) has the rules, and one rare case that the owner has accepted.
 

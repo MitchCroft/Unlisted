@@ -12,11 +12,13 @@ import {
   Events,
   FailedSignIns,
   FirstAdmin,
+  HoldMessages,
   MailServerCheck,
   NO_MAIL_SERVER_ALLOWED,
   NewPersonFolders,
   OpenQuestions,
   PasswordSignIn,
+  PeopleOnHold,
   RecordCheck,
   ReplyKeeper,
   RequestReadModel,
@@ -333,15 +335,29 @@ export interface WorkerNeeds extends JobAdapters {
   readonly repositories: Repositories;
 }
 
+export interface JobParts {
+  readonly worker: Worker;
+  /** For the page of an admin. It uses the check that guards the jobs. */
+  readonly onHold: PeopleOnHold;
+}
+
 /**
  * What runs the jobs. There is one of each part for the whole process: `RecordCheck` remembers what is in
  * the log, and it and the gateway have to talk about the same `RunRecords`.
  */
-export function composeWorker(needs: WorkerNeeds): Worker {
+export function composeWorker(needs: WorkerNeeds): JobParts {
   const { access, clock, ids, logger, mailServers, repositories, timers } = needs;
   const { folderDetails, people, requests, sendings } = repositories;
   const folders = needs.createFolders(repositories.knownPeople);
   const runs = new RunRecords();
+  const holds = new HoldMessages({
+    repository: repositories.events,
+    // There is no channel outside the app yet. #76 puts `OutsideMessages` here.
+    outside: { send: () => undefined },
+    clock,
+    ids,
+    logger,
+  });
   const gateway = needs.createGateway({ folders, people, runs, mailServers, logger, timers });
   const readModel = new RequestReadModel({
     gateway,
@@ -355,13 +371,16 @@ export function composeWorker(needs: WorkerNeeds): Worker {
     repository: requests,
     readModel,
     jobs: repositories.openJobs,
+    holds,
+    clock,
+    ids,
     runs,
     folderDetails,
     logger,
   });
   const questions = new OpenQuestions({ sendings, readModel, logger });
   const handlers = createJobHandlers({ people, folderDetails, gateway, questions, logger });
-  return new Worker({
+  const worker = new Worker({
     folders,
     newFolders: new NewPersonFolders(people, folders, logger),
     replies: new ReplyKeeper({ repository: repositories.replies, clock, ids, logger }),
@@ -386,6 +405,8 @@ export function composeWorker(needs: WorkerNeeds): Worker {
     }),
     logger,
   });
+  const onHold = new PeopleOnHold({ check, people, folders, holds: repositories.events });
+  return { worker, onHold };
 }
 
 /** What limits the jobs on this system, for the server at its start and for the check command. */

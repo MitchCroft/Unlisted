@@ -14,6 +14,7 @@ import type {
 } from '@unlisted/core';
 import { and, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
+import { toRow } from '../audit/audit-row.js';
 import * as schema from '../schema/sqlite.js';
 import { damagedPlace } from '../sqlite-errors.js';
 import {
@@ -169,7 +170,12 @@ export class SqliteRequestRepository implements RequestRepository {
     });
   }
 
-  replaceMark(personId: PersonId, was: StoredMark, now: RecordMark): Promise<boolean> {
+  replaceMark(
+    personId: PersonId,
+    was: StoredMark,
+    now: RecordMark,
+    audited?: Parameters<RequestRepository['replaceMark']>[3],
+  ): Promise<boolean> {
     return this.alone((tx) => {
       if (!isThere(tx, personId) || !isSameMark(modelOf(tx, personId).mark, was)) return false;
       const fingerprint = markText(now);
@@ -177,6 +183,9 @@ export class SqliteRequestRepository implements RequestRepository {
         .values({ personId, version: 1, fingerprint })
         .onConflictDoUpdate({ target: readModel.personId, set: { fingerprint } })
         .run();
+      if (audited !== undefined) {
+        tx.insert(schema.auditEvent).values(toRow(audited.entry, audited.at)).run();
+      }
       return true;
     });
   }

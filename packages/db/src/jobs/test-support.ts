@@ -25,7 +25,10 @@ import { createJobRepository } from './index.js';
 /** Helpers for the tests of a queue that several runners share. All data is synthetic. */
 
 export const owner = asAccountId('account-owner');
-export const people = ['person-ann', 'person-ben', 'person-cleo', 'person-dan'].map(asPersonId);
+export const people = [1, 2, 3, 4].map((number) =>
+  // Ids of the app, because the audit trail takes no others.
+  asPersonId(`0c6d3b1e-5f0a-4b7e-9d53-00000000000${String(number)}`),
+);
 export const [ann = asPersonId(''), ben = asPersonId('')] = people;
 
 export async function seedPeople(database: AppDatabase): Promise<void> {

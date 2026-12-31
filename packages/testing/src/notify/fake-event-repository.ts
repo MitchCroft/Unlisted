@@ -7,6 +7,7 @@ import type {
   EventId,
   EventRepository,
   Message,
+  MessageAbout,
   MessagePage,
   MessagePlace,
   NewEvent,
@@ -28,6 +29,9 @@ export class FakeEventRepository implements EventRepository {
   private readonly told = new Map<AccountId, Map<EventId, Date | undefined>>();
   private readonly people = new Set<PersonId>();
   private readonly damaged = new Set<EventId>();
+
+  /** The accounts that are not active. */
+  readonly disabled = new Set<AccountId>();
 
   constructor(
     private readonly access: AccessRepository,
@@ -71,6 +75,31 @@ export class FakeEventRepository implements EventRepository {
     return near.sort((a, b) => (a.accountId < b.accountId ? -1 : 1));
   }
 
+  admins(): Promise<readonly Actor[]> {
+    const admins = this.accounts
+      .filter(({ accountId, role }) => role === 'admin' && !this.disabled.has(accountId))
+      .sort((a, b) => (a.accountId < b.accountId ? -1 : 1));
+    return Promise.resolve(admins);
+  }
+
+  holdOf(personId: PersonId): Promise<{ readonly since: Date } | undefined> {
+    const told = [...this.told.values()];
+    const open = [...this.events.values()]
+      .filter((event) => event.personId === personId && event.kind === 'work_on_hold')
+      .filter(({ id, payload }) => payload.over !== true && !this.damaged.has(id))
+      .find(({ id }) => told.some((messages) => messages.has(id)));
+    return Promise.resolve(open && { since: open.occurredAt });
+  }
+
+  endHold(personId: PersonId): Promise<void> {
+    for (const event of this.events.values()) {
+      if (event.personId !== personId || event.kind !== 'work_on_hold') continue;
+      this.events.set(event.id, { ...event, payload: { over: true } });
+      this.damaged.delete(event.id);
+    }
+    return Promise.resolve();
+  }
+
   // Async, so that a refused event is a rejection as with the real ones.
   async add(event: NewEvent, tell: readonly AccountId[]): Promise<AddedEvent | undefined> {
     await Promise.resolve();
@@ -106,9 +135,9 @@ export class FakeEventRepository implements EventRepository {
   list(
     accountId: AccountId,
     people: readonly PersonId[],
-    { onlyUnread, after, atMost }: PageWanted,
+    { onlyUnread, after, atMost, forAdmins }: PageWanted,
   ): Promise<MessagePage | undefined> {
-    const all = this.of(accountId).filter(({ personId }) => people.includes(personId));
+    const all = this.of(accountId).filter(isAmong(people, forAdmins));
     const last = all.find(({ id }) => id === after?.id);
     if (after !== undefined && last === undefined) return Promise.resolve(undefined);
     const end = last && { id: last.id, occurredAt: after?.occurredAt ?? last.occurredAt };
@@ -127,8 +156,11 @@ export class FakeEventRepository implements EventRepository {
     });
   }
 
-  personOf(accountId: AccountId, id: EventId): Promise<PersonId | undefined> {
-    return Promise.resolve(this.one(accountId, id)?.personId);
+  aboutOf(accountId: AccountId, id: EventId): Promise<MessageAbout | undefined> {
+    const message = this.one(accountId, id);
+    return Promise.resolve(
+      message && { personId: message.personId, isForAdmins: message.kind === 'work_on_hold' },
+    );
   }
 
   find(accountId: AccountId, id: EventId): Promise<Message | undefined> {
@@ -149,8 +181,9 @@ export class FakeEventRepository implements EventRepository {
     people: readonly PersonId[],
     upTo: MessagePlace,
     readAt: Date | undefined,
+    forAdmins?: boolean,
   ): Promise<boolean> {
-    const all = this.of(accountId).filter(({ personId }) => people.includes(personId));
+    const all = this.of(accountId).filter(isAmong(people, forAdmins));
     if (!all.some(({ id }) => id === upTo.id)) return false;
     for (const message of all) {
       if (newestFirst(upTo, message) <= 0) await this.mark(accountId, message.id, readAt);
@@ -174,6 +207,11 @@ export class FakeEventRepository implements EventRepository {
       .sort(newestFirst);
   }
 }
+
+const isAmong =
+  (people: readonly PersonId[], forAdmins = false) =>
+  ({ personId, kind }: Message): boolean =>
+    kind === 'work_on_hold' ? forAdmins : people.includes(personId);
 
 const newestFirst = (a: MessagePlace, b: MessagePlace): number =>
   b.occurredAt.getTime() - a.occurredAt.getTime() || (a.id === b.id ? 0 : a.id < b.id ? 1 : -1);

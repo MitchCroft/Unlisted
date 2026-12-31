@@ -9,6 +9,17 @@ import type { Entries } from './check-route.test-helper.js';
 export const ENTRIES: Entries = {
   'GET /healthz': { who: 'anyone' },
 
+  'GET /api/admin/on-hold': {
+    who: 'admin',
+    adminSeesNames: 'An admin has to know in whose folder a copy is missing',
+  },
+  'POST /api/admin/on-hold/:held/use': {
+    who: 'admin',
+    body: { fromNothing: true },
+    // Everybody has a job that waits. The tests of the route have the rest.
+    answer: { statusCode: 409, reason: 'work-not-over' },
+  },
+
   'GET /api/door': { who: 'anyone' },
   'POST /api/first-admin': {
     who: 'anyone',

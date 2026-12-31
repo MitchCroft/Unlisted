@@ -71,6 +71,10 @@ export const AUDIT_ACTIONS = {
     said: ['went', 'did-not-go', 'cannot-tell', 'send-again', 'count-as-sent'],
     letters: 'count',
   },
+  /** An admin let the work for a person go on from what is in their folder (#354). */
+  'used-what-is-there': {
+    problem: ['lost', 'older', 'other', 'cut-off', 'unknown', 'damaged'],
+  },
   'letter-skipped': { request: 'request-ref' },
   'reply-storing-switched': { on: 'yes-or-no', deleted: 'count' },
   'autopilot-switched': { on: 'yes-or-no' },

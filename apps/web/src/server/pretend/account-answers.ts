@@ -3,11 +3,11 @@ import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
 import type { World } from './world.js';
 
-const who = ({ accountId, displayName }: World): WhoIsSignedIn => ({
+const who = ({ accountId, displayName, role }: World): WhoIsSignedIn => ({
   id: accountId,
   displayName,
   email: 'zoe@example.org',
-  role: 'admin',
+  role,
 });
 
 function changeMessage(world: World, id: string, isRead: boolean): MessageAnswer {
@@ -42,7 +42,20 @@ export const accountAnswers: Answers<
   | 'chooseForChannel'
   | 'removeChannel'
   | 'testChannel'
+  | 'peopleOnHold'
+  | 'useWhatIsThere'
 > = {
+  peopleOnHold: ({ world }) => ({ people: world.onHold }),
+
+  useWhatIsThere: ({ world, asks: { params, body } }) => {
+    const held = world.onHold.find(({ id }) => id === params.held);
+    if (held === undefined) throw new Refused(404);
+    if (held.fingerprint !== body.fingerprint) throw refuse('changed-since');
+    if (body.fingerprint === undefined && body.fromNothing !== true) throw new Refused(400);
+    world.onHold = world.onHold.filter((one) => one !== held);
+    return undefined;
+  },
+
   door: ({ world }) => ({ needsFirstAdmin: world.needsFirstAdmin, takesPasswords: true }),
 
   whoIsSignedIn: ({ world }) => who(world),

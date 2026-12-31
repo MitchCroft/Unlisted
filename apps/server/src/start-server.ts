@@ -112,7 +112,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     logJobLimits(jobLimits, config.jobIsolation, logger);
     if (config.isSignInWithoutEncryption) alwaysLogger.warn(...WITHOUT_ENCRYPTION);
     const container = compose(config, { ...adapters, ...database });
-    const worker = composeWorker({
+    const { worker, onHold } = composeWorker({
       ...adapters,
       createFolders,
       createGateway,
@@ -121,7 +121,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       repositories: database,
     });
     await worker.setUp();
-    const app = buildApp(container);
+    const app = buildApp(container, { onHold });
     // Before the first request, so that nobody finds the setup closed.
     const setupCode = await container.firstAdmin.open(config.setupToken);
     const isCodeChosen = setupCode === undefined && (await container.firstAdmin.isOpen());

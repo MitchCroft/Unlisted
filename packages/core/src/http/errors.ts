@@ -47,6 +47,10 @@ export interface Refusals extends SignInRefusals {
   'letters-on-their-way': NoDetails;
   /** What waits is not what was on the screen. Nothing went: load it again. */
   'letters-changed': NoDetails;
+  /** A job of this person is still running, or was cut off some minutes ago. Try again soon. */
+  'work-not-over': NoDetails;
+  /** Nothing in the folder of this person can be used. A copy has to be put back. */
+  'folder-unreadable': NoDetails;
 }
 export type Reason = keyof Refusals;
 
@@ -72,6 +76,8 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'no-consent': true,
   'letters-on-their-way': true,
   'letters-changed': true,
+  'work-not-over': true,
+  'folder-unreadable': true,
 };
 
 export type Refusal = {

@@ -6,6 +6,7 @@ import type {
   MailboxAnswer,
   MessageAnswer,
   NamedLetter,
+  OnHoldAnswer,
   Overview,
   PersonAnswer,
   PlaceAnswer,
@@ -19,6 +20,7 @@ import type {
   StatusView,
   WaitingLetterAnswer,
   WhatToDo,
+  WhoIsSignedIn,
 } from '@unlisted/core';
 
 /** Everybody and everything here is made up. */
@@ -460,11 +462,25 @@ const channels = (): readonly ChannelAnswer[] => [
 ];
 
 /** All that the pretend server knows. It is gone with the page. A test may change anything in it. */
+export const onHold = (more: Partial<OnHoldAnswer> = {}): OnHoldAnswer => ({
+  id: BEN,
+  name: 'Ben Example',
+  why: 'older',
+  since: day(29),
+  folder: `/data/people/${BEN}`,
+  lastEntryOn: '2026-12-20',
+  fingerprint: 'made-up-1',
+  ...more,
+});
+
 export class World {
   signedIn = true;
   needsFirstAdmin = false;
   accountId = 'account-1';
   displayName = 'Zoe';
+  role: WhoIsSignedIn['role'] = 'admin';
+  /** Ben's is an older copy, for the page of the admins. */
+  onHold: readonly OnHoldAnswer[] = [onHold()];
   readonly people = new Map([
     [ZOE, zoe()],
     [BEN, ben()],
