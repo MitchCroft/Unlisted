@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase, type DatabaseOptions, type SqliteAppDatabase } from '@unlisted/db';
@@ -15,7 +15,7 @@ import {
 import { loadConfig, type AppConfig } from '../../config.js';
 import { AesGcmSecretBox } from '../../infrastructure/aes-gcm-secret-box.js';
 import { FakeBrowser, origin } from '../../test-support.js';
-import { ANN, BEN, emailOf, type Caller } from './callers.test-helper.js';
+import { CALLERS, HOUSEHOLDS, emailOf, type Caller } from './callers.test-helper.js';
 import { NOW, PASSWORD, store } from './stored.test-helper.js';
 
 /** For one route. One that changes something needs another server after each change. */
@@ -25,8 +25,8 @@ export const MATRIX_TIME_LIMIT_MS = 30_000;
 export interface World {
   /** Ready for requests. */
   readonly app: FastifyInstance;
-  /** The same browser each time, signed in as this one. */
-  browserOf(caller: Caller): Promise<FakeBrowser>;
+  /** The same browser each time, signed in as this one. All of them are, before the first request. */
+  browserOf(caller: Caller): FakeBrowser;
   /** Every row of the database and every file of the people, each with where it is. */
   contents(): Promise<readonly string[]>;
   close(): Promise<void>;
@@ -48,25 +48,83 @@ export interface Worlds {
   readonly remove: () => Promise<void>;
 }
 
+/** What every world begins with. */
+interface Beginning {
+  /** The database, with everybody in it and signed in. */
+  readonly file: Buffer;
+  readonly hasher: FakePasswordHasher;
+  /** With what they got when they signed in. */
+  readonly browserOf: (caller: Caller, app: FastifyInstance) => FakeBrowser;
+}
+
+/** Made once for each test file, because it takes much longer than a copy of it. */
+let beginning: Promise<Beginning> | undefined;
+
+async function begin(): Promise<Beginning> {
+  const folder = await mkdtemp(join(tmpdir(), 'unlisted-matrix-'));
+  try {
+    const hasher = new FakePasswordHasher();
+    const first = await openSqlite(folder);
+    await store(first, { hasher, secretBox: new AesGcmSecretBox(configFor(folder).masterKey) });
+    await first.close();
+
+    const { app, close } = await openServer(folder, hasher);
+    const browsers = new Map<Caller, FakeBrowser>();
+    for (const caller of CALLERS) {
+      const browser = new FakeBrowser(app, origin, caller.from);
+      browsers.set(caller, browser);
+      if (caller.kind === 'nobody') continue;
+      const { statusCode } = await browser.signIn(emailOf(caller.accountId), PASSWORD);
+      if (statusCode !== 200) throw new Error(`Signing in failed for ${caller.name}`);
+    }
+    // This puts everything into the one file.
+    await close();
+    return {
+      file: await readFile(join(folder, FILE)),
+      hasher,
+      browserOf: (caller, of) => {
+        const known = browsers.get(caller);
+        if (known === undefined) throw new Error(`${caller.name} is not there`);
+        const browser = new FakeBrowser(of, origin, caller.from);
+        for (const [name, kept] of known.cookies) browser.cookies.set(name, kept);
+        browser.pageToken = known.pageToken;
+        return browser;
+      },
+    };
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
 /** `addRoutes` adds more routes to the server, behind the same access check as those of the app. */
 export async function makeWorlds(addRoutes: AddRoutes = () => undefined): Promise<Worlds> {
+  const { file, hasher, browserOf } = await (beginning ??= begin());
   const folder = await mkdtemp(join(tmpdir(), 'unlisted-matrix-'));
   let count = 0;
-  const hasher = new FakePasswordHasher();
-  const first = await openSqlite(folder);
-  await store(first, { hasher, secretBox: new AesGcmSecretBox(configFor(folder).masterKey) });
-  // This puts everything into the one file.
-  await first.close();
   return {
     open: async () => {
       const own = join(folder, `world-${String((count += 1))}`);
-      for (const { things, marks } of [ANN, BEN]) {
+      for (const { things, marks } of HOUSEHOLDS) {
         const its = join(own, 'people', things.personId);
         await mkdir(its, { recursive: true, mode: 0o700 });
         await writeFile(join(its, 'state.json'), JSON.stringify({ note: marks.person[0] }));
       }
-      await copyFile(join(folder, FILE), join(own, FILE));
-      return openWorld(own, hasher, addRoutes);
+      await writeFile(join(own, FILE), file);
+      const { app, database, close } = await openServer(own, hasher, addRoutes);
+      const browsers = new Map(CALLERS.map((caller) => [caller, browserOf(caller, app)]));
+      return {
+        app,
+        browserOf: (caller) => {
+          const browser = browsers.get(caller);
+          if (browser === undefined) throw new Error(`${caller.name} is not there`);
+          return browser;
+        },
+        contents: async () => [
+          ...(await rowsOf(database)),
+          ...(await filesIn(join(own, 'people'))),
+        ],
+        close,
+      };
     },
     remove: () => rm(folder, { recursive: true, force: true }),
   };
@@ -95,11 +153,17 @@ async function openSqlite(folder: string): Promise<SqliteAppDatabase> {
   return database;
 }
 
-async function openWorld(
+interface Server {
+  readonly app: FastifyInstance;
+  readonly database: SqliteAppDatabase;
+  readonly close: () => Promise<void>;
+}
+
+async function openServer(
   folder: string,
   passwordHasher: FakePasswordHasher,
-  addRoutes: AddRoutes,
-): Promise<World> {
+  addRoutes: AddRoutes = () => undefined,
+): Promise<Server> {
   const options = optionsFor(folder);
   const repositories = await openRepositories(options);
   // Put together as the server does it, with real sessions. Only the hashes of the passwords are fake.
@@ -114,20 +178,9 @@ async function openWorld(
   const app = buildApp(container);
   addRoutes(app, { container, repositories, database });
   await app.ready();
-  const browsers = new Map<Caller, FakeBrowser>();
   return {
     app,
-    browserOf: async (caller) => {
-      const known = browsers.get(caller);
-      if (known !== undefined) return known;
-      const browser = new FakeBrowser(app, origin, caller.from);
-      browsers.set(caller, browser);
-      if (caller.kind === 'nobody') return browser;
-      const { statusCode } = await browser.signIn(emailOf(caller.accountId), PASSWORD);
-      if (statusCode !== 200) throw new Error(`Signing in failed for ${caller.name}`);
-      return browser;
-    },
-    contents: async () => [...(await rowsOf(database)), ...(await filesIn(join(folder, 'people')))],
+    database,
     close: async () => {
       await app.close();
       await database.close();

@@ -5,7 +5,10 @@ import {
   ANN,
   BEN,
   CALLERS,
+  CLEO,
+  HOUSEHOLDS,
   NOTHING,
+  accountMarks,
   type Caller,
   type Household,
   type Things,
@@ -40,6 +43,8 @@ export interface Entry {
   readonly answer?: { readonly statusCode: number; readonly reason: string };
   /** Why the answer to Ann has nothing in it that is hers, when that is right for a route about a person. */
   readonly showsNothing?: string;
+  /** Why the request rightly changes nothing, when it is not one for reading. */
+  readonly changesNothing?: string;
 }
 
 type Method = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'DELETE';
@@ -58,6 +63,9 @@ export function gapsIn(entries: Entries, routes: readonly DeclaredRoute[]): read
   );
   const missing = names.filter((name) => !Object.hasOwn(entries, name));
   const left = Object.keys(entries).filter((name) => !names.includes(name));
+  const twice = [...all].filter(
+    (name) => routes.filter(({ method, url }) => `${method} ${url}` === name).length > 1,
+  );
   return [
     ...missing.map(
       (name) =>
@@ -67,6 +75,9 @@ export function gapsIn(entries: Entries, routes: readonly DeclaredRoute[]): read
     ...left.map(
       (name) =>
         `${name} is in the access matrix, but the server has no such route. Take it out of ${LIST}`,
+    ),
+    ...twice.map(
+      (name) => `${name} is there more than once, and the access matrix asks only one of them`,
     ),
   ];
 }
@@ -127,18 +138,61 @@ interface Asked {
 }
 
 async function askedByAll(asked: Asked): Promise<readonly string[]> {
-  const { method, url, inAddress, entry } = asked;
+  const { method, url, entry } = asked;
   const problems: string[] = [];
   const say = (who: string, found: readonly string[]): void => {
     problems.push(...found.map((problem) => `${method} ${url}, asked by ${who}: ${problem}`));
   };
   for (const caller of CALLERS) say(caller.name, await problemsFor(caller, asked));
 
-  const takesThings = [entry.body, entry.query].some((part) => typeof part === 'function');
-  if (takesThings || inAddress.some((name) => name !== 'personId')) {
-    say("Ann, with the id of something of Ben's", await problemsWithTheirs(asked));
+  // Whoever may do it for Ann tries it with what is not theirs. Everybody else gets a refusal anyway.
+  const mayDoIt = CALLERS.filter((caller) => answerFor(caller, entry.who) === 'yes');
+  const helper = mayDoIt.filter(({ kind }) => kind === 'helper').at(-1);
+  for (const [caller, whose, name] of [
+    [mayDoIt.find(({ kind }) => kind === 'owner'), BEN, 'Ben'],
+    [helper, CLEO, 'Cleo'],
+  ] as const) {
+    if (caller === undefined) continue;
+    for (const places of mixesOf(placesIn(asked))) {
+      const what = places.map((place) => `${place.name} in the ${place.part}`).join(' and ');
+      const found = await problemsWithTheirs(caller, whose.things, places, asked);
+      say(`${caller.name}, with ${name}'s ${what}`, found);
+    }
   }
   return problems;
+}
+
+/** Where a request names a thing. */
+interface Place {
+  readonly part: 'address' | 'query' | 'body';
+  readonly name: keyof Things;
+}
+
+function placesIn({ inAddress, entry }: Asked): readonly Place[] {
+  const usedBy = (part: Entry['body'] | Entry['query']): readonly string[] => {
+    const used = new Set<string>();
+    const watched = new Proxy(ANN.things, {
+      get: (things, name: keyof Things) => {
+        used.add(name);
+        return things[name];
+      },
+    });
+    if (typeof part === 'function') part(watched);
+    return [...used];
+  };
+  const names = { address: inAddress, query: usedBy(entry.query), body: usedBy(entry.body) };
+  return Object.entries(names).flatMap(([part, used]) =>
+    used.map((name) => ({ part, name }) as Place),
+  );
+}
+
+/**
+ * Which of them to fill in with what is somebody else's. Each alone, so that one check cannot hide that another
+ * is missing. And all below the person together, for a check that only compares them with each other.
+ */
+function mixesOf(places: readonly Place[]): readonly (readonly Place[])[] {
+  const below = places.filter(({ name }) => name !== 'personId');
+  return [...places.map((place) => [place]), ...(below.length > 1 ? [below] : [])];
 }
 
 /** The request about Ann, from this one. */
@@ -146,7 +200,7 @@ async function problemsFor(caller: Caller, asked: Asked): Promise<readonly strin
   const { method, entry } = asked;
   const { who } = entry;
   const expected = answerFor(caller, who);
-  const { response, changes } = await send(caller, ANN.things, asked);
+  const { response, changes } = await send(caller, withThese([], NOTHING), asked);
   const problems = [
     ...wrongStatus(response, expected === 'yes' ? (entry.answer ?? 'yes') : expected),
     ...notForThem(response, changes, notFor(caller, who)),
@@ -155,11 +209,28 @@ async function problemsFor(caller: Caller, asked: Asked): Promise<readonly strin
     if (changes.length > 0) {
       problems.push(`it was refused, and has changed something: ${placesOf(changes)}`);
     }
-    if (expected === 404) problems.push(...(await tellsMore(caller, response, NOTHING, asked)));
+    // A helper who may not do this knows that Ann is there. What she has must not make a difference.
+    const isKnown = caller.kind === 'helper' && expected === 403 && who !== 'admin';
+    const places = placesIn(asked).filter(({ name }) => !isKnown || name !== 'personId');
+    if (places.length > 0) problems.push(...(await tellsMore(caller, response, places, asked)));
     return problems;
   }
+  const isForReading = method === 'GET' || method === 'HEAD';
+  if (isForReading && changes.length > 0) {
+    problems.push(`it is for reading, and has changed something: ${placesOf(changes)}`);
+  }
+  const mayStay = isForReading || entry.answer !== undefined || entry.changesNothing !== undefined;
+  if (!mayStay && response.statusCode < 300 && changes.length === 0) {
+    problems.push(
+      'it has changed nothing, so the matrix cannot notice a change that is wrong. ' +
+        'Give it a request that changes something, or say in changesNothing why that is right',
+    );
+  }
   if (who === 'anyone' || who === 'signed-in') {
-    const about = firstIn(response, [ANN, BEN].flatMap(everythingOf));
+    const about = firstIn(response, [
+      ...HOUSEHOLDS.flatMap(everythingOf),
+      ...accountMarks(CALLERS),
+    ]);
     if (about !== undefined) {
       problems.push(`the answer is about somebody (${nameOf(about)}), so '${who}' does not fit`);
     }
@@ -175,17 +246,19 @@ async function problemsFor(caller: Caller, asked: Asked): Promise<readonly strin
   return problems;
 }
 
-/** Ann asks about herself, but with the ids of Ben's things. That has to be as if they did not exist. */
-async function problemsWithTheirs(asked: Asked): Promise<readonly string[]> {
-  const ann = CALLERS.find(({ kind }) => kind === 'owner');
-  if (ann === undefined) throw new Error('Ann is not there');
-  const { personId } = ANN.things;
-  const { response, changes } = await send(ann, { ...BEN.things, personId }, asked);
-  const isInAddress = asked.inAddress.some((name) => name !== 'personId');
+/** A request about Ann with some things of somebody else. That has to be as if they did not exist. */
+async function problemsWithTheirs(
+  caller: Caller,
+  theirs: Things,
+  places: readonly Place[],
+  asked: Asked,
+): Promise<readonly string[]> {
+  const { response, changes } = await send(caller, withThese(places, theirs), asked);
+  const isInAddress = places.some(({ part }) => part === 'address');
   return [
     ...(isInAddress ? wrongStatus(response, 404) : []),
-    ...notForThem(response, changes, notFor(ann, asked.entry.who)),
-    ...(await tellsMore(ann, response, { ...NOTHING, personId }, asked)),
+    ...notForThem(response, changes, notFor(caller, asked.entry.who)),
+    ...(await tellsMore(caller, response, places, asked)),
   ];
 }
 
@@ -210,28 +283,69 @@ const everythingOf = ({ marks }: Household): readonly string[] => [
   ...marks.channel,
 ];
 
-/** What must be in no answer to this one, and in no row that their request changes. */
-function notFor(caller: Caller, who: Who): readonly string[] {
-  const secrets = [...ANN.marks.secret, ...BEN.marks.secret];
-  const ofOthers = (): readonly string[] => {
-    switch (caller.kind) {
-      case 'owner':
-        return everythingOf(BEN);
-      case 'helper':
-        return [...ANN.marks.channel, ...everythingOf(BEN)];
-      case 'other':
-        return everythingOf(ANN);
-      case 'nobody':
-        return [ANN, BEN].flatMap(everythingOf);
-      case 'admin':
-        return [ANN, BEN].flatMap((one) =>
-          // Looking after the accounts is what an admin does. The people in them are not theirs to see.
-          who === 'admin' ? [...one.marks.person, ...one.marks.channel] : everythingOf(one),
-        );
-    }
+interface NotFor {
+  /** What must be in no answer to them. */
+  readonly inAnswer: readonly string[];
+  /** What must be in no row or file that their request changes. */
+  readonly inChanges: readonly string[];
+}
+
+function notFor(caller: Caller, who: Who): NotFor {
+  const secrets = HOUSEHOLDS.flatMap(({ marks }) => marks.secret);
+  const of = (...households: readonly Household[]): readonly string[] =>
+    households.flatMap(({ marks }) => [...marks.person, ...marks.channel]);
+  const isAboutAnn = !NOT_ABOUT_A_PERSON.includes(who);
+  const ofPeople = {
+    // Ann may have a list of both, but a route about one of them has to leave the other one alone.
+    owner: who === 'each-their-own' ? of(BEN) : of(CLEO, BEN),
+    helper: [...of(CLEO), ...ANN.marks.channel, ...of(BEN)],
+    other: of(ANN, CLEO),
+    nobody: of(ANN, CLEO, BEN),
+    admin: of(ANN, CLEO, BEN),
+  }[caller.kind];
+
+  const others = CALLERS.filter((one) => one !== caller);
+  const strangers = others.filter(({ kind }) => kind === 'other' || kind === 'admin');
+  const helpers = others.filter(({ kind }) => kind === 'helper');
+  const accounts = (): {
+    readonly toSee: readonly Caller[];
+    readonly toChange: readonly Caller[];
+  } => {
+    // Looking after the accounts is what an admin does. The people in them are not theirs to see.
+    if (caller.kind === 'admin' && who === 'admin') return { toSee: [], toChange: [] };
+    // Something about Ann can reach all who have to do with her, such as a message.
+    const toChange = isAboutAnn ? strangers : others;
+    // She knows her helpers, and they know her, but not each other.
+    if (caller.kind === 'owner') return { toSee: strangers, toChange };
+    if (caller.kind === 'helper') return { toSee: [...strangers, ...helpers], toChange };
+    return { toSee: others, toChange: others };
   };
+  const { toSee, toChange } = accounts();
   // In the order that says most to whoever reads the message.
-  return [...secrets, ...ofOthers()];
+  return {
+    inAnswer: [...secrets, ...ofPeople, ...accountMarks(toSee)],
+    inChanges: [...secrets, ...ofPeople, ...accountMarks(toChange)],
+  };
+}
+
+const NOT_ABOUT_A_PERSON: readonly Who[] = [
+  'anyone',
+  'signed-in',
+  'each-their-own',
+  'whose-it-is',
+  'admin',
+];
+
+/** The things that each part of a request names. */
+type Filled = Readonly<Record<Place['part'], Things>>;
+
+/** What is Ann's, and at these places what is somebody else's. */
+function withThese(places: readonly Place[], theirs: Things): Filled {
+  const filled = (part: Place['part']): Things => {
+    const names = places.filter((place) => place.part === part).map(({ name }) => name);
+    return { ...ANN.things, ...Object.fromEntries(names.map((name) => [name, theirs[name]])) };
+  };
+  return { address: filled('address'), query: filled('query'), body: filled('body') };
 }
 
 interface Sent {
@@ -240,18 +354,18 @@ interface Sent {
   readonly changes: readonly string[];
 }
 
-async function send(caller: Caller, its: Things, asked: Asked): Promise<Sent> {
+async function send(caller: Caller, its: Filled, asked: Asked): Promise<Sent> {
   const { method, entry, stage } = asked;
   const world = await stage.world();
-  const browser = await world.browserOf(caller);
-  const made = <T>(part: T | ((its: Things) => T)): T =>
-    typeof part === 'function' ? (part as (its: Things) => T)(its) : part;
-  const address = asked.url.replace(/:(\w+)/g, (_, name: keyof Things) => its[name]);
-  const query = entry.query && new URLSearchParams(made(entry.query)).toString();
+  const browser = world.browserOf(caller);
+  const made = <T>(part: T | ((its: Things) => T), things: Things): T =>
+    typeof part === 'function' ? (part as (its: Things) => T)(things) : part;
+  const address = asked.url.replace(/:(\w+)/g, (_, name: keyof Things) => its.address[name]);
+  const query = entry.query && new URLSearchParams(made(entry.query, its.query)).toString();
   const url = query === undefined ? address : `${address}?${query}`;
 
   const before = await world.contents();
-  const response = await browser.ask(method, url, entry.body && made(entry.body));
+  const response = await browser.ask(method, url, entry.body && made(entry.body, its.body));
   const after = await world.contents();
   const changes = [...notIn(after, before), ...notIn(before, after)];
   // What the server counts is in no row: a change that worked can also change what the next one gets.
@@ -285,10 +399,10 @@ function wrongStatus(
 function notForThem(
   response: LightMyRequestResponse,
   changes: readonly string[],
-  words: readonly string[],
+  { inAnswer, inChanges }: NotFor,
 ): readonly string[] {
-  const seen = firstIn(response, words);
-  const changed = changes.filter((change) => words.some((word) => change.includes(word)));
+  const seen = firstIn(response, inAnswer);
+  const changed = changes.filter((change) => inChanges.some((word) => change.includes(word)));
   return [
     ...(seen === undefined
       ? []
@@ -299,14 +413,14 @@ function notForThem(
   ];
 }
 
-/** The same request about things that do not exist has to get exactly the same answer. */
+/** The same request with things that do not exist at these places has to get exactly the same answer. */
 async function tellsMore(
   caller: Caller,
   response: LightMyRequestResponse,
-  nothing: Things,
+  places: readonly Place[],
   asked: Asked,
 ): Promise<readonly string[]> {
-  const other = await send(caller, nothing, asked);
+  const other = await send(caller, withThese(places, NOTHING), asked);
   if (everythingIn(response) === everythingIn(other.response)) return [];
   return [
     'the answer tells that the thing exists, because the one for a thing that does not is different',
@@ -329,12 +443,10 @@ const firstIn = (
 /** Ids say little, so this one says of what it is. A mark says it by itself. */
 function nameOf(word: string): string {
   const [name, thing] =
-    [ANN, BEN]
-      .flatMap((its) => [
-        ...Object.entries(its.things).map((thing) => [its.name, ...thing] as const),
-        [its.name, 'accountId', its.accountId] as const,
-      ])
-      .find(([, , id]) => id === word) ?? [];
+    HOUSEHOLDS.flatMap((its) => [
+      ...Object.entries(its.things).map((thing) => [its.name, ...thing] as const),
+      [its.name, 'accountId', its.accountId] as const,
+    ]).find(([, , id]) => id === word) ?? [];
   return name === undefined ? word : `${String(thing)} of ${name}`;
 }
 

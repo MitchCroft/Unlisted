@@ -49,7 +49,7 @@ export interface Household {
   readonly marks: Marks;
 }
 
-function household(name: string, digit: string): Household {
+function household(name: string, digit: string, owner?: AccountId): Household {
   const id = (number: number): string =>
     `${digit.repeat(8)}-0000-4000-8000-00000000000${String(number)}`;
   const ofPerson = {
@@ -60,7 +60,7 @@ function household(name: string, digit: string): Household {
     jobId: id(6),
     connectionId: id(7),
   };
-  const [channelId, accountId] = [id(5), asAccountId(id(8))];
+  const [channelId, accountId] = [id(5), owner ?? asAccountId(id(8))];
   return {
     name,
     accountId,
@@ -77,6 +77,9 @@ function household(name: string, digit: string): Household {
 /** The requests of the matrix are about her and what is hers. */
 export const ANN = household('ann', 'a');
 export const BEN = household('ben', 'b');
+/** A second person of Ann's, with a second channel. She is shared with nobody, so no helper may see her. */
+export const CLEO = household('cleo', 'd', ANN.accountId);
+export const HOUSEHOLDS = [ANN, CLEO, BEN];
 
 /** Somebody who sends a request. */
 export type Caller = {
@@ -140,5 +143,13 @@ export const CALLERS: readonly Caller[] = [
 /** What this account signs in with. */
 export const emailOf = (accountId: AccountId): string => {
   const its = [ANN, BEN].find((one) => one.accountId === accountId);
-  return `${its?.marks.account[0] ?? `account-${accountId}`}@example.org`;
+  return `${its?.marks.account[0] ?? `mark-of-account-${accountId}`}@example.org`;
 };
+
+/** What tells that an answer or a row is about one of these accounts. */
+export const accountMarks = (callers: readonly Caller[]): readonly string[] =>
+  callers.flatMap((caller) =>
+    caller.kind === 'nobody'
+      ? []
+      : [emailOf(caller.accountId).replace('@example.org', ''), caller.accountId],
+  );

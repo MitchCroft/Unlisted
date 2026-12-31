@@ -20,13 +20,20 @@ import {
   credentialRepositoryFor,
   type SqliteAppDatabase,
 } from '@unlisted/db';
-import { ANN, BEN, CALLERS, HELPERS, emailOf, type Household } from './callers.test-helper.js';
+import {
+  ANN,
+  CALLERS,
+  HELPERS,
+  HOUSEHOLDS,
+  emailOf,
+  type Household,
+} from './callers.test-helper.js';
 
 /**
- * What the database holds when a request of the access matrix comes: the accounts, and for Ann and for Ben
- * everything that the app stores about somebody.
+ * What the database holds when a request of the access matrix comes: the accounts, and for Ann, for her second
+ * person Cleo and for Ben everything that the app stores about somebody.
  *
- * A route that shows something new needs that thing here, for both of them. Put the mark that fits
+ * A route that shows something new needs that thing here, for all of them. Put the mark that fits
  * (`Household.marks`) into every text of it: the matrix finds it by that. If an address or a body names the
  * thing, its id goes into `Things`.
  */
@@ -56,7 +63,7 @@ export async function store(
     const passwordHash = await hasher.hash(new Secret(PASSWORD));
     await db.insert(schema.localLogin).values({ accountId: id, loginName: email, passwordHash });
   }
-  for (const its of [ANN, BEN]) await storeHousehold(database, its, secretBox);
+  for (const its of HOUSEHOLDS) await storeHousehold(database, its, secretBox);
 }
 
 async function storeHousehold(

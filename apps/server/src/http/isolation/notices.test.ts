@@ -7,11 +7,15 @@ import {
   asRequestRef,
   type Actor,
 } from '@unlisted/core';
-import { createChannelRepository, credentialRepositoryFor } from '@unlisted/db';
+import {
+  createChannelRepository,
+  createSessionRepository,
+  credentialRepositoryFor,
+} from '@unlisted/db';
 import type { FastifyReply, FastifyRequest, RouteOptions } from 'fastify';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import type { RouteAccess } from '../access/route-access.js';
-import { ANN, type Things } from './callers.test-helper.js';
+import { ANN, CLEO, HELPERS, type Things } from './callers.test-helper.js';
 import { gapsIn, problemsOf, type Entry } from './check-route.test-helper.js';
 import { MATRIX_TIME_LIMIT_MS, makeWorlds, type ForRoutes } from './world.test-helper.js';
 
@@ -51,6 +55,16 @@ const strict = (...names: string[]) => ({
 const rename: Handler = async ({ repositories }, { personId }) => ({
   saved: await repositories.people.changeSettings(asPersonId(personId), { displayName: 'New' }),
 });
+
+const replyIsRead = async (
+  { repositories, container }: ForRoutes,
+  { personId }: Pick<Things, 'personId'>,
+  body: unknown,
+): Promise<boolean> => {
+  const id = asReplyId((body as Things).replyId);
+  const now = container.clock.now();
+  return await repositories.replies.markRead(asPersonId(personId), id, now);
+};
 
 const SAMPLES = {
   [`GET ${PEOPLE}`]: {
@@ -94,11 +108,18 @@ const SAMPLES = {
     entry: { who: 'manage', body: ({ replyId }) => ({ replyId }) },
     access: { person: 'manage' },
     schema: { body: strict('replyId') },
-    handler: async ({ repositories, container }, { personId }, reply, { body }) => {
-      const id = asReplyId((body as Things).replyId);
-      const now = container.clock.now();
-      const isThere = await repositories.replies.markRead(asPersonId(personId), id, now);
-      return isThere ? { isRead: true } : notFound(reply);
+    handler: async (parts, its, reply, { body }) =>
+      (await replyIsRead(parts, its, body)) ? { isRead: true } : notFound(reply),
+  },
+  [`PUT ${ONE}/requests/:ref/replies`]: {
+    entry: { who: 'manage', body: ({ replyId }) => ({ replyId }) },
+    access: { person: 'manage' },
+    schema: { body: strict('replyId') },
+    handler: async (parts, its, reply, { body }) => {
+      const { requests } = parts.repositories;
+      const request = await requests.find(asPersonId(its.personId), asRequestRef(its.ref));
+      if (request === undefined) return notFound(reply);
+      return (await replyIsRead(parts, its, body)) ? request : notFound(reply);
     },
   },
   [`DELETE ${ONE}/consent`]: {
@@ -146,6 +167,14 @@ const SAMPLES = {
       return channels.find(({ id }) => id === channelId) ?? notFound(reply);
     },
   },
+  'DELETE /api/sample/session': {
+    entry: { who: 'signed-in' },
+    access: 'signed-in',
+    handler: async ({ container, database }, { actor }) => {
+      await createSessionRepository(database, container.clock).removeAll(actor.accountId);
+      return { done: true };
+    },
+  },
   'GET /api/sample/accounts': {
     entry: { who: 'admin' },
     access: 'admin',
@@ -186,6 +215,10 @@ const anyJob: Handler = async ({ database: { db, schema } }, { jobId }, reply) =
   (await db.select().from(schema.job)).find(({ id }) => id === jobId) ?? notFound(reply);
 const anyMessage: Handler = async ({ database: { db, schema } }, { messageId }, reply) =>
   (await db.select().from(schema.event)).find(({ id }) => id === messageId) ?? notFound(reply);
+
+/** The same for the one in the body. */
+const anyReply = async ({ database: { db, schema } }: ForRoutes, body: unknown) =>
+  (await db.select().from(schema.reply)).find(({ id }) => id === (body as Things).replyId);
 
 const MISTAKES: readonly (readonly [string, SampleName, Partial<Sample>, readonly string[]])[] = [
   [
@@ -281,8 +314,9 @@ const MISTAKES: readonly (readonly [string, SampleName, Partial<Sample>, readonl
     `GET ${ONE}/jobs/:jobId`,
     { handler: anyJob },
     [
-      "Ann, with the id of something of Ben's: the status has to be 404, and is 200",
-      "Ann, with the id of something of Ben's: the answer has something in it that is not for them",
+      "Ann, with Ben's jobId in the address: the status has to be 404, and is 200",
+      "Ann, with Ben's jobId in the address: the answer has something in it that is not for them",
+      `a helper of Ann with "manage" and "take-back-consent", with Cleo's jobId in the address: the status has to be 404, and is 200`,
     ],
   ],
   [
@@ -295,7 +329,7 @@ const MISTAKES: readonly (readonly [string, SampleName, Partial<Sample>, readonl
         return isThere ? { isRead: false } : notFound(reply);
       },
     },
-    ["Ann, with the id of something of Ben's: the answer tells that the thing exists"],
+    ["Ann, with Ben's replyId in the body: the answer tells that the thing exists"],
   ],
   [
     'a list of everybody',
@@ -363,6 +397,158 @@ const MISTAKES: readonly (readonly [string, SampleName, Partial<Sample>, readonl
       'Ann: the answer has nothing of hers in it, so the matrix cannot notice when somebody else gets it',
     ],
   ],
+  [
+    'an id in the address that nobody checks, beside one in the body that is checked',
+    `PUT ${ONE}/requests/:ref/replies`,
+    {
+      handler: async (parts, its, reply, { body }) =>
+        (await replyIsRead(parts, its, body)) ? { isRead: true } : notFound(reply),
+    },
+    ["Ann, with Ben's ref in the address: the status has to be 404, and is 200"],
+  ],
+  [
+    'an id in the body that nobody checks, beside one in the address that is checked',
+    `PUT ${ONE}/requests/:ref/replies`,
+    {
+      handler: async (parts, { personId, ref }, reply, { body }) => {
+        const { requests } = parts.repositories;
+        const request = await requests.find(asPersonId(personId), asRequestRef(ref));
+        const its = await anyReply(parts, body);
+        if (request === undefined || its === undefined) return notFound(reply);
+        return { isRead: await replyIsRead(parts, its, body) };
+      },
+    },
+    ["Ann, with Ben's replyId in the body: it has changed something that is not theirs: reply"],
+  ],
+  [
+    'two ids that are checked only against each other',
+    `PUT ${ONE}/requests/:ref/replies`,
+    {
+      handler: async (parts, { ref }, reply, { body }) => {
+        const its = await anyReply(parts, body);
+        if (its?.requestRef !== ref) return notFound(reply);
+        return { isRead: await replyIsRead(parts, its, body) };
+      },
+    },
+    [
+      "Ann, with Ben's ref in the address and replyId in the body: the status has to be 404, and is 200",
+      "Ann, with Ben's ref in the address and replyId in the body: it has changed something that is not theirs: reply",
+    ],
+  ],
+  [
+    'a helper who sees all people of the owner',
+    `GET ${ONE}`,
+    { handler: ({ repositories }) => repositories.people.listFor(ANN.accountId) },
+    [
+      'a helper of Ann with "view": the answer has something in it that is not for them: personId of cleo',
+    ],
+  ],
+  [
+    'a helper who changes all people of the owner',
+    `PUT ${ONE}`,
+    {
+      handler: async (parts, its, ...rest) => {
+        await rename(parts, { ...its, personId: CLEO.things.personId }, ...rest);
+        return rename(parts, its, ...rest);
+      },
+    },
+    [
+      'a helper of Ann with "manage": it has changed something that is not theirs: person',
+      'Ann: it has changed something that is not theirs: person',
+    ],
+  ],
+  [
+    'a sign-out that ends the sessions of everybody',
+    'DELETE /api/sample/session',
+    {
+      handler: async ({ database: { db, schema } }) => {
+        await db.delete(schema.session);
+        return { done: true };
+      },
+    },
+    [
+      'Ann: it has changed something that is not theirs: session',
+      'a helper of Ann with "view": it has changed something that is not theirs: session',
+      'Ben, with whom Ann is not shared: it has changed something that is not theirs: session',
+    ],
+  ],
+  [
+    'a sign-out that ends the sessions of the helpers too',
+    'DELETE /api/sample/session',
+    {
+      handler: async ({ container, database }, { actor }) => {
+        const sessions = createSessionRepository(database, container.clock);
+        for (const one of [actor, ...HELPERS]) await sessions.removeAll(one.accountId);
+        return { done: true };
+      },
+    },
+    ['Ann: it has changed something that is not theirs: session'],
+  ],
+  [
+    'a 401 with other words when the thing exists',
+    'GET /api/sample/messages/:messageId',
+    {
+      access: 'public',
+      handler: async ({ database: { db, schema } }, { messageId }, reply) => {
+        const isThere = (await db.select().from(schema.event)).some(({ id }) => id === messageId);
+        return reply.code(401).send({ message: isThere ? 'Sign in to see it' : 'Sign in' });
+      },
+    },
+    ['somebody who is not signed in: the answer tells that the thing exists'],
+  ],
+  [
+    'a 403 with other words when the thing exists',
+    `GET ${ONE}/jobs/:jobId`,
+    {
+      entry: { who: 'owner' },
+      handler: async (parts, its, reply) => {
+        const { jobRepository } = parts.repositories;
+        const job = await jobRepository.find(asPersonId(its.personId), asJobId(its.jobId));
+        if (job === undefined) return notFound(reply);
+        return its.actor.accountId === ANN.accountId ? job : notAllowed(reply);
+      },
+    },
+    ['a helper of Ann with "view": the answer tells that the thing exists'],
+  ],
+  [
+    'a request for reading that changes something',
+    `GET ${ONE}`,
+    {
+      handler: async (parts, its, ...rest) => {
+        await rename(parts, its, ...rest);
+        return { id: its.personId };
+      },
+    },
+    ['a helper of Ann with "view": it is for reading, and has changed something: person'],
+  ],
+  [
+    'an answer that names the other helpers',
+    `GET ${ONE}`,
+    {
+      handler: async ({ database: { db, schema } }, { personId: id }) => ({
+        id,
+        shares: await db.select().from(schema.personAccess),
+      }),
+    },
+    ['a helper of Ann with "view": the answer has something in it that is not for them: cccccccc-'],
+  ],
+  [
+    'a list for everybody with an admin in it',
+    `GET ${PEOPLE}`,
+    {
+      handler: async ({ database: { db, schema } }, { actor }) =>
+        (await db.select().from(schema.account)).filter(
+          ({ id, role }) => id === actor.accountId || role === 'admin',
+        ),
+    },
+    ['Ann: the answer has something in it that is not for them: mark-of-account-cccccccc-'],
+  ],
+  [
+    'a request in the matrix that changes nothing',
+    `PUT ${ONE}`,
+    { handler: () => ({ saved: true }) },
+    ['Ann: it has changed nothing, so the matrix cannot notice a change that is wrong'],
+  ],
 ];
 
 describe('[isolation-rule-2] the access matrix notices', () => {
@@ -408,6 +594,12 @@ describe('[endpoint-coverage] the access matrix says what is missing', () => {
     expect(gapsIn({ ...known, ...added, 'GET /api/old': { who: 'admin' } }, routes)).toEqual([
       'GET /api/old is in the access matrix, but the server has no such route. Take it out of ' +
         'apps/server/src/http/isolation/entries.test-helper.ts',
+    ]);
+  });
+
+  it('when two routes have the same method and address, such as for two host names', () => {
+    expect(gapsIn({ ...known, ...added }, [...routes, route('PUT', '/api/new')])).toEqual([
+      'PUT /api/new is there more than once, and the access matrix asks only one of them',
     ]);
   });
 
