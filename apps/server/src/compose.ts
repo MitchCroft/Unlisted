@@ -57,6 +57,7 @@ import type { AppConfig, JobSettings } from './config.js';
 import { nobodySignedIn, type ActorSource } from './http/access/access-gate.js';
 import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
 import { isKeyOpen } from './job-isolation/is-key-open.js';
+import type { WebApp } from './web/read-web-app.js';
 import { createJobHandlers } from './worker/job-handlers.js';
 import { JobStarts } from './worker/job-starts.js';
 import { Worker } from './worker/worker.js';
@@ -75,6 +76,8 @@ export interface Container {
   readonly actorSource: ActorSource;
   /** The only way for a request to have something done by upstream. */
   readonly jobStarts: JobStarts;
+  /** Undefined when it was not built. */
+  readonly webApp: WebApp | undefined;
 }
 
 /**
@@ -97,6 +100,8 @@ export interface Adapters {
   readonly allowedMailServers?: AllowedMailServers;
   /** Optional: who a request comes from. Defaults to nobody until sessions exist. */
   readonly actorSource?: ActorSource;
+  /** Optional: the built web app. Without it the server has no pages. */
+  readonly webApp?: WebApp | undefined;
 }
 
 /**
@@ -121,6 +126,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     }),
     actorSource: adapters.actorSource ?? nobodySignedIn,
     jobStarts: new JobStarts(new JobQueue(jobRepository, access, clock, ids), access, timers),
+    webApp: adapters.webApp,
   };
 }
 

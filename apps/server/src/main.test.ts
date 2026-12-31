@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, Server, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type * as Core from '@unlisted/core';
 import type * as UpstreamAdapter from '@unlisted/upstream-adapter';
 import type { SandboxCheck } from '@unlisted/upstream-adapter';
@@ -57,7 +58,10 @@ afterEach(() => {
 interface Run {
   readonly exitCode: unknown;
   readonly output: string;
-  /** Without their times, which `run` has checked. */
+  /**
+   * Without their times, which `run` has checked, and without the entry that the web app is missing: that
+   * depends on whether somebody has built it here. `web/web-app.test.ts` tests it.
+   */
   readonly lines: readonly unknown[];
 }
 
@@ -104,12 +108,12 @@ async function run(env: Readonly<Record<string, string>>): Promise<Run> {
   return {
     exitCode: exit.mock.calls[0]?.[0],
     output: written.join('\n'),
-    lines: written.map((line) => {
+    lines: written.flatMap((line) => {
       const { time, ...rest } = JSON.parse(line) as Record<string, unknown>;
       expect(new Date(String(time)).toISOString()).toBe(time);
       expect(Date.parse(String(time))).toBeGreaterThanOrEqual(from);
       expect(Date.parse(String(time))).toBeLessThanOrEqual(Date.now());
-      return rest;
+      return rest['problemCode'] === 'WEB-01' ? [] : [rest];
     }),
   };
 }
@@ -310,6 +314,30 @@ describe('[logging] a server that does not stop cleanly', { timeout: 30_000 }, (
       },
     ]);
     expect(output).not.toContain(MARKER);
+  });
+});
+
+describe('[deployment-web] the entry point', { timeout: 30_000 }, () => {
+  it('reads the web app from where its build puts it, and gives it to the server', async () => {
+    const webApp = { made: 'up' };
+    const readWebApp = vi.fn(() => Promise.resolve(webApp));
+    vi.doMock('./web/read-web-app.js', () => ({ readWebApp }));
+    let given: unknown;
+    vi.doMock('./start-server.js', () => ({
+      startServer: (_config: unknown, parts: ServerParts) => {
+        given = parts.webApp;
+        parts.logger.info('Unlisted server started');
+        return Promise.resolve({ stop: () => Promise.resolve() });
+      },
+    }));
+    onTestFinished(() => {
+      vi.doUnmock('./web/read-web-app.js');
+      vi.doUnmock('./start-server.js');
+    });
+    expect((await run({})).exitCode).toBe(0);
+    const folder = fileURLToPath(new URL('../../web/dist', import.meta.url));
+    expect(readWebApp).toHaveBeenCalledExactlyOnceWith(folder, expect.anything());
+    expect(given).toBe(webApp);
   });
 });
 
