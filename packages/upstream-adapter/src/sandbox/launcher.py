@@ -63,7 +63,7 @@ LANDLOCK_WITH_UDP_PORTS = 10
 # Python itself adds LC_CTYPE when it finds no language setting.
 ENVIRONMENT = ('PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ')
 ENVIRONMENT_PREFIX = 'FDB_'
-# For the launcher alone, and gone before the job runs: the addresses of the mail servers that the app
+# For the launcher alone, which takes it out of the environment first of all: the addresses of the mail servers that the app
 # has checked, as {"sending": ["192.0.2.1"], "reading": [...]}. job-environment.ts writes it.
 MAIL_ADDRESSES = 'UNLISTED_MAIL_ADDRESSES'
 
@@ -375,8 +375,7 @@ def check_start():
     if not (sys.flags.isolated and sys.flags.no_site):
         raise NotSafe('Python must be started with -I and -S')
     if any(
-        name not in (*ENVIRONMENT, MAIL_ADDRESSES) and not name.startswith(ENVIRONMENT_PREFIX)
-        for name in os.environ
+        name not in ENVIRONMENT and not name.startswith(ENVIRONMENT_PREFIX) for name in os.environ
     ):
         raise NotSafe('there is an environment variable that a job may not get')
     with step('look at this process'):

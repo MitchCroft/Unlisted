@@ -35,6 +35,7 @@ export class FakeImapServer {
   private constructor(
     private readonly listener: LoopbackListener,
     private readonly folders: readonly ImapFolder[],
+    private readonly heard: readonly string[],
     /** The self-signed certificate a client has to trust. */
     readonly certificatePem: string,
     readonly spamFolder: string,
@@ -51,15 +52,17 @@ export class FakeImapServer {
     for (const message of options.spam ?? []) spam.add(message);
 
     const folders = [inbox, spam];
+    const heard: string[] = [];
     const { certificatePem, privateKeyPem } = createSelfSignedCertificate();
     const server = createServer({ cert: certificatePem, key: privateKeyPem }, (socket) => {
-      new ImapSession(socket, folders, options.login).run().catch(() => {
+      new ImapSession(socket, folders, options.login, heard).run().catch(() => {
         socket.destroy();
       });
     });
     return new FakeImapServer(
       await LoopbackListener.listen(server),
       folders,
+      heard,
       certificatePem,
       spamFolder,
     );
@@ -84,6 +87,16 @@ export class FakeImapServer {
   stop(): Promise<void> {
     return this.listener.stop();
   }
+
+  /** Every command of every client, without its tag. The password is in it. */
+  get talk(): readonly string[] {
+    return [...this.heard];
+  }
+
+  /** All that a client could change, to compare it from before and after. */
+  get contents(): unknown {
+    return structuredClone(this.folders.map(({ name, messages }) => ({ name, messages })));
+  }
 }
 
 function findFolder(folders: readonly ImapFolder[], name: string): ImapFolder | undefined {
@@ -101,6 +114,7 @@ class ImapSession {
     socket: Socket,
     private readonly folders: readonly ImapFolder[],
     private readonly login: MailLogin | undefined,
+    private readonly heard: string[],
   ) {
     this.connection = new LineConnection(socket);
   }
@@ -112,6 +126,7 @@ class ImapSession {
       if (text === undefined) return;
       const [tag = '*', name = '', ...rest] = text.split(' ');
       const command = name.toUpperCase();
+      this.heard.push([name, ...rest].join(' '));
       try {
         this.send(`${tag} ${this.handle(command, parseTokens(rest.join(' ')))}`);
       } catch (error) {
