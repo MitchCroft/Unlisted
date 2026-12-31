@@ -2,7 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asPersonId, type MailboxLogin } from '@unlisted/core';
-import { FakeMailCheck, HELD, RecordingLogger, RecordingRuns } from '@unlisted/testing';
+import {
+  EVERY_BROKER,
+  FakeMailCheck,
+  HELD,
+  RecordingLogger,
+  RecordingRuns,
+} from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { UpstreamMcpClient, upstreamMcpCommand, type JobCommand } from '../mcp/index.js';
 import { writeStandIn } from '../mcp/stand-in-upstream.test-helper.js';
@@ -128,7 +134,7 @@ describe.skipIf(landlock === 0)(
       async (use) => {
         const gateway = gatewayWith();
         const { waiting: approved } = await gateway.readRecord(person);
-        const options = { approved, acceptFirstLetterWarning: true };
+        const options = { approved, acceptFirstLetterWarning: true, chosen: EVERY_BROKER };
         for (const work of [
           () => gateway.sendQueued(person, mailboxAt(use), options, HELD),
           () => gateway.readReplies(person, mailboxAt(use), HELD),
@@ -170,7 +176,7 @@ describe.skipIf(landlock === 0)(
         const result = await gateway.sendQueued(
           person,
           MAILBOX,
-          { approved, acceptFirstLetterWarning: true },
+          { approved, acceptFirstLetterWarning: true, chosen: EVERY_BROKER },
           HELD,
         );
         expect(result).toMatchObject({ sent: [], stopped: 'interrupted', mayHaveGone: 'one' });

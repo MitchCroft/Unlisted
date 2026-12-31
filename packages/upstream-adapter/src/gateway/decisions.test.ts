@@ -317,7 +317,15 @@ describe('[upstream-contract] what goes wrong in a decision', () => {
     ['listForms', listForms],
     ['reportForm', reportForm],
     ['addReply', addReply],
-    ['prepare', (gateway) => gateway.prepare(person, { brokers: 'all' }, NEVER_STOPS)],
+    [
+      'prepare',
+      (gateway) =>
+        gateway.prepare(
+          person,
+          { brokers: 'all', workContacts: false, mayHaveGone: [] },
+          NEVER_STOPS,
+        ),
+    ],
   ])(
     'is refused in %s for somebody without details, before upstream does anything',
     async (_method, decide) => {

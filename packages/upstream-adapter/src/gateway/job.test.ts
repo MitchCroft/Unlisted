@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HELD } from '@unlisted/testing';
+import { EVERY_BROKER, HELD } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { EVERY_JOB, MAILBOX } from './every-method.test-helper.js';
 import { failureOf, person, ScriptedUpstream } from './scripted-upstream.test-helper.js';
@@ -51,7 +51,7 @@ describe("[isolation-rule-5] upstream's own mail settings in the person's folder
           : upstream.gateway.sendQueued(
               person,
               MAILBOX,
-              { approved, acceptFirstLetterWarning: true },
+              { approved, acceptFirstLetterWarning: true, chosen: EVERY_BROKER },
               HELD,
             );
       // No mail server was asked for anything by then.
