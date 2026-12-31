@@ -103,7 +103,8 @@ describe('[subprocess-only-in-adapter] a command that is run to its end', () => 
       const writes = `head -c 50000000 /dev/zero >&${String(to)} & exec sleep 60`;
       const { output, problem, killedFor } = await script(writes, { mostOutput: 1_000 });
       expect(killedFor).toBe('output');
-      expect(output.length + problem.length).toBeLessThan(1_000_000);
+      // Node reads up to 2 MB from a pipe that stays full before it closes it: 32 times 64 KB.
+      expect(output.length + problem.length).toBeLessThan(3_000_000);
     });
 
     it.each(['time', 'stop'] as const)(
