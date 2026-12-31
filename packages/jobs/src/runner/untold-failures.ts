@@ -9,7 +9,7 @@ const QUESTIONS = 4;
  * Raises `job_failed` for every failed job, however it ended and whichever process ended it. The database
  * remembers for which jobs that is still to do, so a crash or an outage in between loses none. It has only
  * one message for each job, so two processes can do this at the same moment, and it can be done again after
- * an answer was lost (docs/architecture/decisions/0022-why-a-job-failed.md).
+ * an answer was lost (docs/architecture/decisions/0023-why-a-job-failed.md).
  */
 export class UntoldFailures {
   /** The causes that are in the log since it last worked. */

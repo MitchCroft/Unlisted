@@ -1,4 +1,4 @@
-# 0022. The record of a failed job has a reason from a fixed list
+# 0023. The record of a failed job has a reason from a fixed list
 
 **Status:** accepted, 31 Dec 2026 (#255). The owner chose it over saying only that a job failed, with two additions: a job that was cut off is told apart from one that never started, and one sentence for each reason says what to do.
 
