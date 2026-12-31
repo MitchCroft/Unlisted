@@ -3,7 +3,7 @@ import { readingFailure, sendingFailure } from './failures.js';
 
 // The texts are those of the pinned release and of Python 3.11 to 3.13, with a marker in each place
 // where they quote a mail server, an address or a path. What the release really says in the common
-// cases is tested in mail-live-upstream.test.ts.
+// cases is tested in mail-refused-live-upstream.test.ts and mail-reading-live-upstream.test.ts.
 
 describe('[failure-contract] why sending stopped', () => {
   it.each([

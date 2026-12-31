@@ -221,7 +221,10 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       expect(harness.delivered()).toEqual([]);
     });
   });
+}
 
+/** What ends a send before all went. */
+export function describeStoppedSendContract(create: CreateGatewayHarness): void {
   describe('[failure-contract] sendQueued', () => {
     it.for(['server-unreachable', 'wrong-password'] as const)(
       'stops with %s when that is so, and changes nothing',
