@@ -9,14 +9,16 @@ import type {
   JobId,
   JobKind,
   JobRepository,
+  NewJob,
   PersonId,
 } from '@unlisted/core';
 
-export type QueueResult =
+/** `No` is why a `save` of the caller's own did not queue it. */
+export type QueueResult<No extends string = never> =
   | { readonly queued: true; readonly jobId: JobId }
   | {
       readonly queued: false;
-      readonly reason: Extract<AccessDecision, { readonly allowed: false }>['reason'];
+      readonly reason: No | Extract<AccessDecision, { readonly allowed: false }>['reason'];
     };
 
 /** The way for requests to start a job. The runner picks it up within a few seconds. */
@@ -34,17 +36,22 @@ export class JobQueue {
    *
    * Throws a `JobArgumentError` when `about` could hold personal data.
    */
-  async add(
+  async add<No extends string = never>(
     actor: Actor,
     personId: PersonId,
     kind: JobKind,
     about: JobArguments = {},
-  ): Promise<QueueResult> {
+    /** Queues it only when something else fits as well, in one step. Otherwise it says why not. */
+    save: (job: NewJob) => Promise<No | undefined> = async (job) => {
+      await this.repository.add(job);
+      return undefined;
+    },
+  ): Promise<QueueResult<No>> {
     const decision = await this.access.authorise(actor, personId, 'manage');
     if (!decision.allowed) return { queued: false, reason: decision.reason };
     const jobId = asJobId(this.ids.newId());
     try {
-      await this.repository.add({
+      const refusal = await save({
         id: jobId,
         personId,
         kind,
@@ -52,6 +59,7 @@ export class JobQueue {
         requestedBy: actor.accountId,
         createdAt: this.clock.now(),
       });
+      if (refusal !== undefined) return { queued: false, reason: refusal };
     } catch (error) {
       // It may have been saved, with only the answer lost. Told that it failed, people try again, and
       // the job would be there twice.

@@ -49,8 +49,8 @@ export interface Refusals extends SignInRefusals {
   /** Somebody has to say first what became of letters. `sending` names them. */
   'open-question': NoDetails;
   /**
-   * The removal tool is still being told of letters that went, as somebody has said. Ask again when no `act`
-   * job is open any more. `sending` names the letters.
+   * The removal tool is still being told of letters that went, or that somebody set aside or sent by hand. Ask
+   * again when no `act` job is open any more, and load the letters again.
    */
   'still-telling': NoDetails;
   /** What waits is not what was on the screen. Nothing went: load it again. */
@@ -60,7 +60,8 @@ export interface Refusals extends SignInRefusals {
   /** It did not pass its test as it is saved now, or needs another password. Lead to the mailbox. */
   'mailbox-not-ready': NoDetails;
   /**
-   * Somebody has said that these went, and the removal tool still has them waiting. Ask about each of them,
+   * Somebody has said that these went, also by hand, and the removal tool still has them waiting. Ask about
+   * each of them,
    * by its name. Then send the same again with `mayArriveTwice` beside those with a yes, and set the others
    * aside. Do not remember a yes: it is for these letters and this press.
    */

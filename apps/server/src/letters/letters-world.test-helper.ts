@@ -16,7 +16,7 @@ import { expect } from 'vitest';
 import { AesGcmSecretBox } from '../infrastructure/aes-gcm-secret-box.js';
 import { ZOE, owner, world, type World } from '../people/people-world.test-helper.js';
 
-/** Zoe, who agreed, with letters that wait and a mailbox that works. All data is synthetic. */
+/** Zoe, who agreed, with letters that wait, her details in the folder and a mailbox that works. All data is synthetic. */
 
 export const at = (day: number, hour = 9): Date => new Date(Date.UTC(2026, 11, day, hour));
 export const ref = (digit: string): RequestRef => asRequestRef(`req-0000000${digit}`);
@@ -102,6 +102,7 @@ export async function ready(
   await it.addPerson(ZOE, { consent: CONSENT, startingSet: 'all' });
   await connect(it);
   await store(it, waiting);
+  await it.folderDetails.noteVersion(ZOE, 1);
   return it;
 }
 

@@ -318,7 +318,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       logger,
     }),
     letterAnswers: new LetterAnswers({
-      ...{ access, people, requests, sendings, openJobs, places, readHistoryLine },
+      ...{ access, people, requests, sendings, openJobs, places, readHistoryLine, folderDetails },
       ...{ hash, clock, logger, jobs: jobRepository, mailboxes: credentials, daily: config.daily },
     }),
     letterDecisions: new LetterDecisions({

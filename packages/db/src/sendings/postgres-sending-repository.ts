@@ -3,12 +3,14 @@ import {
   changesByAnswer,
   changesBySettling,
   cutOff,
+  decideAct,
   decideApproval,
   inDoubt,
   keepOnce,
   keptOf,
   letterName,
   isYesFor,
+  undoneDecisions,
 } from '@unlisted/core';
 import type {
   Answer,
@@ -17,14 +19,15 @@ import type {
   ApproveResult,
   ClosedLetter,
   Clock,
+  JobArguments,
   JobId,
   JobToQueue,
   KeptLetter,
-  LetterId,
   LetterInDoubt,
   NewAuditEntry,
   PersonId,
   Said,
+  SaidOnPage,
   SendingBegin,
   SendingEnd,
   SendingRepository,
@@ -33,6 +36,7 @@ import type {
   StateChange,
   StoredSending,
   Tries,
+  UndoneDecision,
 } from '@unlisted/core';
 import {
   and,
@@ -47,7 +51,7 @@ import {
   type SQL,
 } from 'drizzle-orm';
 import { toRow } from '../audit/audit-row.js';
-import { queued } from '../jobs/job-row.js';
+import { counted, queued } from '../jobs/job-row.js';
 import { inPortions } from '../requests/request-row.js';
 import type { PostgresDatabase } from '../postgres.js';
 import {
@@ -91,7 +95,7 @@ export class PostgresSendingRepository implements SendingRepository {
     approval: Approval,
     added: JobToQueue,
     entry: NewAuditEntry,
-    mayArriveTwice: readonly LetterId[] = [],
+    said: SaidOnPage = {},
   ): Promise<ApproveResult> {
     const { personId } = approval;
     return this.alone(personId, async (tx): Promise<ApproveResult> => {
@@ -110,10 +114,11 @@ export class PostgresSendingRepository implements SendingRepository {
           listVersion: (await modelOf(tx, personId)).lettersVersion,
           isAnyInDoubt: (await doubtsOf(tx, personId)).length > 0,
           closed: await closedOf(tx, personId),
+          ...(await actsOf(tx, personId)),
           unfinished: unfinished && { isJobOpen: await isJobOpen(tx, unfinished.jobId) },
         },
         approval,
-        mayArriveTwice,
+        said,
       );
       if (result === 'may-arrive-twice') return { result, letters };
       if (result === 'on-their-way') {
@@ -140,6 +145,33 @@ export class PostgresSendingRepository implements SendingRepository {
       await tx.insert(auditEvent).values(toRow(entry, this.clock.now()));
       return { result };
     });
+  }
+
+  act(
+    personId: PersonId,
+    about: JobArguments,
+    added: JobToQueue,
+  ): Promise<ReturnType<typeof decideAct>> {
+    return this.db.transaction(async (tx) => {
+      const isPersonThere = await lock(tx, personId);
+      const [unfinished] = await tx
+        .select({ jobId: sending.jobId })
+        .from(sending)
+        .where(and(eq(sending.personId, personId), isNull(sending.endedAt)));
+      const result = decideAct({
+        isPersonThere,
+        isSendOpen: unfinished !== undefined && (await isJobOpen(tx, unfinished.jobId)),
+        inDoubt: (await doubtsOf(tx, personId)).map(({ state }) => state),
+      });
+      if (result === 'queued') {
+        await tx.insert(job).values(queued({ ...added, personId, kind: 'act', arguments: about }));
+      }
+      return result;
+    }, COMMITTED);
+  }
+
+  listUndone(personId: PersonId): Promise<readonly UndoneDecision[]> {
+    return this.reading(async (tx) => (await actsOf(tx, personId)).undone);
   }
 
   find(personId: PersonId, sendId: SendId): Promise<StoredSending | undefined> {
@@ -236,7 +268,7 @@ export class PostgresSendingRepository implements SendingRepository {
       if (await isJobOpen(tx, found.jobId)) return 'on-their-way';
       const changes = changesByAnswer(await lettersOf(tx, sendId), letters, said);
       if (changes === undefined) return 'look-again';
-      if (said === 'close-anyway' && (await isActing(tx, personId))) return 'still-telling';
+      if (said === 'close-anyway' && (await actsOf(tx, personId)).isActing) return 'still-telling';
       if (found.endedAt === null) await giveUp(tx, sendId, at, found.beganAt !== null);
       await save(tx, personId, found, changes, { said });
       if (changes.some(({ state }) => state === 'to-mark')) {
@@ -320,8 +352,6 @@ async function one(tx: Transaction, personId: PersonId, sendId: SendId): Promise
 
 const isToGoFirst = and(isNull(sendingLetter.followUp), eq(sendingLetter.part, 'send'));
 
-const isOpen = inArray(job.state, ['queued', 'running']);
-
 const isLetter = (sendId: string, number: number): SQL | undefined =>
   and(eq(sendingLetter.sendId, sendId), eq(sendingLetter.number, number));
 
@@ -356,10 +386,24 @@ async function isJobOpen(tx: Transaction, jobId: string): Promise<boolean> {
   return row?.state === 'queued' || row?.state === 'running';
 }
 
-/** Whether a job is open that may tell upstream what went. */
-async function isActing(tx: Transaction, personId: PersonId): Promise<boolean> {
-  const its = and(eq(job.personId, personId), eq(job.kind, 'act'), isOpen);
-  return (await tx.select({ id: job.id }).from(job).where(its).limit(1)).length > 0;
+/**
+ * Whether a job is open that may tell upstream something, and what those before it have left undone. Both come
+ * from one statement: a job can end between two, because that takes no turn.
+ */
+async function actsOf(
+  tx: Transaction,
+  personId: PersonId,
+): Promise<{ readonly isActing: boolean; readonly undone: readonly UndoneDecision[] }> {
+  const { arguments: about, id, state } = job;
+  const rows = await tx
+    .select({ id, state, arguments: about })
+    .from(job)
+    .where(and(eq(job.personId, personId), eq(job.kind, 'act')))
+    .orderBy(counted(job.sequence), id);
+  return {
+    isActing: rows.some((each) => each.state === 'queued' || each.state === 'running'),
+    undone: undoneDecisions(rows.map((row) => ({ ...row, id: row.id as JobId }))),
+  };
 }
 
 /** Whatever is in the state of such a letter: what the person said is what counts. */

@@ -58,6 +58,10 @@ export interface PersonWorld {
   today?: LettersToCheck['today'];
   /** What the next send ends with, from the letters that were approved. Left out, all of them go. */
   sendEnds?: (letters: readonly RefusedLetter[]) => Partial<SendingEnded>;
+  /** Setting letters aside and "I sent this myself" do not get done, so the letters still wait. */
+  cannotAct?: boolean;
+  /** The removal tool does not have the details of now. */
+  folderBehind?: boolean;
   sending: Sending;
   sent: readonly SentLine[];
   requests: readonly RequestAnswer[];

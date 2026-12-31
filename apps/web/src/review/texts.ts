@@ -89,6 +89,7 @@ export const texts = {
     'no-mailbox': 'No mailbox is connected, so Unlisted cannot send them.',
     'mailbox-not-ready': 'The mailbox has to pass its test first, so nothing can go now.',
     unreadable: 'Some letters cannot be read, so nothing can go now.',
+    'folder-behind': 'The newest details are not in the letters yet, so nothing can go.',
     'not-chosen':
       'Some of these letters are for companies that are not chosen any more, so nothing can go. Unlisted can take those out.',
   } satisfies Record<WhyNotSend, string>,

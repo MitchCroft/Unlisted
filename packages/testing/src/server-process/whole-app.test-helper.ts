@@ -26,6 +26,10 @@ export interface WholeApp {
   readonly answers: readonly string[];
   readonly logger: RecordingLogger;
   readonly repositories: OpenRepositories;
+  /** From now on it does no jobs. The pages go on. */
+  readonly stopWorker: () => Promise<unknown>;
+  /** A new one does them, as after a restart. */
+  readonly startWorker: () => Promise<void>;
 }
 
 /**
@@ -55,11 +59,14 @@ export async function wholeApp(
     names: new FakeNameLookup().set('localhost', ['127.0.0.1']),
   });
   const { access, mailServers, secretBox } = container;
-  const { worker, ...fromJobs } = composeWorker({
-    ...parts,
-    ...{ createGateway, createMailboxTester, access, mailServers, secretBox, repositories },
-    daily: config.daily,
-  });
+  const newWorker = () =>
+    composeWorker({
+      ...parts,
+      ...{ createGateway, createMailboxTester, access, mailServers, secretBox, repositories },
+      daily: config.daily,
+    });
+  const { worker: first, ...fromJobs } = newWorker();
+  let worker = first;
   await worker.setUp();
   const app = buildApp(container, fromJobs);
   await app.ready();
@@ -81,5 +88,13 @@ export async function wholeApp(
   await ask('GET', DOOR_ADDRESS);
   await ask('POST', FIRST_ADMIN_ADDRESS, { code, displayName: 'Ann Example', email, password });
   expect((await browser.signIn(email, password)).statusCode).toBe(200);
-  return { allowed, answers, ask, logger, repositories };
+  return {
+    ...{ allowed, answers, ask, logger, repositories },
+    stopWorker: () => worker.stop(),
+    startWorker: async () => {
+      ({ worker } = newWorker());
+      await worker.setUp();
+      worker.start();
+    },
+  };
 }

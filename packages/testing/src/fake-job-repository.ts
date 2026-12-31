@@ -106,6 +106,16 @@ export class FakeJobRepository implements JobRepository, OpenJobs {
     );
   }
 
+  /** All of this kind, in the order in which they began. */
+  listInTurn(personId: PersonId, kind: JobKind): Promise<readonly Job[]> {
+    return Promise.resolve(
+      this.entriesOf(personId)
+        .filter(({ job }) => job.kind === kind)
+        .sort((a, b) => a.sequence - b.sequence)
+        .map(({ job }) => structuredClone(job)),
+    );
+  }
+
   claimNext({ mark, startedAt, except }: JobClaim): Promise<Job | undefined> {
     const next = this.nextInTurn(except);
     if (next === undefined) return Promise.resolve(undefined);

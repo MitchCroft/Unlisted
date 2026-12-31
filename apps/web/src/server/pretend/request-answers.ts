@@ -28,6 +28,7 @@ function whyNotSend(of: PersonWorld): WhyNotSend | undefined {
   if (sending.state === 'ended' && sending.toTell.length > 0) return 'still-telling';
   if (mailbox.state === 'none') return 'no-mailbox';
   if (mailbox.test.state !== 'passed') return 'mailbox-not-ready';
+  if (of.folderBehind === true) return 'folder-behind';
   return foundNotChosen(of) ? 'not-chosen' : undefined;
 }
 
@@ -70,6 +71,15 @@ function form(of: PersonWorld, ref: string, fingerprint: string): void {
 
 function takeOut(of: PersonWorld, letters: readonly LetterName[]): void {
   of.letters = of.letters.filter((one) => !isAmong(letters, one));
+  of.listVersion += 1;
+}
+
+function notDone(
+  of: PersonWorld,
+  letters: readonly LetterName[],
+  didNotWork: 'set-aside' | 'mark-sent',
+): void {
+  of.letters = of.letters.map((one) => (isAmong(letters, one) ? { ...one, didNotWork } : one));
   of.listVersion += 1;
 }
 
@@ -308,13 +318,20 @@ export const requestAnswers: Answers<
   },
 
   setAsideLetters: ({ world, of, asks: { body } }) => {
-    takeOut(of, shownLetters(of, body.letters));
+    const letters = shownLetters(of, body.letters);
+    if (of.cannotAct === true) notDone(of, letters, 'set-aside');
+    else takeOut(of, letters);
     return start(world, of, 'act');
   },
 
   markLetterSent: ({ world, of, asks: { body } }) => {
     const [letter] = shownLetters(of, [body]);
     if (letter === undefined) throw refuse('letters-changed');
+    if (of.cannotAct === true) {
+      notDone(of, [letter], 'mark-sent');
+      of.mayArriveTwice = [...(of.mayArriveTwice ?? []), nameOf(letter)];
+      return start(world, of, 'act');
+    }
     takeOut(of, [body]);
     of.sent = [{ ...sentLine(letter), how: 'not-by-the-app', to: undefined }, ...of.sent];
     return start(world, of, 'act');
@@ -323,6 +340,7 @@ export const requestAnswers: Answers<
   takeOutNotChosen: ({ world, of }) => {
     takeOut(of, of.notChosen ?? []);
     of.notChosen = [];
+    of.folderBehind = false;
     return start(world, of, 'prepare');
   },
 

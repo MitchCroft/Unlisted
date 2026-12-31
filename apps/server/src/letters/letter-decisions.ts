@@ -13,9 +13,11 @@ import {
   type JobRepository,
   type LetterId,
   type NamedLetter,
+  type NewJob,
   type PersonId,
   type RequestRepository,
   type RunAnswer,
+  type SendingRepository,
   type Sendings,
   type ShownOnPage,
   type TextHash,
@@ -30,7 +32,7 @@ export interface LetterDecisionsParts {
   readonly access: Pick<AccessService, 'authorise'>;
   /** The only way to approve and to answer. */
   readonly decide: Pick<Sendings, 'approve' | 'answer'>;
-  readonly sendings: LastSendParts['sendings'];
+  readonly sendings: LastSendParts['sendings'] & Pick<SendingRepository, 'act'>;
   readonly requests: Pick<RequestRepository, 'load'>;
   readonly jobs: Pick<JobRepository, 'find' | 'listNewest'>;
   readonly jobStarts: Pick<JobStarts, 'add'>;
@@ -71,6 +73,8 @@ export type DecisionRefusal =
     }
   | { readonly ok: false; readonly reason: 'too-often'; readonly seconds: number };
 
+type WhyNoJob = 'no_such_person' | 'letters-on-their-way' | 'open-question' | 'still-telling';
+
 export type Decided = { readonly ok: true } | DecisionRefusal;
 export type Started = { readonly ok: true; readonly run: RunAnswer } | DecisionRefusal;
 
@@ -94,7 +98,7 @@ export class LetterDecisions {
     ANSWERS_ABOUT_LETTERS.atOnce,
     ANSWERS_ABOUT_LETTERS.inMs,
   );
-  /** So that a double press starts one job. */
+  /** So that a double press starts one job or one send, and counts once. */
   private readonly turns = new OneAtATime<PersonId>();
 
   constructor(private readonly parts: LetterDecisionsParts) {}
@@ -103,21 +107,25 @@ export class LetterDecisions {
   async send(actor: Actor, personId: PersonId, shown: WhatWasShown): Promise<Decided> {
     const refusal = await this.unlessOwner(actor, personId);
     if (refusal !== undefined) return refusal;
-    // Before the limit: whoever pressed twice gets the answer of the first press.
-    if ((await lastSend(this.parts, personId)).isAtWork) return { ok: true };
-    return this.limited(this.sends, personId, async () => {
-      const result = await this.parts.decide.approve(actor, personId, shown);
-      if (result.ok) return { ok: true };
-      switch (result.reason) {
-        case 'on-their-way':
-          return { ok: true };
-        case 'look-again':
-          return LETTERS_CHANGED;
-        case 'may-arrive-twice':
-          return { ...result, letters: await this.named(personId, result.letters) };
-        default:
-          return { ok: false, reason: result.reason };
-      }
+    return this.turns.run(personId, async () => {
+      // Before the limit: whoever pressed twice gets the answer of the first press.
+      if ((await lastSend(this.parts, personId)).isAtWork) return { ok: true };
+      const answer = await this.limited(this.sends, personId, async () => {
+        const result = await this.parts.decide.approve(actor, personId, shown);
+        if (result.ok) return { ok: true };
+        switch (result.reason) {
+          case 'look-again':
+            return LETTERS_CHANGED;
+          case 'may-arrive-twice':
+            return { ...result, letters: await this.named(personId, result.letters) };
+          case 'on-their-way':
+            return ON_THEIR_WAY;
+          default:
+            return { ok: false, reason: result.reason };
+        }
+      });
+      // Another process was faster. That is a second press too, and has not counted.
+      return !answer.ok && answer.reason === 'letters-on-their-way' ? { ok: true } : answer;
     });
   }
 
@@ -194,7 +202,13 @@ export class LetterDecisions {
       }
       // The job compares them once more with what the removal tool has then. What is odd does not get there.
       if (!(await this.areWaiting(personId, inOrder))) return LETTERS_CHANGED;
-      return this.start(actor, personId, 'act', about);
+      // Somebody can approve them at this moment, so the step that saves the job looks once more.
+      return this.start(actor, personId, 'act', about, async (job) => {
+        const result = await this.parts.sendings.act(personId, about, job);
+        if (result === 'queued') return undefined;
+        if (result === 'no-such-person') return 'no_such_person';
+        return result === 'on-their-way' ? ON_THEIR_WAY.reason : result;
+      });
     });
   }
 
@@ -235,9 +249,10 @@ export class LetterDecisions {
     personId: PersonId,
     kind: StartableKind,
     about: JobArguments,
+    save?: (job: NewJob) => Promise<WhyNoJob | undefined>,
   ): Promise<Started> {
     const { jobStarts, jobs } = this.parts;
-    const started = await jobStarts.add(actor, personId, kind, about);
+    const started = await jobStarts.add(actor, personId, kind, about, save);
     if (!started.queued) {
       return started.reason === 'too-often'
         ? { ok: false, reason: 'too-often', seconds: started.seconds }

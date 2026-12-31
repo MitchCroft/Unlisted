@@ -39,7 +39,7 @@ export interface RequestAnswersParts {
   readonly requests: Pick<RequestRepository, 'list' | 'find'>;
   readonly replies: Pick<Replies, 'list'>;
   readonly jobs: Pick<JobRepository, 'listNewest'>;
-  readonly sendings: Pick<SendingRepository, 'findLast' | 'listInDoubt'>;
+  readonly sendings: Pick<SendingRepository, 'findLast' | 'listInDoubt' | 'listUndone'>;
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
   readonly places: KnownPlaces;
   readonly readHistoryLine: (line: string) => HistoryLine;
@@ -126,13 +126,16 @@ export class RequestAnswers {
     const { request, waiting, sent, damaged } = found;
     const { replies } = received;
     const { state, law, theirRef, bouncedTo } = request;
+    const undone = await this.parts.sendings.listUndone(personId);
     const history = request.log.map(this.parts.readHistoryLine);
     return {
       ok: true,
       answer: {
         ...lineOf(request, waiting, replies, this.context()),
         timeline: timelineOf({ request, sent, replies, history }),
-        waiting: waiting.map((letter) => waitingLetterAnswer(this.parts, letter, law, sent)),
+        waiting: waiting.map((letter) =>
+          waitingLetterAnswer(this.parts, letter, law, sent, undone),
+        ),
         damagedLetters: damaged.length,
         // Only upstream knows the page of a form, and no request may start it. That comes with #183.
         form: undefined,

@@ -330,6 +330,41 @@ describe('[pretend-server] what it answers', () => {
       expect(await pressSend(server, [first.ref])).toMatchObject({ answer: { state: 'running' } });
     });
 
+    it('keeps letters that could not be set aside or marked, and says so', async () => {
+      const { server, pretend } = await signedIn();
+      const of = pretend.world.of(ZOE);
+      const [first, second] = of.letters.filter(({ byHandOnly }) => !byHandOnly);
+      if (first === undefined || second === undefined) throw new Error('No letters');
+      of.cannotAct = true;
+      const old = await answered(server.send(ROUTES.letters, { params }));
+      const shown = ({ ref, followUp, fingerprint }: typeof first) => ({
+        ...{ ref, fingerprint },
+        ...(followUp === undefined ? {} : { followUp }),
+      });
+      const body = { letters: [shown(first)] };
+      await answered(server.send(ROUTES.setAsideLetters, { params, body }));
+      await answered(server.send(ROUTES.markLetterSent, { params, body: shown(second) }));
+      const now = await answered(server.send(ROUTES.letters, { params }));
+      const problems = new Map(now.letters.map(({ didNotWork, ref }) => [ref, didNotWork]));
+      expect([problems.get(first.ref), problems.get(second.ref)]).toEqual([
+        'set-aside',
+        'mark-sent',
+      ]);
+      expect(now.listVersion).not.toBe(old.listVersion);
+      expect(await pressSend(server)).toMatchObject({
+        error: { reason: 'may-arrive-twice', details: { letters: [{ company: second.company }] } },
+      });
+      expect(await pressSend(server, [second.ref])).toMatchObject({ answer: { state: 'running' } });
+    });
+
+    it('says that the removal tool has other details, until one press hands them over', async () => {
+      const { server, pretend } = await signedIn();
+      pretend.world.of(ZOE).folderBehind = true;
+      expect(await whyNot(server)).toBe('folder-behind');
+      await answered(server.send(ROUTES.takeOutNotChosen, { params }));
+      expect(await whyNot(server)).toBeUndefined();
+    });
+
     it('stops for a company that is not chosen, until its letters are taken out', async () => {
       const { server, pretend } = await signedIn();
       const of = pretend.world.of(ZOE);

@@ -2,6 +2,7 @@ import type { SendResult, WaitingLetter } from '../ports/upstream.js';
 import type { ProblemCode } from '../problems/problems.js';
 import type { LeftToday } from '../sending/daily-limit.js';
 import { ANSWERS, type SendStop } from '../sending/sending.js';
+import type { LetterAction } from '../sending/undone-decisions.js';
 import type { RunAnswer } from './requests.js';
 import { route, type IsoTime } from './route.js';
 import { id, list, object, oneOf, optional, text, wholeNumber, yesOrNo } from './shape.js';
@@ -19,8 +20,17 @@ export interface WaitingLetterAnswer
   readonly law: string | undefined;
   /** Of exactly this letter. Send it back to say which one was on the screen. */
   readonly fingerprint: string;
-  /** The same text went to the same address before. Say so: whoever approves it sends it twice. */
+  /**
+   * The same text went to this company before, maybe to another address. Say so: whoever approves it sends it
+   * twice.
+   */
   readonly wentAlready: { readonly at: IsoTime | undefined } | undefined;
+  /**
+   * Somebody set it aside, or said "I sent this myself" (`mark-sent`), and that did not get done, so it still
+   * waits. Say so, and offer the same again. "Send" takes it along. After `mark-sent`, it goes only with
+   * `mayArriveTwice`, and the server asks for that (`may-arrive-twice`).
+   */
+  readonly didNotWork?: LetterAction;
 }
 
 /** Why "Send" is off, the first thing to do something about first. */
@@ -31,13 +41,22 @@ export type WhyNotSend =
   /** The letters wait for somebody's OK. Say that, and not that something failed. */
   | 'no-consent'
   | 'open-question'
-  /** The removal tool is being told what went. That takes a moment, or somebody closes it: see `Sending`. */
+  /**
+   * The removal tool is being told what went, or what somebody set aside or sent by hand. That takes a moment.
+   * If it does not work for what went, somebody can close it: see `Sending`.
+   */
   | 'still-telling'
   | 'no-mailbox'
   /** It did not pass its test as it is saved now, or needs another password. */
   | 'mailbox-not-ready'
   /** Some letters cannot be read (`damaged`). The next job that reads the folder repairs that. */
   | 'unreadable'
+  /**
+   * The removal tool does not have the details of now, so a send would stop. While an `update_profile` or
+   * `prepare` job is open, that is being done. Otherwise it was cut off, or an admin said "use what is there":
+   * offer one press, `takeOutNotChosen`, which hands them over first. Then load the letters again.
+   */
+  | 'folder-behind'
   /**
    * The last send stopped because a first letter waits for a company that is not chosen any more. Another
    * one would stop as well. `takeOutNotChosen` takes such letters out. Then load the letters again.
@@ -246,8 +265,9 @@ export const letterRoutes = {
     body: shown,
   }),
   /**
-   * After `not-chosen`: takes out what waits for companies that are not chosen any more. It writes no new first
-   * letter and sends nothing. Show the letters again when it is done.
+   * After `not-chosen` or `folder-behind`: hands over the details if the removal tool has others, and takes out
+   * what waits for companies that are not chosen any more. It writes no new first letter and sends nothing.
+   * Show the letters again when it is done.
    */
   takeOutNotChosen: route<RunAnswer>()({
     method: 'POST',
