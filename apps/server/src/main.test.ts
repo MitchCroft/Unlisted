@@ -372,6 +372,32 @@ describe('[first-run] the code for the first admin', { timeout: 30_000 }, () => 
   });
 });
 
+describe('[session-cookie] signing in without encryption', { timeout: 30_000 }, () => {
+  it.each(['debug', 'info', 'warn', 'error'])(
+    'is said at each start with LOG_LEVEL %s',
+    async (level) => {
+      const { exitCode, lines } = await run(
+        {
+          BASE_URL: 'http://unlisted.example.org',
+          ALLOW_HTTP_SIGN_IN: 'true',
+          LOG_LEVEL: level,
+        },
+        'to make the first one',
+      );
+      expect(exitCode).toBe(0);
+      const warning = {
+        level: 'warn',
+        message: expect.stringContaining('People sign in without encryption') as unknown,
+        problemCode: 'START-26',
+      };
+      expect(lines.filter((line) => (line as { level: string }).level === 'warn')).toEqual([
+        warning,
+      ]);
+      if (level === 'error') expect(lines).toEqual([warning, codeLine]);
+    },
+  );
+});
+
 describe('[isolation-rule-5] JOB_ISOLATION', { timeout: 30_000 }, () => {
   const reason = 'Landlock, which limits files, is not part of this kernel';
   const FILTER_ONLY: SandboxCheck = {

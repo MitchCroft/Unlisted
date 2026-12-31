@@ -62,6 +62,7 @@ async function start(
       clock,
       timers,
       logger,
+      alwaysLogger: logger,
       ids: new RandomUuidGenerator(),
       upstream: new FakeUpstreamGateway(),
       appVersion: '0.0.0-test',

@@ -66,6 +66,7 @@ function parts(open: ServerParts['openDatabase'] = openRepositories): ServerPart
     clock: new FakeClock(NOW),
     timers: new FakeTimers(),
     logger,
+    alwaysLogger: logger,
     ids: new SequentialIdGenerator(),
     upstream: new FakeUpstreamGateway(),
     appVersion: '0.0.0-test',

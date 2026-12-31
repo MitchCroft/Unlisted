@@ -81,7 +81,7 @@ export const PROBLEM_CODES = {
   'START-25': 'BASE_URL has no https, and signing in without it is not allowed',
   'START-26': 'People sign in without encryption',
   'START-27': 'ALLOW_HTTP_SIGN_IN is neither true nor false',
-  'START-28': 'SETUP_TOKEN is too short',
+  'START-28': 'SETUP_TOKEN is too short or too long',
   'START-29': 'The time after which people are signed out is not a number of hours',
 
   // The saved passwords and tokens, and the key that protects them.

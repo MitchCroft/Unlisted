@@ -29,6 +29,8 @@ export interface ServerParts extends Omit<Adapters, keyof Repositories | 'allowe
   readonly openDatabase: (options: DatabaseOptions) => Promise<OpenRepositories>;
   /** Finds out what limits the jobs on this system. It never fails, and takes about a minute at most. */
   readonly findJobLimits: (setting: JobIsolation) => Promise<JobLimits>;
+  /** For what the operator has to see at each start, whatever LOG_LEVEL says. */
+  readonly alwaysLogger: Logger;
   /** Shows the operator the code that the app has made for the first admin, whatever LOG_LEVEL says. */
   readonly showSetupCode: (code: Secret) => void;
   /** Tests use shorter times. */
@@ -69,6 +71,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
   const {
     openDatabase,
     findJobLimits,
+    alwaysLogger,
     showSetupCode,
     appVersion,
     stopLimits = STOP_LIMITS,
@@ -93,7 +96,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
   try {
     // Without limits the server starts all the same, so that everybody can still read what is there.
     logJobLimits(await findJobLimits(config.jobIsolation), config.jobIsolation, logger);
-    if (config.isSignInWithoutEncryption) logger.warn(...WITHOUT_ENCRYPTION);
+    if (config.isSignInWithoutEncryption) alwaysLogger.warn(...WITHOUT_ENCRYPTION);
     const container = compose(config, { ...adapters, ...database });
     const app = buildApp(container);
     // Before the first request, so that nobody finds the setup closed.

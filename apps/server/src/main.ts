@@ -17,8 +17,10 @@ import { whatWentWrong } from './what-went-wrong.js';
 
 const clock = new SystemClock();
 const output = new StandardOutput();
+/** For what the operator has to see, whatever LOG_LEVEL says. */
+const alwaysLogger = new ConsoleLogger('info', clock, output.write);
 /** Replaced once the settings are read. Until then, problems with the settings are logged at `info`. */
-let logger = new ConsoleLogger('info', clock, output.write);
+let logger = alwaysLogger;
 
 let server: RunningServer | undefined;
 let stopping = false;
@@ -38,6 +40,7 @@ async function main(): Promise<void> {
     clock,
     timers: new NodeTimers(),
     logger,
+    alwaysLogger,
     ids: new RandomUuidGenerator(),
     upstream: stubUpstreamGateway(),
     appVersion: packageJson.version,

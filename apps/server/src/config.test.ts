@@ -1,4 +1,4 @@
-import { ProblemError } from '@unlisted/core';
+import { ProblemError, ROUTES, checkShape } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import { loadConfig, type Environment, type FileReader } from './config.js';
 
@@ -280,6 +280,15 @@ describe('[session-cookie] signing in without encryption', () => {
   it.each([
     'http://unlisted.example.org',
     'http://192.0.2.10:3000',
+    // At home too, others can listen: a guest in the Wi-Fi, or a device that somebody has taken over.
+    'http://10.0.0.5',
+    'http://172.16.0.5:3000',
+    'http://192.168.1.20:3000',
+    'http://169.254.10.20',
+    'http://100.64.0.5',
+    'http://[fd00::10]:3000',
+    'http://[fe80::10]',
+    'http://unlisted.local',
     'http://0.0.0.0:3000',
     'http://[2001:db8::10]',
     'http://localhost.example.org',
@@ -344,6 +353,24 @@ describe('[first-run] SETUP_TOKEN', () => {
       );
     },
   );
+
+  it('is refused when it is longer than the page to set up takes, without repeating it', () => {
+    const page = { displayName: 'Ann Example', email: 'ann@example.org', password: 'made-up' };
+    const canBeTyped = (typed: string): boolean =>
+      checkShape(ROUTES.makeFirstAdmin.body, { ...page, code: typed }).ok;
+    // Counted as that check does: a letter that needs two places in memory is one.
+    for (const letter of ['x', '\u{1F600}']) {
+      const longest = letter.repeat(200);
+      expect(canBeTyped(longest)).toBe(true);
+      expect(accepted({ SETUP_TOKEN: ` ${longest}\n` }).setupToken?.reveal()).toBe(longest);
+      expect(canBeTyped(longest + letter)).toBe(false);
+      expectRefused(
+        { SETUP_TOKEN: longest + letter },
+        'SETUP_TOKEN can have at most 200 characters, because the page to make the first admin takes ' +
+          'no more. Leave it out, and the app makes one and shows it in its log',
+      );
+    }
+  });
 });
 
 describe('[sessions] how long somebody stays signed in', () => {
@@ -521,6 +548,7 @@ describe('[error-codes] a start with a wrong setting names its code', () => {
     ['START-25', 'an address without https', { BASE_URL: 'http://unlisted.example.org' }],
     ['START-27', 'an unknown word for signing in', { ALLOW_HTTP_SIGN_IN: 'yes' }],
     ['START-28', 'a code that is short', { SETUP_TOKEN: 'short' }],
+    ['START-28', 'a code that is long', { SETUP_TOKEN: 'x'.repeat(201) }],
     ['START-02', 'a file for the code that is not there', { SETUP_TOKEN_FILE: '/x' }],
     ['START-29', 'no number of hours', { SESSION_IDLE_HOURS: 'a week' }],
   ])('%s for %s', (problemCode, _what, env) => {

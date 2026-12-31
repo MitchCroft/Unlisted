@@ -499,6 +499,25 @@ describe('[first-run] making the first admin in the browser', () => {
     expect(response.json()).toMatchObject({ reason: 'wait', details: { seconds: 180 } });
   });
 
+  it('counts the wrong codes of each visitor behind a proxy in TRUSTED_PROXIES', async () => {
+    const PROXY = '172.20.0.2';
+    const run = fakeApp({ TRUSTED_PROXIES: PROXY });
+    onTestFinished(() => run.app.close());
+    const code = (await run.container.firstAdmin.open(undefined))?.reveal() ?? '';
+    const proxy = new FakeBrowser(run.app, origin, PROXY);
+    const tryFrom = async (visitor: string, typedCode = 'made-up') => {
+      const body = { ...typed, code: typedCode };
+      const headers = { 'x-forwarded-for': visitor };
+      return (await proxy.ask('POST', FIRST_ADMIN_ADDRESS, body, headers)).statusCode;
+    };
+    const answers: number[] = [];
+    for (let index = 0; index < 6; index += 1) answers.push(await tryFrom('198.51.100.1'));
+    expect(answers).toEqual([403, 403, 403, 403, 403, 429]);
+    // Somebody who guesses keeps only themselves waiting, and not the operator.
+    expect(await tryFrom('198.51.100.1', code)).toBe(429);
+    expect(await tryFrom('198.51.100.2', code)).toBe(204);
+  });
+
   it('says what to change in each field, only to whoever has the code', async () => {
     const code = (await container.firstAdmin.open(undefined))?.reveal() ?? '';
     const bad = { displayName: ' ', email: 'no address', password: 'short' };

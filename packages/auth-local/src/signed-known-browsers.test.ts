@@ -1,3 +1,4 @@
+import { createHmac, hkdfSync } from 'node:crypto';
 import { KNOWN_BROWSER_MS, Secret, type KnownBrowsers } from '@unlisted/core';
 import { FakeClock, FakeKnownBrowsers } from '@unlisted/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -99,7 +100,18 @@ describe('[sign-in-limits] the signature of the mark', () => {
       const bytes = Buffer.from(part, 'base64url').toString('latin1');
       expect(bytes).not.toMatch(/ann|example/);
     }
-    // Another use of the same key would sign something else with it, so this one has a key of its own.
     expect(mark).not.toContain(KEY.toString('base64url').slice(0, 20));
+  });
+
+  it('is made with a key of its own, and not with SECRET_KEY itself, which other things use too', () => {
+    const [version = '', number = '', time = '', signature] = mark.split('.');
+    const signedWith = (key: Buffer) =>
+      createHmac('sha256', key)
+        .update(JSON.stringify([version, number, time, ANN]))
+        .digest('base64url');
+    expect(signature).not.toBe(signedWith(KEY));
+    // To see that this signs as the app does. Another key would forget all known browsers.
+    const own = Buffer.from(hkdfSync('sha256', KEY, '', 'unlisted known browser v1', 32));
+    expect(signature).toBe(signedWith(own));
   });
 });

@@ -1118,13 +1118,15 @@ psql "postgres://postgres@127.0.0.1:5432/postgres" -c "select pid, client_addr, 
 
 ### START-26: People sign in without encryption
 
-**What it means.** `BASE_URL` begins with `http://`, and you have set `ALLOW_HTTP_SIGN_IN` to `true`. Everything works. But whoever can listen in your network can read the passwords, and everything else that people see and type. They can also take over a session without the password. That can be a guest in your Wi-Fi, or a device that somebody else has taken over. This warning comes with each start, so that nobody forgets it.
+**What it means.** `BASE_URL` begins with `http://`, and you have set `ALLOW_HTTP_SIGN_IN` to `true`. Everything works. But whoever can listen in your network can read the passwords, and everything else that people see and type. They can also take over a session without the password. That can be a guest in your Wi-Fi, or a device that somebody else has taken over. This warning comes with each start, whatever `LOG_LEVEL` says, so that nobody forgets it.
 
 There is one more risk. Browsers give the cookies of the app also to other programs on the same computer, with another port.
 
 **How to check.** There is nothing to check. The app does what the setting says.
 
-**How to fix it.** Put a reverse proxy with a certificate in front of the app, give `BASE_URL` its `https://` address, and take `ALLOW_HTTP_SIGN_IN` out. Everybody signs in once more. A password that somebody has used elsewhere as well should be another one now. With an `https://` address the setting changes nothing, so it does no harm if you forget it.
+**How to fix it.** Put a reverse proxy with a certificate in front of the app, give `BASE_URL` its `https://` address, and take `ALLOW_HTTP_SIGN_IN` out. With an `https://` address the setting changes nothing, so it does no harm if you forget it.
+
+Then every password that somebody has typed over `http` needs a new one, and not only one that is used elsewhere as well. That counts for the passwords for Unlisted, and for those of mailboxes and other services that were typed into it. The browsers ask everybody to sign in again, but **the sessions from before go on:** whoever has copied one can still use it. Signing out at the new address does not end it. It ends when that account gets a new password or is disabled, or when its time is over, which is after 30 days at most unless `SESSION_MAX_HOURS` says something else.
 
 If you accept the risk, there is nothing to do. Never open the port to the internet like this.
 
@@ -1136,9 +1138,9 @@ If you accept the risk, there is nothing to do. Never open the port to the inter
 
 **How to fix it.** Take the setting out if `BASE_URL` begins with `https://` or is on `localhost`: it changes nothing there. Read START-26 before you write `true`.
 
-### START-28: SETUP_TOKEN is too short
+### START-28: SETUP_TOKEN is too short or too long
 
-**What it means.** Whoever has the code in `SETUP_TOKEN` can make themselves the admin, as long as there is none. A short one can be guessed. It needs at least 16 characters. Spaces and line breaks around it do not count.
+**What it means.** Whoever has the code in `SETUP_TOKEN` can make themselves the admin, as long as there is none. A short one can be guessed, so it needs at least 16 characters. It can have at most 200, because the page to make the first admin takes no more. `reason` says which of the two it is. Spaces and line breaks around it do not count.
 
 **How to check.** If you use `SETUP_TOKEN_FILE`, look whether the file has more in it than a line break.
 

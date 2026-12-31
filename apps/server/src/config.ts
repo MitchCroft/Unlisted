@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import {
   DEFAULT_SESSION_LIMITS,
+  LONGEST_SETUP_CODE,
   ProblemError,
   Secret,
   type SessionLimits,
@@ -152,6 +153,14 @@ function parseSetupToken(value: string | undefined): Secret | undefined {
       'START-28',
       `SETUP_TOKEN must have at least ${String(SHORTEST_SETUP_TOKEN)} characters, because whoever has ` +
         'it can make themselves the admin. Leave it out, and the app makes one and shows it in its log',
+    );
+  }
+  // Counted as the check of what is typed does: by characters, and not by their places in memory.
+  if (Array.from(code).length > LONGEST_SETUP_CODE) {
+    throw new ProblemError(
+      'START-28',
+      `SETUP_TOKEN can have at most ${String(LONGEST_SETUP_CODE)} characters, because the page to make ` +
+        'the first admin takes no more. Leave it out, and the app makes one and shows it in its log',
     );
   }
   return new Secret(code);

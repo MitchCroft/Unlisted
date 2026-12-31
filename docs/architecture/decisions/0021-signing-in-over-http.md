@@ -18,7 +18,7 @@
 - **`__Host-`** makes browsers refuse such a cookie from anybody but the app itself, over https. Without it, a website at a name next to the app's could put its own session into somebody's browser.
 - **With two cookies of the same name, none counts,** because nobody can tell which one the app has given out.
 - **A sign-in always makes a new session,** and ends the one that the browser had. The app never takes over a value that came with the request. So nobody can prepare a session for somebody else.
-- **`ALLOW_HTTP_SIGN_IN`** is for a home network where the operator trusts everybody. Its price is in the troubleshooting page (`START-26`), and each start says in the log that it is on. There is no way to switch on http without it.
+- **`ALLOW_HTTP_SIGN_IN`** is for a home network where the operator trusts everybody. Its price is in the troubleshooting page (`START-26`), and each start says in the log that it is on, whatever `LOG_LEVEL` says. There is no way to switch on http without it.
 
 ## Requests that another website makes
 
@@ -34,10 +34,10 @@
 ## The code for the first admin
 
 - **There is one only while no active admin has a password** and people sign in with passwords. That includes an app whose admins all come from a sign-in service: when that breaks, this is the way back in, and it takes a restart.
-- **The app makes 32 random bytes at each start,** or takes `SETUP_TOKEN`, which needs at least 16 characters. It keeps only the hash, in memory. So a restart makes another code, and the one from before does not work any more.
+- **The app makes 32 random bytes at each start,** or takes `SETUP_TOKEN`, which needs 16 to 200 characters. It keeps only the hash, in memory. So a restart makes another code, and the one from before does not work any more.
 - **It is shown once,** when the server listens, in a line of its own that `LOG_LEVEL` does not switch off. Nothing else writes a secret to the log. The one from `SETUP_TOKEN` is never shown.
 - **It works once.** Of two people who use it at the same moment, the database lets one through. A mistake in the form does not use it up.
-- **5 wrong codes for each visitor, then one more every 3 minutes.** These tries are counted apart from those for signing in. There is no limit for all visitors together: strangers could use that up, and keep the operator out. A made code cannot be guessed all the same. One that somebody chose can be, if it is a word that others think of.
+- **5 wrong codes for each visitor, then one more every 3 minutes.** These tries are counted apart from those for signing in. There is no limit for all visitors together: strangers could use that up, and keep the operator out. That is what happens if the app is behind a proxy that `TRUSTED_PROXIES` does not name: all visitors then count as one, for the code as for signing in (`PROXY-01`). A made code cannot be guessed all the same. One that somebody chose can be, if it is a word that others think of.
 - **Whoever can read the log can make the first admin,** as long as there is none. After that, the code in the log is worth nothing.
 - It makes the account and no session. The page then signs in like everybody, so there is one place that gives out sessions.
 
