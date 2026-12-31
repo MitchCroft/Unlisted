@@ -30,6 +30,7 @@ import {
   backupFolder,
   copyComparer,
   createOwnerOnly,
+  diskProblem,
   flushNewDataFolder,
   removeOldBackups,
   removeUnfinishedBackups,
@@ -45,6 +46,11 @@ export interface SqliteAppDatabase {
   readonly accessRepository: AccessRepository;
   /** The copy of the data as it was before migrating. Undefined when there was nothing to migrate or to copy. */
   readonly backupFile: string | undefined;
+  /**
+   * Takes what was deleted out of the database file and its log at once. Call it after a deletion has
+   * been saved, never within its transaction. It never throws: what goes wrong is in the log of the app.
+   */
+  readonly takeOutDeleted: () => void;
   readonly close: () => Promise<void>;
 }
 
@@ -155,6 +161,9 @@ function open(options: SqliteOptions, isSame: CompareCopies): SqliteAppDatabase 
       schema,
       accessRepository: new SqliteAccessRepository(db),
       backupFile,
+      takeOutDeleted: () => {
+        takeOutDeleted(client, options.logger);
+      },
       close: () => {
         client.close();
         return Promise.resolve();
@@ -175,6 +184,7 @@ function open(options: SqliteOptions, isSame: CompareCopies): SqliteAppDatabase 
  * They belong to this connection, like `synchronous`. Deleted data is still in the file until SQLite moves
  * the change from the log into it, which it does after about 4 MB of changes and on closing. The log can
  * have the data until the next change after that, which begins the log again, or until closing.
+ * `takeOutDeleted` does both at once.
  * See docs/architecture/decisions/0013-stored-replies.md.
  */
 const LEAVE_NOTHING_DELETED = {
@@ -195,6 +205,47 @@ function leaveNothingDeleted(client: Database.Database): void {
       `SQLite does not take the setting ${setting}, so it could keep deleted data in its files. ` +
         'Nothing was changed. Install Unlisted again, with the SQLite that comes with it.',
     );
+  }
+}
+
+/**
+ * Moves every saved change from the log into the file, and empties the log. The deletion has been saved
+ * by then, so nothing that goes wrong here may look as if it had failed.
+ */
+function takeOutDeleted(client: Database.Database, logger: Logger | undefined): void {
+  const warn: Logger['warn'] = (...entry) => {
+    try {
+      logger?.warn(...entry);
+    } catch {
+      // There is nowhere left to report it.
+    }
+  };
+  try {
+    if (moveLogIntoFile(client)) return;
+  } catch (error) {
+    warn(
+      'What was just deleted could not be taken out of the files of the database at once. It is ' +
+        'deleted, but can still be in them until later changes, or until Unlisted stops',
+      { problemCode: diskProblem(error) ?? 'APP-01', ...describeError(error) },
+    );
+    return;
+  }
+  warn(
+    'Another program is using the database, so what was just deleted can still be in its files. ' +
+      'It leaves them with later changes, or when Unlisted stops',
+  );
+}
+
+/** False if another program was using the database, and SQLite could not do all of it. */
+function moveLogIntoFile(client: Database.Database): boolean {
+  const timeout = Number(client.pragma('busy_timeout', { simple: true }));
+  // Otherwise the whole app would stand still until the other program is done, or for 5 seconds.
+  client.pragma('busy_timeout = 0');
+  try {
+    // The first of its three numbers says whether something was in the way.
+    return client.pragma('wal_checkpoint(TRUNCATE)', { simple: true }) === 0;
+  } finally {
+    client.pragma(`busy_timeout = ${String(timeout)}`);
   }
 }
 
