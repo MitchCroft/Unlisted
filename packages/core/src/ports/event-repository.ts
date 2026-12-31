@@ -107,7 +107,7 @@ export interface EventRepository {
    * one are added to it. If any of them is new, the message has the time of this one, and is unread again
    * for these accounts, but not for one that was told only before. The same event twice changes nothing.
    *
-   * Fails with an `EventError` for a payload that could hold more than references of requests. Undefined
+   * Fails with an `EventError` for a payload that `checkEvent` refuses, so that it holds no text. Undefined
    * when there is no such person.
    */
   add(event: NewEvent, tell: readonly AccountId[]): Promise<AddedEvent | undefined>;

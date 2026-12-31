@@ -241,12 +241,12 @@ describe('[job-cycle] a damaged row on SQLite costs at most that one job', () =>
     const [damaged] = listed.filter(({ id }) => id === 'job-1');
     if (damaged === undefined) throw new Error('not listed');
     expect(await jobs.listRunning()).toContainEqual(damaged);
-    // Somebody does: the count changes, and is sound again.
+    // Somebody does: the count changes, and is sound again. It is not 0, which means that none was given.
     expect(await jobs.beat({ id: damaged.id, mark: damaged.mark })).toBe(true);
-    expect(await jobs.failAbandoned(damaged, START)).toBe(false);
-    expect(await jobs.listRunning()).toContainEqual({ id: 'job-1', mark: 'mark-1', beat: 0 });
+    expect(await jobs.failAbandoned(damaged, START, 'cut-off')).toBe(false);
+    expect(await jobs.listRunning()).toContainEqual({ id: 'job-1', mark: 'mark-1', beat: 1 });
     damage('job-1', 'beat', value);
-    expect(await jobs.failAbandoned(damaged, START)).toBe(true);
+    expect(await jobs.failAbandoned(damaged, START, 'cut-off')).toBe(true);
     expect((await jobs.listRunning()).map(({ id }) => id)).toEqual(['job-2']);
   });
 
@@ -281,7 +281,7 @@ describe('[job-cycle] a damaged row on SQLite costs at most that one job', () =>
     expect(typeof damaged.id).toBe('string');
     expect(typeof damaged.mark).toBe('string');
     expect(await jobs.listRunning()).toContainEqual(damaged);
-    expect(await jobs.failAbandoned(damaged, START)).toBe(true);
+    expect(await jobs.failAbandoned(damaged, START, 'cut-off')).toBe(true);
     expect(await jobs.listRunning()).toEqual([{ id: 'job-2', mark: 'mark-2', beat: 0 }]);
     await add('job-3', ann);
     expect(await claim('mark-3')).toBe('job-3');
@@ -300,7 +300,7 @@ describe('[job-cycle] a damaged row on SQLite costs at most that one job', () =>
     await claim('mark-1').catch(() => undefined);
     const [damaged] = await jobs.listRunning();
     if (damaged === undefined) throw new Error('not listed');
-    expect(await jobs.failAbandoned(damaged, START)).toBe(true);
+    expect(await jobs.failAbandoned(damaged, START, 'cut-off')).toBe(true);
     expect(await claim('mark-2')).toBe('job-2');
   });
 

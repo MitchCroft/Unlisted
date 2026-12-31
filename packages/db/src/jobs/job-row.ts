@@ -1,6 +1,6 @@
-import { asAccountId, asJobId, asPersonId, checkJobArguments } from '@unlisted/core';
-import type { Job, JobClaim, JobEnd, NewJob } from '@unlisted/core';
-import { sql, type Column, type SQL } from 'drizzle-orm';
+import { asAccountId, asJobFailure, asJobId, asPersonId, checkJobArguments } from '@unlisted/core';
+import type { Job, JobClaim, JobEnd, JobFailure, NewJob } from '@unlisted/core';
+import { and, isNotNull, isNull, sql, type Column, type SQL } from 'drizzle-orm';
 import type * as schema from '../schema/sqlite.js';
 
 /** The same in both databases; a test keeps their schemas in step. */
@@ -13,6 +13,13 @@ type Row = typeof schema.job.$inferSelect;
  */
 export const counted = (column: Column | SQL): SQL<number> =>
   sql<number>`(case when ${column} between 0 and 1000000000 then ${column} else -1 end)`;
+
+/**
+ * One sign of life more. Never 0, whatever was there, because that means that none was given and that
+ * the job never began.
+ */
+export const oneMore = (column: Column): SQL<number> =>
+  sql<number>`(case when ${column} between 0 and 1000000000 then ${column} + 1 else 1 end)`;
 
 /**
  * The number after the highest one in use. Jobs that are added at the same moment on Postgres can get
@@ -70,13 +77,25 @@ export function started({ mark, startedAt }: JobClaim): {
   return { state: 'running', startedAt, mark, sequence: nextSequence, beat: 0 };
 }
 
-export function ended({ state, exitCode, finishedAt }: JobEnd): {
+/** The only way in which a reason gets into the database, so nothing but a word from the list is there. */
+export function ended(end: JobEnd): {
   state: JobEnd['state'];
   exitCode: number | null;
   finishedAt: Date;
+  failure: JobFailure | null;
+  toldAt: null;
 } {
-  return { state, exitCode: exitCode ?? null, finishedAt };
+  const { state, exitCode, finishedAt } = end;
+  const failure = end.state === 'failed' ? asJobFailure(end.failure) : null;
+  return { state, exitCode: exitCode ?? null, finishedAt, failure, toldAt: null };
 }
+
+/** The index of the same rows makes this quick. It finds nothing from before there were reasons. */
+export const untold = ({
+  failure,
+  toldAt,
+}: Readonly<Record<'failure' | 'toldAt', Column>>): SQL | undefined =>
+  and(isNotNull(failure), isNull(toldAt));
 
 export function fromRow(row: Row): Job {
   return {
@@ -90,5 +109,6 @@ export function fromRow(row: Row): Job {
     startedAt: row.startedAt ?? undefined,
     finishedAt: row.finishedAt ?? undefined,
     exitCode: row.exitCode ?? undefined,
+    failure: row.failure === null ? undefined : asJobFailure(row.failure),
   };
 }

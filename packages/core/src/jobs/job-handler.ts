@@ -1,3 +1,4 @@
+import type { JobFailure } from './job-failure.js';
 import type { Job } from './job.js';
 
 /** Tells a handler to stop. The runner passes an `AbortSignal`, a type that core does not have. */
@@ -11,6 +12,11 @@ export interface JobResult {
   readonly outcome: 'done' | 'failed';
   /** How the subprocess ended, when there was one. */
   readonly exitCode?: number;
+  /**
+   * Why it failed, when the handler knows. `not-started` only when it is certain that upstream was not
+   * called. A job that was told to stop has the reason for that instead.
+   */
+  readonly failure?: JobFailure;
 }
 
 /** What a handler gets to keep to the rules while it runs. Pass it on to whatever starts upstream. */
@@ -40,6 +46,8 @@ export interface JobHandler {
    * Once `hold.stop` is aborted, it ends as soon as it safely can. The job then counts as failed,
    * whatever is returned. Throwing also fails the job. The runner logs only the class and code of an
    * error.
+   *
+   * A handler never raises `job_failed`. The runner does, once for each job that failed.
    */
   run(job: Job, hold: JobHold): Promise<JobResult>;
 }
