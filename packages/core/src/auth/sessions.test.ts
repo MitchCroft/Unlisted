@@ -14,7 +14,7 @@ describe('[sessions] a session', () => {
   let accountId: AccountId;
   let token: Secret;
   const start = async (id = accountId): Promise<Secret> => {
-    const started = await app.sessions.start(id, 'password');
+    const started = await app.sessions.start(id, 'local');
     if (started === undefined) throw new Error('No session was started');
     return started;
   };

@@ -15,7 +15,7 @@ export function toSession({ session, role }: SessionRow): StoredSession {
   const { tokenHash, accountId, method, startedAt, lastSeenAt } = session;
   if (!isTime(startedAt)) throw new UnreadableSessionError('session.started_at');
   if (!isTime(lastSeenAt)) throw new UnreadableSessionError('session.last_seen_at');
-  if (!['password', 'service'].includes(method)) throw new UnreadableSessionError('session.method');
+  if (!['local', 'service'].includes(method)) throw new UnreadableSessionError('session.method');
   if (!['admin', 'user'].includes(role)) throw new UnreadableSessionError('account.role');
   return { tokenHash, accountId: asAccountId(accountId), method, role, startedAt, lastSeenAt };
 }

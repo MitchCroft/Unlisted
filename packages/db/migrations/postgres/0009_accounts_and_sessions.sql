@@ -10,7 +10,7 @@ CREATE TABLE "session" (
 	"method" text NOT NULL,
 	"started_at" timestamp (3) with time zone NOT NULL,
 	"last_seen_at" timestamp (3) with time zone NOT NULL,
-	CONSTRAINT "session_method_check" CHECK ("session"."method" in ('password', 'service'))
+	CONSTRAINT "session_method_check" CHECK ("session"."method" in ('local', 'service'))
 );
 --> statement-breakpoint
 ALTER TABLE "local_login" ADD CONSTRAINT "local_login_account_id_account_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."account"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

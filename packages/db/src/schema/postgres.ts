@@ -83,7 +83,7 @@ export const session = pgTable(
   },
   (table) => [
     index('session_account_idx').on(table.accountId),
-    check('session_method_check', sql`${table.method} in ('password', 'service')`),
+    check('session_method_check', sql`${table.method} in ('local', 'service')`),
   ],
 );
 

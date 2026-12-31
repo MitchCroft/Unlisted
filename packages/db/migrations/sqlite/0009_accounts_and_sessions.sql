@@ -13,7 +13,7 @@ CREATE TABLE `session` (
 	`started_at` integer NOT NULL,
 	`last_seen_at` integer NOT NULL,
 	FOREIGN KEY (`account_id`) REFERENCES `account`(`id`) ON UPDATE no action ON DELETE cascade,
-	CONSTRAINT "session_method_check" CHECK("session"."method" in ('password', 'service'))
+	CONSTRAINT "session_method_check" CHECK("session"."method" in ('local', 'service'))
 );
 --> statement-breakpoint
 CREATE INDEX `session_account_idx` ON `session` (`account_id`);

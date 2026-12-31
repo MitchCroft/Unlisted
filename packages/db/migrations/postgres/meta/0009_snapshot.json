@@ -1,5 +1,5 @@
 {
-  "id": "3c30cd6c-5388-466d-85ff-a9a374510c3d",
+  "id": "c9a5b649-5007-45b0-92c9-32af3ac0d0e3",
   "prevId": "d26b191c-fa06-42cf-92a1-cce9344901a4",
   "version": "7",
   "dialect": "postgresql",
@@ -1961,7 +1961,7 @@
       "checkConstraints": {
         "session_method_check": {
           "name": "session_method_check",
-          "value": "\"session\".\"method\" in ('password', 'service')"
+          "value": "\"session\".\"method\" in ('local', 'service')"
         }
       },
       "isRLSEnabled": false

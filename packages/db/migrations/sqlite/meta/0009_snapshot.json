@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c014f114-8c1f-495a-b25f-ec1b29e4ea77",
+  "id": "53807346-5898-4c9a-9050-82dd3fef83a0",
   "prevId": "4499b212-4cde-4800-8d50-b2a6d19196b7",
   "tables": {
     "account": {
@@ -1846,7 +1846,7 @@
       "checkConstraints": {
         "session_method_check": {
           "name": "session_method_check",
-          "value": "\"session\".\"method\" in ('password', 'service')"
+          "value": "\"session\".\"method\" in ('local', 'service')"
         }
       }
     }

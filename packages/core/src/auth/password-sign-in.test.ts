@@ -26,7 +26,7 @@ describe('[local-accounts] signing in with a password', () => {
       expect(await app.sessions.find(result.token)).toEqual({
         accountId,
         role: 'admin',
-        method: 'password',
+        method: 'local',
       });
     }
     expect(tokens.size).toBe(2);
@@ -73,7 +73,7 @@ describe('[local-accounts] signing in with a password', () => {
     for (let index = 0; index < 5; index += 1) await app.signIn('marker@example.org');
     await app.failed.stop();
     expect(app.data.entries).toMatchObject([
-      { accountId: ann, personId: undefined, action: 'signed-in', details: { method: 'password' } },
+      { accountId: ann, personId: undefined, action: 'signed-in', details: { method: 'local' } },
     ]);
     expect(app.audit.written.map(({ details }) => details)).toEqual([
       { why: 'wrong-password', account: ann, count: 1, minutes: 0 },

@@ -74,7 +74,7 @@ export const refusedEntry = (): NewAuditEntry => entry('Not a fixed word');
 export const session = (tokenHash: string, accountId: AccountId): NewSession => ({
   tokenHash,
   accountId,
-  method: 'password',
+  method: 'local',
 });
 
 async function databaseHarness(open: typeof openTestSqlite): Promise<AccountHarness> {

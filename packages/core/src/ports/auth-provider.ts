@@ -38,7 +38,8 @@ export type SignInResult =
 
 /** A form of the app itself. What is typed there is checked at once. */
 export interface PasswordAuthProvider {
-  readonly kind: 'password';
+  /** With a password of the app itself. */
+  readonly kind: 'local';
   signIn(typed: TypedLogin): Promise<SignInResult>;
 }
 

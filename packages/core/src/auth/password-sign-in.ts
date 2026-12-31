@@ -31,7 +31,7 @@ const SECONDS_WHEN_BUSY = 5;
  * field.
  */
 export class PasswordSignIn implements PasswordAuthProvider {
-  readonly kind = 'password';
+  readonly kind = 'local';
 
   constructor(private readonly parts: PasswordSignInParts) {}
 
