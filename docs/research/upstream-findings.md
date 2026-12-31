@@ -378,6 +378,7 @@ What follows from it:
 - **Chile's law changes and this version does not follow it.** Upstream's own comment in `laws.py` says Law 21.719 replaces Law 19.628 on 15 October 2027, but the letter has no switch for that date and keeps citing Law 19.628. The export therefore shows Chile as not date dependent. Check that a later upstream version has the new text before then.
 - `DEADLINE_DAYS` is a waiting time before a reminder. For New Zealand the 35 days are counted without the summer break (25 December to 15 January).
 - Upstream does not fill in the profile's country from the chosen place, so a letter names no country unless one is given.
+- **A profile without a city, region or country is accepted.** The letter leaves out what is missing and says nothing of it: `Location (no street address): Tasmania, Australia`. Without all three, the whole line is left out. So a person whom the app stored without a town still gets letters. Tested in `packages/upstream-adapter/src/profile/live-upstream.test.ts`.
 
 ## 11. Upstream's own security review
 

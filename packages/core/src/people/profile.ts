@@ -15,7 +15,8 @@ export type ProfileCheck =
 /**
  * Checks the details that letters state, from a request. Use only the profile it returns: it is tidied,
  * and holds nothing but the fields of `PersonProfile`. It refuses what upstream refuses
- * (docs/research/upstream-findings.md), so that no job fails because of what somebody typed.
+ * (docs/research/upstream-findings.md), so that no job fails because of what somebody typed. It also
+ * refuses details without a town, a country or a letter in the name, which upstream does not need.
  */
 export function checkProfile(input: unknown, places: PlaceList): ProfileCheck {
   const problems = new Problems();
@@ -36,7 +37,10 @@ export function checkProfile(input: unknown, places: PlaceList): ProfileCheck {
   if (typeof replyOnly !== 'boolean') problems.add('replyOnly', 'notYesOrNo');
   else if (replyOnly && otherEmails?.length === 0) problems.add('replyOnly', 'nothingToSearch');
 
+  // Upstream takes none and then leaves it out of the letters. Somebody who was saved without one stays as
+  // they are until their details are saved again.
   const city = checkLine(fields['city'], 'city', problems);
+  if (city === undefined && !problems.has('city')) problems.add('city', 'noCity');
   const region = checkLine(fields['region'], 'region', problems);
   const country = checkLine(fields['country'], 'country', problems);
   const place = typeof fields['place'] === 'string' ? fields['place'] : '';
@@ -46,7 +50,7 @@ export function checkProfile(input: unknown, places: PlaceList): ProfileCheck {
     if (fit.outcome === 'stop') problems.add(...ELSEWHERE[fit.reason]);
   }
 
-  if (problems.list.length > 0 || name === undefined || email === undefined) {
+  if (problems.list.length > 0 || name === undefined || email === undefined || city === undefined) {
     return { ok: false, problems: problems.list };
   }
   return {
@@ -56,7 +60,7 @@ export function checkProfile(input: unknown, places: PlaceList): ProfileCheck {
       email,
       ...(otherEmails === undefined || otherEmails.length === 0 ? {} : { otherEmails }),
       ...(replyOnly === true ? { replyOnly } : {}),
-      ...(city === undefined ? {} : { city }),
+      city,
       ...(region === undefined ? {} : { region }),
       ...(country === undefined ? {} : { country }),
       place,
