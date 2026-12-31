@@ -56,7 +56,14 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
     it('is found only by its own address', async () => {
       const { accounts } = harness;
       await accounts.addLocal(local(ann), entry());
-      for (const other of ['', 'ben@example.org', 'Ann@example.org', 'ann@example.or_', '%']) {
+      for (const other of [
+        '',
+        'ben@example.org',
+        'Ann@example.org',
+        '_nn@example.org',
+        '%@example.org',
+        '%',
+      ]) {
         expect(await accounts.findLogin(other)).toBeUndefined();
       }
       expect(await accounts.find(nobody)).toBeUndefined();
