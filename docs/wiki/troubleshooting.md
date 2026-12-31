@@ -458,7 +458,7 @@ A job still cannot start another program, and it is given the password of only o
 
 - It can read and change the letters, replies and details of everybody who uses this Unlisted.
 - It can read and change the database, if that is SQLite. The passwords of the mailboxes are encrypted in it.
-- It can get at the app's own secrets: `SECRET_KEY`, which opens those passwords, and `DATABASE_URL` with the password of Postgres. **They are not protected from a job.** The app looks at every start whether a job could simply read them. If so, the message says `It can also read SECRET_KEY`. If it does not say that, it is only harder, not impossible. With the same means, a job could take over the running app.
+- It can get at the app's own secrets: `SECRET_KEY`, which opens those passwords, and `DATABASE_URL` with the password of Postgres. **They are not protected from a job.** The app looks at every start whether a job could simply read them. In the container it then does not start (START-31). Without a container, the message says `It can also read SECRET_KEY`. If it does not say that, it is only harder, not impossible. With the same means, a job could take over the running app.
 - It can send what it has read to any computer.
 
 So **a bad release of the other program could take the passwords of all mailboxes and send them away.** We know of none that does. Before Unlisted uses a release in which the program has changed, a person reads the change. A release that changes only the lists of companies goes in without that, after automatic tests. The limits are there for the day when something is missed.
@@ -475,9 +475,11 @@ Without a container, it is `JOB_ISOLATION=weaker npx tsx apps/server/src/job-iso
 
 **How to fix it.** The better way is a system that has the limits. JOB-01 says how to get there. The app then uses them by itself, even if the setting is still there, and you can take it out.
 
+If the message says `It can also read SECRET_KEY`, run Unlisted in its container, with [the compose file](../install.md). That closes this one way to the key, and nothing else in the list above.
+
 If you do not want weaker protection any more, take `JOB_ISOLATION` out of the compose file. Then no job starts on this system.
 
-To choose it, if you have read all of the above:
+To choose it, if you have read all of the above: with the compose files of Unlisted, [the guide](../install.md#weaker-protection) has the steps. With others:
 
 1. Give `SECRET_KEY` itself and not `SECRET_KEY_FILE`, and with Postgres also `DATABASE_URL` and not `DATABASE_URL_FILE`. Otherwise the app does not start. START-23 says how. Whoever manages Docker on the computer can then see the key.
 2. Add `JOB_ISOLATION: weaker` to the compose file, in small letters.
@@ -1087,7 +1089,7 @@ For the other two: if the system can limit jobs, take `JOB_ISOLATION` out and le
    - `Permission denied` for `.env`: begin again after `sudo -s`. `exit` ends that when you are done.
    - Nothing like that: do step 2 again. If the answer stays `0`, START-03 says how to check the file.
 
-4. Change the part for Unlisted in the compose file, and no other part. This is an example before the change:
+4. If you use the compose files of Unlisted, do not change them. Write the second step of [Weaker protection](../install.md#weaker-protection) into a file of your own, and go on with step 5. Otherwise, change the part for Unlisted in the compose file, and no other part. This is an example before the change:
 
    ```yaml
    services:
@@ -1112,7 +1114,7 @@ For the other two: if the system can limit jobs, take `JOB_ISOLATION` out and le
    - If the file comes in through a line under `volumes:`, take out that line.
    - If something else is under `secrets:` or `volumes:`, leave it there. If nothing is left, take that word out as well, or Docker refuses the file.
 
-5. If the app gets the address of Postgres from `DATABASE_URL_FILE`, do steps 1 to 4 for `DATABASE_URL` too. The line for step 4 is `DATABASE_URL: ${UNLISTED_DATABASE_URL}`, and these are the commands for steps 2 and 3. They keep spaces, because one can belong to the password:
+5. If the app gets the address of Postgres from `DATABASE_URL_FILE`, do steps 1 to 4 for `DATABASE_URL` too. The line for step 4 is `DATABASE_URL: ${UNLISTED_DATABASE_URL}` (with the files of Unlisted, the guide has it), and these are the commands for steps 2 and 3. They keep spaces, because one can belong to the password:
 
    ```sh
    (umask 077; printf "\nUNLISTED_DATABASE_URL='%s'\n" "$(cat unlisted_database.txt | tr -d '\r\n')" >> .env)
@@ -1172,7 +1174,7 @@ psql "postgres://postgres@127.0.0.1:5432/postgres" -c "select pid, client_addr, 
 
 - **Best:** put a reverse proxy in front of the app that has a certificate, such as Caddy, Traefik or nginx, and give `BASE_URL` its `https://` address. Do that in any case if the app can be reached from the internet.
 - To try the app on the computer that it runs on, use `http://localhost:3000`.
-- Only for a home network in which you trust everybody and every device: set `ALLOW_HTTP_SIGN_IN` to `true`. START-26 says what is missing then.
+- Only for a home network in which you trust everybody and every device: set `ALLOW_HTTP_SIGN_IN` to `true`. With the compose files of Unlisted, that is `UNLISTED_ALLOW_HTTP_SIGN_IN=true` in `.env`. START-26 says what is missing then.
 
 ### START-26: People sign in without encryption
 
@@ -1225,16 +1227,40 @@ Once there is an admin, take the setting out again. Nothing needs it any more.
 - `The folder in DATA_ROOT is part of the container`: nothing is mounted there. The usual place is `/data`.
 - `The SQLite file in DATABASE_URL is part of the container`: the folders of the people are safe, but the database is not.
 - `is only in the memory of the computer`: a `tmpfs` is mounted there. It is empty after each stop.
+- `is on a volume without a name`: Docker made a volume and named it by itself, with 64 letters and digits. The next container would get another one, and the old one is easily deleted when somebody tidies up.
 - `The system does not say which folders are mounted`: some hosts run containers on a kernel of their own that leaves this out.
 
-**How to check.** Look at the part for Unlisted in the output of `docker compose config`. Under `volumes:` there has to be one with `target: /data`. If `DATA_ROOT` is under `environment:`, it has to be the same folder, or one inside of it. The same goes for the file in `DATABASE_URL`, if it begins with `sqlite:`.
+**How to check.** Look at the part for Unlisted in the output of `docker compose config`. Under `volumes:` there has to be one with `target: /data`, and with a `source:`. If `DATA_ROOT` is under `environment:`, it has to be the same folder, or one inside of it. The same goes for the file in `DATABASE_URL`, if it begins with `sqlite:`.
 
 **How to fix it.** It depends on what is missing:
 
 - The volume: add it to the compose file, as in the `docker-compose.yml` of Unlisted. With `docker run`, add `--volume unlisted_data:/data`.
+- The name of the volume: it is the part before the `:`. `--volume /data` has none, and neither has `- /data` in a compose file.
 - `DATA_ROOT` or `DATABASE_URL` names another place: take both out. The app then uses `/data`.
 - **If Unlisted has run before,** your data is still in the old place. Use the same volume or folder as then, and not a new one. `docker volume ls` shows the volumes. Another name of the project gives another volume: it is the word before `_data`.
 - The system does not say it: run Unlisted on an ordinary Linux with Docker.
+
+The app cannot see everything: an `emptyDir` of Kubernetes looks like a real disk, and is gone with its pod. So is a volume without a name, if the program that runs the container is neither Docker nor Podman.
+
+### START-31: In the container, a job could read the key
+
+**What it means.** This is only about the container, and only about weaker protection. `JOB_ISOLATION` is `weaker`, and this system cannot limit which files a job reads. The container was also started in a way that lets a job read `SECRET_KEY` from the running app, without any trick. That key opens the saved passwords of all mailboxes. So the app does not start. Its data is as it was, apart from an upgrade of the database.
+
+Without a container the app starts all the same, and warns: JOB-03.
+
+**How to check.** This shows what the container was started with. `[ALL]` is right, `[]` is not. `unlisted` is the name of the service:
+
+```sh
+docker inspect --format '{{.HostConfig.CapDrop}}' "$(docker compose ps --all --quiet unlisted)"
+```
+
+**How to fix it.** One of these is enough:
+
+- Use [the compose files of Unlisted](../install.md), which have all of the protection.
+- With `docker run`, add `--cap-drop ALL`. In a compose file of your own, that is `cap_drop: [ALL]` for the service. `no-new-privileges` is good to have as well, but does not help here by itself.
+- If you do not need weaker protection, take `JOB_ISOLATION` out. Then the app starts, and no job runs on this system.
+
+If it already is `[ALL]`, look whether something starts the container as root, such as `user: root` or `--user 0`. Take that out: the image has a user of its own. If it is not that either, the app could not find out who can read the key, and counts that as a yes. Then use an ordinary Linux with Docker.
 
 ## The record of a person's requests
 

@@ -2,7 +2,7 @@
 # Builds the container image and tries what docs/install.md promises, with the compose files that people
 # use. The workflow .github/workflows/image.yml runs it.
 #
-# It needs Docker with Compose 2.24 or newer, and curl, jq and openssl. Everything that it makes in Docker
+# It needs Docker 25 with Compose 2.24, or newer ones, and curl, jq and openssl. Everything that it makes in Docker
 # begins with "unlisted-smoke-test", and is gone at the end. It takes about 10 minutes.
 #
 # The removal tool writes letters here, always in a container without a way to the internet. Nothing is
@@ -209,12 +209,20 @@ step 'Starts that have to be refused'
 
 key=$(openssl rand -base64 32)
 readonly key
-start() { docker run --rm --env BASE_URL=http://localhost:3000 "$@"; }
+# With a limit, because one that is not refused would go on for ever.
+start() {
+  local code=0
+  timeout 90 docker run --rm --name "$alone" --env BASE_URL=http://localhost:3000 "$@" || code=$?
+  docker container rm --force --volumes "$alone" > /dev/null 2>&1 || true
+  return "$code"
+}
 said=$(must_fail 'without a volume' start --env "SECRET_KEY=$key" "$image")
 expect_in 'without a volume' '"problemCode":"START-30"' "$said"
 said=$(must_fail 'with a data folder in memory' \
   start --env "SECRET_KEY=$key" --tmpfs /data:uid=1000,gid=1000,mode=700 "$image")
 expect_in 'with a data folder in memory' '"problemCode":"START-30"' "$said"
+said=$(must_fail 'with a volume that has no name' start --env "SECRET_KEY=$key" --volume /data "$image")
+expect_in 'with a volume that has no name' 'is on a volume without a name' "$said"
 said=$(must_fail 'without a key' start --volume "$volume:/data" "$image")
 expect_in 'without a key' '"problemCode":"START-01"' "$said"
 
@@ -252,8 +260,8 @@ SH
 printf '      Linux %s, fs.suid_dumpable=%s, %s\n' "$(uname -r)" "$(cat /proc/sys/fs/suid_dumpable)" \
   "$(docker version --format '{{range .Server.Components}}{{.Name}} {{.Version}} {{end}}')"
 
-# With the protection that the compose files give.
-start_weaker --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges
+# With the one option that START-31 names.
+start_weaker --cap-drop ALL
 expect_in 'it warns' '"problemCode":"JOB-03"' "$log"
 expect_not_in 'it finds its key out of the reach of a job' 'It can also read SECRET_KEY' "$log"
 expect_in 'the server is among those that were asked' 'closed node --import tsx' "$programs"
@@ -261,13 +269,16 @@ expect_in 'and so is what a health check starts' 'closed node -e' "$programs"
 expect 'no other program than the one for comparison shows the variables of the app' 'OPEN sleep 60 ' \
   "$(grep OPEN <<< "$programs")"
 
-# Without it, that depends on Docker. The app has to say what is true.
-start_weaker
-if grep --quiet 'OPEN node --import tsx' <<< "$programs"; then
-  expect_in 'without that protection its key is open, and it says so' 'It can also read SECRET_KEY' "$log"
-else
-  expect_not_in 'its key is closed also without that protection' 'It can also read SECRET_KEY' "$log"
-fi
+# Without it, a job could read the key.
+readonly weaker=(--env "SECRET_KEY=$key" --env JOB_ISOLATION=weaker --volume "$volume:/data"
+  --security-opt "seccomp=$work/no-landlock.json")
+said=$(must_fail 'with a plain docker run' start "${weaker[@]}" "$image")
+expect_in 'with a plain docker run it does not start' '"problemCode":"START-31"' "$said"
+said=$(must_fail 'with no-new-privileges alone' \
+  start "${weaker[@]}" --security-opt no-new-privileges "$image")
+expect_in 'nor with no-new-privileges alone' '"problemCode":"START-31"' "$said"
+said=$(must_fail 'the check with a plain docker run' start "${weaker[@]}" "$image" "$job_check")
+expect_in 'and the check says so before' 'No, the app does not start like this.' "$said"
 
 # ---------------------------------------------------------------------------------------------------
 step 'A new installation, from the compose file alone'
@@ -360,6 +371,30 @@ job=$(helper prepare "$person")
 expect 'the next job runs' 'done' "$(helper wait "$person" "$job")"
 expect 'nothing in the log is a warning or an error' '' "$(problems)"
 docker compose down --volumes 2> /dev/null
+
+step 'Weaker protection with the compose file, as in the guide'
+
+cp .env before.env
+bash -c "$(from_guide 'UNLISTED_SECRET_KEY=%s')"
+sed -n '/^ *```yaml$/,/^ *```$/p' "$repository/docs/install.md" |
+  awk '/```yaml/ { block = ""; next } /```/ { if (block ~ /JOB_ISOLATION: weaker/) printf "%s", block; next }
+    { block = block $0 "\n" }' > docker-compose.override.yml
+grep --quiet 'JOB_ISOLATION: weaker' docker-compose.override.yml || fail 'The guide has no file for weaker protection'
+cat > no-landlock.yml << YAML
+services:
+  unlisted:
+    security_opt:
+      - seccomp:$work/no-landlock.json
+YAML
+export COMPOSE_FILE=docker-compose.yml:no-network.yml:no-landlock.yml:docker-compose.override.yml
+up
+ok 'it becomes healthy'
+expect_in 'it warns' '"problemCode":"JOB-03"' "$(problems)"
+expect_not_in 'and finds its key out of the reach of a job' 'It can also read SECRET_KEY' "$(problems)"
+expect 'the file with the key is not in the container' '' "$(service sh -c 'ls -A /run/secrets 2> /dev/null || true')"
+docker compose down --volumes 2> /dev/null
+rm docker-compose.override.yml
+mv before.env .env
 
 # ---------------------------------------------------------------------------------------------------
 step 'With Postgres'

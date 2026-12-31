@@ -12,6 +12,8 @@ data/
 master.key
 secrets/
 unlisted_*.txt
+# What somebody has changed for their own installation (docs/install.md)
+docker-compose.override.yml
 # Local agent worktrees and scratch
 .worktrees/
 tmp/

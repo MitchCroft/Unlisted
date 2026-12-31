@@ -21,6 +21,7 @@ import {
 } from './compose.js';
 import { parseAddress } from './config-addresses.js';
 import type { AppConfig, JobIsolation, JobSettings } from './config.js';
+import { checkKeyIsClosed } from './job-isolation/check-key-is-closed.js';
 import { describeJobLimits } from './job-isolation/describe-job-limits.js';
 import type { JobLimits } from './job-isolation/find-job-limits.js';
 import { whatWentWrong } from './what-went-wrong.js';
@@ -105,8 +106,10 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     throw whyUnavailable(error);
   });
   try {
+    const jobLimits = await findJobLimits(config);
+    checkKeyIsClosed(jobLimits, config);
     // Without limits the server starts all the same, so that everybody can still read what is there.
-    logJobLimits(await findJobLimits(config), config.jobIsolation, logger);
+    logJobLimits(jobLimits, config.jobIsolation, logger);
     if (config.isSignInWithoutEncryption) alwaysLogger.warn(...WITHOUT_ENCRYPTION);
     const container = compose(config, { ...adapters, ...database });
     const worker = composeWorker({

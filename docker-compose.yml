@@ -1,7 +1,9 @@
 # Unlisted on one computer. The steps are in docs/install.md.
 #
-# What you may want to change goes into a file called .env beside this one: .env.example has all of it.
-# Behind a reverse proxy, or with Postgres, add the other file for it there (COMPOSE_FILE).
+# Do not change this file, or the next "git pull" may refuse to go on. What you may want to change goes into
+# a file called .env beside this one: .env.example has all of it. Behind a reverse proxy, or with Postgres,
+# add the other file for it there (COMPOSE_FILE). Anything else goes into docker-compose.override.yml, a file
+# of your own that docs/install.md explains.
 
 # The name of the volume begins with this. With another name, the app starts with an empty one.
 name: unlisted
@@ -31,16 +33,15 @@ services:
       # Only for a home network without https, where you trust everybody. Others in the network can then
       # read the passwords that people type, and take over the app in their name. Each start says so in the
       # log (START-26). Without it, the app does not start with an http address other than localhost.
-      # ALLOW_HTTP_SIGN_IN: 'true'
+      ALLOW_HTTP_SIGN_IN: ${UNLISTED_ALLOW_HTTP_SIGN_IN:-false}
 
-      # Only for a system that cannot limit what a job reads. It needs other changes too, and gives up a
-      # large part of the protection: read JOB-03 and START-23 in docs/wiki/troubleshooting.md before.
-      # JOB_ISOLATION: weaker
+      # On a system that cannot limit what a job reads, no job runs. docs/install.md says what you can do.
 
     secrets:
       - unlisted_key
     volumes:
-      - data:/data
+      # The volume below, or a folder of this computer.
+      - ${UNLISTED_DATA:-data}:/data
 
     # What the app may do in its container: write to /data and /tmp, and nothing that needs special rights.
     # It needs no more, so please leave these as they are.

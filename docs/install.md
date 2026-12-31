@@ -2,9 +2,9 @@
 
 For somebody who runs the app at home, with Docker. A longer guide for beginners comes later ([#333](https://github.com/MitchCroft/Unlisted/issues/333)). When something goes wrong, the log has a code, and [the troubleshooting page](wiki/troubleshooting.md) says what to do.
 
-> **There is no release yet, and the app is not ready for real people.** Until then you build the image yourself.
+> **There is no release yet, and the app is not ready for real people.** You build the image yourself, and the app starts, but nobody can sign in to it yet: [step 5](#install) says what is missing.
 
-**What you need:** Linux on a 64-bit Intel or AMD computer, and Docker with Docker Compose 2.24 or newer (`docker compose version`). ARM computers, such as a Raspberry Pi, should work, but nobody has tried it.
+**What you need:** Linux on a 64-bit Intel or AMD computer, and Docker 25 or newer with Docker Compose 2.24 or newer. `docker version` and `docker compose version` show them. An older Docker stops at the first step, with `unknown flag: --start-interval`. ARM computers, such as a Raspberry Pi, should work, but nobody has tried it.
 
 ## Install
 
@@ -39,23 +39,36 @@ For somebody who runs the app at home, with Docker. A longer guide for beginners
 
    Open `http://localhost:3000` on the same computer. To open it from other devices, put it [behind a reverse proxy](#behind-a-reverse-proxy).
 
-5. Make the first admin **right after the first start**. The app shows a code for it in its log, once for each start. Whoever can read the log could use it until then.
+5. Make the first admin. **This does not work yet:** the server can do it, but the web app has no page to enter the code or to sign in, and only says "You are not signed in". Once there is one, do it **right after the first start**. The app shows a code for it in its log, once for each start. Whoever can read the log could use it until then.
 
    ```sh
    docker compose logs | grep setupCode
    ```
 
-The usual settings are in `.env`, and `.env.example` explains them. [The design](design.md#packaging) has the others, such as `SESSION_IDLE_HOURS`: write those under `environment:` in `docker-compose.yml`. After a change, run `docker compose up -d` again.
+The usual settings are in `.env`, and `.env.example` explains them. After a change, run `docker compose up -d` again.
+
+## Settings of your own
+
+**Do not change the compose files of Unlisted,** or `git pull` can refuse to bring you the next version. What `.env.example` does not have goes into a file of your own beside them, `docker-compose.override.yml`. Docker adds what is in it to the others, and `git pull` leaves it alone. [The design](design.md#packaging) has all settings of the app. For example, to sign people out after a day without use:
+
+```yaml
+services:
+  unlisted:
+    environment:
+      SESSION_IDLE_HOURS: 24
+```
+
+**If `.env` has a line `COMPOSE_FILE`, write `:docker-compose.override.yml` at its end.** Docker then reads only the files that are named there. `docker compose config` shows what it makes of all of them. That can include passwords, so show it to nobody.
 
 ## Where the data is
 
-In a volume of Docker, `unlisted_data`. **The app does not start without a volume or a folder of your computer** at `/data`, because everything would be gone after the next update. So this holds for a quick try as well:
+In a volume of Docker, `unlisted_data`. **The app does not start without a volume or a folder of your computer** at `/data`, because everything would be gone after the next update. The volume needs a name too, which is the part before the `:`, or the next container does not find it. So this holds for a quick try as well:
 
 ```sh
 docker run --rm --volume unlisted_try:/data --publish 127.0.0.1:3000:3000 --env BASE_URL=http://localhost:3000 --env SECRET_KEY="$(openssl rand -base64 32)" unlisted:local
 ```
 
-If you prefer a folder, write its path in the place of `data` in `docker-compose.yml`, such as `- /srv/unlisted:/data`, and make it like this:
+If you prefer a folder, make it before the first start, and write its path into `.env`, as `UNLISTED_DATA=/srv/unlisted`:
 
 ```sh
 sudo install -d -o 1000 -g 1000 -m 700 /srv/unlisted
@@ -117,7 +130,7 @@ backend unlisted
   server unlisted unlisted:3000
 ```
 
-Traefik needs only its usual labels, with the port `3000`. nginx-proxy needs `VIRTUAL_HOST` and `VIRTUAL_PORT=3000`. For these, add `labels:` or the variables to the service `unlisted` in `docker-compose.proxy.yml`.
+Traefik needs only its usual labels, with the port `3000`. nginx-proxy needs `VIRTUAL_HOST` and `VIRTUAL_PORT=3000`. For these, add `labels:` or the variables to the service `unlisted` in [a file of your own](#settings-of-your-own).
 
 - **Leave `Origin` as it comes.** The app compares it with `UNLISTED_URL`. All of these do that unless they are told otherwise.
 - **If strangers can open the app,** let the proxy limit `POST /api/session`, the sign-in, to about 10 a minute for each address. Checking a password takes much memory on purpose.
@@ -131,9 +144,10 @@ Others in the network can then read the passwords that people type, and take ove
 ```sh
 UNLISTED_ADDRESS=192.168.1.20
 UNLISTED_URL=http://192.168.1.20:3000
+UNLISTED_ALLOW_HTTP_SIGN_IN=true
 ```
 
-And take the `#` away from `ALLOW_HTTP_SIGN_IN` in `docker-compose.yml`. Each start then warns in the log (`START-26`).
+Each start then warns in the log (`START-26`).
 
 ## Which systems can limit the jobs
 
@@ -151,7 +165,40 @@ The letters are written and sent by a tool that others make, in background jobs.
 
 This is from what these systems say about their kernels, and only Ubuntu was tried. The command in step 2 of [Install](#install) gives the answer for yours.
 
-If the answer is no, use another system. If that is not possible, you can accept weaker protection. A job can then read and change everything that the app keeps, about everybody. Read [JOB-03](wiki/troubleshooting.md#job-03-jobs-run-with-weaker-protection) before you decide. It also needs the key as a variable and not as a file, because a job could read the file: [START-23](wiki/troubleshooting.md#start-23-with-weaker-protection-a-job-could-read-a-file-that-holds-a-secret) has the steps, and the same goes for the address of a Postgres database. Keep `cap_drop` and `no-new-privileges` in the compose file: without both of them, as with a plain `docker run`, a job can read the key from the variables of the app as well. The app says at its start whether that is so.
+If the answer is no, use another system. If that is not possible, you can accept weaker protection. A job can then read and change everything that the app keeps, about everybody. **Read [JOB-03](wiki/troubleshooting.md#job-03-jobs-run-with-weaker-protection) before you decide.**
+
+### Weaker protection
+
+The app then needs the key as a variable and not as a file, because a job could read the file. Whoever manages Docker on this computer can see it there.
+
+1. Copy the key into `.env`, once, and let nobody else read that file. Keep `unlisted_key.txt`.
+
+   ```sh
+   chmod 600 .env && printf '\nUNLISTED_SECRET_KEY=%s\n' "$(sudo cat unlisted_key.txt | tr -d '\r\n')" >> .env
+   ```
+
+2. Write this into [a file of your own](#settings-of-your-own), `docker-compose.override.yml`:
+
+   ```yaml
+   services:
+     unlisted:
+       environment:
+         JOB_ISOLATION: weaker
+         SECRET_KEY: ${UNLISTED_SECRET_KEY:?Copy the key into .env first}
+         SECRET_KEY_FILE: ''
+       secrets: !reset []
+   ```
+
+   With Postgres, the address of the database has to be a variable too: [START-23](wiki/troubleshooting.md#start-23-with-weaker-protection-a-job-could-read-a-file-that-holds-a-secret) says how to copy it into `.env`. Then add these two lines under `environment:`:
+
+   ```yaml
+   DATABASE_URL: ${UNLISTED_DATABASE_URL:?Copy the address into .env first}
+   DATABASE_URL_FILE: ''
+   ```
+
+3. Run `docker compose up -d`. The log then has `JOB-03` at each start.
+
+With `docker run` in place of the compose file, add `--cap-drop ALL`. Otherwise a job could read the key from the running app, and the app does not start (`START-31`).
 
 ## With Postgres
 
@@ -175,12 +222,14 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.postgres.yml
 
 ```sh
 git pull
-docker build --tag unlisted:local .
+docker build --no-cache --tag unlisted:local .
 docker compose up -d
 ```
+
+`--no-cache` is what brings in the updates of the system in the image, such as those of Python. Without it, Docker takes what it still has from the last time.
 
 The app changes its database by itself when it starts, and makes a copy before. `docker compose down` takes the containers away and keeps the data. With `--volumes`, it deletes the data too.
 
 ## On Kubernetes
 
-Nobody has tried it. The app needs a volume at `/data`, a `/tmp` that it can write to, and the key as a file. Leave `fsGroup` out: with it, others in the group can write to the volume after each start, and the app refuses that. If you need it, set `fsGroupChangePolicy: OnRootMismatch`, make a folder in the volume, and name it in `DATA_ROOT` and in `DATABASE_URL`, such as `sqlite:/data/unlisted/unlisted.db`.
+Nobody has tried it. The app needs a volume at `/data`, a `/tmp` that it can write to, and the key as a file. **Use a `persistentVolumeClaim` and not an `emptyDir`:** that one is gone with the pod, and the app does not notice it. Leave `fsGroup` out: with it, others in the group can write to the volume after each start, and the app refuses that. If you need it, set `fsGroupChangePolicy: OnRootMismatch`, make a folder in the volume, and name it in `DATA_ROOT` and in `DATABASE_URL`, such as `sqlite:/data/unlisted/unlisted.db`.

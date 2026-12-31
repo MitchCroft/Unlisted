@@ -1,7 +1,7 @@
 # Unlisted in one image: the server, the web app, and the pinned release of the removal tool with the
 # Python that runs it. How to use it is in docs/install.md. docker/smoke-test.sh tries it.
 #
-# The builder needs BuildKit, which Docker has by itself since version 23.
+# It needs Docker 25 or newer: an older one does not know the --start-interval of the health check.
 
 # The digest decides which image this is; the version is for readers. It has to stay on Debian 13
 # (trixie), whose Python is 3.13: the owner decides about another one. Alpine Linux does not work,
@@ -61,7 +61,8 @@ RUN rm -rf packages/testing packages/repo-automation node_modules/@unlisted/test
 FROM base
 # - A job must not be able to read the program of Node. Linux then also hides the variables and the memory
 #   of the app from it, which matters where the system cannot limit files (JOB_ISOLATION=weaker). It needs
-#   the settings of docker-compose.yml too: with a plain "docker run", Linux did not hide them.
+#   the "cap_drop: ALL" of docker-compose.yml too: with the rights that a plain "docker run" gives, Linux
+#   does not hide them, and the app then refuses to start (START-31).
 # - Nothing here needs npm and yarn any more.
 # - A new volume takes over the owner and the rights of /data. There is no VOLUME line on purpose: with
 #   one, Docker makes a volume without a name when somebody forgets theirs. The app would start, and look

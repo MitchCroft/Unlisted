@@ -16,7 +16,11 @@ const linesOf = (path: string): readonly string[] =>
 
 const dockerfile = linesOf('Dockerfile');
 const compose = linesOf('docker-compose.yml').join('\n');
-const composeFiles = readdirSync(ROOT).filter((name) => /^docker-compose.*\.yml$/.test(name));
+/** Somebody who also runs the app from here can have a file of their own, which is not in the repository. */
+const OWN_FILE = 'docker-compose.override.yml';
+const composeFiles = readdirSync(ROOT).filter(
+  (name) => /^docker-compose.*\.yml$/.test(name) && name !== OWN_FILE,
+);
 const DIGEST = /@sha256:[0-9a-f]{64}\b/;
 
 describe('[supply-chain] the container image', () => {
@@ -31,6 +35,12 @@ describe('[supply-chain] the container image', () => {
     expect(others[0]).toMatch(/^node:\d+\.\d+\.\d+-trixie-slim@/);
     expect(others[0]).toMatch(DIGEST);
     expect(others[0]).toMatch(new RegExp(`^node:${read('.nvmrc').trim()}\\.`));
+  });
+
+  it('lets no package run a program of its own while it is installed', () => {
+    const installs = dockerfile.filter((line) => /\bnpm (ci|i|install|add|rebuild)\b/.test(line));
+    expect(installs).toHaveLength(2);
+    for (const line of installs) expect(line).toMatch(/^RUN npm ci --ignore-scripts /);
   });
 
   it('takes in only what is named, so no file that happens to lie around', () => {
@@ -65,16 +75,36 @@ describe('[process-isolation] the compose file', () => {
     '    stop_grace_period: 15s',
     '      SECRET_KEY_FILE: /run/secrets/unlisted_key',
     '    ports:\n      - ${UNLISTED_ADDRESS:-127.0.0.1}:${UNLISTED_PORT:-3000}:3000',
-    '    volumes:\n      - data:/data',
+    '    volumes:\n      - ${UNLISTED_DATA:-data}:/data',
   ])('has %j', (lines) => {
     expect(`${compose}\n`).toContain(`\n${lines}\n`);
   });
 
   it('asks the operator to decide before the protection is weaker', () => {
-    for (const setting of ['JOB_ISOLATION', 'ALLOW_HTTP_SIGN_IN']) {
-      expect(read('docker-compose.yml')).toContain(`      # ${setting}: `);
-      for (const name of composeFiles) expect(linesOf(name).join('\n')).not.toContain(setting);
+    for (const name of composeFiles) {
+      const text = linesOf(name).join('\n');
+      expect(text).not.toContain('JOB_ISOLATION');
+      const lines = text.split('\n').filter((line) => line.includes('ALLOW_HTTP_SIGN_IN'));
+      expect(lines).toEqual(
+        name === 'docker-compose.yml'
+          ? ['      ALLOW_HTTP_SIGN_IN: ${UNLISTED_ALLOW_HTTP_SIGN_IN:-false}']
+          : [],
+      );
     }
+    expect(linesOf('.env.example').join('\n')).not.toMatch(/ALLOW_HTTP_SIGN_IN|JOB_ISOLATION/);
+  });
+
+  it('is never to be changed, and the file for that stays out of the repository', () => {
+    expect(linesOf('.gitignore')).toContain(OWN_FILE);
+    expect(read('docs/install.md')).toContain(OWN_FILE);
+  });
+
+  it('keeps Postgres in a network that leads nowhere, and in no other', () => {
+    const text = `${linesOf('docker-compose.postgres.yml').join('\n')}\n`;
+    expect(text).toContain('\nnetworks:\n  database:\n    internal: true\n');
+    const postgres = /\n {2}postgres:\n((?: {4}.*\n)+)/.exec(text)?.[1];
+    expect(postgres).toContain('    networks:\n      - database\n    security_opt:');
+    expect(postgres).not.toContain('ports:');
   });
 
   it.each(composeFiles)('%s gives nothing away and takes no more rights', (name) => {

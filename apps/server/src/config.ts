@@ -49,7 +49,7 @@ export interface AppConfig {
 const INHERITED_BY_JOBS = ['PATH', 'LANG', 'LC_ALL', 'TZ'] as const;
 
 /** What the check of the limits for jobs needs to know. */
-export type JobSettings = Pick<AppConfig, 'jobIsolation' | 'jobPython'>;
+export type JobSettings = Pick<AppConfig, 'isContainer' | 'jobIsolation' | 'jobPython'>;
 
 /**
  * Whether the operator has accepted weaker protection. `weaker` changes nothing where the system can limit
@@ -66,7 +66,7 @@ export type FileReader = (path: string) => string;
  * need no real files.
  */
 export function loadConfig(env: Environment, readFile: FileReader = defaultReader): AppConfig {
-  const { jobIsolation, jobPython } = readJobSettings(env);
+  const { isContainer, jobIsolation, jobPython } = readJobSettings(env);
   const sources: Sources = { env, readFile, jobIsolation };
   const keyText = secret(sources, 'SECRET_KEY');
   const masterKey = Buffer.from(keyText.trim(), 'base64');
@@ -80,7 +80,7 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
   const baseUrl = parseBaseUrl(required(env, 'BASE_URL'));
   return {
     baseUrl,
-    isContainer: optional(env, 'UNLISTED_CONTAINER') !== undefined,
+    isContainer,
     dataRoot: required(env, 'DATA_ROOT'),
     masterKey,
     // Set but empty stays empty, so the start fails instead of quietly using a new, empty database.
@@ -118,6 +118,7 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
 /** For the server, and for the command that checks the limits before the app is set up. */
 export function readJobSettings(env: Environment): JobSettings {
   return {
+    isContainer: optional(env, 'UNLISTED_CONTAINER') !== undefined,
     jobIsolation: readJobIsolation(env),
     jobPython: fullPath(env, 'JOB_PYTHON', 'file', '/usr/bin/python3'),
   };

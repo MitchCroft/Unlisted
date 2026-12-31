@@ -36,6 +36,8 @@ services:
       - postgres:/var/lib/postgresql
     networks:
       - database
+    # It keeps the rights that Docker gives by default, because it begins as root: it hands its folder to a
+    # user of its own, reads the file with the password, and goes on as that user, who has none of them.
     security_opt:
       - no-new-privileges:true
     healthcheck:

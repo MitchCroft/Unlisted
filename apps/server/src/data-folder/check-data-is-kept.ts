@@ -8,8 +8,8 @@ import type { AppConfig } from '../config.js';
 export const readMounts = (): Promise<string> => readFile('/proc/self/mountinfo', 'utf8');
 
 /**
- * Refuses to start in a container when the data would be gone together with the container, or when the
- * computer is switched off. Otherwise the app would work, look newly installed after the next update, and
+ * Refuses to start in a container when the data would be gone together with the container, when the
+ * computer is switched off, or when nobody would find it again. Otherwise the app would work, look newly installed after the next update, and
  * write to every company a second time.
  *
  * It sees only what is mounted into the container. When a disk of the computer itself is missing, its empty
@@ -35,6 +35,8 @@ export async function checkDataIsKept(
 }
 
 interface Mount {
+  /** The folder on its disk that is mounted. */
+  readonly source: string;
   readonly path: string;
   readonly type: string;
 }
@@ -43,16 +45,22 @@ interface Mount {
 function parseMounts(list: string): readonly Mount[] {
   return list.split('\n').flatMap((line) => {
     const [before = '', after = ''] = line.split(' - ');
-    const path = before.split(' ')[4];
+    const [, , , source = '', path] = before.split(' ');
     const type = after.split(' ')[0];
     if (path === undefined || type === undefined || !path.startsWith('/')) return [];
     // A space, a tab, a line break and a backslash are written as numbers.
     const plain = path.replace(/\\([0-7]{3})/g, (_all, number: string) =>
       String.fromCharCode(parseInt(number, 8)),
     );
-    return [{ path: plain, type }];
+    return [{ source, path: plain, type }];
   });
 }
+
+/**
+ * A volume that Docker or Podman had to name by itself, because the operator gave no name. The next
+ * container gets a new, empty one. With a program that keeps its volumes in another way, this finds nothing.
+ */
+const WITHOUT_A_NAME = /\/volumes\/[0-9a-f]{64}\/_data(\/|$)/;
 
 async function checkPlace(what: string, place: string, mounts: readonly Mount[]): Promise<void> {
   const path = await whereItReallyIs(resolve(place));
@@ -75,6 +83,13 @@ async function checkPlace(what: string, place: string, mounts: readonly Mount[])
       'START-30',
       `${what} is only in the memory of the computer, so everything in it would be lost with the next ` +
         'stop. Mount a volume or a folder on a disk there, as the compose file of Unlisted does',
+    );
+  }
+  if (WITHOUT_A_NAME.test(mount.source)) {
+    throw new ProblemError(
+      'START-30',
+      `${what} is on a volume without a name, so the next container would begin with a new, empty one. ` +
+        'Give the volume a name, as the compose file of Unlisted does',
     );
   }
 }
