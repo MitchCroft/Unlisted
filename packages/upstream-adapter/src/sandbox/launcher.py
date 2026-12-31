@@ -864,7 +864,7 @@ def limit(job):
 # because the certificate of the mail server has to fit it.
 #
 # This holds a job that does nothing unusual, in every way that Python has to look up a name or to connect.
-# It is no limit of the kernel: Landlock limits ports, not addresses. See decision 0019.
+# It is no limit of the kernel: Landlock limits ports, not addresses. See decision 0020.
 
 MAIL_SERVERS = {'sending': 'FDB_SMTP', 'reading': 'FDB_IMAP'}
 WEBSITES = 443

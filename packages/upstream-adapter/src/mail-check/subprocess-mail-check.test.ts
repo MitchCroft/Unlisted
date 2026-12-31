@@ -438,6 +438,29 @@ describe.skipIf(!machine?.landlock)(
       expect(answer).toMatchObject({ problem: 'server-unreachable', code: 111 });
     });
 
+    it('is one that the app may not use, so nothing starts', async () => {
+      const server = await serverWith();
+      const message = 'made-up sentence';
+      const refuse = { usable: false, use: 'sending', message } as const;
+      const asked: unknown[] = [];
+      const mailServers: MailCheckParts['mailServers'] = {
+        check: (servers) => {
+          asked.push(...servers);
+          return Promise.resolve(refuse);
+        },
+      };
+      expect(await ask(server, TO, { mailServers })).toEqual({
+        outcome: 'stopped',
+        problem: 'server-not-usable',
+        reason: message,
+        refused: [],
+        leftOut: 0,
+      });
+      expect(asked).toEqual([{ host: 'localhost', port: server.port, use: 'sending' }]);
+      expect(server.talk).toEqual([]);
+      expect(readdirSync(temporary)).toEqual([]);
+    });
+
     it('has an IPv6 address, which has no brackets once it gets to Python', async () => {
       const server = await serverWith();
       const upstream = {

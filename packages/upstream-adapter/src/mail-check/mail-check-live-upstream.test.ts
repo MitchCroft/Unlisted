@@ -230,7 +230,7 @@ import json
 from fuck_data_brokers import mailsettings
 print(json.dumps(mailsettings.FREE_MAIL['outlook.com']))
 `);
-        const sending = { ...settings.sending, host: String(outlook) };
+        const sending = { ...settings.sending, host: String(outlook), port: 587 };
         const mailbox = { settings: { ...settings, sending }, password };
         const refused = { sent: [], stopped: 'server-unreachable', mayHaveGone: 'none' };
         const reasons: unknown[] = [];

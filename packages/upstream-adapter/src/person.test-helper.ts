@@ -27,7 +27,8 @@ import {
   type MailEnvironment,
 } from './job-environment.js';
 import { SubprocessMailCheck } from './mail-check/index.js';
-import { mailServersOnLoopback } from './mail-servers.test-helper.js';
+import type { GatewayParts } from './gateway/job.js';
+import { LOOPBACK, mailServersOnLoopback } from './mail-servers.test-helper.js';
 import {
   UpstreamMcpClient,
   upstreamMcpCommand,
@@ -45,8 +46,6 @@ import { readUpstreamState, type RequestView } from './state/index.js';
 const PASSWORD = 'synthetic-app-password';
 const LOGIN = { username: 'zoe@example.org', password: PASSWORD };
 export const EMAIL = LOGIN.username;
-/** Where the mail servers of a made-up person listen. */
-const LOOPBACK = '127.0.0.1';
 
 /** Upstream as the app starts it: through the launcher, and in the strict form, where a refusal ends it. */
 export interface Installation {
@@ -60,7 +59,10 @@ export interface Installation {
    */
   readonly ask: (code: string, environment?: Readonly<Record<string, string>>) => Promise<unknown>;
   /** Asks mail servers with a certificate from this file, before a send. */
-  readonly mailCheck: (certificates: string) => MailCheck;
+  readonly mailCheck: (
+    certificates: string,
+    mailServers?: GatewayParts['mailServers'],
+  ) => MailCheck;
   readonly remove: () => void;
 }
 
@@ -105,12 +107,12 @@ export function installUpstream(directory: string, startUp?: string): Installati
         timeoutMs: 30_000,
       });
     },
-    mailCheck: (certificates) =>
+    mailCheck: (certificates, mailServers = mailServersOnLoopback()) =>
       new SubprocessMailCheck({
         upstream,
         inherited: {},
         certificates,
-        mailServers: mailServersOnLoopback(),
+        mailServers,
         temporaryFolder: scripts,
       }),
     remove: () => {

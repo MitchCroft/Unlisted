@@ -69,6 +69,8 @@ core ──► nothing
 | `SessionRepository`    | Who is signed in                                            | `SqliteSessionRepository`, `PostgresSessionRepository` (db)       | `FakeSessionRepository`     |
 | `PasswordHasher`       | Hash a password, and check one                              | `Argon2PasswordHasher` (auth-local)                               | `FakePasswordHasher`        |
 | `TokenGenerator`       | Random tokens, and the hash that is stored                  | `RandomTokenGenerator` (auth-local)                               | `FakeTokenGenerator`        |
+| `NameLookup`           | Every address of the name of a machine                      | `SystemNameLookup` (server)                                       | `FakeNameLookup`            |
+| `AllowedMailServers`   | Mail servers that an admin allowed, by name, port and use   | `NO_MAIL_SERVER_ALLOWED` (core) until #460                        | `FakeAllowedMailServers`    |
 | `NotifyChannel`        | In-app inbox, ntfy, later webhook                           | Planned                                                           | Planned fake ntfy           |
 
 Mail transports are not a separate port in version 1: the adapter only assembles the environment variables upstream needs (see `buildJobEnvironment`). A delivery-by-the-app transport is a later extension.

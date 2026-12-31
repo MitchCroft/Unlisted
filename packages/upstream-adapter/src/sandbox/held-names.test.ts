@@ -89,5 +89,117 @@ describe.skipIf(machine === undefined)(
       await run(attempt(line), [checked.port], serverAt(checked.port));
       expect({ checked: checked.visits(), real: real.visits() }).toEqual({ checked: 1, real: 0 });
     });
+
+    it.each([
+      ['the name itself', 'socket.socket().connect((name, port))'],
+      ['the name itself, without an error', 'socket.socket().connect_ex((name, port))'],
+      ['the name as bytes', 'socket.socket().connect((name.encode(), port))'],
+      ['the address that the name has', 'socket.create_connection((other, port))'],
+      ['another name for that address', "socket.create_connection(('ip6-localhost', port))"],
+      ['the address in the form of IPv6', "socket.create_connection(('::ffff:127.0.0.1', port))"],
+      ['a website at that port', "urllib.request.urlopen(f'http://{other}:{port}/')"],
+    ])('and is refused when it connects to %s', async (_, line) => {
+      const checked = await listen(CHECKED);
+      const real = await listen(REAL, checked.port);
+      const { output } = await run(attempt(line), [checked.port], serverAt(checked.port));
+      expect(output).not.toBe('done\n');
+      expect({ checked: checked.visits(), real: real.visits() }).toEqual({ checked: 0, real: 0 });
+    });
+
+    it('and to no other port of it', async () => {
+      const checked = await listen(CHECKED);
+      const other = await listen(CHECKED);
+      const line = `socket.create_connection((name, ${String(other.port)}))`;
+      const { output } = await run(
+        attempt(line),
+        [checked.port, other.port],
+        serverAt(checked.port),
+      );
+      expect(output).toBe('OSError 113\n');
+      expect(other.visits()).toBe(0);
+    });
+
+    it('and to none at all when the app has checked nothing', async () => {
+      const real = await listen(REAL);
+      for (const line of [
+        'socket.create_connection((name, port))',
+        'socket.create_connection((other, port))',
+      ]) {
+        const environment = { ...serverAt(real.port), UNLISTED_MAIL_ADDRESSES: '{}' };
+        expect((await run(attempt(line), [real.port], environment)).output).not.toBe('done\n');
+      }
+      expect(real.visits()).toBe(0);
+    });
+
+    it('for sending and for reading, each at its own port', async () => {
+      const [sending, reading] = [await listen(CHECKED), await listen(REAL)];
+      const lines = [
+        'socket.create_connection((name, port)).close()',
+        "socket.create_connection((name, int(os.environ['FDB_IMAP_PORT']))).close()",
+      ];
+      for (const line of lines) {
+        const { output } = await run(attempt(line), [sending.port, reading.port], {
+          ...serverAt(sending.port),
+          FDB_IMAP_HOST: '[LOCALHOST]',
+          FDB_IMAP_PORT: String(reading.port),
+          UNLISTED_MAIL_ADDRESSES: JSON.stringify({ sending: [CHECKED], reading: [REAL] }),
+        });
+        expect(output).toBe('done\n');
+      }
+      expect([sending.visits(), reading.visits()]).toEqual([1, 1]);
+    });
+
+    it('and can still go to a website, and look up its name', async () => {
+      const script = `${attempt('socket.create_connection((other, 443), timeout=5)')}
+print(socket.getaddrinfo('localhost', 443, type=socket.SOCK_STREAM)[0][4][1])`;
+      const { output } = await run(script, [587, 443], serverAt(587, 'mail.example.org'));
+      // Nothing listens there, and it is the system that says so.
+      expect(output).toBe('ConnectionRefusedError 111\n443\n');
+    });
+
+    it('and is told nothing about the addresses', async () => {
+      const script = "import os; print([name for name in os.environ if 'UNLISTED' in name])";
+      expect((await run(script, [587], serverAt(587))).output).toBe('[]\n');
+    });
+
+    it.each([
+      '',
+      'null',
+      '[]',
+      '{"sending": "127.0.0.2"}',
+      '{"sending": ["localhost"]}',
+      '{"other": []}',
+    ])('and does not start when the addresses are %j', async (addresses) => {
+      const environment = { ...serverAt(587), UNLISTED_MAIL_ADDRESSES: addresses };
+      expect(await run("print('ran')", [587], environment)).toMatchObject({
+        code: 101,
+        output: '',
+        problem: 'sandbox: the checked addresses of the mail servers are not valid\n',
+      });
+    });
   },
 );
+
+describe.skipIf(machine === undefined)('[isolation-rule-5] a job without a mail server', () => {
+  it('connects as before', async () => {
+    const place = new Workplace();
+    onTestFinished(() => {
+      place.remove();
+    });
+    const real = await listen(REAL);
+    const name = place.script(
+      `import socket; socket.create_connection(('localhost', ${String(real.port)})).close()`,
+    );
+    const { code } = await runToEnd(
+      sandboxedCommand({
+        python: machine?.python ?? '',
+        run: { kind: 'script', name, arguments: [] },
+        readable: [place.readable],
+        ports: [real.port],
+        acceptWeaker: machine?.landlock === 0,
+      }),
+      { FDB_HOME: place.own },
+    );
+    expect({ code, visits: real.visits() }).toEqual({ code: 0, visits: 1 });
+  });
+});
