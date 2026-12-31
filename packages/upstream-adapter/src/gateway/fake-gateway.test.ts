@@ -11,6 +11,7 @@ import {
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { EVERY_JOB, isMailMethod, MAILBOX, MARKER_PASSWORD } from './every-method.test-helper.js';
+import { endingConsent } from './ending-consent.test-helper.js';
 import {
   BROKER_WRITES,
   describeGatewayContract,
@@ -63,7 +64,10 @@ async function createHarness(): Promise<FakeHarness> {
   await folders.create(person);
   await folders.create(newPerson);
   const clock = new FakeClock();
-  const gateway = new FakeUpstreamGateway(folders, clock);
+  const { people, consentEndsAfter } = endingConsent([person, newPerson], () => {
+    return gateway.delivered.length;
+  });
+  const gateway = new FakeUpstreamGateway(folders, clock, people);
   gateway.classify = (text) => READ_AS.find(([words]) => text.includes(words))?.[1] ?? 'unclear';
   gateway.brokers = [
     {
@@ -152,6 +156,7 @@ async function createHarness(): Promise<FakeHarness> {
       gateway.refusesAddress = () => false;
       return Promise.resolve();
     },
+    consentEndsAfter,
     delivered: () => gateway.delivered.map(({ letter }) => letter.to),
     brokerWrites: (kind, ref) => {
       gateway.receive(person, { ref, kind });

@@ -1,4 +1,5 @@
 import { asRequestRef, type UpstreamRecord, type WaitingLetter } from '@unlisted/core';
+import { expect, vi } from 'vitest';
 import type { ToolResult } from '../mcp/index.js';
 import { readUpstreamRecord } from '../state/index.js';
 import type { Answers, EditedState, ScriptedUpstream } from './scripted-upstream.test-helper.js';
@@ -23,6 +24,7 @@ export const sending =
     const first = waiting.filter(({ followUp }) => followUp === undefined).slice(0, Number(limit));
     let recorded = 0;
     let refusedInARow = 0;
+    let isFirst = true;
     const failure = (words: string): ToolResult => {
       const reason = atTheEnd ?? words;
       const isCounted = recorded === 0 || /^\d+ (?:recorded|sent) /.test(reason);
@@ -33,9 +35,12 @@ export const sending =
     };
     for (const letter of waiting) {
       if (letter.followUp === undefined && !first.includes(letter)) continue;
+      if (!isFirst) await scripted.betweenLetters?.();
+      if (scripted.isInterrupted) return failure('marker');
       const what = server(letter);
       if (typeof what === 'object') return what.ok ? what : failure(what.reason);
       if (what === 'kept back by upstream') continue;
+      isFirst = false;
       scripted.edit((state) => {
         const { ref, followUp } = letter;
         // It does not count a follow-up that a bounce took off the queue before.
@@ -112,4 +117,67 @@ export function writeFirstLetters(scripted: ScriptedUpstream, count: number): vo
       state.requests[ref] = { ...structuredClone(letter), ref, broker };
     }
   });
+}
+
+/** What upstream waits after each letter, whatever became of it. */
+export const PAUSE_MS = 2_000;
+
+/** How often the app gets to look while upstream waits. */
+const STEP_MS = 100;
+
+/**
+ * Lets the time between two letters pass, bit by bit. The app has done what it wants to do at each moment
+ * before the next one comes. `during` gets how much of the pause is over.
+ */
+export function waitsBetweenLetters(
+  scripted: ScriptedUpstream,
+  during: (passed: number) => void | Promise<void> = () => undefined,
+): void {
+  const { timers } = scripted;
+  let isWatched = false;
+  scripted.betweenLetters = async () => {
+    // No time passed before the first letter, so whoever watches this call waits for the time to pass.
+    isWatched ||= timers.count > 0;
+    if (!isWatched) return;
+    for (let passed = 0; passed < PAUSE_MS && !scripted.isInterrupted; passed += STEP_MS) {
+      await during(passed);
+      // Without a timer it is looking at this moment.
+      await vi.waitFor(
+        () => {
+          expect(timers.count > 0 || scripted.isInterrupted).toBe(true);
+        },
+        { interval: 1, timeout: 10_000 },
+      );
+      if (!scripted.isInterrupted) await timers.advance(STEP_MS);
+    }
+  };
+}
+
+/** Reminders in place of the follow-ups that wait, each to a broker of its own. Gives them in order. */
+export async function writeReminders(
+  scripted: ScriptedUpstream,
+  count: number,
+): Promise<readonly WaitingLetter[]> {
+  scripted.edit((state) => {
+    const [answer] = state.mail;
+    const request = state.requests[String(answer?.['ref'])];
+    state.mail = Array.from({ length: count }, (_, at) => {
+      const ref = asRequestRef(`req-${(at + 0x1000).toString(16).padStart(8, '0')}`);
+      const broker = `me-reminded-${String(at + 1)}`;
+      state.brokers[broker] = {
+        ...state.brokers[String(request?.['broker'])],
+        email: `privacy@reminded-${String(at + 1)}.example.org`,
+      };
+      state.requests[ref] = {
+        ...structuredClone(request),
+        ref,
+        broker,
+        state: 'sent',
+        reminded: 1_801_098_900,
+      };
+      return { ...answer, ref, label: 'reminder' };
+    });
+  });
+  const { waiting } = await recordOf(scripted);
+  return waiting.filter(({ followUp }) => followUp === 'reminder');
 }

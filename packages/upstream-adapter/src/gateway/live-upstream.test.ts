@@ -17,18 +17,22 @@ import {
   RecordingLogger,
   RecordingRuns,
   NEVER_STOPS,
+  peopleWhoAgreed,
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
+import { endingConsent } from './ending-consent.test-helper.js';
 import {
   BROKER_MAILS,
   BROKER_WRITES,
   describeGatewayContract,
   type GatewayHarness,
 } from './gateway-contract.js';
+import type { GatewayParts } from './job.js';
+import { REAL_TIMERS } from './real-timers.test-helper.js';
 
 // The gateway on the real pinned release: the same suite that the fake passes, and what a fake
 // cannot show (docs/research/upstream-findings.md, sections 3 and 5).
@@ -116,6 +120,7 @@ describe
         installation = upstream,
         whenStarted: () => void = () => undefined,
         mailCertificates = '/etc/ssl/certs/ca-certificates.crt',
+        people: GatewayParts['people'] = peopleWhoAgreed(person, newPerson),
       ): SubprocessUpstreamGateway {
         const client = new UpstreamMcpClient({
           command: installation.mcp,
@@ -144,6 +149,8 @@ describe
           logger: new RecordingLogger(),
           mailCertificates,
           mailCheck: installation.mailCheck(mailCertificates),
+          people,
+          timers: REAL_TIMERS,
         });
       }
 
@@ -174,6 +181,9 @@ describe
         };
         let login = zoe.mailbox;
         let onStart: (() => void) | undefined;
+        const { people, consentEndsAfter } = endingConsent([person, newPerson], () => {
+          return zoe.delivered.length;
+        });
         return {
           gateway: gatewayFor(
             paths,
@@ -184,7 +194,9 @@ describe
               onStart = undefined;
             },
             zoe.certificates,
+            people,
           ),
+          consentEndsAfter,
           whileNextJobRuns: (doThis) => {
             onStart = doThis;
           },
