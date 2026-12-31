@@ -26,11 +26,12 @@ const LIMIT = { limit: true, names_limit: true };
 const ADDRESSES = [1, 2, 3, 4, 5].map((n) => `privacy@broker-${String(n)}.example.org`);
 const askedAbout = (addresses: readonly Reply[]): string[] => ADDRESSES.slice(0, addresses.length);
 
+const LOGIN = { logins: [], password_sent: false };
 /** What the script prints when it got to the end. */
 const told = (sender: Reply, addresses: readonly Reply[] = []): string =>
-  JSON.stringify({ step: 'ask', logins: [], sender, addresses, failure: null });
-const failed = (step: string, failure: object, logins: readonly Reply[] = []): string =>
-  JSON.stringify({ step, logins, sender: null, addresses: [], failure });
+  JSON.stringify({ ...LOGIN, step: 'ask', sender, addresses, failure: null });
+const failed = (step: string, failure: object, login: object = {}): string =>
+  JSON.stringify({ ...LOGIN, ...login, step, sender: null, addresses: [], failure });
 
 describe('[failure-contract] what the answer of a mail server means', () => {
   it.each([
@@ -235,7 +236,7 @@ describe('[mail-connection] a mail server that is gone during the sign-in', () =
     ],
     ['took no login for now', 'lost', [reply(454, '4.7.0')], 'sending-limit', 454],
   ] as const)('has said why when it %s', (_, kind, logins, problem, code) => {
-    expect(meaningOf(failed('login', { kind }, logins), ADDRESSES)).toMatchObject({
+    expect(meaningOf(failed('login', { kind }, { logins }), ADDRESSES)).toMatchObject({
       outcome: 'stopped',
       problem,
       code,
@@ -247,7 +248,9 @@ describe('[mail-connection] a mail server that is gone during the sign-in', () =
     ['nothing', []],
     ['only that it does not know the first way', [unknown]],
   ])('has most likely got a wrong password when it said %s, and that is no claim', (_, logins) => {
-    expect(meaningOf(failed('login', { kind: 'lost' }, logins), ADDRESSES)).toEqual({
+    expect(
+      meaningOf(failed('login', { kind: 'lost' }, { logins, password_sent: true }), ADDRESSES),
+    ).toEqual({
       outcome: 'stopped',
       problem: 'server-unreachable',
       reason: 'the mail server hung up during the sign-in, most likely because of a wrong password',
@@ -257,10 +260,18 @@ describe('[mail-connection] a mail server that is gone during the sign-in', () =
 
   it.each([
     ['before the sign-in', failed('connect', { kind: 'lost' })],
-    ['after it', failed('ask', { kind: 'lost' })],
+    ['before it got the password', failed('login', { kind: 'lost' })],
+    [
+      'before that, and did not know the first way',
+      failed('login', { kind: 'lost' }, { logins: [unknown] }),
+    ],
+    ['after it', failed('ask', { kind: 'lost' }, { password_sent: true })],
     // The first way was refused, and the second one worked.
-    ['after a second way that worked', failed('ask', { kind: 'lost' }, [refusal])],
-    ['by being silent', failed('login', { kind: 'slow' })],
+    [
+      'after a second way that worked',
+      failed('ask', { kind: 'lost' }, { logins: [refusal], password_sent: true }),
+    ],
+    ['by being silent', failed('login', { kind: 'slow' }, { password_sent: true })],
   ])('says nothing about the password when it goes %s', (_, output) => {
     const answer = meaningOf(output, ADDRESSES);
     expect(answer).toMatchObject({ problem: 'server-unreachable' });
@@ -272,7 +283,7 @@ describe('[failure-contract] an answer that the app does not understand', () => 
   const dead = reply(550, '5.1.1');
   const ending = (more: object): string =>
     JSON.stringify({
-      ...{ step: 'ask', logins: [], sender: YES, addresses: [dead], failure: null },
+      ...{ ...LOGIN, step: 'ask', sender: YES, addresses: [dead], failure: null },
       ...more,
     });
 
@@ -291,6 +302,7 @@ describe('[failure-contract] an answer that the app does not understand', () => 
     ['words in place of a status', ending({ addresses: [{ ...dead, status: 'marker' }] })],
     ['no list of refused logins', ending({ logins: null })],
     ['words in place of a refused login', ending({ logins: ['marker'] })],
+    ['no word about whether the password went', ending({ password_sent: null })],
     ['odd marks', ending({ addresses: [{ ...dead, full: 'marker' }] })],
     // Upstream would take each of these for a refusal, and use up the letter.
     ['a reply without a code', ending({ addresses: [reply(-1)] })],

@@ -327,7 +327,39 @@ describe.skipIf(!machine?.landlock)(
       },
     );
 
-    it('hangs up before it gets the password, which is then not blamed', async () => {
+    const NAME = Buffer.from(FROM).toString('base64');
+    const UNKNOWN = '504 5.5.4 marker';
+    const ASKS_ON = `334 ${Buffer.from('marker').toString('base64')}`;
+    const offers = (ways: string): string => `250-marker\r\n250 AUTH ${ways}`;
+    it.each([
+      ['before the sign-in', [], false, ['ehlo localhost']],
+      ['after the username, with LOGIN', [offers('LOGIN')], false, [`AUTH LOGIN ${NAME}`]],
+      ['after the name of the way, with CRAM-MD5', [offers('CRAM-MD5')], false, ['AUTH CRAM-MD5']],
+      [
+        'after the username, when it did not know PLAIN',
+        [offers('PLAIN LOGIN'), UNKNOWN],
+        false,
+        [expect.stringMatching(/^AUTH PLAIN \S+$/), `AUTH LOGIN ${NAME}`],
+      ],
+      [
+        'after the password, with PLAIN',
+        [offers('PLAIN')],
+        true,
+        [expect.stringMatching(/^AUTH PLAIN \S+$/)],
+      ],
+      [
+        'after the password, with LOGIN',
+        [offers('LOGIN'), ASKS_ON],
+        true,
+        [`AUTH LOGIN ${NAME}`, Buffer.from(WRONG).toString('base64')],
+      ],
+      [
+        'after what is made from the password, with CRAM-MD5',
+        [offers('CRAM-MD5'), ASKS_ON],
+        true,
+        ['AUTH CRAM-MD5', expect.stringMatching(/^\S+$/)],
+      ],
+    ] as const)('hangs up %s', async (_, answers, isBlamed, last) => {
       const { certificatePem, privateKeyPem } = createSelfSignedCertificate();
       writeFileSync(certificates, certificatePem);
       const heard: string[] = [];
@@ -340,16 +372,24 @@ describe.skipIf(!machine?.landlock)(
         encrypted.on('error', () => undefined);
         encrypted.write('220 marker\r\n');
         encrypted.on('data', (data: Buffer) => {
-          heard.push(String(data));
-          encrypted.end();
+          const next = answers[heard.length];
+          heard.push(String(data).trimEnd());
+          if (next === undefined) encrypted.end();
+          else encrypted.write(`${next}\r\n`);
         });
       });
       const answer = await askWith(port, 'ssl');
-      expect(heard).toEqual(['ehlo localhost\r\n']);
-      expect(answer).toMatchObject({
-        problem: 'server-unreachable',
-        reason: 'the connection to the mail server was lost',
-      });
+      expect(heard).toHaveLength(answers.length + 1);
+      expect(heard.slice(-last.length)).toEqual(last);
+      expect(answer).toMatchObject(
+        isBlamed
+          ? HUNG_UP
+          : {
+              problem: 'server-unreachable',
+              reason: 'the connection to the mail server was lost',
+            },
+      );
+      expect(JSON.stringify(answer)).not.toMatch(/synthetic|marker/);
     });
 
     it('does not take the login for now', async () => {
