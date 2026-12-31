@@ -44,7 +44,7 @@ npm run build -w @unlisted/web    build the web app (CI runs this too)
 3. **Build the web app:** `npm run build -w @unlisted/web`.
 4. **Test on real Postgres:** runs the `postgres-server.test.ts` files of `packages/db` against a real server for each Postgres version the job starts, and fails if any of its tests is skipped. Everywhere else, including step 6, these tests are skipped unless `UNLISTED_TEST_POSTGRES_URL` is set; the header of `packages/db/src/postgres-server.test.ts` shows how to run them.
 5. **Install the pinned upstream release:** the exact file named in `upstream.lock.json`.
-6. **Test without a network:** runs `npm test` with no network and an almost entirely read-only disk (`.github/scripts/without-network.sh`). This includes the live upstream tests, which are skipped on your machine unless `UNLISTED_UPSTREAM_DIR` is set; [../upstream/versioning.md](../upstream/versioning.md) shows how to run them.
+6. **Test without a network:** runs `npm test` with no network and an almost entirely read-only disk (`.github/scripts/without-network.sh`). This includes the live upstream tests, which are skipped on your machine unless `UNLISTED_UPSTREAM_DIR` is set; [../upstream/versioning.md](../upstream/versioning.md) shows how to run them. How long a live test may take is in one place, `LIVE_TEST_LIMIT_MS` in `packages/upstream-adapter/src/live-upstream.test-helper.ts`. In a normal run on GitHub, none should need more than half of it, because its machines are sometimes twice as slow.
 
 ## Vitest 5 and jest-dom 8
 

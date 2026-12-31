@@ -1,7 +1,7 @@
 import { appendFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { loadReplyCorpus } from './corpus.js';
 import { compareReplay, formatReplayReport, isRecordingWrong } from './replay.js';
 import { runClassifier } from './run-classifier.js';
@@ -17,6 +17,7 @@ const summaryFile = process.env['GITHUB_STEP_SUMMARY'];
 
 describe.skipIf(upstreamDirectory === undefined)(
   '[reply-corpus] replay on the real upstream package (skipped unless UNLISTED_UPSTREAM_DIR is set)',
+  { timeout: LIVE_TEST_LIMIT_MS },
   () => {
     it('reports every class change, and fails only if the recorded version disagrees', async () => {
       const corpus = loadReplyCorpus();
@@ -31,6 +32,6 @@ describe.skipIf(upstreamDirectory === undefined)(
         appendFileSync(summaryFile, text);
       }
       expect(isRecordingWrong(report), text).toBe(false);
-    }, 120_000);
+    });
   },
 );
