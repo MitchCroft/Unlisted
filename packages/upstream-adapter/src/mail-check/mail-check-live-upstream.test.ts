@@ -21,6 +21,7 @@ import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { ANOTHER_NAME, reachableAtAnotherName } from './another-name.test-helper.js';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 
 // The check has to ask a mail server what the pinned release will ask it, and to read the answer as that
 // does. When a test here fails for a new release, see docs/upstream/versioning.md.
@@ -63,6 +64,7 @@ describe
           runs: new RecordingRuns(),
           logger,
           mailCertificates: zoe.certificates,
+          mailServers: mailServersOnLoopback(),
           mailCheck: upstream.mailCheck(zoe.certificates),
           people: peopleWhoAgreed(person),
           timers: new FakeTimers(),

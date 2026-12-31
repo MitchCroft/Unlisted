@@ -59,6 +59,8 @@ export class MailLog {
    * unless it is of a kind that the client does not know.
    */
   add(error: unknown, isLogged = false): void {
+    // `MailServerCheck` has logged why.
+    if (error instanceof MailStop && error.failure.stopped === 'server-not-usable') return;
     const fields = describe(error);
     const key = JSON.stringify(fields);
     if (this.logged.has(key)) return;

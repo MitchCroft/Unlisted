@@ -36,6 +36,7 @@ import {
   type Letter,
 } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 import { REAL_TIMERS } from './real-timers.test-helper.js';
 import { PAUSE_MS } from './send-watch.js';
 
@@ -159,6 +160,7 @@ describe
           runs: new RecordingRuns(),
           logger,
           mailCertificates: zoe.certificates,
+          mailServers: mailServersOnLoopback(),
           mailCheck: installation.mailCheck(zoe.certificates),
           people,
           // With `FAST` there is no pause to stop in, so nobody looks.

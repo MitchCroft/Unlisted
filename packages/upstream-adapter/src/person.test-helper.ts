@@ -27,6 +27,7 @@ import {
   type MailEnvironment,
 } from './job-environment.js';
 import { SubprocessMailCheck } from './mail-check/index.js';
+import { mailServersOnLoopback } from './mail-servers.test-helper.js';
 import {
   UpstreamMcpClient,
   upstreamMcpCommand,
@@ -44,6 +45,8 @@ import { readUpstreamState, type RequestView } from './state/index.js';
 const PASSWORD = 'synthetic-app-password';
 const LOGIN = { username: 'zoe@example.org', password: PASSWORD };
 export const EMAIL = LOGIN.username;
+/** Where the mail servers of a made-up person listen. */
+const LOOPBACK = '127.0.0.1';
 
 /** Upstream as the app starts it: through the launcher, and in the strict form, where a refusal ends it. */
 export interface Installation {
@@ -103,7 +106,13 @@ export function installUpstream(directory: string, startUp?: string): Installati
       });
     },
     mailCheck: (certificates) =>
-      new SubprocessMailCheck({ upstream, inherited: {}, certificates, temporaryFolder: scripts }),
+      new SubprocessMailCheck({
+        upstream,
+        inherited: {},
+        certificates,
+        mailServers: mailServersOnLoopback(),
+        temporaryFolder: scripts,
+      }),
     remove: () => {
       rmSync(scripts, { recursive: true });
     },
@@ -462,6 +471,7 @@ export class Person {
         FDB_MAIL_CA_FILE: this.certificates,
         ...this.settings,
       },
+      mailAddresses: { sending: [LOOPBACK], reading: [LOOPBACK] },
       inherited: { PATH: '/usr/bin:/bin' },
     };
   }

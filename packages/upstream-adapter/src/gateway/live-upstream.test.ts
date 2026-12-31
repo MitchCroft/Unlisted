@@ -37,6 +37,7 @@ import {
   describeGatewayContract,
   type GatewayHarness,
 } from './gateway-contract.js';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 import type { GatewayParts } from './job.js';
 import { REAL_TIMERS } from './real-timers.test-helper.js';
 
@@ -154,6 +155,7 @@ describe
           runs: new RecordingRuns(),
           logger: new RecordingLogger(),
           mailCertificates,
+          mailServers: mailServersOnLoopback(),
           mailCheck: installation.mailCheck(mailCertificates),
           people,
           timers: REAL_TIMERS,

@@ -34,6 +34,7 @@ const KNOWN = [
   'MAILBOX-07: The mail server does not take the addresses of the companies',
   'MAILBOX-08: The mail server cannot use an address with special characters',
   'MAILBOX-09: Unlisted cannot tell whether the mail server takes letters from this person',
+  'MAILBOX-10: The mail server was not found, or an admin has to allow it first',
   'START-01: A setting that Unlisted needs is missing',
   'START-02: A file that a setting names cannot be read',
   'START-03: SECRET_KEY is not a valid key',

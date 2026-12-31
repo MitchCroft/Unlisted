@@ -33,6 +33,7 @@ try:
     import contextlib
     import ctypes
     import errno
+    import ipaddress
     import json
     import resource
     import runpy
@@ -62,6 +63,9 @@ LANDLOCK_WITH_UDP_PORTS = 10
 # Python itself adds LC_CTYPE when it finds no language setting.
 ENVIRONMENT = ('PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ')
 ENVIRONMENT_PREFIX = 'FDB_'
+# For the launcher alone, and gone before the job runs: the addresses of the mail servers that the app
+# has checked, as {"sending": ["192.0.2.1"], "reading": [...]}. job-environment.ts writes it.
+MAIL_ADDRESSES = 'UNLISTED_MAIL_ADDRESSES'
 
 # What a job may read besides Python, upstream and its own folder. Not every system has all of them.
 SYSTEM_FILES = (
@@ -371,7 +375,8 @@ def check_start():
     if not (sys.flags.isolated and sys.flags.no_site):
         raise NotSafe('Python must be started with -I and -S')
     if any(
-        name not in ENVIRONMENT and not name.startswith(ENVIRONMENT_PREFIX) for name in os.environ
+        name not in (*ENVIRONMENT, MAIL_ADDRESSES) and not name.startswith(ENVIRONMENT_PREFIX)
+        for name in os.environ
     ):
         raise NotSafe('there is an environment variable that a job may not get')
     with step('look at this process'):
@@ -852,6 +857,82 @@ def limit(job):
     return version
 
 
+# The mail servers ---------------------------------------------------------------------------------
+#
+# A name can lead to another machine a moment after the app has looked at it. So the job gets the
+# addresses that the app has checked, and no other answer for that name. The name itself stays as it is,
+# because the certificate of the mail server has to fit it.
+#
+# This holds a job that does nothing unusual, in every way that Python has to look up a name or to connect.
+# It is no limit of the kernel: Landlock limits ports, not addresses. See decision 0019.
+
+MAIL_SERVERS = {'sending': 'FDB_SMTP', 'reading': 'FDB_IMAP'}
+WEBSITES = 443
+
+
+def read_mail_servers():
+    """The checked addresses by name and by port, or None for a job without a mail server."""
+    text = os.environ.pop(MAIL_ADDRESSES, '{}')
+    by_name, by_port = {}, {}
+    try:
+        checked = json.loads(text)
+        if not set(checked) <= set(MAIL_SERVERS):
+            raise ValueError
+        for use, variable in MAIL_SERVERS.items():
+            if f'{variable}_HOST' not in os.environ:
+                continue
+            # Without one, the job can connect to no mail server.
+            addresses = [ipaddress.ip_address(address) for address in checked.get(use, [])]
+            name = plain_name(os.environ[f'{variable}_HOST'])
+            by_name.setdefault(name, []).extend(addresses)
+            by_port.setdefault(os.environ.get(f'{variable}_PORT'), set()).update(addresses)
+    except (ValueError, TypeError, AttributeError):
+        raise NotSafe('the checked addresses of the mail servers are not valid') from None
+    return (by_name, by_port) if by_name else None
+
+
+def plain_name(host):
+    text = host.decode('ascii', 'replace') if isinstance(host, (bytes, bytearray)) else str(host)
+    return text.strip().lower().removeprefix('[').removesuffix(']')
+
+
+def hold_mail_servers(by_name, by_port):
+    look_up = socket.getaddrinfo
+
+    def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        addresses = by_name.get(plain_name(host))
+        if addresses is None:
+            return look_up(host, port, family, type, proto, flags)
+        found = []
+        for address in dict.fromkeys(addresses):
+            # An address of the other kind than the one that is asked for has no answer.
+            with contextlib.suppress(socket.gaierror):
+                numeric = flags | socket.AI_NUMERICHOST
+                found += look_up(str(address), port, family, type, proto, numeric)
+        if not found:
+            raise socket.gaierror(socket.EAI_NONAME, 'no checked address')
+        return found
+
+    def watch(event, details):
+        # Python calls this before every connection, whatever made it, and nothing can take it back.
+        if event != 'socket.connect' or not isinstance(details[1], tuple):
+            return
+        host, port = details[1][:2]
+        checked = by_port.get(str(port), () if port != WEBSITES else None)
+        if checked is None:
+            return
+        try:
+            is_checked = ipaddress.ip_address(str(host)) in checked
+        except ValueError:
+            # The system would look up this name by itself, and has done so by now.
+            is_checked = False
+        if not is_checked:
+            raise OSError(errno.EHOSTUNREACH, 'not a checked address of a mail server')
+
+    socket.getaddrinfo = getaddrinfo
+    sys.addaudithook(watch)
+
+
 def end_when_refused(frame, event, what):
     """For the strict form: ends the job where Python reports a refused file, port or kind of socket.
 
@@ -868,7 +949,7 @@ def end_when_refused(frame, event, what):
     return end_when_refused
 
 
-def run(job, version):
+def run(job, version, mail_servers):
     kind, name = job['run']['kind'], job['run'].get('name')
     if kind == 'check':
         limits = {
@@ -886,6 +967,8 @@ def run(job, version):
     sys.path += filter(os.path.isdir, job['readable'])
     # Python would first try the folders that programs usually take, and be refused.
     tempfile.tempdir = os.environ['FDB_HOME']
+    if mail_servers is not None:
+        hold_mail_servers(*mail_servers)
     if job['strict']:
         threading.settrace(end_when_refused)
         sys.settrace(end_when_refused)
@@ -910,6 +993,7 @@ def stop(code, message):
 def main():
     try:
         job = read_job(sys.argv[1:])
+        mail_servers = read_mail_servers()
         version = limit(job)
     except NoSupport as problem:
         stop(NO_SUPPORT, problem)
@@ -918,7 +1002,7 @@ def main():
     except BaseException as problem:
         # Its text could hold a path, so only the kind of error is named.
         stop(NOT_SAFE, f'{type(problem).__name__} while the limits were set')
-    run(job, version)
+    run(job, version, mail_servers)
 
 
 if __name__ == '__main__':

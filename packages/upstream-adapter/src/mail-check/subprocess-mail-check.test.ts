@@ -27,6 +27,7 @@ import { runToEnd } from '../sandbox/run-to-end.js';
 import { sandboxOnThisMachine } from '../sandbox/sandbox-for-tests.test-helper.js';
 import { ANOTHER_NAME, reachableAtAnotherName } from './another-name.test-helper.js';
 import { SubprocessMailCheck, type MailCheckParts } from './subprocess-mail-check.js';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 
 const machine = await sandboxOnThisMachine();
 
@@ -73,6 +74,7 @@ const mailCheck = (more: Partial<MailCheckParts> = {}): SubprocessMailCheck =>
     },
     inherited: {},
     certificates,
+    mailServers: mailServersOnLoopback(),
     temporaryFolder: temporary,
     ...more,
   });
@@ -674,6 +676,7 @@ describe.skipIf(!machine?.landlock)(
           home: temporary,
           inherited: {},
           mail: await mailVariables(mailboxAt(port), certificates),
+          mailAddresses: { sending: ['127.0.0.1'] },
         });
         const script = fileURLToPath(new URL('./check_sender.py', import.meta.url));
         const run = { kind: 'script', name: script, arguments: [] } as const;
