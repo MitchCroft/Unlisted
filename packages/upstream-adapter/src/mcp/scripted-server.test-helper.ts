@@ -36,8 +36,32 @@ const tools = {
     process.stdin.destroy();
   },
   linger: (id) => {
+    process.stderr.write('Traceback ' + process.env.FDB_SMTP_PASS);
     stayBusy();
     say(id, process.pid);
+  },
+  // The ways to end badly once everything was answered.
+  lingerstubborn: (id) => {
+    process.on('SIGINT', () => {});
+    tools.linger(id);
+  },
+  endlate: (id, args) => {
+    stayBusy();
+    process.stdin.once('end', () => setTimeout(() => process.exit(0), Number(args.after)));
+    say(id, 'done');
+  },
+  endbadly: (id, args) => {
+    process.stderr.write('Traceback ' + process.env.FDB_SMTP_PASS);
+    process.stdin.once('end', () => {
+      if (args.signal) process.kill(process.pid, args.signal);
+      else process.exitCode = Number(args.code);
+    });
+    say(id, 'done');
+  },
+  talkon: (id, args) => {
+    process.stdin.once('end', () => process.stdout.write(process.env.FDB_SMTP_PASS + (args.end ?? '')));
+    if (args.busy) tools[args.busy === 'stubborn' ? 'lingerstubborn' : 'linger'](id);
+    else say(id, 'done');
   },
   deaf: (id) => {
     stayBusy();
