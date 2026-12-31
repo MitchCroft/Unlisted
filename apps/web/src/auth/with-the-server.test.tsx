@@ -64,7 +64,9 @@ describe('[first-run] the pages with the real server', { timeout: 60_000 }, () =
     await heading('Your account');
     // Nothing has to be typed again.
     press('Make my account');
-    await heading('Set up your requests');
+    // The real server has looked at its real folders.
+    await heading('Everything is ready');
+    expect(document.body).toHaveTextContent(window.location.origin);
   });
 
   it('is signed in after a reload, and signs out', async () => {

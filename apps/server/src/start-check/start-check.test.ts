@@ -1,0 +1,241 @@
+import {
+  CredentialStore,
+  PROBLEM_CODES,
+  PersonFolderError,
+  asAccountId,
+  asPersonId,
+  Secret,
+  type Actor,
+  type PersonId,
+  type StartCheckAnswer,
+} from '@unlisted/core';
+import {
+  FakeCredentialRepository,
+  FakePersonFolders,
+  FakePersonRepository,
+} from '@unlisted/testing';
+import { describe, expect, it, vi } from 'vitest';
+import { buildApp } from '../app.js';
+import { compose, composeStartCheck, type Container } from '../compose.js';
+import type { JobLimits } from '../job-isolation/find-job-limits.js';
+import { as, fakeAdapters, fakeApp, origin, signedInByHeader } from '../test-support.js';
+import type { Worker } from '../worker/worker.js';
+
+/** All data is synthetic. */
+const admin: Actor = { accountId: asAccountId('admin'), role: 'admin' };
+const owner: Actor = { accountId: asAccountId('owner'), role: 'user' };
+const ANN = asPersonId('3f0c1b52-7d7e-4a55-9a0e-1c2d3e4f5a6b');
+const BEN = asPersonId('7a1f9c42-3e8d-4c06-8b9a-d5e4c3b2a190');
+const ADDRESS = '/api/admin/start-check';
+const OTHER_KEY = Buffer.alloc(32, 2).toString('base64');
+const PASSWORD = 'synthetic-app-password';
+
+/** The real app, in which nothing is wrong unless a test says so. */
+async function world(settings: Readonly<Record<string, string>> = {}) {
+  const adapters = fakeAdapters();
+  const people = new FakePersonRepository();
+  const credentialRepository = new FakeCredentialRepository();
+  const folders = new FakePersonFolders(people);
+  await folders.setUp();
+  const { config } = fakeApp(settings).container;
+  const container = compose(config, {
+    ...{ ...adapters, people, folders, credentialRepository },
+    actorSource: signedInByHeader([admin, owner]),
+  });
+  const findJobLimits = vi.fn((): Promise<JobLimits> => Promise.resolve({ kind: 'full' }));
+  const worker = { hasSetUp: true };
+  const startCheck = composeStartCheck(container, {
+    ...{ folders, findJobLimits, worker: worker as Worker },
+    repositories: { people, credentialRepository },
+  });
+  const app = buildApp(container, { startCheck });
+  const ask = (who = admin, openedAt = config.baseUrl) =>
+    app.inject({ method: 'GET', url: ADDRESS, query: { openedAt }, headers: as(who) });
+  const look = async (openedAt?: string) => (await ask(admin, openedAt)).json<StartCheckAnswer>();
+  /** Somebody new with a mailbox, whose password is sealed with the key of this app. */
+  const saveMailbox = async (personId: PersonId, { secretBox }: Container = container) => {
+    people.addWithoutProfile(personId, owner.accountId);
+    await new CredentialStore(credentialRepository, secretBox, container.ids).saveMailConnection({
+      ...{ id: undefined, personId, kind: 'smtp', preset: undefined, settings: {} },
+      secret: new Secret(PASSWORD),
+    });
+  };
+  const { logger } = adapters;
+  return { ask, findJobLimits, folders, logger, look, people, saveMailbox, worker };
+}
+
+/** What is not right, by what it is about. */
+const wrong = ({ points }: StartCheckAnswer) =>
+  points.flatMap((point) =>
+    point.state === 'right' ? [] : [[point.what, point.state, point.problem.code]],
+  );
+const detailOf = ({ points }: StartCheckAnswer): string =>
+  points.map((point) => (point.state === 'right' ? '' : point.problem.detail)).join('');
+
+describe('[start-check] what an admin sees after the first start', () => {
+  it('names each thing that the app has looked at, and the address in the settings', async () => {
+    const { look } = await world();
+    expect(await look()).toEqual({
+      address: origin,
+      hasMailboxes: false,
+      points: [
+        { what: 'address', state: 'right' },
+        { what: 'data', state: 'right' },
+        { what: 'key', state: 'right' },
+        { what: 'limits', state: 'right' },
+      ],
+    });
+  });
+
+  it('is for admins only, and looks at nothing for anybody else', async () => {
+    const { ask, findJobLimits, folders } = await world();
+    const check = vi.spyOn(folders, 'check');
+    const { statusCode, body } = await ask(owner);
+    expect(statusCode).toBe(403);
+    expect(body).not.toMatch(/points|"address"/);
+    expect(check).not.toHaveBeenCalled();
+    expect(findJobLimits).not.toHaveBeenCalled();
+  });
+
+  it('has the code of a problem, with its sentence', async () => {
+    const { look, folders } = await world();
+    folders.mounted = false;
+    const { points } = await look();
+    expect(points[1]).toEqual({
+      what: 'data',
+      state: 'wrong',
+      problem: {
+        code: 'DISK-02',
+        sentence: PROBLEM_CODES['DISK-02'],
+        detail: expect.stringMatching(/[^.]\.$/) as string,
+      },
+    });
+  });
+
+  it('writes only the code of what is wrong in the log', async () => {
+    const { look, folders, logger } = await world({});
+    await look();
+    expect(logger.entries).toEqual([]);
+    folders.mounted = false;
+    await look();
+    expect(logger.entries).toMatchObject([{ level: 'warn', fields: { problemCode: 'DISK-02' } }]);
+  });
+});
+
+describe('[start-check] looking again', () => {
+  it('looks at the folders anew each time', async () => {
+    const { look, folders } = await world();
+    folders.mounted = false;
+    expect(wrong(await look())).toEqual([['data', 'wrong', 'DISK-02']]);
+    folders.mounted = true;
+    expect(wrong(await look())).toEqual([]);
+  });
+
+  it('looks at the limits of the jobs anew each time', async () => {
+    const { look, findJobLimits } = await world();
+    findJobLimits.mockResolvedValueOnce({ kind: 'none', reason: 'something is missing' });
+    const first = await look();
+    expect(wrong(first)).toEqual([['limits', 'wrong', 'JOB-01']]);
+    expect(detailOf(first)).toContain('something is missing');
+    expect(wrong(await look())).toEqual([]);
+  });
+
+  it('looks at the limits once for those who ask at the same moment', async () => {
+    const { look, findJobLimits } = await world();
+    await Promise.all([look(), look(), look()]);
+    expect(findJobLimits).toHaveBeenCalledTimes(1);
+    await look();
+    expect(findJobLimits).toHaveBeenCalledTimes(2);
+  });
+
+  it('looks anew after a look that failed', async () => {
+    const { ask, findJobLimits } = await world();
+    findJobLimits.mockRejectedValueOnce(new Error('made up'));
+    expect((await ask()).statusCode).toBe(500);
+    expect((await ask()).statusCode).toBe(200);
+  });
+});
+
+describe('[start-check] the address', () => {
+  it('is wrong when the page was opened at another one', async () => {
+    const { look } = await world({ BASE_URL: 'https://unlisted.example.org' });
+    const answer = await look('https://other.example.org');
+    expect(wrong(answer)).toEqual([['address', 'wrong', 'ADDRESS-01']]);
+    expect(detailOf(answer)).toContain('https://unlisted.example.org');
+    // What the page sent is not repeated.
+    expect(JSON.stringify(answer)).not.toContain('other.example.org');
+    expect(wrong(await look())).toEqual([]);
+  });
+
+  it('is weaker without encryption, where the operator accepted that', async () => {
+    const settings = { BASE_URL: 'http://192.168.1.5:3000', ALLOW_HTTP_SIGN_IN: 'true' };
+    const { look } = await world(settings);
+    expect(wrong(await look())).toEqual([['address', 'weaker', 'START-26']]);
+  });
+});
+
+describe('[start-check] the place for the data', () => {
+  it('says what the system refused, with its code', async () => {
+    const { look, folders } = await world();
+    const refusal = new PersonFolderError('disk', 'The folder cannot be used (EROFS)', 'everybody');
+    vi.spyOn(folders, 'check').mockRejectedValue(refusal);
+    const answer = await look();
+    expect(wrong(answer)).toEqual([['data', 'wrong', 'DISK-01']]);
+    expect(detailOf(answer)).toBe('The folder cannot be used (EROFS).');
+  });
+
+  it('is still wrong once it is solved, until the app starts again and its jobs with it', async () => {
+    const { look, folders, worker } = await world();
+    worker.hasSetUp = false;
+    folders.mounted = false;
+    expect(detailOf(await look())).toMatch(/start Unlisted again\.$/);
+    folders.mounted = true;
+    const answer = await look();
+    expect(wrong(answer)).toEqual([['data', 'wrong', 'DISK-02']]);
+    expect(detailOf(answer)).toMatch(/It is right now, so start Unlisted again\.$/);
+  });
+});
+
+describe('[start-check] the key', () => {
+  it('was tried on every mailbox, also of somebody whose folder is not there yet', async () => {
+    const { look, people, saveMailbox } = await world();
+    await saveMailbox(ANN);
+    await people.recordFolder(ANN);
+    expect(await look()).toMatchObject({ hasMailboxes: true });
+    const other = fakeApp({ SECRET_KEY: OTHER_KEY }).container;
+    await saveMailbox(BEN, other);
+    const answer = await look();
+    expect(wrong(answer)).toEqual([['key', 'wrong', 'KEY-01']]);
+    expect(detailOf(answer)).toContain('at least one saved mailbox password');
+  });
+
+  it('is wrong for every password after a change, and nobody is named', async () => {
+    const { look, people, saveMailbox } = await world();
+    await saveMailbox(ANN, fakeApp({ SECRET_KEY: OTHER_KEY }).container);
+    await people.recordFolder(ANN);
+    const answer = await look();
+    expect(detailOf(answer)).toContain('every saved mailbox password');
+    const words = JSON.stringify(answer);
+    for (const hidden of [ANN, PASSWORD, OTHER_KEY, Buffer.alloc(32, 1).toString('base64')]) {
+      expect(words).not.toContain(hidden);
+    }
+  });
+});
+
+describe('[start-check] the limits of the jobs', () => {
+  it.each<[JobLimits, string, string]>([
+    [{ kind: 'weaker', reason: 'no Landlock', isKeyOpen: true }, 'weaker', 'JOB-03'],
+    [{ kind: 'no-port-limits' }, 'weaker', 'JOB-04'],
+    [{ kind: 'check-failed', reason: 'made up' }, 'wrong', 'JOB-02'],
+  ])('%o', async (limits, state, code) => {
+    const { look, findJobLimits } = await world();
+    findJobLimits.mockResolvedValue(limits);
+    expect(wrong(await look())).toEqual([['limits', state, code]]);
+  });
+
+  it('are right on nearly every system of today', async () => {
+    const { look, findJobLimits } = await world();
+    findJobLimits.mockResolvedValue({ kind: 'no-udp-limits' });
+    expect(wrong(await look())).toEqual([]);
+  });
+});

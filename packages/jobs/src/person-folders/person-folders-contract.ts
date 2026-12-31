@@ -228,6 +228,17 @@ export function describePersonFoldersContract(
       });
     });
 
+    it('looks whether the folder of all of them is there, and makes nothing', async () => {
+      await refusal(folders.check(), 'no-data');
+      await refusal(folders.check(), 'no-data');
+      await folders.setUp();
+      await expect(folders.check()).resolves.toBeUndefined();
+      await harness.unmount();
+      await refusal(folders.check(), 'no-data');
+      await harness.mount();
+      await expect(folders.check()).resolves.toBeUndefined();
+    });
+
     it('keeps the folders when it is set up again', async () => {
       await folders.setUp();
       await folders.setUp();
