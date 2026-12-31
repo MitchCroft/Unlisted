@@ -1,4 +1,5 @@
 import type { JobArguments } from '../jobs/job-arguments.js';
+import type { RequestRef } from '../ids.js';
 import type { ChosenCompanies, PrepareOptions } from '../ports/upstream.js';
 import type { PersonSettings } from './person.js';
 
@@ -14,12 +15,17 @@ export const chosenCompanies = ({
   workContacts,
 });
 
-/** What a `prepare` job writes. The job itself only has the limits. */
+/**
+ * What a `prepare` job writes. The job itself only has the limits. `mayHaveGone` comes from the sends
+ * before it: see `PrepareOptions`.
+ */
 export const whatToPrepare = (
   person: Pick<PersonSettings, 'startingSet' | 'workContacts'>,
   { atMostLetters, atMostForms }: JobArguments,
+  mayHaveGone: readonly RequestRef[],
 ): PrepareOptions => ({
   ...chosenCompanies(person),
+  mayHaveGone,
   ...(atMostLetters === undefined ? {} : { letters: atMostLetters }),
   ...(atMostForms === undefined ? {} : { forms: atMostForms }),
 });

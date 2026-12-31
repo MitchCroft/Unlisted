@@ -1,4 +1,5 @@
-import type { ChosenCompanies, PrepareResult, SendResult } from '@unlisted/core';
+import { asRequestRef } from '@unlisted/core';
+import type { ChosenCompanies, PrepareOptions, PrepareResult, SendResult } from '@unlisted/core';
 import { HELD, NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { UpstreamMcpError } from '../mcp/index.js';
@@ -17,9 +18,13 @@ import { recordOf, sending } from './send-scripted.test-helper.js';
 // What the suite of the gateway cannot show: what upstream is asked, and what happens when it answers
 // something else or is cut off. Upstream here has these companies, and a request of each waits.
 
-const PEOPLE_SEARCH: ChosenCompanies = { brokers: 'people-search', workContacts: false };
-const ALL: ChosenCompanies = { brokers: 'all', workContacts: false };
-const NOTHING_NEW = { letters: 0, forms: 0, reminders: 0 };
+const PEOPLE_SEARCH: PrepareOptions = {
+  brokers: 'people-search',
+  workContacts: false,
+  mayHaveGone: [],
+};
+const ALL: PrepareOptions = { ...PEOPLE_SEARCH, brokers: 'all' };
+const NOTHING_NEW = { letters: 0, forms: 0, reminders: 0, notTakenOut: [] };
 
 interface Company {
   readonly name: string;
@@ -121,8 +126,8 @@ function upstreamWith(
 
 const prepare = (
   { gateway }: ScriptedUpstream,
-  chosen: ChosenCompanies = PEOPLE_SEARCH,
-): Promise<PrepareResult> => gateway.prepare(person, chosen, NEVER_STOPS);
+  what: PrepareOptions = PEOPLE_SEARCH,
+): Promise<PrepareResult> => gateway.prepare(person, what, NEVER_STOPS);
 
 const send = async (
   scripted: ScriptedUpstream,
@@ -210,6 +215,14 @@ describe('[contract-tests] what waits for companies that are not chosen any more
     ]);
     expect(await prepare(scripted)).toEqual({ ...NOTHING_NEW, takenOut: 2 });
     expect(await companiesThatWait(scripted)).toEqual(['Bounced', 'Blocked', 'Goes again', 'Went']);
+    // Upstream is not even asked about the others.
+    const asked = scripted.calls.filter(([tool]) => tool === 'fdb_skip_brokers');
+    expect(asked.map(([, args]) => args)).toEqual([
+      { text: refOf(0) },
+      { text: 'Letter', undo: 'yes' },
+      { text: refOf(1) },
+      { text: 'Form', undo: 'yes' },
+    ]);
   });
 
   it('is not asked about when nothing of that kind can be there', async () => {
@@ -295,6 +308,37 @@ describe('[contract-tests] what waits for companies that are not chosen any more
       expect(JSON.stringify(scripted.logger.entries)).not.toContain('MARKER');
     },
   );
+
+  it('does not turn the switch for sellers off while a letter to one may have gone, because upstream would throw it away', async () => {
+    const companies = [
+      { name: 'Doubtful', broker: { business: true } },
+      { name: 'Seller', broker: { business: true } },
+      { name: 'Letter' },
+    ];
+    const kept = asRequestRef(refOf(0));
+    for (const [what, takenOut] of [
+      [ALL, 1],
+      [PEOPLE_SEARCH, 2],
+    ] as const) {
+      const scripted = upstreamWith(companies);
+      expect(await prepare(scripted, { ...what, mayHaveGone: [kept] })).toEqual({
+        ...NOTHING_NEW,
+        takenOut,
+        notTakenOut: [kept],
+      });
+      expect(times(scripted, 'fdb_business')).toBe(0);
+      // With all brokers, upstream would write to sellers now. With these sites it never does.
+      const writes = what === ALL ? 0 : 1;
+      expect(times(scripted, 'fdb_write_letters')).toBe(writes);
+      expect(times(scripted, 'fdb_forms')).toBe(writes);
+      expect(times(scripted, 'fdb_chase')).toBe(1);
+    }
+    // One to anybody else is no reason for that.
+    const scripted = upstreamWith(companies.slice(1));
+    await prepare(scripted, { ...ALL, mayHaveGone: [asRequestRef(refOf(1))] });
+    expect(times(scripted, 'fdb_business')).toBe(1);
+    expect(times(scripted, 'fdb_write_letters')).toBe(1);
+  });
 
   it('ends the job when upstream does not take one out as it was told', async () => {
     const scripted = upstreamWith([{ name: 'Alpha' }], {

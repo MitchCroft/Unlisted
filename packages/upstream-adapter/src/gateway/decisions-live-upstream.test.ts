@@ -236,7 +236,13 @@ describe
       it('[upstream-contract] nothing here asks a mail server or the site of a broker, only the public registry', async (test) => {
         const zoe = await Person.create(upstream, test.onTestFinished, { brokers: [ALPHA] });
         const gateway = gatewayFor(zoe, watched);
-        const all = { brokers: 'all', workContacts: false, letters: 3, forms: 2 } as const;
+        const all = {
+          brokers: 'all',
+          workContacts: false,
+          mayHaveGone: [],
+          letters: 3,
+          forms: 2,
+        } as const;
         await gateway.prepare(person, all, NEVER_STOPS);
         const [first, second] = (await gateway.readRecord(person)).waiting;
         if (first === undefined || second === undefined) throw new Error('Expected letters');
@@ -364,7 +370,7 @@ describe
           const count = from === 'form' ? { letters: 0, forms: 1 } : { letters: 1, forms: 0 };
           await gateway.prepare(
             person,
-            { brokers: 'all', workContacts: false, ...count },
+            { brokers: 'all', workContacts: false, mayHaveGone: [], ...count },
             NEVER_STOPS,
           );
           // One that the list of the pinned release has, as an older list had it.
@@ -414,7 +420,7 @@ describe
           });
           await gatewayFor(zoe).prepare(
             person,
-            { brokers: 'all', workContacts: false, letters: 1, forms: 0 },
+            { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 1, forms: 0 },
             NEVER_STOPS,
           );
           const [letter] = (await gatewayFor(zoe).readRecord(person)).waiting;
@@ -425,7 +431,7 @@ describe
             return method === 'prepare'
               ? gateway.prepare(
                   person,
-                  { brokers: 'all', workContacts: false, letters: 1, forms: 0 },
+                  { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 1, forms: 0 },
                   NEVER_STOPS,
                 )
               : gateway[method](person, letter, NEVER_STOPS);
@@ -452,8 +458,14 @@ describe
         entries.filter(({ level }) => level === 'info').map(({ fields }) => fields['tool']);
       const problemsIn = ({ entries }: RecordingLogger): unknown[] =>
         entries.filter(({ level }) => level !== 'info');
-      const ONE_LETTER = { brokers: 'all', workContacts: false, letters: 1, forms: 0 } as const;
-      const WROTE_ONE = { letters: 1, forms: 0, reminders: 0, takenOut: 0 };
+      const ONE_LETTER = {
+        brokers: 'all',
+        workContacts: false,
+        mayHaveGone: [],
+        letters: 1,
+        forms: 0,
+      } as const;
+      const WROTE_ONE = { letters: 1, forms: 0, reminders: 0, takenOut: 0, notTakenOut: [] };
 
       describe.concurrent('[contract-tests] when the public registry never answers', () => {
         /** Upstream needs 7 seconds for the registry, where the gateway gives it 5 or 15. */
@@ -494,10 +506,10 @@ describe
           expect(
             await silent.prepare(
               person,
-              { brokers: 'all', workContacts: false, letters: 2, forms: 1 },
+              { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 2, forms: 1 },
               NEVER_STOPS,
             ),
-          ).toEqual({ letters: 2, forms: 1, reminders: 1, takenOut: 0 });
+          ).toEqual({ letters: 2, forms: 1, reminders: 1, takenOut: 0, notTakenOut: [] });
 
           const { requests, waiting } = await silent.readRecord(person);
           expect(requests.map(({ state }) => state)).toEqual(['sent', 'draft', 'draft', 'draft']);
@@ -597,7 +609,7 @@ describe
         const gateway = gatewayFor(zoe);
         await gateway.prepare(
           person,
-          { brokers: 'all', workContacts: false, letters: 1, forms: 0 },
+          { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 1, forms: 0 },
           NEVER_STOPS,
         );
         useDeadAddresses(zoe);

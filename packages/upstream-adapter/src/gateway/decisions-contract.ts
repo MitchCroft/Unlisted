@@ -39,7 +39,7 @@ async function answerAndReminder(
   harness.waitingTimeIsOver();
   await gateway.prepare(
     person,
-    { brokers: 'all', workContacts: false, letters: 0, forms: 0 },
+    { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms: 0 },
     NEVER_STOPS,
   );
   const [answer, reminder, first, ...more] = (await gateway.readRecord(person)).waiting;
@@ -55,7 +55,7 @@ async function formsOf(harness: GatewayHarness, forms: number): Promise<WaitingF
   publishBrokerList();
   await gateway.prepare(
     person,
-    { brokers: 'all', workContacts: false, letters: 0, forms },
+    { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms },
     NEVER_STOPS,
   );
   const listed = await gateway.listForms(person, NEVER_STOPS);

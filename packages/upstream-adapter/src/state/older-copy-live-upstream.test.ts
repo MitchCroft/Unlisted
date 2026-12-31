@@ -287,7 +287,7 @@ describe.skipIf(upstreamDirectory === undefined)(
         () =>
           gateway.prepare(
             person,
-            { brokers: 'all', workContacts: false, letters: 3, forms: 2 },
+            { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 3, forms: 2 },
             NEVER_STOPS,
           ),
         () => gateway.listForms(person, NEVER_STOPS),

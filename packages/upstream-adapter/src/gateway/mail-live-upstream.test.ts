@@ -360,7 +360,7 @@ describe
           monthPasses(zoe);
           await gateway.prepare(
             person,
-            { brokers: 'all', workContacts: false, letters: 0, forms: 0 },
+            { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms: 0 },
             NEVER_STOPS,
           );
           await zoe.replaceSmtp({
@@ -446,7 +446,7 @@ describe
         monthPasses(zoe);
         await gateway.prepare(
           person,
-          { brokers: 'all', workContacts: false, letters: 0, forms: 0 },
+          { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms: 0 },
           NEVER_STOPS,
         );
         const ids = [

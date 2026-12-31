@@ -319,7 +319,12 @@ describe('[upstream-contract] what goes wrong in a decision', () => {
     ['addReply', addReply],
     [
       'prepare',
-      (gateway) => gateway.prepare(person, { brokers: 'all', workContacts: false }, NEVER_STOPS),
+      (gateway) =>
+        gateway.prepare(
+          person,
+          { brokers: 'all', workContacts: false, mayHaveGone: [] },
+          NEVER_STOPS,
+        ),
     ],
   ])(
     'is refused in %s for somebody without details, before upstream does anything',

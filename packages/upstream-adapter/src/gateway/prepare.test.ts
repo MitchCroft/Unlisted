@@ -53,12 +53,17 @@ describe('[job-cycle] prepare', () => {
   it('fetches the list first, and then writes in parts as large as upstream allows', async () => {
     const upstream = writingFor({ letters: 1_203, forms: 501 });
     expect(
-      await upstream.gateway.prepare(person, { brokers: 'all', workContacts: false }, NEVER_STOPS),
+      await upstream.gateway.prepare(
+        person,
+        { brokers: 'all', workContacts: false, mayHaveGone: [] },
+        NEVER_STOPS,
+      ),
     ).toEqual({
       letters: 1_203,
       forms: 501,
       reminders: 0,
       takenOut: 0,
+      notTakenOut: [],
     });
     expect(upstream.jobs).toBe(1);
     expect(upstream.calls[0]).toEqual(['fdb_import_brokers', {}]);
@@ -80,10 +85,16 @@ describe('[job-cycle] prepare', () => {
     expect(
       await upstream.gateway.prepare(
         person,
-        { brokers: 'people-search', workContacts: false, letters: 700, forms: 500 },
+        {
+          brokers: 'people-search',
+          workContacts: false,
+          mayHaveGone: [],
+          letters: 700,
+          forms: 500,
+        },
         NEVER_STOPS,
       ),
-    ).toEqual({ letters: 700, forms: 500, reminders: 0, takenOut: 0 });
+    ).toEqual({ letters: 700, forms: 500, reminders: 0, takenOut: 0, notTakenOut: [] });
     const type = 'people-search';
     expect(callsOf(upstream, 'fdb_write_letters')).toEqual([
       { limit: '500', type },
@@ -102,7 +113,7 @@ describe('[job-cycle] prepare', () => {
     await expect(
       upstream.gateway.prepare(
         person,
-        { brokers: 'all', workContacts: false, ...wrong },
+        { brokers: 'all', workContacts: false, mayHaveGone: [], ...wrong },
         NEVER_STOPS,
       ),
     ).rejects.toMatchObject({ name: 'UpstreamError', problem: 'refused' });
@@ -118,7 +129,11 @@ describe('[job-cycle] prepare', () => {
     async (tool, brokers) => {
       const upstream = writingFor(brokers);
       const error = await failureOf(
-        upstream.gateway.prepare(person, { brokers: 'all', workContacts: false }, NEVER_STOPS),
+        upstream.gateway.prepare(
+          person,
+          { brokers: 'all', workContacts: false, mayHaveGone: [] },
+          NEVER_STOPS,
+        ),
       );
       expect(error).toMatchObject({
         name: 'UpstreamError',
@@ -145,7 +160,11 @@ describe('[job-cycle] prepare', () => {
       [tool]: answers(wrong),
     });
     const error = await failureOf(
-      upstream.gateway.prepare(person, { brokers: 'all', workContacts: false }, NEVER_STOPS),
+      upstream.gateway.prepare(
+        person,
+        { brokers: 'all', workContacts: false, mayHaveGone: [] },
+        NEVER_STOPS,
+      ),
     );
     expect(error).toMatchObject({ name: 'UpstreamError', problem: 'not-finished' });
     expect(String(error)).toContain(tool);
@@ -157,7 +176,11 @@ describe('[job-cycle] prepare', () => {
       fdb_import_brokers: says("It failed: [Errno 28] No space left on device: '/MARKER'"),
     });
     const error = await failureOf(
-      upstream.gateway.prepare(person, { brokers: 'all', workContacts: false }, NEVER_STOPS),
+      upstream.gateway.prepare(
+        person,
+        { brokers: 'all', workContacts: false, mayHaveGone: [] },
+        NEVER_STOPS,
+      ),
     );
     expect(error).toMatchObject({ problem: 'disk' });
     expect(String(error)).not.toContain('MARKER');
@@ -167,7 +190,7 @@ describe('[job-cycle] prepare', () => {
 
 describe('[contract-tests] prepare when the public registry does not answer', () => {
   const MINUTE = 60_000;
-  const EVERYONE = { brokers: 'all', workContacts: false } as const;
+  const EVERYONE = { brokers: 'all', workContacts: false, mayHaveGone: [] } as const;
   const namesOf = ({ calls }: ScriptedUpstream): string[] => calls.map(([tool]) => tool);
   const SILENT = { fdb_import_brokers: stopped('timeout') };
 
@@ -178,6 +201,7 @@ describe('[contract-tests] prepare when the public registry does not answer', ()
       forms: 2,
       reminders: 0,
       takenOut: 0,
+      notTakenOut: [],
     });
     expect(upstream.jobs).toBe(2);
     expect(namesOf(upstream)).toEqual([

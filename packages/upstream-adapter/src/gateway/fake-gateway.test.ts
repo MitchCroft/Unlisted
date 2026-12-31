@@ -51,6 +51,7 @@ const BROKER_LIST: readonly FakeBroker[] = [
   listed('Golf', { form: 'https://golf.example.org' }),
   listed('Hotel', { form: 'https://hotel.example.org' }),
   listed('India', { email: 'privacy@india.example.org', workContacts: true }),
+  listed('Juliett', { email: 'privacy@juliett.example.org', workContacts: true }),
 ];
 
 interface FakeHarness extends GatewayHarness {
@@ -100,7 +101,11 @@ async function createHarness(): Promise<FakeHarness> {
     // There is no disk behind the fake.
     hasFolder: () => false,
     writeLetters: async () => {
-      await gateway.prepare(person, { brokers: 'all', workContacts: false }, NEVER_STOPS);
+      await gateway.prepare(
+        person,
+        { brokers: 'all', workContacts: false, mayHaveGone: [] },
+        NEVER_STOPS,
+      );
     },
     letterWent: async (ref) => {
       const { waiting, requests } = await gateway.readRecord(person);
@@ -296,7 +301,11 @@ describe('[contract-tests] the fake gateway', () => {
     const gateway = new FakeUpstreamGateway(undefined, clock);
     const profile = { name: 'Zoë', email: 'zoe@example.org', place: 'australia' };
     await gateway.setProfile(person, profile, NEVER_STOPS);
-    await gateway.prepare(person, { brokers: 'people-search', workContacts: false }, NEVER_STOPS);
+    await gateway.prepare(
+      person,
+      { brokers: 'people-search', workContacts: false, mayHaveGone: [] },
+      NEVER_STOPS,
+    );
     const letter = (await gateway.readRecord(person)).waiting[0];
     if (letter === undefined) throw new Error('Expected a letter');
     const { ref } = letter;
@@ -391,12 +400,17 @@ describe('[contract-tests] the fake gateway', () => {
       },
     ];
     expect(
-      await gateway.prepare(person, { brokers: 'people-search', workContacts: false }, NEVER_STOPS),
+      await gateway.prepare(
+        person,
+        { brokers: 'people-search', workContacts: false, mayHaveGone: [] },
+        NEVER_STOPS,
+      ),
     ).toEqual({
       letters: 0,
       forms: 1,
       reminders: 0,
       takenOut: 0,
+      notTakenOut: [],
     });
     const [form, ...more] = await gateway.listForms(person, NEVER_STOPS);
     expect(more).toEqual([]);
@@ -411,7 +425,7 @@ describe('[contract-tests] the fake gateway', () => {
     expect(
       await gateway.prepare(
         person,
-        { brokers: 'all', workContacts: false, letters: 1 },
+        { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 1 },
         NEVER_STOPS,
       ),
     ).toMatchObject({
@@ -451,7 +465,11 @@ describe('[contract-tests] the fake gateway', () => {
     const profile = { name: 'Zoë', email: 'zoe@example.org', place: 'australia' };
     await gateway.setProfile(person, profile, NEVER_STOPS);
     await gateway.setProfile(newPerson, profile, NEVER_STOPS);
-    await gateway.prepare(person, { brokers: 'all', workContacts: false }, NEVER_STOPS);
+    await gateway.prepare(
+      person,
+      { brokers: 'all', workContacts: false, mayHaveGone: [] },
+      NEVER_STOPS,
+    );
     expect((await gateway.readRecord(person)).waiting.length).toBeGreaterThan(0);
     expect((await gateway.readRecord(newPerson)).waiting).toEqual([]);
   });

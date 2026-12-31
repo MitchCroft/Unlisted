@@ -45,6 +45,10 @@ export interface UpstreamGateway {
    * with every answer and reminder. One whose letter was taken out gets a new one once it is chosen again,
    * with one exception: when the person left out another company with this one's name in its own, both
    * stay left out, because upstream could only take back both.
+   *
+   * **Ask the person first about each letter that may have gone,** and name those that nobody has an
+   * answer for in `mayHaveGone`. The record says that they never went, so without that they would be
+   * taken out, and the company could get a second one later.
    */
   prepare(personId: PersonId, what: PrepareOptions, stop: StopSignal): Promise<PrepareResult>;
   /**
@@ -139,6 +143,18 @@ export interface ChosenCompanies {
 }
 
 export interface PrepareOptions extends ChosenCompanies {
+  /**
+   * The requests whose letter may have gone in an earlier send, and of which the person has not said yet
+   * what happened. That is `stoppedAt` of a send with `mayHaveGone: 'one'`, and with `'any'` each approved
+   * letter that still waits. Keep them until the person said so: after "it went", call `markSent`, and
+   * after "it did not go", leave it out here. A request that no longer waits does no harm. Empty when
+   * there are none.
+   *
+   * They are never taken out. While one is for a company that is not chosen, nothing is sent
+   * (`not-chosen`). If that company sells work contact details and all other brokers are chosen, no first
+   * letter or form is written either, because upstream would write to other sellers too.
+   */
+  readonly mayHaveGone: readonly RequestRef[];
   /** At most this many new first letters. */
   readonly letters?: number;
   /** At most this many new forms. */
@@ -152,6 +168,11 @@ export interface PrepareResult {
   readonly reminders: number;
   /** How many first letters and forms were taken out, because their company is not chosen any more. */
   readonly takenOut: number;
+  /**
+   * Those of `mayHaveGone` that still wait although their company is not chosen any more. The person has
+   * to say what happened to them before anything can be sent.
+   */
+  readonly notTakenOut: readonly RequestRef[];
 }
 
 /** Names one letter of a person. No two that wait have the same one. */
@@ -438,6 +459,8 @@ export interface SendResult {
    * - `one`: it failed or was cut off, and the mail server may have taken one more letter.
    * - `any`: it began, and the person's record cannot be read since, or it does not tell what became of
    *   several letters. Any approved letter may have gone.
+   *
+   * `prepare` has to be told which letters may have gone, until the person has said what happened.
    */
   readonly mayHaveGone: 'none' | 'one' | 'any';
   /**

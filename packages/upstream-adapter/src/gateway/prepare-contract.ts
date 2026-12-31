@@ -29,10 +29,10 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       expect(
         await gateway.prepare(
           person,
-          { brokers: 'all', workContacts: false, letters: 3, forms: 2 },
+          { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 3, forms: 2 },
           NEVER_STOPS,
         ),
-      ).toEqual({ letters: 3, forms: 2, reminders: 0, takenOut: 0 });
+      ).toEqual({ letters: 3, forms: 2, reminders: 0, takenOut: 0, notTakenOut: [] });
       const { requests, waiting } = await gateway.readRecord(person);
       expect(requests.map(({ state }) => state)).toEqual(requests.map(() => 'draft'));
       expect(requests.filter(({ via }) => via === 'email')).toHaveLength(3);
@@ -49,7 +49,7 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
 
       const small = await gateway.prepare(
         person,
-        { brokers: 'people-search', workContacts: false },
+        { brokers: 'people-search', workContacts: false, mayHaveGone: [] },
         NEVER_STOPS,
       );
       const first = (await gateway.readRecord(person)).requests;
@@ -60,7 +60,7 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
 
       const all = await gateway.prepare(
         person,
-        { brokers: 'all', workContacts: false },
+        { brokers: 'all', workContacts: false, mayHaveGone: [] },
         NEVER_STOPS,
       );
       const { requests } = await gateway.readRecord(person);
@@ -72,36 +72,41 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       expect(new Set(requests.map(({ brokerKey }) => brokerKey)).size).toBe(requests.length);
 
       expect(
-        await gateway.prepare(person, { brokers: 'all', workContacts: false }, NEVER_STOPS),
+        await gateway.prepare(
+          person,
+          { brokers: 'all', workContacts: false, mayHaveGone: [] },
+          NEVER_STOPS,
+        ),
       ).toEqual({
         letters: 0,
         forms: 0,
         reminders: 0,
         takenOut: 0,
+        notTakenOut: [],
       });
     });
 
     it('writes none of what it is told to write none of', async (test) => {
       const { gateway, person } = await newPersonIn(await create(test.onTestFinished));
-      const none = { letters: 0, forms: 0, reminders: 0, takenOut: 0 };
+      const none = { letters: 0, forms: 0, reminders: 0, takenOut: 0, notTakenOut: [] };
       expect(
         await gateway.prepare(
           person,
-          { brokers: 'all', workContacts: false, letters: 0, forms: 0 },
+          { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms: 0 },
           NEVER_STOPS,
         ),
       ).toEqual(none);
       expect(
         await gateway.prepare(
           person,
-          { brokers: 'all', workContacts: false, letters: 0, forms: 1 },
+          { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms: 1 },
           NEVER_STOPS,
         ),
       ).toEqual({ ...none, forms: 1 });
       expect(
         await gateway.prepare(
           person,
-          { brokers: 'all', workContacts: false, letters: 1, forms: 0 },
+          { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 1, forms: 0 },
           NEVER_STOPS,
         ),
       ).toEqual({ ...none, letters: 1 });
@@ -119,7 +124,13 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
         reminder: 'not_written',
         reminderAfterDays: 30,
       });
-      const nothingNew = { brokers: 'all', workContacts: false, letters: 0, forms: 0 } as const;
+      const nothingNew = {
+        brokers: 'all',
+        workContacts: false,
+        mayHaveGone: [],
+        letters: 0,
+        forms: 0,
+      } as const;
       expect(await gateway.prepare(person, nothingNew, NEVER_STOPS)).toMatchObject({
         reminders: 0,
       });
@@ -130,6 +141,7 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
         forms: 0,
         reminders: 1,
         takenOut: 0,
+        notTakenOut: [],
       });
       expect((await gateway.readRecord(person)).waiting).toEqual([
         expect.objectContaining({
@@ -156,7 +168,7 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       harness.publishBrokerList();
       await gateway.prepare(
         person,
-        { brokers: 'all', workContacts: false, letters: 0, forms: 1 },
+        { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms: 1 },
         NEVER_STOPS,
       );
       const [first] = (await gateway.readRecord(person)).requests;
@@ -169,7 +181,13 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       });
 
       harness.waitingTimeIsOver();
-      const nothingNew = { brokers: 'all', workContacts: false, letters: 0, forms: 0 } as const;
+      const nothingNew = {
+        brokers: 'all',
+        workContacts: false,
+        mayHaveGone: [],
+        letters: 0,
+        forms: 0,
+      } as const;
       expect(await gateway.prepare(person, nothingNew, NEVER_STOPS)).toMatchObject({
         reminders: 1,
       });
@@ -221,7 +239,7 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       harness.publishBrokerList();
       await gateway.prepare(
         person,
-        { brokers: 'all', workContacts: false, letters: 0, forms: 1 },
+        { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms: 1 },
         NEVER_STOPS,
       );
       const [first] = (await gateway.readRecord(person)).requests;
@@ -231,7 +249,7 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       harness.waitingTimeIsOver();
       await gateway.prepare(
         person,
-        { brokers: 'all', workContacts: false, letters: 0, forms: 0 },
+        { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms: 0 },
         NEVER_STOPS,
       );
       const reminded = await requestIn(harness, ref);
@@ -248,7 +266,11 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       const { gateway, newPerson, publishBrokerList } = await create(test.onTestFinished);
       publishBrokerList();
       await expect(
-        gateway.prepare(newPerson, { brokers: 'people-search', workContacts: false }, NEVER_STOPS),
+        gateway.prepare(
+          newPerson,
+          { brokers: 'people-search', workContacts: false, mayHaveGone: [] },
+          NEVER_STOPS,
+        ),
       ).rejects.toMatchObject(REFUSED);
       expect((await gateway.readRecord(newPerson)).fingerprint).toBeUndefined();
     });
@@ -268,7 +290,7 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
         await expect(
           gateway.prepare(
             person,
-            { brokers: 'all', workContacts: false, letters: 1 },
+            { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 1 },
             controller.signal,
           ),
         ).rejects.toMatchObject({ name: 'UpstreamError', problem: 'not-finished' });

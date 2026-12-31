@@ -8,7 +8,7 @@ import {
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { AccessService } from '../access/authorise.js';
-import { asAccountId } from '../ids.js';
+import { asAccountId, asRequestRef } from '../ids.js';
 import type { JobArguments } from '../jobs/job-arguments.js';
 import { chosenCompanies, whatToPrepare } from './chosen-companies.js';
 import { People, type PersonResult } from './people.js';
@@ -61,11 +61,18 @@ describe('[job-cycle] whatToPrepare', () => {
     });
     const whenQueued = personOf(await people.find(owner, id));
     expect(chosenCompanies(whenQueued)).toEqual({ brokers: 'all', workContacts: true });
+    const doubtful = asRequestRef('req-0000000a');
     const queued: JobArguments = { atMostLetters: 1, atMostForms: 0 };
     await people.changeSettings(owner, id, { startingSet: 'people-search' });
 
-    const what = whatToPrepare(personOf(await people.find(owner, id)), queued);
-    expect(what).toEqual({ brokers: 'people-search', workContacts: true, letters: 1, forms: 0 });
+    const what = whatToPrepare(personOf(await people.find(owner, id)), queued, [doubtful]);
+    expect(what).toEqual({
+      brokers: 'people-search',
+      workContacts: true,
+      mayHaveGone: [doubtful],
+      letters: 1,
+      forms: 0,
+    });
     await gateway.prepare(id, what, NEVER_STOPS);
     expect((await gateway.readRecord(id)).requests.map(({ brokerKey }) => brokerKey)).toEqual([
       'a',
@@ -73,7 +80,7 @@ describe('[job-cycle] whatToPrepare', () => {
     // Without a limit, still nobody else.
     await gateway.prepare(
       id,
-      whatToPrepare(personOf(await people.find(owner, id)), {}),
+      whatToPrepare(personOf(await people.find(owner, id)), {}, []),
       NEVER_STOPS,
     );
     expect((await gateway.readRecord(id)).requests).toHaveLength(2);

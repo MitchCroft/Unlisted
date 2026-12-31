@@ -2,6 +2,7 @@ import type {
   ChosenCompanies,
   PersonId,
   PersonProfile,
+  PrepareOptions,
   UpstreamRequest,
   WaitingLetter,
 } from '@unlisted/core';
@@ -17,9 +18,9 @@ import {
 const UK: PersonProfile = { name: 'Zoë Example', email: 'zoe@example.org', place: 'uk' };
 const AUSTRALIA: PersonProfile = { ...UK, place: 'australia' };
 
-const FEWEST: ChosenCompanies = { brokers: 'people-search', workContacts: false };
-const WITH_SELLERS: ChosenCompanies = { brokers: 'all', workContacts: true };
-const NOTHING = { letters: 0, forms: 0, reminders: 0, takenOut: 0 };
+const FEWEST: PrepareOptions = { brokers: 'people-search', workContacts: false, mayHaveGone: [] };
+const WITH_SELLERS: PrepareOptions = { brokers: 'all', workContacts: true, mayHaveGone: [] };
+const NOTHING = { letters: 0, forms: 0, reminders: 0, takenOut: 0, notTakenOut: [] };
 /** Enough to see letters and forms go again. Each one that is taken out takes some tenths of a second. */
 const A_FEW = { letters: 12, forms: 4 };
 
@@ -178,6 +179,20 @@ export function describeChosenCompaniesContract(create: CreateGatewayHarness): v
       expect(requests[1]?.ref).not.toBe(waits.ref);
     });
 
+    it('are people-search sites only, also when the switch for sellers of work contact details is still on', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person } = harness;
+      const waiting = await twoLetters(harness);
+      const chosen = { ...FEWEST, workContacts: true };
+      expect(await send(harness, waiting, chosen)).toMatchObject({
+        sent: [],
+        stopped: 'not-chosen',
+      });
+      const none = { ...chosen, letters: 0, forms: 0 };
+      expect(await gateway.prepare(person, none, NEVER_STOPS)).toEqual({ ...NOTHING, takenOut: 2 });
+      expect(await requestsOf(harness, person)).toEqual([]);
+    });
+
     it('lose no letter that goes again to a new address, when somebody goes back to fewer', async (test) => {
       const harness = await create(test.onTestFinished);
       const { gateway, person } = harness;
@@ -214,6 +229,71 @@ export function describeChosenCompaniesContract(create: CreateGatewayHarness): v
       const requests = await requestsOfTheirOwn(harness);
       // Upstream goes by a part of the name, so Bravo Synthetic cannot come back alone.
       expect(requests.map(({ brokerName }) => brokerName)).toEqual(['Alpha Synthetic']);
+    });
+  });
+
+  describe('[failure-contract] a letter that may have gone to a company that is not chosen any more', () => {
+    it('is not taken out, and holds everything back, until the person says that it went', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person } = harness;
+      const [doubtful, other] = await twoLetters(harness);
+      const before = await requestIn(harness, doubtful.ref);
+      const none = { ...FEWEST, letters: 0, forms: 0, mayHaveGone: [doubtful.ref] };
+      const stays = { ...NOTHING, notTakenOut: [doubtful.ref] };
+      expect(await gateway.prepare(person, none, NEVER_STOPS)).toEqual({ ...stays, takenOut: 1 });
+      expect(await gateway.prepare(person, none, NEVER_STOPS)).toEqual(stays);
+      expect(await requestsOf(harness, person)).toEqual([before]);
+      const { waiting } = await gateway.readRecord(person);
+      expect(waiting).toEqual([doubtful]);
+      expect(await send(harness, waiting, FEWEST)).toMatchObject({ stopped: 'not-chosen' });
+      expect(harness.delivered()).toEqual([]);
+
+      await gateway.markSent(person, doubtful, NEVER_STOPS);
+      // It is no trouble to name it once more.
+      expect(await gateway.prepare(person, none, NEVER_STOPS)).toEqual(NOTHING);
+      const requests = await requestsOfTheirOwn(harness);
+      expect(requests.map(({ ref }) => ref)).toEqual([doubtful.ref, expect.any(String)]);
+      expect(requests[1]).toMatchObject({ brokerName: other.brokerName });
+    });
+
+    it('is taken out once the person says that it did not go, and is not named while its company is chosen', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person } = harness;
+      const [doubtful] = await twoLetters(harness);
+      const all = { ...EVERY_BROKER, letters: 0, forms: 0, mayHaveGone: [doubtful.ref] };
+      expect(await gateway.prepare(person, all, NEVER_STOPS)).toEqual(NOTHING);
+      const none = { ...FEWEST, letters: 0, forms: 0 };
+      expect(await gateway.prepare(person, none, NEVER_STOPS)).toEqual({ ...NOTHING, takenOut: 2 });
+    });
+
+    it('stays also when its company sells work contact details, and no other seller gets a letter meanwhile', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, newPerson } = harness;
+      harness.publishBrokerList();
+      await gateway.setProfile(newPerson, UK, NEVER_STOPS);
+      await gateway.prepare(newPerson, WITH_SELLERS, NEVER_STOPS);
+      const sellerKeys = harness.sellersOfWorkContacts();
+      const sellersIn = async (): Promise<readonly UpstreamRequest[]> =>
+        (await requestsOf(harness, newPerson)).filter(({ brokerKey }) => sellerKeys.has(brokerKey));
+      const sellers = await sellersIn();
+      const [doubtful, second] = sellers.filter(({ via }) => via === 'email');
+      if (doubtful === undefined || second === undefined) throw new Error('Expected two sellers');
+
+      const off = { ...EVERY_BROKER, mayHaveGone: [doubtful.ref] };
+      const stays = { ...NOTHING, notTakenOut: [doubtful.ref] };
+      expect(await gateway.prepare(newPerson, off, NEVER_STOPS)).toEqual({
+        ...stays,
+        takenOut: sellers.length - 1,
+      });
+      expect(await gateway.prepare(newPerson, off, NEVER_STOPS)).toEqual(stays);
+      expect(await sellersIn()).toEqual([doubtful]);
+
+      const { waiting } = await gateway.readRecord(newPerson);
+      const letter = waiting.find(({ ref }) => ref === doubtful.ref);
+      if (letter === undefined) throw new Error('Expected it to wait');
+      await gateway.markSent(newPerson, letter, NEVER_STOPS);
+      expect(await gateway.prepare(newPerson, off, NEVER_STOPS)).toEqual(NOTHING);
+      expect((await sellersIn()).map(({ ref }) => ref)).toEqual([doubtful.ref]);
     });
   });
 

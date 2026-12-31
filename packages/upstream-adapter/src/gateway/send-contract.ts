@@ -386,7 +386,7 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       harness.waitingTimeIsOver();
       await gateway.prepare(
         person,
-        { brokers: 'all', workContacts: false, letters: 0, forms: 0 },
+        { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms: 0 },
         NEVER_STOPS,
       );
       const { waiting } = await gateway.readRecord(person);

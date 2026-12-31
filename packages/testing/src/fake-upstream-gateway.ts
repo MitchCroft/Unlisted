@@ -48,7 +48,11 @@ export interface FakeBroker {
 }
 
 /** For a test that is not about who gets a letter. */
-export const EVERY_BROKER: ChosenCompanies = { brokers: 'all', workContacts: false };
+export const EVERY_BROKER: PrepareOptions = {
+  brokers: 'all',
+  workContacts: false,
+  mayHaveGone: [],
+};
 
 /**
  * Upstream without upstream: it keeps people, letters and answers in memory. The suite in
@@ -161,6 +165,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       forms: forms.length,
       reminders: late.length,
       takenOut: takenOut.length,
+      notTakenOut: [],
     };
   }
 

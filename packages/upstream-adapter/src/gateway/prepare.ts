@@ -84,6 +84,7 @@ async function prepareOnce(
       forms: await write('fdb_forms', 'forms', forms),
       reminders: (await listed(upstream, 'fdb_chase', 'reminders')).length,
       takenOut,
+      notTakenOut: [],
     };
   });
 }

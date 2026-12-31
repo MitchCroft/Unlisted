@@ -28,7 +28,7 @@ const CALLS: Readonly<Record<keyof UpstreamGateway, Call>> = {
       stop,
     ),
   prepare: (gateway, personId, { stop }) =>
-    gateway.prepare(personId, { brokers: 'all', workContacts: false }, stop),
+    gateway.prepare(personId, { brokers: 'all', workContacts: false, mayHaveGone: [] }, stop),
   setAside: (gateway, personId, { stop }) =>
     gateway.setAside(personId, { ref, formText: '' }, stop),
   markSent: (gateway, personId, { stop }) =>
