@@ -258,6 +258,32 @@ select.ui-input {
   color: var(--colour-text);
 }
 
+.ui-list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-top: 10px;
+}
+.ui-list-tools > .ui-search {
+  flex: 1 1 200px;
+}
+.ui-list-tools > .ui-filter {
+  display: none;
+  flex: 1 1 130px;
+  width: auto;
+  min-height: var(--press);
+  padding-block: 5px;
+  font-size: var(--text);
+}
+.ui-small > a + a {
+  margin-left: 12px;
+}
+.ui-small {
+  margin-top: 4px;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+}
+
 /* Choices and switches */
 .ui-choices {
   margin-top: var(--space-2);
@@ -333,6 +359,11 @@ select.ui-input {
   align-items: center;
   min-height: 36px;
   padding: 4px 14px;
+}
+.ui-segments .ui-icon {
+  width: 18px;
+  height: 18px;
+  margin-right: 6px;
 }
 .ui-segments label + label {
   border-left: 1px solid var(--colour-field);
@@ -491,6 +522,10 @@ select.ui-input {
   border-radius: var(--radius);
   background: var(--colour-soft);
 }
+.ui-card > :is(h2, h3) {
+  margin-bottom: 3px;
+  font-size: var(--text-section);
+}
 /* What changes its form in a narrow place, wherever that is: beside a list, in a dialog or on a phone. */
 .ui-measured {
   container: measured / inline-size;
@@ -556,6 +591,9 @@ select.ui-input {
 }
 .ui-letter p + p {
   margin-top: 0.95em;
+}
+.ui-as-written {
+  white-space: pre-line;
 }
 
 /* Rows */
@@ -646,8 +684,48 @@ select.ui-input {
   color: var(--colour-text-quiet);
   font-weight: 500;
 }
-.ui-group > .ui-rows {
+.ui-group > .ui-rows,
+.ui-group > div > .ui-rows,
+.ui-rows .ui-rows {
   margin-top: 0;
+}
+
+.ui-group:has(> :is(h2, h3) > .ui-icon) .ui-row-compact {
+  padding-left: 45px;
+}
+.ui-row-part > :is(h3, h4) {
+  display: flex;
+  gap: 7px;
+  padding: 8px 20px 2px 45px;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+  font-weight: 400;
+}
+.ui-row-part > :is(h3, h4) > b {
+  margin-left: auto;
+  font-weight: 500;
+}
+.ui-row-part > .ui-rows {
+  margin-top: 0;
+}
+.ui-show-all {
+  padding: 2px 20px 6px 45px;
+}
+.ui-list-part > :is(h2, h3) {
+  padding: 24px 20px 8px;
+  font-size: var(--text-section);
+}
+.ui-list-part > .ui-rows {
+  margin-top: 0;
+}
+.ui-links {
+  columns: 2;
+  column-gap: 24px;
+  margin-top: 6px;
+}
+.ui-links > li {
+  padding: 3px 0;
+  break-inside: avoid;
 }
 
 /* The table */
@@ -811,7 +889,23 @@ select.ui-input {
   margin-top: var(--space-5);
 }
 
+@media (max-width: 1080px) {
+  .ui-list-tools > .ui-filter {
+    display: block;
+  }
+}
 @media (max-width: 700px) {
+  .ui-links {
+    columns: 1;
+  }
+  .ui-list-part > :is(h2, h3) {
+    padding: 22px 16px 7px;
+  }
+  .ui-group:has(> :is(h2, h3) > .ui-icon) .ui-row-compact,
+  .ui-row-part > :is(h3, h4),
+  .ui-show-all {
+    padding-inline: 16px;
+  }
   .ui-up {
     display: none;
   }

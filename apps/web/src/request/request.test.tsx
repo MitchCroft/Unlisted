@@ -113,9 +113,12 @@ describe('[dashboard] one request', () => {
 
 describe('[dashboard] the words of the removal tool', () => {
   it('stand under "Details" and nowhere else', async () => {
-    const [, noted] = ['', 'drafted -> sent, broker answered <b>ok</b>'];
+    const noted = 'drafted -> sent, broker answered <b>ok</b>';
     const pretend = changed(8, {
-      timeline: [{ kind: 'note', at: day(8), text: noted }],
+      timeline: [
+        { kind: 'note', at: day(8), text: noted },
+        { kind: 'form', at: day(8), text: 'Please delete it.' },
+      ],
       expert: { state: 'bounced', law: 'uk_gdpr', theirRef: 'T-77', bouncedTo: 'old@example.org' },
     });
     await openApp(address(8), pretend);
@@ -162,9 +165,7 @@ describe('[dashboard] the history of a request', () => {
         ? {
             ...one,
             timeline: [
-              ...one.timeline.map(
-                (entry) => ({ ...entry, at: '2026-09-01T10:00:00.000Z' }) as typeof entry,
-              ),
+              ...one.timeline.map((entry) => ({ ...entry, at: '2026-09-01T10:00:00.000Z' })),
               { kind: 'form', at: day(1), text: 'Please delete it.' },
             ],
           }

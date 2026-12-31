@@ -9,30 +9,48 @@ import {
   Choices,
   Columns,
   DataTable,
+  DateRow,
+  DayList,
   Details,
   DoorFrame,
+  Earlier,
   Empty,
+  EventCards,
+  EventLine,
+  EventNotes,
   Facts,
   Frame,
+  HistoryHead,
   LetterText,
+  LifeLine,
+  LinkList,
+  ListPart,
   Loading,
   Note,
   PageTitle,
+  PlainText,
   Problem,
   Question,
   Row,
   RowGroup,
+  RowPart,
   Rows,
   Said,
   SearchField,
   Section,
   Segments,
   SelectField,
+  ShowAll,
+  SmallText,
   StatusLabel,
   Switch,
   TextArea,
   TextField,
   ThemeSwitch,
+  TrackChart,
+  TrackGroup,
+  TrackLegend,
+  TrackRow,
   useTheme,
   type Place,
 } from '../ui/index.js';
@@ -107,6 +125,7 @@ const PAGES: Readonly<Record<string, readonly [name: string, page: () => ReactEl
   rows: ['Cards, rows and the table', () => <RowsPage />],
   states: ['Empty, loading, status', () => <States />],
   dialogs: ['Buttons and dialogs', () => <Dialogs />],
+  time: ['Lines of time', () => <Time />],
   overview: [
     'Check 12 letters',
     () => <PageTitle lead="None has gone yet.">Check 12 letters</PageTitle>,
@@ -132,7 +151,7 @@ function List({ shown }: { readonly shown: string }): ReactElement {
   return (
     <>
       <PageTitle lead="For developers.">Parts</PageTitle>
-      <RowGroup title="Within a page" count={6}>
+      <RowGroup title="Within a page" count={7}>
         {Object.entries(PAGES)
           .filter(([key]) => key !== 'overview')
           .map(([key, [name]]) => (
@@ -405,6 +424,155 @@ function RowsPage(): ReactElement {
       <Details summary="Details for experts">
         <Facts facts={[{ name: 'Reference', value: 'req-00000000' }]} />
       </Details>
+    </>
+  );
+}
+
+/** So much of the width is before today. */
+const TODAY = 70;
+
+function Time(): ReactElement {
+  const [open, setOpen] = useState(true);
+  const [short, setShort] = useState<'short' | 'complete'>('short');
+  const track = {
+    from: 10,
+    to: TODAY,
+    ahead: 78,
+    signs: [
+      { sign: 'went', at: 10 },
+      { sign: 'wrote', at: 30 },
+      { sign: 'reminded', at: 50 },
+      { sign: 'complain', at: 78 },
+    ],
+    label: '6 Jan',
+  } as const;
+  const letter = {
+    key: 'letter',
+    sign: 'went',
+    title: 'The first letter went',
+    small: 'To privacy@example.org',
+    date: '5 Dec 2026',
+    children: <PlainText text={'To Example Records,\n\nPlease delete what you hold about me.'} />,
+  } as const;
+  const reply = {
+    key: 'reply',
+    sign: 'wrote',
+    title: 'They say it is done',
+    date: '18 Dec 2026',
+  } as const;
+  return (
+    <>
+      <PageTitle>Lines of time</PageTitle>
+      <HistoryHead title="With one company">
+        <Segments
+          question="How much of it"
+          value={short}
+          options={[
+            { value: 'short', label: 'Compact' },
+            { value: 'complete', label: 'Complete' },
+          ]}
+          onChange={setShort}
+        />
+      </HistoryHead>
+      <LifeLine
+        says="In 6 days, on 6 January: you can complain."
+        from="Went 5 Dec"
+        to="6 Jan"
+        track={{ ...track, label: undefined, big: true, now: TODAY }}
+      />
+      <Earlier
+        onPress={() => {
+          setShort('complete');
+        }}
+      >
+        1 earlier, since 5 December
+      </Earlier>
+      <EventCards events={[reply]} />
+      <EventLine
+        items={[
+          { what: 'event', ...letter },
+          { what: 'pause', key: 'pause', says: '2 months later' },
+          { what: 'event', ...reply },
+          { what: 'today', key: 'today', date: 'Today', says: '13 days since then' },
+          { what: 'next', key: 'next', sign: 'complain', date: '6 Jan 2027', says: 'In 6 days.' },
+        ]}
+      />
+      <EventNotes notes={[{ date: '5 Dec 2026', text: 'made-up note' }]} />
+      <DayList
+        days={[
+          {
+            name: 'Yesterday',
+            lines: [
+              { key: 'one', time: '8:12 am', says: 'Looked for replies', look: 'Did not work:' },
+              { key: 'two', time: '7:03 am', says: 'Wrote letters' },
+            ],
+          },
+        ]}
+      />
+      <ListPart title="The next dates">
+        <Rows>
+          <DateRow
+            href="#time"
+            date="6 January"
+            when="in 6 days"
+            who="4 companies"
+            what="Then you can complain"
+            track={{ ...track, label: undefined }}
+          />
+        </Rows>
+        <ShowAll
+          onPress={() => {
+            setOpen(true);
+          }}
+        >
+          Show all 6 dates
+        </ShowAll>
+      </ListPart>
+      <TrackLegend
+        name="What the signs mean"
+        signs={[
+          { sign: 'went', says: 'Letter went' },
+          { sign: 'reminder', says: 'Reminder is due' },
+        ]}
+      />
+      <TrackChart months={[{ at: 40, name: 'Dec' }]} today={{ at: TODAY, name: 'Today' }}>
+        <RowGroup title="Waiting" icon="waiting" hint="They have time to answer." count={3} bare>
+          <Rows>
+            <TrackRow
+              href="#time"
+              title="Example Records"
+              text="You can complain from 6 January"
+              track={track}
+              noTrack="not sent yet"
+              current={false}
+            />
+            <TrackGroup
+              title="2 companies"
+              text="Draft ready"
+              track={undefined}
+              noTrack="not sent yet"
+              open={open}
+              onPress={() => {
+                setOpen(!open);
+              }}
+            >
+              <Row compact href="#time" title="Sample Directory" />
+              <Row compact href="#time" title="Made-up Data" />
+            </TrackGroup>
+          </Rows>
+        </RowGroup>
+      </TrackChart>
+      <RowGroup title="They say resolved" icon="reply" bare>
+        <RowPart title="They say they hold nothing" count={1}>
+          <Rows>
+            <Row compact href="#time" title="Placeholder Records" end="answered 18 Dec" />
+          </Rows>
+        </RowPart>
+      </RowGroup>
+      <Section title="Short links">
+        <LinkList links={[{ href: '#time', label: 'Example Records' }]} />
+        <SmallText>This page is still being built.</SmallText>
+      </Section>
     </>
   );
 }

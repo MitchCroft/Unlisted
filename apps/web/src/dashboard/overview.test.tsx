@@ -97,9 +97,8 @@ describe('[dashboard] what there is to do', () => {
     expect(things().join()).not.toContain('Complain');
     expect(heading('If you like', 2)).toBeInTheDocument();
     await press(/Complain about 10 companies/);
-    expect(within(pane()).getAllByRole('link', { name: /Records|Lookup|Lists|Data/ }).length).toBe(
-      10,
-    );
+    const links = within(pane()).getAllByRole('link');
+    expect(links.filter((link) => link.getAttribute('href')?.includes('/req-'))).toHaveLength(10);
   });
 
   it('shows the first of very many, and the rest after a press', async () => {
@@ -264,7 +263,7 @@ describe('[dashboard] why somebody cannot go on', () => {
     pretend.world.of(BEN).work = { stuck: 'no-consent' };
     await openApp(`/people/${BEN}`, pretend);
     expect(document.body).toHaveTextContent('Only whoever added Ben Example can agree.');
-    expect(screen.queryByRole('link', { name: /Agree|agreement/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Read it and agree' })).toBeNull();
   });
 
   it.each<[RecordProblem, RegExp]>([
@@ -288,7 +287,7 @@ describe('[dashboard] why somebody cannot go on', () => {
     const hold = { why: 'cut-off', since: undefined, adminsWereTold: false } as const;
     await openApp(`/people/${ZOE}`, work({ stuck: 'on-hold', hold }));
     expect(document.body).toHaveTextContent('Please tell your admin.');
-    expect(document.body).toHaveTextContent('The work for these requests is on hold Unlisted');
+    expect(document.body).toHaveTextContent(/The work for these requests is on hold\s*Unlisted/);
   });
 });
 

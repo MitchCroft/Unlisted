@@ -53,7 +53,7 @@ describe('[dashboard] the list of companies', () => {
 
   it.each([
     [/^Needs you/, ['Example People Search Draft ready', 'Test Address Book Reply to read']],
-    [/^You can complain/, ['Specimen Contacts No result after the reminder']],
+    [/^You can complain/, ['Specimen Contacts', 'Placeholder Records']],
     [/^Waiting for them/, ['Reminded Example', 'Quiet Example Lists']],
     [/^They say resolved/, ['Imaginary Background Checks', 'Empty Example Records']],
     [/^Closed/, ['Example Phone Pages']],
@@ -172,7 +172,7 @@ describe('[dashboard] one group of companies', () => {
     expect(within(choice).getAllByRole('option')[0]).toHaveTextContent('All 13');
     fireEvent.change(choice, { target: { value: 'closed' } });
     expect(heading('Closed')).toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: /Example/ })).toHaveLength(1);
+    expect(rowsIn(/^Closed/)).toHaveLength(1);
     fireEvent.click(screen.getByRole('link', { name: /Example Phone Pages/ }));
     await settled();
     expect(heading('Example Phone Pages')).toHaveFocus();
@@ -191,7 +191,7 @@ describe('[dashboard] the companies as lines in time', () => {
     await openApp(AT, many(200));
     lines();
     const waiting = within(group(/^Waiting for them/));
-    const [first] = waiting.getAllByRole('button', { expanded: false });
+    const [first] = waiting.getAllByRole('button', { name: /companies/, expanded: false });
     expect(first).toHaveTextContent(/\d+ companies.*You can complain from/);
     if (first !== undefined) fireEvent.click(first);
     expect(first).toHaveAttribute('aria-expanded', 'true');

@@ -1,7 +1,7 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { PretendServer } from './server/pretend/pretend-server.js';
-import { openApp } from './server/pretend/open-app.js';
+import { openApp, settled } from './server/pretend/open-app.js';
 import { BEN, ZOE } from './server/pretend/world.js';
 
 const heading = (name: string) => screen.getByRole('heading', { name, level: 1 });
@@ -22,7 +22,7 @@ describe('[ui-pages] the way into the app', () => {
     world.people.delete(ZOE);
     world.people.set(ZOE, zoe);
     await openApp('/', pretend);
-    expect(heading('The requests of Zoe Example')).toHaveFocus();
+    expect(heading('6 things to do')).toHaveFocus();
   });
 
   it('leads to the repair if the only person cannot be read', async () => {
@@ -37,7 +37,8 @@ describe('[ui-pages] the way into the app', () => {
     await openApp('/nowhere');
     expect(heading('This page does not exist')).toHaveFocus();
     fireEvent.click(screen.getByRole('link', { name: 'Go to the start page' }));
-    expect(heading('The requests of Zoe Example')).toHaveFocus();
+    await settled();
+    expect(heading('6 things to do')).toHaveFocus();
     expect(window.location.pathname).toBe('/');
   });
 });

@@ -25,9 +25,16 @@ export function Section(props: {
  */
 export function Card(props: {
   readonly look?: 'paper' | 'soft' | 'outlined';
+  readonly title?: string;
   readonly children: ReactNode;
 }): ReactElement {
-  return <div className={`ui-card ui-card-${props.look ?? 'paper'}`}>{props.children}</div>;
+  const { Section: Heading } = useHeadings();
+  return (
+    <div className={`ui-card ui-card-${props.look ?? 'paper'}`}>
+      {props.title === undefined ? null : <Heading>{props.title}</Heading>}
+      {props.children}
+    </div>
+  );
 }
 
 /** Names with their values, one pair below the other. */
@@ -120,8 +127,94 @@ export function LetterText({ children }: { readonly children: ReactNode }): Reac
   return <div className="ui-letter">{children}</div>;
 }
 
-export function Rows({ children }: { readonly children: ReactNode }): ReactElement {
-  return <ul className="ui-rows">{children}</ul>;
+/**
+ * Words that somebody else wrote, as plain text: each empty line begins a paragraph, and every other line
+ * ends where it ended there. No link in it leads anywhere.
+ */
+export function PlainText({ text }: { readonly text: string }): ReactElement {
+  return (
+    <LetterText>
+      {text.split(/\n\s*\n/).map((part, at) => (
+        <p key={at} className="ui-as-written">
+          {part}
+        </p>
+      ))}
+    </LetterText>
+  );
+}
+
+/** Short links below each other, in two columns where there is room. */
+export function LinkList(props: {
+  readonly links: readonly { readonly href: string; readonly label: string }[];
+}): ReactElement {
+  return (
+    <ul className="ui-links">
+      {props.links.map(({ href, label }) => (
+        <li key={href}>
+          <AppLink href={href}>{label}</AppLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Rows(props: {
+  /** What a screen reader calls the list, where no heading above says it. */
+  readonly name?: string;
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <ul className="ui-rows" aria-label={props.name}>
+      {props.children}
+    </ul>
+  );
+}
+
+/** A part of a list that is itself the page, under a heading. */
+export function ListPart(props: {
+  readonly title: string;
+  readonly children: ReactNode;
+}): ReactElement {
+  const id = useId();
+  const { Section: Heading } = useHeadings();
+  return (
+    <section className="ui-list-part" aria-labelledby={id}>
+      <Heading id={id}>{props.title}</Heading>
+      {props.children}
+    </section>
+  );
+}
+
+/** Rows within a group that have something in common, such as the same date. */
+export function RowPart(props: {
+  readonly title: string;
+  readonly count: number;
+  readonly children: ReactNode;
+}): ReactElement {
+  const { Section: Heading } = useHeadings();
+  const Inner = Heading === 'h2' ? 'h3' : 'h4';
+  return (
+    <div className="ui-row-part">
+      <Inner>
+        {props.title} <b>{props.count}</b>
+      </Inner>
+      {props.children}
+    </div>
+  );
+}
+
+/** Below a list that is not shown whole. */
+export function ShowAll(props: {
+  readonly children: ReactNode;
+  readonly onPress: () => void;
+}): ReactElement {
+  return (
+    <p className="ui-show-all">
+      <button type="button" className="ui-link" onClick={props.onPress}>
+        {props.children}
+      </button>
+    </p>
+  );
 }
 
 /** Rows that belong together, under a heading that stays in sight while they are scrolled. */
@@ -129,6 +222,9 @@ export function RowGroup(props: {
   readonly title: string;
   readonly icon?: IconName;
   readonly count?: number;
+  readonly hint?: string;
+  /** Another kind of list than `Rows`, or several. */
+  readonly bare?: boolean;
   readonly children: ReactNode;
 }): ReactElement {
   const id = useId();
@@ -137,9 +233,14 @@ export function RowGroup(props: {
     <section className="ui-group" aria-labelledby={id}>
       <Heading id={id}>
         {props.icon === undefined ? null : <Icon name={props.icon} />}
-        {props.title} {props.count === undefined ? null : <b>{props.count}</b>}
+        {props.hint === undefined ? (
+          props.title
+        ) : (
+          <Hint label={props.title} text={props.hint} />
+        )}{' '}
+        {props.count === undefined ? null : <b>{props.count}</b>}
       </Heading>
-      <Rows>{props.children}</Rows>
+      {props.bare === true ? props.children : <Rows>{props.children}</Rows>}
     </section>
   );
 }
