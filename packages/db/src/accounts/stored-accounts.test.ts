@@ -78,6 +78,7 @@ function partsOn(database: TestDatabase) {
     limits,
     failed,
     logger,
+    timers,
   });
   return { accounts, failed, logger, provider, sessions };
 }

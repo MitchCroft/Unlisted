@@ -78,6 +78,7 @@ export class SignInSetup {
     limits: this.limits,
     failed: this.failed,
     logger: this.logger,
+    timers: this.timers,
   });
 
   /** The same sessions with other limits. */

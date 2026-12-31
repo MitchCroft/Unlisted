@@ -30,14 +30,20 @@ export const accountProblem = (
   what: keyof typeof PROBLEMS,
 ): AccountProblem => ({ field, message: `${FIELD_NAMES[field]}: ${PROBLEMS[what]}` });
 
-export function passwordProblems(password: Secret): readonly AccountProblem[] {
+/** Counted as the hasher sees them. A letter outside the first 65,536 is one, not two. */
+const lengthOf = (typed: string): number => Array.from(typed.normalize('NFKC')).length;
+
+/** Longer than the password of any account. */
+export function isTooLong(password: Secret): boolean {
   const typed = password.reveal();
   // Before anything reads the text, so that a very long one takes no time.
-  if (typed.length > 2 * LONGEST_PASSWORD) return [accountProblem('password', 'passwordTooLong')];
-  // Counted as the hasher sees them. A letter outside the first 65,536 is one, not two.
-  const { length } = Array.from(typed.normalize('NFKC'));
-  if (length < SHORTEST_PASSWORD) return [accountProblem('password', 'passwordTooShort')];
-  return length > LONGEST_PASSWORD ? [accountProblem('password', 'passwordTooLong')] : [];
+  return typed.length > 2 * LONGEST_PASSWORD || lengthOf(typed) > LONGEST_PASSWORD;
+}
+
+export function passwordProblems(password: Secret): readonly AccountProblem[] {
+  if (isTooLong(password)) return [accountProblem('password', 'passwordTooLong')];
+  const isTooShort = lengthOf(password.reveal()) < SHORTEST_PASSWORD;
+  return isTooShort ? [accountProblem('password', 'passwordTooShort')] : [];
 }
 
 export type CheckedLogin =
