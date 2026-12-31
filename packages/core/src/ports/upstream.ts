@@ -87,6 +87,9 @@ export interface UpstreamGateway {
    * there is room to record what goes. It stops at the first failure and tries nothing again: only a
    * person decides about that.
    *
+   * It sends nothing without a consent that counts, whoever calls it. A batch ends in the pause between two
+   * letters when that consent ends, or after the mail server refused two addresses in a row.
+   *
    * Before the first letter it asks the mail server whether it takes this person, and sends nothing
    * after a "no", or when it cannot tell. `sendAllTheSame` leaves the question out.
    *
@@ -402,7 +405,7 @@ export interface SendOptions {
   readonly limit?: number;
   /**
    * The person saw that the mail server refuses, or that nobody can tell, and sends all the same. Then it
-   * is not asked first. One that does refuse can use up every follow-up that waits, and one first letter.
+   * is not asked first. One that does refuse uses up two of the follow-ups that wait, or one first letter.
    */
   readonly sendAllTheSame?: boolean;
 }
@@ -456,7 +459,8 @@ export interface SendResult {
    * again, because a broker can then get a letter twice.
    *
    * - `none`: `sent` has all of them.
-   * - `one`: it failed or was cut off, and the mail server may have taken one more letter.
+   * - `one`: it failed or was cut off, and the mail server may have taken one more letter. So it is too
+   *   when the app ended a batch and could not make sure that this was between two letters.
    * - `any`: it began, and the person's record cannot be read since, or it does not tell what became of
    *   several letters. Any approved letter may have gone.
    *
@@ -555,6 +559,12 @@ export type MailProblem =
   | 'disk-full'
   /** What waits is not what the person agreed to. Nothing more was tried. */
   | 'letters-changed'
+  /**
+   * The person has no consent that counts, or not the one that the send began with, or nobody can tell. No
+   * other letter went after that was found. What had not gone still waits. It must not go by itself once the
+   * owner agrees again: it was approved under the consent before, so somebody has to look at it first.
+   */
+  | 'no-consent'
   /**
    * A first letter waits for a company that is not chosen any more, although the person agreed to it
    * before. Nothing went. The next `prepare` takes it out, and then the person looks at what is left.

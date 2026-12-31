@@ -5,7 +5,9 @@ import { asPersonId, type MailboxLogin } from '@unlisted/core';
 import {
   EVERY_BROKER,
   FakeMailCheck,
+  FakeTimers,
   HELD,
+  peopleWhoAgreed,
   RecordingLogger,
   RecordingRuns,
 } from '@unlisted/testing';
@@ -62,6 +64,8 @@ function gatewayWith(command: JobCommand = sandboxed): SubprocessUpstreamGateway
     logger,
     mailCertificates: '/etc/ssl/certs/ca-certificates.crt',
     mailCheck: new FakeMailCheck(),
+    people: peopleWhoAgreed(person),
+    timers: new FakeTimers(),
     runs: new RecordingRuns(),
   });
 }

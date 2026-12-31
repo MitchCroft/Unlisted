@@ -42,6 +42,7 @@ export class WatchedCalls {
         await this.callEnded();
         return result;
       },
+      interrupt: (why) => session.interrupt(why),
     };
   }
 
