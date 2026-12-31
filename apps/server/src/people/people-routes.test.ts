@@ -654,22 +654,19 @@ describe('[consent] more companies', () => {
     expect(await it.people.find(ZOE)).toMatchObject({ startingSet: 'people-search' });
   });
 
-  const sellersToo = {
-    workContacts: true,
-    moreCompanies: { settings: ['workContacts'], companies: 0, basedOn: 1 },
-  };
-
-  it('take one yes of two at the same moment, because each number was counted without the other', async () => {
+  it('take no yes when another choice is saved at the same moment, because it changes the number', async () => {
     const it = await world();
     await it.addPerson();
-    const [all, sellers] = await Promise.all([
-      choose(it, { startingSet: 'all', moreCompanies: yes }),
-      choose(it, sellersToo),
-    ]);
-    expect(all.statusCode).toBe(200);
-    expect(sellers.json()).toMatchObject({ statusCode: 409, reason: 'changed-since' });
-    expect(await it.people.find(ZOE)).toMatchObject({ startingSet: 'all', workContacts: false });
-    expect(it.written()).toMatchObject([{ details: { companies: 707, workContacts: false } }]);
+    const save = it.people.changeSettings.bind(it.people);
+    it.people.changeSettings = async (...change) => {
+      await save(ZOE, { workContacts: true });
+      return save(...change);
+    };
+    const late = await choose(it, { startingSet: 'all', moreCompanies: yes });
+    expect(late.json()).toMatchObject({ statusCode: 409, reason: 'changed-since' });
+    const now = { startingSet: 'people-search', workContacts: true };
+    expect(await it.people.find(ZOE)).toMatchObject(now);
+    expect(it.written()).toEqual([]);
   });
 
   /** Does something right before the choices are read for the last time. */
@@ -690,7 +687,7 @@ describe('[consent] more companies', () => {
     const both = { startingSet: 'all', workContacts: true };
     const asked = await choose(it, {
       ...both,
-      moreCompanies: { ...sellersToo.moreCompanies, companies: 8 },
+      moreCompanies: { ...yes, settings: ['workContacts'], companies: 8 },
     });
     expect(asked.json()).toMatchObject(question(['startingSet', 'workContacts'], 715));
     expect(await it.people.find(ZOE)).toMatchObject({

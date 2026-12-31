@@ -12,7 +12,7 @@ import type { AccountRole } from '../ports/access-repository.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import { PersonFolderError } from '../ports/person-folders.js';
 import { UnreadablePersonError } from '../ports/person-repository.js';
-import type { AddsCompanies, MoreCompanies } from './more-companies.js';
+import { FEWEST_COMPANIES, type AddsCompanies } from './more-companies.js';
 import {
   People,
   type AgreedTo,
@@ -749,12 +749,15 @@ describe('[consent] taken back', () => {
 });
 
 describe('[consent] more companies that get the name and address', () => {
-  const yesTo = (...settings: readonly AddsCompanies[]): MoreCompanies & { basedOn: number } => ({
+  const FEWEST = { startingSet: 'people-search', workContacts: false } as const;
+  const yesTo = (
+    ...settings: readonly AddsCompanies[]
+  ): NonNullable<SettingsInput['moreCompaniesConfirmed']> => ({
     companies: 31,
     settings,
     basedOn: 1,
+    countedFrom: FEWEST,
   });
-  const FEWEST = { startingSet: 'people-search', workContacts: false } as const;
   const ABROAD = { ...ZOE, city: 'Leeds', region: 'Yorkshire', country: 'UK', place: 'uk' };
   const MORE = [
     ['all brokers', { startingSet: 'all' }, ['startingSet']],
@@ -1484,7 +1487,12 @@ describe('[audit-trail] what is written down about a person', () => {
     const made = await worldWithZoe();
     const { people, zoe } = made;
     written(made);
-    const yes = { settings: ['startingSet'], companies: 707, basedOn: 1 } as const;
+    const yes = {
+      settings: ['startingSet'],
+      companies: 707,
+      basedOn: 1,
+      countedFrom: FEWEST_COMPANIES,
+    } as const;
     const wanted = { startingSet: 'all', moreCompaniesConfirmed: yes } as const;
     await people.changeSettings(owner, zoe.id, {
       ...wanted,
@@ -1560,7 +1568,12 @@ describe('[audit-trail] what is written down about a person', () => {
 
 describe('[people] what a person has to be told after the details were saved', () => {
   const [perth, uk] = [{ ...ZOE, city: 'Perth' }, BEN];
-  const yes = { settings: ['startingSet', 'workContacts'], companies: 715, basedOn: 1 } as const;
+  const yes = {
+    settings: ['startingSet', 'workContacts'],
+    companies: 715,
+    basedOn: 1,
+    countedFrom: FEWEST_COMPANIES,
+  } as const;
 
   it('is that somebody has to agree again, when a consent counted before', async () => {
     const { people, zoe } = await worldWithZoe();

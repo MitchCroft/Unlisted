@@ -134,7 +134,7 @@ export function installPeopleRoutes(
     if (!needsYes(asked)) return asked;
     const now = await people.find(actor, personId);
     if (!now.ok) return now;
-    const { profile, profileVersion: basedOn } = now.person;
+    const { profile, profileVersion: basedOn, startingSet, workContacts } = now.person;
     if (yes !== undefined && yes.basedOn !== basedOn) {
       return { ok: false, reason: 'changed-since', person: now.person };
     }
@@ -147,7 +147,8 @@ export function installPeopleRoutes(
     const isYes =
       yes?.companies === companies && settings.every((setting) => yes.settings.includes(setting));
     if (!isYes) return { ...asked, companies, basedOn };
-    const moreCompaniesConfirmed = { settings, companies, basedOn };
+    const countedFrom = { startingSet, workContacts };
+    const moreCompaniesConfirmed = { settings, companies, basedOn, countedFrom };
     const result = await people.changeSettings(actor, personId, {
       ...wanted,
       moreCompaniesConfirmed,

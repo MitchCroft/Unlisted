@@ -29,6 +29,7 @@ import {
   withoutRepeats,
   type AddsCompanies,
   type MoreCompanies,
+  type Reach,
 } from './more-companies.js';
 import { folderProblemCode, makeFolderOnce } from './person-folder.js';
 import type {
@@ -47,7 +48,10 @@ export interface PeopleParts {
   readonly repository: PersonRepository;
   readonly access: AccessService;
   readonly folders: PersonFolders;
-  /** Gets an entry for each change that was saved, and never what was changed. */
+  /**
+   * Gets an entry for each change that was saved, and never what was changed. Another name in the app,
+   * another review mode and a choice for fewer companies leave none.
+   */
   readonly audit: Pick<AuditRepository, 'add'>;
   /** The places that upstream supports, to check where the person lives. */
   readonly places: PlaceList;
@@ -80,6 +84,12 @@ export interface NewPersonInput extends ProfileInput, Partial<PersonSettings> {
   readonly moreCompaniesConfirmed?: MoreCompanies;
 }
 
+/** What a number of companies was counted from. When either is another one by now, so is the number. */
+interface CountedFrom extends BasedOn {
+  /** Both choices as they were stored then. */
+  readonly countedFrom: Reach;
+}
+
 interface BasedOn {
   /** `Person.profileVersion` of the details that were on the screen. 0 when there were none. */
   readonly basedOn: number;
@@ -87,7 +97,7 @@ interface BasedOn {
 
 export interface SettingsInput extends Partial<PersonSettings> {
   /** Needed for each setting that lets more companies get the name and address than it does now. */
-  readonly moreCompaniesConfirmed?: MoreCompanies & BasedOn;
+  readonly moreCompaniesConfirmed?: MoreCompanies & CountedFrom;
 }
 
 export interface Refused {
@@ -130,8 +140,8 @@ export type PersonResult =
   /** Nothing was saved. Only the account that owns a person can say that yes. */
   | { readonly ok: false; readonly reason: 'only-owner-adds-companies' }
   /**
-   * Nothing was saved: the details are other ones by now, or a consent was taken back since. Show them,
-   * and ask again.
+   * Nothing was saved: the details are other ones by now, a consent was taken back since, or a yes was to
+   * a number that was counted from other choices. Show the person, and ask again.
    */
   | { readonly ok: false; readonly reason: 'changed-since'; readonly person: Person }
   /** Nothing was saved: this account has the same person already. */
@@ -332,8 +342,8 @@ export class People {
   /**
    * Changes what is given and leaves the rest. The consent still counts. Whoever may change the person
    * can go back to fewer companies. Only the owner can let more of them get the name and address, after a
-   * yes to how many more they are, and for the details that were on the screen then: another place has
-   * another number.
+   * yes to how many more they are, and for the details and the choices that they were counted from:
+   * another place has another number, and so has another choice.
    */
   async changeSettings(
     actor: Actor,
@@ -359,7 +369,12 @@ export class People {
     if (!isConfirmed(adds, yes) || !Number.isSafeInteger(yes.basedOn)) {
       return confirmMoreCompanies(adds);
     }
-    const isSaved = await repository.changeSettings(personId, settings, yes.basedOn);
+    const isSaved = await repository.changeSettings(
+      personId,
+      settings,
+      yes.basedOn,
+      yes.countedFrom,
+    );
     if (isSaved) {
       await this.noteMoreCompanies(actor, personId, { ...current.person, ...settings }, yes);
     }

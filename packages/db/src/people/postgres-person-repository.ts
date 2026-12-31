@@ -10,6 +10,7 @@ import type {
   PersonSettings,
   ProfileChange,
   ProfileSaved,
+  Reach,
   RecordedConsent,
   TakenBack,
 } from '@unlisted/core';
@@ -156,16 +157,19 @@ export class PostgresPersonRepository implements PersonRepository {
     personId: PersonId,
     settings: Partial<PersonSettings>,
     basedOn?: number,
+    countedFrom?: Reach,
   ): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       const updated = await tx
         .update(person)
         .set(changedSettings(settings))
-        // When this waits for another change of the person, it looks at the version again after it.
+        // When this waits for another change of the person, it looks at all of this again after it.
         .where(
           and(
             eq(person.id, personId),
             basedOn === undefined ? undefined : eq(person.profileVersion, basedOn),
+            countedFrom && eq(person.startingSet, countedFrom.startingSet),
+            countedFrom && eq(person.workContacts, countedFrom.workContacts),
           ),
         )
         .returning({ id: person.id });

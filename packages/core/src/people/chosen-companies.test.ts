@@ -12,6 +12,7 @@ import { AccessService } from '../access/authorise.js';
 import { asAccountId, asRequestRef } from '../ids.js';
 import type { JobArguments } from '../jobs/job-arguments.js';
 import { chosenCompanies, whatToPrepare } from './chosen-companies.js';
+import { FEWEST_COMPANIES } from './more-companies.js';
 import { People, type PersonResult } from './people.js';
 import type { Person } from './person.js';
 import { PLACES, SequentialUuids, ZOE } from './test-support.js';
@@ -62,6 +63,7 @@ describe('[job-cycle] whatToPrepare', () => {
         settings: ['startingSet', 'workContacts'],
         companies: 700,
         basedOn: profileVersion,
+        countedFrom: FEWEST_COMPANIES,
       },
     });
     const whenQueued = personOf(await people.find(owner, id));
