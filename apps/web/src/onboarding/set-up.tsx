@@ -1,0 +1,216 @@
+import { useEffect, useRef, useState, type ReactElement } from 'react';
+import {
+  FIELD_NAMES,
+  ROUTES,
+  type ConsentWording,
+  type PersonAnswer,
+  type PlacesAnswer,
+} from '@unlisted/core';
+import { useAccount } from '../navigation/account.js';
+import { isOwner, ownPerson, pageOf } from '../navigation/people.js';
+import { PersonFrame } from '../navigation/person-frame.js';
+import { UnknownPage } from '../pages/unknown-page.js';
+import { useUnsaved } from '../pages/unsaved.js';
+import { useAnswer } from '../server/use-server.js';
+import { WhenLoaded } from '../server/when-loaded.js';
+import { AppLink, Columns, PageTitle, StepsFrame, type Step } from '../ui/index.js';
+import { AboutYou } from './about/about-you.js';
+import { Agreement } from './about/agreement.js';
+import { LetterSoFar } from './about/letter.js';
+import { Saving } from './about/saving.js';
+import { aboutTexts } from './about/texts.js';
+import { useAbout } from './about/use-about.js';
+import { texts } from './texts.js';
+
+/** Somebody new. The first one whom an account adds is usually themselves. */
+export function NewSetUp(): ReactElement {
+  const { people } = useAccount();
+  // As it was when the page was opened: the new person is among them as soon as they are saved.
+  const [forOther] = useState(() => people.some(isOwner));
+  const [canGoBack] = useState(() => people.length > 0);
+  return (
+    <SetUp
+      asked={undefined}
+      forOther={forOther}
+      title={forOther ? texts.titleOther : texts.title}
+      canGoBack={canGoBack}
+    />
+  );
+}
+
+/** Somebody who is there already. Their details and the agreement can be changed here at any time. */
+export function SetUpOf({ personId }: { readonly personId: string }): ReactElement {
+  const { people, unreadable } = useAccount();
+  const person = people.find(({ id }) => id === personId);
+  if (person === undefined && !unreadable.includes(personId)) return <UnknownPage />;
+  if (person?.mayDo === 'view') {
+    return (
+      <PersonFrame personId={personId} current={pageOf.setUp(personId)}>
+        {({ displayName }) => (
+          <Columns
+            list={<PageTitle lead={texts.onlyLook}>{texts.titleOf(displayName)}</PageTitle>}
+          />
+        )}
+      </PersonFrame>
+    );
+  }
+  const isOwn = person !== undefined && person === ownPerson(people);
+  return (
+    <SetUp
+      asked={personId}
+      forOther={!isOwn}
+      title={
+        isOwn
+          ? texts.title
+          : person === undefined
+            ? texts.titleDamaged
+            : texts.titleOf(person.displayName)
+      }
+      canGoBack
+    />
+  );
+}
+
+const ABOUT = 'about-you';
+const AGREEMENT = 'your-agreement';
+
+/** While it loads there is nothing to choose from. */
+const NO_PLACES: PlacesAnswer = { places: [], countries: [], regions: [] };
+const NO_WORDING: ConsentWording = { id: '', points: [], yes: '' };
+
+/**
+ * One page with all parts of the set-up, and beside it the letter that comes out of them. A part is a
+ * `StepPart` in the form and a line in `steps`. #177 adds the mailbox, the companies, the alerts and the
+ * start.
+ */
+function SetUp(props: {
+  /** Undefined for somebody new. */
+  readonly asked: string | undefined;
+  readonly forOther: boolean;
+  readonly title: string;
+  readonly canGoBack: boolean;
+}): ReactElement {
+  const { asked, forOther, title, canGoBack } = props;
+  const { peopleChanged } = useAccount();
+  const [saved, setSaved] = useState<PersonAnswer>();
+  const [toLoad, setToLoad] = useState(asked);
+  const personId = asked ?? toLoad ?? saved?.id;
+
+  const loaded = useAnswer(
+    ROUTES.person,
+    toLoad === undefined ? undefined : { params: { personId: toLoad } },
+  );
+  const places = useAnswer(ROUTES.places, {});
+  const self = useAnswer(ROUTES.consentWording, { query: { givenFor: 'self' } });
+  const guardian = useAnswer(ROUTES.consentWording, { query: { givenFor: 'guardian' } });
+
+  const isDamaged = loaded.state === 'failed' && loaded.error?.reason === 'unreadable';
+  const needed = [
+    ...(toLoad === undefined || isDamaged || saved !== undefined ? [] : [loaded]),
+    places,
+    self,
+    guardian,
+  ];
+  const waitsFor =
+    needed.find(({ state }) => state === 'failed') ??
+    needed.find(({ state }) => state === 'loading');
+
+  const about = useAbout({
+    personId,
+    person: saved ?? (loaded.state === 'there' ? loaded.answer : undefined),
+    places: places.state === 'there' ? places.answer : NO_PLACES,
+    wordings: {
+      self: self.state === 'there' ? self.answer : NO_WORDING,
+      guardian: guardian.state === 'there' ? guardian.answer : NO_WORDING,
+    },
+    forOther,
+    onSaved: (person) => {
+      setSaved(person);
+      peopleChanged();
+    },
+    onWordingChanged: () => {
+      if (self.state === 'there') self.again();
+      if (guardian.state === 'there') guardian.again();
+    },
+    onLoadNewest: () => {
+      setSaved(undefined);
+      setToLoad(personId);
+      if (loaded.state === 'there') loaded.again();
+    },
+  });
+  const isLoaded = waitsFor === undefined;
+  useUnsaved(isLoaded && about.isUnsaved);
+
+  // Whoever cannot see the page would not know which field is wrong, or that one is.
+  const form = useRef<HTMLFormElement>(null);
+  const { refusals } = about;
+  useEffect(() => {
+    if (refusals === 0) return;
+    const wrong = form.current?.querySelector<HTMLElement>('[aria-invalid]');
+    const closed = wrong?.closest('details');
+    if (closed) closed.open = true;
+    wrong?.focus();
+  }, [refusals]);
+
+  const steps: readonly Step[] = [
+    {
+      id: ABOUT,
+      title: (forOther ? aboutTexts.them : aboutTexts.you).title,
+      done: isLoaded && about.isDetailsDone,
+      says: says(isLoaded && about.isDetailsDone, about.isChanged),
+    },
+    {
+      id: AGREEMENT,
+      title: FIELD_NAMES.consent,
+      done: isLoaded && about.isAgreementDone,
+      says: says(isLoaded && about.isAgreementDone, isLoaded && about.isAgreed),
+    },
+  ];
+  const back =
+    personId === undefined
+      ? canGoBack && { href: '/', label: texts.goBackWithout }
+      : { href: pageOf.overview(personId), label: texts.toOverview };
+
+  return (
+    <StepsFrame
+      name={texts.parts}
+      steps={steps}
+      count={texts.count(steps.filter(({ done }) => done).length, steps.length)}
+      foot={texts.foot}
+      beside={{
+        title: texts.letter,
+        show: texts.seeLetter,
+        back: texts.backToForm,
+        content: isLoaded ? <LetterSoFar about={about} /> : null,
+      }}
+    >
+      <PageTitle
+        lead={asked === undefined && forOther ? texts.leadOther : texts.lead(steps.length)}
+      >
+        {title}
+      </PageTitle>
+      {back === false ? null : <AppLink href={back.href}>{back.label}</AppLink>}
+      {isLoaded ? (
+        <form
+          ref={form}
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            about.save();
+          }}
+        >
+          <AboutYou id={ABOUT} number={1} about={about} />
+          <Agreement id={AGREEMENT} number={2} about={about} />
+          <Saving about={about} top={ABOUT} />
+        </form>
+      ) : (
+        <WhenLoaded<unknown> from={waitsFor} what={texts.theDetails}>
+          {() => null}
+        </WhenLoaded>
+      )}
+    </StepsFrame>
+  );
+}
+
+const says = (isDone: boolean, isWaiting: boolean): string =>
+  isDone ? texts.done : isWaiting ? texts.notSaved : texts.toDo;

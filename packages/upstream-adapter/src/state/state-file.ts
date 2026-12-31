@@ -4,11 +4,6 @@ import { join } from 'node:path';
 import { UpstreamError } from '@unlisted/core';
 import { DamagedStateError } from './errors.js';
 
-/** The name of upstream's record in a person's folder. */
-export const STATE_FILE = 'state.json';
-/** The record that upstream replaced last. With each save, it writes this one first. */
-export const REPLACED_FILE = 'state.bak';
-
 /**
  * A record with a request for each of the 743 brokers on the list that a person can write to, all of
  * them answered, has 2.1 MB. Upstream asks each broker again after half a year, which adds up to
@@ -34,29 +29,24 @@ export const MOST_PARTS = 500_000;
  * either the old record or the new one, whole.
  */
 export async function readStateFile(home: string): Promise<Buffer | undefined> {
-  const file = join(home, STATE_FILE);
-  const copy = join(home, REPLACED_FILE);
+  const file = join(home, 'state.json');
+  const copy = join(home, 'state.bak');
   // Upstream keeps the copy from its second save on, and never takes the record away. The second try
   // is for a job that made both files in between.
   for (let attempt = 1; attempt <= 2; attempt += 1) {
-    const bytes = await readRecordFile(file);
-    if (bytes !== undefined) return bytes;
+    const handle = await unlessMissing(open(file, HOW));
+    if (handle !== undefined) {
+      try {
+        return notCrowded(await readWhole(handle));
+      } catch (error) {
+        throw withoutPath(error);
+      } finally {
+        await handle.close();
+      }
+    }
     if ((await unlessMissing(lstat(copy))) === undefined) return undefined;
   }
   throw new DamagedStateError('it is gone, and only the copy of an earlier save is there');
-}
-
-/** The bytes of one such file, wherever it is, or undefined when there is none. */
-export async function readRecordFile(file: string): Promise<Buffer | undefined> {
-  const handle = await unlessMissing(open(file, HOW));
-  if (handle === undefined) return undefined;
-  try {
-    return notCrowded(await readWhole(handle));
-  } catch (error) {
-    throw withoutPath(error);
-  } finally {
-    await handle.close();
-  }
 }
 
 /**
@@ -65,7 +55,7 @@ export async function readRecordFile(file: string): Promise<Buffer | undefined> 
  */
 export async function stampOf(home: string): Promise<string> {
   try {
-    const { ino, size, mtimeNs, ctimeNs } = await lstat(join(home, STATE_FILE), { bigint: true });
+    const { ino, size, mtimeNs, ctimeNs } = await lstat(join(home, 'state.json'), { bigint: true });
     return [ino, size, mtimeNs, ctimeNs].join(' ');
   } catch (error) {
     throw withoutPath(error);

@@ -84,7 +84,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   classify: (text: string) => string = () => 'unclear';
   /**
    * While it is set, sending and reading mail stop with it before they do anything. After
-   * `interrupted`, one letter may have gone. `record-put-back` is only about reading, so letters still go.
+   * `interrupted`, one letter may have gone.
    */
   mailProblem: MailProblem | undefined;
   /**
@@ -341,7 +341,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     if (first.length > 0 && !acceptFirstLetterWarning) {
       return { ...nothing, heldForConsent: first.length, mayHaveGone: 'none' };
     }
-    if (this.mailProblem !== undefined && this.mailProblem !== 'record-put-back') {
+    if (this.mailProblem !== undefined) {
       const mayHaveGone = this.mailProblem === 'interrupted' ? 'one' : 'none';
       return { ...nothing, stopped: this.mailProblem, mayHaveGone };
     }

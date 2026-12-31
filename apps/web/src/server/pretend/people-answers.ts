@@ -1,11 +1,12 @@
 import {
+  CONSENT_WORDINGS,
   checkMailPassword,
   checkMailSettings,
   checkProfile,
   countMoreCompanies,
   placeListOf,
+  wordingAsText,
   type AddsCompanies,
-  type ConsentWording,
   type PersonAnswer,
   type PersonProfile,
   type SavedPerson,
@@ -14,17 +15,16 @@ import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
 import { NOW, PLACES, newPerson, run, type PersonWorld } from './world.js';
 
-const WORDING: ConsentWording = {
-  id: 'wording-1',
-  text: 'I agree that Unlisted writes to companies in my name.',
-};
-
 const placeOf = (details: PersonProfile | undefined) =>
   PLACES.places.find(({ place }) => place === details?.place);
 
-function saveDetails(of: PersonWorld, given: PersonProfile): SavedPerson {
+function saveDetails(of: PersonWorld, given: PersonProfile, placeConfirmed = false): SavedPerson {
   const checked = checkProfile(given, placeListOf(PLACES));
   if (!checked.ok) throw new Refused(400, { problems: checked.problems });
+  if (checked.unclear !== undefined && !placeConfirmed) {
+    const details = { unclear: checked.unclear };
+    throw new Refused(409, { refusal: { reason: 'confirm-place', details } });
+  }
   const { person } = of;
   const mustAgreeAgain = person.hasConsent;
   const isMove = person.details?.place !== checked.profile.place;
@@ -64,31 +64,38 @@ export const peopleAnswers: Answers<
   places: () => PLACES,
 
   people: ({ world }) => ({
-    people: [...world.people.values()].map(
-      ({ person: { id, displayName, mayDo, setUp, hasConsent, needsYou } }) => ({
+    people: [...world.people.values()]
+      .filter(({ isDamaged }) => isDamaged !== true)
+      .map(({ person: { id, displayName, mayDo, setUp, hasConsent, givenFor, needsYou } }) => ({
         id,
         displayName,
         mayDo,
         setUp,
         hasConsent,
+        givenFor,
         needsYou,
-      }),
-    ),
-    unreadable: [],
+      })),
+    unreadable: [...world.people].filter(([, of]) => of.isDamaged === true).map(([id]) => id),
   }),
 
   addPerson: ({ world, asks: { body } }) => {
     const of = newPerson(world.newId('person'), body.displayName);
-    const saved = saveDetails(of, body.details);
+    const saved = saveDetails(of, body.details, body.placeConfirmed);
     world.people.set(of.person.id, of);
     return saved;
   },
 
-  person: ({ of }) => of.person,
+  person: ({ of }) => {
+    if (of.isDamaged === true) throw refuse('unreadable');
+    return of.person;
+  },
 
   saveDetails: ({ of, asks: { body } }) => {
-    if (body.basedOn !== of.person.detailsVersion) throw refuse('changed-since');
-    return saveDetails(of, body.details);
+    const version = of.isDamaged === true ? 0 : of.person.detailsVersion;
+    if (body.basedOn !== version) throw refuse('changed-since');
+    const saved = saveDetails(of, body.details, body.placeConfirmed);
+    of.isDamaged = false;
+    return saved;
   },
 
   saveChoices: ({ of, asks: { body } }) => {
@@ -114,15 +121,17 @@ export const peopleAnswers: Answers<
     return { person, mustAgreeAgain: false, backToFewest: [] };
   },
 
-  consentWording: () => WORDING,
+  consentWording: ({ asks: { query } }) => CONSENT_WORDINGS[query?.givenFor ?? 'self'],
 
   agree: ({ world, of, asks: { body } }) => {
-    if (body.wordingId !== WORDING.id) throw refuse('wording-changed');
     if (body.basedOn !== of.person.detailsVersion) throw refuse('changed-since');
     const { givenFor } = body;
-    const consent = { givenBy: world.displayName, givenAt: NOW, givenFor, wording: WORDING.text };
+    const newest = CONSENT_WORDINGS[givenFor];
+    if (body.wordingId !== newest.id) throw refuse('wording-changed');
+    const wording = wordingAsText(newest);
+    const consent = { givenBy: world.displayName, givenAt: NOW, givenFor, wording };
     of.consents = [{ ...consent, takenBack: undefined }, ...of.consents];
-    of.person.hasConsent = true;
+    Object.assign(of.person, { hasConsent: true, givenFor });
     if (of.person.setUp === 'consent') of.person.setUp = 'mailbox';
     return of.person;
   },

@@ -20,7 +20,7 @@ describe('[pretend-server] the build for users', () => {
     );
     expect(Object.keys(app).length).toBeGreaterThan(10);
     for (const [name, code] of Object.entries(app)) {
-      expect(code, name).not.toMatch(/(from|import\(?) ?['"][^'"]*pretend|pretend\.html/);
+      expect(code, name).not.toMatch(/(from|import\(?) ?['"][^'"]*pretend|pretend[\w-]*\.html/);
     }
   });
 });

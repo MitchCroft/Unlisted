@@ -224,6 +224,124 @@
   display: none;
 }
 
+/* A page with several parts to fill in, and what comes out of it */
+.ui-steps {
+  display: grid;
+  flex: 1;
+  grid-template: minmax(0, 1fr) / 254px minmax(0, 1.12fr) minmax(0, 1fr);
+  min-height: 0;
+}
+.ui-steps ol {
+  display: grid;
+  gap: 2px;
+}
+.ui-step {
+  display: flex;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius) 0 0 var(--radius);
+  text-decoration: none;
+}
+.ui-step:hover {
+  background: var(--colour-soft);
+}
+.ui-step:focus-visible {
+  outline-offset: -3px;
+}
+.ui-step[aria-current] {
+  background: var(--colour-page);
+  font-weight: 650;
+}
+.ui-step > i {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--colour-field);
+  border-radius: 50%;
+  font-size: 0.8438rem;
+  font-style: normal;
+}
+.ui-step > .ui-step-done {
+  border-color: var(--colour-accent);
+  background: var(--colour-accent);
+  color: var(--colour-page);
+}
+.ui-step > i > .ui-icon {
+  width: 16px;
+  height: 16px;
+}
+.ui-step > span {
+  padding-top: 1px;
+}
+.ui-step small {
+  display: block;
+  color: var(--colour-text-quiet);
+  font-size: 0.8438rem;
+  font-weight: 400;
+}
+.ui-steps-foot {
+  margin-top: auto;
+  padding: 14px 12px 4px 10px;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+}
+.ui-steps-count {
+  color: var(--colour-text-quiet);
+}
+.ui-steps > main {
+  overflow: auto;
+  box-shadow: inset -1px 0 var(--colour-rule);
+}
+.ui-steps > main > div {
+  max-width: 610px;
+  margin: auto;
+  padding: 30px 32px 80px;
+}
+.ui-steps .ui-title :is(h1, h2) {
+  font-size: var(--text-title-large);
+}
+.ui-steps .ui-title p,
+.ui-step-lead {
+  margin-top: 5px;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-large);
+}
+.ui-steps .ui-title + a {
+  display: inline-block;
+  margin-top: 10px;
+}
+.ui-step-part {
+  margin-top: 34px;
+  padding-top: 20px;
+  border-top: 1px solid var(--colour-rule);
+}
+.ui-step-part > :is(h2, h3) {
+  display: flex;
+  gap: 10px;
+  font-size: 1.3125rem;
+  font-weight: 680;
+  letter-spacing: -0.012em;
+  scroll-margin-top: 20px;
+}
+.ui-step-part > :is(h2, h3) > span {
+  color: var(--colour-text-quiet);
+  font-weight: 500;
+}
+.ui-steps .ui-pane-inside {
+  max-width: 560px;
+  padding-inline: clamp(18px, 2.4vw, 44px);
+}
+.ui-beside-title {
+  margin-bottom: 14px;
+  font-size: 1.0625rem;
+}
+.ui-sheet + p {
+  margin-top: 14px;
+  color: var(--colour-text-quiet);
+}
+
 /* Before somebody is signed in */
 .ui-door {
   display: grid;
@@ -257,6 +375,20 @@
 @media (max-width: 1080px) {
   .ui-frame {
     grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  }
+  .ui-steps {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+  .ui-steps > .ui-top {
+    grid-column: 1 / -1;
+    min-height: 50px;
+  }
+  .ui-steps-count {
+    margin-left: auto;
+  }
+  /* What it shows is beside the page. */
+  .ui-steps > .ui-top > .ui-button {
+    display: none;
   }
   .ui-side {
     display: none;
@@ -365,6 +497,33 @@
   }
   .ui-list {
     box-shadow: none;
+  }
+  .ui-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ui-steps > .ui-top > .ui-brand b {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .ui-steps > .ui-top > .ui-button {
+    display: inline-flex;
+    min-height: 32px;
+  }
+  .ui-steps-count {
+    flex: 1;
+    margin-left: 0;
+  }
+  .ui-steps > main {
+    box-shadow: none;
+  }
+  .ui-steps > main > div {
+    padding: 20px 16px 50px;
+  }
+  .ui-steps .ui-title :is(h1, h2) {
+    font-size: 1.6875rem;
+  }
+  .ui-steps .ui-pane-inside {
+    padding-inline: 16px;
   }
   .ui-list > :not(.ui-group, .ui-rows) {
     margin-inline: 16px;

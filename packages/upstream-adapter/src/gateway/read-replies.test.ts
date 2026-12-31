@@ -244,11 +244,9 @@ describe('[mail-contract] a read that is cut off after upstream saved', () => {
     expect((await read(answered)).unconfirmed).toEqual([{ ref: SENT }]);
   });
 
-  it('gives a result also when no record can be read since', async () => {
+  it('gives a result also when the record cannot be read since', async () => {
     const upstream = inbox((_args, { home }) => {
       writeFileSync(join(home, 'state.json'), '{"marker":');
-      // The one from before the check, which the app would put back.
-      writeFileSync(`${home}.before-check`, '{"marker":');
       return { ok: true, value: { replies: [{ ref: SENT, kind: 'done' }] } };
     });
     expect(await read(upstream)).toEqual({

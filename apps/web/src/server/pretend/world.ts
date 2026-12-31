@@ -6,6 +6,7 @@ import type {
   MessageAnswer,
   NamedLetter,
   PersonAnswer,
+  PlaceAnswer,
   PlacesAnswer,
   ReplyAnswer,
   RequestAnswer,
@@ -29,6 +30,8 @@ type Changeable<T> = { -readonly [K in keyof T]: T[K] };
 /** What the pretend server knows of one person. */
 export interface PersonWorld {
   person: Changeable<PersonAnswer>;
+  /** What is stored of them cannot be read, until their details are entered again. */
+  isDamaged?: boolean;
   consents: readonly ConsentAnswer[];
   mailbox: MailboxAnswer;
   /** Goes up whenever the list of letters is another one. */
@@ -199,6 +202,7 @@ const zoe = (): PersonWorld => ({
     mayDo: 'everything',
     setUp: 'none',
     hasConsent: true,
+    givenFor: 'self',
     needsYou: 7,
     details: {
       name: 'Zoe Example',
@@ -260,6 +264,7 @@ export function newPerson(id: string, displayName: string): PersonWorld {
       mayDo: 'everything',
       setUp: 'details',
       hasConsent: false,
+      givenFor: undefined,
       needsYou: 0,
       details: undefined,
       detailsVersion: 0,
@@ -323,34 +328,80 @@ export const nameOf = ({ ref, followUp, company: name }: NamedLetter): NamedLett
   ...(followUp === undefined ? {} : { followUp }),
 });
 
+const place = (
+  name: string,
+  countries: readonly string[] | 'any',
+  more: Partial<PlaceAnswer> = {},
+): PlaceAnswer => ({
+  place: name.toLowerCase().replaceAll(' ', '_'),
+  name,
+  countries,
+  hasLetters: true,
+  law: undefined,
+  reminderAfterDays: 30,
+  localCompanies: { byEmail: 0, byForm: 0 },
+  companies: { peopleSearch: 12, all: 90, allWithWorkContacts: 98 },
+  ...more,
+});
+
+/** One of each kind: a country, a country with several laws, one whose law has not started, and one without letters. */
 export const PLACES: PlacesAnswer = {
   places: [
-    {
+    place('United Kingdom', ['GB'], {
       place: 'uk',
-      name: 'United Kingdom',
-      countries: ['GB'],
-      hasLetters: true,
       law: { name: 'UK GDPR', regulator: 'the ICO', complain: 'Write to the ICO.' },
-      reminderAfterDays: 30,
       localCompanies: { byEmail: 4, byForm: 1 },
-      companies: { peopleSearch: 12, all: 90, allWithWorkContacts: 98 },
-    },
-    {
-      place: 'china',
-      name: 'China',
-      countries: ['CN'],
+    }),
+    place('China', ['CN'], {
       hasLetters: false,
-      law: undefined,
-      reminderAfterDays: 30,
-      localCompanies: { byEmail: 0, byForm: 0 },
       companies: { peopleSearch: 0, all: 0, allWithWorkContacts: 0 },
-    },
+    }),
+    place('Australia', ['AU'], {
+      law: {
+        name: 'Privacy Act 1988 direct marketing opt-out and destruction request',
+        regulator: 'the Office of the Australian Information Commissioner (OAIC)',
+        complain: 'Complain to the company first.',
+      },
+      localCompanies: { byEmail: 8, byForm: 4 },
+      companies: { peopleSearch: 41, all: 719, allWithWorkContacts: 725 },
+    }),
+    place('Paraguay', ['PY'], { localCompanies: { byEmail: 0, byForm: 1 } }),
+    place('Texas', ['US'], {
+      law: {
+        name: 'Texas Business and Commerce Code chapter 541',
+        regulator: 'the Texas Attorney General',
+        complain: 'Write to the Attorney General.',
+      },
+      reminderAfterDays: 45,
+      localCompanies: { byEmail: 7, byForm: 20 },
+    }),
+    place('Another US state', ['US'], {
+      place: 'us_other',
+      law: {
+        name: 'State privacy law',
+        regulator: 'your state attorney general',
+        complain: 'Write to them.',
+      },
+      reminderAfterDays: 45,
+    }),
+    place('Anywhere else', 'any', {
+      place: 'other',
+      law: { name: 'Deletion request', regulator: null, complain: 'Nobody takes complaints.' },
+    }),
   ],
   countries: [
     { code: 'GB', name: 'United Kingdom', otherNames: ['uk'] },
     { code: 'CN', name: 'China', otherNames: [] },
+    { code: 'AU', name: 'Australia', otherNames: [] },
+    { code: 'PY', name: 'Paraguay', otherNames: [] },
+    { code: 'US', name: 'United States', otherNames: ['usa'] },
+    { code: 'KE', name: 'Kenya', otherNames: [] },
   ],
-  regions: [],
+  regions: [
+    { country: 'US', code: 'TX', name: 'Texas', place: 'texas' },
+    { country: 'US', code: 'FL', name: 'Florida', place: 'us_other' },
+    { country: 'US', code: 'OH', name: 'Ohio', place: 'us_other' },
+  ],
 };
 
 const messages = (): readonly MessageAnswer[] =>
@@ -388,6 +439,7 @@ const channels = (): readonly ChannelAnswer[] => [
 export class World {
   signedIn = true;
   needsFirstAdmin = false;
+  accountId = 'account-1';
   displayName = 'Zoe';
   readonly people = new Map([
     [ZOE, zoe()],

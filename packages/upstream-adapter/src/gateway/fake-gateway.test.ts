@@ -170,12 +170,6 @@ async function createHarness(): Promise<FakeHarness> {
     brokerWrites: (kind, ref) => {
       gateway.receive(person, { ref, kind });
     },
-    brokerSpoilsRecord: () => {
-      gateway.mailProblem = 'record-put-back';
-      return Promise.resolve(() => {
-        gateway.mailProblem = undefined;
-      });
-    },
   };
 }
 
