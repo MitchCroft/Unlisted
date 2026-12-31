@@ -11,7 +11,7 @@ import { isRecord, isString, isStrings, own, type JsonRecord } from '../state/js
 import { unexpected } from './decisions-refusal.js';
 import { toReply } from './decisions-replies.js';
 import { requireRecord } from './decisions-upstream.js';
-import { isBusy, MailStop, readingFailure } from './failures.js';
+import { MailStop, readingFailure, savedNothing } from './failures.js';
 import type { PersonJob } from './job.js';
 import { beginWithMail, confirm, isToldToStop, MailLog } from './mail-job.js';
 import { copyRecord, settleCopy, type Settled } from './record-copy.js';
@@ -69,7 +69,7 @@ export async function readReplies(
       };
       const options = { timeoutMs: TIME_LIMIT_MS, onStart, hasCopy: true };
       const result = await upstream.callTool(TOOL, {}, options);
-      if (isBusy(result)) begun.maySave = false;
+      if (savedNothing(result)) begun.maySave = false;
       if (!result.ok) throw new MailStop(readingFailure(result.reason));
       return toAnswer(result.value);
     });

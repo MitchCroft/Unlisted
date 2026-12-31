@@ -424,12 +424,17 @@ describe('[failure-contract] something else that saves the record during a mailb
     expect(readFileSync(copyOf(scripted), 'utf8')).toBe(before);
   });
 
-  it('is there for sure when the check says so, and the check has saved nothing itself', async () => {
+  // The check did not get as far as to save. So the one save in the folder is not from it.
+  it.each([
+    ['busy', 'Another run of this tool is still working (a scheduled "auto"). Nothing changed.'],
+    ['server-unreachable', 'It failed: [Errno 111] Connection refused'],
+    ['bad-certificate', 'Could not verify the mail server certificate for marker.'],
+    ['wrong-password', 'Your mailbox said no (LOGIN failed.). It wants an app password, and more'],
+  ])('was there for sure when the check itself ended with %s', async (stopped, words) => {
     const runs = new RecordingRuns();
-    const busy = 'Another run of this tool is still working (a scheduled "auto"). Nothing changed.';
-    const scripted = checkThat(cutShort, says(busy), {}, runs);
+    const scripted = checkThat(cutShort, says(words), {}, runs);
     const before = bytesOf(scripted);
-    expect(await read(scripted)).toEqual({ ...NOTHING_READ, stopped: 'busy' });
+    expect(await read(scripted)).toEqual({ ...NOTHING_READ, stopped });
     expect(runs.events.at(-1)).toMatchObject({ error: { problem: 'unreadable-record' } });
     expect(bytesOf(scripted)).not.toBe(before);
     // The copy is worth nothing then, and nobody may take it for one that is.
@@ -509,6 +514,21 @@ describe('[failure-contract] a folder that somebody changes during a mailbox che
     await failureOf(scripted.gateway.listForms(person, NEVER_STOPS));
     expect(bytesOf(scripted)).toBe(before);
     expect(beside(scripted)).toEqual([]);
+  });
+});
+
+describe('[failure-contract] a folder that is not safe any more after a mailbox check', () => {
+  it('gets nothing put into it', async () => {
+    const scripted = checkThat((self) => {
+      cutShort(self);
+      const affects = 'this-person';
+      self.folderProblem = new PersonFolderError('unsafe', 'The folder is a link', affects);
+    });
+    const before = bytesOf(scripted);
+    expect(await read(scripted)).toMatchObject({ stopped: 'interrupted' });
+    expect(bytesOf(scripted)).not.toBe(before);
+    expect(readFileSync(copyOf(scripted), 'utf8')).toBe(before);
+    expect(problems(scripted)).toMatchObject([{ fields: { failure: 'unsafe' } }]);
   });
 });
 

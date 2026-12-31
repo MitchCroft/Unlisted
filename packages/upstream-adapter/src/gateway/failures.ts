@@ -158,9 +158,20 @@ const READING: readonly Row[] = [
   [NO_ROOM, 'disk-full', DISK],
 ];
 
-/** Upstream waited for another run of it, and did nothing. */
-export const isBusy = (result: ToolResult): boolean =>
-  !result.ok && readingFailure(result.reason).stopped === 'busy';
+/** With each of these, upstream ends while it still waits for the folder or for the mailbox. */
+const BEFORE_IT_SAVES: ReadonlySet<MailProblem> = new Set([
+  'busy',
+  'bad-certificate',
+  'server-unreachable',
+  'wrong-password',
+]);
+
+/**
+ * Whether `fdb_check_inbox` ended before it saved, for sure. It saves once, after all mail. Any other
+ * failure can also come after that, for example from a page that it writes then.
+ */
+export const savedNothing = (result: ToolResult): boolean =>
+  !result.ok && BEFORE_IT_SAVES.has(readingFailure(result.reason).stopped);
 
 /** What it means that `fdb_check_inbox` did not get to the end. */
 export function readingFailure(reason: string): MailFailure {

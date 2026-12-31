@@ -1,6 +1,6 @@
 import type { UpstreamRecord, UpstreamRuns } from '@unlisted/core';
 import type { CallOptions, McpSession, ToolArguments, ToolResult } from '../mcp/index.js';
-import { isBusy } from './failures.js';
+import { savedNothing } from './failures.js';
 import type { OpenedFolder } from './job.js';
 import { readOwnRecord, readRecord } from './read-record.js';
 
@@ -55,7 +55,7 @@ export class WatchedCalls {
         options?.onStart?.();
         const result = await session.callTool(name, args, options);
         // Then whatever is in the folder now is not from this call.
-        if (isBusy(result)) underway.mayCopyCount = false;
+        if (savedNothing(result)) underway.mayCopyCount = false;
         await this.callEnded(underway);
         return result;
       },
