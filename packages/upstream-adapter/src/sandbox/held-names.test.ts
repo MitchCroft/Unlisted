@@ -1,8 +1,11 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { sandboxedCommand } from './command.js';
+import { runToEnd, type Ended } from './run-to-end.js';
 import { sandboxOnThisMachine } from './sandbox-for-tests.test-helper.js';
-import { runToEnd, Workplace, type Ended } from './sandbox-runs.test-helper.js';
 
 const machine = await sandboxOnThisMachine();
 
@@ -28,6 +31,35 @@ async function listen(address: string, port = 0): Promise<{ port: number; visits
   return { port: (server.address() as AddressInfo).port, visits: () => visits };
 }
 
+/** Runs a script through the launcher, as a job in a folder of its own. */
+function run(
+  script: string,
+  ports: readonly number[],
+  environment: Readonly<Record<string, string>>,
+): Promise<Ended> {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-held-names-')));
+  onTestFinished(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+  const [home, readable] = [join(root, 'own'), join(root, 'readable')];
+  mkdirSync(home, { mode: 0o700 });
+  mkdirSync(readable);
+  const name = join(readable, 'script.py');
+  writeFileSync(name, script);
+  const command = sandboxedCommand({
+    python: machine?.python ?? '',
+    run: { kind: 'script', name, arguments: [] },
+    readable: [readable],
+    ports,
+    acceptWeaker: machine?.landlock === 0,
+  });
+  return runToEnd(command, {
+    folder: home,
+    environment: { FDB_HOME: home, ...environment },
+    timeoutMs: 30_000,
+  });
+}
+
 /** Tries one line of Python, and prints how it ended. `name`, `port` and `other` are there for it. */
 const attempt = (line: string): string => `
 import http.client, imaplib, json, os, smtplib, socket, sys, urllib.request
@@ -43,30 +75,6 @@ describe.skipIf(machine === undefined)(
   '[outbound-urls] a job goes only to the address of a mail server that the app has checked',
   { timeout: 30_000 },
   () => {
-    let place: Workplace;
-    beforeEach(() => {
-      place = new Workplace();
-    });
-    afterEach(() => {
-      place.remove();
-    });
-
-    const run = (
-      script: string,
-      ports: readonly number[],
-      environment: Readonly<Record<string, string>>,
-    ): Promise<Ended> =>
-      runToEnd(
-        sandboxedCommand({
-          python: machine?.python ?? '',
-          run: { kind: 'script', name: place.script(script), arguments: [] },
-          readable: [place.readable],
-          ports,
-          acceptWeaker: machine?.landlock === 0,
-        }),
-        { FDB_HOME: place.own, ...environment },
-      );
-
     const serverAt = (port: number, host = 'localhost') => ({
       FDB_SMTP_HOST: host,
       FDB_SMTP_PORT: String(port),
@@ -182,24 +190,9 @@ print(socket.getaddrinfo('localhost', 443, type=socket.SOCK_STREAM)[0][4][1])`;
 
 describe.skipIf(machine === undefined)('[isolation-rule-5] a job without a mail server', () => {
   it('connects as before', async () => {
-    const place = new Workplace();
-    onTestFinished(() => {
-      place.remove();
-    });
     const real = await listen(REAL);
-    const name = place.script(
-      `import socket; socket.create_connection(('localhost', ${String(real.port)})).close()`,
-    );
-    const { code } = await runToEnd(
-      sandboxedCommand({
-        python: machine?.python ?? '',
-        run: { kind: 'script', name, arguments: [] },
-        readable: [place.readable],
-        ports: [real.port],
-        acceptWeaker: machine?.landlock === 0,
-      }),
-      { FDB_HOME: place.own },
-    );
+    const line = `socket.create_connection(('localhost', ${String(real.port)})).close()`;
+    const { code } = await run(`import socket; ${line}`, [real.port], {});
     expect({ code, visits: real.visits() }).toEqual({ code: 0, visits: 1 });
   });
 });
