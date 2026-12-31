@@ -258,10 +258,17 @@ describe('[audit-trail] what Postgres says', () => {
   });
 
   it('names the step of the upgrade that its user may not do, and not a remark in it', async () => {
-    await withTempFolder(async (older) => {
-      await cp(migrationsFolderFor('postgres'), older, { recursive: true });
+    await withTempFolder(async (folder) => {
       const before = shipped.findIndex(({ tag }) => tag.endsWith('audit_event_not_changed'));
-      await keepFirstMigrations(older, before);
+      // Up to this step and no further: a later one that makes a table is refused before anything runs.
+      const [older, newer] = [join(folder, 'older'), join(folder, 'newer')];
+      for (const [each, count] of [
+        [older, before],
+        [newer, before + 1],
+      ] as const) {
+        await cp(migrationsFolderFor('postgres'), each, { recursive: true });
+        await keepFirstMigrations(each, count);
+      }
       const client = await emptyPostgres();
       const [{ name = '' } = {}] = (
         await client.query<{ name?: string }>('select current_database() as name')
@@ -279,7 +286,8 @@ describe('[audit-trail] what Postgres says', () => {
           REVOKE CREATE ON SCHEMA public FROM ordinary;
           SET ROLE ordinary;
         `);
-        const start = preparePostgres(connectPglite(client), { ...APP, backup });
+        const options = { ...APP, backup, migrationsFolder: newer };
+        const start = preparePostgres(connectPglite(client), options);
         await expect(start).rejects.toMatchObject(
           ownWords('START-18', 'It was refused at: CREATE FUNCTION audit_event_not_changed()'),
         );
