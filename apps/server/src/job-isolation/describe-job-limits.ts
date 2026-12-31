@@ -64,7 +64,8 @@ export function describeJobLimits(limits: JobLimits, setting: JobIsolation): Job
           'everything that Unlisted can, such as the folders of all people and a SQLite database, ' +
           'and connect to any computer' +
           (limits.isKeyOpen
-            ? '. It can also read SECRET_KEY, and with it the saved passwords of all mailboxes'
+            ? '. It can also read SECRET_KEY, and with it the saved passwords of all mailboxes. The ' +
+              'container of Unlisted closes that way to the key, if it is started with its compose file'
             : ''),
       };
     case 'none':

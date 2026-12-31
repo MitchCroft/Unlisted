@@ -1,0 +1,42 @@
+name: Image
+
+# Builds the container image and tries it with the compose files that people use: docker/smoke-test.sh says
+# what is tried. Only for pull requests that change what the image is made of or how it starts, because it
+# takes about 10 minutes. It publishes nothing. Releases will use the same script (#31).
+# Keep it out of the required checks: GitHub would wait for it on every other pull request too.
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .env.example
+      - docker-compose*.yml
+      - docker/**
+      - docs/install.md
+      - .github/workflows/image.yml
+      # What goes in: the packages, the pinned release of the tool, and the changes of the database.
+      - '**/package.json'
+      - package-lock.json
+      - upstream.lock.json
+      - packages/db/migrations/**
+      # The parts of the server that depend on where it runs.
+      - apps/server/src/*.ts
+      - apps/server/src/data-folder/**
+      - apps/server/src/job-isolation/**
+      - packages/upstream-adapter/src/sandbox/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      # By its commit and not by a version, which somebody could move to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image and try it
+        run: docker/smoke-test.sh
