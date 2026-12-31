@@ -11,7 +11,9 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
 import { compose, type Adapters, type Container } from './compose.js';
 import { parseAddress } from './config-addresses.js';
-import type { AppConfig } from './config.js';
+import type { AppConfig, JobIsolation } from './config.js';
+import { describeJobLimits } from './job-isolation/describe-job-limits.js';
+import type { JobLimits } from './job-isolation/find-job-limits.js';
 import { whatWentWrong } from './what-went-wrong.js';
 
 /** The parts of an open database that the server uses. */
@@ -24,6 +26,8 @@ export interface ServerParts extends Omit<Adapters, 'accessRepository'> {
   /** Recorded in the database with each migration. */
   readonly appVersion: string;
   readonly openDatabase: (options: DatabaseOptions) => Promise<OpenDatabase>;
+  /** Finds out what limits the jobs on this system. It never fails, and takes about a minute at most. */
+  readonly findJobLimits: (setting: JobIsolation) => Promise<JobLimits>;
   /** Tests use shorter times. */
   readonly stopLimits?: StopLimits;
 }
@@ -48,7 +52,7 @@ export interface RunningServer {
 
 /** Opens the database, then answers requests. If any step fails, nothing is left open. */
 export async function startServer(config: AppConfig, parts: ServerParts): Promise<RunningServer> {
-  const { openDatabase, appVersion, stopLimits = STOP_LIMITS, ...adapters } = parts;
+  const { openDatabase, findJobLimits, appVersion, stopLimits = STOP_LIMITS, ...adapters } = parts;
   const { clock, logger } = adapters;
   // Said beforehand, because waiting for a SQLite file blocks the process, timers included.
   logger.info(
@@ -65,6 +69,8 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     throw whyUnavailable(error);
   });
   try {
+    // Without limits the server starts all the same, so that everybody can still read what is there.
+    logJobLimits(await findJobLimits(config.jobIsolation), config.jobIsolation, logger);
     const container = compose(config, { ...adapters, accessRepository: database.accessRepository });
     const app = buildApp(container);
     const address = await app
@@ -100,6 +106,18 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     });
     throw error;
   }
+}
+
+function logJobLimits(limits: JobLimits, setting: JobIsolation, logger: Logger): void {
+  const { level, message, reason, problemCode } = describeJobLimits(limits, setting);
+  if (problemCode === undefined) {
+    logger[level](message);
+    return;
+  }
+  logger[level](`${message}. The troubleshooting page says more, under ${problemCode}`, {
+    ...(reason === undefined ? {} : { reason }),
+    problemCode,
+  });
 }
 
 /** In words, because the log holds no addresses. */
