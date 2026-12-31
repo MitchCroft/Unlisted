@@ -1,0 +1,62 @@
+# Unlisted on one computer. The steps are in docs/install.md.
+#
+# What you may want to change goes into a file called .env beside this one: .env.example has all of it.
+# Behind a reverse proxy, or with Postgres, add the other file for it there (COMPOSE_FILE).
+
+# The name of the volume begins with this. With another name, the app starts with an empty one.
+name: unlisted
+
+services:
+  unlisted:
+    image: ${UNLISTED_IMAGE:?There is no release yet. docs/install.md says how to build the image}
+    # After a crash the app ends, and this starts it again.
+    restart: unless-stopped
+    # A stop takes 8 seconds at most: the app waits for the jobs and writes down how they ended.
+    stop_grace_period: 15s
+
+    # Only this computer can open the app. For your home network, put the address that this computer has
+    # there into UNLISTED_ADDRESS, and an https address into UNLISTED_URL.
+    ports:
+      - ${UNLISTED_ADDRESS:-127.0.0.1}:${UNLISTED_PORT:-3000}:3000
+
+    environment:
+      # The address that people open.
+      BASE_URL: ${UNLISTED_URL:-http://localhost:${UNLISTED_PORT:-3000}}
+      # A reverse proxy whose word about the address of a visitor counts. Nobody, if it is empty.
+      TRUSTED_PROXIES: ${UNLISTED_TRUSTED_PROXIES:-}
+      SECRET_KEY_FILE: /run/secrets/unlisted_key
+      LOG_LEVEL: ${UNLISTED_LOG_LEVEL:-info}
+      TZ: ${UNLISTED_TIME_ZONE:-Etc/UTC}
+
+      # Only for a home network without https, where you trust everybody. Others in the network can then
+      # read the passwords that people type, and take over the app in their name. Each start says so in the
+      # log (START-26). Without it, the app does not start with an http address other than localhost.
+      # ALLOW_HTTP_SIGN_IN: 'true'
+
+      # Only for a system that cannot limit what a job reads. It needs other changes too, and gives up a
+      # large part of the protection: read JOB-03 and START-23 in docs/wiki/troubleshooting.md before.
+      # JOB_ISOLATION: weaker
+
+    secrets:
+      - unlisted_key
+    volumes:
+      - data:/data
+
+    # What the app may do in its container: write to /data and /tmp, and nothing that needs special rights.
+    # It needs no more, so please leave these as they are.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+secrets:
+  # The key for the stored passwords. Keep a copy in another place than the backups of the data.
+  unlisted_key:
+    file: ./unlisted_key.txt
+
+volumes:
+  # Everything that the app knows. On a disk of this computer, not on a network share.
+  data:

@@ -15,6 +15,8 @@ import { coverEverybody, parseRange, type AddressRange } from './config-addresse
 export interface AppConfig {
   /** The address that people open: scheme, host name and port, without a slash at the end. */
   readonly baseUrl: string;
+  /** Whether this is the app in its container image, which is the only place that sets the variable. */
+  readonly isContainer: boolean;
   readonly dataRoot: string;
   readonly masterKey: Buffer;
   readonly databaseUrl: string;
@@ -78,6 +80,7 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
   const baseUrl = parseBaseUrl(required(env, 'BASE_URL'));
   return {
     baseUrl,
+    isContainer: optional(env, 'UNLISTED_CONTAINER') !== undefined,
     dataRoot: required(env, 'DATA_ROOT'),
     masterKey,
     // Set but empty stays empty, so the start fails instead of quietly using a new, empty database.

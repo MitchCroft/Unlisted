@@ -2,7 +2,7 @@
 
 When Unlisted meets a problem that you can do something about, it gives a short code, such as `START-07`. Search this page for the code. Each entry says what it means, how to check and how to fix it.
 
-There is no released version yet. This page grows with the app, and not every problem has an entry so far. Nobody has tried the advice about containers in a real container yet, because there is no image to try it with.
+There is no released version yet. This page grows with the app, and not every problem has an entry so far. The commands for containers are for the compose file of Unlisted, where the service is called `unlisted` ([how to install it](../install.md)). Most of them were tried without a container only, or in no real one yet ([#388](https://github.com/MitchCroft/Unlisted/issues/388)).
 
 ## Find the code
 
@@ -389,10 +389,10 @@ cat /sys/kernel/security/lsm
 To ask again without starting Unlisted, run this in its folder:
 
 ```sh
-npx tsx apps/server/src/job-isolation/cli.ts
+docker compose run --rm --no-deps unlisted apps/server/src/job-isolation/cli.ts
 ```
 
-It answers with yes or no, in the same words as the log. Run it where Unlisted runs: if that is a container, the settings of the container count too.
+It answers with yes or no, in the same words as the log. If Unlisted runs without a container, the command is `npx tsx apps/server/src/job-isolation/cli.ts`.
 
 **How to fix it.** It depends on `reason`:
 
@@ -468,8 +468,10 @@ So weaker protection is reasonable for a household in which everybody trusts eac
 **How to check.** `reason` says what this system lacks. JOB-01 says how to see it for yourself. This shows whether weaker protection would help on a system, and changes nothing:
 
 ```sh
-JOB_ISOLATION=weaker npx tsx apps/server/src/job-isolation/cli.ts
+docker compose run --rm --no-deps --env JOB_ISOLATION=weaker unlisted apps/server/src/job-isolation/cli.ts
 ```
+
+Without a container, it is `JOB_ISOLATION=weaker npx tsx apps/server/src/job-isolation/cli.ts`.
 
 **How to fix it.** The better way is a system that has the limits. JOB-01 says how to get there. The app then uses them by itself, even if the setting is still there, and you can take it out.
 
@@ -1215,6 +1217,24 @@ Once there is an admin, take the setting out again. Nothing needs it any more.
 **How to check.** Look at both in the output of `docker compose config`. `7 days` and `1.5` do not work.
 
 **How to fix it.** Write the number of hours, such as `24` for a day, or take the setting out. Then it is 168, which is a week, and 720, which is 30 days.
+
+### START-30: The data would be lost together with the container
+
+**What it means.** This is only about the container. Everything that Unlisted knows has to be on a volume of Docker or in a folder of your computer. What is anywhere else in the container is gone after the next update. The app would then look newly installed, and could write to every company a second time. So it does not start. `reason` says which of these it is:
+
+- `The folder in DATA_ROOT is part of the container`: nothing is mounted there. The usual place is `/data`.
+- `The SQLite file in DATABASE_URL is part of the container`: the folders of the people are safe, but the database is not.
+- `is only in the memory of the computer`: a `tmpfs` is mounted there. It is empty after each stop.
+- `The system does not say which folders are mounted`: some hosts run containers on a kernel of their own that leaves this out.
+
+**How to check.** Look at the part for Unlisted in the output of `docker compose config`. Under `volumes:` there has to be one with `target: /data`. If `DATA_ROOT` is under `environment:`, it has to be the same folder, or one inside of it. The same goes for the file in `DATABASE_URL`, if it begins with `sqlite:`.
+
+**How to fix it.** It depends on what is missing:
+
+- The volume: add it to the compose file, as in the `docker-compose.yml` of Unlisted. With `docker run`, add `--volume unlisted_data:/data`.
+- `DATA_ROOT` or `DATABASE_URL` names another place: take both out. The app then uses `/data`.
+- **If Unlisted has run before,** your data is still in the old place. Use the same volume or folder as then, and not a new one. `docker volume ls` shows the volumes. Another name of the project gives another volume: it is the word before `_data`.
+- The system does not say it: run Unlisted on an ordinary Linux with Docker.
 
 ## The record of a person's requests
 
