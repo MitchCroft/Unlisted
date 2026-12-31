@@ -3,20 +3,17 @@ import {
   ROUTES,
   Secret,
   type Account,
-  type AccountProblem,
   type Accounts,
   type Door,
-  type ErrorAnswer,
   type FirstAdmin,
   type FirstAdminRequest,
   type PasswordAuthProvider,
-  type Route,
   type Sessions,
-  type SignInRefusal,
   type SignInRequest,
   type WhoIsSignedIn,
 } from '@unlisted/core';
 import type { FastifyInstance, FastifyReply } from 'fastify';
+import { optionsOf, refuse } from '../http/shared-route.js';
 import type { SessionActorSource } from './session-actor-source.js';
 import type { SignInCookies } from './sign-in-cookies.js';
 
@@ -29,18 +26,6 @@ export interface SignInRoutesDependencies {
   readonly signInCookies: SignInCookies;
   readonly sessionActors: Pick<SessionActorSource, 'pageTokenOf'>;
 }
-
-/** Strangers can send to these, and nobody types that much. */
-const bodyLimit = 16 * 1024;
-
-/** The address, who may call it and what goes in, from the one list that the pages of the app use as well. */
-const optionsOf = ({ method, url, access, body }: Route) => ({
-  method,
-  url,
-  config: { access },
-  bodyLimit,
-  ...(body === undefined ? {} : { schema: { body: body.schema } }),
-});
 
 const NO_DETAILS = {} as const;
 const WRONG_LOGIN = {
@@ -169,25 +154,6 @@ export function installSignInRoutes(
     const { id, displayName, email, role } = account;
     return { id, displayName, email, role };
   }
-}
-
-const NAMES = {
-  400: 'Bad Request',
-  401: 'Unauthorized',
-  403: 'Forbidden',
-  409: 'Conflict',
-  429: 'Too Many Requests',
-} as const;
-
-type Refusal = {
-  readonly statusCode: keyof typeof NAMES;
-  readonly message: string;
-  readonly problems?: readonly AccountProblem[];
-} & (SignInRefusal | { readonly reason?: undefined });
-
-function refuse(reply: FastifyReply, { statusCode, ...rest }: Refusal): FastifyReply {
-  const answer: ErrorAnswer = { statusCode, error: NAMES[statusCode], ...rest };
-  return reply.code(statusCode).send(answer);
 }
 
 /** The same for everybody, also for an address that nobody has. */

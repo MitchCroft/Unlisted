@@ -1,4 +1,5 @@
 import {
+  FakeAuditRepository,
   FakePersonFolders,
   FakePersonRepository,
   FakeClock,
@@ -15,7 +16,10 @@ import { People, type PersonResult } from './people.js';
 import type { Person } from './person.js';
 import { PLACES, SequentialUuids, ZOE } from './test-support.js';
 
-const owner = { accountId: asAccountId('account-owner'), role: 'user' } as const;
+const owner = {
+  accountId: asAccountId('acc00000-0000-4000-8000-000000000001'),
+  role: 'user',
+} as const;
 
 function personOf(result: PersonResult): Person {
   if (!result.ok) throw new Error(`Refused: ${result.reason}`);
@@ -31,6 +35,7 @@ describe('[job-cycle] whatToPrepare', () => {
       repository,
       access: new AccessService(repository),
       folders,
+      audit: new FakeAuditRepository(new FakeClock()),
       places: PLACES,
       clock: new FakeClock(),
       ids: new SequentialUuids(),

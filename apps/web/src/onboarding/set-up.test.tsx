@@ -152,6 +152,46 @@ describe('[consent] test 17: what somebody agrees to', () => {
     expect(outcome()).toBe('Saved, with your agreement.');
   });
 
+  describe('when somebody agreed to an older text than the one of now', () => {
+    const OLDER = 'There is a newer text since you agreed.';
+    const open = async () => {
+      const pretend = new PretendServer();
+      const { person } = pretend.world.of(ZOE);
+      person.wordingId = undefined;
+      return { ...(await openApp(`/people/${ZOE}/set-up`, pretend)), person };
+    };
+
+    it('shows an empty box, and what it is about', async () => {
+      await open();
+      expect(screen.getByRole('checkbox', { name: YES })).not.toBeChecked();
+      expect(document.body).toHaveTextContent(OLDER);
+      expect(document.body).not.toHaveTextContent('You changed the details since you agreed');
+      expect(step('Your agreement')).not.toHaveTextContent('Done');
+    });
+
+    it('takes a new yes without a change of the details', async () => {
+      const { changes, person } = await open();
+      await press(YES, 'checkbox');
+      await press('Save');
+      expect(changes().map(({ body }) => body)).toEqual([
+        { wordingId: 'self-1', givenFor: 'self', basedOn: 3 },
+      ]);
+      expect(person.wordingId).toBe('self-1');
+      expect(outcome()).toBe('Saved, with your agreement.');
+      expect(document.body).not.toHaveTextContent(OLDER);
+    });
+
+    it('does not take the empty box for a wish to take it back', async () => {
+      const { changes, person } = await open();
+      type(NAMES.displayName, 'Zoe');
+      await press('Save');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(changes().map(({ body }) => body)).toEqual([{ displayName: 'Zoe' }]);
+      expect(person.hasConsent).toBe(true);
+      expect(outcome()).toBe('Saved.');
+    });
+  });
+
   describe('when somebody else changes something while the page is open', () => {
     const open = async () => {
       const opened = await openApp(`/people/${ZOE}/set-up`);

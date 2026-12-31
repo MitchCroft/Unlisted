@@ -1,0 +1,100 @@
+import {
+  checkShape,
+  type Actor,
+  type AnswerOf,
+  type ErrorAnswer,
+  type FieldProblem,
+  type Meant,
+  type PersonId,
+  type ProblemCode,
+  type Refusal,
+  type Route,
+  asPersonId,
+} from '@unlisted/core';
+import type { FastifyInstance, FastifyReply } from 'fastify';
+
+/** Nobody types more than this, and strangers can send to some of the routes. */
+const bodyLimit = 16 * 1024;
+
+/** The address, who may call it and what goes in, from the one list that the pages of the app use as well. */
+export const optionsOf = ({ method, url, access, body, query }: Route) => ({
+  method,
+  url,
+  config: { access },
+  bodyLimit,
+  schema: {
+    ...(body === undefined ? {} : { body: body.schema }),
+    ...(query === undefined ? {} : { querystring: query.schema }),
+  },
+});
+
+type Of<R, Part extends 'body' | 'query'> = R extends { readonly [P in Part]: infer S }
+  ? Meant<S>
+  : undefined;
+
+/** What somebody who is signed in sent to a route. */
+export interface Asked<R extends Route> {
+  readonly actor: Actor;
+  /** For a route about nobody, nobody has this id. */
+  readonly personId: PersonId;
+  readonly body: Of<R, 'body'>;
+  readonly query: Of<R, 'query'>;
+  readonly reply: FastifyReply;
+}
+
+/** Adds a route for those who are signed in. `answer` gives the answer, or what `refuse` returns. */
+export function addRoute<R extends Route>(
+  app: FastifyInstance,
+  route: R,
+  answer: (asked: Asked<R>) => Promise<AnswerOf<R> | FastifyReply>,
+): void {
+  app.route<{ Params: { readonly personId?: string } }>({
+    ...optionsOf(route),
+    handler: (request, reply) => {
+      const { actor, params, body, query } = request;
+      // The access check has refused everybody else before this.
+      if (actor === null) throw withStatus(401);
+      return answer({
+        actor,
+        personId: asPersonId(params.personId ?? ''),
+        body: meant(route.body, body) as Of<R, 'body'>,
+        query: meant(route.query, query) as Of<R, 'query'>,
+        reply,
+      });
+    },
+  });
+}
+
+/** The framework has checked it already, by the same shape. This is what gives it its type. */
+function meant(shape: Route['body'], given: unknown): unknown {
+  if (shape === undefined) return undefined;
+  const checked = checkShape(shape, given);
+  if (!checked.ok) throw withStatus(400);
+  return checked.value;
+}
+
+/** For an answer in the words of the access check: only the status is told. */
+export const withStatus = (statusCode: 400 | 401 | 403 | 404): Error =>
+  Object.assign(new Error('Refused'), { statusCode });
+
+const NAMES = {
+  400: 'Bad Request',
+  401: 'Unauthorized',
+  403: 'Forbidden',
+  409: 'Conflict',
+  429: 'Too Many Requests',
+  503: 'Service Unavailable',
+} as const;
+
+export type HttpRefusal = {
+  readonly statusCode: keyof typeof NAMES;
+  readonly message: string;
+  readonly problems?: readonly FieldProblem[];
+  readonly problemCode?: ProblemCode;
+} & (Refusal | { readonly reason?: undefined });
+
+/** A no in the one form that all of them have. */
+export function refuse(reply: FastifyReply, { statusCode, ...rest }: HttpRefusal): FastifyReply {
+  const answer: ErrorAnswer = { statusCode, error: NAMES[statusCode], ...rest };
+  return reply.code(statusCode).send(answer);
+}

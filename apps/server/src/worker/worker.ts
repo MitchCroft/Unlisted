@@ -1,10 +1,10 @@
 import {
   describeError,
+  folderProblemCode,
   PersonFolderError,
   type Logger,
   type NewPersonFolders,
   type PersonFolders,
-  type ProblemCode,
   type ReplyKeeper,
 } from '@unlisted/core';
 import type { JobRunner } from '@unlisted/jobs';
@@ -40,7 +40,7 @@ export class Worker {
       await folders.setUp();
     } catch (error) {
       if (!(error instanceof PersonFolderError)) throw error;
-      const problemCode: ProblemCode = error.problem === 'disk' ? 'DISK-01' : 'DISK-02';
+      const problemCode = folderProblemCode(error);
       logger.error(
         'No job can start, because the folders of the people cannot be used. So no letters are ' +
           'written. Everything else works. Start the app again once that is solved. The ' +

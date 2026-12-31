@@ -1,3 +1,4 @@
+import { CONSENT_WORDINGS } from '@unlisted/core';
 import type {
   ChannelAnswer,
   ConsentAnswer,
@@ -212,6 +213,7 @@ const zoe = (): PersonWorld => ({
       place: 'uk',
     },
     detailsVersion: 3,
+    wordingId: CONSENT_WORDINGS.self.id,
     startingSet: 'people-search',
     workContacts: false,
     hasLetters: true,
@@ -268,6 +270,7 @@ export function newPerson(id: string, displayName: string): PersonWorld {
       needsYou: 0,
       details: undefined,
       detailsVersion: 0,
+      wordingId: undefined,
       startingSet: 'people-search',
       workContacts: false,
       hasLetters: true,

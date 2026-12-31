@@ -1,4 +1,4 @@
-import type { ConsentFor } from './person.js';
+import type { Consent, ConsentFor } from './person.js';
 
 /** What somebody reads before they agree. All of it is on the screen, and all of it is stored. */
 export interface ConsentWording {
@@ -76,3 +76,15 @@ export const CONSENT_WORDINGS: Readonly<Record<ConsentFor, ConsentWording>> = {
     yes: 'I agree to this for the person I look after',
   },
 };
+
+/**
+ * The id of the wording that somebody agreed to, found from the text that was stored: a consent holds no
+ * id, and none can be added to one. Undefined when it was an older text than the newest one. Then ask again.
+ */
+export function wordingIdOf({
+  givenFor,
+  wording,
+}: Pick<Consent, 'givenFor' | 'wording'>): string | undefined {
+  const newest = CONSENT_WORDINGS[givenFor];
+  return wording === wordingAsText(newest) ? newest.id : undefined;
+}

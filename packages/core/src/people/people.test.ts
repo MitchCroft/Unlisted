@@ -2,6 +2,7 @@ import {
   FakeClock,
   FakePersonFolders,
   FakePersonRepository,
+  RecordingAudit,
   RecordingLogger,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
@@ -22,15 +23,16 @@ import {
 import type { Person } from './person.js';
 import { BEN, PLACES, SequentialUuids, ZOE } from './test-support.js';
 
-const actor = (name: string, role: AccountRole = 'user'): Actor => ({
-  accountId: asAccountId(name),
+/** With an id in the form of the app's own ones, because the audit trail takes no others. */
+const actor = (digit: string, role: AccountRole = 'user'): Actor => ({
+  accountId: asAccountId(`acc00000-0000-4000-8000-00000000000${digit}`),
   role,
 });
-const owner = actor('account-owner');
-const manager = actor('account-manager');
-const viewer = actor('account-viewer');
-const stranger = actor('account-stranger');
-const admin = actor('account-admin', 'admin');
+const owner = actor('1');
+const manager = actor('2');
+const viewer = actor('3');
+const stranger = actor('4');
+const admin = actor('5', 'admin');
 const nobody = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-999999999999');
 
 const NOBODY = { people: [], unreadable: [] };
@@ -42,6 +44,7 @@ interface World {
   readonly folders: FakePersonFolders;
   readonly clock: FakeClock;
   readonly logger: RecordingLogger;
+  readonly audit: RecordingAudit;
 }
 
 async function world(ids: IdGenerator = new SequentialUuids()): Promise<World> {
@@ -49,9 +52,11 @@ async function world(ids: IdGenerator = new SequentialUuids()): Promise<World> {
   const folders = new FakePersonFolders(repository);
   const clock = new FakeClock();
   const logger = new RecordingLogger();
+  const audit = new RecordingAudit(clock);
   await folders.setUp();
   const people = new People({
     repository,
+    audit,
     access: new AccessService(repository),
     folders,
     places: PLACES,
@@ -59,7 +64,7 @@ async function world(ids: IdGenerator = new SequentialUuids()): Promise<World> {
     ids,
     logger,
   });
-  return { people, repository, folders, clock, logger };
+  return { people, repository, folders, clock, logger, audit };
 }
 
 function personOf(result: PersonResult): Person {
@@ -111,19 +116,37 @@ describe('[isolation-rule-1] adding a person', () => {
     const { people, repository, folders, logger } = await world();
     folders.mounted = false;
     const adding = await people.add(owner, { profile: ZOE, consent: SELF });
-    expect(adding).toEqual({ ok: false, reason: 'folder-failed' });
+    expect(adding).toEqual({ ok: false, reason: 'folder-failed', problemCode: 'DISK-02' });
     expect(await repository.listFor(owner.accountId)).toEqual({ ids: [], leftOut: [] });
     expect(await repository.listWithoutFolder()).toEqual([]);
     expect(logger.entries).toEqual([
       {
         level: 'error',
         message: 'A person was not added: their folder could not be made',
-        fields: { error: 'PersonFolderError', problem: 'no-data', affects: 'everybody' },
+        fields: {
+          error: 'PersonFolderError',
+          problem: 'no-data',
+          affects: 'everybody',
+          problemCode: 'DISK-02',
+        },
       },
     ]);
 
     folders.mounted = true;
     expect(await people.add(owner, { profile: ZOE, consent: SELF })).toMatchObject({ ok: true });
+  });
+
+  it('says which page of the help fits, when the disk or the database is at fault', async () => {
+    const { people, folders, logger } = await world();
+    for (const [error, problemCode] of [
+      [new PersonFolderError('disk', 'It is full', 'everybody'), 'DISK-01'],
+      [new PersonFolderError('unsafe', 'It is a link', 'this-person'), 'DISK-02'],
+      [new Error('something else'), 'APP-01'],
+    ] as const) {
+      folders.create = () => Promise.reject(error);
+      expect(await people.add(owner, { profile: ZOE })).toMatchObject({ problemCode });
+      expect(logger.entries.at(-1)).toMatchObject({ level: 'error', fields: { problemCode } });
+    }
   });
 
   it('never repeats the text of an error in the log', async () => {
@@ -175,6 +198,7 @@ describe('[isolation-rule-1] adding a person', () => {
           error: 'PersonFolderError',
           problem: 'no-data',
           affects: 'everybody',
+          problemCode: 'DISK-02',
           takingBack: { error: 'TypeError', code: 'GONE' },
         },
       },
@@ -241,7 +265,7 @@ describe('[isolation-rule-1] adding a person', () => {
     const remove = repository.removeWithoutFolder.bind(repository);
     folders.mounted = false;
     repository.removeWithoutFolder = () => Promise.reject(new Error('gone'));
-    const failed = { ok: false, reason: 'folder-failed' };
+    const failed = { ok: false, reason: 'folder-failed', problemCode: 'DISK-02' };
     expect(await people.add(owner, { profile: ZOE })).toEqual(failed);
     repository.removeWithoutFolder = remove;
     const [half] = await repository.listWithoutFolder();
@@ -1392,5 +1416,166 @@ describe('[status-labels] the choice of companies in what a person reads', () =>
     expect(await people.changeSettings(owner, zoe.id, wrong)).toMatchObject(
       says('Who gets a letter'),
     );
+  });
+});
+
+describe('[audit-trail] what is written down about a person', () => {
+  /** What was written since, without the ids of the entries. */
+  const written = ({ audit }: World) => audit.written.splice(0).map(({ id: _, ...entry }) => entry);
+  const by = (who: Actor, personId: PersonId) => ({ personId, accountId: who.accountId });
+
+  it('has each change once, with who made it', async () => {
+    const made = await worldWithZoe();
+    const { people, zoe } = made;
+    const [mine, theirs] = [by(owner, zoe.id), by(manager, zoe.id)];
+    expect(written(made)).toEqual([
+      { ...mine, action: 'person-added', details: {} },
+      { ...mine, action: 'consent-given', details: {} },
+    ]);
+    await people.changeProfile(manager, zoe.id, { basedOn: 1, profile: { ...ZOE, city: 'Perth' } });
+    expect(written(made)).toEqual([{ ...theirs, action: 'profile-changed', details: {} }]);
+    await people.giveConsent(owner, zoe.id, { basedOn: 2, ...SELF });
+    expect(written(made)).toEqual([{ ...mine, action: 'consent-given', details: {} }]);
+    await people.takeBackConsent(owner, zoe.id);
+    expect(written(made)).toEqual([{ ...mine, action: 'consent-taken-back', details: {} }]);
+    const again = { basedOn: 3, profile: { ...ZOE, city: 'Hobart' }, consent: SELF };
+    await people.changeProfile(owner, zoe.id, again);
+    expect(written(made).map(({ action }) => action)).toEqual(['profile-changed', 'consent-given']);
+  });
+
+  it('has nothing about what was not changed', async () => {
+    const made = await worldWithZoe();
+    const { people, zoe } = made;
+    written(made);
+    // The same details, a version from before, nothing to take back, no yes, and no right.
+    await people.changeProfile(owner, zoe.id, { basedOn: 1, profile: ZOE });
+    await people.changeProfile(owner, zoe.id, { basedOn: 0, profile: { ...ZOE, city: 'Perth' } });
+    await people.giveConsent(owner, zoe.id, { basedOn: 0, ...SELF });
+    await people.changeSettings(owner, zoe.id, { startingSet: 'all' });
+    await people.changeSettings(owner, zoe.id, { displayName: 'Mum' });
+    await people.changeProfile(viewer, zoe.id, { basedOn: 1, profile: BEN });
+    await people.takeBackConsent(stranger, zoe.id);
+    await people.add(owner, { profile: { ...ZOE, city: 'Perth' } });
+    expect(written(made)).toEqual([]);
+    await people.takeBackConsent(owner, zoe.id);
+    await people.takeBackConsent(owner, zoe.id);
+    expect(written(made)).toHaveLength(1);
+  });
+
+  it('has the yes to more companies with its number, and that a move ended it', async () => {
+    const made = await worldWithZoe();
+    const { people, zoe } = made;
+    written(made);
+    const yes = { settings: ['startingSet'], companies: 707, basedOn: 1 } as const;
+    const wanted = { startingSet: 'all', moreCompaniesConfirmed: yes } as const;
+    await people.changeSettings(owner, zoe.id, {
+      ...wanted,
+      moreCompaniesConfirmed: { ...yes, basedOn: 0 },
+    });
+    expect(written(made)).toEqual([]);
+    await people.changeSettings(owner, zoe.id, wanted);
+    expect(written(made)).toEqual([
+      {
+        ...by(owner, zoe.id),
+        action: 'more-companies-agreed',
+        details: { startingSet: 'all', workContacts: false, companies: 707 },
+      },
+    ]);
+    // Another town in the same place changes nothing about it.
+    await people.changeProfile(manager, zoe.id, { basedOn: 1, profile: { ...ZOE, city: 'Perth' } });
+    expect(written(made).map(({ action }) => action)).toEqual(['profile-changed']);
+    await people.changeProfile(manager, zoe.id, { basedOn: 2, profile: BEN });
+    expect(written(made)).toEqual([
+      { ...by(manager, zoe.id), action: 'profile-changed', details: {} },
+      { ...by(manager, zoe.id), action: 'companies-back-to-fewest', details: {} },
+    ]);
+  });
+
+  it('has the yes that comes with a new person', async () => {
+    const made = await world();
+    const { id } = personOf(
+      await made.people.add(owner, {
+        profile: ZOE,
+        workContacts: true,
+        moreCompaniesConfirmed: { settings: ['workContacts'], companies: 0 },
+      }),
+    );
+    expect(written(made)).toEqual([
+      { ...by(owner, id), action: 'person-added', details: {} },
+      {
+        ...by(owner, id),
+        action: 'more-companies-agreed',
+        details: { startingSet: 'people-search', workContacts: true, companies: 0 },
+      },
+    ]);
+  });
+
+  it('has nobody who was taken back, because there was no folder for them', async () => {
+    const made = await world();
+    made.folders.mounted = false;
+    expect(await made.people.add(owner, { profile: ZOE })).toMatchObject({
+      reason: 'folder-failed',
+    });
+    expect(written(made)).toEqual([]);
+  });
+
+  it('does not make a change fail that was saved, and says in the log what is missing', async () => {
+    const { people, repository, audit, logger, zoe } = await worldWithZoe();
+    audit.failure = new Error(`insert into audit_event: ${ZOE.email}`);
+    const change = { basedOn: 1, profile: { ...ZOE, city: 'Perth' } };
+    expect(await people.changeProfile(owner, zoe.id, change)).toMatchObject({ ok: true });
+    expect((await repository.find(zoe.id))?.profile?.city).toBe('Perth');
+    expect(logger.entries).toEqual([
+      expect.objectContaining({
+        level: 'error',
+        fields: {
+          error: 'Error',
+          action: 'profile-changed',
+          accountId: owner.accountId,
+          personId: zoe.id,
+        },
+      }),
+    ]);
+    expect(JSON.stringify(logger.entries)).not.toMatch(/example|Perth/i);
+  });
+});
+
+describe('[people] what a person has to be told after the details were saved', () => {
+  const [perth, uk] = [{ ...ZOE, city: 'Perth' }, BEN];
+  const yes = { settings: ['startingSet', 'workContacts'], companies: 715, basedOn: 1 } as const;
+
+  it('is that somebody has to agree again, when a consent counted before', async () => {
+    const { people, zoe } = await worldWithZoe();
+    const told = async (input: Parameters<People['changeProfile']>[2]) => {
+      const result = await people.changeProfile(owner, zoe.id, input);
+      return result.ok && [result.mustAgreeAgain, result.backToFewest];
+    };
+    expect(await told({ basedOn: 1, profile: ZOE })).toEqual([false, []]);
+    expect(await told({ basedOn: 1, profile: perth })).toEqual([true, []]);
+    // None counted before this one.
+    expect(await told({ basedOn: 2, profile: ZOE })).toEqual([false, []]);
+    expect(await told({ basedOn: 3, profile: perth, consent: SELF })).toEqual([false, []]);
+  });
+
+  it('is which choices went back after a move, whoever moved them', async () => {
+    const { people, zoe } = await worldWithZoe();
+    const most = { startingSet: 'all', workContacts: true } as const;
+    await people.changeSettings(owner, zoe.id, { ...most, moreCompaniesConfirmed: yes });
+    expect(await people.changeProfile(manager, zoe.id, { basedOn: 1, profile: uk })).toMatchObject({
+      ok: true,
+      mustAgreeAgain: true,
+      backToFewest: ['startingSet', 'workContacts'],
+      person: { startingSet: 'people-search', workContacts: false },
+    });
+  });
+
+  it('is that somebody has to agree again, when nobody can tell whether anybody had', async () => {
+    const { people, repository, zoe } = await worldWithZoe();
+    repository.makeUnreadable(zoe.id);
+    expect(await people.changeProfile(owner, zoe.id, { basedOn: 0, profile: ZOE })).toMatchObject({
+      ok: true,
+      mustAgreeAgain: true,
+      backToFewest: [],
+    });
   });
 });
