@@ -11,9 +11,9 @@ export interface Tried {
 /**
  * The bounces whose address may well exist.
  *
- * Upstream takes almost every refusal of a recipient to mean that the address does not exist, also
- * "Sender address rejected" and "Relay access denied". It takes the letter off its queue for good, and
- * keeps neither the code nor the words of the mail server. So all there is to go by is the order: a
+ * Upstream takes a refusal of a recipient to mean that the address does not exist, unless the mail server
+ * says that it is about the sender or its own rules. Many say neither, only "550". Upstream takes such a
+ * letter off its queue for good, and keeps neither the code nor the words of the mail server. So all there is to go by is the order: a
  * missing address stands alone between letters that the mail server takes. Two or more in a row do not,
  * nor does any while it took none at all.
  */

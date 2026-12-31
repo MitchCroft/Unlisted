@@ -28,7 +28,7 @@ describe('[ui-frame] who is signed in', () => {
     expect(document.body).not.toHaveTextContent('lost');
     pretend.world.signedIn = true;
     await press('Look again');
-    expect(heading('The requests of Ben Example')).toHaveFocus();
+    expect(heading('No letters yet')).toHaveFocus();
   });
 
   it.each(['whoIsSignedIn', 'people'] as const)(
@@ -40,7 +40,7 @@ describe('[ui-frame] who is signed in', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('could not load');
       pretend.behave({ kind: 'works' }, route);
       await press('Try again');
-      expect(heading('The requests of Zoe Example')).toHaveFocus();
+      expect(heading('6 things to do')).toHaveFocus();
     },
   );
 
@@ -121,7 +121,7 @@ describe('[ui-frame] the frame around the pages of a person', () => {
     await press(/Zoe Example/);
     const links = screen.getAllByRole('link').map((link) => link.textContent);
     for (const says of [
-      /Ann Example.*1 thing to do/,
+      /Ann Example.*1 company needs you/,
       /Ben Example.*set-up not finished/,
       /Ida Example.*only to look at/,
       /Details cannot be read.*enter them again/,

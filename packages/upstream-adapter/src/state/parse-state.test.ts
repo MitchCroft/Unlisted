@@ -76,6 +76,17 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
       ['req-74e56030', 'answer-form_broken'],
     ],
   },
+  v1230: {
+    requests: [
+      ['req-bd6ed42a', 'Alpha Synthetic', 'answered', 'email', ...sent(1_798_712_176)],
+      ['req-727d685b', 'Bravo Synthetic', 'done', 'email', ...sent(1_798_712_176)],
+      ['req-cd53719e', 'Charlie Synthetic', 'acknowledged', 'email', ...sent(1_798_712_176)],
+      ['req-1a4b538b', 'Delta Synthetic', 'sent', 'email', ...sent(1_798_712_176)],
+      ['req-4778765d', 'Echo Synthetic', 'draft', 'email'],
+      ['req-87e0ff79', 'Foxtrot Synthetic', 'answered', 'email', ...sent(1_798_712_176)],
+    ],
+    queued: [['req-bd6ed42a', 'answer-wants_id']],
+  },
 };
 
 const seconds = (date: Date | undefined): number | undefined =>
@@ -104,6 +115,9 @@ const HELD_AS: Readonly<Record<string, (request: RequestView) => unknown>> = {
   bounced_to: (r) => r.bouncedTo,
   their_ref: (r) => r.theirRef,
   notice_due: (r) => orZero(r.noticeDueAt),
+  answered_at: (r) => orZero(r.answeredAt),
+  numbers: (r) => r.numbers,
+  send_refused: (r) => r.sendRefused,
 };
 
 function find(view: UpstreamStateView, ref: string): RequestView {
@@ -238,7 +252,7 @@ describe('[status-mapping] states read from upstream', () => {
     const waiting = fixtureNames()
       .flatMap((name) => [...statuses(name).values()])
       .filter((status) => status.kind === 'mapped' && status.bucket === 'waiting_on_broker');
-    expect(waiting).toHaveLength(11);
+    expect(waiting).toHaveLength(14);
     for (const status of waiting) {
       expect(status).toHaveProperty('note', 'We wait 30 days before a reminder.');
     }
@@ -284,6 +298,7 @@ describe('[read-state-defensively] parseUpstreamState', () => {
       answers: [],
       log: [],
       sentIds: [],
+      numbers: [],
       sendRefused: false,
       hasFormSheet: false,
       extra: {},

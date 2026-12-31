@@ -43,6 +43,7 @@ export class MailStop extends Error {
 export const MAIL_WORDS = {
   certificate: 'the certificate of the mail server cannot be verified',
   login: 'the mail server refused the login',
+  passwordCharacters: 'the password has a character that upstream cannot sign in with',
   loginForNow: 'the mail server does not take the login for now',
   notOffered: 'the mail server does not offer the encryption or the login that upstream uses',
   noConnection: 'there is no connection to the mail server',
@@ -70,6 +71,8 @@ const CONNECTING =
 const NO_ROOM = /^\[Errno (?:28|30|122)\] /;
 const NOT_TRUSTED =
   /^(?:Could not verify the mail server certificate|\[SSL: CERTIFICATE_VERIFY_FAILED\])/;
+/** It says this before it connects. */
+const PASSWORD_CHARACTERS = /^That mail password has a character this tool cannot sign in with/;
 const HELD = /^Another run of this tool is still working/;
 /** The one provider that upstream itself refuses, because it takes no passwords. */
 const NO_PASSWORDS = /^Outlook\.com, Hotmail and Live mailboxes take only/;
@@ -93,6 +96,7 @@ const SENDING: readonly (readonly [...Row, letter: SendingFailure['letter']])[] 
   [HELD, 'busy', BUSY, 'untouched'],
   [NOT_TRUSTED, 'bad-certificate', CERTIFICATE, 'untouched'],
   [LOGIN_REFUSED, 'wrong-password', LOGIN, 'untouched'],
+  [PASSWORD_CHARACTERS, 'wrong-password', MAIL_WORDS.passwordCharacters, 'untouched'],
   // Upstream says this only when the server's answer to the login was a temporary one or named a limit.
   [/^Your email provider refused that password/, 'sending-limit', LOGIN_FOR_NOW, 'untouched'],
   [POSTPONED, 'refused-for-now', FOR_NOW, 'not-taken'],
@@ -153,6 +157,7 @@ export function sendingFailure(reason: string): SendingFailure {
 const READING: readonly Row[] = [
   [HELD, 'busy', BUSY],
   [NOT_TRUSTED, 'bad-certificate', CERTIFICATE],
+  [PASSWORD_CHARACTERS, 'wrong-password', MAIL_WORDS.passwordCharacters],
   // What is left when STARTTLS fails. The certificate is the likely reason.
   [/^\[Errno 9\] /, 'bad-certificate', 'the connection to the mail server cannot be encrypted'],
   [/^The mailbox refused STARTTLS/, 'server-unreachable', NOT_OFFERED],

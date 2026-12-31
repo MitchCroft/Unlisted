@@ -1,5 +1,5 @@
 {
-  "upstreamVersion": "1.0.0.post202612281558",
+  "upstreamVersion": "1.0.0.post202612301158",
   "entries": [
     {"id":"research-001","source":"29 Dec 2026 research: tools/reference-lab/calls/c_v1203.json","observedClass":"wants_id","expectedClass":"wants_id","text":"Subject: Re: request [req-b7fd9dfd]\n\nWe require a copy of your government-issued photo ID to verify your identity before we can process your request."},
     {"id":"written-001","source":"written for this corpus","observedClass":"click_link","expectedClass":"click_link","text":"To continue, please use the verification link we have sent to your email address."},
@@ -41,6 +41,14 @@
     {"id":"written-037","source":"written for this corpus","observedClass":"unclear","expectedClass":"wants_details","text":"Could you tell us your previous addresses so that we can find the right person?"},
     {"id":"written-038","source":"written for this corpus","observedClass":"bounced","expectedClass":"bounced","text":"Your message could not be delivered because the recipient's mailbox is full."},
     {"id":"written-039","source":"written for this corpus","observedClass":"unclear","expectedClass":"bounced","text":"550 5.1.1 The email account that you tried to reach does not exist."},
+    {"id":"written-040","source":"written for this corpus","observedClass":"done","expectedClass":"done","text":"We completed your deletion request."},
+    {"id":"written-041","source":"written for this corpus","observedClass":"refused","expectedClass":"refused","text":"Because we act solely as a service provider for this information, we are unable to act on your request."},
+    {"id":"written-042","source":"written for this corpus","observedClass":"received","expectedClass":"received","text":"Guten Tag, wir bestätigen den Eingang Ihres Schreibens. Mit freundlichen Grüßen, Ihr Datenschutz-Team"},
+    {"id":"written-043","source":"written for this corpus","observedClass":"no_record","expectedClass":"no_record","text":"Guten Tag, zu Ihren Angaben haben wir keine Übereinstimmung gefunden. Mit freundlichen Grüßen"},
+    {"id":"written-044","source":"written for this corpus","observedClass":"unclear","expectedClass":"wants_details","text":"Buongiorno, può indicarci il suo indirizzo e-mail?"},
+    {"id":"written-045","source":"written for this corpus","observedClass":"done","expectedClass":"done","text":"Your privacy request has been completed. To view your completed request, please use this link: https://example.org/requests"},
+    {"id":"written-046","source":"written for this corpus","observedClass":"no_record","expectedClass":"no_record","text":"We do not hold any personal data associated with this individual."},
+    {"id":"written-047","source":"written for this corpus","observedClass":"wants_details","expectedClass":"wants_details","text":"To process your request, please reply with your full name and street address."},
     {"id":"upstream-001","source":"upstream tests/test_replies.py: test_a_bounce_a_moved_address_and_a_broker_that_said_done_long_ago","observedClass":"bounced","text":"Delivery Status Notification (Failure). Address not found. Your message was not delivered. Subject: California Consumer Privacy Act deletion and opt-out request from Avery Exampleton [req-b54768f4]"},
     {"id":"upstream-002","source":"upstream tests/test_replies.py: test_a_bounce_a_moved_address_and_a_broker_that_said_done_long_ago","observedClass":"bounced","text":"Undelivered Mail Returned to Sender"},
     {"id":"upstream-003","source":"upstream tests/test_replies.py: test_a_bounce_a_moved_address_and_a_broker_that_said_done_long_ago","observedClass":"bounced","text":"Host or domain name not found. Name service error for name=gone.example.org type=A: Host not found"},

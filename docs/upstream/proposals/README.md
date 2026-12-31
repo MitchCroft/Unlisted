@@ -2,7 +2,7 @@
 
 Drafts for the owner to read. **Nothing here has been sent.** Opening, posting or sending any of it to the upstream project or its author needs the owner's separate approval, one proposal at a time.
 
-All of them are written against the pinned release, `1.0.0.post202612281558`.
+All of them are written against `1.0.0.post202612281558`, which was the pinned release then. The pinned release since, `1.0.0.post202612301158`, has none of them. Check a draft against the newest release before it goes out.
 
 ## The order I would send them
 
@@ -41,7 +41,7 @@ Numbers 8 to 10 save Unlisted little, because it uses the MCP server and reads `
 
 ## What was checked, and what was not
 
-- **Checked by reading** the pinned release: every claim about how the tool works today. The published package and the public commit it was built from differ only in the version stamp.
+- **Checked by reading** that release: every claim about how the tool works today. The published package and the public commit it was built from differ only in the version stamp.
 - **Checked by running:** the behaviour in 1 to 4, and the wait in 8, is recorded by tests that run the real release with no network and a fake mail server. For 2, the test does the same through `fdb_send`, not `send`. Each draft names its source. For 12, the change itself was run too, with upstream's own test suite and no network.
 - **Not run:** the suggested changes, the example tests, and the exact steps to reproduce in 1, 3, 5 to 7 and 9 to 11. Upstream's own test suite has not been run with any of these changes, except 12. **Do this before sending a pull request.** An issue can go out without it, because each draft says what has not been run.
 - **Duplicates:** I looked through the first pages of upstream's public issue and pull request lists and found none of these. The older pages were not searched, so search once more before sending.

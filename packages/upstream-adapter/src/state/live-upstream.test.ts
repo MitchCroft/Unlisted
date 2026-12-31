@@ -226,6 +226,47 @@ describe
         },
       );
 
+      it.for([
+        ['eu', 'Sweden', 'sweden', 'se_gdpr'],
+        ['eu', 'France', 'france', 'fr_gdpr'],
+        ['other', 'Vietnam', 'vietnam', 'policy'],
+      ] as const)(
+        'keeps what went under "%s" for somebody in %s who takes the own choice of that country, and writes what waits again',
+        async ([place, country, own, law], test) => {
+          const person = await Person.create(upstream, test.onTestFinished, {
+            brokers: [ALPHA],
+            profile: { place, country },
+          });
+          const [went] = await person.recordLetters();
+          if (went === undefined) throw new Error('Expected a letter');
+          await person.addBroker({ name: 'Bravo Synthetic', email: 'privacy@bravo.example.org' });
+          await person.writeLetters();
+          const before = await readUpstreamRecord(person.home);
+          const [letter] = before?.waiting ?? [];
+
+          const { name, email } = person.rawState().profile as { name: string; email: string };
+          await person.call('fdb_setup', { name, email, country, place: own });
+          const after = await readUpstreamRecord(person.home);
+          const [then, now] = [before, after].map((record) =>
+            record?.requests.find(({ ref }) => ref === went.ref),
+          );
+          if (then === undefined) throw new Error('Expected the request');
+          // Within the EU only the authority for a complaint changes, and the history says so.
+          const { log } = then;
+          const route = `Follow-ups now use the complaint route for ${country}.`;
+          const lines = place === 'eu' ? [expect.stringContaining(route) as string] : [];
+          expect(now).toEqual({ ...then, law, log: [...log, ...lines] });
+          expect(after?.waiting).toHaveLength(1);
+          expect(after?.waiting[0]?.to).toBe(letter?.to);
+          expect(after?.waiting[0]?.text === letter?.text).toBe(place === 'eu');
+
+          person.editState(({ requests }) => {
+            Object.assign(requests[went.ref] ?? {}, { due_at: secondsAgo(1) });
+          });
+          expect(await person.call('fdb_chase')).toMatchObject({ reminders: [{ ref: went.ref }] });
+        },
+      );
+
       it('writes no reminder after a move to a place with a list of its own, and says so', async (test) => {
         const [person] = await overdue(test);
         await person.call('fdb_setup', {

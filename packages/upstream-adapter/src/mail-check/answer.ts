@@ -49,12 +49,12 @@ export const TAKES_NO_PASSWORDS: Meaning = stop('server-unreachable', MAIL_WORDS
 
 interface Reply {
   readonly code: number;
-  /** Such as "5.7.1" (RFC 3463). Undefined when the server gave none. */
-  readonly status: string | undefined;
   /** The mailbox at the broker is full. Upstream keeps such a letter. */
   readonly full: boolean;
   /** Upstream stops at this answer, and keeps the letter. */
   readonly limit: boolean;
+  /** It is about the sender or the mail server's rules, and not the address. Upstream keeps such a letter too. */
+  readonly byRules: boolean;
   readonly namesLimit: boolean;
 }
 
@@ -73,8 +73,6 @@ type Step = (typeof STEPS)[number];
 const CLOSING = 421;
 /** It does not know the command, or this way to sign in: RFC 5321 and 4954. That is not about the login. */
 const NOT_KNOWN: readonly number[] = [500, 501, 502, 503, 504];
-/** The mail server's rules, and not the address: RFC 3463, X.7.x, and what it says about the sender. */
-const BY_RULES = /^5\.(?:7\.\d+|1\.[78])$/;
 
 const isYes = ({ code }: Reply): boolean => code === 250 || code === 251;
 const isRefusal = ({ code }: Reply): boolean => code >= 500 && code < 600;
@@ -92,10 +90,14 @@ function ofAddresses(replies: readonly Reply[], asked: readonly string[]): Meani
   if (first === undefined) return { outcome: 'taken' };
   if (!inDanger.every(isAnswer)) return ODD;
   if (inDanger.some(({ limit }) => limit)) return notForNow(inDanger.filter(({ limit }) => limit));
-  const refused = asked.filter((_, at) => replies[at]?.full === false);
-  if (inDanger.every(({ status }) => status !== undefined && BY_RULES.test(status))) {
-    return { ...stop('sender-refused', MAIL_WORDS.sender, first), refused };
+  // Nor does it lose any of these, so they are not named.
+  if (inDanger.every(({ byRules }) => byRules)) {
+    return stop('sender-refused', MAIL_WORDS.sender, first);
   }
+  const refused = asked.filter((_, at) => {
+    const reply = replies[at];
+    return reply !== undefined && !reply.full && !reply.byRules;
+  });
   const clear = inDanger.filter(isRefusal).length;
   const none = 'the mail server took none of the addresses that it was asked about';
   const reason =
@@ -234,14 +236,13 @@ function readReplies(value: unknown): readonly Reply[] | undefined {
 
 function readReply(value: unknown): Reply | undefined {
   if (!isRecord(value)) return undefined;
-  const [code, status] = [own(value, 'code'), own(value, 'status')];
-  const [full, limit, namesLimit] = marks(value, 'full', 'limit', 'names_limit');
+  const code = own(value, 'code');
+  const names = ['full', 'limit', 'by_rules', 'names_limit'];
+  const [full, limit, byRules, namesLimit] = marks(value, ...names);
   if (typeof code !== 'number' || !Number.isInteger(code)) return undefined;
-  if (full === undefined || limit === undefined || namesLimit === undefined) return undefined;
-  if (status !== null && !(typeof status === 'string' && /^\d(?:\.\d{1,3}){2}$/.test(status))) {
-    return undefined;
-  }
-  return { code, status: status ?? undefined, full, limit, namesLimit };
+  if (full === undefined || limit === undefined) return undefined;
+  if (byRules === undefined || namesLimit === undefined) return undefined;
+  return { code, full, limit, byRules, namesLimit };
 }
 
 const marks = (value: JsonRecord, ...names: readonly string[]): (boolean | undefined)[] =>
