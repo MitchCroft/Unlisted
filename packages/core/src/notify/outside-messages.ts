@@ -76,7 +76,6 @@ export class OutsideMessages {
    * only the errors of the database.
    */
   async sendTest(accountId: AccountId, channelId: string): Promise<TestResult> {
-    if (this.stopping.aborted) return { ok: false, reason: 'stopped' };
     const channel = await this.find(accountId, channelId);
     if (channel === undefined) return { ok: false, reason: 'no-such-channel' };
     const link = `${this.parts.baseUrl}/`;
