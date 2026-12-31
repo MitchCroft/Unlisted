@@ -124,8 +124,9 @@ const NOT_CALLED = {
 describe('[isolation-rule-7] sending, when another copy of the folder is put there', () => {
   it.each([
     ['before the first call', 1],
-    ['before the first letter', 2],
-  ])('%s, calls no mail server and gives the reason', async (_when, question) => {
+    ['before the mail server is asked', 2],
+    ['before the first letter', 3],
+  ])('%s, sends nothing and gives the reason', async (_when, question) => {
     const zoe = await zoeWith(25);
     const error = await failureOf(send(zoe, during(question, zoe.putOlderCopy)));
     // The gateway throws only when no letter was tried.
@@ -137,24 +138,22 @@ describe('[isolation-rule-7] sending, when another copy of the folder is put the
     [3, 4],
     [4, 14],
     [5, 24],
-  ])(
-    'before call %i, says what went until then and that nothing else did',
-    async (question, went) => {
-      const zoe = await zoeWith(25);
-      const result = await send(zoe, during(question, zoe.putOlderCopy));
-      expect(result).toEqual({
-        sent: zoe.letters.slice(0, went),
-        bounced: [],
-        doubtfulBounces: [],
-        refused: [],
-        heldForConsent: 0,
-        stopped: 'interrupted',
-        mayHaveGone: 'none',
-      });
-      expect(callsOf(zoe.scripted, 'fdb_send')).toBe(question - 2);
-      expect(zoe.problems()).toEqual([NOT_CALLED]);
-    },
-  );
+  ])('before call %i, says what went until then and that nothing else did', async (call, went) => {
+    const zoe = await zoeWith(25);
+    // One question more than calls: the first `fdb_send` has one before the mail server is asked too.
+    const result = await send(zoe, during(call + 1, zoe.putOlderCopy));
+    expect(result).toEqual({
+      sent: zoe.letters.slice(0, went),
+      bounced: [],
+      doubtfulBounces: [],
+      refused: [],
+      heldForConsent: 0,
+      stopped: 'interrupted',
+      mayHaveGone: 'none',
+    });
+    expect(callsOf(zoe.scripted, 'fdb_send')).toBe(call - 2);
+    expect(zoe.problems()).toEqual([NOT_CALLED]);
+  });
 
   it.each([2, 3, 4])(
     'right after call %i, says what went until then and that nothing else did',
@@ -284,7 +283,7 @@ describe('[isolation-rule-7] sending, when something else keeps a call from bein
     const zoe = await zoeWith(25);
     const result = await send(
       zoe,
-      during(4, () => {
+      during(5, () => {
         happens(zoe);
       }),
     );

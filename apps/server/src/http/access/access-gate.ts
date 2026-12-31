@@ -9,8 +9,10 @@ import type {
 } from 'fastify';
 import {
   ProblemError,
+  UnreadableAccessError,
   asAccountId,
   asPersonId,
+  type AccessDecision,
   type AccessService,
   type Actor,
   type Logger,
@@ -191,7 +193,7 @@ export function installAccessGate(
     } catch (error) {
       refusal = { ...REFUSALS.checkFailed, problemCode: problemCodeFor(error, request) };
       asPlainJson(reply);
-      logFailedCheck(error, request, dependencies.logger);
+      log('Access check failed, request refused', error, request, dependencies.logger);
     }
     if (refusal !== undefined) return refuse(reply, refusal);
     passed.add(request);
@@ -199,10 +201,10 @@ export function installAccessGate(
 }
 
 /** Never throws: a request is refused in the same way whether or not the failure can be logged. */
-function logFailedCheck(error: unknown, request: FastifyRequest, logger: Logger): void {
+function log(message: string, error: unknown, request: FastifyRequest, logger: Logger): void {
   try {
     // Database errors can repeat stored values, so only the kind of error is recorded.
-    logger.error('Access check failed, request refused', describeError(error, request));
+    logger.error(message, describeError(error, request));
   } catch {
     // There is nowhere left to report it.
   }
@@ -340,10 +342,14 @@ const REFUSALS = {
   checkFailed: { statusCode: 500, error: 'Internal Server Error', message: 'Something went wrong' },
 } as const satisfies Record<string, Refusal>;
 
+const CANNOT_TELL =
+  'Nobody can tell whether an account may see a person, because what is stored about that is damaged. ' +
+  'The answer was "not found"';
+
 async function check(
   request: FastifyRequest,
   declared: RouteAccess | undefined,
-  { access, actorSource }: AccessGateDependencies,
+  { access, actorSource, logger }: AccessGateDependencies,
 ): Promise<Refusal | undefined> {
   if (declared === 'public') return undefined;
 
@@ -358,7 +364,15 @@ async function check(
 
   const personId = personIdOf(request.params);
   if (personId === undefined) return REFUSALS.notFound;
-  const decision = await access.authorise(actor, asPersonId(personId), declared.person);
+  let decision: AccessDecision;
+  try {
+    decision = await access.authorise(actor, asPersonId(personId), declared.person);
+  } catch (error) {
+    if (!(error instanceof UnreadableAccessError)) throw error;
+    // An error would confirm that the person exists, so only the log says what is wrong.
+    log(CANNOT_TELL, error, request, logger);
+    return REFUSALS.notFound;
+  }
   if (decision.allowed) return undefined;
   // Someone with no access gets the same answer as for a person that does not exist, so the answer
   // does not confirm that the person exists. A delegate with too few rights already knows.

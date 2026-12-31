@@ -1,4 +1,4 @@
-import type { SendOptions, SendResult, WaitingLetter } from '@unlisted/core';
+import type { SendOptions, SendResult, UpstreamRecord, WaitingLetter } from '@unlisted/core';
 import { HELD, heldUntil, NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import {
@@ -202,13 +202,53 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       },
     );
 
-    it('stops after one letter when the mail server refuses every address, and says that this one may exist', async (test) => {
+    it.for(['every address', 'the sender'] as const)(
+      'sends nothing when the mail server refuses %s, and all of it once that is put right',
+      async (what, test) => {
+        const harness = await create(test.onTestFinished);
+        const { gateway, person } = harness;
+        const letters = await answerAndLetter(harness);
+        const before = await gateway.readRecord(person);
+        const [answer, letter] = letters.map(({ ref, followUp }) => ({
+          ref,
+          ...(followUp === undefined ? {} : { followUp }),
+        }));
+        if (what === 'the sender') await harness.mailServerRefusesSender();
+        else await harness.mailServerRefuses('@');
+        expect(await send(harness, letters)).toEqual({
+          ...NOTHING_WENT,
+          ...(what === 'the sender'
+            ? { stopped: 'sender-refused' }
+            : { stopped: 'addresses-refused', refusedWhenAsked: [answer, letter] }),
+          mayHaveGone: 'none',
+        });
+        if (what === 'the sender') {
+          // Upstream does not take that for a missing address.
+          expect(await send(harness, letters, { sendAllTheSame: true })).toEqual({
+            ...NOTHING_WENT,
+            stopped: 'sender-refused',
+            mayHaveGone: 'none',
+          });
+        }
+        expect(await gateway.readRecord(person)).toEqual(before);
+        expect(harness.delivered()).toEqual([]);
+
+        await harness.mailServerIsWell();
+        expect(await send(harness, letters)).toEqual({
+          ...NOTHING_WENT,
+          sent: [answer, letter],
+          mayHaveGone: 'none',
+        });
+      },
+    );
+
+    it('stops after one letter when the person sends all the same to a mail server that refuses every address, and says that this one may exist', async (test) => {
       const harness = await create(test.onTestFinished);
       const { gateway, person } = harness;
       const [first, second] = await twoLetters(harness);
       await harness.mailServerRefuses('@');
       const [form, dead] = [{ ref: first.ref }, { ref: second.ref }];
-      expect(await send(harness, [first, second])).toEqual({
+      expect(await send(harness, [first, second], { sendAllTheSame: true })).toEqual({
         ...NOTHING_WENT,
         bounced: [form],
         doubtfulBounces: [form],
@@ -224,7 +264,7 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       });
       expect(await gateway.listForms(person, NEVER_STOPS)).toMatchObject([form]);
 
-      expect(await send(harness, [second])).toMatchObject({
+      expect(await send(harness, [second], { sendAllTheSame: true })).toMatchObject({
         bounced: [dead],
         doubtfulBounces: [dead],
         stopped: 'addresses-refused',
@@ -235,6 +275,86 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       });
       expect(harness.delivered()).toEqual([]);
     });
+
+    it.for([
+      [4, 'the fifth is taken'],
+      [5, 'it is asked about no more'],
+    ] as const)(
+      'asks about the first companies before it sends: %i that do not exist, and %s',
+      async ([dead], test) => {
+        const harness = await create(test.onTestFinished);
+        const { gateway, person, addBroker, writeLetters } = harness;
+        const { waiting } = await sixLetters();
+        const isDead = waiting.map((_, at) => at < dead);
+        for (const { to } of waiting.slice(0, dead)) expect(to).toContain('-gone.');
+        await harness.mailServerRefuses('-gone.');
+        const those = (which: boolean): { readonly ref: string }[] =>
+          waiting.filter((_, at) => isDead[at] === which).map(({ ref }) => ({ ref }));
+        const result = await send(harness, waiting);
+        if (dead === 5) {
+          expect(result).toEqual({
+            ...NOTHING_WENT,
+            refusedWhenAsked: those(true),
+            stopped: 'addresses-refused',
+            mayHaveGone: 'none',
+          });
+          expect((await gateway.readRecord(person)).waiting).toEqual(waiting);
+        } else {
+          // Not one of the four goes unnoticed: the send still ends at the first one.
+          expect(result).toMatchObject({ stopped: 'addresses-refused', bounced: [{}] });
+          expect(result).not.toHaveProperty('refusedWhenAsked');
+        }
+
+        async function sixLetters(): Promise<UpstreamRecord> {
+          // The two that are there have their letters by hand.
+          for (const { ref } of await twoLetters(harness)) await harness.letterWent(ref);
+          for (let number = 1; number <= 6; number += 1) {
+            await addBroker(`Number ${String(number)}${number <= dead ? ' Gone' : ''}`);
+          }
+          await writeLetters();
+          return gateway.readRecord(person);
+        }
+      },
+    );
+
+    // The careful stop has a price. Decision 0014 and the screen (#184) name these numbers.
+    it.for([
+      { dead: 4, alive: 3, presses: 5, withSettingAside: 5 },
+      { dead: 5, alive: 3, presses: 7, withSettingAside: 2 },
+      { dead: 6, alive: 2, presses: 9, withSettingAside: 3 },
+    ] as const)(
+      'has to be told $presses times to send when $dead companies that do not exist come first, and $withSettingAside times when the letters that it names are set aside',
+      async ({ dead, alive, presses, withSettingAside }, test) => {
+        for (const isSettingAside of [false, true]) {
+          const harness = await create(test.onTestFinished);
+          const { gateway, person, addBroker } = harness;
+          for (const { ref } of await twoLetters(harness)) await harness.letterWent(ref);
+          for (let number = 1; number <= dead + alive; number += 1) {
+            await addBroker(`Number ${String(number)}${number <= dead ? ' Gone' : ''}`);
+          }
+          await harness.writeLetters();
+          await harness.mailServerRefuses('-gone.');
+
+          let [count, sendAllTheSame] = [0, false];
+          let result: SendResult;
+          do {
+            count += 1;
+            const { waiting } = await gateway.readRecord(person);
+            result = await send(harness, waiting, { sendAllTheSame });
+            const named = waiting.filter(({ ref }) =>
+              result.refusedWhenAsked?.some((letter) => letter.ref === ref),
+            );
+            sendAllTheSame = named.length > 0 && !isSettingAside;
+            if (!isSettingAside) continue;
+            for (const letter of named) await gateway.setAside(person, letter, NEVER_STOPS);
+          } while (result.stopped === 'addresses-refused');
+          expect(result).toMatchObject({ mayHaveGone: 'none', bounced: [] });
+          expect(result).not.toHaveProperty('stopped');
+          expect(result.sent).toHaveLength(alive);
+          expect(count).toBe(isSettingAside ? withSettingAside : presses);
+        }
+      },
+    );
 
     it('is not taken to refuse everyone after two addresses that do not exist, with a letter that went between them', async (test) => {
       const harness = await create(test.onTestFinished);
