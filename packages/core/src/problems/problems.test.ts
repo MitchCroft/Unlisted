@@ -26,6 +26,14 @@ const KNOWN = [
   'JOB-03: Jobs run with weaker protection',
   'JOB-04: This system cannot limit which ports a job connects to',
   'MAILBOX-01: The port of a mail server is one that Unlisted or its database uses',
+  'MAILBOX-02: The mail server does not accept the username and password',
+  'MAILBOX-03: The mail server cannot be reached, or does not offer what Unlisted needs',
+  'MAILBOX-04: The certificate of the mail server cannot be verified',
+  'MAILBOX-05: The mail server takes no more letters for now',
+  'MAILBOX-06: The mail server does not let this person send',
+  'MAILBOX-07: The mail server does not take the addresses of the companies',
+  'MAILBOX-08: The mail server cannot use an address with special characters',
+  'MAILBOX-09: Unlisted cannot tell whether the mail server takes letters from this person',
   'START-01: A setting that Unlisted needs is missing',
   'START-02: A file that a setting names cannot be read',
   'START-03: SECRET_KEY is not a valid key',
@@ -49,7 +57,11 @@ const KNOWN = [
   'START-21: A pooler shares the connections to Postgres in a way that Unlisted cannot work with',
   'START-22: JOB_ISOLATION is neither required nor weaker',
   'START-23: With weaker protection, a job could read a file that holds a secret',
+  'START-24: The start is still waiting for Postgres',
   'KEY-01: A saved password or token does not open with this SECRET_KEY',
+  'PROXY-01: A reverse proxy is not named in TRUSTED_PROXIES',
+  'PROXY-02: A reverse proxy does not say who the visitor is',
+  'PROXY-03: A reverse proxy gives something that is not an IP address',
 ];
 
 describe('[error-codes] the list of codes', () => {

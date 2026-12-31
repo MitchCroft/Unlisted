@@ -27,6 +27,7 @@ export class FakeSmtpServer implements SmtpTestServer {
   private constructor(
     private readonly listener: LoopbackListener,
     private readonly saved: readonly SavedMessage[],
+    private readonly heard: readonly string[],
     certificatePem: string,
   ) {
     this.host = listener.address.address;
@@ -39,22 +40,32 @@ export class FakeSmtpServer implements SmtpTestServer {
       await mkdir(options.saveDirectory, { recursive: true });
     const certificate = createSelfSignedCertificate();
     const saved: SavedMessage[] = [];
+    const heard: string[] = [];
     const asked = { recipients: 0 };
     const server = createServer((socket) => {
-      new SmtpSession(socket, certificate, options, saved, asked).run().catch(() => {
-        // For example the save directory was removed: hang up, so the client sees a failure.
-        socket.destroy();
-      });
+      heard.push('(connected)');
+      new SmtpSession(socket, certificate, options, saved, heard, asked)
+        .run()
+        .catch(() => {
+          // For example the save directory was removed: hang up, so the client sees a failure.
+          socket.destroy();
+        })
+        .finally(() => heard.push('(left)'));
     });
     return new FakeSmtpServer(
       await LoopbackListener.listen(server),
       saved,
+      heard,
       certificate.certificatePem,
     );
   }
 
   get messages(): readonly SavedMessage[] {
     return [...this.saved];
+  }
+
+  get talk(): readonly string[] {
+    return [...this.heard];
   }
 
   stop(): Promise<void> {
@@ -64,7 +75,7 @@ export class FakeSmtpServer implements SmtpTestServer {
 
 class SmtpSession {
   private connection: LineConnection;
-  private encrypted = false;
+  private encrypted: boolean;
   private loggedIn = false;
   private sender: string | undefined;
   private recipients: string[] = [];
@@ -74,10 +85,12 @@ class SmtpSession {
     private readonly certificate: SelfSignedCertificate,
     private readonly options: SmtpTestServerOptions,
     private readonly saved: SavedMessage[],
+    private readonly heard: string[],
     /** Counts for all connections. */
     private readonly asked: { recipients: number },
   ) {
-    this.connection = new LineConnection(socket);
+    this.encrypted = options.security === 'ssl';
+    this.connection = new LineConnection(this.encrypted ? this.encrypt(socket) : socket);
   }
 
   async run(): Promise<void> {
@@ -85,6 +98,7 @@ class SmtpSession {
     for (;;) {
       const line = await this.connection.readLine();
       if (line === undefined) return;
+      this.heard.push(line);
       const [verb = '', ...rest] = line.split(' ');
       if (verb.toUpperCase() === 'QUIT') {
         this.reply(this.options.quitAnswer ?? '221 2.0.0 Bye');
@@ -138,15 +152,17 @@ class SmtpSession {
       return;
     }
     this.reply('220 2.0.0 Ready to start TLS');
-    this.connection = new LineConnection(
-      new TLSSocket(this.connection.detach(), {
-        isServer: true,
-        cert: this.certificate.certificatePem,
-        key: this.certificate.privateKeyPem,
-      }),
-    );
+    this.connection = new LineConnection(this.encrypt(this.connection.detach()));
     this.encrypted = true;
     this.forgetLetter();
+  }
+
+  private encrypt(socket: Socket): TLSSocket {
+    return new TLSSocket(socket, {
+      isServer: true,
+      cert: this.certificate.certificatePem,
+      key: this.certificate.privateKeyPem,
+    });
   }
 
   private async logIn(argument: string): Promise<void> {
@@ -190,8 +206,9 @@ class SmtpSession {
       this.reply('503 5.5.1 Nested MAIL command');
       return;
     }
-    this.sender = address;
-    this.reply('250 2.1.0 OK');
+    const { senderAnswer } = this.options;
+    if (senderAnswer === undefined) this.sender = address;
+    this.reply(senderAnswer ?? '250 2.1.0 OK');
   }
 
   private addRecipient(argument: string): void {

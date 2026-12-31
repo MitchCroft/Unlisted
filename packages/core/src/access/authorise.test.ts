@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { FakeAccessRepository } from '@unlisted/testing';
+import { describeError } from '../errors/describe-error.js';
 import { asAccountId, asPersonId, type AccountId, type PersonId } from '../ids.js';
 import type { AccessRepository, PersonGrant, PersonRight } from '../ports/access-repository.js';
-import { AccessService, type Actor } from './authorise.js';
+import { DatabaseError } from '../ports/database-error.js';
+import { UnreadablePersonError } from '../ports/person-repository.js';
+import { AccessService, UnreadableAccessError, type Actor } from './authorise.js';
 
 const alice: Actor = { accountId: asAccountId('alice'), role: 'user' };
 const bob: Actor = { accountId: asAccountId('bob'), role: 'user' };
@@ -298,5 +301,98 @@ describe('[isolation-rule-2] AccessService.authorise when a lookup fails', () =>
       await expect(access.authorise(actor, person, 'view')).rejects.toBe(error);
       await expect(access.authorise(actor, person, 'manage')).rejects.toBe(error);
     });
+  });
+});
+
+describe('[isolation-rule-2] AccessService.authorise when a stored value is damaged', () => {
+  const owners = 'person.owner_account_id';
+  const rights = 'person_access.rights';
+  const damaged = (column: string) => new UnreadablePersonError(person, column);
+
+  /** Alice owns the person, and Bob may view them. */
+  function damagedService(failing: Lookup, error: Error) {
+    const { repo } = service();
+    repo.grant(person, bob.accountId, 'view');
+    const failingRepository = new FailingAccessRepository(repo, failing, error);
+    const recording = new RecordingAccessRepository(failingRepository);
+    const access = new AccessService(recording);
+    const ask = async (actor: Actor, required: PersonRight = 'view'): Promise<unknown> => {
+      recording.lookups.length = 0;
+      try {
+        return await access.authorise(actor, person, required);
+      } catch (thrown) {
+        return thrown;
+      }
+    };
+    return { ask, repo, lookups: recording.lookups };
+  }
+
+  const carol: Actor = { accountId: asAccountId('carol'), role: 'user' };
+
+  it.each([
+    ['the owner, whom nobody can recognise', 'findOwner', owners, alice],
+    ['a stranger', 'findOwner', owners, carol],
+    ['an admin', 'findOwner', owners, admin],
+    ['a helper whose right is damaged', 'findGrant', rights, bob],
+    ['an admin whose right is damaged', 'findGrant', rights, admin],
+  ] as const)('says that nobody can tell, for %s', async (_who, failing, column, actor) => {
+    const error = damaged(column);
+    const { ask, lookups } = damagedService(failing, error);
+    for (const required of ['view', 'manage'] as const) {
+      const thrown = await ask(actor, required);
+      expect(thrown).toBeInstanceOf(UnreadableAccessError);
+      expect(describeError(thrown)).toEqual({
+        error: 'UnreadableAccessError',
+        code: 'UNREADABLE_VALUE',
+        column,
+      });
+      // The same as for a person who does not exist.
+      expect(lookups).toEqual(['findOwner', 'findGrant']);
+    }
+  });
+
+  it.each([
+    ['a helper whose right can be read', 'findOwner', owners, bob],
+    ['the owner', 'findGrant', rights, alice],
+  ] as const)('passes the damage on for %s', async (_who, failing, column, actor) => {
+    const error = damaged(column);
+    const { ask, lookups } = damagedService(failing, error);
+    for (const required of ['view', 'manage'] as const) {
+      expect(await ask(actor, required)).toBe(error);
+      expect(lookups).toEqual(['findOwner', 'findGrant']);
+    }
+  });
+
+  it.each(UNKNOWN_RIGHTS)(
+    'does not take a right that the app does not know for one that can be read: %s',
+    async (_what, right) => {
+      const { ask, repo } = damagedService('findOwner', damaged(owners));
+      repo.grant(person, bob.accountId, right as PersonRight, ['take-back-consent']);
+      expect(await ask(bob)).toBeInstanceOf(UnreadableAccessError);
+    },
+  );
+
+  it('passes on any other failure of the database, whoever asks', async () => {
+    class OtherDatabaseError extends DatabaseError {
+      readonly place = owners;
+      readonly code = 'SQLITE_BUSY';
+    }
+    for (const failing of ['findOwner', 'findGrant'] as const) {
+      const error = new OtherDatabaseError('made up');
+      const { ask } = damagedService(failing, error);
+      for (const actor of [alice, bob, carol, admin]) expect(await ask(actor)).toBe(error);
+    }
+  });
+
+  it('passes on that the database does not answer, also when the first answer was damaged', async () => {
+    const error = new Error('no answer');
+    const repository: AccessRepository = {
+      findOwner: () => Promise.reject(damaged(owners)),
+      findGrant: () => Promise.reject(error),
+    };
+    const access = new AccessService(repository);
+    for (const actor of [alice, bob, carol, admin]) {
+      await expect(access.authorise(actor, person, 'view')).rejects.toBe(error);
+    }
   });
 });

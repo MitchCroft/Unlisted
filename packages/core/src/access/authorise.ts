@@ -5,6 +5,7 @@ import type {
   PersonPermission,
   PersonRight,
 } from '../ports/access-repository.js';
+import { DatabaseError, UNREADABLE_VALUE } from '../ports/database-error.js';
 
 export interface Actor {
   readonly accountId: AccountId;
@@ -39,6 +40,17 @@ const NEEDS_PERMISSION: ReadonlySet<PersonAction> = new Set<PersonPermission>([
 ]);
 
 /**
+ * What is stored about who may see a person is damaged, so nobody can tell whether this account may.
+ * Whoever answers it must not say more than for a person who does not exist. The damage is the `cause`,
+ * for the log.
+ */
+export class UnreadableAccessError extends Error {
+  constructor(damage: DatabaseError) {
+    super('Nobody can tell whether the account may see the person', { cause: damage });
+  }
+}
+
+/**
  * The one authorisation function for every read and write of a person's data
  * (docs/design.md, Isolation rules, rule 2). Handlers and workers must call this and nothing else.
  *
@@ -48,15 +60,29 @@ const NEEDS_PERMISSION: ReadonlySet<PersonAction> = new Set<PersonPermission>([
 export class AccessService {
   constructor(private readonly repository: AccessRepository) {}
 
+  /**
+   * Fails when a lookup does. If that is because a stored value is damaged, it is an
+   * `UnreadableAccessError`, except for somebody who may see the person all the same: for them the damage
+   * is passed on as it is.
+   */
   async authorise(
     actor: Actor,
     personId: PersonId,
     required: PersonAction,
   ): Promise<AccessDecision> {
     // Always make both lookups before deciding. Stopping early for a missing person would let a
-    // stranger tell it apart, by timing, from a person that belongs to someone else.
-    const owner = await this.repository.findOwner(personId);
-    const grant = await this.repository.findGrant(personId, actor.accountId);
+    // stranger tell it apart, by timing, from a person that belongs to someone else. The same goes for
+    // a person whose owner cannot be read.
+    const owner = await orDamage(this.repository.findOwner(personId));
+    const grant = await orDamage(this.repository.findGrant(personId, actor.accountId));
+
+    if (owner instanceof DatabaseError) {
+      const isHelper = !(grant instanceof DatabaseError) && ALLOWS.has(grant?.right);
+      throw isHelper ? owner : new UnreadableAccessError(owner);
+    }
+    if (grant instanceof DatabaseError) {
+      throw owner === actor.accountId ? grant : new UnreadableAccessError(grant);
+    }
 
     if (owner === undefined) return { allowed: false, reason: 'no_such_person' };
     if (owner === actor.accountId) return { allowed: true, via: 'owner' };
@@ -70,5 +96,17 @@ export class AccessService {
     return isAllowed
       ? { allowed: true, via: 'grant' }
       : { allowed: false, reason: 'insufficient_right' };
+  }
+}
+
+/** What the lookup finds, or the error that says that the stored value is damaged. Any other is thrown. */
+async function orDamage<Found>(lookup: Promise<Found>): Promise<Found | DatabaseError> {
+  try {
+    return await lookup;
+  } catch (error) {
+    if (error instanceof DatabaseError && 'code' in error && error.code === UNREADABLE_VALUE) {
+      return error;
+    }
+    throw error;
   }
 }

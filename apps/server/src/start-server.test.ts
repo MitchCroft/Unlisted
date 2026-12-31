@@ -15,6 +15,7 @@ import { openDatabase } from '@unlisted/db';
 import {
   FakeAccessRepository,
   FakeClock,
+  FakeTimers,
   FakeUpstreamGateway,
   RecordingLogger,
   SequentialIdGenerator,
@@ -62,6 +63,7 @@ function configFor(databaseUrl: string, port = 0, listenAddress?: string): AppCo
 function parts(open: ServerParts['openDatabase'] = openDatabase): ServerParts {
   return {
     clock: new FakeClock(NOW),
+    timers: new FakeTimers(),
     logger,
     ids: new SequentialIdGenerator(),
     upstream: new FakeUpstreamGateway(),
@@ -102,8 +104,8 @@ async function finishes(work: Promise<unknown>): Promise<boolean> {
 }
 
 async function storePerson(url: string, ownerAccountId: AccountId): Promise<void> {
-  const { clock, appVersion } = parts();
-  const database = await openDatabase({ url, clock, appVersion, logger });
+  const { clock, timers, appVersion } = parts();
+  const database = await openDatabase({ url, clock, timers, appVersion, logger });
   if (database.dialect !== 'sqlite') throw new Error('expected SQLite');
   const { db, schema } = database;
   db.insert(schema.account)
@@ -146,7 +148,7 @@ describe('[isolation-rule-2] the server decides access from the stored data', ()
 });
 
 describe('[deployment] the server and its database', () => {
-  it('gives the database its address, the app version, the clock and the log', async () => {
+  it('gives the database its address, the app version, the clock, the timers and the log', async () => {
     let given: unknown;
     const using = parts((options) => {
       given = options;
@@ -157,6 +159,7 @@ describe('[deployment] the server and its database', () => {
       url: 'sqlite::memory:',
       appVersion: '0.0.0-test',
       clock: using.clock,
+      timers: using.timers,
       logger,
     });
   });

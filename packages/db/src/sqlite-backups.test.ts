@@ -381,8 +381,7 @@ describe('[backup-retention] When a copy cannot be removed', () => {
   it('reaches the logger given to openDatabase', async () => {
     await withDatabase(async ({ path, clock, logger, putWhole }) => {
       putWhole(copyName(1), copyName(40));
-      const { appVersion } = APP;
-      await (await openDatabase({ url: `sqlite:${path}`, clock, appVersion, logger })).close();
+      await (await openDatabase({ url: `sqlite:${path}`, ...APP, clock, logger })).close();
       expect(logger.entries).toHaveLength(1);
     });
   });

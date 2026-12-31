@@ -1,5 +1,6 @@
 import { stubUpstreamGateway } from '@unlisted/upstream-adapter';
 import { openDatabase } from '@unlisted/db';
+import { NodeTimers } from '@unlisted/jobs';
 import packageJson from '../package.json' with { type: 'json' };
 import { findJobLimitsHere, RandomUuidGenerator, SystemClock } from './compose.js';
 import { loadConfig } from './config.js';
@@ -30,6 +31,7 @@ async function main(): Promise<void> {
   logger = new ConsoleLogger(config.logLevel, clock, output.write);
   server = await startServer(config, {
     clock,
+    timers: new NodeTimers(),
     logger,
     ids: new RandomUuidGenerator(),
     upstream: stubUpstreamGateway(),

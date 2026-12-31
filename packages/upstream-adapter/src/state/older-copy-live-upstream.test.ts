@@ -15,6 +15,7 @@ import {
 import {
   FakeClock,
   FakeJobRepository,
+  FakeMailCheck,
   FakeOpenJobs,
   FakeRequestRepository,
   NEVER_STOPS,
@@ -160,6 +161,7 @@ describe.skipIf(upstreamDirectory === undefined)(
         runs,
         logger,
         mailCertificates: '/dev/null',
+        mailCheck: new FakeMailCheck(),
       });
       const readModel = new RequestReadModel({
         gateway,

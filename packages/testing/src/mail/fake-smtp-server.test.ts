@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { connect } from 'node:tls';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FakeSmtpServer } from './fake-smtp-server.js';
 import { createSelfSignedCertificate } from './self-signed-certificate.js';
@@ -193,6 +194,54 @@ describe('[mail-contract] FakeSmtpServer', () => {
     expect(await other.send(letter)).toMatch(/^250 /);
     expect(asked).toEqual([1, 2, 3].map((number) => [letter.to[0], number]));
     expect(server.messages).toHaveLength(2);
+  });
+
+  it('refuses the sender with the answer that a test chose', async () => {
+    const answer = '553 5.7.1 Sender address rejected';
+    const server = await start({ senderAnswer: answer });
+    const client = await SmtpTestClient.connectAndLogIn(server);
+
+    expect(await client.send(letter)).toBe(answer);
+    expect(await client.command(`RCPT TO:<${letter.to[0] ?? ''}>`)).toMatch(/^503 /);
+    expect(server.messages).toEqual([]);
+  });
+
+  it('encrypts from the start when a test asks for that', async () => {
+    const server = await start({ security: 'ssl' });
+    const socket = connect({
+      host: server.host,
+      port: server.port,
+      ca: server.certificatePem,
+      servername: 'localhost',
+    });
+    const greeting = await new Promise<string>((resolve, reject) => {
+      socket.once('data', (data: Buffer) => {
+        resolve(data.toString());
+      });
+      socket.once('error', reject);
+    });
+    socket.destroy();
+
+    expect(greeting).toMatch(/^220 /);
+  });
+
+  it('lists what it was told, connection by connection', async () => {
+    const server = await start();
+    const client = await SmtpTestClient.connectAndLogIn(server);
+    await client.send(letter);
+    await client.command('QUIT');
+
+    expect(server.talk).toEqual([
+      '(connected)',
+      'STARTTLS',
+      'EHLO client.example.org',
+      plainLogin('person@example.org', 'synthetic-password'),
+      'MAIL FROM:<person@example.org>',
+      'RCPT TO:<privacy@broker.example.org>',
+      'DATA',
+      'QUIT',
+      '(left)',
+    ]);
   });
 
   it('ends a connection with the answer that a test chose', async () => {

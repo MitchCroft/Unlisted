@@ -2,7 +2,7 @@ import { cp } from 'node:fs/promises';
 import { connect as connectSocket, createServer, type AddressInfo, type Socket } from 'node:net';
 import { inspect } from 'node:util';
 import { ProblemError, asAccountId, asJobId, type ProblemCode } from '@unlisted/core';
-import { RecordingLogger } from '@unlisted/testing';
+import { FakeTimers, RecordingLogger } from '@unlisted/testing';
 import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
@@ -956,10 +956,13 @@ class BreakableNetwork {
   loseAt: { readonly sql: string; readonly when: 'before' | 'after' } | undefined;
   /** What holds this SQL is not passed on, and the connection stays open. */
   withoutAnswer: string | undefined;
+  /** What holds this SQL is only passed on after `until`, and the connection stays open. */
+  late: { readonly sql: string; readonly until: Promise<void> } | undefined;
   /** New connections are accepted, but nothing on them is passed on. */
   silent = false;
   /** The question for the isolation level is only passed on after this. */
   levelAfter: Promise<void> | undefined;
+  private wasLate = false;
   /** How often `loseAt` has happened. */
   losses = 0;
   private readonly sockets = new Set<Socket>();
@@ -971,6 +974,11 @@ class BreakableNetwork {
   /** How many connections are open, counted at both ends. */
   get open(): number {
     return this.sockets.size;
+  }
+
+  /** Waits until something was held back by `late`. */
+  async held(): Promise<void> {
+    await expect.poll(() => this.wasLate).toBe(true);
   }
 
   async start(port = 0): Promise<number> {
@@ -1005,6 +1013,11 @@ class BreakableNetwork {
       // What the app asks on each new connection is passed on. It holds the word `commit` too.
       if (data.includes('default_transaction_isolation')) {
         void (this.levelAfter ?? Promise.resolve()).then(() => server.write(data));
+        return;
+      }
+      if (this.late !== undefined && data.includes(this.late.sql)) {
+        this.wasLate = true;
+        void this.late.until.then(() => server.write(data));
         return;
       }
       if (this.withoutAnswer !== undefined && data.includes(this.withoutAnswer)) return;
@@ -1620,6 +1633,86 @@ describe.skipIf(serverUrl === undefined)('[postgres-durability] real Postgres se
   });
 });
 
+/** What the entry says at each step is tested without a real server: see `start-wait.test.ts`. */
+describe.skipIf(serverUrl === undefined)('[logging] [error-codes] a start that has to wait', () => {
+  const LONG = 24 * 3_600_000;
+
+  it.each([
+    ['the first question', 'pg_backend_pid', 'an answer of Postgres'],
+    ['the lock', 'pg_advisory_lock', 'its turn'],
+    ['the history', 'to_regclass', 'an answer of Postgres'],
+  ])(
+    'says so once when the server lets it in and then does not answer %s, and goes on later',
+    async (_what, sql, waitsFor) => {
+      await withServerDatabase(async (_connect, url) => {
+        let answer = (): void => undefined;
+        const network = new BreakableNetwork();
+        network.late = { sql, until: new Promise<void>((resolve) => (answer = resolve)) };
+        const address = new URL(url);
+        address.host = `127.0.0.1:${String(await network.start())}`;
+        const logger = new RecordingLogger();
+        const timers = new FakeTimers();
+        const starting = openDatabase({ url: address.href, ...APP, timers, logger });
+        try {
+          await expect.poll(() => timers.count).toBe(1);
+          await network.held();
+          await timers.advance(29_999);
+          expect(logger.entries).toEqual([]);
+          await timers.advance(LONG);
+          const entry = {
+            level: 'warn',
+            message: expect.stringContaining(`It waits for ${waitsFor}`) as string,
+            fields: { problemCode: 'START-24' },
+          };
+          expect(logger.entries).toEqual([entry]);
+          answer();
+          const database = await starting;
+          await database.close();
+          expect(logger.entries).toEqual([entry]);
+          expect(timers.count).toBe(0);
+          for (const secret of [address.pathname.slice(1), address.port, '127.0.0.1']) {
+            expect(logger.contains(secret)).toBe(false);
+          }
+        } finally {
+          answer();
+          await starting.catch(() => undefined);
+          await network.stop();
+        }
+      });
+    },
+  );
+
+  it('says that another start is not finished, and goes on when it is', async () => {
+    await withServerDatabase(async (connect, url) => {
+      let finish = (): void => undefined;
+      const other = connect().exclusively(() => new Promise<void>((resolve) => (finish = resolve)));
+      const logger = new RecordingLogger();
+      const timers = new FakeTimers();
+      const starting = openDatabase({ url, ...APP, timers, logger });
+      const { db } = connect();
+      const waitingForLock = db
+        .select({ pid: sql`pid` })
+        .from(sql`pg_locks`)
+        .where(sql`locktype = 'advisory' and not granted`);
+      try {
+        await expect.poll(async () => (await waitingForLock).length).toBe(1);
+        await timers.advance(LONG);
+      } finally {
+        finish();
+        await other;
+      }
+      await (await starting).close();
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: expect.stringContaining('It waits for its turn') as string,
+          fields: { problemCode: 'START-24' },
+        },
+      ]);
+    });
+  });
+});
+
 describe.skipIf(serverUrl === undefined)('[database-version] a server with another level', () => {
   const level = sql<string>`current_setting('transaction_isolation')`;
   const process = sql<number>`pg_backend_pid()`;
@@ -1766,7 +1859,7 @@ describe.skipIf(serverUrl === undefined)(
   () => {
     /** The parts of a start that make connections. The last one closes what is left of them. */
     async function start(connection: PostgresConnection): Promise<void> {
-      await connection.checkSessions();
+      await connection.checkSessions(() => undefined);
       await connection.exclusively(() => Promise.resolve());
     }
 
