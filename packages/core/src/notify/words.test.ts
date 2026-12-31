@@ -5,7 +5,11 @@ import { outsideText } from './words.js';
 describe('[notify-privacy] the words that leave the app', () => {
   // As the approved mock-ups show them.
   it.each<[EventKind, string, string]>([
-    ['action_needed', 'A reply came, and it needs you.', '3 replies came, and they need you.'],
+    [
+      'action_needed',
+      'A company needs something from you.',
+      '3 companies need something from you.',
+    ],
     ['reminder_ready', 'A reminder is ready to check.', '3 reminders are ready to check.'],
     ['request_overdue', 'A company did not answer in time.', '3 companies did not answer in time.'],
     ['final_notice_due', 'A company refused twice.', '3 companies refused twice.'],
