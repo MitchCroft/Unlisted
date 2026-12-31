@@ -21,7 +21,7 @@ import { ToolOnDisk } from './tool-on-disk.test-helper.js';
 /**
  * Test helper: the part of the server that does the jobs, in a process of its own, put together as the app
  * does it. Two things differ: mail servers on this machine are allowed, and it can end at any step of
- * sending. Without `end` it goes on until it is told to stop.
+ * sending, or of setting letters aside and marking them. Without `end` it goes on until it is told to stop.
  */
 export interface SendingProcess {
   readonly settings: Readonly<Record<string, string>>;
@@ -29,7 +29,7 @@ export interface SendingProcess {
   readonly deliverTo?: string;
   /** Of the mail servers on this machine. */
   readonly mailServers?: readonly MailServerInUse[];
-  /** Each step is noted here. The first one is the first look at an approval. */
+  /** Each step is noted here. The first one is the first look at an approval, or what a job does to a letter. */
   readonly notes: string;
   readonly end?: {
     /** Killed, or told to stop, as the app is when the computer is shut down. */
@@ -58,8 +58,10 @@ let isEnding = false;
  */
 const READS = /\.(accountsNear|find(?!ByJob).*|list.*|load|readRecord|versionIn)$/;
 
+const BEGINS = /^before (sendings\.findByJob|gateway\.(setAside|markSent))$/;
+
 async function step(name: string): Promise<void> {
-  hasBegun ||= name === 'before sendings.findByJob';
+  hasBegun ||= BEGINS.test(name);
   if (!hasBegun || READS.test(name)) return;
   const isIt = end !== undefined && !isEnding && (end.at === taken || end.at === name);
   if (isIt) {

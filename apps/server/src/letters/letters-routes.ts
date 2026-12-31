@@ -123,7 +123,8 @@ const MESSAGES = {
   'no-consent': 'Nobody has agreed yet that letters are sent for this person',
   'nothing-to-send': 'Every letter was set aside, so there is nothing to send',
   'open-question': 'Say first what became of the letters of which nobody knows whether they went',
-  'still-telling': 'The removal tool is still being told which letters went. Try again in a moment',
+  'still-telling':
+    'The removal tool is still being told what was said about some letters. Try again in a moment',
 } as const;
 
 function no(reply: FastifyReply, result: DecisionRefusal): FastifyReply {

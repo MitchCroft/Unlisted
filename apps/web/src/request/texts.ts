@@ -25,7 +25,7 @@ export const texts = {
   detailsTitle: 'They want more details',
   detailsText: 'An answer is written. Look at what it says about the person before it goes.',
   wentAlready:
-    'The same text went to the same address before. If it goes again, they can get it twice.',
+    'The same text went to this company before. If it goes again, they can get it twice.',
   checkIt: 'Check it and send',
   onlyOwnerSends: (name: string) => `Only whoever added ${name} can send it.`,
   byHandTitle: 'Send this letter yourself',

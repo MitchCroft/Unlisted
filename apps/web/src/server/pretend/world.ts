@@ -46,6 +46,10 @@ export interface PersonWorld {
   mayArriveTwice?: readonly LetterName[];
   /** It does not work to tell the removal tool what went. */
   cannotBeTold?: boolean;
+  /** Setting letters aside and "I sent this myself" do not get done, so the letters still wait. */
+  cannotAct?: boolean;
+  /** The removal tool does not have the details of now. */
+  folderBehind?: boolean;
   sending: Sending;
   sent: readonly SentLine[];
   requests: readonly RequestAnswer[];

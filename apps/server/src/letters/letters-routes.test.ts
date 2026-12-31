@@ -91,15 +91,26 @@ describe('[review-approve] the letters that wait', () => {
     });
   });
 
-  it('say which of them went before', async () => {
+  it('say which of them went before, also to another address', async () => {
     const it = await ready();
-    const { byHandOnly: _, ...went } = waits('1');
-    await store(it, LETTERS, { sent: [{ ...went, sentAt: at(3) }] });
+    const [first, second, reminder] = [waits('1'), waits('2'), REMINDER].map(
+      ({ byHandOnly: _, ...went }) => went,
+    );
+    if (!first || !second || !reminder) throw new Error('No letters');
+    await store(it, LETTERS, {
+      sent: [
+        { ...first, sentAt: at(3) },
+        { ...second, to: 'before@company-2.example.org', sentAt: at(4) },
+        // The first letter to that company, and other words, are another matter.
+        { ...reminder, followUp: undefined, sentAt: at(5) } as unknown as typeof reminder,
+        { ...first, text: 'Other words.', sentAt: at(6) },
+      ],
+    });
     const { letters } = await page(it);
     expect(letters.map(({ wentAlready }) => wentAlready)).toEqual([
       undefined,
       { at: at(3).toISOString() },
-      undefined,
+      { at: at(4).toISOString() },
       undefined,
     ]);
   });
@@ -195,6 +206,29 @@ describe('[review-approve] why "Send" is off', () => {
     expect(await why(it)).toBe('not-chosen');
     await finish(it, job);
     expect(await why(it)).toBeUndefined();
+  });
+});
+
+describe('[review-approve] a folder that does not have the details of now', () => {
+  it('is why "Send" is off, until a job has handed them over', async () => {
+    const it = await ready();
+    const why = async (who = owner) => (await page(it, who)).whyNotSend;
+    // As after an admin said "use what is there": nobody knows which details are in it.
+    await it.folderDetails.noteVersion(ZOE, undefined);
+    expect(await why()).toBe('folder-behind');
+    expect(await why(viewer)).toBe('only-the-owner');
+    const pressed = await it.ask(owner, 'POST', url('/not-chosen'));
+    expect(pressed.json()).toMatchObject({ kind: 'prepare', state: 'queued' });
+    const job = await begin(it);
+    expect(await why()).toBe('folder-behind');
+    await it.folderDetails.noteVersion(ZOE, 1);
+    await finish(it, job);
+    expect(await why()).toBeUndefined();
+    await it.folderDetails.noteVersion(ZOE, 7);
+    expect(await why()).toBe('folder-behind');
+    // Without a letter that waits, there is nothing to repair for it.
+    await store(it, []);
+    expect(await why()).toBeUndefined();
   });
 });
 
@@ -732,6 +766,116 @@ describe('[review-approve] [manual-send] setting aside, and "I sent this myself"
     expect((await both()).slice(0, 2)).toEqual(Array(2).fill('still-telling'));
   });
 
+  /** The letter to company 1, as it is on the page now. */
+  const first = async (it: World) => {
+    const found = (await page(it)).letters.find((letter) => letter.ref === ref('1'));
+    if (found === undefined) throw new Error('No letter');
+    return named(found);
+  };
+  const problems = async (it: World, who = owner) =>
+    (await page(it, who)).letters.map(({ didNotWork }) => didNotWork);
+
+  it.each(['set-aside', 'sent'])('keeps "Send" off until it is done: %s', async (path) => {
+    const it = await ready();
+    const before = approval(await page(it));
+    const letter = await first(it);
+    const [who, body] =
+      path === 'sent' ? [manager, letter] : [owner, { letters: [letter] as object[] }];
+    expect((await it.ask(who, 'POST', url(`/${path}`), body)).statusCode).toBe(200);
+    const off = async () => {
+      expect((await page(it)).whyNotSend).toBe('still-telling');
+      expect(refusal(await send(it, before))).toEqual(refused('still-telling'));
+      expect(refusal(await send(it, approval(await page(it))))).toEqual(refused('still-telling'));
+    };
+    await off();
+    const job = await begin(it);
+    await off();
+    await store(it, [waits('2')]);
+    await finish(it, job);
+    expect((await page(it)).whyNotSend).toBeUndefined();
+    expect(await problems(it)).toEqual([undefined]);
+    expect((await send(it, approval(await page(it)))).statusCode).toBe(200);
+  });
+
+  it.each(['cut-off', 'took-too-long', 'app-stopped', 'not-allowed', 'letters-changed'] as const)(
+    'sends what somebody said they sent only after a yes, when the job ended with %s',
+    async (failure) => {
+      const it = await ready();
+      const before = await page(it);
+      expect((await it.ask(manager, 'POST', url('/sent'), await first(it))).statusCode).toBe(200);
+      const meanwhile = await page(it);
+      await finish(it, await begin(it), failure);
+      const all = (shown: typeof before, mayArriveTwice: boolean) => {
+        const body = approval(shown);
+        return { ...body, letters: body.letters.map((each) => ({ ...each, mayArriveTwice })) };
+      };
+      // Whoever looked before that has not seen that it did not work, whatever their page says.
+      for (const old of [before, meanwhile]) {
+        for (const yes of [true, false]) {
+          expect(refusal(await send(it, all(old, yes)))).toEqual(refused('letters-changed'));
+        }
+      }
+      for (const who of [owner, manager, viewer]) {
+        expect(await problems(it, who)).toEqual([undefined, 'mark-sent', undefined, undefined]);
+      }
+      const now = await page(it);
+      expect(now.whyNotSend).toBeUndefined();
+      expect(refusal(await send(it, approval(now)))).toEqual({
+        ...{ status: 409, reason: 'may-arrive-twice' },
+        details: { letters: [{ ref: ref('1'), company: 'Company 1', kind: 'first-letter' }] },
+      });
+      expect(sends(it)).toBe(0);
+      expect((await send(it, all(now, true))).statusCode).toBe(200);
+      expect(sends(it)).toBe(1);
+      expect((await last(it)).listVersion).toBe((await it.requests.load(ZOE))?.lettersVersion);
+    },
+  );
+
+  it('says that a letter still waits because setting it aside did not work', async () => {
+    const it = await ready();
+    const before = await page(it);
+    await setAside(it, [await first(it)]);
+    const meanwhile = await page(it);
+    await finish(it, await begin(it), 'cut-off');
+    for (const old of [before, meanwhile]) {
+      expect(refusal(await send(it, approval(old)))).toEqual(refused('letters-changed'));
+    }
+    expect(await problems(it)).toEqual([undefined, 'set-aside', undefined, undefined]);
+    // On the page of the request as well.
+    const request = await it.ask(viewer, 'GET', `/api/people/${ZOE}/requests/${ref('1')}`);
+    expect(request.json()).toMatchObject({ waiting: [{ didNotWork: 'set-aside' }] });
+    // A second try that works leaves nothing open.
+    await setAside(it, [await first(it)]);
+    await finish(it, await begin(it));
+    expect(await problems(it)).toEqual([undefined, undefined, undefined, undefined]);
+    expect((await send(it, approval(await page(it)))).statusCode).toBe(200);
+  });
+
+  it('says "I sent this myself" first when both did not work', async () => {
+    const it = await ready();
+    for (const press of [
+      async () => mark(it, await first(it)),
+      async () => setAside(it, [await first(it)]),
+    ]) {
+      expect((await press()).statusCode).toBe(200);
+      await finish(it, await begin(it), 'upstream');
+    }
+    expect((await problems(it))[1]).toBe('mark-sent');
+    expect(refusal(await send(it, approval(await page(it)))).reason).toBe('may-arrive-twice');
+  });
+
+  it('starts nothing when somebody pressed "Send" at the same moment', async () => {
+    const it = await ready();
+    const letter = await first(it);
+    await approve(it);
+    for (const press of [() => mark(it, letter), () => setAside(it, [letter])]) {
+      // It looked before the approval was saved.
+      vi.spyOn(it.sendings, 'findLast').mockResolvedValueOnce(undefined);
+      expect(refusal(await press())).toEqual(refused('letters-on-their-way'));
+    }
+    expect(it.jobRepository.queued.map(({ kind }) => kind)).toEqual(['send_approved']);
+  });
+
   it('says in the list of runs which letters stayed, and that letters wait for an OK', async () => {
     const it = await ready();
     const { letters } = await page(it);
@@ -777,6 +921,26 @@ describe('[abuse-limits] how often somebody can press', () => {
     expect((await send(it, approval(await page(it)), manager)).statusCode).toBe(403);
     await it.timers.advance(300_000);
     await approve(it);
+  });
+
+  it('counts presses at the same moment as one, also when another process was faster', async () => {
+    const it = await ready();
+    const body = approval(await page(it));
+    const answers = await Promise.all(
+      Array.from({ length: SENDS.atOnce + 2 }, () => send(it, body)),
+    );
+    expect(answers.map(({ statusCode }) => statusCode)).toEqual(answers.map(() => 200));
+    expect(sends(it)).toBe(1);
+    for (let count = 0; count < SENDS.atOnce; count += 1) {
+      vi.spyOn(it.sendings, 'findLast').mockResolvedValueOnce(undefined);
+      expect((await send(it, body)).statusCode).toBe(200);
+    }
+    for (let count = 1; count < SENDS.atOnce; count += 1) {
+      await over(it, {}, { stopped: 'server-unreachable' });
+      await approve(it);
+    }
+    await over(it, {}, { stopped: 'server-unreachable' });
+    expect(refusal(await send(it, approval(await page(it)))).reason).toBe('wait');
   });
 
   it('counts no press that was refused, and answers a second press all the same', async () => {

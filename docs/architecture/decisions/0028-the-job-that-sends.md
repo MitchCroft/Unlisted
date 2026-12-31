@@ -45,6 +45,14 @@ Each time, fewer letters go.
 
 **A letter whose question was closed that way does not go again by a mistake.** It still waits in upstream, so it is on the next page. `SendingRepository.approve` refuses it (`may-arrive-twice`, with the names) unless the person says of that very letter that it may arrive twice. That counts for one approval. A first letter is the same one also when it says something else by now. A follow-up is the same one only with the same words to the same address, because a company can ask several times. To set it aside needs no such word. A letter that went as it should can be approved again with the same text: a company may ask the same thing twice.
 
+**"I sent this myself" and "set aside" count from the moment that somebody presses.** Until the `act` job is over, upstream still has the letter waiting. So:
+
+- While such a job of the person waits or runs, no approval is saved (`still-telling`). That is decided in the step that would save it. The other way round it is the same: the job is saved only if no send of the person is on its way and no letter is in doubt.
+- If the job fails, is cut off or runs out of time, what was said is not lost. The jobs of a person are kept until the person is deleted, so the ones that failed say which letters it was about (`undoneDecisions`). It is over for a letter when a later job has marked it or set it aside.
+- A letter that somebody said they sent then goes only with the same word as above (`may-arrive-twice`). That is by its name, also when it says something else by now.
+- One that could not be set aside goes with the next approval, but not in silence: the page says that it still waits because that did not work.
+- A page that was opened before that shows neither, so it cannot approve these letters (`look-again`). For that, the version of the list that a page gets has the failed jobs in it (`listVersionShown`), while a letter that they name still waits.
+
 ## What people are told
 
 The record of the job has one of three new words ([0023](0023-why-a-job-failed.md)): `nothing-sent`, `sending-stopped` and `letters-changed`. Why exactly is in `sending.stopped`, for the page of the send. A refused password is `wrong-password`, as in [0026](0026-the-list-and-what-people-are-told.md). The log has the id of the job, the reason and numbers, and never a name, an address or a text.
@@ -59,7 +67,9 @@ The record of the job has one of three new words ([0023](0023-why-a-job-failed.m
 - `killed-while-sending.test.ts` does it with the real server part in a process of its own, which is killed or told to stop at each step that changes something, with SQLite. The same is there for Postgres in `packages/db`.
 - `sending-live-upstream.test.ts` does it with the pinned upstream in its sandbox and a mail server on the same computer.
 
-The last two then compare what the mail server got with what the database says, letter by letter. After that the person answers truthfully and approves the rest, and at the end each company has its letter exactly once.
+- `letters-live-upstream.test.ts` does it over HTTP, with the same upstream, and kills the job that marks a letter or sets it aside.
+
+The two before the last then compare what the mail server got with what the database says, letter by letter. After that the person answers truthfully and approves the rest, and at the end each company has its letter exactly once.
 
 ## What it costs
 
@@ -67,7 +77,11 @@ The last two then compare what the mail server got with what the database says, 
 - **If the app ends in step 2 to 4,** the letters that were left out stay so, and the audit trail has no entry for them. The approval itself, with what was to be left out, is in the database.
 - **Going back to fewer companies in the middle of a send** costs another approval for the rest.
 
+- **A failed "I sent this myself" stays until a later one works.** Whoever sends the letter anyway is asked once more each time that it waits again.
+
 ## Not chosen
+
+- **A column that says of a letter what somebody decided about it.** It would need a migration, and the jobs have it already.
 
 - **Trying again by itself after a lost connection.** A letter could arrive twice, which the owner has ruled out.
 - **Leaving out what can be left out, and sending the others.** Upstream would send the one that stayed.

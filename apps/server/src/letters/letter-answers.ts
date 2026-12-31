@@ -2,9 +2,11 @@ import {
   connectedSettings,
   connectionFingerprint,
   consentFingerprint,
+  isAbout,
   isMailProblem,
   letterName,
   lettersToday,
+  listVersionShown,
   mailProblemCode,
   triesSince,
   type AccessDecision,
@@ -13,6 +15,7 @@ import {
   type Clock,
   type CredentialStore,
   type DailyLimit,
+  type FolderDetails,
   type JobRepository,
   type LetterId,
   type LetterInDoubt,
@@ -51,7 +54,11 @@ export interface LetterAnswersParts {
   readonly access: Pick<AccessService, 'authorise'>;
   readonly people: Pick<People, 'find'>;
   readonly requests: Pick<RequestRepository, 'load' | 'list'>;
-  readonly sendings: Pick<SendingRepository, 'find' | 'findLast' | 'listInDoubt' | 'listTries'>;
+  readonly sendings: Pick<
+    SendingRepository,
+    'find' | 'findLast' | 'listInDoubt' | 'listTries' | 'listUndone'
+  >;
+  readonly folderDetails: Pick<FolderDetails, 'versionIn'>;
   readonly jobs: Pick<JobRepository, 'find' | 'listNewest'>;
   readonly openJobs: Pick<OpenJobs, 'hasOpenJobs'>;
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
@@ -116,11 +123,14 @@ export class LetterAnswers {
       tries: await sendings.listTries(personId, triesSince(now)),
     });
     const [mailbox] = await mailboxes.listMailConnections(personId);
+    const undone = (await sendings.listUndone(personId)).filter((each) =>
+      stored.waiting.some((letter) => isAbout(each, letter)),
+    );
     const mayApprove = decision.via === 'owner';
     const { consent } = person;
     const laws = new Map(stored.requests.map(({ law, ref }) => [ref, law]));
     const answer: LettersToCheck = {
-      listVersion: stored.lettersVersion,
+      listVersion: listVersionShown(stored.lettersVersion, undone, hash),
       detailsVersion: person.profileVersion,
       consent: mayApprove && consent ? consentFingerprint(consent, hash) : undefined,
       mailbox: mayApprove && mailbox ? connectionFingerprint(mailbox, hash) : undefined,
@@ -130,6 +140,7 @@ export class LetterAnswers {
           letter,
           laws.get(letter.ref),
           stored.sent.filter(({ ref }) => ref === letter.ref),
+          undone,
         ),
       ),
       hasLetters: places.of(person.profile)?.hasLetters ?? false,
@@ -211,10 +222,13 @@ export class LetterAnswers {
     if (!isAtWork && (await holdOf(person.id)) !== undefined) return 'on-hold';
     if (person.consent === undefined) return 'no-consent';
     if (last.inDoubt.some(({ state }) => state !== 'to-mark')) return 'open-question';
-    if (last.inDoubt.length > 0) return 'still-telling';
+    const isTelling = await this.parts.openJobs.hasOpenJobs(person.id, 'act');
+    if (last.inDoubt.length > 0 || isTelling) return 'still-telling';
     if (mailbox === undefined) return 'no-mailbox';
     if (connectedSettings(mailbox) === undefined) return 'mailbox-not-ready';
     if (stored.damaged.waiting.length > 0) return 'unreadable';
+    const inFolder = await this.parts.folderDetails.versionIn(person.id);
+    if (stored.waiting.length > 0 && inFolder !== person.profileVersion) return 'folder-behind';
     const ended = last.sending === 'unreadable' ? undefined : last.sending?.ended;
     if (ended?.stopped !== 'not-chosen') return undefined;
     const isTakenOut = jobs.some(

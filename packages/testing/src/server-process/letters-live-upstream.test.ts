@@ -1,7 +1,10 @@
-import { cpSync, mkdirSync } from 'node:fs';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { cpSync, mkdirSync, readFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   CONSENT_WORDINGS,
   RecordCheck,
@@ -32,6 +35,7 @@ import {
   type Installation,
 } from '../../../upstream-adapter/src/person.test-helper.js';
 import { textOf } from './mail-text.test-helper.js';
+import type { SendingProcess } from './sending-in-own-process.test-helper.js';
 import { cleanUp, emptyFolder } from './server-process.test-helper.js';
 import { wholeApp } from './whole-app.test-helper.js';
 
@@ -45,6 +49,7 @@ const upstreamFolder = liveUpstreamDirectory('Letters over HTTP', {
   networkInterfaces: networkInterfaces(),
   warn: console.warn,
 });
+const WORKER = fileURLToPath(new URL('./sending-in-own-process.test-helper.ts', import.meta.url));
 const PASSWORD = 'synthetic-app-password';
 const DETAILS = {
   name: 'Zoë Example',
@@ -100,16 +105,17 @@ async function world({ onTestFinished }: TestContext, which: 'all' | 'people-sea
   const folder = emptyFolder();
   const dataRoot = join(folder, 'data');
   mkdirSync(dataRoot);
-  const config = loadConfig({
+  const settings = {
     BASE_URL: origin,
     DATA_ROOT: dataRoot,
     DATABASE_URL: `sqlite:${join(folder, 'unlisted.db')}`,
     SECRET_KEY: Buffer.from('made-up-secret-of-32-characters!').toString('base64'),
-    UPSTREAM_FOLDER: upstreamFolder,
+    UPSTREAM_FOLDER: upstreamFolder ?? '',
     MAIL_CERTIFICATES: zoe.certificates,
-    PATH: process.env['PATH'],
+    PATH: process.env['PATH'] ?? '',
     LANG: 'C.UTF-8',
-  });
+  };
+  const config = loadConfig(settings);
   const app = await wholeApp(config, (step) => undo.push(step));
   const { allowed, ask, logger, repositories } = app;
 
@@ -162,9 +168,12 @@ async function world({ onTestFinished }: TestContext, which: 'all' | 'people-sea
     accountId: asAccountId('9f0c1b52-7d7e-4a55-9a0e-1c2d3e4f5a6b'),
     role: 'admin',
   } as const;
-  const look = await check.look(admin, personId);
-  if (!look.ok || look.problem === undefined) throw new Error(JSON.stringify(look));
-  expect(await check.useWhatIsThere(admin, personId, look.fingerprint)).toEqual({ ok: true });
+  const useWhatIsThere = async () => {
+    const look = await check.look(admin, personId);
+    if (!look.ok || look.problem === undefined) throw new Error(JSON.stringify(look));
+    expect(await check.useWhatIsThere(admin, personId, look.fingerprint)).toEqual({ ok: true });
+  };
+  await useWhatIsThere();
   await folderDetails.noteVersion(personId, basedOn);
 
   if (which === 'all') {
@@ -180,13 +189,45 @@ async function world({ onTestFinished }: TestContext, which: 'all' | 'people-sea
     { host: 'localhost', port, use: 'sending' },
     { host: 'localhost', port: reading.port, use: 'reading' },
   );
-  const settings = { username: DETAILS.email, sending: { ...sending, port }, reading };
+  const mailSettings = { username: DETAILS.email, sending: { ...sending, port }, reading };
   const mailbox = `/api/people/${id}/mailbox`;
-  expect((await ask('PUT', mailbox, { settings, password: PASSWORD })).statusCode).toBe(200);
+  expect(
+    (await ask('PUT', mailbox, { settings: mailSettings, password: PASSWORD })).statusCode,
+  ).toBe(200);
   const passed = { timeout: 40_000, interval: 100 };
   await vi.waitFor(async () => {
     expect((await ask('GET', mailbox)).json()).toMatchObject({ test: { state: 'passed' } });
   }, passed);
+
+  /**
+   * The app is killed at this step of what was pressed, and is back. It has noticed that the job was cut off,
+   * which takes two minutes, and an admin has looked at the folder and said "use what is there".
+   */
+  const killedAt = async (at: string, press: () => ReturnType<typeof ask>) => {
+    await app.stopWorker();
+    const pressed = await press();
+    expect(pressed.statusCode, pressed.body).toBe(200);
+    const notes = join(folder, 'notes');
+    const given: SendingProcess = { settings, notes, end: { how: 'SIGKILL', at } };
+    const child = fork(WORKER, [JSON.stringify(given)], {
+      execArgv: ['--import', 'tsx'],
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      env: { PATH: process.env['PATH'] },
+    });
+    cleanUp.push(() => child.kill('SIGKILL'));
+    await once(child, 'exit');
+    expect([child.signalCode, readFileSync(notes, 'utf8')]).toEqual([
+      'SIGKILL',
+      expect.stringContaining(`ends ${at}\n`),
+    ]);
+    const meanwhile = await of<LettersToCheck>('/letters')();
+    const [job] = await repositories.jobRepository.listRunning();
+    if (job === undefined) throw new Error('It did not run');
+    expect(await repositories.jobRepository.failAbandoned(job, clock.now(), 'cut-off')).toBe(true);
+    await useWhatIsThere();
+    await app.startWorker();
+    return meanwhile;
+  };
 
   const post = (path: string, body?: object) =>
     ask('POST', `/api/people/${id}/letters/${path}`, body);
@@ -200,6 +241,7 @@ async function world({ onTestFinished }: TestContext, which: 'all' | 'people-sea
     cutAt: (letters: number) => {
       cutAt = letters;
     },
+    killedAt,
     /** What the mail server got, in the order in which it came. */
     got: () =>
       zoe.smtp.messages.map(({ envelopeTo, raw }) => ({
@@ -330,6 +372,70 @@ describe.skipIf(upstreamFolder === undefined)(
       const second = await untilItEnded(its);
       expect(companies(second.ended.went)).toEqual(companies(now.letters));
       expect(recipients(got())).toEqual(recipients(now.letters));
+    });
+
+    it('do not go in silence when the app was killed while it marked one or set one aside', async (test) => {
+      const its = await world(test);
+      const { got, idle, killedAt, letters, post } = its;
+      const [first, second] = (await letters()).letters.filter(({ kind }) => kind !== 'answer');
+      if (first === undefined || second === undefined) throw new Error('No letters');
+      // As it is on the page now: other details in a letter make it another one.
+      const named = async ({ ref }: typeof first) => {
+        const letter = (await letters()).letters.find((each) => each.ref === ref);
+        return { ref, fingerprint: letter?.fingerprint };
+      };
+      const mark = async () => post('sent', await named(first));
+      const setAside = async () => post('set-aside', { letters: [await named(second)] });
+      const old: LettersToCheck[] = [await letters()];
+
+      const kill = async (at: string, press: () => ReturnType<typeof post>) => {
+        const meanwhile = await killedAt(at, press);
+        expect(meanwhile.whyNotSend).toBe('still-telling');
+        old.push(meanwhile);
+        // Nobody knows which details the removal tool has. One press brings them there.
+        expect((await letters()).whyNotSend).toBe('folder-behind');
+        expect((await post('not-chosen')).statusCode).toBe(200);
+        await idle();
+        expect((await letters()).whyNotSend).toBeUndefined();
+      };
+      await kill('before gateway.markSent', mark);
+      old.push(await letters());
+      await kill('before gateway.setAside', setAside);
+
+      const now = await letters();
+      const problems = new Map(now.letters.map(({ didNotWork, ref }) => [ref, didNotWork]));
+      expect([problems.get(first.ref), problems.get(second.ref)]).toEqual([
+        'mark-sent',
+        'set-aside',
+      ]);
+      // Whoever looked before that has not seen it.
+      for (const before of old) {
+        const { letters: all, ...rest } = approval(before);
+        const yes = all.map((letter) => ({ ...letter, mayArriveTwice: true }));
+        for (const letters of [all, yes]) {
+          expect((await post('send', { ...rest, letters })).json()).toMatchObject({
+            reason: 'letters-changed',
+          });
+        }
+      }
+      expect((await post('send', approval(now))).json()).toMatchObject({
+        reason: 'may-arrive-twice',
+        details: { letters: [{ ref: first.ref }] },
+      });
+      expect(got()).toEqual([]);
+
+      // The same again works this time, and the rest goes.
+      expect((await mark()).statusCode).toBe(200);
+      await idle();
+      expect((await setAside()).statusCode).toBe(200);
+      await idle();
+      const rest = await letters();
+      expect(rest.letters.map(({ didNotWork }) => didNotWork)).toEqual([undefined, undefined]);
+      expect((await post('send', approval(rest))).statusCode).toBe(200);
+      await untilItEnded(its);
+      const others = now.letters.filter(({ ref }) => ref !== first.ref && ref !== second.ref);
+      expect(others).toHaveLength(2);
+      expect(recipients(got())).toEqual(recipients(others));
     });
 
     it('are asked about when the line is cut, and the rest goes once after that', async (test) => {

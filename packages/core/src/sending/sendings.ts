@@ -25,6 +25,7 @@ import {
 } from './fingerprints.js';
 import { idOf } from './end-of-send.js';
 import { letterName, type ApprovedLetter, type LetterPart } from './sending.js';
+import { isAbout, listVersionShown } from './undone-decisions.js';
 
 export interface SendingsParts {
   readonly access: AccessService;
@@ -34,7 +35,7 @@ export interface SendingsParts {
     listMailConnections(personId: PersonId): Promise<readonly MailConnection[]>;
   };
   readonly requests: Pick<RequestRepository, 'load'>;
-  readonly sendings: Pick<SendingRepository, 'approve' | 'answer' | 'find'>;
+  readonly sendings: Pick<SendingRepository, 'approve' | 'answer' | 'find' | 'listUndone'>;
   readonly hash: TextHash;
   readonly clock: Clock;
   readonly ids: IdGenerator;
@@ -56,7 +57,7 @@ export interface ShownToSend extends ShownOnPage {
 
 /** What the page sends back when somebody presses "Send". */
 export interface WhatWasShown {
-  /** `StoredRequests.lettersVersion`. */
+  /** From `listVersionShown`. */
   readonly listVersion: string;
   /** `Person.profileVersion`. */
   readonly profileVersion: number;
@@ -83,12 +84,14 @@ export type SendResponse =
         | 'nothing-to-send'
         | 'look-again'
         | 'open-question'
+        /** Upstream is being told what somebody said about letters. */
+        | 'still-telling'
         /** It is the one that was shown, and has not passed its test, or needs another password. */
         | 'mailbox-not-ready';
     }
   /**
-   * The person said before that these went, and closed the question although the removal tool still has them
-   * waiting. They go only when the person says so of each of them (`ShownToSend.mayArriveTwice`).
+   * Somebody said before that these went, and the removal tool still has them waiting: the question was closed,
+   * or marking them did not work. They go only when the person says so of each of them (`ShownToSend.mayArriveTwice`).
    */
   | {
       readonly ok: false;
@@ -124,9 +127,12 @@ export class Sendings {
     if (shown.letters.length === 0) return { ok: false, reason: 'nothing-to-send' };
     const { lettersVersion, waiting, damaged } = stored;
     const letters = this.approvedLetters(waiting, shown);
+    const undone = (await sendings.listUndone(personId)).filter((each) =>
+      waiting.some((letter) => isAbout(each, letter)),
+    );
     const isSame =
       damaged.waiting.length === 0 &&
-      lettersVersion === shown.listVersion &&
+      listVersionShown(lettersVersion, undone, hash) === shown.listVersion &&
       person.profileVersion === shown.profileVersion;
     if (letters === undefined || !isSame) return { ok: false, reason: 'look-again' };
     // One that was given again since is another one. The person has not seen what it is about.
@@ -142,7 +148,7 @@ export class Sendings {
       id: sendId,
       personId,
       letters,
-      listVersion: shown.listVersion,
+      listVersion: lettersVersion,
       profileVersion: shown.profileVersion,
       consent,
       mailbox: shown.mailbox,
@@ -163,7 +169,10 @@ export class Sendings {
           action: 'batch-approved',
           details: { letters: shown.letters.length },
         },
-        shown.letters.filter(({ mayArriveTwice }) => mayArriveTwice === true).map(idOf),
+        {
+          mayArriveTwice: shown.letters.filter((each) => each.mayArriveTwice === true).map(idOf),
+          undoneShown: undone.map(({ jobId }) => jobId),
+        },
       ),
     );
     switch (saved.result) {
