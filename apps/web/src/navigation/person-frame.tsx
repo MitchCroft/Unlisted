@@ -1,0 +1,62 @@
+import type { ReactElement, ReactNode } from 'react';
+import type { PersonLine } from '@unlisted/core';
+import { UnknownPage } from '../pages/unknown-page.js';
+import { Frame, type OtherPerson } from '../ui/index.js';
+import { useAccount } from './account.js';
+import { ADD_PERSON, ownPerson, pageOf } from './people.js';
+import { FOOT, placesOf } from './places.js';
+import { texts } from './texts.js';
+
+/**
+ * The frame of every page of a person: the menu, and the other people. It shows its content only for
+ * somebody whom this account can see. For any other id the page does not exist, and which of the two it
+ * is stays unsaid.
+ */
+export function PersonFrame(props: {
+  readonly personId: string;
+  /** The address of the place in the menu that this page belongs to. */
+  readonly current: string;
+  readonly children: (person: PersonLine) => ReactNode;
+}): ReactElement {
+  const { people, unreadable } = useAccount();
+  const person = people.find(({ id }) => id === props.personId);
+  if (person === undefined) return <UnknownPage />;
+  const others: readonly OtherPerson[] = [
+    ...people
+      .filter((other) => other !== person)
+      .map((other) => ({
+        href: pageOf.overview(other.id),
+        name: other.displayName,
+        says: whatNext(other),
+      })),
+    ...unreadable.map((id) => ({
+      href: pageOf.setUp(id),
+      name: texts.damagedName,
+      says: texts.damagedSays,
+    })),
+  ];
+  return (
+    <Frame
+      person={{ name: person.displayName, role: roleOf(person, people) }}
+      others={others}
+      addPerson={ADD_PERSON}
+      places={placesOf(person)}
+      foot={FOOT}
+      current={props.current}
+    >
+      {props.children(person)}
+    </Frame>
+  );
+}
+
+function roleOf(person: PersonLine, people: readonly PersonLine[]): string {
+  if (person.mayDo === 'view') return texts.roleLooks;
+  if (person.mayDo === 'manage') return texts.roleHelps;
+  return person === ownPerson(people) ? texts.roleOwn : texts.roleLookedAfter;
+}
+
+function whatNext({ mayDo, setUp, needsYou }: PersonLine): string {
+  if (mayDo === 'view') return texts.onlyToLook;
+  if (setUp !== 'none') return texts.notSetUp;
+  return needsYou === 0 ? texts.nothingToDo : texts.toDo(needsYou);
+}

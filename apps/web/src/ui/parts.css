@@ -26,6 +26,9 @@
   font-weight: 550;
   text-align: center;
 }
+a.ui-button {
+  text-decoration: none;
+}
 .ui-button .ui-icon {
   width: 18px;
   height: 18px;
@@ -158,6 +161,30 @@
   margin-bottom: var(--space-1);
   font-weight: 570;
 }
+/* The label, the field and the error of each lie in one grid, so that the fields stay in line. */
+.ui-field-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 10px;
+}
+.ui-field-group > .ui-field {
+  display: contents;
+}
+.ui-field-group > .ui-field > label {
+  grid-row: 1;
+  align-items: end;
+  margin-bottom: 3px;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+  font-weight: 400;
+}
+.ui-field-group > .ui-field > .ui-input {
+  grid-row: 2;
+  align-self: start;
+}
+.ui-field-group > .ui-field > .ui-error {
+  grid-column: 1 / -1;
+}
 .ui-input {
   width: 100%;
   min-height: 42px;
@@ -254,6 +281,15 @@ select.ui-input {
   grid-column: 2;
   color: var(--colour-text-quiet);
   font-size: var(--text-small);
+}
+.ui-tick > div {
+  display: flex;
+  align-items: center;
+}
+.ui-tick-strong .ui-tick {
+  margin-top: 10px;
+  font-size: var(--text-large);
+  font-weight: 600;
 }
 .ui-choice-more {
   padding: 0 0 7px 30px;
@@ -361,6 +397,13 @@ select.ui-input {
 .ui-note-error > .ui-icon {
   color: var(--colour-bad);
 }
+.ui-outcome {
+  display: flex;
+  gap: 6px;
+}
+.ui-outcome:not(:empty) {
+  margin-top: var(--space-3);
+}
 /* A code stays on one line, and one press selects it whole. */
 .ui-code {
   white-space: nowrap;
@@ -438,6 +481,12 @@ select.ui-input {
   border: 1px solid var(--colour-rule);
   background: var(--colour-paper);
 }
+.ui-card-outlined {
+  margin-top: var(--space-3);
+  padding: 11px 15px;
+  border: 1.5px solid var(--colour-accent);
+  border-radius: var(--radius);
+}
 .ui-card-soft {
   border-radius: var(--radius);
   background: var(--colour-soft);
@@ -470,6 +519,35 @@ select.ui-input {
 }
 .ui-details > div {
   margin-top: var(--space-2);
+}
+.ui-details-boxed {
+  padding: 10px 15px;
+  border-radius: var(--radius);
+  background: var(--colour-pane);
+}
+.ui-details-boxed[open] {
+  padding-bottom: 14px;
+}
+.ui-details-boxed .ui-facts > div {
+  grid-template-columns: minmax(0, 10.5em) 1fr;
+  padding: 3px 0;
+  border: 0;
+}
+.ui-details-boxed .ui-measured + p {
+  margin-top: 10px;
+}
+.ui-points {
+  margin-top: 14px;
+  padding: 6px 18px;
+  border: 1px solid var(--colour-rule);
+  border-radius: var(--radius);
+  background: var(--colour-paper);
+}
+.ui-points > li {
+  padding: 9px 0;
+}
+.ui-points > li + li {
+  border-top: 1px solid var(--colour-rule);
 }
 .ui-letter {
   max-width: 68ch;
@@ -626,6 +704,56 @@ select.ui-input {
   }
 }
 
+/* A whole letter */
+.ui-sheet {
+  border: 1px solid var(--colour-rule);
+  border-radius: 3px;
+  background: var(--colour-paper);
+}
+.ui-sheet > dl {
+  display: grid;
+  gap: 4px;
+  padding: 15px 22px;
+  border-bottom: 1px solid var(--colour-rule);
+  font-size: 0.9063rem;
+}
+.ui-sheet > dl > div {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 10px;
+}
+.ui-sheet dt,
+.ui-sheet small {
+  color: var(--colour-text-quiet);
+}
+.ui-sheet small {
+  display: block;
+  font-size: inherit;
+}
+.ui-sheet dd {
+  overflow-wrap: anywhere;
+}
+.ui-sheet > .ui-letter {
+  padding: 22px;
+}
+.ui-sheet em {
+  color: var(--colour-text-quiet);
+  font-size: 0.9688rem;
+}
+.ui-sheet ul {
+  padding-left: 20px;
+}
+.ui-sheet ul + p {
+  margin-top: 14px;
+}
+.ui-sheet ul > li {
+  overflow-wrap: anywhere;
+}
+.ui-gap {
+  border-bottom: 1.5px dashed var(--colour-text-quiet);
+  color: var(--colour-text-quiet);
+}
+
 /* Nothing here, and not here yet */
 .ui-empty {
   padding: var(--space-5) 0;
@@ -690,6 +818,25 @@ select.ui-input {
   .ui-title :is(h1, h2) {
     font-size: 1.4375rem;
   }
+  .ui-field-group {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ui-field-group > .ui-field:first-child > :is(label, .ui-input) {
+    grid-column: 1 / -1;
+  }
+  .ui-field-group > .ui-field:not(:first-child) > label {
+    grid-row: 3;
+    margin-top: 10px;
+  }
+  .ui-field-group > .ui-field:not(:first-child) > .ui-input {
+    grid-row: 4;
+  }
+  .ui-sheet > dl {
+    padding: 12px 16px;
+  }
+  .ui-sheet > .ui-letter {
+    padding: 16px;
+  }
   .ui-dialog > div {
     padding: 20px 18px;
   }
@@ -706,6 +853,7 @@ select.ui-input {
 @media (forced-colors: active) {
   .ui-row[aria-current],
   .ui-place[aria-current],
+  .ui-step[aria-current],
   .ui-tab[aria-current],
   .ui-segments label:has(:checked) {
     outline: 3px solid Highlight;
