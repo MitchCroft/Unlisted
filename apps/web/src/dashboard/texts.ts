@@ -173,6 +173,11 @@ export const texts = {
       text: 'What was stored to open it cannot be used any more.',
       fix: 'Connect it again',
     },
+    'mailbox-not-ready': {
+      title: 'The mailbox does not work yet',
+      text: 'No letter goes and no replies are read until its test has passed.',
+      fix: 'Look at the mailbox',
+    },
     'open-question': {
       title: 'Did these letters go?',
       text: 'Sending stopped in the middle, and Unlisted cannot tell. Nothing else goes until somebody says so.',

@@ -106,7 +106,7 @@ const addReply = ({ replies }: World, digit: string, kind: string, id = `reply-$
     },
   ]);
 
-/** A person who has everything that is needed, with a mailbox. */
+/** A person who has everything that is needed, with a mailbox that has passed its test. */
 async function ready(jobParts?: Parameters<typeof world>[0]): Promise<World> {
   const it = await world(jobParts);
   await it.addPerson(ZOE, {
@@ -132,7 +132,7 @@ const connect = ({ credentialRepository }: World, more: object = {}) =>
       sending: { host: 'smtp.example.org', port: 465, security: 'ssl' },
       reading: { host: 'imap.example.org', port: 993, security: 'ssl' },
     },
-    lastTest: undefined,
+    lastTest: storeMailTest({ state: 'passed', refused: 0 }, at(1)),
     sealedSecret: SEALED,
     ...more,
   });
@@ -424,17 +424,19 @@ describe('[dashboard] why nothing goes on', () => {
     expect(await stuckOf(otherKey)).toBe('reconnect-mailbox');
   });
 
-  it('is a password that the mailbox refused, and no other result of a test', async () => {
-    const stuckAfter = async (result: MailTestResult) => {
+  it('is a password that the mailbox refused, a test that failed otherwise, or none at all', async () => {
+    const stuckAfter = async (result: MailTestResult | undefined) => {
       const it = await world();
       await it.addPerson(ZOE, { consent });
-      await connect(it, { lastTest: storeMailTest(result, at(4)) });
+      await connect(it, { lastTest: result && storeMailTest(result, at(4)) });
       return stuckOf(it);
     };
     const failedWith = (problem: 'wrong-password' | 'server-unreachable') =>
       ({ state: 'failed', about: 'reading', refused: 1, problem }) as const;
     expect(await stuckAfter(failedWith('wrong-password'))).toBe('mailbox-refused');
-    expect(await stuckAfter(failedWith('server-unreachable'))).toBeUndefined();
+    expect(await stuckAfter(failedWith('server-unreachable'))).toBe('mailbox-not-ready');
+    expect(await stuckAfter({ state: 'never', refused: 0 })).toBe('mailbox-not-ready');
+    expect(await stuckAfter(undefined)).toBe('mailbox-not-ready');
     expect(await stuckAfter({ state: 'passed', refused: 0 })).toBeUndefined();
   });
 

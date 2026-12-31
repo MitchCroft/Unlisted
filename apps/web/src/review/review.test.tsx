@@ -827,6 +827,113 @@ describe('[review-approve] why nothing can go', () => {
     expect(main()).toHaveTextContent('Look at what is left.');
   });
 
+  it('says that they are being taken out right after a choice, and offers no press', async () => {
+    const { pretend, of } = withLetters(12, (one) => {
+      one.whyNotSend = 'not-chosen';
+      one.runs = [{ ...run('run-1', 'prepare'), state: 'running' }];
+    });
+    const app = await openApp(page(), pretend);
+    await settled();
+    expect(main()).toHaveTextContent('Unlisted is taking them out right now.');
+    expect(screen.queryByRole('button', { name: /Take those|^Send/ })).toBeNull();
+    of.runs = [run('run-1', 'prepare')];
+    of.letters = of.letters.slice(1);
+    delete of.whyNotSend;
+    await later();
+    expect(button('Send all 11 letters…')).toBeEnabled();
+    expect(app.changes()).toEqual([]);
+  });
+
+  const failed = (id: string, kind: 'act' | 'prepare' | 'update_profile') =>
+    ({ ...run(id, kind), state: 'failed' }) as const;
+
+  it.each([
+    ['not-chosen', 'prepare', texts.notTakenOut, texts.takeOut],
+    ['folder-behind', 'prepare', texts.notPutIn, texts.putIn],
+    ['folder-behind', 'update_profile', texts.notPutIn, texts.putIn],
+  ] as const)(
+    'says that it did not work, and offers the press again: %s, %s',
+    async (why, kind, says, again) => {
+      const { pretend, of } = withLetters(12, (one) => {
+        one.whyNotSend = why;
+        one.runs = [{ ...run('run-1', kind), state: 'running' }];
+      });
+      await openApp(page(), pretend);
+      await settled();
+      expect(main()).not.toHaveTextContent(says);
+      of.runs = [failed('run-1', kind)];
+      await later(2);
+      expect(main()).toHaveTextContent(says);
+      expect(main()).not.toHaveTextContent('That is done');
+      expect(button(again)).toBeEnabled();
+      expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+      // Another one, such as from another page, does it.
+      of.runs = [{ ...run('run-2', 'prepare'), state: 'running' }, ...of.runs];
+      await later();
+      expect(main()).not.toHaveTextContent(says);
+      of.runs = [run('run-2', 'prepare'), failed('run-1', kind)];
+      delete of.whyNotSend;
+      await later();
+      expect(main()).toHaveTextContent(texts.isDoneNow);
+      expect(main()).not.toHaveTextContent(says);
+    },
+  );
+
+  it.each([
+    ['still-telling', 'act'],
+    ['folder-behind', 'prepare'],
+    ['not-chosen', 'prepare'],
+  ] as const)(
+    'never says that it is done after a failure, also when letters can go again: %s',
+    async (why, kind) => {
+      const { pretend, of } = withLetters(12, (one) => {
+        one.whyNotSend = why;
+        one.runs = [{ ...run('run-1', kind), state: 'running' }];
+      });
+      await openApp(page(), pretend);
+      await settled();
+      of.runs = [failed('run-1', kind)];
+      delete of.whyNotSend;
+      await later();
+      expect(button('Send all 12 letters…')).toBeEnabled();
+      expect(main()).toHaveTextContent(texts.notAllDone);
+      expect(main()).not.toHaveTextContent('That is done');
+    },
+  );
+
+  it('says that something did not work when one of two such jobs failed, whichever came first', async () => {
+    const { pretend, of } = withLetters(12, (one) => {
+      one.runs = [
+        { ...run('run-2', 'act'), state: 'queued' },
+        { ...run('run-1', 'act'), state: 'running' },
+      ];
+    });
+    await openApp(page(), pretend);
+    await settled();
+    of.runs = [run('run-2', 'act'), failed('run-1', 'act')];
+    await later();
+    expect(main()).toHaveTextContent(texts.notAllDone);
+    expect(main()).not.toHaveTextContent('That is done');
+  });
+
+  it.each(['while the page waits', 'before the page has looked again'])(
+    'does not say after a press on "Send" that it is done when it failed %s',
+    async (when) => {
+      const { pretend, of } = withLetters();
+      await openApp(page(), pretend);
+      const isOver = when !== 'while the page waits';
+      const refusal = { reason: 'still-telling', details: {} } as unknown as Refusal;
+      if (isOver) pretend.behave({ kind: 'refuses', refusal }, 'sendLetters');
+      of.runs = [isOver ? failed('run-1', 'act') : { ...run('run-1', 'act'), state: 'running' }];
+      await press('Send all 12 letters…');
+      await answer(/^Send/);
+      of.runs = [failed('run-1', 'act')];
+      await later();
+      expect(screen.getByRole('alert')).toHaveTextContent(texts.notAllDone);
+      expect(main()).not.toHaveTextContent('That is done');
+    },
+  );
+
   it('says that letters cannot be read', async () => {
     const { pretend } = withLetters(12, (of) => {
       of.damagedLetters = 2;
