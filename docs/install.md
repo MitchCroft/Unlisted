@@ -151,7 +151,7 @@ The letters are written and sent by a tool that others make, in background jobs.
 
 This is from what these systems say about their kernels, and only Ubuntu was tried. The command in step 2 of [Install](#install) gives the answer for yours.
 
-If the answer is no, use another system. If that is not possible, you can accept weaker protection. A job can then read and change everything that the app keeps, about everybody. Read [JOB-03](wiki/troubleshooting.md#job-03-jobs-run-with-weaker-protection) before you decide. It also needs the key as a variable and not as a file, because a job could read the file: [START-23](wiki/troubleshooting.md#start-23-with-weaker-protection-a-job-could-read-a-file-that-holds-a-secret) has the steps, and the same goes for the address of a Postgres database.
+If the answer is no, use another system. If that is not possible, you can accept weaker protection. A job can then read and change everything that the app keeps, about everybody. Read [JOB-03](wiki/troubleshooting.md#job-03-jobs-run-with-weaker-protection) before you decide. It also needs the key as a variable and not as a file, because a job could read the file: [START-23](wiki/troubleshooting.md#start-23-with-weaker-protection-a-job-could-read-a-file-that-holds-a-secret) has the steps, and the same goes for the address of a Postgres database. Keep `cap_drop` and `no-new-privileges` in the compose file: without both of them, as with a plain `docker run`, a job can read the key from the variables of the app as well. The app says at its start whether that is so.
 
 ## With Postgres
 

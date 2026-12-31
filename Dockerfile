@@ -60,7 +60,8 @@ RUN rm -rf packages/testing packages/repo-automation node_modules/@unlisted/test
 
 FROM base
 # - A job must not be able to read the program of Node. Linux then also hides the variables and the memory
-#   of the app from it, which matters where the system cannot limit files (JOB_ISOLATION=weaker).
+#   of the app from it, which matters where the system cannot limit files (JOB_ISOLATION=weaker). It needs
+#   the settings of docker-compose.yml too: with a plain "docker run", Linux did not hide them.
 # - Nothing here needs npm and yarn any more.
 # - A new volume takes over the owner and the rights of /data. There is no VOLUME line on purpose: with
 #   one, Docker makes a volume without a name when somebody forgets theirs. The app would start, and look

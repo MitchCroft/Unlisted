@@ -10,7 +10,7 @@
 - **Pinned by digest.** The same commit gives the same base. Packages of Debian are the newest at the time of the build, so two builds can differ in those.
 - **Files that are added, not lines to uncomment.** With a proxy, the app must have no port of its own, or everybody goes past the proxy. A file that takes the port away cannot be done by half. It needs Docker Compose 2.24.
 - **No start without a mounted data folder** (`START-30`). After an update the app would otherwise look newly installed, and could write to every company again. A `VOLUME` line would hide exactly that.
-- **Node is started directly, and only root can read it.** A shell, npm or an init in front of it would keep the settings of the app where a job can read them when protection is weaker. Because nobody else can read the program, Linux hides them too. `esbuild`, which `tsx` leaves running, is closed in the same way.
+- **Node is started directly, and only root can read it.** A shell, npm or an init in front of it would keep the settings of the app where a job can read them when protection is weaker. Because nobody else can read the program, Linux hides them too. `esbuild`, which `tsx` leaves running, is closed in the same way. With real Docker, this works only together with `cap_drop: ALL` and `no-new-privileges` from the compose file. With a plain `docker run`, the variables of Node stayed readable for the user of the app, and the app says so.
 - **No `DATABASE_URL` in the image.** It would win over a `DATABASE_URL_FILE`, and the app would begin with an empty database. A link puts the usual SQLite file on the volume instead.
 
 **What follows from it.**
