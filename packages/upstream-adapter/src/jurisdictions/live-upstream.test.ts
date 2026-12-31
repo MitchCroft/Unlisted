@@ -1,6 +1,6 @@
 import { networkInterfaces } from 'node:os';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { JURISDICTION_EXPORT } from './jurisdictions.js';
 import { compareKeys } from './matrix.js';
 import { countWritten, runProbe, type ProbeResult } from './run-probe.js';
@@ -35,11 +35,11 @@ describe.skipIf(upstreamDirectory === undefined)(
 
     beforeAll(async () => {
       result = await runProbe(upstreamDirectory ?? '', JURISDICTION_EXPORT.asOf);
-    }, 180_000);
+    }, LIVE_TEST_LIMIT_MS);
 
     beforeAll(async () => {
       written = await countWritten(upstreamDirectory ?? '', JURISDICTION_EXPORT.asOf, COUNTED);
-    }, 180_000);
+    }, LIVE_TEST_LIMIT_MS);
 
     it('has the same places as the export', () => {
       const keys = result.export.places.map((row) => row.key);

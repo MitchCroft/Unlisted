@@ -13,7 +13,11 @@ async function answered(broker: { readonly email?: string; readonly form?: strin
   gateway.brokers = [{ key: 'tel-alpha', name: 'Alpha Telephone', ...broker }];
   const profile = { name: 'Zoë Example', email: 'zoe@example.org', place: 'australia' };
   await gateway.setProfile(person, profile, NEVER_STOPS);
-  await gateway.prepare(person, { brokers: 'all' }, NEVER_STOPS);
+  await gateway.prepare(
+    person,
+    { brokers: 'all', workContacts: false, mayHaveGone: [] },
+    NEVER_STOPS,
+  );
   const read = async (): Promise<UpstreamRequest> => {
     const [request] = (await gateway.readRecord(person)).requests;
     if (request === undefined) throw new Error('Expected a request');

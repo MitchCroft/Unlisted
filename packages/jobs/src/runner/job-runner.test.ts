@@ -51,10 +51,10 @@ const answering =
 describe('[job-cycle] JobRunner', () => {
   it('runs a waiting job and records when it ran and how it ended', async () => {
     const world = new World();
-    await world.queue('job-1', ann, { arguments: { brokers: 'all' } });
+    await world.queue('job-1', ann, { arguments: { atMostLetters: 20 } });
     const { runner } = world.startApp();
     await world.pass(3 * SECOND);
-    expect(world.handler.of('job-1').job.arguments).toEqual({ brokers: 'all' });
+    expect(world.handler.of('job-1').job.arguments).toEqual({ atMostLetters: 20 });
     expect(await world.state('job-1')).toBe('running');
     await world.pass(MINUTE);
     world.handler.of('job-1').end({ outcome: 'done', exitCode: 0 });

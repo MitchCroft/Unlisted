@@ -12,9 +12,16 @@ import {
   type SendResult,
   type UpstreamGateway,
 } from '@unlisted/core';
-import { HELD, heldUntil, NEVER_STOPS, RecordingLogger, RecordingRuns } from '@unlisted/testing';
+import {
+  EVERY_BROKER,
+  HELD,
+  heldUntil,
+  NEVER_STOPS,
+  RecordingLogger,
+  RecordingRuns,
+} from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, vi, type TestContext } from 'vitest';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
 import {
   diskFullAfter,
@@ -81,7 +88,7 @@ describe
   .skipIf(upstreamDirectory === undefined)
   .concurrent(
     '[contract-tests] mail on real upstream (skipped unless UNLISTED_UPSTREAM_DIR is set)',
-    { timeout: 120_000 },
+    { timeout: LIVE_TEST_LIMIT_MS },
     () => {
       let upstream: Installation;
       let fullAfterLetter: Installation;
@@ -145,7 +152,12 @@ describe
           (more: Partial<SendOptions>) =>
           async (mailbox = zoe.mailbox): Promise<SendResult> => {
             const { waiting } = await gateway.readRecord(person);
-            const options = { approved: waiting, acceptFirstLetterWarning: true, ...more };
+            const options = {
+              approved: waiting,
+              acceptFirstLetterWarning: true,
+              chosen: EVERY_BROKER,
+              ...more,
+            };
             return gateway.sendQueued(person, mailbox, options, HELD);
           };
         return {
@@ -346,7 +358,11 @@ describe
           const reminded = letters.slice(0, 4).map(({ ref }) => ref);
           await zoe.call('fdb_mark_sent', { refs: reminded.join(',') });
           monthPasses(zoe);
-          await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+          await gateway.prepare(
+            person,
+            { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms: 0 },
+            NEVER_STOPS,
+          );
           await zoe.replaceSmtp({
             recipientAnswer: (_address, number) =>
               number > taken ? '550 5.7.1 marker: refused by policy' : undefined,
@@ -428,7 +444,11 @@ describe
         const text = 'Please send a copy of your government-issued photo ID.';
         await gateway.addReply(person, { ref, text }, NEVER_STOPS);
         monthPasses(zoe);
-        await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+        await gateway.prepare(
+          person,
+          { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms: 0 },
+          NEVER_STOPS,
+        );
         const ids = [
           { ref, followUp: 'answer-wants_id' },
           { ref, followUp: 'reminder' },
@@ -745,7 +765,7 @@ describe
           await gateway.sendQueued(
             person,
             sendingBy(zoe, (relay.address() as AddressInfo).port),
-            { approved: waiting, acceptFirstLetterWarning: true },
+            { approved: waiting, acceptFirstLetterWarning: true, chosen: EVERY_BROKER },
             heldUntil(controller.signal),
           ),
         ).toEqual({

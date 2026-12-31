@@ -19,9 +19,15 @@ import {
   NEVER_STOPS,
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
-import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
+import {
+  installUpstream,
+  Person,
+  type Broker,
+  type Installation,
+  type RawState,
+} from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import {
   BROKER_MAILS,
@@ -85,7 +91,7 @@ describe
   .skipIf(upstreamDirectory === undefined)
   .concurrent(
     '[contract-tests] the gateway on real upstream (skipped unless UNLISTED_UPSTREAM_DIR is set)',
-    { timeout: 120_000 },
+    { timeout: LIVE_TEST_LIMIT_MS },
     () => {
       let upstream: Installation;
       let onFullDisk: Installation;
@@ -219,6 +225,13 @@ describe
           },
           publishBrokerList: () => undefined,
           isPeopleSearch: (brokerKey) => brokerTypes[brokerKey] === 'people-search',
+          sellersOfWorkContacts: () => {
+            const saved = readFileSync(join(root, 'new', 'state.json'), 'utf8');
+            const { brokers } = JSON.parse(saved) as RawState;
+            return new Set(
+              Object.keys(brokers).filter((key) => brokers[key]?.['business'] === true),
+            );
+          },
           waitingTimeIsOver: () => {
             zoe.editState(({ requests }) => {
               for (const request of Object.values(requests)) {
