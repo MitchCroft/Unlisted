@@ -145,10 +145,10 @@ export interface ChosenCompanies {
 export interface PrepareOptions extends ChosenCompanies {
   /**
    * The requests whose letter may have gone in an earlier send, and of which the person has not said yet
-   * what happened. That is `stoppedAt` of a send with `mayHaveGone: 'one'`, and with `'any'` each approved
-   * letter that still waits. Keep them until the person said so: after "it went", call `markSent`, and
-   * after "it did not go", leave it out here. A request that no longer waits does no harm. Empty when
-   * there are none.
+   * what happened. That is `stoppedAt` of a send with `mayHaveGone: 'one'`. With `'any'`, or without a
+   * `stoppedAt`, nobody knows which one, so it is each approved letter that still waits. Keep them until
+   * the person said so: after "it went", call `markSent`, and after "it did not go", leave it out here. A
+   * request that no longer waits does no harm. Empty when there are none.
    *
    * They are never taken out. While one is for a company that is not chosen, nothing is sent
    * (`not-chosen`). If that company sells work contact details and all other brokers are chosen, no first
