@@ -122,6 +122,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       secretBox: container.secretBox,
       access: container.access,
       mailServers: container.mailServers,
+      daily: config.daily,
       repositories: database,
     });
     await worker.setUp();

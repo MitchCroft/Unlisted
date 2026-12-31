@@ -3,9 +3,11 @@ import { isIP } from 'node:net';
 import { isAbsolute } from 'node:path';
 import {
   DEFAULT_SESSION_LIMITS,
+  LETTERS_A_DAY,
   LONGEST_SETUP_CODE,
   ProblemError,
   Secret,
+  type DailyLimit,
   type SessionLimits,
   type WaysToSignIn,
 } from '@unlisted/core';
@@ -36,6 +38,7 @@ export interface AppConfig {
   readonly setupToken: Secret | undefined;
   readonly sessionLimits: SessionLimits;
   readonly waysToSignIn: WaysToSignIn;
+  readonly daily: DailyLimit;
   /** The full path of the system's own Python, which runs the jobs and the check of their limits. */
   readonly jobPython: string;
   /** The full path of the folder that upstream is installed in, and nothing else. */
@@ -101,6 +104,7 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
     },
     // The settings for a sign-in service, and the one that switches passwords off, come with it (#158).
     waysToSignIn: { password: true, service: undefined },
+    daily: { letters: parseLettersADay(optional(env, 'LETTERS_A_DAY')), timeZone: timeZoneOf(env) },
     jobPython,
     upstreamFolder: fullPath(env, 'UPSTREAM_FOLDER', 'folder', '/opt/unlisted/upstream'),
     mailCertificates: fullPath(
@@ -227,6 +231,40 @@ function parseHours(env: Environment, name: string): number | undefined {
     );
   }
   return Number(value) * HOUR_MS;
+}
+
+/** More than any mailbox for private people takes, and still a number that somebody can mean. */
+const MOST_LETTERS_A_DAY = 500;
+
+function parseLettersADay(value: string | undefined): number {
+  if (value === undefined) return LETTERS_A_DAY;
+  if (!/^[1-9][0-9]{0,2}$/.test(value) || Number(value) > MOST_LETTERS_A_DAY) {
+    throw new ProblemError(
+      'START-32',
+      `LETTERS_A_DAY must be a whole number from 1 to ${String(MOST_LETTERS_A_DAY)}, without quotes. ` +
+        `Leave it out for ${String(LETTERS_A_DAY)}`,
+    );
+  }
+  return Number(value);
+}
+
+/**
+ * Where a day begins at midnight. A `TZ` that this program does not know stops nothing: the zone of the
+ * system counts then, which is what every other program here goes by.
+ */
+function timeZoneOf(env: Environment): string {
+  const ofSystem = new Intl.DateTimeFormat('en').resolvedOptions().timeZone;
+  return [optional(env, 'TZ')?.replace(/^:/, ''), ofSystem].find(isTimeZone) ?? 'UTC';
+}
+
+function isTimeZone(name: string | undefined): name is string {
+  if (name === undefined) return false;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: name });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function parseListenAddress(value: string): string {

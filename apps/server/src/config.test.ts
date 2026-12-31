@@ -562,6 +562,7 @@ describe('[error-codes] a start with a wrong setting names its code', () => {
     ['START-28', 'a code that is long', { SETUP_TOKEN: 'x'.repeat(201) }],
     ['START-02', 'a file for the code that is not there', { SETUP_TOKEN_FILE: '/x' }],
     ['START-29', 'no number of hours', { SESSION_IDLE_HOURS: 'a week' }],
+    ['START-32', 'no number of letters', { LETTERS_A_DAY: 'many' }],
   ])('%s for %s', (problemCode, _what, env) => {
     let thrown: unknown;
     try {
@@ -571,6 +572,42 @@ describe('[error-codes] a start with a wrong setting names its code', () => {
     }
     expect(thrown).toMatchObject({ problemCode });
   });
+});
+
+describe('[abuse-limits] how many letters go in a day, and when a day begins', () => {
+  const daily = (env: Environment) => loadConfig({ ...base, SECRET_KEY: key, ...env }).daily;
+
+  it.each([undefined, '', ' '])('is 50 when LETTERS_A_DAY is %j', (value) => {
+    expect(daily({ LETTERS_A_DAY: value }).letters).toBe(50);
+  });
+
+  it.each(['1', '20', '500', ' 80\n'])('takes %j', (value) => {
+    expect(daily({ LETTERS_A_DAY: value }).letters).toBe(Number(value));
+  });
+
+  // With 0 nothing would ever go, and an approval that can never be carried out helps nobody.
+  it.each(['0', '-1', '1.5', '501', '1e2', '"50"', '050', 'unlimited'])('refuses %j', (value) => {
+    expect(() => daily({ LETTERS_A_DAY: value })).toThrow(/LETTERS_A_DAY must be a whole number/);
+  });
+
+  it.each([
+    ['Pacific/Auckland', 'Pacific/Auckland'],
+    // How some systems write it.
+    [':Europe/London', 'Europe/London'],
+    [' Europe/London\n', 'Europe/London'],
+  ])('counts the days of %j', (value, zone) => {
+    expect(daily({ TZ: value }).timeZone).toBe(zone);
+  });
+
+  // The jobs need some zone. A wrong one moves midnight, and must not keep every letter from going.
+  it.each([undefined, '', 'Middle/Earth', 'CET-1CEST'])(
+    'counts the days of the system when TZ is %j',
+    (value) => {
+      const { timeZone } = daily({ TZ: value });
+      expect(() => new Intl.DateTimeFormat('en', { timeZone })).not.toThrow();
+      expect(timeZone).toBe(new Intl.DateTimeFormat('en').resolvedOptions().timeZone);
+    },
+  );
 });
 
 describe('[upstream-version] the paths that jobs need', () => {

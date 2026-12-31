@@ -1275,6 +1275,14 @@ docker inspect --format '{{.HostConfig.CapDrop}}' "$(docker compose ps --all --q
 
 If it already is `[ALL]`, look whether something starts the container as root, such as `user: root` or `--user 0`. Take that out: the image has a user of its own. If it is not that either, the app could not find out who can read the key, and counts that as a yes. Then use an ordinary Linux with Docker.
 
+### START-32: LETTERS_A_DAY is not a number of letters
+
+**What it means.** `LETTERS_A_DAY` says how many letters go for one person in a day. It takes a whole number from 1 to 500. A mailbox that suddenly sends a lot can be blocked by its provider, so the usual number is 50.
+
+**How to check.** Look at it in the output of `docker compose config`. `0`, `unlimited` and `2.5` do not work.
+
+**How to fix it.** Write a number such as `30`, or take the setting out. Then it is 50. To send nothing at all, you need no setting: nothing goes that nobody has approved.
+
 ## The record of a person's requests
 
 ### RECORD-01: Mail in the mailbox made the record of the requests unusable

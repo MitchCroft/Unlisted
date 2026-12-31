@@ -115,9 +115,16 @@ describe('[isolation-rule-5] what the jobs are started with', () => {
     );
   });
 
-  it('[job-cycle] has no way to send a letter or to look into a mailbox', () => {
+  it('[job-cycle] has no way to look into a mailbox', () => {
     const { gateway } = upstreamFor({});
-    expect(Object.keys(gateway).sort()).toEqual(['prepare', 'readRecord', 'setProfile']);
+    expect(Object.keys(gateway).sort()).toEqual([
+      'markSent',
+      'prepare',
+      'readRecord',
+      'sendQueued',
+      'setAside',
+      'setProfile',
+    ]);
   });
 
   it('is what the check of the limits uses too', async () => {

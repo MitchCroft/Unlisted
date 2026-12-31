@@ -9,6 +9,7 @@ import {
 import {
   AccessService,
   Accounts,
+  ActOnLetters,
   AfterJobs,
   CredentialReader,
   CredentialStore,
@@ -28,8 +29,10 @@ import {
   ReplyKeeper,
   RequestReadModel,
   RunRecords,
+  SendApproved,
   Sessions,
   SignInLimits,
+  StoredMailboxes,
   UpToDate,
   type AccessRepository,
   type AccountRepository,
@@ -37,6 +40,7 @@ import {
   type AuditRepository,
   type Clock,
   type CredentialRepository,
+  type DailyLimit,
   type EventRepository,
   type FolderDetails,
   type IdGenerator,
@@ -64,6 +68,7 @@ import {
 import {
   createAccountRepository,
   createAuditRepository,
+  credentialRepositoryFor,
   createEventRepository,
   createFolderDetails,
   createJobRepository,
@@ -74,7 +79,6 @@ import {
   createRequestRepository,
   createSendingRepository,
   createSessionRepository,
-  credentialRepositoryFor,
   databasePort,
   openDatabase,
   type DatabaseOptions,
@@ -108,10 +112,10 @@ import { PersonAnswers } from './people/person-answers.js';
 import { SetUpEnd } from './people/set-up-end.js';
 import { RequestAnswers, type HoldOf } from './requests/request-answers.js';
 import type { WebApp } from './web/read-web-app.js';
-import { createJobHandlers } from './worker/job-handlers.js';
+import { createWritingHandlers } from './worker/job-handlers.js';
 import { JobStarts } from './worker/job-starts.js';
 import { Worker } from './worker/worker.js';
-import { onlyWriting, type WritingGateway } from './worker/writing-gateway.js';
+import { onlyWriting, withoutReadingMail, type ServerGateway } from './worker/writing-gateway.js';
 
 /** Everything the application needs, built once. Services receive these through constructors. */
 export interface Container {
@@ -316,6 +320,7 @@ export interface Repositories {
   readonly knownPeople: KnownPeople;
   readonly folderDetails: FolderDetails;
   readonly jobRepository: JobRepository;
+  /** The passwords in it are sealed. */
   readonly credentialRepository: CredentialRepository;
   readonly openJobs: OpenJobs;
   readonly requests: RequestRepository;
@@ -382,7 +387,7 @@ export interface GatewayNeeds {
 /** What the people and the jobs need besides the database. Tests supply fakes. */
 export interface JobAdapters {
   readonly createFolders: (people: KnownPeople) => PersonFolders;
-  readonly createGateway: (needs: GatewayNeeds) => WritingGateway;
+  readonly createGateway: (needs: GatewayNeeds) => ServerGateway;
   readonly createMailboxTester: (
     needs: Pick<GatewayNeeds, 'mailServers' | 'logger'>,
   ) => MailboxTester;
@@ -440,7 +445,7 @@ export function jobAdaptersFor(config: AppConfig): JobAdapters {
       });
       // The version that was checked is the one that runs, because both look into the same folder.
       const installed = new PackageFolderVersionReader(upstream.packageFolder);
-      return onlyWriting(new VersionCheckedGateway(gateway, installed));
+      return withoutReadingMail(new VersionCheckedGateway(gateway, installed));
     },
   };
 }
@@ -462,6 +467,7 @@ export interface WorkerNeeds extends Pick<JobAdapters, 'createGateway' | 'create
   readonly access: AccessService;
   readonly secretBox: SecretBox;
   readonly mailServers: MailServerCheck;
+  readonly daily: DailyLimit;
   readonly repositories: Repositories;
 }
 
@@ -477,7 +483,8 @@ export interface JobParts {
  */
 export function composeWorker(needs: WorkerNeeds): JobParts {
   const { access, clock, folders, ids, logger, mailServers, repositories, timers } = needs;
-  const { folderDetails, people, requests, sendings } = repositories;
+  const { auditRepository: audit, credentialRepository, folderDetails, people } = repositories;
+  const { accountRepository: accounts, requests, sendings } = repositories;
   const runs = new RunRecords();
   const gateway = needs.createGateway({ folders, people, runs, mailServers, logger, timers });
   const readModel = new RequestReadModel({
@@ -505,7 +512,9 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     ids,
     logger,
   });
-  const mailboxTests = composeMailboxTests(needs);
+  // One for all jobs, because it remembers what it has logged.
+  const reader = new CredentialReader(credentialRepository, needs.secretBox, logger);
+  const mailboxTests = composeMailboxTests(needs, reader);
   const upToDate = new UpToDate({
     readModel,
     repository: requests,
@@ -515,12 +524,25 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     timers,
     logger,
   });
+  const hash = new NodeTextHash();
   const questions = new OpenQuestions({ sendings, readModel, logger });
   const afterJobs = new AfterJobs({ upToDate, repository: requests, timers });
   // `AfterJobs` is around the questions: the look at the record that they take tells nobody what is new.
   // Both are inside the check, so that the person is still held, and only a folder that was checked is read.
   const handlers = afterJobs.around(
-    questions.guard(createJobHandlers({ people, folderDetails, gateway, questions, logger })),
+    questions.guard({
+      ...createWritingHandlers({
+        ...{ people, folderDetails, questions, logger },
+        gateway: onlyWriting(gateway),
+      }),
+      send_approved: new SendApproved({
+        ...{ access, accounts, clock, folderDetails, gateway, hash, ids, logger },
+        ...{ people, requests, sendings },
+        mailboxes: new StoredMailboxes(credentialRepository, reader, hash),
+        daily: needs.daily,
+      }),
+      act: new ActOnLetters({ access, audit, gateway, hash, ids, logger, requests, sendings }),
+    }),
   );
   const guarded = check.guard(handlers, repositories.jobRepository);
   const worker = new Worker({
@@ -551,23 +573,15 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   return { worker, holdOf };
 }
 
-/** The only place outside of the app's key where a stored password is opened. */
-function composeMailboxTests({
-  clock,
-  createMailboxTester,
-  ids,
-  logger,
-  mailServers,
-  repositories: { credentialRepository, people },
-  secretBox,
-}: WorkerNeeds): MailboxTests {
+function composeMailboxTests(
+  { clock, createMailboxTester, ids, logger, mailServers, repositories, secretBox }: WorkerNeeds,
+  credentials: CredentialReader,
+): MailboxTests {
+  const { credentialRepository, people } = repositories;
   return new MailboxTests({
     ...createMailboxTester({ mailServers, logger }),
-    people,
-    credentials: new CredentialReader(credentialRepository, secretBox, logger),
+    ...{ people, credentials, clock, logger },
     store: new CredentialStore(credentialRepository, secretBox, ids),
-    clock,
-    logger,
   });
 }
 

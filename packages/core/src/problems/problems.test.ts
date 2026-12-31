@@ -71,6 +71,7 @@ const KNOWN = [
   'START-29: The time after which people are signed out is not a number of hours',
   'START-30: The data would be lost together with the container',
   'START-31: In the container, a job could read the key',
+  'START-32: LETTERS_A_DAY is not a number of letters',
   'RECORD-01: Mail in the mailbox made the record of the requests unusable',
   'KEY-01: A saved password or token does not open with this SECRET_KEY',
   'PROXY-01: A reverse proxy is not named in TRUSTED_PROXIES',

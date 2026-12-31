@@ -16,10 +16,12 @@ import type {
   AnswerResult,
   Approval,
   ApproveResult,
+  ClosedLetter,
   Clock,
   JobId,
   JobToQueue,
   KeptLetter,
+  LetterId,
   LetterInDoubt,
   NewAuditEntry,
   PersonId,
@@ -85,7 +87,12 @@ export class SqliteSendingRepository implements SendingRepository {
     private readonly clock: Clock,
   ) {}
 
-  approve(approval: Approval, added: JobToQueue, entry: NewAuditEntry): Promise<ApproveResult> {
+  approve(
+    approval: Approval,
+    added: JobToQueue,
+    entry: NewAuditEntry,
+    mayArriveTwice: readonly LetterId[] = [],
+  ): Promise<ApproveResult> {
     const { personId } = approval;
     return this.alone(personId, (tx): ApproveResult => {
       const { profileVersion } = person;
@@ -95,15 +102,18 @@ export class SqliteSendingRepository implements SendingRepository {
         .from(sending)
         .where(and(eq(sending.personId, personId), isNull(sending.endedAt)))
         .get();
-      const { closesUnfinished, result } = decideApproval(
+      const { closesUnfinished, letters, result } = decideApproval(
         {
           profileVersion: known?.profileVersion,
           listVersion: modelOf(tx, personId).lettersVersion,
           isAnyInDoubt: doubtsOf(tx, personId).length > 0,
+          closed: closedOf(tx, personId),
           unfinished: unfinished && { isJobOpen: isJobOpen(tx, unfinished.jobId) },
         },
         approval,
+        mayArriveTwice,
       );
+      if (result === 'may-arrive-twice') return { result, letters };
       if (result === 'on-their-way') {
         if (unfinished === undefined) throw new Error('There is no unfinished send');
         return { result, sendId: unfinished.id as SendId };
@@ -227,6 +237,7 @@ export class SqliteSendingRepository implements SendingRepository {
       if (isJobOpen(tx, found.jobId)) return 'on-their-way';
       const changes = changesByAnswer(lettersOf(tx, sendId), letters, said);
       if (changes === undefined) return 'look-again';
+      if (said === 'close-anyway' && isActing(tx, personId)) return 'still-telling';
       if (found.endedAt === null) giveUp(tx, sendId, at, found.beganAt !== null);
       save(tx, personId, found, changes, { said });
       if (changes.some(({ state }) => state === 'to-mark')) {
@@ -322,6 +333,8 @@ const one = (tx: Transaction, personId: PersonId, sendId: SendId): Row | undefin
 
 const isToGoFirst = and(isNull(sendingLetter.followUp), eq(sendingLetter.part, 'send'));
 
+const isOpen = inArray(job.state, ['queued', 'running']);
+
 const isLetter = (sendId: string, number: number): SQL | undefined =>
   and(eq(sendingLetter.sendId, sendId), eq(sendingLetter.number, number));
 
@@ -356,6 +369,23 @@ function doubtsOf(tx: Transaction, personId: PersonId): LetterInDoubt[] {
 function isJobOpen(tx: Transaction, jobId: string): boolean {
   const row = tx.select({ state: job.state }).from(job).where(eq(job.id, jobId)).get();
   return row?.state === 'queued' || row?.state === 'running';
+}
+
+/** Whether a job is open that may tell upstream what went. */
+function isActing(tx: Transaction, personId: PersonId): boolean {
+  const its = and(eq(job.personId, personId), eq(job.kind, 'act'), isOpen);
+  return tx.select({ id: job.id }).from(job).where(its).limit(1).get() !== undefined;
+}
+
+/** Whatever is in the state of such a letter: what the person said is what counts. */
+function closedOf(tx: Transaction, personId: PersonId): ClosedLetter[] {
+  return tx
+    .select({ letter: LETTER })
+    .from(sendingLetter)
+    .innerJoin(sending, eq(sending.id, sendingLetter.sendId))
+    .where(and(eq(sending.personId, personId), eq(sendingLetter.said, 'close-anyway')))
+    .all()
+    .map((row) => toLetterOfRow(row.letter));
 }
 
 function giveUp(tx: Transaction, sendId: string, at: Date, isBegun: boolean): void {

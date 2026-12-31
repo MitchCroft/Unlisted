@@ -13,6 +13,7 @@ describe('[isolation-rule-6] checkJobArguments', () => {
       {
         action: 'set-aside',
         letters: ['req-549c0580', 'req-549c0580:final-notice', 'req-1a2b3c4d:answer-wants_id'],
+        shown: [HASH, HASH, HASH],
       },
     ],
     ['a letter that was sent by hand', { action: 'mark-sent', letters: ['req-1a2b3c4d:reminder'] }],
@@ -80,6 +81,7 @@ describe('[isolation-rule-6] checkJobArguments', () => {
     'approved',
     'action',
     'letters',
+    'shown',
     'problem',
     'mailbox',
   ];
@@ -89,6 +91,7 @@ describe('[isolation-rule-6] checkJobArguments', () => {
       ...NAMES.map((name) => ({ [name]: value })),
       { letters: [value] },
       { letters: ['req-549c0580', value] },
+      { shown: [HASH, value] },
       { note: value },
     ];
     for (const one of given) {

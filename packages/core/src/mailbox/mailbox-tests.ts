@@ -90,8 +90,8 @@ export class MailboxTests implements JobHandler, MailboxConnections {
   }
 
   /**
-   * Only a mailbox that has passed its test is used by a job, so
-   * one that is not tested yet was saved since that job, and one that was tested after it began works again.
+   * Only a mailbox that has passed its test is used by a job (`connectedSettings`), so one that is not tested
+   * yet was saved since that job, and one that was tested after it began works again.
    */
   async needsNewConnection(personId: PersonId, jobStartedAt: Date | undefined): Promise<void> {
     const { clock, credentials, store } = this.parts;

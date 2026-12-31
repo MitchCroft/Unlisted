@@ -20,6 +20,7 @@ import type {
   JobId,
   JobToQueue,
   KeptLetter,
+  LetterId,
   LetterInDoubt,
   NewAuditEntry,
   Person,
@@ -79,21 +80,31 @@ export class FakeSendingRepository implements SendingRepository {
     entry.isDamaged = true;
   }
 
-  approve(approval: Approval, job: JobToQueue, entry: NewAuditEntry): Promise<ApproveResult> {
+  approve(
+    approval: Approval,
+    job: JobToQueue,
+    entry: NewAuditEntry,
+    mayArriveTwice: readonly LetterId[] = [],
+  ): Promise<ApproveResult> {
     return this.alone(async () => {
       const { audit, jobs, people, requests } = this.parts;
       const { personId } = approval;
       checkAuditEntry(entry);
       const unfinished = this.of(personId).find(({ sending }) => sending.ended === undefined);
-      const { closesUnfinished, result } = decideApproval(
+      const { closesUnfinished, letters, result } = decideApproval(
         {
           profileVersion: (await people.find(personId))?.profileVersion,
           listVersion: (await requests.load(personId))?.lettersVersion ?? '',
           isAnyInDoubt: this.inDoubt(personId).length > 0,
+          closed: this.of(personId).flatMap(({ sending }) =>
+            sending.letters.filter(({ said }) => said === 'close-anyway'),
+          ),
           unfinished: unfinished && { isJobOpen: await this.isJobOpen(unfinished.sending) },
         },
         approval,
+        mayArriveTwice,
       );
+      if (result === 'may-arrive-twice') return { result, letters };
       if (result === 'on-their-way' && unfinished !== undefined) {
         return { result, sendId: unfinished.sending.id };
       }
@@ -209,6 +220,8 @@ export class FakeSendingRepository implements SendingRepository {
       if (await this.isJobOpen(entry.sending)) return 'on-their-way';
       const changes = changesByAnswer(lettersOf(entry), letters, said);
       if (changes === undefined) return 'look-again';
+      const isTelling = await this.parts.jobs.hasOpenJobs(personId, 'act');
+      if (said === 'close-anyway' && isTelling) return 'still-telling';
       checkAuditEntry(auditEntry);
       if (entry.sending.ended === undefined) giveUp(entry, at);
       entry.isDamaged = false;

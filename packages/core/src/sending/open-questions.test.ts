@@ -8,7 +8,7 @@ import { draft, record, sent } from '../requests/test-support.js';
 import { OpenQuestions } from './open-questions.js';
 import type { Said } from './sending.js';
 
-const { BY_HAND, FIRST, REMINDER, SECOND, letter, owner, world, zoe } = sendingWorld;
+const { BY_HAND, FIRST, REMINDER, SECOND, letter, owner, shown, world, zoe } = sendingWorld;
 
 /** The request of a letter, whose letter waits. */
 const requestOf = ({ ref, brokerName }: WaitingLetter, more: Partial<UpstreamRequest> = {}) =>
@@ -121,6 +121,15 @@ describe('[review-approve] while nobody knows whether letters went', () => {
 
   it('only the job starts that tells upstream what the person said', async () => {
     const it = await afterCrash();
+    expect(await it.runs('act', { action: 'mark-sent' })).toBe(true);
+    // One that names letters is about what somebody sent by hand. It says nothing about these.
+    const letters = { letters: [FIRST.ref], shown: [shown(FIRST).fingerprint] };
+    const named: JobArguments = { action: 'mark-sent', ...letters };
+    expect(await it.runs('act', named)).toBe(false);
+    await it.say('cannot-tell', [FIRST, SECOND, REMINDER]);
+    expect(await it.runs('act', named)).toBe(false);
+    await it.say('count-as-sent', [FIRST, SECOND, REMINDER]);
+    expect(await it.runs('act', named)).toBe(false);
     expect(await it.runs('act', { action: 'mark-sent' })).toBe(true);
     expect(await it.runs('act', { action: 'set-aside' })).toBe(false);
     expect(await it.runs('act', { action: 'report-form' })).toBe(false);

@@ -105,6 +105,7 @@ async function world(upstreamFolder?: string) {
   const { worker } = composeWorker({
     ...parts,
     ...{ createGateway, createMailboxTester, access, mailServers, secretBox, repositories },
+    daily: config.daily,
   });
   await worker.setUp();
   const app = buildApp(container);

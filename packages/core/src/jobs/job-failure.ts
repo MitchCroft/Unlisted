@@ -28,6 +28,15 @@ export const JOB_FAILURES = [
   'app-stopped',
   /** The mail server refused the login. */
   'wrong-password',
+  /**
+   * Only for a send, and only when it is certain that no letter went or was tried. The send itself says why
+   * (`SendEnded.stopped`).
+   */
+  'nothing-sent',
+  /** Some letters or forms are not as they were shown any more, so nothing was done with those. */
+  'letters-changed',
+  /** A send that ended early. What came of each letter is with the send, also of those in doubt. */
+  'sending-stopped',
   /** Upstream did not do its work. */
   'upstream',
   /** Nobody said, or something that has no word here. */
@@ -64,6 +73,13 @@ const WHY: Readonly<Record<JobFailure, string>> = {
   'wrong-password':
     'The mailbox did not accept the password. Connect the mailbox again, and then start this again. ' +
     ONE_LETTER,
+  'nothing-sent':
+    'No letter was sent. The page with the letters says why. Look at them there, and approve them again.',
+  'letters-changed':
+    'Something had changed since you looked, so some of it stayed as it was. Look at it again.',
+  'sending-stopped':
+    'Sending stopped before it was done. The page with the letters says what came of each one. Unlisted ' +
+    'does not go on by itself.',
   upstream: `The removal tool did not finish this. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
   other: `Something went wrong, and Unlisted cannot say what. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
 };
