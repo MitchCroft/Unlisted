@@ -5,6 +5,22 @@
 export type Bucket =
   'needs_you' | 'waiting_on_broker' | 'they_say_resolved' | 'needs_escalation' | 'closed';
 
+/** The names of the groups on every screen. */
+export const BUCKET_NAMES: Readonly<Record<Bucket, string>> = {
+  needs_you: 'Needs you',
+  waiting_on_broker: 'Waiting for them',
+  they_say_resolved: 'They say resolved',
+  needs_escalation: 'You can complain',
+  closed: 'Closed',
+};
+
+/**
+ * The label, under "Needs you", of a request with a reply that waits to be read (`waitsToBeRead`).
+ * `mapStatus` never gives it, because the facts of a request do not hold its replies: whoever has both
+ * puts it there.
+ */
+export const REPLY_TO_READ = 'Reply to read';
+
 export type StatusView =
   | {
       readonly kind: 'mapped';
@@ -68,7 +84,15 @@ export interface RequestFacts {
 
 /** Each stage of the reminder asks for what decides the list, so that a caller cannot forget it. */
 export type ReminderFacts =
-  | { readonly reminder: Exclude<ReminderProgress, 'queued' | 'sent'> }
+  | { readonly reminder: Exclude<ReminderProgress, 'not_written' | 'queued' | 'sent'> }
+  | {
+      readonly reminder: Extract<ReminderProgress, 'not_written'>;
+      /**
+       * True only where the app itself knows that the person set the last one aside. Upstream's record
+       * does not tell: upstream sets reminders aside too, and notes it in the same words.
+       */
+      readonly setAsideByPerson?: boolean;
+    }
   | {
       readonly reminder: Extract<ReminderProgress, 'queued'>;
       /**
@@ -260,6 +284,9 @@ function reminderWaits(input: Extract<StatusInput, { reminder: 'queued' }>): str
 function whatComesNext(input: StatusInput): string {
   switch (input.reminder) {
     case 'not_written':
+      if (input.setAsideByPerson === true) {
+        return 'You set the reminder aside. A new one is written the next time Unlisted looks for replies.';
+      }
       return input.reminderAfterDays === undefined
         ? 'We wait before a reminder.'
         : `We wait ${String(input.reminderAfterDays)} days before a reminder.`;

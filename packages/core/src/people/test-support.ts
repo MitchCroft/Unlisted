@@ -39,6 +39,7 @@ export const ZOE = {
 export const BEN: PersonProfile = {
   name: 'Ben Example',
   email: 'ben@example.org',
+  city: 'Leeds',
   country: 'United Kingdom',
   place: 'uk',
 };
