@@ -1,8 +1,7 @@
 import type { MailSettings } from '../mail/mail-settings.js';
 import type { ProblemCode } from '../problems/problems.js';
 import type { MailProblem } from '../ports/upstream.js';
-import { route } from './route.js';
-import type { IsoTime } from './session.js';
+import { route, type IsoTime } from './route.js';
 import { list, object, oneOf, optional, text, wholeNumber, type Shape } from './shape.js';
 
 /** How the text of replies gets into the history. */
@@ -48,7 +47,6 @@ const settings: Shape<MailSettings> = object({
 
 const url = '/api/people/:personId/mailbox';
 
-/** What the owner of a person may do, until helpers get a permission for it (#356). */
 export const mailboxRoutes = {
   mailbox: route<MailboxAnswer>()({ method: 'GET', url, access: { person: 'manage' } }),
   /** Saves it and starts a test. The password only ever goes in. */
@@ -56,6 +54,7 @@ export const mailboxRoutes = {
     method: 'PUT',
     url,
     access: { person: 'manage' },
+    ownerOnly: true,
     body: object({ settings, password: text(1000, 0) }),
   }),
   /** Which mailboxes are read. That is all that can change without the password. */
@@ -63,19 +62,27 @@ export const mailboxRoutes = {
     method: 'PUT',
     url: '/api/people/:personId/mailbox/mailboxes',
     access: { person: 'manage' },
+    ownerOnly: true,
     body: object({ mailboxes: optional(mailboxes) }),
   }),
   testMailbox: route<MailboxAnswer>()({
     method: 'POST',
     url: '/api/people/:personId/mailbox/test',
     access: { person: 'manage' },
+    ownerOnly: true,
   }),
-  removeMailbox: route<undefined>()({ method: 'DELETE', url, access: { person: 'manage' } }),
+  removeMailbox: route<undefined>()({
+    method: 'DELETE',
+    url,
+    access: { person: 'manage' },
+    ownerOnly: true,
+  }),
   /** `deletes` is the yes to `confirm-delete-replies`, with the number that was on the screen. */
   chooseReplyTexts: route<{ readonly replyTexts: ReplyTexts }>()({
     method: 'PUT',
     url: '/api/people/:personId/reply-texts',
     access: { person: 'manage' },
+    ownerOnly: true,
     body: object({
       replyTexts: oneOf('read-by-the-app', 'pasted', 'nothing'),
       deletes: optional(wholeNumber(0, 1_000_000)),

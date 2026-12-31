@@ -23,8 +23,8 @@ export class Refused extends Error {
   }
 }
 
-export const refuse = (reason: ReasonAlone): Refused =>
-  new Refused(409, { refusal: { reason, details: {} } });
+export const refuse = (reason: ReasonAlone, statusCode = 409): Refused =>
+  new Refused(statusCode, { refusal: { reason, details: {} } });
 
 type ReasonAlone = {
   [R in Refusal['reason']]: Record<string, never> extends Extract<Refusal, { reason: R }>['details']

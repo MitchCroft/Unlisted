@@ -118,7 +118,6 @@ export const peopleAnswers: Answers<
 
   agree: ({ world, of, asks: { body } }) => {
     if (body.wordingId !== WORDING.id) throw refuse('wording-changed');
-    if (of.person.mayDo !== 'everything') throw refuse('only-the-owner');
     if (body.basedOn !== of.person.detailsVersion) throw refuse('changed-since');
     const { givenFor } = body;
     const consent = { givenBy: world.displayName, givenAt: NOW, givenFor, wording: WORDING.text };

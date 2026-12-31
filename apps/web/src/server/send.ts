@@ -24,8 +24,11 @@ export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export interface ServerParts {
   readonly fetch: Fetch;
-  /** Somebody was signed in and is not any more. Called for each request that finds that out. */
-  readonly onSignedOut: () => void;
+  /**
+   * Whoever was signed in on this page is not any more, or signed in again in another tab, maybe as
+   * somebody else. The page has to begin again, with who is signed in.
+   */
+  readonly onWhoChanged: () => void;
 }
 
 /** What a request holds, without the types that only its route knows. */
@@ -58,7 +61,9 @@ export class Server {
     let status: number;
     let read: unknown;
     try {
-      const response = await this.parts.fetch(url, {
+      // Apart, because the browser's own refuses to be called as a part of something else.
+      const { fetch } = this.parts;
+      const response = await fetch(url, {
         method: route.method,
         headers: this.headersFor(route, body),
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -79,9 +84,12 @@ export class Server {
     if (isYes) return { ok: true, answer: read as AnswerOf<R> };
     const sent = failed({ kind: 'answer', status, body: read });
     // A wrong password gets the same status. So does somebody whom a proxy does not let through.
-    if (sent.error?.statusCode === 401 && route.access !== 'public') {
+    const { statusCode, reason } = sent.error ?? {};
+    const isAnother =
+      (statusCode === 401 && route.access !== 'public') || reason === 'page-out-of-date';
+    if (isAnother && this.fromThisPage !== undefined) {
       this.fromThisPage = undefined;
-      this.parts.onSignedOut();
+      this.parts.onWhoChanged();
     }
     return sent;
   }

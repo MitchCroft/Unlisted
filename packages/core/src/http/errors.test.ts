@@ -8,7 +8,6 @@ describe('[http-messages] the one form of an error', () => {
     const body = {
       ...plain,
       problemCode: 'MAILBOX-02',
-      waitSeconds: 30,
       problems: [{ field: 'settings.sending.host', message: 'Enter a name' }],
       reason: 'confirm-delete-replies',
       details: { texts: 4 },
@@ -31,7 +30,6 @@ describe('[http-messages] the one form of an error', () => {
       reason: 'constructor',
       details: {},
       problems: [null, 'x', { field: 'name' }],
-      waitSeconds: 'soon',
       more: 1,
     };
     expect(readError(odd)).toEqual({ ...plain, problems: [] });

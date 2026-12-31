@@ -102,7 +102,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 
 **What comes out** is a type, chosen field by field: never a whole stored record. Times are text. No answer has a field for a password, a token or a key, and the type check fails when one gets there. The value that shows the server that a request comes from the app goes in the header `x-csrf-token` both ways.
 
-**Every no has one form**, `ErrorAnswer`: `statusCode`, `error` and `message`, and where they fit `problemCode`, `problems` (which field, and what is wrong), `waitSeconds`, and `reason` with `details`. A `reason` is for what a screen has to do next, such as asking before texts are deleted. All of them are in `Refusals`.
+**Every no has one form**, `ErrorAnswer`: `statusCode`, `error` and `message`, and where they fit `problemCode`, `problems` (which field, and what is wrong), and `reason` with `details`. A `reason` is for what a screen has to do next, such as asking before texts are deleted. All of them are in `Refusals`. What only the owner of a person may do has `ownerOnly`. The access check does not read that, so the part behind the route has to refuse others.
 
 To add a route in the server:
 
@@ -115,7 +115,7 @@ The handler's answer has the type `AnswerOf<typeof ROUTES.saveChoices>`. `checkS
 
 In a screen, `Server.send(ROUTES.saveChoices, { params, body })` never throws. It gives the answer, or a `failure` for the part `Problem` and the `error` that the server named.
 
-`PretendServer` takes the place of `fetch` in tests: `new Server({ fetch: pretend.fetch, onSignedOut })`. It answers from memory with made-up people. `behave` makes it slow, fail, refuse or give no answer, and `world` holds what it knows, which a test may change. It knows only as much of the rules as a screen needs, so a test against it says nothing about the real server. A new route needs an answer there too, or the type check fails.
+`PretendServer` takes the place of `fetch` in tests: `new Server({ fetch: pretend.fetch, onWhoChanged })`. It answers from memory with made-up people. `behave` makes it slow, fail, refuse or give no answer, and `world` holds what it knows, which a test may change. It knows only as much of the rules as a screen needs, so a test against it says nothing about the real server. A new route needs an answer there too, or the type check fails.
 
 ## Build order
 

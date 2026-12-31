@@ -1,45 +1,37 @@
-import type { AccountRole } from '../ports/access-repository.js';
 import { route } from './route.js';
 import { object, text } from './shape.js';
+import {
+  DOOR_ADDRESS,
+  FIRST_ADMIN_ADDRESS,
+  SESSION_ADDRESS,
+  type Door,
+  type WhoIsSignedIn,
+} from './signing-in.js';
 
-/**
- * Shows that a request comes from a page of the app. The answers that say who is signed in have a value in
- * this header, and each request that changes something brings it back in the same one. It is in no answer
- * itself, so that no screen gets to see it.
- */
-export const PAGE_HEADER = 'x-csrf-token';
+const email = text(254);
+const password = text(256);
 
-/** Times cross as text, such as `2026-12-31T09:30:00.000Z`. */
-export type IsoTime = string;
-
-/** Who is signed in in this browser. */
-export type WhoIsSignedIn =
-  | { readonly signedIn: true; readonly displayName: string; readonly role: AccountRole }
-  | {
-      readonly signedIn: false;
-      /** The first admin still has to be made, so that page comes before the one to sign in. */
-      readonly needsSetup: boolean;
-    };
-
-const email = text(1000);
-const password = text(1000);
-
-/** Built in #74, whose own file has the same addresses and answers. */
+/** What is said there is in `signing-in.ts`. */
 export const sessionRoutes = {
-  whoIsSignedIn: route<WhoIsSignedIn>()({ method: 'GET', url: '/api/session', access: 'public' }),
-  /** 401 for a wrong address or password, without saying which. */
+  door: route<Door>()({ method: 'GET', url: DOOR_ADDRESS, access: 'public' }),
+  /** 401 when nobody is. */
+  whoIsSignedIn: route<WhoIsSignedIn>()({
+    method: 'GET',
+    url: SESSION_ADDRESS,
+    access: 'signed-in',
+  }),
   signIn: route<WhoIsSignedIn>()({
     method: 'POST',
-    url: '/api/session',
+    url: SESSION_ADDRESS,
     access: 'public',
     body: object({ email, password }),
   }),
-  signOut: route<undefined>()({ method: 'DELETE', url: '/api/session', access: 'signed-in' }),
-  /** Only while there is no account. The code is in the log. */
-  makeFirstAdmin: route<WhoIsSignedIn>()({
+  signOut: route<undefined>()({ method: 'DELETE', url: SESSION_ADDRESS, access: 'signed-in' }),
+  /** Signs nobody in: the page does that next, with the same words. */
+  makeFirstAdmin: route<undefined>()({
     method: 'POST',
-    url: '/api/setup',
+    url: FIRST_ADMIN_ADDRESS,
     access: 'public',
-    body: object({ code: text(1000), displayName: text(1000), email, password }),
+    body: object({ code: text(200), displayName: text(200), email, password }),
   }),
 } as const;

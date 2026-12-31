@@ -1,15 +1,25 @@
 import type { AddsCompanies } from '../people/index.js';
 import { PROBLEM_CODES, type ProblemCode } from '../problems/problems.js';
 import type { FieldProblem } from './shape.js';
+import type { SignInRefusal } from './signing-in.js';
 
 /** Nothing more to know than the reason. */
 type NoDetails = Readonly<Record<string, never>>;
+
+type SignInRefusals = {
+  readonly [R in SignInRefusal as R['reason']]: R['details'];
+};
 
 /**
  * Why the server refused something that was asked in the right form, and what a screen has to know to go
  * on. A reason is never about how the app is run, and none tells a stranger that a person exists.
  */
-export interface Refusals {
+export interface Refusals extends SignInRefusals {
+  /**
+   * The page has the header `PAGE_HEADER` of another session, because somebody signed in again in another
+   * tab. Nothing was done.
+   */
+  'page-out-of-date': NoDetails;
   /** Somebody else changed it since it was on the screen. Load it again. */
   'changed-since': NoDetails;
   'only-the-owner': NoDetails;
@@ -31,6 +41,8 @@ export interface Refusals {
   'confirm-delete-replies': { readonly texts: number };
   /** The app does not work with this email address, for the reason that its preset has. */
   'mail-provider-unsupported': NoDetails;
+  /** The app has no ntfy server of its own, so a channel needs one. */
+  'no-channel-server': NoDetails;
   /** Not found, or not allowed. Which of them is not said, because that would tell what is in a network. */
   'mail-server-unusable': { readonly server: 'sending' | 'reading' };
   /** A good test of the mailbox, or the choice to send by hand, is missing. */
@@ -45,6 +57,12 @@ export type Reason = keyof Refusals;
 
 /** Fails to compile when a reason is not here. */
 const REASONS: Readonly<Record<Reason, true>> = {
+  'wrong-login': true,
+  wait: true,
+  'wrong-code': true,
+  'nothing-to-set-up': true,
+  'page-out-of-date': true,
+  'no-channel-server': true,
   'changed-since': true,
   'only-the-owner': true,
   unreadable: true,
@@ -74,8 +92,6 @@ export type ErrorAnswer = {
   readonly message: string;
   /** To look up. Always there when something went wrong in the app, from 500 on. */
   readonly problemCode?: ProblemCode;
-  /** With 429: how long until the next try. */
-  readonly waitSeconds?: number;
   /** What is wrong with what was typed, field by field, by the names that were sent. */
   readonly problems?: readonly FieldProblem[];
 } & (Refusal | { readonly reason?: undefined });
@@ -86,7 +102,7 @@ export type ErrorAnswer = {
  */
 export function readError(body: unknown): ErrorAnswer | undefined {
   if (!isObject(body)) return undefined;
-  const { statusCode, error, message, problemCode, waitSeconds, problems, reason, details } = body;
+  const { statusCode, error, message, problemCode, problems, reason, details } = body;
   if (typeof statusCode !== 'number' || typeof error !== 'string' || typeof message !== 'string') {
     return undefined;
   }
@@ -95,7 +111,6 @@ export function readError(body: unknown): ErrorAnswer | undefined {
     error,
     message,
     ...(isKeyOf(PROBLEM_CODES, problemCode) ? { problemCode } : {}),
-    ...(typeof waitSeconds === 'number' ? { waitSeconds } : {}),
     ...(Array.isArray(problems) ? { problems: problems.filter(isFieldProblem) } : {}),
     ...(isKeyOf(REASONS, reason) && isObject(details) ? ({ reason, details } as Refusal) : {}),
   };

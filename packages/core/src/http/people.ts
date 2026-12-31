@@ -1,8 +1,7 @@
 import type { AddsCompanies, ConsentFor, PersonSettings } from '../people/index.js';
 import type { PersonProfile } from '../ports/upstream.js';
 import type { ReplyTexts } from './mailbox.js';
-import { route } from './route.js';
-import type { IsoTime } from './session.js';
+import { route, type IsoTime } from './route.js';
 import { list, object, oneOf, optional, text, wholeNumber, yesOrNo, type Shape } from './shape.js';
 
 /** What this account may do with a person. */
@@ -126,11 +125,11 @@ export const peopleRoutes = {
     access: 'signed-in',
     query: object({ givenFor }),
   }),
-  /** The owner only. */
   agree: route<PersonAnswer>()({
     method: 'POST',
     url: '/api/people/:personId/consent',
     access: { person: 'manage' },
+    ownerOnly: true,
     body: object({ wordingId: text(100), givenFor, basedOn: version }),
   }),
   /** The owner, and a helper with the permission for it, who may have no other right than to look. */

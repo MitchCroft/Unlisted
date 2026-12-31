@@ -6,12 +6,12 @@ import { Problem } from '../../ui/index.js';
 import { Server, type Sent } from '../send.js';
 import { PretendPage } from './page.js';
 import { PretendServer } from './pretend-server.js';
-import { ZOE } from './world.js';
+import { BEN, ZOE } from './world.js';
 
 function setup() {
-  const onSignedOut = vi.fn();
+  const onWhoChanged = vi.fn();
   const pretend = new PretendServer();
-  return { pretend, onSignedOut, server: new Server({ fetch: pretend.fetch, onSignedOut }) };
+  return { pretend, onWhoChanged, server: new Server({ fetch: pretend.fetch, onWhoChanged }) };
 }
 
 async function signedIn() {
@@ -61,7 +61,7 @@ describe('[pretend-server] what it can do', () => {
       return Promise.resolve();
     });
     pretend.behave({ kind: 'slow', ms: 3000 });
-    const server = new Server({ fetch: pretend.fetch, onSignedOut: vi.fn() });
+    const server = new Server({ fetch: pretend.fetch, onWhoChanged: vi.fn() });
     expect(await server.send(ROUTES.people, {})).toMatchObject({ ok: true });
     expect(waited).toEqual([3000]);
   });
@@ -76,13 +76,13 @@ describe('[pretend-server] what it can do', () => {
   });
 
   it('gives no answer, and signs out', async () => {
-    const { server, pretend, onSignedOut } = await signedIn();
+    const { server, pretend, onWhoChanged } = await signedIn();
     pretend.behave({ kind: 'no-connection' });
     expect(await server.send(ROUTES.people, {})).toMatchObject({ failure: { kind: 'no-answer' } });
     pretend.behave({ kind: 'works' });
     pretend.world.signedIn = false;
     expect(await server.send(ROUTES.people, {})).toMatchObject({ failure: { status: 401 } });
-    expect(onSignedOut).toHaveBeenCalledOnce();
+    expect(onWhoChanged).toHaveBeenCalledOnce();
   });
 
   it('checks what comes in as the server does', async () => {
@@ -136,7 +136,11 @@ describe('[pretend-server] what it answers', () => {
       collect(await answered(server.send(route, asks)));
     }
     expect(names.size).toBeGreaterThan(80);
-    expect([...names].filter((name) => /password|token|secret|key$/i.test(name))).toEqual([]);
+    expect(
+      [...names].filter(
+        (name) => /password|token|secret|key$/i.test(name) && name !== 'takesPasswords',
+      ),
+    ).toEqual([]);
   });
 
   it('has a request for each list, and one for each thing that somebody can be asked', () => {
@@ -205,22 +209,58 @@ describe('[pretend-server] what it answers', () => {
         ...(followUp === undefined ? {} : { followUp }),
         fingerprint,
       }));
-    const send = (letters: typeof names) =>
+    const send = (letters: typeof names, basedOn = shown.detailsVersion) =>
       server.send(ROUTES.sendLetters, {
         params,
         body: {
           listVersion: shown.listVersion,
-          basedOn: shown.detailsVersion,
+          basedOn,
           letters,
           setAside: names.slice(0, 1),
         },
       });
+    const other = names.slice(1).map((name) => ({ ...name, fingerprint: 'another' }));
+    expect(await send(other)).toMatchObject({ error: { reason: 'letters-changed' } });
+    expect(await send(names.slice(1), shown.detailsVersion + 1)).toMatchObject({
+      error: { reason: 'letters-changed' },
+    });
     expect(await send(names.slice(2))).toMatchObject({ error: { reason: 'letters-changed' } });
     expect(await send(names.slice(1))).toMatchObject({ ok: true, answer: { state: 'running' } });
     expect(await send(names.slice(1))).toMatchObject({ ok: true, answer: { state: 'running' } });
     const ended = await answered(server.send(ROUTES.sending, { params }));
     expect(ended).toMatchObject({ state: 'ended', setAside: [{ ref: names[0]?.ref }] });
     expect(ended.state === 'ended' && ended.went).toHaveLength(names.length - 1);
+  });
+
+  it('takes a decision only about what is there now, and some only from the owner', async () => {
+    const { server, pretend } = await signedIn();
+    const [letter] = pretend.world.of(ZOE).letters;
+    const old = { letters: [{ ref: letter?.ref ?? '', fingerprint: 'old' }] };
+    expect(await server.send(ROUTES.setAsideLetters, { params, body: old })).toMatchObject({
+      error: { reason: 'letters-changed' },
+    });
+    const form = { params: { ...params, ref: pretend.world.of(ZOE).requests[2]?.ref ?? '' } };
+    const report = (fingerprint: string) =>
+      server.send(ROUTES.sayFormSubmitted, { ...form, body: { fingerprint } });
+    expect(await report('old')).toMatchObject({ error: { reason: 'letters-changed' } });
+    expect(await report('form-1')).toMatchObject({ ok: true });
+    const helped = { params: { personId: BEN }, body: { replyTexts: 'pasted' } } as const;
+    expect(await server.send(ROUTES.chooseReplyTexts, helped)).toMatchObject({
+      error: { statusCode: 403, reason: 'only-the-owner' },
+    });
+  });
+
+  it('makes the first admin, who then signs in', async () => {
+    const { server, pretend } = setup();
+    Object.assign(pretend.world, { signedIn: false, needsFirstAdmin: true });
+    const login = { email: 'zoe@example.org', password: 'made up' };
+    const body = { ...login, code: 'made up', displayName: 'Zoe' };
+    const make = () => server.send(ROUTES.makeFirstAdmin, { body });
+    expect(await make()).toEqual({ ok: true, answer: undefined });
+    expect(await make()).toMatchObject({ error: { reason: 'nothing-to-set-up' } });
+    expect(await server.send(ROUTES.whoIsSignedIn, {})).toMatchObject({ failure: { status: 401 } });
+    expect(await server.send(ROUTES.signIn, { body: login })).toMatchObject({ ok: true });
+    expect(await server.send(ROUTES.signOut, {})).toMatchObject({ ok: true });
   });
 
   it('never shows the password of a mailbox again', async () => {

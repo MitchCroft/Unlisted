@@ -1,12 +1,12 @@
 import type { JobKind, JobState } from '../jobs/job.js';
 import type { WaitingForm } from '../ports/upstream.js';
 import type { ProblemCode } from '../problems/problems.js';
+import type { RecordProblem } from '../record-check/index.js';
 import type { RequestSummary } from '../requests/request.js';
 import type { Bucket, StatusView } from '../status/status-mapping.js';
 import type { NamedLetter, SentLetterAnswer, WaitingLetterAnswer } from './letters.js';
 import type { ReplyLine } from './replies.js';
-import { route } from './route.js';
-import type { IsoTime } from './session.js';
+import { route, type IsoTime } from './route.js';
 import { object, oneOf, optional, text } from './shape.js';
 
 /** What a request asks somebody to do, so that a press leads right there. */
@@ -28,8 +28,13 @@ export interface RequestLine {
   readonly toDo: WhatToDo | undefined;
   readonly via: RequestSummary['via'];
   readonly sentAt: IsoTime | undefined;
-  /** When the reminder or the final notice is due. */
-  readonly nextAt: IsoTime | undefined;
+  /** When the newest reply came. */
+  readonly answeredAt: IsoTime | undefined;
+  /** When the reminder went. */
+  readonly remindedAt: IsoTime | undefined;
+  /** What comes next, and when. `complain` is for the person: the time after the reminder is over then. */
+  readonly next:
+    { readonly what: 'reminder' | 'final-notice' | 'complain'; readonly at: IsoTime } | undefined;
 }
 
 export type RunNeeds =
@@ -72,6 +77,15 @@ export type Stuck =
   | 'mailbox-stops-reading'
   | 'on-hold';
 
+/** The work for a person stopped, because their folder is not the one that the last work left. */
+export interface Hold {
+  readonly why: RecordProblem;
+  /** Undefined when nobody knows. */
+  readonly since: IsoTime | undefined;
+  /** False: the person has to tell an admin. */
+  readonly adminsWereTold: boolean;
+}
+
 export interface Overview {
   /** When the app last read what is below. Undefined before the first time. */
   readonly readAt: IsoTime | undefined;
@@ -84,6 +98,8 @@ export interface Overview {
   readonly next: readonly RequestLine[];
   readonly running: RunAnswer | undefined;
   readonly stuck: Stuck | undefined;
+  /** With `on-hold`. */
+  readonly hold: Hold | undefined;
   /** What is stored and cannot be read. It is in none of the numbers. */
   readonly damaged: number;
 }
@@ -101,6 +117,8 @@ export type TimelineEntry =
   /** A line of the removal tool, as it wrote it. Show it as plain text. */
   | { readonly kind: 'note'; readonly at: IsoTime | undefined; readonly text: string }
   | { readonly kind: 'letter'; readonly at: IsoTime | undefined; readonly letter: SentLetterAnswer }
+  /** The person submitted it. The text is what they were given to paste, if it is kept. */
+  | { readonly kind: 'form'; readonly at: IsoTime | undefined; readonly text: string | undefined }
   | { readonly kind: 'reply'; readonly at: IsoTime; readonly reply: ReplyLine };
 
 export interface RequestAnswer extends RequestLine {
@@ -120,6 +138,8 @@ export interface RequestAnswer extends RequestLine {
 
 /** A form that the person fills in. Everything in it is plain text, the address of the page too. */
 export interface FormAnswer extends Pick<WaitingForm, 'page' | 'asksFor' | 'instructions'> {
+  /** Of exactly this form. Send it back to say which one was on the screen. */
+  readonly fingerprint: string;
   readonly enter: readonly { readonly label: string; readonly value: string }[];
   /** The text to paste. */
   readonly text: string | undefined;

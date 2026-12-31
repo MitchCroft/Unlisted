@@ -3,15 +3,22 @@ import type { Meant, Shape } from './shape.js';
 
 /**
  * Who may call a route, in the words of the server's access check (docs/design.md, isolation rule 2).
- * What only the owner of a person may do is refused after that, with the reason `only-the-owner`.
  */
 export type WhoMayCall = 'public' | 'signed-in' | 'admin' | { readonly person: PersonRight };
+
+/** Times cross as text, such as `2026-12-31T09:30:00.000Z`. */
+export type IsoTime = string;
 
 interface RouteParts {
   readonly method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   /** With a name such as `:personId` for each part that the caller fills in. */
   readonly url: string;
   readonly access: WhoMayCall;
+  /**
+   * Only for the owner of the person, until helpers can get a permission for it (#356). The access check
+   * does not read this: the part behind the route refuses others with `only-the-owner`.
+   */
+  readonly ownerOnly?: true;
   readonly body?: Shape<unknown>;
   /** Everything in an address is text, so a query has no numbers and no yes or no. */
   readonly query?: Shape<Readonly<Record<string, string | undefined>>>;

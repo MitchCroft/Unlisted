@@ -4,7 +4,7 @@ import { MAIL_PRESETS } from '../mail/mail-presets.js';
 import { ROUTES, checkShape, placeListOf, type AnswerOf, type Asks } from './index.js';
 import type { Refusals } from './errors.js';
 import type { Route } from './route.js';
-import type { Schema } from './shape.js';
+import type { Schema, Shape } from './shape.js';
 
 const routes: readonly (readonly [string, Route])[] = Object.entries(ROUTES);
 const inputs = routes.flatMap(([name, { body, query }]) => [
@@ -126,9 +126,39 @@ describe('[http-messages] the list of routes', () => {
     expect(changing.map(([name]) => name)).toEqual(['takeBackConsent']);
   });
 
+  it('[isolation-rule-2] keeps for the owner what a helper may not do yet', () => {
+    const forOwner = routes.filter(([, { ownerOnly }]) => ownerOnly);
+    expect(forOwner.map(([name]) => name).sort()).toEqual([
+      'agree',
+      'chooseReplyTexts',
+      'removeMailbox',
+      'saveMailbox',
+      'saveMailboxesToRead',
+      'sayWhatWent',
+      'sendLetters',
+      'setAsideLetters',
+      'testMailbox',
+    ]);
+  });
+
+  it.each([
+    ['sendLetters', { listVersion: 'v', basedOn: 1, letters: [{ ref: 'r' }], setAside: [] }],
+    ['setAsideLetters', { letters: [{ ref: 'r' }] }],
+    ['markLetterSent', { ref: 'r' }],
+    ['sayWhatWent', { letters: [{ ref: 'r' }], said: 'went' }],
+    ['sayFormSubmitted', {}],
+    ['reportForm', { problem: 'broken' }],
+  ] as const)('[review-approve] %s has to say what was on the screen', (name, body) => {
+    const shape: Shape<unknown> = ROUTES[name].body;
+    expect(checkShape(shape, body)).toMatchObject({
+      ok: false,
+      problems: [{ field: expect.stringMatching(/fingerprint$|^sendId$/) as string }],
+    });
+  });
+
   it('is open to strangers only for signing in', () => {
     const open = routes.filter(([, { access }]) => access === 'public');
-    expect(open.map(([name]) => name)).toEqual(['whoIsSignedIn', 'signIn', 'makeFirstAdmin']);
+    expect(open.map(([name]) => name)).toEqual(['door', 'signIn', 'makeFirstAdmin']);
   });
 });
 
@@ -160,7 +190,8 @@ type AnswerName = {
 
 describe('[isolation-rule-6] nothing secret in any answer', () => {
   it('has no field for a password, a token or a key: the type check fails otherwise', () => {
-    expectTypeOf<Secretive<AnswerName>>().toBeNever();
+    // That one says whether the page has a field for it.
+    expectTypeOf<Secretive<Exclude<AnswerName, 'takesPasswords'>>>().toBeNever();
     expectTypeOf<Secretive<NamesIn<Refusals>>>().toBeNever();
   });
 
@@ -170,7 +201,7 @@ describe('[isolation-rule-6] nothing secret in any answer', () => {
     expectTypeOf<Secretive<NamesIn<{ body: unknown }>>>().not.toBeNever();
     expectTypeOf<Secretive<NamesIn<{ at: Date }>>>().not.toBeNever();
     // It has seen the answers at all.
-    expectTypeOf<'fingerprint' | 'needsSetup' | 'port'>().toExtend<AnswerName>();
+    expectTypeOf<'fingerprint' | 'needsFirstAdmin' | 'port'>().toExtend<AnswerName>();
   });
 });
 

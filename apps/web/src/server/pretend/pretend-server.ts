@@ -11,7 +11,7 @@ import type { Fetch } from '../send.js';
 import { accountAnswers } from './account-answers.js';
 import type { Answers } from './answers.js';
 import { peopleAnswers } from './people-answers.js';
-import { Refused } from './refused.js';
+import { Refused, refuse } from './refused.js';
 import { requestAnswers } from './request-answers.js';
 import { World } from './world.js';
 
@@ -82,7 +82,10 @@ export class PretendServer {
     const of = world.people.get(params['personId'] ?? '');
     if (typeof route.access === 'object' && of === undefined) throw new Refused(404);
     const shown = new Headers(init.headers).get(PAGE_HEADER);
-    if (!isPublic && route.method !== 'GET' && shown !== FROM_THIS_PAGE) throw new Refused(403);
+    if (!isPublic && route.method !== 'GET' && shown !== FROM_THIS_PAGE) {
+      throw refuse('page-out-of-date', 403);
+    }
+    if (route.ownerOnly && of?.person.mayDo !== 'everything') throw refuse('only-the-owner', 403);
 
     const body: unknown = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
     const query = Object.fromEntries(search);
@@ -97,8 +100,8 @@ export class PretendServer {
     // The checks above are what the types of the answers rely on.
     const answers = ANSWERS as Readonly<Record<RouteName, (asked: unknown) => unknown>>;
     const answer = answers[name]({ world, of, asks: { params, query, body } });
-    const isAboutWho = route.url === ROUTES.whoIsSignedIn.url || route === ROUTES.makeFirstAdmin;
-    const headers = isAboutWho && world.signedIn ? { [PAGE_HEADER]: FROM_THIS_PAGE } : {};
+    const isAboutWho = route === ROUTES.whoIsSignedIn || route === ROUTES.signIn;
+    const headers = isAboutWho ? { [PAGE_HEADER]: FROM_THIS_PAGE } : {};
     return answer === undefined
       ? new Response(null, { status: 204 })
       : new Response(JSON.stringify(answer), { headers });

@@ -91,6 +91,7 @@ const waitingLetter = (
   text: `To ${company(at)},\n\nPlease delete what you hold about me.\n\nZoe Example`,
   law: 'UK GDPR',
   byHandOnly: false,
+  isChosen: true,
   fingerprint: `letter-${String(at)}`,
   wentAlready: undefined,
   ...more,
@@ -120,6 +121,7 @@ const REPLIES: readonly ReplyAnswer[] = [
       isCut: false,
       hasAttachments: true,
     },
+    answerToSendByHand: undefined,
   },
   {
     id: 'reply-2',
@@ -131,6 +133,7 @@ const REPLIES: readonly ReplyAnswer[] = [
     waitsToBeRead: false,
     text: 'not-fetched',
     content: undefined,
+    answerToSendByHand: undefined,
   },
 ];
 
@@ -146,12 +149,30 @@ function requestAt(at: number): RequestAnswer {
     toDo,
     via: at === 2 || at === 3 ? 'form' : 'email',
     sentAt,
-    nextAt: at === 5 ? '2027-01-06T10:00:00.000Z' : undefined,
+    answeredAt: REPLIES.find(({ ref }) => ref === refOf(at))?.receivedAt,
+    remindedAt: at === 6 ? day(8) : undefined,
+    next:
+      at === 5
+        ? { what: 'reminder', at: '2027-01-06T10:00:00.000Z' }
+        : at === 6
+          ? { what: 'complain', at: day(22) }
+          : undefined,
     timeline: [
       { kind: 'note', at: day(1), text: 'drafted' },
-      ...(sentAt === undefined ? [] : [{ kind: 'letter', at: sentAt, letter } as const]),
+      ...(sentAt === undefined
+        ? []
+        : [
+            at === 3
+              ? ({
+                  kind: 'form',
+                  at: sentAt,
+                  text: 'Please delete what you hold about me.',
+                } as const)
+              : ({ kind: 'letter', at: sentAt, letter } as const),
+          ]),
       ...REPLIES.filter(({ ref }) => ref === refOf(at)).map(
-        ({ content: _, ...reply }) => ({ kind: 'reply', at: reply.receivedAt, reply }) as const,
+        ({ content: _, answerToSendByHand: __, ...reply }) =>
+          ({ kind: 'reply', at: reply.receivedAt, reply }) as const,
       ),
     ],
     waiting,
@@ -159,6 +180,7 @@ function requestAt(at: number): RequestAnswer {
     form:
       at === 2
         ? {
+            fingerprint: 'form-1',
             page: 'https://example.org/made-up-form',
             enter: [{ label: 'Name', value: 'Zoe Example' }],
             asksFor: 'your name',
@@ -277,8 +299,20 @@ export const lineOf = ({
   toDo,
   via,
   sentAt,
-  nextAt,
-}: RequestAnswer): RequestLine => ({ ref, company: name, status, toDo, via, sentAt, nextAt });
+  answeredAt,
+  remindedAt,
+  next,
+}: RequestAnswer): RequestLine => ({
+  ref,
+  company: name,
+  status,
+  toDo,
+  via,
+  sentAt,
+  answeredAt,
+  remindedAt,
+  next,
+});
 
 export const sameLetter = (some: LetterName, other: LetterName): boolean =>
   some.ref === other.ref && some.followUp === other.followUp;
@@ -353,7 +387,7 @@ const channels = (): readonly ChannelAnswer[] => [
 /** All that the pretend server knows. It is gone with the page. A test may change anything in it. */
 export class World {
   signedIn = true;
-  needsSetup = false;
+  needsFirstAdmin = false;
   displayName = 'Zoe';
   readonly people = new Map([
     [ZOE, zoe()],
@@ -362,6 +396,9 @@ export class World {
   messages = messages();
   channels = channels();
   private count = 0;
+
+  /** The ntfy server of the app. */
+  appServer: string | undefined = 'https://ntfy.example.org';
 
   /** The person, who has to be there: a test asks for somebody whom it knows. */
   of(id: string): PersonWorld {

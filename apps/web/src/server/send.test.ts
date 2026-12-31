@@ -7,16 +7,16 @@ const CODE = 'made-up-for-this-test';
 
 function setup(...answers: (Response | Error)[]) {
   const asked: { url: string; init: RequestInit; headers: Headers }[] = [];
-  const onSignedOut = vi.fn();
+  const onWhoChanged = vi.fn();
   const server = new Server({
     fetch: (url, init) => {
       asked.push({ url, init, headers: new Headers(init.headers) });
       const answer = answers.shift() ?? new Error('Nothing more was expected');
       return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
     },
-    onSignedOut,
+    onWhoChanged,
   });
-  return { server, asked, onSignedOut };
+  return { server, asked, onWhoChanged };
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -24,7 +24,9 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 const refused = (statusCode: number, more: object = {}) =>
   json({ statusCode, error: 'Error', message: 'No', ...more }, statusCode);
 const signedIn = () =>
-  json({ signedIn: true, displayName: 'Zoe', role: 'user' }, 200, { [PAGE_HEADER]: CODE });
+  json({ id: 'a1', displayName: 'Zoe', email: 'zoe@example.org', role: 'user' }, 200, {
+    [PAGE_HEADER]: CODE,
+  });
 
 describe('[http-messages] a request from the browser', () => {
   it('goes to the address of the route, and gives back the answer', async () => {
@@ -37,6 +39,25 @@ describe('[http-messages] a request from the browser', () => {
     expect(asked[0]?.url).toBe(`/api/people/${PERSON}/requests?bucket=closed&search=a%26b%3Dc`);
     expect(asked[0]?.init).toMatchObject({ method: 'GET', credentials: 'same-origin' });
     expect(asked[0]?.init.body).toBeUndefined();
+  });
+
+  it("calls the browser's fetch as the browser wants it: on nothing", async () => {
+    const calledOn: unknown[] = [];
+    const server = new Server({
+      fetch: function (this: unknown) {
+        calledOn.push(this);
+        return Promise.resolve(json({}));
+      },
+      onWhoChanged: vi.fn(),
+    });
+    expect(await server.send(ROUTES.people, {})).toMatchObject({ ok: true });
+    expect(calledOn).toEqual([undefined]);
+  });
+
+  it('follows no proxy to another page, and keeps no answer', async () => {
+    const { server, asked } = setup(json({}));
+    await server.send(ROUTES.people, {});
+    expect(asked[0]?.init).toMatchObject({ redirect: 'error', cache: 'no-store' });
   });
 
   it('gives nothing for an answer without a body', async () => {
@@ -73,20 +94,41 @@ describe('[http-messages] a request from the browser', () => {
   });
 
   it('tells the app once somebody is signed out, and forgets what it had', async () => {
-    const { server, asked, onSignedOut } = setup(signedIn(), refused(401), json({}));
+    const { server, asked, onWhoChanged } = setup(signedIn(), refused(401), json({}));
     await server.send(ROUTES.whoIsSignedIn, {});
     const result = await server.send(ROUTES.people, {});
     expect(result).toMatchObject({ ok: false, failure: { kind: 'answer', status: 401 } });
-    expect(onSignedOut).toHaveBeenCalledOnce();
+    expect(onWhoChanged).toHaveBeenCalledOnce();
     await server.send(ROUTES.signOut, {});
     expect(asked[2]?.headers.get(PAGE_HEADER)).toBeNull();
   });
 
+  it('finds out that somebody signed in again in another tab', async () => {
+    const outOfDate = refused(403, { reason: 'page-out-of-date', details: {} });
+    const { server, asked, onWhoChanged } = setup(signedIn(), outOfDate, json({}));
+    await server.send(ROUTES.whoIsSignedIn, {});
+    await server.send(ROUTES.signOut, {});
+    expect(onWhoChanged).toHaveBeenCalledOnce();
+    await server.send(ROUTES.signOut, {});
+    expect(asked[2]?.headers.get(PAGE_HEADER)).toBeNull();
+  });
+
+  it('has nothing to tell when nobody was signed in to begin with', async () => {
+    const { server, onWhoChanged } = setup(refused(401));
+    expect(await server.send(ROUTES.whoIsSignedIn, {})).toMatchObject({ failure: { status: 401 } });
+    expect(onWhoChanged).not.toHaveBeenCalled();
+  });
+
   it('does not take a wrong password, or a proxy that wants one, for being signed out', async () => {
-    const { server, onSignedOut } = setup(refused(401), new Response('<html>', { status: 401 }));
+    const { server, onWhoChanged } = setup(
+      signedIn(),
+      refused(401, { reason: 'wrong-login', details: {} }),
+      new Response('<html>', { status: 401 }),
+    );
+    await server.send(ROUTES.whoIsSignedIn, {});
     await server.send(ROUTES.signIn, { body: { email: 'zoe@example.org', password: 'made up' } });
     await server.send(ROUTES.people, {});
-    expect(onSignedOut).not.toHaveBeenCalled();
+    expect(onWhoChanged).not.toHaveBeenCalled();
   });
 
   it('says why something was refused, with the code to look up', async () => {

@@ -1,6 +1,5 @@
 import { EVENT_SEVERITY, type EventKind, type EventSeverity } from '../events/events.js';
-import { route } from './route.js';
-import type { IsoTime } from './session.js';
+import { route, type IsoTime } from './route.js';
 import { id, list, object, oneOf, optional, text, yesOrNo, type Shape } from './shape.js';
 
 /** A request that a message is about, by what it asks for. */
@@ -61,6 +60,13 @@ export interface ChannelAnswer {
   readonly failure: { readonly at: IsoTime; readonly problem: DeliveryProblemAnswer } | undefined;
 }
 
+export interface ChannelsAnswer {
+  readonly channels: readonly ChannelAnswer[];
+  /** The ntfy server that whoever runs the app has set. Without one, a new channel has to name its own. */
+  readonly appServer: string | undefined;
+  readonly damaged: number;
+}
+
 const time = text(40);
 const as = oneOf('read', 'unread');
 /** All that this version has, so that a new kind needs no change here. */
@@ -99,12 +105,12 @@ export const messageRoutes = {
     access: 'signed-in',
     body: object({ as, newest: object({ id, at: time }) }),
   }),
-  channels: route<{ readonly channels: readonly ChannelAnswer[]; readonly damaged: number }>()({
+  channels: route<ChannelsAnswer>()({
     method: 'GET',
     url: '/api/channels',
     access: 'signed-in',
   }),
-  /** Without a server it is the one of the app, and without a topic the app makes one up. */
+  /** Without a server it is `appServer`, and without a topic the app makes one up. */
   addChannel: route<ChannelAnswer>()({
     method: 'POST',
     url: '/api/channels',

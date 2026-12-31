@@ -32,7 +32,7 @@ const questions = routes.filter(
 export function PretendPage(): ReactElement {
   const [pretend] = useState(() => new PretendServer());
   const [server] = useState(
-    () => new Server({ fetch: pretend.fetch, onSignedOut: () => undefined }),
+    () => new Server({ fetch: pretend.fetch, onWhoChanged: () => undefined }),
   );
   const [name, setName] = useState('people');
   const [way, setWay] = useState('works');

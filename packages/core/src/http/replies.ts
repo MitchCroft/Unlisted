@@ -1,9 +1,8 @@
 import type { FormProblem } from '../ports/upstream.js';
 import type { NoContentBecause, ReplyContent, ReplySummary } from '../replies/reply.js';
 import type { RunAnswer } from './requests.js';
-import { route } from './route.js';
-import type { IsoTime } from './session.js';
-import { object, oneOf, optional, text, type Meant, type Shape } from './shape.js';
+import { route, type IsoTime } from './route.js';
+import { id, object, oneOf, optional, text, type Meant, type Shape } from './shape.js';
 
 export interface ReplyLine {
   readonly id: string;
@@ -21,6 +20,8 @@ export interface ReplyLine {
 /** A stranger wrote it: show it as plain text, and follow no link in it. */
 export interface ReplyAnswer extends ReplyLine {
   readonly content: ReplyContent | undefined;
+  /** The removal tool wrote an answer, and knows no address for it. The person can send it. */
+  readonly answerToSendByHand: { readonly subject: string; readonly text: string } | undefined;
 }
 
 export interface RepliesAnswer {
@@ -28,8 +29,14 @@ export interface RepliesAnswer {
   readonly replies: readonly ReplyLine[];
   /** The last look into the mailbox, or the one that is on. */
   readonly look: RunAnswer | undefined;
-  /** Mail that changed nothing, by its subject. The person looks at it in the mailbox. */
-  readonly unclearMail: { readonly count: number; readonly subjects: readonly string[] };
+  /**
+   * Mail that changed nothing. It can be about anything, so only whoever may manage the person gets the
+   * subjects, to find it in the mailbox.
+   */
+  readonly unclearMail: {
+    readonly count: number;
+    readonly subjects: readonly string[] | undefined;
+  };
   /** Nobody can tell whether texts may be kept. Choosing again repairs it. */
   readonly choiceIsDamaged: boolean;
 }
@@ -88,11 +95,12 @@ export const replyRoutes = {
     method: 'POST',
     url: '/api/people/:personId/requests/:ref/form-submitted',
     access: { person: 'manage' },
+    body: object({ fingerprint: id }),
   }),
   reportForm: route<RunAnswer>()({
     method: 'POST',
     url: '/api/people/:personId/requests/:ref/form-problem',
     access: { person: 'manage' },
-    body: object({ problem: formProblem }),
+    body: object({ problem: formProblem, fingerprint: id }),
   }),
 } as const;

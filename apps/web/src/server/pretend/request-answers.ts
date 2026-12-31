@@ -3,12 +3,17 @@ import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
 import { NOW, lineOf, nameOf, run, sameLetter, type PersonWorld, type World } from './world.js';
 
+interface Shown extends LetterName {
+  readonly fingerprint: string;
+}
+
 const bucketOf = ({ status }: PersonWorld['requests'][number]): Bucket | 'unknown' =>
   status.kind === 'mapped' ? status.bucket : 'unknown';
 
-function whyNotSend({ person, mailbox }: PersonWorld): WhyNotSend | undefined {
+function whyNotSend({ person, mailbox, letters }: PersonWorld): WhyNotSend | undefined {
   if (person.mayDo !== 'everything') return 'only-the-owner';
   if (!person.hasConsent) return 'no-consent';
+  if (letters.some(({ isChosen }) => !isChosen)) return 'not-chosen';
   if (mailbox.state === 'none') return 'no-mailbox';
   return mailbox.test.state === 'passed' ? undefined : 'mailbox-not-tested';
 }
@@ -18,6 +23,20 @@ function start(world: World, of: PersonWorld, kind: RunAnswer['kind']): RunAnswe
   const started = run(world.newId('run'), kind);
   of.runs = [started, ...of.runs];
   return started;
+}
+
+/** Those of the waiting letters that were on the screen, exactly as they were there. */
+function shownLetters(of: PersonWorld, shown: readonly Shown[]): PersonWorld['letters'] {
+  const letters = of.letters.filter((letter) =>
+    shown.some((one) => sameLetter(one, letter) && one.fingerprint === letter.fingerprint),
+  );
+  if (letters.length !== shown.length) throw refuse('letters-changed');
+  return letters;
+}
+
+function form(of: PersonWorld, ref: string, fingerprint: string): void {
+  const shown = found(of.requests.find((request) => request.ref === ref)?.form);
+  if (shown.fingerprint !== fingerprint) throw refuse('letters-changed');
 }
 
 function takeOut(of: PersonWorld, letters: readonly LetterName[]): void {
@@ -70,7 +89,7 @@ export const requestAnswers: Answers<
       },
       unknown: count('unknown'),
       toDo: lines.filter(({ toDo }) => toDo !== undefined),
-      next: lines.filter(({ nextAt }) => nextAt !== undefined),
+      next: lines.filter(({ next }) => next !== undefined),
       running: undefined,
       stuck:
         of.person.details === undefined
@@ -78,6 +97,7 @@ export const requestAnswers: Answers<
           : !of.person.hasConsent
             ? 'no-consent'
             : undefined,
+      hold: undefined,
       damaged: 0,
     };
   },
@@ -110,7 +130,7 @@ export const requestAnswers: Answers<
     damaged: 0,
   }),
 
-  sendLetters: ({ of, asks: { body } }) => {
+  sendLetters: ({ world, of, asks: { body } }) => {
     // A second press starts nothing.
     if (of.sending.state === 'running') return of.sending;
     const why = whyNotSend(of);
@@ -121,10 +141,8 @@ export const requestAnswers: Answers<
     const isSame =
       body.listVersion === String(of.listVersion) &&
       body.basedOn === of.person.detailsVersion &&
-      named.length === list.length &&
-      list.every((letter) =>
-        named.some((one) => sameLetter(one, letter) && one.fingerprint === letter.fingerprint),
-      );
+      shownLetters(of, named).every(({ byHandOnly }) => !byHandOnly) &&
+      named.length === list.length;
     if (!isSame) throw refuse('letters-changed');
     const isIn = (names: readonly LetterName[]) =>
       list.filter((letter) => names.some((one) => sameLetter(one, letter))).map(nameOf);
@@ -135,7 +153,7 @@ export const requestAnswers: Answers<
       ...of.sent,
     ];
     ended.set(of, { went, setAside });
-    of.sending = { state: 'running', done: 0, of: went.length };
+    of.sending = { state: 'running', id: world.newId('send'), went: [], of: went.length };
     return of.sending;
   },
 
@@ -145,6 +163,7 @@ export const requestAnswers: Answers<
     if (of.sending.state === 'running' && result !== undefined) {
       of.sending = {
         state: 'ended',
+        id: of.sending.id,
         at: NOW,
         ...result,
         notDelivered: [],
@@ -161,7 +180,8 @@ export const requestAnswers: Answers<
   },
 
   sayWhatWent: ({ of, asks: { body } }) => {
-    if (of.sending.state !== 'ended') throw refuse('letters-changed');
+    if (of.sending.state !== 'ended' || of.sending.id !== body.sendId)
+      throw refuse('letters-changed');
     const isNamed = (letter: LetterName) => body.letters.some((one) => sameLetter(one, letter));
     const open =
       body.said === 'cannot-tell'
@@ -174,13 +194,13 @@ export const requestAnswers: Answers<
   },
 
   setAsideLetters: ({ world, of, asks: { body } }) => {
-    takeOut(of, body.letters);
+    takeOut(of, shownLetters(of, body.letters));
     return start(world, of, 'act');
   },
 
   markLetterSent: ({ world, of, asks: { body } }) => {
-    const letter = found(of.letters.find((one) => sameLetter(one, body)));
-    if (letter.fingerprint !== body.fingerprint) throw refuse('letters-changed');
+    const [letter] = shownLetters(of, [body]);
+    if (letter === undefined) throw refuse('letters-changed');
     takeOut(of, [body]);
     of.sent = [{ ...nameOf(letter), at: NOW, kind: letter.kind, how: 'by-hand' }, ...of.sent];
     return start(world, of, 'act');
@@ -194,9 +214,12 @@ export const requestAnswers: Answers<
   replies: ({ of, asks: { query } }) => ({
     replies: of.replies
       .filter(({ waitsToBeRead }) => query?.show !== 'to-read' || waitsToBeRead)
-      .map(({ content: _, ...line }) => line),
+      .map(({ content: _, answerToSendByHand: __, ...line }) => line),
     look: of.runs.find(({ kind }) => kind === 'read_replies'),
-    unclearMail: { count: 1, subjects: ['A made-up newsletter'] },
+    unclearMail: {
+      count: 1,
+      subjects: of.person.mayDo === 'view' ? undefined : ['A made-up newsletter'],
+    },
     choiceIsDamaged: false,
   }),
 
@@ -229,8 +252,16 @@ export const requestAnswers: Answers<
   },
 
   addReply: ({ world, of }) => start(world, of, 'act'),
-  sayFormSubmitted: ({ world, of }) => start(world, of, 'act'),
-  reportForm: ({ world, of }) => start(world, of, 'act'),
+
+  sayFormSubmitted: ({ world, of, asks: { params, body } }) => {
+    form(of, params.ref, body.fingerprint);
+    return start(world, of, 'act');
+  },
+
+  reportForm: ({ world, of, asks: { params, body } }) => {
+    form(of, params.ref, body.fingerprint);
+    return start(world, of, 'act');
+  },
 };
 
 /** What a send that is on will have done. */
