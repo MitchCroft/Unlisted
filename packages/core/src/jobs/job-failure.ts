@@ -16,6 +16,8 @@ export const JOB_FAILURES = [
   'not-allowed',
   /** Nobody has filled in the details of the person. Only for a job that has not used upstream yet. */
   'no-details',
+  /** Nobody has said yet whether some letters went. Only for a job that has not changed anything. */
+  'letters-in-doubt',
   /** The person's folder is gone or cannot be used, or it is not the one that the last job left. */
   'folder',
   /** The machine refused: its disk is full, or it cannot limit what the job can do. */
@@ -46,6 +48,9 @@ const WHY: Readonly<Record<JobFailure, string>> = {
     'This did not start: whoever asked for it may not do that for this person any more. If it is ' +
     'still needed, start it yourself.',
   'no-details': 'The details are not complete yet. Fill them in first.',
+  'letters-in-doubt':
+    'This did not start: nobody has said yet whether some letters were sent. Answer that first, and ' +
+    'then start it again.',
   folder:
     'Unlisted cannot use the folder of this person as it is. Starting this again does not help. Ask ' +
     `whoever runs Unlisted. ${ONE_LETTER}`,

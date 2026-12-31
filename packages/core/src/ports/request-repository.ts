@@ -80,6 +80,12 @@ export interface StoredRequests {
    * when nothing is stored.
    */
   readonly version: string;
+  /**
+   * Another one only when an approval of what waits must not count any more: after a change of `waiting`,
+   * after another copy was accepted, and whenever something came of a send. It never comes back, and it
+   * says nothing else. Empty when nothing was saved yet.
+   */
+  readonly lettersVersion: string;
   readonly readAt: Date | undefined;
   /**
    * The fingerprint of the record that was read then. Undefined when there was no record, and from before
@@ -135,6 +141,8 @@ export interface RequestChanges {
   readonly waiting: readonly WaitingLetter[] | undefined;
   /** Letters to keep besides those that are there. */
   readonly sent: readonly KeptLetter[];
+  /** An admin said "use what is there". No approval from before counts, also when the same letters wait. */
+  readonly isOtherCopy?: boolean;
   /**
    * What the person has to be told of these changes. It is saved in the same step, so whatever ends the
    * app afterwards, it is neither lost nor worked out a second time.
@@ -182,6 +190,8 @@ export interface RequestRepository {
   /**
    * Keeps letters that have just gone, in this order, with what only the app knows of them: the
    * address and the time. False when there is no such person.
+   *
+   * What a send sent is kept by `SendingRepository.end`, in one step with the rest.
    *
    * Call it before the rebuild after the job. The rebuild then sees that a first letter is there. In the
    * other order the letter is there twice, once without the address and the time.

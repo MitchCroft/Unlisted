@@ -126,6 +126,16 @@ function expectRefused(env: Record<string, string>, message: string): void {
 
 const notSet = ['', '   ', '\n'];
 
+describe('[deployment] whether the app runs in its container', () => {
+  const inContainer = (value?: string) =>
+    loadConfig({ ...base, SECRET_KEY: key, UNLISTED_CONTAINER: value }).isContainer;
+
+  it('knows it from the image alone, whatever the value is', () => {
+    expect([undefined, ''].map(inContainer)).toEqual([false, false]);
+    expect(['1', 'false'].map(inContainer)).toEqual([true, true]);
+  });
+});
+
 describe('[network-exposure] where the server listens', () => {
   it('is port 3000 of every interface when nothing is set', () => {
     expect(accepted({})).toMatchObject({ listenAddress: '0.0.0.0', port: 3000 });

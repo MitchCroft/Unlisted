@@ -11,15 +11,18 @@ import type {
   RequestRepository,
   StoredRequests,
 } from '../ports/request-repository.js';
+import type { SendingRepository } from '../ports/sending-repository.js';
 import { UpstreamError, type UpstreamGateway, type UpstreamRecord } from '../ports/upstream.js';
 import type { ProblemCode } from '../problems/problems.js';
 import { isAsLeft } from '../record-check/run-records.js';
+import { settledBy } from '../sending/changes.js';
 import { changesFrom, whyNotNewest } from './changes.js';
 import { fromRecord } from './from-record.js';
 
 export interface RequestReadModelParts {
   readonly gateway: Pick<UpstreamGateway, 'readRecord'>;
   readonly repository: Pick<RequestRepository, 'load' | 'save'>;
+  readonly sendings: Pick<SendingRepository, 'listInDoubt' | 'settle'>;
   readonly clock: Clock;
   readonly logger: Logger;
 }
@@ -71,7 +74,10 @@ export interface RebuildOptions {
   readonly onlyAsLeft?: boolean;
 }
 
-/** One is enough while the person is locked. More can only come from a process that lost its lock. */
+/**
+ * One is enough while the person is locked, and a second one after a letter in doubt was settled. More can
+ * only come from a process that lost its lock.
+ */
 const TRIES = 5;
 
 const MESSAGES: Readonly<Record<Exclude<RebuildProblem, 'at-work'>, string>> = {
@@ -144,6 +150,9 @@ export class RequestReadModel {
       const read = fromRecord(record);
       const problem = whyNotNewest(stored, record, read);
       if (problem !== undefined && !acceptOlder) return this.failed(personId, problem);
+      // First what the record tells about letters in doubt: only the app knows their address. What was
+      // read before that is out of date then.
+      if (await this.settle(personId, record)) continue;
       // When only the time was damaged, the rest says all the same what the app knew.
       const isFirst = stored.readAt === undefined && stored.damaged.record.length === 0;
       const before = isFirst ? undefined : stored;
@@ -154,6 +163,7 @@ export class RequestReadModel {
         readAt,
         readFrom: record.fingerprint,
         ...changesFrom(stored, read),
+        ...(acceptOlder ? { isOtherCopy: true } : {}),
         ...(tell === undefined || happened.length === 0 ? {} : { news: newsOf(tell, happened) }),
       };
       if (await repository.save(personId, stored.version, changes)) {
@@ -163,6 +173,13 @@ export class RequestReadModel {
       }
     }
     return this.failed(personId, 'busy');
+  }
+
+  /** Whether that changed what is stored. */
+  private async settle(personId: PersonId, record: UpstreamRecord): Promise<boolean> {
+    const { sendings } = this.parts;
+    const settled = settledBy(record, await sendings.listInDoubt(personId));
+    return settled.length > 0 && sendings.settle(personId, settled);
   }
 
   private failed(

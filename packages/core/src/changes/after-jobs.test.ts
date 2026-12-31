@@ -6,6 +6,7 @@ import {
   asUpstream,
   messagesCast,
   messagesSetup,
+  nothingInDoubt,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import type { Happened } from '../events/raise-events.js';
@@ -73,7 +74,11 @@ function world() {
   const raised: unknown[] = [];
 
   const start = () => {
-    const readModel = new RequestReadModel({ gateway: { readRecord }, repository, clock, logger });
+    const readModel = new RequestReadModel({
+      ...{ repository, clock, logger },
+      gateway: { readRecord },
+      sendings: nothingInDoubt,
+    });
     const runs = new RunRecords();
     const check = new RecordCheck({
       gateway: { readRecord },

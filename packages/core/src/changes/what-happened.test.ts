@@ -20,6 +20,7 @@ function stored(
 ): Known {
   return {
     version: '1',
+    lettersVersion: 'list-1',
     readAt: SENT_AT,
     readFrom: 'before',
     mark: { kind: 'none' },

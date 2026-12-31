@@ -24,6 +24,7 @@ import {
   peopleWhoAgreed,
   RecordingLogger,
   asUpstream,
+  nothingInDoubt,
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
@@ -75,6 +76,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       });
       const repository = new FakeRequestRepository();
       const model = new RequestReadModel({
+        sendings: nothingInDoubt,
         gateway: { readRecord: () => readRecordOf(zoe) },
         repository,
         clock: new FakeClock(new Date()),
@@ -171,6 +173,7 @@ describe.skipIf(upstreamDirectory === undefined)(
         timers: new FakeTimers(),
       });
       const readModel = new RequestReadModel({
+        sendings: nothingInDoubt,
         gateway,
         repository,
         clock: new FakeClock(new Date()),

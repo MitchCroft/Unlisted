@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { UnreadableRequestError, checkEvent } from '@unlisted/core';
+import { UnreadableRequestError, checkEvent, keepOnce } from '@unlisted/core';
 import type {
   Damage,
   KeptLetter,
@@ -28,6 +28,7 @@ interface Stored<Item> {
 
 interface FakePerson {
   readonly version: number;
+  readonly lettersVersion: string;
   readonly readAt: Date | undefined;
   readonly readFrom: string | undefined;
   readonly mark: StoredMark;
@@ -38,6 +39,7 @@ interface FakePerson {
 
 const NOTHING: FakePerson = {
   version: 0,
+  lettersVersion: '',
   readAt: undefined,
   readFrom: undefined,
   mark: { kind: 'none' },
@@ -56,6 +58,7 @@ export class FakeRequestRepository implements RequestRepository {
   private readonly deleted = new Set<PersonId>();
   private news: readonly UntoldNews[] = [];
   private numbers = 0;
+  private lists = 0;
 
   constructor(people?: Iterable<PersonId>) {
     this.people = people === undefined ? undefined : new Set(people);
@@ -133,9 +136,10 @@ export class FakeRequestRepository implements RequestRepository {
   load(personId: PersonId): Promise<StoredRequests | undefined> {
     if (!this.isThere(personId)) return Promise.resolve(undefined);
     const person = this.person(personId);
-    const { readAt, readFrom, mark, requests, waiting, sent } = person;
+    const { lettersVersion, readAt, readFrom, mark, requests, waiting, sent } = person;
     return answer({
       version: versionOf(person),
+      lettersVersion,
       readAt,
       readFrom,
       mark,
@@ -163,7 +167,8 @@ export class FakeRequestRepository implements RequestRepository {
   // Async, so that refused news is a rejection as with the real ones. It never waits after the check.
   async save(personId: PersonId, basedOn: string, given: RequestChanges): Promise<boolean> {
     await Promise.resolve();
-    const { readAt, readFrom, changed, removed, waiting, sent, news } = structuredClone(given);
+    const { readAt, readFrom, changed, removed, waiting, sent, news, isOtherCopy } =
+      structuredClone(given);
     news?.happened.forEach(checkEvent);
     if (!this.isThere(personId) || versionOf(this.person(personId)) !== basedOn) return false;
     const gone = new Set([...(removed === 'all' ? [] : removed), ...changed.map(({ ref }) => ref)]);
@@ -177,6 +182,9 @@ export class FakeRequestRepository implements RequestRepository {
       ].sort((a, b) => (a.item.ref < b.item.ref ? -1 : 1)),
       waiting: waiting?.map((item) => ({ item })) ?? person.waiting,
       sent: [...person.sent, ...sent.map((item) => ({ item }))],
+      ...(waiting === undefined && isOtherCopy !== true && person.lettersVersion !== ''
+        ? {}
+        : { lettersVersion: this.nextList() }),
     }));
   }
 
@@ -190,7 +198,38 @@ export class FakeRequestRepository implements RequestRepository {
 
   addSent(personId: PersonId, letters: readonly KeptLetter[]): Promise<boolean> {
     const added = structuredClone(letters).map((item) => ({ item }));
-    return Promise.resolve(this.change(personId, ({ sent }) => ({ sent: [...sent, ...added] })));
+    return Promise.resolve(
+      this.change(personId, ({ sent }) => ({
+        sent: [...sent, ...added],
+        lettersVersion: this.nextList(),
+      })),
+    );
+  }
+
+  /** For `FakeSendingRepository`: how many letters are kept. */
+  countSent(personId: PersonId): number {
+    return this.person(personId).sent.length;
+  }
+
+  /** For `FakeSendingRepository`: something came of a send. `since` is how many were kept when it began. */
+  afterSend(personId: PersonId, since: number, letters: readonly KeptLetter[]): void {
+    this.change(personId, ({ sent }) => {
+      const kept = sent.slice(since).map(({ item }) => item);
+      const { added, completed } = keepOnce(kept, structuredClone(letters));
+      const filledIn = new Map(completed.map(({ row, letter }) => [row, letter]));
+      return {
+        sent: [
+          ...sent.map((each) => ({ ...each, item: filledIn.get(each.item) ?? each.item })),
+          ...added.map((item) => ({ item })),
+        ],
+        lettersVersion: this.nextList(),
+      };
+    });
+  }
+
+  private nextList(): string {
+    this.lists += 1;
+    return `list-${String(this.lists)}`;
   }
 
   listBehind(): Promise<readonly PersonId[]> {

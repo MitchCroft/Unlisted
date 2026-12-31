@@ -7,7 +7,7 @@ import {
   asPersonId,
   type RecordMark,
 } from '@unlisted/core';
-import { FakeClock, FakeTimers, RecordingLogger } from '@unlisted/testing';
+import { FakeClock, FakeTimers, RecordingLogger, nothingInDoubt } from '@unlisted/testing';
 import { sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { createEventRepository } from '../notifications/index.js';
@@ -23,7 +23,22 @@ const ann = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-2f6a8f0e1c11');
 const MARKER = 'marker-of-a-letter@example.org';
 const REFS = ['req-0000000a', 'req-0000000b', 'req-0000000c'];
 const DRAFTS = { ...recordOf(REFS, MARKER, 'draft'), fingerprint: 'drafts' };
-const SENT = { ...recordOf(REFS, MARKER, 'sent'), fingerprint: 'sent' };
+const { requests, ...rest } = recordOf(REFS, MARKER, 'sent');
+/** With what upstream notes about the one letter that it mailed. */
+const SENT = {
+  ...rest,
+  fingerprint: 'sent',
+  requests: requests.map((request) =>
+    request.sentAt === undefined
+      ? request
+      : {
+          ...request,
+          log: [...request.log, 'Letter sent.'],
+          wentLines: [{ line: request.log.length, what: 'first-letter' as const }],
+          letterIds: [`<1.${MARKER}>`],
+        },
+  ),
+};
 const left = (fingerprint: string): RecordMark => ({ kind: 'left', fingerprint });
 
 /** One process of the app. `mayTell` is false when it ends right before it tells anybody. */
@@ -44,6 +59,7 @@ function process(database: SqliteAppDatabase, record: typeof DRAFTS, name: strin
     readModel: new RequestReadModel({
       gateway: { readRecord: () => Promise.resolve(record) },
       repository,
+      sendings: nothingInDoubt,
       clock,
       logger,
     }),

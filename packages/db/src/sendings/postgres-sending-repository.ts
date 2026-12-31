@@ -1,0 +1,391 @@
+import {
+  changesAtEnd,
+  changesByAnswer,
+  changesBySettling,
+  cutOff,
+  decideApproval,
+  inDoubt,
+  keepOnce,
+  keptOf,
+  letterName,
+  isYesFor,
+} from '@unlisted/core';
+import type {
+  Answer,
+  AnswerResult,
+  Approval,
+  ApproveResult,
+  Clock,
+  JobId,
+  JobToQueue,
+  KeptLetter,
+  LetterInDoubt,
+  NewAuditEntry,
+  PersonId,
+  Said,
+  SendingBegin,
+  SendingEnd,
+  SendingRepository,
+  SendId,
+  SettledLetter,
+  StateChange,
+  StoredSending,
+  Tries,
+} from '@unlisted/core';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  type SQL,
+} from 'drizzle-orm';
+import { toRow } from '../audit/audit-row.js';
+import { queued } from '../jobs/job-row.js';
+import { inPortions } from '../requests/request-row.js';
+import type { PostgresDatabase } from '../postgres.js';
+import {
+  AT_ONCE,
+  COMMITTED,
+  giveOtherVersions,
+  keep,
+  lock,
+  modelOf,
+  type Transaction,
+} from '../requests/postgres-request-repository.js';
+import * as schema from '../schema/postgres.js';
+import {
+  NO_TEXT,
+  anyState,
+  approvedRows,
+  endedColumns,
+  isInDoubt,
+  nextNumber,
+  sendingRow,
+  toDoubts,
+  toKeptRow,
+  toLetterOfRow,
+  toSending,
+  toTries,
+  type LetterOfRow,
+} from './sending-row.js';
+
+const { auditEvent, job, letter, person, sending, sendingLetter } = schema;
+
+const APPROVAL = { id: sending.id, fingerprint: sending.fingerprint };
+const LETTER = { ...getTableColumns(sendingLetter), state: anyState(sendingLetter.state) };
+
+export class PostgresSendingRepository implements SendingRepository {
+  constructor(
+    private readonly db: PostgresDatabase,
+    private readonly clock: Clock,
+  ) {}
+
+  approve(approval: Approval, added: JobToQueue, entry: NewAuditEntry): Promise<ApproveResult> {
+    const { personId } = approval;
+    return this.alone(personId, async (tx): Promise<ApproveResult> => {
+      const { profileVersion } = person;
+      const [known] = await tx
+        .select({ profileVersion })
+        .from(person)
+        .where(eq(person.id, personId));
+      const [unfinished] = await tx
+        .select({ id: sending.id, jobId: sending.jobId, beganAt: sending.beganAt })
+        .from(sending)
+        .where(and(eq(sending.personId, personId), isNull(sending.endedAt)));
+      const { closesUnfinished, result } = decideApproval(
+        {
+          profileVersion: known?.profileVersion,
+          listVersion: (await modelOf(tx, personId)).lettersVersion,
+          isAnyInDoubt: (await doubtsOf(tx, personId)).length > 0,
+          unfinished: unfinished && { isJobOpen: await isJobOpen(tx, unfinished.jobId) },
+        },
+        approval,
+      );
+      if (result === 'on-their-way') {
+        if (unfinished === undefined) throw new Error('There is no unfinished send');
+        return { result, sendId: unfinished.id as SendId };
+      }
+      if (closesUnfinished && unfinished !== undefined) {
+        await giveUp(tx, unfinished.id, approval.approvedAt, unfinished.beganAt !== null);
+      }
+      if (result !== 'approved') return { result };
+      const numbers = await tx
+        .select({ number: sending.number })
+        .from(sending)
+        .where(eq(sending.personId, personId));
+      const number = nextNumber(numbers.map((each) => each.number));
+      await tx.insert(sending).values(sendingRow(approval, added.id, number));
+      for (const rows of inPortions(approvedRows(approval))) {
+        await tx.insert(sendingLetter).values(rows);
+      }
+      const about = { approved: approval.fingerprint };
+      await tx
+        .insert(job)
+        .values(queued({ ...added, personId, kind: 'send_approved', arguments: about }));
+      await tx.insert(auditEvent).values(toRow(entry, this.clock.now()));
+      return { result };
+    });
+  }
+
+  find(personId: PersonId, sendId: SendId): Promise<StoredSending | undefined> {
+    return this.read(personId, eq(sending.id, sendId));
+  }
+
+  findLast(personId: PersonId): Promise<StoredSending | undefined> {
+    return this.read(personId);
+  }
+
+  findByJob(personId: PersonId, jobId: JobId): Promise<StoredSending | undefined> {
+    return this.read(personId, eq(sending.jobId, jobId));
+  }
+
+  begin(
+    personId: PersonId,
+    sendId: SendId,
+    { at, isOneMore, jobId, tries, yes }: SendingBegin,
+  ): Promise<boolean> {
+    return this.alone(personId, async (tx) => {
+      const its = and(
+        eq(sending.id, sendId),
+        eq(sending.personId, personId),
+        eq(sending.jobId, jobId),
+        isNull(sending.beganAt),
+        isNull(sending.endedAt),
+      );
+      const [free] = await tx.select(APPROVAL).from(sending).where(its);
+      if (free === undefined) return false;
+      const running = and(eq(job.id, jobId), eq(job.state, 'running'));
+      const [atWork] = await tx.select({ id: job.id }).from(job).where(running);
+      if (atWork === undefined) return false;
+      const approved = await lettersOf(tx, sendId);
+      if (!isYesFor(free, approved, yes)) return false;
+      const [kept] = await tx
+        .select({ keptBefore: count() })
+        .from(letter)
+        .where(and(eq(letter.personId, personId), eq(letter.status, 'sent')));
+      await tx
+        .update(sending)
+        .set({ beganAt: at, tries, isOneMore, keptBefore: kept?.keptBefore ?? 0 })
+        .where(its);
+      const numbers = new Map(approved.map((each) => [letterName(each), each.number]));
+      for (const each of yes.letters) {
+        const { subject, text, to: recipient } = each;
+        await tx
+          .update(sendingLetter)
+          .set({ state: 'open', recipient, subject, text })
+          .where(isLetter(sendId, numbers.get(letterName(each)) ?? 0));
+      }
+      return true;
+    });
+  }
+
+  end(
+    personId: PersonId,
+    sendId: SendId,
+    end: SendingEnd,
+    entries: readonly NewAuditEntry[],
+  ): Promise<boolean> {
+    return this.alone(personId, async (tx) => {
+      const found = await one(tx, personId, sendId);
+      if (found === undefined) return false;
+      const hasEnded = found.endedAt !== null;
+      const changes = changesAtEnd(await lettersOf(tx, sendId), end, hasEnded);
+      if (hasEnded && changes.length === 0) return true;
+      if (!hasEnded || found.stopped === 'cut-off') {
+        await tx
+          .update(sending)
+          .set({ ...endedColumns(end), tries: end.tries, isOneMore: end.isOneMore })
+          .where(eq(sending.id, sendId));
+      }
+      await save(tx, personId, found, changes, { sentAt: end.at });
+      for (const entry of entries) {
+        await tx.insert(auditEvent).values(toRow(entry, this.clock.now()));
+      }
+      return true;
+    });
+  }
+
+  listInDoubt(personId: PersonId): Promise<readonly LetterInDoubt[]> {
+    return this.reading((tx) => doubtsOf(tx, personId));
+  }
+
+  answer(
+    personId: PersonId,
+    { at, letters, said, sendId }: Answer,
+    added: JobToQueue,
+    entry: NewAuditEntry,
+  ): Promise<AnswerResult> {
+    return this.alone(personId, async (tx): Promise<AnswerResult> => {
+      const found = await one(tx, personId, sendId);
+      if (found === undefined) return 'look-again';
+      if (await isJobOpen(tx, found.jobId)) return 'on-their-way';
+      const changes = changesByAnswer(await lettersOf(tx, sendId), letters, said);
+      if (changes === undefined) return 'look-again';
+      if (found.endedAt === null) await giveUp(tx, sendId, at, found.beganAt !== null);
+      await save(tx, personId, found, changes, { said });
+      if (changes.some(({ state }) => state === 'to-mark')) {
+        const about = { action: 'mark-sent' } as const;
+        await tx.insert(job).values(queued({ ...added, personId, kind: 'act', arguments: about }));
+      }
+      await tx.insert(auditEvent).values(toRow(entry, this.clock.now()));
+      return 'answered';
+    });
+  }
+
+  settle(personId: PersonId, letters: readonly SettledLetter[]): Promise<boolean> {
+    return this.alone(personId, async (tx) => {
+      let isChanged = false;
+      for (const sendId of new Set(letters.map((each) => each.sendId))) {
+        const found = await one(tx, personId, sendId);
+        if (found === undefined) continue;
+        const its = letters.filter((each) => each.sendId === sendId);
+        const changes = changesBySettling(await lettersOf(tx, sendId), its);
+        if (changes.length === 0) continue;
+        await save(tx, personId, found, changes, {});
+        isChanged = true;
+      }
+      return isChanged;
+    });
+  }
+
+  listTries(personId: PersonId, since: Date): Promise<readonly Tries[]> {
+    return this.reading(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(sending)
+        .where(and(eq(sending.personId, personId), isNotNull(sending.beganAt)))
+        .orderBy(sending.number);
+      return rows.flatMap((row) => toTries(since, row));
+    });
+  }
+
+  private read(personId: PersonId, which?: SQL): Promise<StoredSending | undefined> {
+    return this.reading(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(sending)
+        .where(and(eq(sending.personId, personId), which))
+        .orderBy(desc(sending.number))
+        .limit(1);
+      if (row === undefined) return undefined;
+      const letters = await tx
+        .select(LETTER)
+        .from(sendingLetter)
+        .where(eq(sendingLetter.sendId, row.id))
+        .orderBy(sendingLetter.number);
+      return toSending(row, letters);
+    });
+  }
+
+  /** Everything that `work` reads is from the same moment, whatever other processes write. */
+  private reading<Result>(work: (tx: Transaction) => Promise<Result>): Promise<Result> {
+    return this.db.transaction(work, AT_ONCE);
+  }
+
+  /** Changes for one person take turns, so what `work` has read stays true, and the person stays. */
+  private alone<Result>(
+    personId: PersonId,
+    work: (tx: Transaction) => Promise<Result>,
+  ): Promise<Result> {
+    return this.db.transaction(async (tx) => {
+      await lock(tx, personId);
+      return work(tx);
+    }, COMMITTED);
+  }
+}
+
+type Row = typeof sending.$inferSelect;
+
+async function one(tx: Transaction, personId: PersonId, sendId: SendId): Promise<Row | undefined> {
+  const its = and(eq(sending.id, sendId), eq(sending.personId, personId));
+  const [row] = await tx.select().from(sending).where(its);
+  return row;
+}
+
+const isToGoFirst = and(isNull(sendingLetter.followUp), eq(sendingLetter.part, 'send'));
+
+const isLetter = (sendId: string, number: number): SQL | undefined =>
+  and(eq(sendingLetter.sendId, sendId), eq(sendingLetter.number, number));
+
+async function lettersOf(tx: Transaction, sendId: SendId): Promise<LetterOfRow[]> {
+  const rows = await tx
+    .select(LETTER)
+    .from(sendingLetter)
+    .where(eq(sendingLetter.sendId, sendId))
+    .orderBy(sendingLetter.number);
+  return rows.map(toLetterOfRow);
+}
+
+async function doubtsOf(tx: Transaction, personId: PersonId): Promise<LetterInDoubt[]> {
+  const rows = await tx
+    .select({ jobId: sending.jobId, letter: LETTER })
+    .from(sendingLetter)
+    .innerJoin(sending, eq(sending.id, sendingLetter.sendId))
+    .where(and(eq(sending.personId, personId), isInDoubt(sendingLetter.state)))
+    .orderBy(sending.number, sendingLetter.number);
+  if (rows.length === 0) return [];
+  const { requestRef, sendId } = sendingLetter;
+  const sends = [...new Set(rows.map((row) => row.letter.sendId))];
+  const first = await tx
+    .select({ sendId, requestRef })
+    .from(sendingLetter)
+    .where(and(inArray(sendId, sends), isToGoFirst));
+  return toDoubts(rows, first);
+}
+
+async function isJobOpen(tx: Transaction, jobId: string): Promise<boolean> {
+  const [row] = await tx.select({ state: job.state }).from(job).where(eq(job.id, jobId));
+  return row?.state === 'queued' || row?.state === 'running';
+}
+
+async function giveUp(tx: Transaction, sendId: string, at: Date, isBegun: boolean): Promise<void> {
+  await tx
+    .update(sending)
+    .set(endedColumns(cutOff(at, isBegun)))
+    .where(eq(sending.id, sendId));
+}
+
+async function save(
+  tx: Transaction,
+  personId: PersonId,
+  { id, keptBefore }: Pick<Row, 'id' | 'keptBefore'>,
+  changes: readonly StateChange<LetterOfRow>[],
+  { said, sentAt }: { readonly said?: Said; readonly sentAt?: Date },
+): Promise<void> {
+  for (const { letter: its, state } of changes) {
+    await tx
+      .update(sendingLetter)
+      .set({
+        state,
+        ...(said === undefined ? {} : { said }),
+        ...(inDoubt(state) === undefined ? NO_TEXT : {}),
+      })
+      .where(isLetter(id, its.number));
+  }
+  const went = changes.flatMap(({ isKept, letter: its }): KeptLetter[] =>
+    isKept && its.given !== undefined ? [keptOf(its, its.given, sentAt)] : [],
+  );
+  const since = and(eq(letter.personId, personId), eq(letter.status, 'sent'));
+  const rows =
+    went.length === 0
+      ? []
+      : await tx
+          .select()
+          .from(letter)
+          .where(and(since, gt(letter.number, keptBefore)))
+          .orderBy(letter.number);
+  const { added, completed } = keepOnce(rows.map(toKeptRow), went);
+  for (const { letter: its, row } of completed) {
+    await tx
+      .update(letter)
+      .set({ recipient: its.to ?? null, subject: its.subject ?? null, sentAt: its.sentAt ?? null })
+      .where(and(since, eq(letter.number, row.number)));
+  }
+  await keep(tx, personId, added);
+  await giveOtherVersions(tx, personId);
+}

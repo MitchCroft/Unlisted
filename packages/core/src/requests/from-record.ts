@@ -1,6 +1,7 @@
 import type { RequestRef } from '../ids.js';
 import type { UpstreamRecord, UpstreamRequest } from '../ports/upstream.js';
 import type { KeptLetter, KnownRequest } from './request.js';
+import { storable, storedLetter } from './stored-text.js';
 
 /** What the app stores of one read of upstream's record. */
 export interface ReadRequests {
@@ -24,16 +25,7 @@ export function fromRecord({ requests, waiting }: UpstreamRecord): ReadRequests 
     requests: requests
       .map((request) => knownRequest(request, byHand.has(request.ref)))
       .sort((a, b) => (a.ref < b.ref ? -1 : 1)),
-    waiting: waiting.map((letter) => ({
-      ref: letter.ref,
-      ...given({ followUp: letter.followUp }),
-      kind: letter.kind,
-      brokerName: storable(letter.brokerName),
-      to: storable(letter.to),
-      subject: storable(letter.subject),
-      text: storable(letter.text),
-      byHandOnly: letter.byHandOnly,
-    })),
+    waiting: waiting.map(storedLetter),
     sent: requests.flatMap(({ ref, brokerName, sentLetter }) =>
       sentLetter === undefined || sentLetter === 'unknown'
         ? []
@@ -84,15 +76,6 @@ function knownRequest(request: UpstreamRequest, byHandOnly: boolean): KnownReque
       lastLetterId: storable(request.letterIds?.at(-1)),
     }),
   };
-}
-
-/**
- * Postgres refuses to store the character with the number 0 and half of a pair of characters, both of
- * which a mail can hold. What stands in their place is what a browser shows for them.
- */
-function storable<Text extends string | undefined>(text: Text): Text;
-function storable(text: string | undefined): string | undefined {
-  return text?.replaceAll('\0', '\uFFFD').replace(/\p{Surrogate}/gu, '\uFFFD');
 }
 
 /** The fields that have a value. */

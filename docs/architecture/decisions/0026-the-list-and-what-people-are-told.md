@@ -23,7 +23,7 @@
 
 **A handler has three things to say** in its result, besides how it ended:
 
-- `saveFirst`: what has to be saved before the list, such as the letters that went (`addSent`). If it fails, the list waits.
+- `saveFirst`: what has to be saved before the list, such as what came of a send (`SendingRepository.end`). If it fails, the list waits.
 - `stopped`: why sending or reading mail ended early.
 - `happened`: what only the job knows, such as what a reply was about.
 
@@ -31,7 +31,9 @@
 
 **A letter went only when the record says that it was mailed.** That it no longer waits says nothing: it can have been refused or set aside, or the company answered before it went again. Upstream notes the `Message-ID` of each letter that it mailed, and none for a letter that a person marked as sent or that a reply took for sent. So the app stores the newest one with each request. If there is a newer one after the job, the new lines in the history say which letters went. For a letter that goes when another one of its request came back just before, upstream writes no line. Then it is the one that waited last. All of this is in the record, so it is right also after a restart, when nobody knows which job it was.
 
-**When `saveFirst` fails,** the list waits, and no other job of that person starts: it could send again what the app does not know of yet. The app tries again every 15 seconds. The log says so once for each person, as an error with JOB-07, and each job that did not start fails with the reason `not-started`, which the person is told. When it can never work, because of a mistake in the app, that goes on until the app is started again. The jobs then start, and what was to be saved is lost, such as the address and the time of the letters. The letters themselves are in the record.
+**When `saveFirst` fails,** the list waits, and no other job of that person starts: it could send again what the app does not know of yet. The app tries again every 15 seconds. The log says so once for each person, as an error with JOB-07, and each job that did not start fails with the reason `not-started`, which the person is told. When it can never work, because of a mistake in the app, that goes on until the app is started again. What was to be saved is lost then. For a send, that is what became of its letters. They are still open in the database, so what the record does not settle is asked, as after a crash ([0024](0024-approvals-and-open-questions.md)). Nothing is sent before that.
+
+**Letters of which nobody knows whether they went** ([0024](0024-approvals-and-open-questions.md)) are looked at in the same read of the record, and before the list is saved: only the app knows their address. Nothing is settled from a record that the list may not take over. The parts are around each other in this order: the check of the records, `AfterJobs`, `OpenQuestions`, the job. The look at the record that `OpenQuestions` takes tells nobody anything, so everything new has to be noted before it. When the person says that a letter went, or counts it as sent, nobody is told that the app sent it.
 
 **A refused password** makes `credentials_failed`, and the mailbox needs a new connection (`MailboxConnections`, for #173). Only `wrong-password` does that. After a lost connection, or when the server refuses a letter, the same password works the next time.
 

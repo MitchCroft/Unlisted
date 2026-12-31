@@ -16,6 +16,7 @@ import {
   MailServerCheck,
   NO_MAIL_SERVER_ALLOWED,
   NewPersonFolders,
+  OpenQuestions,
   PasswordSignIn,
   RecordCheck,
   ReplyKeeper,
@@ -46,6 +47,7 @@ import {
   type ReplyRepository,
   type RequestRepository,
   type SecretBox,
+  type SendingRepository,
   type SessionRepository,
   type Timers,
   type TokenGenerator,
@@ -62,6 +64,7 @@ import {
   createPersonRepository,
   createReplyRepository,
   createRequestRepository,
+  createSendingRepository,
   createSessionRepository,
   databasePort,
   openDatabase,
@@ -222,6 +225,7 @@ export interface Repositories {
   readonly openJobs: OpenJobs;
   readonly requests: RequestRepository;
   readonly replies: ReplyRepository;
+  readonly sendings: SendingRepository;
   readonly events: EventRepository;
 }
 
@@ -253,6 +257,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     openJobs: createOpenJobs(database),
     requests: createRequestRepository(database),
     replies: createReplyRepository(database),
+    sendings: createSendingRepository(database, options.clock),
     events: createEventRepository(database),
     close: () => database.close(),
   };
@@ -337,11 +342,17 @@ export interface WorkerNeeds extends JobAdapters {
  */
 export function composeWorker(needs: WorkerNeeds): Worker {
   const { access, clock, ids, logger, mailServers, repositories, timers } = needs;
-  const { folderDetails, people, requests } = repositories;
+  const { folderDetails, people, requests, sendings } = repositories;
   const folders = needs.createFolders(repositories.knownPeople);
   const runs = new RunRecords();
   const gateway = needs.createGateway({ folders, people, runs, mailServers, logger, timers });
-  const readModel = new RequestReadModel({ gateway, repository: requests, clock, logger });
+  const readModel = new RequestReadModel({
+    gateway,
+    repository: requests,
+    sendings,
+    clock,
+    logger,
+  });
   const check = new RecordCheck({
     gateway,
     repository: requests,
@@ -369,9 +380,12 @@ export function composeWorker(needs: WorkerNeeds): Worker {
     timers,
     logger,
   });
-  // Inside the check, so that the person is still held while their list is brought up to date.
-  const handlers = new AfterJobs({ upToDate, repository: requests, timers }).around(
-    createJobHandlers({ people, folderDetails, gateway, logger }),
+  const questions = new OpenQuestions({ sendings, readModel, logger });
+  const afterJobs = new AfterJobs({ upToDate, repository: requests, timers });
+  // `AfterJobs` is around the questions: the look at the record that they take tells nobody what is new.
+  // Both are inside the check, so that the person is still held, and only a folder that was checked is read.
+  const handlers = afterJobs.around(
+    questions.guard(createJobHandlers({ people, folderDetails, gateway, questions, logger })),
   );
   return new Worker({
     folders,

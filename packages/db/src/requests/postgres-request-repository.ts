@@ -61,13 +61,15 @@ const NEXT_VERSION = sql<number>`case
   when ${readModel.version} between 1 and ${sql.raw(String(HIGHEST_VERSION))}
   then ${readModel.version} + 1 else 1 end`;
 
+const ANOTHER_LIST = sql<string>`gen_random_uuid()::text`;
+
 /** Every statement of a read sees what was there when it began, whatever others save meanwhile. */
-const AT_ONCE = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
+export const AT_ONCE = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
 /**
  * Each statement sees what was committed before it, whatever the server's own setting is. A save relies
  * on this after it waited for the lock.
  */
-const COMMITTED = { isolationLevel: 'read committed' } as const;
+export const COMMITTED = { isolationLevel: 'read committed' } as const;
 
 export class PostgresRequestRepository implements RequestRepository {
   constructor(private readonly db: PostgresDatabase) {}
@@ -122,7 +124,16 @@ export class PostgresRequestRepository implements RequestRepository {
   async save(
     personId: PersonId,
     basedOn: string,
-    { readAt, readFrom, changed, removed, waiting, sent, news }: RequestChanges,
+    {
+      readAt,
+      readFrom,
+      changed,
+      removed,
+      waiting,
+      sent,
+      news,
+      isOtherCopy = false,
+    }: RequestChanges,
   ): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       if (!(await lock(tx, personId))) return false;
@@ -148,10 +159,18 @@ export class PostgresRequestRepository implements RequestRepository {
       const model = { readAt, readFrom: readFrom ?? null };
       await tx
         .insert(readModel)
-        .values({ personId, version: 1, ...model })
+        .values({ personId, version: 1, ...model, lettersVersion: ANOTHER_LIST })
         .onConflictDoUpdate({
           target: readModel.personId,
-          set: { version: NEXT_VERSION, ...model },
+          set: {
+            version: NEXT_VERSION,
+            ...model,
+            lettersVersion:
+              waiting === undefined && !isOtherCopy
+                ? sql`case when ${readModel.lettersVersion} = '' then ${ANOTHER_LIST}
+                    else ${readModel.lettersVersion} end`
+                : ANOTHER_LIST,
+          },
         });
       if (news !== undefined) await tx.insert(untoldNews).values(newsRow(personId, news));
       return true;
@@ -175,10 +194,7 @@ export class PostgresRequestRepository implements RequestRepository {
     return this.db.transaction(async (tx) => {
       if (!(await lock(tx, personId))) return false;
       await keep(tx, personId, letters);
-      await tx
-        .insert(readModel)
-        .values({ personId, version: 1 })
-        .onConflictDoUpdate({ target: readModel.personId, set: { version: NEXT_VERSION } });
+      await giveOtherVersions(tx, personId);
       return true;
     }, COMMITTED);
   }
@@ -220,11 +236,11 @@ export class PostgresRequestRepository implements RequestRepository {
   }
 }
 
-type Transaction = Parameters<Parameters<PostgresDatabase['transaction']>[0]>[0];
+export type Transaction = Parameters<Parameters<PostgresDatabase['transaction']>[0]>[0];
 type Reader = Pick<PostgresDatabase, 'select'>;
 
 /** Saves for one person take turns, and the person stays until the end. False when there is none. */
-async function lock(tx: Transaction, personId: PersonId): Promise<boolean> {
+export async function lock(tx: Transaction, personId: PersonId): Promise<boolean> {
   const there = await tx
     .select({ id: person.id })
     .from(person)
@@ -233,15 +249,13 @@ async function lock(tx: Transaction, personId: PersonId): Promise<boolean> {
   return there.length > 0;
 }
 
-async function modelOf(db: Reader, personId: PersonId): Promise<ModelRow> {
-  const { readAt, fingerprint, readFrom } = readModel;
+export async function modelOf(db: Reader, personId: PersonId): Promise<ModelRow> {
+  const { readAt, fingerprint, lettersVersion, readFrom } = readModel;
   const [row] = await db
-    .select({ version: VERSION, readAt, fingerprint, readFrom })
+    .select({ version: VERSION, lettersVersion, readAt, fingerprint, readFrom })
     .from(readModel)
     .where(eq(readModel.personId, personId));
-  return row === undefined
-    ? NO_MODEL
-    : toModel(row.version, row.readAt, row.fingerprint, row.readFrom);
+  return row === undefined ? NO_MODEL : toModel(row, row.readAt, row.fingerprint, row.readFrom);
 }
 
 const requestsOf = (
@@ -280,7 +294,19 @@ const lettersOf = (
     .orderBy(letter.number)
     .execute();
 
-async function keep(
+/** For everything that changes the letters without a look at upstream's record. */
+export async function giveOtherVersions(tx: Transaction, personId: PersonId): Promise<void> {
+  const lettersVersion = ANOTHER_LIST;
+  await tx
+    .insert(readModel)
+    .values({ personId, version: 1, lettersVersion })
+    .onConflictDoUpdate({
+      target: readModel.personId,
+      set: { version: NEXT_VERSION, lettersVersion },
+    });
+}
+
+export async function keep(
   tx: Transaction,
   personId: PersonId,
   letters: readonly KeptLetter[],

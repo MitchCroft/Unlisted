@@ -1,0 +1,21 @@
+# Added to docker-compose.yml when a reverse proxy in Docker is in front of Unlisted. In .env:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.proxy.yml
+#
+# docs/install.md has an example for the common proxies. The proxy sends its requests to unlisted:3000.
+services:
+  unlisted:
+    # Nobody gets past the proxy. "!reset" needs Docker Compose 2.24 or newer.
+    ports: !reset []
+    environment:
+      # The address of the proxy in the network below, or its range. No names. Without this, all visitors
+      # count as one, and one who types wrong passwords can keep all others out.
+      TRUSTED_PROXIES: ${UNLISTED_TRUSTED_PROXIES:?Set it to the address of the proxy in its Docker network}
+    networks:
+      - proxy
+
+networks:
+  # The one that the proxy is in already.
+  proxy:
+    external: true
+    name: ${UNLISTED_PROXY_NETWORK:?Set it to the name of the Docker network of the proxy}

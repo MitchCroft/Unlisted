@@ -2,21 +2,22 @@
 
 **Status:** accepted, 31 Dec 2026 (#255). The owner chose it over saying only that a job failed, with two additions: a job that was cut off is told apart from one that never started, and one sentence for each reason says what to do.
 
-**Decision.** A job that fails gets one of eleven words in its record (`JOB_FAILURES` in `core/src/jobs`). `whyJobFailed` has the sentence for each. The runner tells people of every failed job once, with the event `job_failed`, which carries the same word. Handlers never raise that event.
+**Decision.** A job that fails gets one of twelve words in its record (`JOB_FAILURES` in `core/src/jobs`). `whyJobFailed` has the sentence for each. The runner tells people of every failed job once, with the event `job_failed`, which carries the same word. Handlers never raise that event.
 
-| Word             | When                                                                                                                                                                  |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `not-started`    | It is certain that the job never began                                                                                                                                |
-| `not-allowed`    | Whoever asked for it may not manage the person any more                                                                                                               |
-| `no-details`     | Nobody has filled in the details of the person. The handler says so before it calls upstream                                                                          |
-| `folder`         | The person's folder is missing, damaged, or not the one that the last job left ([0012](0012-no-job-on-another-copy.md)). It can also turn out after letters have gone |
-| `system`         | The disk is full or refuses something, or no sandbox can be made                                                                                                      |
-| `cut-off`        | The app that ran it is gone, or had no database for a minute. Something may have been sent                                                                            |
-| `took-too-long`  | It was told to stop after 30 minutes                                                                                                                                  |
-| `app-stopped`    | The app was stopped while it ran                                                                                                                                      |
-| `wrong-password` | The mail server refused the login (added by #175)                                                                                                                     |
-| `upstream`       | Upstream did not do its work                                                                                                                                          |
-| `other`          | Nobody knows more. Also what is shown for a word that this version does not know, and for a job that failed before there were reasons                                 |
+| Word               | When                                                                                                                                                                  |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `not-started`      | It is certain that the job never began                                                                                                                                |
+| `not-allowed`      | Whoever asked for it may not manage the person any more                                                                                                               |
+| `no-details`       | Nobody has filled in the details of the person. The handler says so before it calls upstream                                                                          |
+| `letters-in-doubt` | Nobody has said yet whether some letters went ([0024](0024-approvals-and-open-questions.md)). Upstream was not told to do anything                                    |
+| `folder`           | The person's folder is missing, damaged, or not the one that the last job left ([0012](0012-no-job-on-another-copy.md)). It can also turn out after letters have gone |
+| `system`           | The disk is full or refuses something, or no sandbox can be made                                                                                                      |
+| `cut-off`          | The app that ran it is gone, or had no database for a minute. Something may have been sent                                                                            |
+| `took-too-long`    | It was told to stop after 30 minutes                                                                                                                                  |
+| `app-stopped`      | The app was stopped while it ran                                                                                                                                      |
+| `wrong-password`   | The mail server refused the login ([0026](0026-the-list-and-what-people-are-told.md))                                                                                 |
+| `upstream`         | Upstream did not do its work                                                                                                                                          |
+| `other`            | Nobody knows more. Also what is shown for a word that this version does not know, and for a job that failed before there were reasons                                 |
 
 **Never free text.** The database code changes any other word to `other` before it is saved, and `Events` refuses it. So no text of an error, a letter or a reply can get into a record or a message, whoever writes the next handler. The log has the class and the code of the error.
 
