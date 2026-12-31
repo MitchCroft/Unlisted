@@ -26,6 +26,7 @@ import type {
   NoContentBecause,
   PersonRight,
   ReminderProgress,
+  SignInMethod,
   StartingSet,
   UpstreamRequest,
   WaitingLetter,
@@ -55,6 +56,35 @@ export const account = pgTable(
   (table) => [
     index('account_email_idx').on(table.email),
     check('account_role_check', sql`${table.role} in ('admin', 'user')`),
+  ],
+);
+
+export const localLogin = pgTable(
+  'local_login',
+  {
+    accountId: text('account_id')
+      .primaryKey()
+      .references(() => account.id, { onDelete: 'cascade' }),
+    loginName: text('login_name').notNull(),
+    passwordHash: text('password_hash').notNull(),
+  },
+  (table) => [uniqueIndex('local_login_name_idx').on(table.loginName)],
+);
+
+export const session = pgTable(
+  'session',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => account.id, { onDelete: 'cascade' }),
+    method: text('method').$type<SignInMethod>().notNull(),
+    startedAt: time('started_at').notNull(),
+    lastSeenAt: time('last_seen_at').notNull(),
+  },
+  (table) => [
+    index('session_account_idx').on(table.accountId),
+    check('session_method_check', sql`${table.method} in ('local', 'service')`),
   ],
 );
 

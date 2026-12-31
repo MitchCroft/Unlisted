@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { asAccountId, asPersonId } from '@unlisted/core';
+import { asAccountId, asPersonId, asRequestRef } from '@unlisted/core';
 import { Table, eq, getTableColumns, is, type Column } from 'drizzle-orm';
 import { getTableConfig as postgresConfig, PgTable } from 'drizzle-orm/pg-core';
 import { getTableConfig as sqliteConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
@@ -36,6 +36,7 @@ const ENTITIES = [
   'identity',
   'job',
   'letter',
+  'local_login',
   'mail_connection',
   'notification',
   'notification_channel',
@@ -46,6 +47,7 @@ const ENTITIES = [
   'reply',
   'request_view',
   'seen_mail',
+  'session',
 ];
 
 interface TableShape {

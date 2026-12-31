@@ -1,0 +1,104 @@
+import {
+  Accounts,
+  DEFAULT_SESSION_LIMITS,
+  FailedSignIns,
+  PasswordSignIn,
+  Secret,
+  Sessions,
+  SignInLimits,
+  asAccountId,
+} from '@unlisted/core';
+import type {
+  AccountId,
+  AccountRole,
+  NewAuditEntry,
+  SessionLimits,
+  SignInResult,
+} from '@unlisted/core';
+import { FakeAuditRepository } from '../fake-audit-repository.js';
+import { FakeClock } from '../fake-clock.js';
+import { FakeTimers } from '../fake-timers.js';
+import { RecordingLogger } from '../recording-logger.js';
+import {
+  FakeAccountData,
+  FakeAccountRepository,
+  FakeSessionRepository,
+} from './fake-account-repository.js';
+import { FakePasswordHasher } from './fake-password-hasher.js';
+import { FakeTokenGenerator } from './fake-token-generator.js';
+import { SequentialAppIds } from './sequential-app-ids.js';
+
+/** Keeps what it was given, because the trail lists only entries about a person. */
+export class RecordingAudit extends FakeAuditRepository {
+  readonly written: NewAuditEntry[] = [];
+  /** While this is set, nothing can be written. */
+  failure: Error | undefined;
+
+  override async add(entry: NewAuditEntry): Promise<void> {
+    if (this.failure !== undefined) throw this.failure;
+    await super.add(entry);
+    this.written.push(entry);
+  }
+}
+
+/** All parts of accounts and signing in, put together as the app does it, with fakes around them. */
+export class SignInSetup {
+  /** The password of each account that `addAccount` adds. */
+  readonly password = 'marker horse battery staple';
+  /** Somebody who may change accounts. */
+  readonly admin = {
+    accountId: asAccountId('5d0f3c1e-2b7a-4e96-8c41-a9b8c7d6e5f4'),
+    role: 'admin',
+  } as const;
+
+  readonly clock = new FakeClock();
+  readonly timers = new FakeTimers();
+  readonly logger = new RecordingLogger();
+  readonly ids = new SequentialAppIds();
+  readonly data = new FakeAccountData(this.clock);
+  readonly accountRepository = new FakeAccountRepository(this.data);
+  readonly sessionRepository = new FakeSessionRepository(this.data);
+  readonly hasher = new FakePasswordHasher();
+  readonly tokens = new FakeTokenGenerator();
+  readonly audit = new RecordingAudit(this.clock);
+
+  readonly limits = new SignInLimits(this.timers);
+  readonly failed = new FailedSignIns(this);
+  readonly sessions = this.sessionsWith(DEFAULT_SESSION_LIMITS);
+  readonly accounts = new Accounts({
+    repository: this.accountRepository,
+    hasher: this.hasher,
+    ids: this.ids,
+    ways: { password: true, service: undefined },
+  });
+  readonly provider = new PasswordSignIn({
+    accounts: this.accountRepository,
+    sessions: this.sessions,
+    hasher: this.hasher,
+    limits: this.limits,
+    failed: this.failed,
+    logger: this.logger,
+  });
+
+  /** The same sessions with other limits. */
+  sessionsWith(limits: SessionLimits): Sessions {
+    const { sessionRepository: repository, tokens, ids, clock, logger } = this;
+    return new Sessions({ repository, tokens, ids, clock, logger, limits });
+  }
+
+  /** An account that signs in with this address. */
+  async addAccount(email: string, role: AccountRole = 'user'): Promise<AccountId> {
+    const typed = { displayName: 'Ann Example', email, password: new Secret(this.password) };
+    const added = await this.accounts.add(this.admin, typed, role);
+    if (!added.ok) throw new Error('The account was not added');
+    return added.accountId;
+  }
+
+  signIn(
+    email: string,
+    password: string = this.password,
+    from: string | undefined = '192.0.2.1',
+  ): Promise<SignInResult> {
+    return this.provider.signIn({ email, password: new Secret(password), from });
+  }
+}
