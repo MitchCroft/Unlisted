@@ -1,4 +1,5 @@
 import { useId, type ReactElement, type ReactNode } from 'react';
+import { Hint } from './hint.js';
 import { ErrorText, describe, type FieldError } from './field.js';
 
 interface Answer<Value extends string> {
@@ -82,8 +83,25 @@ interface TickProps {
   readonly onChange: (checked: boolean) => void;
 }
 
-export function Checkbox(props: TickProps): ReactElement {
-  return <Tick {...props} id={useId()} type="checkbox" />;
+export function Checkbox(
+  props: TickProps & {
+    readonly hint?: string;
+    /** For a yes that matters. */
+    readonly strong?: boolean;
+  },
+): ReactElement {
+  const { hint, strong = false, ...tick } = props;
+  const id = useId();
+  return (
+    <div className={strong ? 'ui-tick-strong' : undefined}>
+      <Tick
+        {...tick}
+        id={id}
+        type="checkbox"
+        after={hint === undefined ? null : <Hint label="" about={props.label} text={hint} />}
+      />
+    </div>
+  );
 }
 
 /** For something that is on or off from the moment it is pressed. In a form, use `Checkbox`. */
@@ -97,6 +115,7 @@ function Tick(
     readonly type: 'radio' | 'checkbox';
     readonly name?: string;
     readonly isSwitch?: boolean;
+    readonly after?: ReactNode;
   },
 ): ReactElement {
   const { id, type, name, label, small, checked, error, isSwitch = false } = props;
@@ -114,7 +133,10 @@ function Tick(
             props.onChange(event.target.checked);
           }}
         />
-        <label htmlFor={id}>{label}</label>
+        <div>
+          <label htmlFor={id}>{label}</label>
+          {props.after}
+        </div>
         {small === undefined ? null : <small id={`${id}-below`}>{small}</small>}
       </div>
       {error === undefined ? null : <ErrorText id={`${id}-error`} error={error} />}

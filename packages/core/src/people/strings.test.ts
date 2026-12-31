@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as mail from '../mail/strings.js';
+import { Problems, withoutFieldName } from './problems.js';
 import * as people from './strings.js';
 
 /** Every sentence in what a module of texts gives, also in lists and records within it. */
@@ -37,5 +38,15 @@ describe('[status-labels] the names of the fields', () => {
       ...people.FIELD_NAMES,
       startingSet: 'Who gets a letter',
     });
+  });
+});
+
+describe('[status-labels] a problem at its field', () => {
+  it('does not name the field again', () => {
+    const problems = new Problems();
+    problems.add('city', 'noCity');
+    expect(problems.list[0]?.message).toBe(`Town or city: ${people.PROBLEMS.noCity}`);
+    expect(withoutFieldName(problems.list[0]?.message ?? '')).toBe(people.PROBLEMS.noCity);
+    expect(withoutFieldName('This is too long')).toBe('This is too long');
   });
 });

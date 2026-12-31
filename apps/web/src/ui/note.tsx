@@ -49,3 +49,20 @@ export function Said({ children }: { readonly children?: ReactNode }): ReactElem
     </div>
   );
 }
+
+/**
+ * Says beside a button what came of it, and stays there. As with `Said`, a screen always shows this part,
+ * with or without words.
+ */
+export function Outcome({ children }: { readonly children?: ReactNode }): ReactElement {
+  return (
+    <div className="ui-outcome" role="status">
+      {children === undefined || children === null ? null : (
+        <>
+          <Icon name="check" />
+          <div>{children}</div>
+        </>
+      )}
+    </div>
+  );
+}

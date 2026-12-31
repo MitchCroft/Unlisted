@@ -1,6 +1,7 @@
 import { useId, type ReactElement, type ReactNode } from 'react';
 import { AppLink } from './app-link.js';
 import { useHeadings } from './heading-level.js';
+import { Hint } from './hint.js';
 import { Icon, type IconName } from './icon.js';
 
 /** A part of a page with a heading of its own. */
@@ -18,9 +19,12 @@ export function Section(props: {
   );
 }
 
-/** Something that stands out from the page: `paper` holds a thing, `soft` is where something is to do. */
+/**
+ * Something that stands out from the page: `paper` holds a thing, `soft` is where something is to do, and
+ * `outlined` is what nobody may miss.
+ */
 export function Card(props: {
-  readonly look?: 'paper' | 'soft';
+  readonly look?: 'paper' | 'soft' | 'outlined';
   readonly children: ReactNode;
 }): ReactElement {
   return <div className={`ui-card ui-card-${props.look ?? 'paper'}`}>{props.children}</div>;
@@ -28,14 +32,18 @@ export function Card(props: {
 
 /** Names with their values, one pair below the other. */
 export function Facts(props: {
-  readonly facts: readonly { readonly name: string; readonly value: ReactNode }[];
+  readonly facts: readonly {
+    readonly name: string;
+    readonly hint?: string;
+    readonly value: ReactNode;
+  }[];
 }): ReactElement {
   return (
     <div className="ui-measured">
       <dl className="ui-facts">
-        {props.facts.map(({ name, value }) => (
+        {props.facts.map(({ name, hint, value }) => (
           <div key={name}>
-            <dt>{name}</dt>
+            <dt>{hint === undefined ? name : <Hint label={name} text={hint} />}</dt>
             <dd>{value}</dd>
           </div>
         ))}
@@ -47,14 +55,64 @@ export function Facts(props: {
 /** What only some people need, closed until somebody opens it. */
 export function Details(props: {
   readonly summary: string;
+  /** Set apart from what is around it, for a part of a form. */
+  readonly boxed?: boolean;
+  /** Give both where the screen has to open it, such as for a field in it that is wrong. */
+  readonly open?: boolean;
+  readonly onToggle?: (open: boolean) => void;
   readonly children: ReactNode;
 }): ReactElement {
   return (
-    <details className="ui-details">
+    <details
+      className={props.boxed === true ? 'ui-details ui-details-boxed' : 'ui-details'}
+      open={props.open}
+      onToggle={(event) => props.onToggle?.(event.currentTarget.open)}
+    >
       <summary>{props.summary}</summary>
       <div>{props.children}</div>
     </details>
   );
+}
+
+/** What somebody has to read, one point after the other. `first` begins the sentence and stands out. */
+export function Points(props: {
+  readonly points: readonly { readonly first: string; readonly rest: string }[];
+}): ReactElement {
+  return (
+    <ul className="ui-points">
+      {props.points.map(({ first, rest }) => (
+        <li key={first}>
+          <b>{first}</b> {rest}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A whole letter on paper: who, to whom and when, and its words. */
+export function LetterSheet(props: {
+  readonly facts: readonly { readonly name: string; readonly value: ReactNode }[];
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <article className="ui-sheet">
+      <dl>
+        {props.facts.map(({ name, value }) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <LetterText>{props.children}</LetterText>
+    </article>
+  );
+}
+
+/** What a letter tells about the person, or what is still missing there. */
+export function Told(props: { readonly value: string; readonly missing: string }): ReactElement {
+  const { value, missing } = props;
+  return value === '' ? <span className="ui-gap">{missing}</span> : <mark>{value}</mark>;
 }
 
 /** The words of a letter or of a reply, in the type of a letter. */

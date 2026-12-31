@@ -26,6 +26,12 @@ export class Problems {
   }
 }
 
+/** What a problem says without the name of its field in front, for a screen that shows it at the field. */
+export function withoutFieldName(message: string): string {
+  const name = Object.values(FIELD_NAMES).find((known) => message.startsWith(`${known}: `));
+  return name === undefined ? message : message.slice(name.length + 2);
+}
+
 const MAX_LENGTH = 200;
 
 /**
