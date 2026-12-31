@@ -106,7 +106,7 @@ const addReply = ({ replies }: World, digit: string, kind: string, id = `reply-$
     },
   ]);
 
-/** A person who has everything that is needed, with a mailbox. */
+/** A person who has everything that is needed, with a mailbox that has passed its test. */
 async function ready(jobParts?: Parameters<typeof world>[0]): Promise<World> {
   const it = await world(jobParts);
   await it.addPerson(ZOE, {
@@ -132,7 +132,7 @@ const connect = ({ credentialRepository }: World, more: object = {}) =>
       sending: { host: 'smtp.example.org', port: 465, security: 'ssl' },
       reading: { host: 'imap.example.org', port: 993, security: 'ssl' },
     },
-    lastTest: undefined,
+    lastTest: storeMailTest({ state: 'passed', refused: 0 }, at(1)),
     sealedSecret: SEALED,
     ...more,
   });

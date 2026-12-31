@@ -15,6 +15,7 @@ const FIXED_AT: Partial<Record<Repairable, (personId: string) => string>> = {
   'no-mailbox': pageOf.mailbox,
   'mailbox-refused': pageOf.mailbox,
   'reconnect-mailbox': pageOf.mailbox,
+  'mailbox-not-ready': pageOf.mailbox,
   'open-question': pageOf.letters,
 };
 

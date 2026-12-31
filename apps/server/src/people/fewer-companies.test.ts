@@ -27,7 +27,7 @@ const choose = async (it: World, body: object, who = owner) => {
 };
 const addJob = (it: World, id: string, kind: JobKind) =>
   it.jobRepository.add({
-    ...{ id, personId: ZOE, kind, arguments: {}, askedBy: owner.accountId, createdAt: at(1) },
+    ...{ id, personId: ZOE, kind, arguments: {}, requestedBy: owner.accountId, createdAt: at(1) },
   } as unknown as NewJob);
 
 describe('[review-approve] [manual-send] after somebody chose fewer companies', () => {
@@ -38,7 +38,7 @@ describe('[review-approve] [manual-send] after somebody chose fewer companies', 
     const it = await ready();
     await choose(it, FEWER, who);
     // It writes nothing new, and no job that sends is there.
-    expect(it.jobRepository.queued).toMatchObject([{ ...TAKE_OUT, askedBy: who.accountId }]);
+    expect(it.jobRepository.queued).toMatchObject([{ ...TAKE_OUT, requestedBy: who.accountId }]);
     // Saved once more, or with another name: they are not fewer than before.
     await choose(it, { ...FEWER, displayName: 'Mum' }, who);
     expect(it.jobRepository.queued).toHaveLength(1);
