@@ -26,6 +26,7 @@ import {
   peopleWhoAgreed,
   RecordingLogger,
   SequentialIdGenerator,
+  nothingInDoubt,
 } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 // By path, not by name: this package does not depend on the other one, only this test does.
@@ -115,7 +116,13 @@ async function world(time?: FakeTimers) {
     people: peopleWhoAgreed(),
     timers,
   });
-  const readModel = new RequestReadModel({ gateway, repository: requests, clock, logger });
+  const readModel = new RequestReadModel({
+    sendings: nothingInDoubt,
+    gateway,
+    repository: requests,
+    clock,
+    logger,
+  });
   const check = new RecordCheck({
     gateway,
     repository: requests,

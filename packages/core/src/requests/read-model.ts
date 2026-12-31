@@ -3,13 +3,16 @@ import { describeError } from '../errors/describe-error.js';
 import type { Clock } from '../ports/clock.js';
 import type { Logger } from '../ports/logger.js';
 import type { Damage, RequestRepository, StoredRequests } from '../ports/request-repository.js';
+import type { SendingRepository } from '../ports/sending-repository.js';
 import type { UpstreamGateway, UpstreamRecord } from '../ports/upstream.js';
+import { settledBy } from '../sending/changes.js';
 import { changesFrom, whyNotNewest } from './changes.js';
 import { fromRecord } from './from-record.js';
 
 export interface RequestReadModelParts {
   readonly gateway: Pick<UpstreamGateway, 'readRecord'>;
   readonly repository: Pick<RequestRepository, 'load' | 'save'>;
+  readonly sendings: Pick<SendingRepository, 'listInDoubt' | 'settle'>;
   readonly clock: Clock;
   readonly logger: Logger;
 }
@@ -39,7 +42,10 @@ export type RebuildResult =
   /** Nothing was changed, and the log says why. */
   | { readonly ok: false; readonly problem: RebuildProblem };
 
-/** One is enough while the person is locked. More can only come from a process that lost its lock. */
+/**
+ * One is enough while the person is locked, and a second one after a letter in doubt was settled. More can
+ * only come from a process that lost its lock.
+ */
 const TRIES = 5;
 
 const MESSAGES: Readonly<Record<RebuildProblem, string>> = {
@@ -102,7 +108,14 @@ export class RequestReadModel {
       const read = fromRecord(record);
       const problem = acceptOlder ? undefined : whyNotNewest(before, record, read);
       if (problem !== undefined) return this.failed(personId, problem);
-      const changes = { readAt, ...changesFrom(before, read) };
+      // First what the record tells about letters in doubt: only the app knows their address. What was
+      // read before that is out of date then.
+      if (await this.settle(personId, record)) continue;
+      const changes = {
+        readAt,
+        ...changesFrom(before, read),
+        ...(acceptOlder ? { isOtherCopy: true } : {}),
+      };
       if (await repository.save(personId, before.version, changes)) {
         this.problems.delete(personId);
         this.logDamage(personId, before.damaged);
@@ -115,6 +128,13 @@ export class RequestReadModel {
       }
     }
     return this.failed(personId, 'busy');
+  }
+
+  /** Whether that changed what is stored. */
+  private async settle(personId: PersonId, record: UpstreamRecord): Promise<boolean> {
+    const { sendings } = this.parts;
+    const settled = settledBy(record, await sendings.listInDoubt(personId));
+    return settled.length > 0 && sendings.settle(personId, settled);
   }
 
   private failed(personId: PersonId, problem: RebuildProblem, error?: unknown): RebuildResult {

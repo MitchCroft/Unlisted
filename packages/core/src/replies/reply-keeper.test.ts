@@ -4,6 +4,7 @@ import {
   FakeRequestRepository,
   RecordingLogger,
   SequentialIdGenerator,
+  nothingInDoubt,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { asPersonId, asRequestRef } from '../ids.js';
@@ -103,6 +104,7 @@ describe('[reply-text] what a look into the mailbox stores', () => {
     const requests = new FakeRequestRepository();
     let now = record([sent('alpha')]);
     const model = new RequestReadModel({
+      sendings: nothingInDoubt,
       gateway: { readRecord: () => Promise.resolve(now) },
       repository: requests,
       clock,

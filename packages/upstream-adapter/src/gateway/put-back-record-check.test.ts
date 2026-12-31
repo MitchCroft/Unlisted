@@ -19,6 +19,7 @@ import {
   FakeRequestRepository,
   HELD,
   NEVER_STOPS,
+  nothingInDoubt,
 } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
@@ -65,7 +66,13 @@ async function world() {
     const check = new RecordCheck({
       gateway,
       repository,
-      readModel: new RequestReadModel({ gateway, repository, clock: new FakeClock(), logger }),
+      readModel: new RequestReadModel({
+        sendings: nothingInDoubt,
+        gateway,
+        repository,
+        clock: new FakeClock(),
+        logger,
+      }),
       jobs: new FakeOpenJobs(),
       runs,
       folderDetails: new FakeFolderDetails(),

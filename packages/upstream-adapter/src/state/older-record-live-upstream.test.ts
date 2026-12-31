@@ -2,7 +2,12 @@ import { writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { asPersonId, RequestReadModel, type UpstreamRecord } from '@unlisted/core';
-import { FakeClock, FakeRequestRepository, RecordingLogger } from '@unlisted/testing';
+import {
+  FakeClock,
+  FakeRequestRepository,
+  nothingInDoubt,
+  RecordingLogger,
+} from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { installUpstream, Person, type Installation } from '../person.test-helper.js';
@@ -43,6 +48,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       };
       const logger = new RecordingLogger();
       const model = new RequestReadModel({
+        sendings: nothingInDoubt,
         gateway: { readRecord },
         repository: new FakeRequestRepository(),
         clock: new FakeClock(new Date()),
