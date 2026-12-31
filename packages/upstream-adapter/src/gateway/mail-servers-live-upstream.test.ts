@@ -13,6 +13,7 @@ import {
   FakeTimers,
   HELD,
   RecordingLogger,
+  peopleWhoAgreed,
   RecordingRuns,
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
@@ -23,6 +24,7 @@ import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import type { GatewayParts } from './job.js';
+import { REAL_TIMERS } from './real-timers.test-helper.js';
 
 const upstreamDirectory = liveUpstreamDirectory('The mail servers that upstream connects to', {
   environment: process.env,
@@ -78,6 +80,8 @@ describe
           mailCertificates: zoe.certificates,
           mailServers,
           mailCheck: upstream.mailCheck(zoe.certificates, mailServers),
+          people: peopleWhoAgreed(person),
+          timers: REAL_TIMERS,
         });
 
       async function sendAll(gateway: UpstreamGateway, mailbox: MailboxLogin): Promise<unknown> {

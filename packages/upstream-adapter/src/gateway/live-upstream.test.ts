@@ -29,6 +29,7 @@ import {
   type Installation,
   type RawState,
 } from '../person.test-helper.js';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { endingConsent } from './ending-consent.test-helper.js';
 import {
@@ -37,7 +38,6 @@ import {
   describeGatewayContract,
   type GatewayHarness,
 } from './gateway-contract.js';
-import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 import type { GatewayParts } from './job.js';
 import { REAL_TIMERS } from './real-timers.test-helper.js';
 

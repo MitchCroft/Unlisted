@@ -35,8 +35,8 @@ import {
   type Installation,
   type Letter,
 } from '../person.test-helper.js';
-import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
+import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { REAL_TIMERS } from './real-timers.test-helper.js';
 import { PAUSE_MS } from './send-watch.js';
 
