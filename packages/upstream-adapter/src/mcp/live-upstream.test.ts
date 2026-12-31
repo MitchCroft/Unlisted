@@ -40,6 +40,29 @@ const PROFILE = {
   country: 'Australia',
 };
 
+/** Everything that upstream prints while it writes 12 letters, and how many it had at each save. */
+const WRITE_TWELVE = `
+import contextlib, io, json, sys
+from fuck_data_brokers import mcp_server, storage
+
+save, saved = storage.save, []
+def counting(state):
+    save(state)
+    saved.append(len(state['requests']))
+storage.save = counting
+
+calls = [('fdb_setup', ${JSON.stringify(PROFILE)}), ('fdb_write_letters', {'limit': '12'})]
+sys.stdin = io.StringIO('\\n'.join(
+    json.dumps({'jsonrpc': '2.0', 'id': at, 'method': 'tools/call', 'params': {'name': name, 'arguments': given}})
+    for at, (name, given) in enumerate(calls)))
+with contextlib.redirect_stdout(io.StringIO()) as printed:
+    mcp_server.mcp_serve()
+answers = [json.loads(line) for line in printed.getvalue().splitlines()]
+said = json.loads(answers[-1]['result']['content'][0]['text'])
+print(json.dumps({'answers': [answer.get('id') for answer in answers], 'saved': saved,
+                  'numbers': {key: value for key, value in said.items() if isinstance(value, int)}}))
+`;
+
 describe.skipIf(upstreamDirectory === undefined)(
   '[contract-tests] MCP client on the real upstream (skipped unless UNLISTED_UPSTREAM_DIR is set)',
   { timeout: LIVE_TEST_LIMIT_MS },
@@ -144,6 +167,15 @@ describe.skipIf(upstreamDirectory === undefined)(
       expect(written).toMatchObject({ written: 2 });
       expect(await states()).toEqual(['draft', 'draft']);
       expect(server.messages).toEqual([]);
+    });
+
+    // So a page can only show how many are there, and only after each call.
+    it('fdb_write_letters says nothing before it is done, and never how many are left', async () => {
+      expect(await upstream.ask(WRITE_TWELVE)).toEqual({
+        answers: [0, 1],
+        saved: [0, 12],
+        numbers: { written: 12 },
+      });
     });
 
     it('fdb_forms loads the list too', async () => {

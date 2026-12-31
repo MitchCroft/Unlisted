@@ -353,6 +353,33 @@ describe('[dashboard] the overview of a person', () => {
   });
 });
 
+describe('[dashboard] how many letters are written so far', () => {
+  const numbers = async (it: World) => [
+    (await overview(it)).running?.lettersWritten,
+    ...(await runs(it)).map(({ lettersWritten }) => lettersWritten),
+  ];
+
+  it('goes up while the first letters are written, and stays behind nowhere', async () => {
+    const it = await ready();
+    const id = asJobId(await job(it, 'prepare', 3, 'running'));
+    expect(await numbers(it)).toEqual([undefined, undefined]);
+    it.lettersSoFar.countFor(id)(7);
+    expect(await numbers(it)).toEqual([7, 7]);
+    it.lettersSoFar.countFor(id)(20);
+    expect(await numbers(it)).toEqual([20, 20]);
+    await it.jobRepository.finish({ id, mark: 'mark' }, done(3));
+    expect(await numbers(it)).toEqual([undefined, undefined]);
+  });
+
+  it('is about the job that writes, and not about one that waits', async () => {
+    const it = await ready();
+    const writes = asJobId(await job(it, 'prepare', 3, 'running'));
+    await job(it, 'prepare', 4);
+    it.lettersSoFar.countFor(writes)(7);
+    expect(await numbers(it)).toEqual([7, undefined, 7]);
+  });
+});
+
 describe('[dashboard] why nothing goes on', () => {
   const stuckOf = async (it: World) => (await overview(it)).stuck;
   const consent = {

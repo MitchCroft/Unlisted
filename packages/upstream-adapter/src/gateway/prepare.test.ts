@@ -75,6 +75,27 @@ describe('[job-cycle] prepare', () => {
     expect(upstream.timeouts.get('fdb_import_brokers')).toBeGreaterThan(4 * 60_000);
   });
 
+  it('writes in smaller parts for somebody who wants to know how many are there', async () => {
+    const upstream = writingFor({ letters: 120, forms: 3 });
+    const heard: number[] = [];
+    const chosen = { brokers: 'all', workContacts: false, mayHaveGone: [] } as const;
+    expect(
+      await upstream.gateway.prepare(person, chosen, NEVER_STOPS, (count) => heard.push(count)),
+    ).toMatchObject({ letters: 120, forms: 3 });
+    const part = { limit: '50', type: '' };
+    expect(callsOf(upstream, 'fdb_write_letters')).toEqual([part, part, part]);
+    expect(callsOf(upstream, 'fdb_forms')).toEqual([{ limit: '500', type: '' }]);
+    expect(heard).toEqual([50, 100, 120]);
+  });
+
+  it('says nothing when there is no letter to write', async () => {
+    const upstream = writingFor({ letters: 0, forms: 3 });
+    const heard: number[] = [];
+    const chosen = { brokers: 'all', workContacts: false, mayHaveGone: [] } as const;
+    await upstream.gateway.prepare(person, chosen, NEVER_STOPS, (count) => heard.push(count));
+    expect(heard).toEqual([]);
+  });
+
   it('stops at the numbers it was given, and passes on which brokers', async () => {
     // What waits in the recorded folder is for one of these too.
     const requests = [{ ref: 'req-c6348835' }, OLD_FORM];

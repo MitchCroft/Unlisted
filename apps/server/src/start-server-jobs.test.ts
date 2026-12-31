@@ -265,6 +265,24 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
     await expect(folders.open(ann)).resolves.toContain(ann);
   });
 
+  it('[dashboard] knows how many letters are written until the list has them, and not any longer', async () => {
+    const { database, queue, start, timers } = await world();
+    const stateOf = await queue('prepare');
+    const { container } = await start();
+    const written = () => container.lettersSoFar.of({ id: asJobId('job-1'), state: 'running' });
+    const seen: unknown[] = [];
+    const save = database.requests.save.bind(database.requests);
+    vi.spyOn(database.requests, 'save').mockImplementation((...given) => {
+      seen.push(written());
+      return save(...given);
+    });
+    await timers.advance(0);
+    expect(await stateOf()).toBe('done');
+    // The companies of the fake: two with an address, and one with only a form.
+    expect(seen.at(-1)).toBe(2);
+    expect(written()).toBeUndefined();
+  });
+
   it('does a job that a request has started, once', async () => {
     const { start, timers, upstream } = await world();
     const { container } = await start();
