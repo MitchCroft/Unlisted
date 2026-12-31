@@ -79,7 +79,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `core/src/mail`: `checkMailSettings`, `checkMailPassword` (kept apart, because the password is), and the mail presets as plain data (`preset-data.ts`). They are in `core` because the browser needs them too.
 - `upstream-adapter`: `buildJobEnvironment` (isolation rule 5), the supported-version list, the read-only `state.json` reader (`src/state`), the client that runs upstream's MCP server for one job (`src/mcp`), the sandbox that each job runs in (`src/sandbox`), the check that asks a mail server before the first letter of a send (`src/mail-check`, [decision 0014](decisions/0014-ask-the-mail-server-first.md)), and the gateway (`src/gateway`, one file per method, `chosen-companies.ts` for who may get a first letter, and `send-watch.ts`, which ends a send between two letters). The server has a stub until #170.
 - `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`, and `startServer`, which opens the database, says what limits the jobs on this system (`src/job-isolation`, also as a command), listens and stops cleanly. `main.ts` also logs an error that nothing caught, and ends the process.
-- `web`: the shared parts of the look in `src/ui`, a page for developers that shows them (`parts.html`, `src/showcase`, not in the build for users), and a placeholder shell that proves the shared types reach the browser. No screens yet.
+- `web`: the shared parts of the look in `src/ui`, a page for developers that shows them (`parts.html`, `src/showcase`, not in the build for users), and a placeholder shell that proves the shared types reach the browser. `src/server` asks the server for something, and has a pretend server for tests and for a page for developers (`pretend.html`, not in the build for users either). No screens yet.
 - `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories.
 - `core/src/people`: `checkProfile` (the details that letters state), `People`, which every request about a person goes through and which asks `AccessService` first, and `NewPersonFolders`, which makes the folders that were missing when the app stopped. Nothing uses them yet: #171 adds the routes and #170 the start.
 - `core/src/requests`: `RequestReadModel`, which copies upstream's record into the database, and `statusOf`, which gives the status of a stored request at this moment ([decision 0011](decisions/0011-stored-requests.md)). Nothing uses them yet: #175 rebuilds after each job, and #179 adds the routes.
@@ -87,11 +87,35 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `core/src/audit`: every action that the audit trail can have, with its details (`AUDIT_ACTIONS`, checked by `checkAuditEntry`), and which entries go when there is a limit (`removableBefore`, [decision 0015](decisions/0015-audit-entries-never-change.md)). `core/src/auth` writes entries, and so will other features (#164, #171, #178, #183). Nothing uses the limit yet: #423 does.
 - `core/src/auth`: `Accounts` (who has one, who is an admin, passwords), `PasswordSignIn` with `SignInLimits`, `FailedSignIns`, which counts failures for the audit trail, and `Sessions` ([decision 0017](decisions/0017-passwords-and-sessions.md)). `SignInSetup` in `testing` puts them together with fakes. Nothing uses them yet: #74 adds the routes. It has to call `FailedSignIns.stop` before the database is closed, and `Sessions.removeEnded` at the start and once a day.
 - `core/src/record-check`: `RecordCheck`, which goes around the handlers of the jobs and the queue, and lets no job start on another copy of a person's folder. The gateway tells its `RunRecords` what each call of upstream left there ([decision 0012](decisions/0012-no-job-on-another-copy.md)). Nothing uses it yet: #170 puts it around the handlers, and #354 adds "use what is there" for admins.
+- `core/src/http`: what the server and the screens say to each other: `ROUTES`, `checkShape` and `readError`. See [below](#what-the-server-and-the-screens-say-to-each-other). The routes themselves come with their features.
 - `core/src/errors`: `describeError`, which says what the log may know about something that was thrown. The server and the job runner use it too.
 - `core/src/jobs`: what a job is, what its handler must do (`JobHandler`), and `checkJobArguments`, which keeps text out of job records.
 - `jobs`: `DiskPersonFolders` (isolation rule 1), `JobQueue` for requests that start a job, and `JobRunner`, which runs the jobs (isolation rule 4). Nothing uses them yet: the server starts the runner once there is a real handler (#170).
 - `testing`: fakes for each existing port, and local SMTP and IMAP servers (`FakeSmtpServer`, `FakeImapServer`) for testing mail without a real mailbox, and the guard that keeps tests from reaching other machines (`src/egress`). Its tests of the server as a process (`src/server-process`) are here because tests in the apps may not start one.
 - `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow; the leak scan and the licence check, which run as tests (`src/checks`); the rules of the dependency audit (`src/audit`), which its workflow runs with Node alone, without installing anything.
+
+## What the server and the screens say to each other
+
+`packages/core/src/http` has one small file for each area, and `ROUTES` has all of them: the method, the address, who may call it, what goes in, and the type of the answer. The server and the screens both take them from there, so they can be built at the same time and cannot come apart.
+
+**What goes in** is a shape. One definition gives the type, the check (`checkShape`) and the JSON Schema. The server's start-up check needs that schema. A shape says what kind of thing is where and how long it may be. Whether an email address is one is still for `checkProfile`, `checkMailSettings` and `checkMailPassword`, which have words for the person who typed it.
+
+**What comes out** is a type, chosen field by field: never a whole stored record. Times are text. No answer has a field for a password, a token or a key, and the type check fails when one gets there. The value that shows the server that a request comes from the app goes in the header `x-csrf-token` both ways.
+
+**Every no has one form**, `ErrorAnswer`: `statusCode`, `error` and `message`, and where they fit `problemCode`, `problems` (which field, and what is wrong), `waitSeconds`, and `reason` with `details`. A `reason` is for what a screen has to do next, such as asking before texts are deleted. All of them are in `Refusals`.
+
+To add a route in the server:
+
+```ts
+const { method, url, access, body } = ROUTES.saveChoices;
+app.route({ method, url, config: { access }, schema: { body: body.schema }, handler });
+```
+
+The handler's answer has the type `AnswerOf<typeof ROUTES.saveChoices>`. `checkShape(body, request.body)` gives the input its type without a cast.
+
+In a screen, `Server.send(ROUTES.saveChoices, { params, body })` never throws. It gives the answer, or a `failure` for the part `Problem` and the `error` that the server named.
+
+`PretendServer` takes the place of `fetch` in tests: `new Server({ fetch: pretend.fetch, onSignedOut })`. It answers from memory with made-up people. `behave` makes it slow, fail, refuse or give no answer, and `world` holds what it knows, which a test may change. It knows only as much of the rules as a screen needs, so a test against it says nothing about the real server. A new route needs an answer there too, or the type check fails.
 
 ## Build order
 

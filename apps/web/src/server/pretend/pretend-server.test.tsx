@@ -1,0 +1,252 @@
+import { useEffect, useState, type ReactElement } from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { ROUTES, type AnswerOf, type Route, type RouteName } from '@unlisted/core';
+import { Problem } from '../../ui/index.js';
+import { Server, type Sent } from '../send.js';
+import { PretendPage } from './page.js';
+import { PretendServer } from './pretend-server.js';
+import { ZOE } from './world.js';
+
+function setup() {
+  const onSignedOut = vi.fn();
+  const pretend = new PretendServer();
+  return { pretend, onSignedOut, server: new Server({ fetch: pretend.fetch, onSignedOut }) };
+}
+
+async function signedIn() {
+  const all = setup();
+  await all.server.send(ROUTES.whoIsSignedIn, {});
+  return all;
+}
+
+const params = { personId: ZOE };
+
+/** Smallest use of a route by a screen: it loads, shows a failure, and tries again. */
+function Names({ server }: { readonly server: Server }): ReactElement {
+  const [sent, setSent] = useState<Sent<AnswerOf<typeof ROUTES.people>>>();
+  const load = (): void => void server.send(ROUTES.people, {}).then(setSent);
+  useEffect(load, [server]);
+  if (sent === undefined) return <p>Loading</p>;
+  if (!sent.ok) {
+    return <Problem failure={sent.failure} actions={<button onClick={load}>Again</button>} />;
+  }
+  return <p>{sent.answer.people.map(({ displayName }) => displayName).join(', ')}</p>;
+}
+
+describe('[pretend-server] a screen against it', () => {
+  it('shows made-up people', async () => {
+    const { server } = setup();
+    render(<Names server={server} />);
+    expect(screen.getByText('Loading')).toBeInTheDocument();
+    expect(await screen.findByText(/^Zoe Example, /)).toBeInTheDocument();
+  });
+
+  it('shows the code of a failure, and goes on once it is over', async () => {
+    const { server, pretend } = setup();
+    pretend.behave({ kind: 'fails', problemCode: 'DATABASE-02' });
+    render(<Names server={server} />);
+    expect(await screen.findByText('DATABASE-02')).toBeInTheDocument();
+    pretend.behave({ kind: 'works' });
+    fireEvent.click(screen.getByRole('button', { name: 'Again' }));
+    expect(await screen.findByText(/^Zoe Example/)).toBeInTheDocument();
+  });
+});
+
+describe('[pretend-server] what it can do', () => {
+  it('is slow for as long as it is told', async () => {
+    const waited: number[] = [];
+    const pretend = new PretendServer((ms) => {
+      waited.push(ms);
+      return Promise.resolve();
+    });
+    pretend.behave({ kind: 'slow', ms: 3000 });
+    const server = new Server({ fetch: pretend.fetch, onSignedOut: vi.fn() });
+    expect(await server.send(ROUTES.people, {})).toMatchObject({ ok: true });
+    expect(waited).toEqual([3000]);
+  });
+
+  it('refuses for a reason, on one route only if that is wanted', async () => {
+    const { server, pretend } = await signedIn();
+    const refusal = { reason: 'already-added', details: { id: ZOE } } as const;
+    pretend.behave({ kind: 'refuses', refusal }, 'saveChoices');
+    const sent = await server.send(ROUTES.saveChoices, { params, body: { displayName: 'Z' } });
+    expect(sent).toMatchObject({ ok: false, error: { statusCode: 409, ...refusal } });
+    expect(await server.send(ROUTES.people, {})).toMatchObject({ ok: true });
+  });
+
+  it('gives no answer, and signs out', async () => {
+    const { server, pretend, onSignedOut } = await signedIn();
+    pretend.behave({ kind: 'no-connection' });
+    expect(await server.send(ROUTES.people, {})).toMatchObject({ failure: { kind: 'no-answer' } });
+    pretend.behave({ kind: 'works' });
+    pretend.world.signedIn = false;
+    expect(await server.send(ROUTES.people, {})).toMatchObject({ failure: { status: 401 } });
+    expect(onSignedOut).toHaveBeenCalledOnce();
+  });
+
+  it('checks what comes in as the server does', async () => {
+    const { server, pretend } = setup();
+    const body = { givenFor: 'self', basedOn: 1, wordingId: 'x'.repeat(200) } as const;
+    // Without having asked who is signed in, the page has nothing to show that it is the app.
+    expect(await server.send(ROUTES.agree, { params, body })).toMatchObject({
+      failure: { status: 403 },
+    });
+    await server.send(ROUTES.whoIsSignedIn, {});
+    expect(await server.send(ROUTES.agree, { params, body })).toMatchObject({
+      error: { statusCode: 400, problems: [{ field: 'wordingId' }] },
+    });
+    expect((await pretend.fetch('/api/nothing', {})).status).toBe(404);
+    const stranger = { params: { personId: 'nobody' } };
+    expect(await server.send(ROUTES.overview, stranger)).toMatchObject({
+      failure: { status: 404 },
+    });
+  });
+});
+
+describe('[pretend-server] what it answers', () => {
+  const answered = async <T,>(sent: Promise<Sent<T>>): Promise<T> => {
+    const result = await sent;
+    if (!result.ok) throw new Error(`Refused: ${JSON.stringify(result.failure)}`);
+    return result.answer;
+  };
+
+  it('[isolation-rule-6] has something for every question, and never a password, token or key', async () => {
+    const { server, pretend } = await signedIn();
+    const { requests, replies } = pretend.world.of(ZOE);
+    const values: Readonly<Record<string, string>> = {
+      personId: ZOE,
+      ref: requests[0]?.ref ?? '',
+      replyId: replies[0]?.id ?? '',
+    };
+    const names = new Set<string>();
+    const collect = (value: unknown): void => {
+      if (typeof value !== 'object' || value === null) return;
+      for (const [name, inner] of Object.entries(value)) {
+        names.add(name);
+        collect(inner);
+      }
+    };
+    const questions = Object.entries(ROUTES).filter(([, { method }]) => method === 'GET');
+    for (const [name, route] of questions as [RouteName, Route][]) {
+      const asks = {
+        params: values,
+        ...(name === 'consentWording' ? { query: { givenFor: 'self' } } : {}),
+      };
+      collect(await answered(server.send(route, asks)));
+    }
+    expect(names.size).toBeGreaterThan(80);
+    expect([...names].filter((name) => /password|token|secret|key$/i.test(name))).toEqual([]);
+  });
+
+  it('has a request for each list, and one for each thing that somebody can be asked', () => {
+    const { requests } = new PretendServer().world.of(ZOE);
+    const buckets = new Set(
+      requests.map(({ status }) => status.kind === 'mapped' && status.bucket),
+    );
+    expect(buckets.size).toBe(6);
+    expect(new Set(requests.map(({ toDo }) => toDo)).size).toBe(9);
+  });
+
+  it('asks before more companies get the details, and takes only its own number', async () => {
+    const { server } = await signedIn();
+    const save = (moreCompanies?: {
+      settings: 'startingSet'[];
+      companies: number;
+      basedOn: number;
+    }) =>
+      server.send(ROUTES.saveChoices, {
+        params,
+        body: { startingSet: 'all', ...(moreCompanies === undefined ? {} : { moreCompanies }) },
+      });
+    const asked = await save();
+    if (asked.ok || asked.error?.reason !== 'confirm-more-companies')
+      throw new Error('No question');
+    const { companies, basedOn } = asked.error.details;
+    const yes = { settings: ['startingSet' as const], companies, basedOn };
+    expect(await save({ ...yes, companies: companies + 1 })).toMatchObject({ ok: false });
+    expect(await save(yes)).toMatchObject({ ok: true, answer: { person: { startingSet: 'all' } } });
+  });
+
+  it('needs another consent after a change of the details', async () => {
+    const { server, pretend } = await signedIn();
+    const { details, detailsVersion } = pretend.world.of(ZOE).person;
+    if (details === undefined) throw new Error('No details');
+    const save = (basedOn: number) =>
+      server.send(ROUTES.saveDetails, {
+        params,
+        body: { basedOn, details: { ...details, city: 'Leeds' } },
+      });
+    expect(await save(detailsVersion + 1)).toMatchObject({ error: { reason: 'changed-since' } });
+    expect(await save(detailsVersion)).toMatchObject({
+      ok: true,
+      answer: { mustAgreeAgain: true },
+    });
+    expect(await answered(server.send(ROUTES.letters, { params }))).toMatchObject({
+      whyNotSend: 'no-consent',
+    });
+    const { id: wordingId } = await answered(
+      server.send(ROUTES.consentWording, { query: { givenFor: 'self' } }),
+    );
+    const body = { wordingId, givenFor: 'self', basedOn: detailsVersion + 1 } as const;
+    expect(await server.send(ROUTES.agree, { params, body })).toMatchObject({
+      ok: true,
+      answer: { hasConsent: true },
+    });
+  });
+
+  it('sends exactly the letters that were on the screen, once', async () => {
+    const { server } = await signedIn();
+    const shown = await answered(server.send(ROUTES.letters, { params }));
+    const names = shown.letters
+      .filter(({ byHandOnly }) => !byHandOnly)
+      .map(({ ref, followUp, fingerprint }) => ({
+        ref,
+        ...(followUp === undefined ? {} : { followUp }),
+        fingerprint,
+      }));
+    const send = (letters: typeof names) =>
+      server.send(ROUTES.sendLetters, {
+        params,
+        body: {
+          listVersion: shown.listVersion,
+          basedOn: shown.detailsVersion,
+          letters,
+          setAside: names.slice(0, 1),
+        },
+      });
+    expect(await send(names.slice(2))).toMatchObject({ error: { reason: 'letters-changed' } });
+    expect(await send(names.slice(1))).toMatchObject({ ok: true, answer: { state: 'running' } });
+    expect(await send(names.slice(1))).toMatchObject({ ok: true, answer: { state: 'running' } });
+    const ended = await answered(server.send(ROUTES.sending, { params }));
+    expect(ended).toMatchObject({ state: 'ended', setAside: [{ ref: names[0]?.ref }] });
+    expect(ended.state === 'ended' && ended.went).toHaveLength(names.length - 1);
+  });
+
+  it('never shows the password of a mailbox again', async () => {
+    const { server } = await signedIn();
+    const { settings } = await answered(server.send(ROUTES.mailbox, { params }));
+    if (settings === undefined) throw new Error('No mailbox');
+    const password = 'made-up-for-this-test';
+    const saved = await answered(
+      server.send(ROUTES.saveMailbox, { params, body: { settings, password } }),
+    );
+    expect(saved.test).toEqual({ state: 'running' });
+    const tested = await answered(server.send(ROUTES.mailbox, { params }));
+    expect(tested.test).toMatchObject({ state: 'passed' });
+    expect(JSON.stringify([saved, tested])).not.toContain(password);
+  });
+});
+
+describe('[pretend-server] its page for developers', () => {
+  it.each([
+    ['works', /Zoe Example/],
+    ['fails', /DATABASE-02/],
+    ['no-connection', /connection|answer/i],
+  ])('shows what a screen gets when it %s', async (way, shown) => {
+    render(<PretendPage />);
+    fireEvent.change(screen.getByLabelText('How it answers'), { target: { value: way } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    expect((await screen.findAllByText(shown)).length).toBeGreaterThan(0);
+  });
+});
