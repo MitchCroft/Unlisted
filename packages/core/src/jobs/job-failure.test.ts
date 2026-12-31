@@ -5,6 +5,7 @@ import { OutsideGuardedJobError, RecordReplacedError } from '../record-check/run
 import { JOB_FAILURES, asJobFailure, jobFailureOf, whyJobFailed } from './job-failure.js';
 
 const ONE_LETTER = 'If it was sending letters, one may arrive twice.';
+const IF_AGAIN = 'If it fails again, ask whoever runs Unlisted.';
 
 describe('[job-cycle] why a job failed', () => {
   it('is told in a sentence of its own for each reason, with what to do next', () => {
@@ -13,21 +14,20 @@ describe('[job-cycle] why a job failed', () => {
       'not-allowed':
         'This did not start: whoever asked for it may not do that for this person any more. If it is ' +
         'still needed, start it yourself.',
+      'no-details': 'The details are not complete yet. Fill them in first.',
       folder:
         'Unlisted cannot use the folder of this person as it is. Starting this again does not help. ' +
-        'Ask whoever runs Unlisted.',
+        `Ask whoever runs Unlisted. ${ONE_LETTER}`,
       system:
         'The computer that Unlisted runs on did not let it do this. Ask whoever runs Unlisted, and ' +
         `then start it again. ${ONE_LETTER}`,
-      'cut-off': `This was cut off. Start it again. ${ONE_LETTER}`,
+      'cut-off': `This was cut off. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
       'took-too-long': `This took too long, so Unlisted stopped it. Start it again. ${ONE_LETTER}`,
       'app-stopped': `Unlisted was stopped while it did this. Start it again. ${ONE_LETTER}`,
-      upstream:
-        `The removal tool did not finish this. Start it again. ${ONE_LETTER} If it fails again, ask ` +
-        'whoever runs Unlisted.',
+      upstream: `The removal tool did not finish this. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
       other:
-        `Something went wrong, and Unlisted cannot say what. Start it again. ${ONE_LETTER} If it fails ` +
-        'again, ask whoever runs Unlisted.',
+        `Something went wrong, and Unlisted cannot say what. Start it again. ${ONE_LETTER} ` +
+        IF_AGAIN,
     });
   });
 
@@ -40,7 +40,7 @@ describe('[job-cycle] why a job failed', () => {
       JOB_FAILURES.filter((each) => whyJobFailed(each).includes(words));
     expect(saying('nothing was sent')).toEqual(['not-started']);
     expect(saying('arrive twice')).toEqual(
-      JOB_FAILURES.filter((each) => !['not-started', 'not-allowed', 'folder'].includes(each)),
+      JOB_FAILURES.filter((each) => !['not-started', 'not-allowed', 'no-details'].includes(each)),
     );
   });
 

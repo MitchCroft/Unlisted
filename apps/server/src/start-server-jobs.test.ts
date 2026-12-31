@@ -6,6 +6,7 @@ import {
   asPersonId,
   JOB_KINDS,
   PersonFolderError,
+  whyJobFailed,
   type Actor,
   type JobKind,
   type PersonId,
@@ -213,6 +214,39 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
     expect(page?.messages).toMatchObject([
       { personId: ann, kind: 'job_failed', payload: { reason: 'not-started' }, isRead: false },
     ]);
+  });
+
+  it('says after a crash whom to ask, because the job that is started again fails too', async () => {
+    const { database, queue, start, timers, upstream } = await world();
+    const reasonOf = async (id: string) =>
+      (await database.jobRepository.find(ann, asJobId(id)))?.failure;
+    // What an app leaves behind that is gone in the middle of a job.
+    await queue('prepare');
+    const mark = 'of the app that is gone';
+    const job = await database.jobRepository.claimNext({
+      mark,
+      startedAt: new Date(0),
+      except: [],
+    });
+    if (job === undefined) throw new Error('Expected a job');
+    expect(await database.jobRepository.beat({ id: job.id, mark })).toBe(true);
+    const [none, own] = [{ kind: 'none' }, { kind: 'job', jobId: job.id }] as const;
+    expect(await database.requests.replaceMark(ann, none, own)).toBe(true);
+    const profile = { name: 'Ann', email: 'ann@example.org', place: 'uk' } as const;
+    await upstream.setProfile(ann, profile, new AbortController().signal);
+    upstream.calls.length = 0;
+
+    await start();
+    await timers.advance(3 * 60_000);
+    expect(await reasonOf('job-1')).toBe('cut-off');
+    await queue('prepare');
+    await timers.advance(POLL_MS);
+    expect(await reasonOf('job-2')).toBe('folder');
+    expect(upstream.calls.filter(({ method }) => method !== 'readRecord')).toEqual([]);
+    for (const reason of ['cut-off', 'folder'] as const) {
+      expect(whyJobFailed(reason)).toContain('sk whoever runs Unlisted');
+      expect(whyJobFailed(reason)).toContain('one may arrive twice');
+    }
   });
 
   it('starts no job for somebody whose record was changed since the last one', async () => {

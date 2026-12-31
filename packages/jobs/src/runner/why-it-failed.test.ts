@@ -286,6 +286,84 @@ describe('[job-cycle] a job that failed', () => {
   });
 });
 
+describe('[job-cycle] a job that this process has started, and whose start the database has lost', () => {
+  /** The database forgets the start of `job-1`, which has ended or still goes on. */
+  async function forgotten(): Promise<{ world: World; app: AppProcess }> {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const bringBack = world.repository.remember();
+    const app = world.startApp();
+    await world.pass(0);
+    bringBack();
+    return { world, app };
+  }
+
+  it('never counts as one that did not start when the app is stopping', async () => {
+    const { world, app } = await forgotten();
+    world.handler.of('job-1').end();
+    let answer: () => void = () => undefined;
+    app.interference = at(['claimNext'], async (_method, call) => {
+      const claimed = await call();
+      await new Promise<void>((resolve) => (answer = resolve));
+      return claimed;
+    });
+    await world.pass(5 * SECOND);
+    expect(await world.state('job-1')).toBe('running');
+    const stopped = app.runner.stop();
+    answer();
+    expect(await stopped).toBe(true);
+    expect((await world.reasons('job-1')).saved).toBe('cut-off');
+    expect(world.handler.started).toEqual(['job-1']);
+  });
+
+  it('never counts as one that did not start while an earlier job of the person goes on', async () => {
+    const world = new World();
+    await world.queue('job-1', ann);
+    const bringBack = world.repository.remember();
+    const app = world.startApp();
+    await world.pass(0);
+    world.handler.of('job-1').end();
+    await world.pass(SECOND);
+    bringBack();
+    // The claim is out for so long that another job of the person starts meanwhile.
+    let answer: () => void = () => undefined;
+    let isFirst = true;
+    app.interference = at(['claimNext'], async (_method, call) => {
+      if (!isFirst) return call();
+      isFirst = false;
+      const claimed = await call();
+      bringBack();
+      world.repository.removePerson(ann);
+      await world.queue('job-2', ann);
+      await new Promise<void>((resolve) => (answer = resolve));
+      return claimed;
+    });
+    await world.pass(MINUTE);
+    expect(world.handler.started).toEqual(['job-1', 'job-2']);
+    const ends: unknown[] = [];
+    const finish = world.repository.finish.bind(world.repository);
+    world.repository.finish = (start, end) => {
+      ends.push([start.id, end.state === 'failed' ? end.failure : end.state]);
+      return finish(start, end);
+    };
+    answer();
+    await world.pass(SECOND);
+    expect(ends).toEqual([['job-1', 'cut-off']]);
+    expect(world.handler.started).toEqual(['job-1', 'job-2']);
+  });
+
+  it('never counts as one that did not start when its record cannot be read', async () => {
+    const { world, app } = await forgotten();
+    world.handler.of('job-1').end();
+    app.interference = at(['claimNext'], async (_method, call) => {
+      if ((await call()) === undefined) return call();
+      throw new UnreadableJobError(asJobId('job-1'), 'created_at', { cause: 'marker' });
+    });
+    await world.pass(5 * SECOND);
+    expect((await world.reasons('job-1')).saved).toBe('cut-off');
+  });
+});
+
 describe('[isolation-rule-6] the reason of a failed job', () => {
   it('never has anything of what a handler said or threw', async () => {
     const world = new World();
@@ -353,6 +431,81 @@ describe('[job-cycle] telling people of a failed job when something goes wrong',
     world.handler.of('job-2').end({ outcome: 'failed' });
     await world.pass(LONG);
     expect(entriesOf(world)).toHaveLength(2);
+  });
+
+  /** So many jobs of Ann that have failed, and then one of Ben. Nobody was told of them. */
+  async function manyFailed(world: World, ofAnn: number): Promise<void> {
+    const people = [...Array.from({ length: ofAnn }, () => ann), ben];
+    for (const [index, person] of people.entries()) {
+      await world.queue(`job-${String(index + 1)}`, person);
+      const mark = `mark-${String(index)}`;
+      const finishedAt = world.clock.now();
+      const job = await world.repository.claimNext({ mark, startedAt: finishedAt, except: [] });
+      if (job === undefined) throw new Error('Expected a job');
+      const end = { state: 'failed', exitCode: undefined, finishedAt, failure: 'other' } as const;
+      await world.repository.finish({ id: job.id, mark }, end);
+      world.clock.advanceMs(1);
+    }
+  }
+
+  it('ends when the app is told to stop, and the next one tells the rest', async () => {
+    const world = new World();
+    await manyFailed(world, 1);
+    let answer: () => void = () => undefined;
+    const app = world.startApp({
+      prepare: (one) => {
+        one.whenTelling = at(['raise'], async (_method, call) => {
+          await new Promise<void>((resolve) => (answer = resolve));
+          return call();
+        });
+      },
+    });
+    await world.pass(0);
+    const stopped = app.runner.stop();
+    answer();
+    expect(await stopped).toBe(true);
+    expect(world.raised.map(({ job }) => job)).toEqual(['job-1']);
+    world.startApp();
+    await world.pass(0);
+    expect(world.raised.map(({ job }) => job)).toEqual(['job-1', 'job-2']);
+  });
+
+  it('is done for 100 jobs at a time, and for the rest at the next look', async () => {
+    const world = new World();
+    await manyFailed(world, 149);
+    world.startApp();
+    await world.pass(0);
+    const numbers = Array.from({ length: 150 }, (_, index) => `job-${String(index + 1)}`);
+    expect(world.raised.map(({ job }) => job)).toEqual(numbers.slice(0, 100));
+    await world.pass(16 * SECOND);
+    expect(world.raised.map(({ job }) => job)).toEqual(numbers);
+  });
+
+  it('comes to everybody although more jobs than that go wrong each time', async () => {
+    const world = new World();
+    await manyFailed(world, 250);
+    const { raise } = world.events;
+    let tried = 0;
+    world.events.raise = (person, ...rest) => {
+      if (person !== ann) return raise(person, ...rest);
+      tried += 1;
+      return Promise.reject(new Error('marker'));
+    };
+    world.startApp();
+    await world.pass(0);
+    expect(tried).toBe(100);
+    await world.pass(31 * SECOND);
+    expect(world.raised.map(({ person }) => person)).toEqual([ben]);
+    await world.pass(LONG);
+    expect(entriesOf(world)).toHaveLength(1);
+    // Those that went wrong take turns, and are not given up.
+    world.events.raise = (person, id, all) =>
+      id === 'job-200' ? raise(person, id, all) : Promise.reject(new Error('marker'));
+    await world.pass(46 * SECOND);
+    expect(world.raised.map(({ job }) => job)).toEqual(['job-251', 'job-200']);
+    world.events.raise = raise;
+    await world.pass(MINUTE);
+    expect(new Set(world.raised.map(({ job }) => job)).size).toBe(251);
   });
 
   it('is done by another process when this one crashes before it', async () => {
