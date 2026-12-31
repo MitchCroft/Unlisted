@@ -85,9 +85,10 @@ export class Server {
     const sent = failed({ kind: 'answer', status, body: read });
     // A wrong password gets the same status. So does somebody whom a proxy does not let through.
     const { statusCode, reason } = sent.error ?? {};
-    const isAnother =
-      (statusCode === 401 && route.access !== 'public') || reason === 'page-out-of-date';
-    if (isAnother && this.fromThisPage !== undefined) {
+    const isSignedOut = statusCode === 401 && route.access !== 'public';
+    // The page may have asked who it is and got no answer, so this one counts each time.
+    const isOutOfDate = reason === 'page-out-of-date';
+    if (isOutOfDate || (isSignedOut && this.fromThisPage !== undefined)) {
       this.fromThisPage = undefined;
       this.parts.onWhoChanged();
     }

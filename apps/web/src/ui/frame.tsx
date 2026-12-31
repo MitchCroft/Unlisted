@@ -178,6 +178,9 @@ export function Frame(props: FrameProps): ReactElement {
               {others.map((other) => (
                 <Row key={other.href} href={other.href} title={other.name} text={other.says} />
               ))}
+              {addPerson === undefined ? null : (
+                <Row href={addPerson} title={texts.addPerson} icon="plus" />
+              )}
             </Rows>
           </div>
         </Question>

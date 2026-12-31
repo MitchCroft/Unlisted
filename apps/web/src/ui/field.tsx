@@ -86,6 +86,27 @@ function Around(
   );
 }
 
+/**
+ * Short fields that belong together, beside each other. The first is as wide as the others together on a
+ * phone. The error of each stands below all of them, so it has to say what it is about.
+ */
+export function FieldGroup(props: {
+  readonly label: string;
+  readonly hint: string;
+  /** What somebody has to know, so it is always in sight. */
+  readonly below?: string;
+  readonly children: ReactNode;
+}): ReactElement {
+  const id = useId();
+  return (
+    <div className="ui-field" role="group" aria-labelledby={id}>
+      <Hint label={<b id={id}>{props.label}</b>} about={props.label} text={props.hint} />
+      <div className="ui-field-group">{props.children}</div>
+      {props.below === undefined ? null : <p className="ui-below">{props.below}</p>}
+    </div>
+  );
+}
+
 export function TextField({
   type = 'text',
   ...props

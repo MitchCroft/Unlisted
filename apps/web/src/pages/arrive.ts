@@ -2,7 +2,9 @@ import type { Here } from './use-address.js';
 
 /** What scrolls in the frames of `src/ui`. The window itself never does. */
 const parts = () => [
-  ...document.querySelectorAll<HTMLElement>('.ui-list, .ui-pane, .ui-door > main'),
+  ...document.querySelectorAll<HTMLElement>(
+    '.ui-list, .ui-pane, .ui-door > main, .ui-steps > main',
+  ),
 ];
 
 /** How far each part of the page is scrolled. */

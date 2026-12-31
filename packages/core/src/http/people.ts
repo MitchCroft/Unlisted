@@ -1,4 +1,4 @@
-import type { AddsCompanies, ConsentFor, PersonSettings } from '../people/index.js';
+import type { AddsCompanies, ConsentFor, ConsentWording, PersonSettings } from '../people/index.js';
 import type { PersonProfile } from '../ports/upstream.js';
 import type { ReplyTexts } from './mailbox.js';
 import { route, type IsoTime } from './route.js';
@@ -16,6 +16,8 @@ export interface PersonLine {
   readonly mayDo: MayDo;
   readonly setUp: SetUpStep;
   readonly hasConsent: boolean;
+  /** Whose requests they are, by the newest consent, whether it still counts or not. */
+  readonly givenFor: ConsentFor | undefined;
   /** Requests that wait for somebody. */
   readonly needsYou: number;
 }
@@ -54,12 +56,6 @@ export interface SavedPerson {
   readonly mustAgreeAgain: boolean;
   /** Another place takes these choices back to the fewest companies. Ask again with the new number. */
   readonly backToFewest: readonly AddsCompanies[];
-}
-
-export interface ConsentWording {
-  /** Send it back to say which text was on the screen. */
-  readonly id: string;
-  readonly text: string;
 }
 
 const version = wholeNumber(0, 2_147_483_647);
