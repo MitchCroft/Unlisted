@@ -22,7 +22,13 @@ import {
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
-import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
+import {
+  installUpstream,
+  Person,
+  type Broker,
+  type Installation,
+  type RawState,
+} from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { endingConsent } from './ending-consent.test-helper.js';
 import {
@@ -231,6 +237,13 @@ describe
           },
           publishBrokerList: () => undefined,
           isPeopleSearch: (brokerKey) => brokerTypes[brokerKey] === 'people-search',
+          sellersOfWorkContacts: () => {
+            const saved = readFileSync(join(root, 'new', 'state.json'), 'utf8');
+            const { brokers } = JSON.parse(saved) as RawState;
+            return new Set(
+              Object.keys(brokers).filter((key) => brokers[key]?.['business'] === true),
+            );
+          },
           waitingTimeIsOver: () => {
             zoe.editState(({ requests }) => {
               for (const request of Object.values(requests)) {

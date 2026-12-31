@@ -5,7 +5,7 @@ import {
   type SendResult,
   type WaitingLetter,
 } from '@unlisted/core';
-import { A_CONSENT, HELD, heldUntil, takeBack } from '@unlisted/testing';
+import { A_CONSENT, EVERY_BROKER, HELD, heldUntil, takeBack } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { UpstreamMcpError } from '../mcp/index.js';
 import { MailStop } from './failures.js';
@@ -84,7 +84,12 @@ async function send(
   hold = HELD,
 ): Promise<SendResult> {
   const { waiting } = await recordOf(scripted);
-  const options = { approved: waiting, acceptFirstLetterWarning: true, ...more };
+  const options = {
+    approved: waiting,
+    acceptFirstLetterWarning: true,
+    chosen: EVERY_BROKER,
+    ...more,
+  };
   return scripted.gateway.sendQueued(person, MAILBOX, options, hold);
 }
 
@@ -643,7 +648,7 @@ describe('[consent] a send that has no consent before a letter goes', () => {
     const { scripted } = await reminders(2);
     await takeBack(scripted.people, person);
     scripted.removeRecord();
-    const options = { approved: [], acceptFirstLetterWarning: true };
+    const options = { approved: [], acceptFirstLetterWarning: true, chosen: EVERY_BROKER };
     expect(
       await failureOf(scripted.gateway.sendQueued(person, MAILBOX, options, HELD)),
     ).toMatchObject({ problem: 'refused' });

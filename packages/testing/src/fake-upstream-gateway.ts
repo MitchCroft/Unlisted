@@ -6,6 +6,7 @@ import {
   type AddReplyResult,
   type AnswerProgress,
   type BrokerReply,
+  type ChosenCompanies,
   type Clock,
   type FormProblem,
   type JobHold,
@@ -43,7 +44,16 @@ export interface FakeBroker {
   readonly form?: string;
   /** Belongs to the small set to start with. */
   readonly peopleSearch?: boolean;
+  /** Sells the contact details of people at work. It is written to only when that is chosen. */
+  readonly workContacts?: boolean;
 }
+
+/** For a test that is not about who gets a letter. */
+export const EVERY_BROKER: PrepareOptions = {
+  brokers: 'all',
+  workContacts: false,
+  mayHaveGone: [],
+};
 
 /**
  * Upstream without upstream: it keeps people, letters and answers in memory. The suite in
@@ -128,10 +138,22 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   ): Promise<PrepareResult> {
     const person = await this.begin('prepare', personId, stop);
     const profile = profileOf(person);
+    const others = person.requests.filter(
+      (request) => isUnsent(request) && !isChosen(request.broker, what),
+    );
+    const inDoubt = others.filter(({ ref }) => what.mayHaveGone.includes(ref));
+    const takenOut = others.filter((request) => !inDoubt.includes(request));
+    // Upstream can keep one to a seller only as long as it would write to other sellers too.
+    const writesToSellers =
+      what.brokers === 'all' && inDoubt.some(({ broker }) => broker.workContacts);
+    for (const request of takenOut) this.takeOut(person, request);
     const known = new Set(person.requests.map(({ broker }) => broker.key));
     const next = this.brokers.filter(
-      ({ key, peopleSearch = false }) =>
-        !known.has(key) && !person.leftOut.has(key) && (what.brokers === 'all' || peopleSearch),
+      (broker) =>
+        !writesToSellers &&
+        !known.has(broker.key) &&
+        !person.leftOut.has(broker.key) &&
+        isChosen(broker, what),
     );
     const letters = next.filter(({ email }) => email !== undefined).slice(0, what.letters);
     const forms = next.filter(({ email }) => email === undefined).slice(0, what.forms);
@@ -151,7 +173,23 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     }
     const late = person.requests.filter((request) => isLate(request, this.clock.now()));
     for (const request of late) remind(person, request, this.clock.now());
-    return { letters: letters.length, forms: forms.length, reminders: late.length };
+    return {
+      letters: letters.length,
+      forms: forms.length,
+      reminders: late.length,
+      takenOut: takenOut.length,
+      notTakenOut: inDoubt.map(({ ref }) => ref),
+    };
+  }
+
+  /** Upstream takes a broker back by a part of the name, so this one can have to stay left out. */
+  private takeOut(person: FakePerson, request: FakeRequest): void {
+    person.requests.splice(person.requests.indexOf(request), 1);
+    const { key, name } = request.broker;
+    const isInAnother = this.brokers.some(
+      (other) => person.leftOut.has(other.key) && other.name.includes(name),
+    );
+    if (isInAnother) person.leftOut.add(key);
   }
 
   async setAside(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void> {
@@ -262,7 +300,13 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   async sendQueued(
     personId: PersonId,
     _mailbox: MailboxLogin,
-    { approved, acceptFirstLetterWarning, limit = Infinity, sendAllTheSame = false }: SendOptions,
+    {
+      approved,
+      chosen,
+      acceptFirstLetterWarning,
+      limit = Infinity,
+      sendAllTheSame = false,
+    }: SendOptions,
     hold: JobHold,
   ): Promise<SendResult> {
     const person = await this.arrive('sendQueued', personId);
@@ -287,6 +331,13 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     const first = waiting.filter(
       ({ followUp, byHandOnly }) => followUp === undefined && !byHandOnly,
     );
+    const isWanted = ({ ref }: LetterId): boolean => {
+      const request = requestOf(person, ref);
+      return !isUnsent(request) || isChosen(request.broker, chosen);
+    };
+    if (!first.every(isWanted)) {
+      return { ...nothing, stopped: 'not-chosen', mayHaveGone: 'none' };
+    }
     if (first.length > 0 && !acceptFirstLetterWarning) {
       return { ...nothing, heldForConsent: first.length, mayHaveGone: 'none' };
     }
@@ -562,6 +613,15 @@ const idOf = ({ ref, followUp }: LetterId): LetterId => ({
 });
 
 const addressOf = ({ movedTo, broker }: FakeRequest): string | undefined => movedTo ?? broker.email;
+
+/** A first letter, or its form, of which nothing went. */
+const isUnsent = ({ state, sentAt }: FakeRequest): boolean =>
+  state === 'draft' && sentAt === undefined;
+
+const isChosen = (
+  { peopleSearch = false, workContacts = false }: FakeBroker,
+  chosen: ChosenCompanies,
+): boolean => (chosen.brokers === 'all' || peopleSearch) && (chosen.workContacts || !workContacts);
 
 const isFormWaiting = ({ state, via }: FakeRequest): boolean =>
   via === 'form' && (state === 'draft' || state === 'form');

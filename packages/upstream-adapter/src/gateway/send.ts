@@ -13,6 +13,7 @@ import {
 import { isRecord, own, type JsonRecord } from '../state/json.js';
 import { readSender } from '../state/index.js';
 import { codeOf } from '../state/state-file.js';
+import { isUnsent, notChosen } from './chosen-companies.js';
 import { refused } from './decisions-refusal.js';
 import { requireRecord } from './decisions-upstream.js';
 import { MailStop, sendingFailure, type MailFailure, type SendingFailure } from './failures.js';
@@ -135,6 +136,7 @@ class Sending {
     await requireRecord(this.job);
     await this.checkConsent();
     this.isAnyKeptBack = isAnyKeptBack(await beginWithMail(upstream, this.hold));
+    await this.checkChosen(upstream, this.leftRecord());
     for (;;) {
       const record = this.leftRecord();
       this.checkApproved(record);
@@ -367,6 +369,31 @@ class Sending {
     throw new MailStop({
       stopped: 'letters-changed',
       reason: 'what waits is not what the person agreed to',
+    });
+  }
+
+  /**
+   * Somebody can go back to fewer companies after the letters were approved, or before `prepare` took
+   * them out. Upstream sends its whole queue, so then nothing goes.
+   */
+  private async checkChosen(upstream: FolderSession, record: UpstreamRecord): Promise<void> {
+    this.checkApproved(record);
+    const first = record.waiting.filter(isFirstLetter).filter(isSentByUpstream);
+    const refs = new Set<string>(first.map(({ ref }) => ref));
+    const unsent = record.requests.filter((request) => refs.has(request.ref) && isUnsent(request));
+    const asking: FolderSession = {
+      listTools: (options) => upstream.listTools(options),
+      callTool: async (...call) => {
+        await confirm(this.hold);
+        return upstream.callTool(...call);
+      },
+      interrupt: (why) => upstream.interrupt(why),
+    };
+    const others = await notChosen(asking, this.job.folder.home, unsent, this.options.chosen);
+    if (others.length === 0) return;
+    throw new MailStop({
+      stopped: 'not-chosen',
+      reason: `first letters to ${String(others.length)} companies wait that are not chosen any more`,
     });
   }
 

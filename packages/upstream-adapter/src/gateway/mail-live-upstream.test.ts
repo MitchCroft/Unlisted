@@ -13,6 +13,7 @@ import {
   type UpstreamGateway,
 } from '@unlisted/core';
 import {
+  EVERY_BROKER,
   type FakePersonRepository,
   FakeTimers,
   HELD,
@@ -167,7 +168,12 @@ describe
           (more: Partial<SendOptions>) =>
           async (mailbox = zoe.mailbox): Promise<SendResult> => {
             const { waiting } = await gateway.readRecord(person);
-            const options = { approved: waiting, acceptFirstLetterWarning: true, ...more };
+            const options = {
+              approved: waiting,
+              acceptFirstLetterWarning: true,
+              chosen: EVERY_BROKER,
+              ...more,
+            };
             return gateway.sendQueued(person, mailbox, options, HELD);
           };
         return {
@@ -370,7 +376,7 @@ describe
         const { zoe, letters, gateway } = zoes;
         await zoe.call('fdb_mark_sent', { refs: letters.map(({ ref }) => ref).join(',') });
         monthPasses(zoe);
-        await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+        await gateway.prepare(person, { ...EVERY_BROKER, letters: 0, forms: 0 }, NEVER_STOPS);
         const ids = letters.map(({ ref }) => ({
           ref: asRequestRef(ref),
           followUp: 'reminder',
@@ -544,7 +550,11 @@ describe
         const text = 'Please send a copy of your government-issued photo ID.';
         await gateway.addReply(person, { ref, text }, NEVER_STOPS);
         monthPasses(zoe);
-        await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+        await gateway.prepare(
+          person,
+          { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms: 0 },
+          NEVER_STOPS,
+        );
         const ids = [
           { ref, followUp: 'answer-wants_id' },
           { ref, followUp: 'reminder' },
@@ -861,7 +871,7 @@ describe
           await gateway.sendQueued(
             person,
             sendingBy(zoe, (relay.address() as AddressInfo).port),
-            { approved: waiting, acceptFirstLetterWarning: true },
+            { approved: waiting, acceptFirstLetterWarning: true, chosen: EVERY_BROKER },
             heldUntil(controller.signal),
           ),
         ).toEqual({

@@ -20,6 +20,7 @@ const CODES: Readonly<Record<MailProblem, ProblemCode>> = {
   busy: 'APP-01',
   'letters-changed': 'APP-01',
   'no-consent': 'APP-01',
+  'not-chosen': 'APP-01',
   'mailbox-not-read': 'APP-01',
   interrupted: 'APP-01',
 };

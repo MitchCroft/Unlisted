@@ -246,7 +246,13 @@ describe
       it('[upstream-contract] nothing here asks a mail server or the site of a broker, only the public registry', async (test) => {
         const zoe = await Person.create(upstream, test.onTestFinished, { brokers: [ALPHA] });
         const gateway = gatewayFor(zoe, watched);
-        const all = { brokers: 'all', letters: 3, forms: 2 } as const;
+        const all = {
+          brokers: 'all',
+          workContacts: false,
+          mayHaveGone: [],
+          letters: 3,
+          forms: 2,
+        } as const;
         await gateway.prepare(person, all, NEVER_STOPS);
         const [first, second] = (await gateway.readRecord(person)).waiting;
         if (first === undefined || second === undefined) throw new Error('Expected letters');
@@ -372,7 +378,11 @@ describe
           const zoe = await Person.create(upstream, test.onTestFinished);
           const gateway = gatewayFor(zoe);
           const count = from === 'form' ? { letters: 0, forms: 1 } : { letters: 1, forms: 0 };
-          await gateway.prepare(person, { brokers: 'all', ...count }, NEVER_STOPS);
+          await gateway.prepare(
+            person,
+            { brokers: 'all', workContacts: false, mayHaveGone: [], ...count },
+            NEVER_STOPS,
+          );
           // One that the list of the pinned release has, as an older list had it.
           const [listed] = (await gateway.readRecord(person)).requests;
           if (listed === undefined) throw new Error('Expected a request');
@@ -420,7 +430,7 @@ describe
           });
           await gatewayFor(zoe).prepare(
             person,
-            { brokers: 'all', letters: 1, forms: 0 },
+            { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 1, forms: 0 },
             NEVER_STOPS,
           );
           const [letter] = (await gatewayFor(zoe).readRecord(person)).waiting;
@@ -429,7 +439,11 @@ describe
             if (method === 'setProfile')
               return gateway.setProfile(person, NEW_DETAILS, NEVER_STOPS);
             return method === 'prepare'
-              ? gateway.prepare(person, { brokers: 'all', letters: 1, forms: 0 }, NEVER_STOPS)
+              ? gateway.prepare(
+                  person,
+                  { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 1, forms: 0 },
+                  NEVER_STOPS,
+                )
               : gateway[method](person, letter, NEVER_STOPS);
           };
           outdate(zoe);
@@ -454,8 +468,14 @@ describe
         entries.filter(({ level }) => level === 'info').map(({ fields }) => fields['tool']);
       const problemsIn = ({ entries }: RecordingLogger): unknown[] =>
         entries.filter(({ level }) => level !== 'info');
-      const ONE_LETTER = { brokers: 'all', letters: 1, forms: 0 } as const;
-      const WROTE_ONE = { letters: 1, forms: 0, reminders: 0 };
+      const ONE_LETTER = {
+        brokers: 'all',
+        workContacts: false,
+        mayHaveGone: [],
+        letters: 1,
+        forms: 0,
+      } as const;
+      const WROTE_ONE = { letters: 1, forms: 0, reminders: 0, takenOut: 0, notTakenOut: [] };
 
       describe.concurrent('[contract-tests] when the public registry never answers', () => {
         /** Upstream needs 7 seconds for the registry, where the gateway gives it 5 or 15. */
@@ -494,8 +514,12 @@ describe
 
           const [silent, logger] = silentFor(zoe);
           expect(
-            await silent.prepare(person, { brokers: 'all', letters: 2, forms: 1 }, NEVER_STOPS),
-          ).toEqual({ letters: 2, forms: 1, reminders: 1 });
+            await silent.prepare(
+              person,
+              { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 2, forms: 1 },
+              NEVER_STOPS,
+            ),
+          ).toEqual({ letters: 2, forms: 1, reminders: 1, takenOut: 0, notTakenOut: [] });
 
           const { requests, waiting } = await silent.readRecord(person);
           expect(requests.map(({ state }) => state)).toEqual(['sent', 'draft', 'draft', 'draft']);
@@ -581,6 +605,7 @@ describe
             expect(problemsIn(logger)).toEqual([]);
             expect(toolsIn(logger)).toEqual([
               'fdb_import_brokers',
+              'fdb_business',
               'fdb_write_letters',
               'fdb_chase',
             ]);
@@ -592,7 +617,11 @@ describe
       it('a letter that upstream’s new list sends on in the same call is not lost to a reply, and can be marked as sent', async (test) => {
         const zoe = await Person.create(upstream, test.onTestFinished);
         const gateway = gatewayFor(zoe);
-        await gateway.prepare(person, { brokers: 'all', letters: 1, forms: 0 }, NEVER_STOPS);
+        await gateway.prepare(
+          person,
+          { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 1, forms: 0 },
+          NEVER_STOPS,
+        );
         useDeadAddresses(zoe);
         const [letter] = (await gateway.readRecord(person)).waiting;
         if (letter === undefined) throw new Error('Expected a letter');

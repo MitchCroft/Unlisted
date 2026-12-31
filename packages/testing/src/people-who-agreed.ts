@@ -14,7 +14,7 @@ export const A_CONSENT: NewConsent = {
 /** People with a consent that counts, for what sends nothing without one. */
 export function peopleWhoAgreed(...ids: readonly PersonId[]): FakePersonRepository {
   const people = new FakePersonRepository();
-  for (const id of ids) {
+  for (const [number, id] of ids.entries()) {
     // It is there at once: nothing in memory waits.
     void people.add({
       id,
@@ -23,7 +23,12 @@ export function peopleWhoAgreed(...ids: readonly PersonId[]): FakePersonReposito
       startingSet: 'people-search',
       workContacts: false,
       reviewMode: 'every_batch',
-      profile: { name: 'Zoë Example', email: 'zoe@example.org', place: 'australia' },
+      // The same details a second time would be the same person, who is not added again.
+      profile: {
+        name: 'Zoë Example',
+        email: `zoe-${String(number)}@example.org`,
+        place: 'australia',
+      },
       consent: A_CONSENT,
     });
   }

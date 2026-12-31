@@ -7,6 +7,7 @@ import {
   type UpstreamGateway,
 } from '@unlisted/core';
 import {
+  EVERY_BROKER,
   FakeTimers,
   HELD,
   peopleWhoAgreed,
@@ -73,7 +74,7 @@ describe
         more: Partial<SendOptions> = {},
       ): Promise<unknown> => {
         const { waiting: approved } = await gateway.readRecord(person);
-        const options = { approved, acceptFirstLetterWarning: true, ...more };
+        const options = { approved, acceptFirstLetterWarning: true, chosen: EVERY_BROKER, ...more };
         return gateway.sendQueued(person, mailbox, options, HELD);
       };
 
@@ -187,7 +188,12 @@ print(json.dumps(mailsettings.FREE_MAIL['outlook.com']))
         const reasons: unknown[] = [];
         for (const sendAllTheSame of [false, true]) {
           const { waiting: approved } = await gateway.readRecord(person);
-          const options = { approved, acceptFirstLetterWarning: true, sendAllTheSame };
+          const options = {
+            approved,
+            acceptFirstLetterWarning: true,
+            chosen: EVERY_BROKER,
+            sendAllTheSame,
+          };
           reasons.push(await gateway.sendQueued(person, mailbox, options, HELD));
         }
         expect(reasons).toMatchObject([refused, refused]);
