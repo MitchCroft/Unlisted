@@ -174,7 +174,7 @@ describe.each([
       personId,
       kind: 'batch_sent',
       severity: 'info',
-      payload: { count: 2 },
+      payload: { firstLetters: [asRequestRef('req-00000001')] },
       occurredAt: START,
     });
     await db.insert(schema.notification).values({ accountId: alice, eventId: 'event-1' });
