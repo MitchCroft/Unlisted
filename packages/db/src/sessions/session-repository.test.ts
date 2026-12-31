@@ -4,6 +4,7 @@ import {
   ann,
   ben,
   entry,
+  idOf,
   local,
   nobody,
   refusedEntry,
@@ -40,12 +41,9 @@ describe.each(accountHarnesses())('[contract-tests] SessionRepository: %s', (_na
   describe('[sessions] a session', () => {
     it('is found by its hash, with its times and what the account may do', async () => {
       const { sessions } = harness;
-      const details = { method: 'service' };
       const added = { ...session('a1', ann), method: 'service' } as const;
       harness.clock.advanceMs(5);
-      expect(await sessions.add(added, { ...entry('signed-in', details), accountId: ann })).toBe(
-        true,
-      );
+      expect(await sessions.add(added, entry('one', { accountId: ann }))).toBe(true);
       expect(await sessions.find('a1')).toEqual({
         tokenHash: 'a1',
         accountId: ann,
@@ -55,9 +53,10 @@ describe.each(accountHarnesses())('[contract-tests] SessionRepository: %s', (_na
         lastSeenAt: later(5),
       });
       expect((await harness.entries()).at(-1)).toEqual({
+        id: idOf('one'),
         accountId: ann,
-        action: 'signed-in',
-        details,
+        action: 'login',
+        details: {},
       });
       for (const other of ['', 'A1', 'a', '%']) expect(await sessions.find(other)).toBeUndefined();
     });

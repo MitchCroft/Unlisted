@@ -73,13 +73,13 @@ describe('[local-accounts] signing in with a password', () => {
     for (let index = 0; index < 5; index += 1) await app.signIn('marker@example.org');
     await app.failed.stop();
     expect(app.data.entries).toMatchObject([
-      { accountId: ann, personId: undefined, action: 'signed-in', details: { method: 'local' } },
+      { accountId: ann, personId: undefined, action: 'login', details: {} },
     ]);
     expect(app.audit.written.map(({ details }) => details)).toEqual([
-      { why: 'wrong-password', account: ann, count: 1, minutes: 0 },
-      { why: 'unknown-address', count: 6, minutes: 0 },
-      { why: 'account-not-active', account: disabled, count: 1, minutes: 0 },
-      { why: 'too-many-tries', count: 1, minutes: 0 },
+      { why: 'wrong-password', account: ann, times: 1, minutes: 0 },
+      { why: 'unknown-address', times: 6, minutes: 0 },
+      { why: 'account-not-active', account: disabled, times: 1, minutes: 0 },
+      { why: 'too-many-tries', times: 1, minutes: 0 },
     ]);
     const written = everything([app.data.entries, app.audit.written, app.logger.entries]);
     for (const typed of ['marker', PASSWORD, 'example', '192.0.2.1', 'token-', 'fake-hash']) {

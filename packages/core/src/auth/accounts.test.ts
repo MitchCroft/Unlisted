@@ -197,10 +197,16 @@ describe('[local-accounts] accounts', () => {
       expect(await app.accounts.setRole(ann, ann.accountId, 'user')).toEqual({ ok: true });
       expect(lastEntry()).toMatchObject({
         accountId: ann.accountId,
-        action: 'role-changed',
-        details: { account: ann.accountId, role: 'user' },
+        action: 'admin-right-taken',
+        details: { account: ann.accountId },
       });
       expect(await app.accounts.setRole(ben, ben.accountId, 'user')).toEqual(LAST);
+      expect(await app.accounts.setRole(ben, ann.accountId, 'admin')).toEqual({ ok: true });
+      expect(lastEntry()).toMatchObject({
+        accountId: ben.accountId,
+        action: 'admin-right-given',
+        details: { account: ann.accountId },
+      });
     });
   });
 
@@ -212,7 +218,7 @@ describe('[local-accounts] accounts', () => {
       expect((await app.signIn('ann@example.org')).ok).toBe(change === 'enable');
     }
     const actions = app.data.entries.map(({ action }) => action);
-    expect(actions.filter((action) => action !== 'signed-in')).toEqual([
+    expect(actions.filter((action) => action !== 'login')).toEqual([
       'account-disabled',
       'account-enabled',
     ]);

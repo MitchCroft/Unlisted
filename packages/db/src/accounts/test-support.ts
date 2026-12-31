@@ -3,7 +3,7 @@ import { asAccountId, asAuditEntryId } from '@unlisted/core';
 import type {
   AccountId,
   AccountRepository,
-  AuditDetails,
+  AuditEntry,
   NewAuditEntry,
   NewLocalAccount,
   NewSession,
@@ -15,6 +15,7 @@ import {
   FakeClock,
   FakeSessionRepository,
 } from '@unlisted/testing';
+import { entry as auditEntry, idOf } from '../audit/audit-repository-contract.js';
 import { testDatabases } from '../requests/test-support.js';
 import { createSessionRepository } from '../sessions/index.js';
 import { START, seedAccounts, type openTestSqlite } from '../test-support.js';
@@ -29,7 +30,7 @@ export interface AccountHarness {
   /** The one that both use. It begins at `START`. */
   readonly clock: FakeClock;
   /** What stands in the audit trail, the oldest first. */
-  entries(): Promise<readonly Pick<NewAuditEntry, 'accountId' | 'action' | 'details'>[]>;
+  entries(): Promise<readonly Pick<AuditEntry, 'id' | 'accountId' | 'action' | 'details'>[]>;
   /** An active admin without a password, who signs in with the service of this issuer. */
   addServiceAdmin(accountId: AccountId, issuer: string): Promise<void>;
   close(): Promise<void>;
@@ -61,15 +62,21 @@ export function local(id: AccountId, more: Partial<NewLocalAccount> = {}): NewLo
   };
 }
 
-export const entry = (action = 'something-done', details: AuditDetails = {}): NewAuditEntry => ({
-  id: asAuditEntryId(randomUUID()),
-  personId: undefined,
-  accountId: undefined,
-  action,
-  details,
-});
+/** One that the audit trail takes. Its id is `idOf` the name. Without a name, each has another id. */
+export const entry = (
+  name: string = randomUUID(),
+  more: Parameters<typeof auditEntry>[1] = {},
+): NewAuditEntry =>
+  auditEntry(name, {
+    personId: undefined,
+    accountId: undefined,
+    action: 'login',
+    details: {},
+    ...more,
+  });
 /** One that no audit trail takes. */
-export const refusedEntry = (): NewAuditEntry => entry('Not a fixed word');
+export const refusedEntry = (): NewAuditEntry => entry('refused', { action: 'Not a fixed word' });
+export { idOf };
 
 export const session = (tokenHash: string, accountId: AccountId): NewSession => ({
   tokenHash,
@@ -86,12 +93,13 @@ async function databaseHarness(open: typeof openTestSqlite): Promise<AccountHarn
     sessions: createSessionRepository(database, clock),
     clock,
     async entries() {
-      const { accountId, action, details } = schema.auditEvent;
+      const { id, accountId, action, details } = schema.auditEvent;
       const rows = await db
-        .select({ accountId, action, details })
+        .select({ id, accountId, action, details })
         .from(schema.auditEvent)
         .orderBy(schema.auditEvent.occurredAt);
       return rows.map((row) => ({
+        id: asAuditEntryId(row.id),
         accountId: row.accountId === null ? undefined : asAccountId(row.accountId),
         action: row.action,
         details: row.details,
@@ -133,7 +141,12 @@ function fakeHarness(): AccountHarness {
     clock,
     entries: () =>
       Promise.resolve(
-        data.entries.map(({ accountId, action, details }) => ({ accountId, action, details })),
+        data.entries.map(({ id, accountId, action, details }) => ({
+          id,
+          accountId,
+          action,
+          details,
+        })),
       ),
     addServiceAdmin: (accountId, issuer) => {
       const [account] = seedAccounts([accountId]);

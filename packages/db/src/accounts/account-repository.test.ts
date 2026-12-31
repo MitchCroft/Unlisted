@@ -1,4 +1,4 @@
-import type { AccountId, WaysToSignIn } from '@unlisted/core';
+import type { AccountId, AuditEntryId, WaysToSignIn } from '@unlisted/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   PASSWORD_ONLY,
@@ -7,6 +7,7 @@ import {
   ben,
   cas,
   entry,
+  idOf,
   local,
   nobody,
   refusedEntry,
@@ -25,8 +26,8 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
   });
   afterEach(() => harness.close());
 
-  const actions = async (): Promise<readonly string[]> =>
-    (await harness.entries()).map(({ action }) => action);
+  const written = async (): Promise<readonly string[]> =>
+    (await harness.entries()).map(({ id }) => id);
   const isSignedIn = async (tokenHash: string): Promise<boolean> =>
     (await harness.sessions.find(tokenHash)) !== undefined;
 
@@ -35,7 +36,7 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
       const { accounts } = harness;
       const added = local(ann, { role: 'admin', email: 'Ann@Example.org' });
       const details = { account: ann, role: 'admin' };
-      const what = { ...entry('account-added', details), accountId: ben };
+      const what = entry('one', { accountId: ben, action: 'account-added', details });
       expect(await accounts.addLocal(added, what)).toBe('added');
       expect(await accounts.find(ann)).toEqual({
         id: ann,
@@ -49,7 +50,7 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
         passwordHash: 'hash-of-ann',
       });
       expect(await harness.entries()).toEqual([
-        { accountId: ben, action: 'account-added', details },
+        { id: idOf('one'), accountId: ben, action: 'account-added', details },
       ]);
     });
 
@@ -75,7 +76,7 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
       const same = local(ben, { loginName: 'ann@example.org' });
       expect(await accounts.addLocal(same, entry('two'))).toBe('login-name-taken');
       expect(await accounts.find(ben)).toBeUndefined();
-      expect(await actions()).toEqual(['one']);
+      expect(await written()).toEqual([idOf('one')]);
       expect(await accounts.findLogin('ann@example.org')).toMatchObject({ accountId: ann });
     });
 
@@ -98,7 +99,7 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
         'has-admin',
       );
       expect(await accounts.find(cas)).toBeUndefined();
-      expect(await actions()).not.toContain('late');
+      expect(await written()).not.toContain(idOf('late'));
     });
 
     it('is one of several that are asked for at the same moment', async () => {
@@ -126,7 +127,7 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
       expect(await accounts.setRole(ann, 'admin', PASSWORD_ONLY, entry('three'))).toBe('changed');
       expect(await accounts.find(ann)).toMatchObject({ role: 'admin' });
       expect(await sessions.find('a')).toMatchObject({ role: 'admin' });
-      expect((await actions()).at(-1)).toBe('three');
+      expect((await written()).at(-1)).toBe(idOf('three'));
     });
 
     it('stays when the entry is refused, when it is the same, and when nobody is there', async () => {
@@ -138,7 +139,7 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
       expect(await accounts.setRole(nobody, 'user', PASSWORD_ONLY, entry())).toBe(
         'no-such-account',
       );
-      expect(await actions()).toEqual(['one']);
+      expect(await written()).toEqual([idOf('one')]);
     });
   });
 
@@ -161,10 +162,10 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
       expect(await accounts.enable(ann, entry('again'))).toBe('unchanged');
       expect(await isSignedIn('a1')).toBe(false);
       expect(await sessions.add(session('a3', ann), entry())).toBe(true);
-      expect((await actions()).filter((action) => action !== 'something-done')).toEqual([
-        'disabled',
-        'enabled',
-      ]);
+      const named = ['disabled', 'again', 'enabled'].map(idOf);
+      expect((await written()).filter((id) => named.includes(id as AuditEntryId))).toEqual(
+        ['disabled', 'enabled'].map(idOf),
+      );
     });
 
     it('changes nothing without its entry, or for nobody', async () => {
@@ -197,7 +198,7 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
       await harness.accounts.addLocal(local(ben), entry());
       expect(await tryBoth(PASSWORD_ONLY)).toEqual(LAST);
       expect(await harness.accounts.find(ann)).toMatchObject({ role: 'admin', status: 'active' });
-      expect(await actions()).not.toContain('refused');
+      expect(await written()).not.toContain(idOf('refused'));
     });
 
     it('is the last one also when others are disabled, or cannot sign in as the app is set up', async () => {
@@ -254,7 +255,7 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
         passwordHash: 'hash-of-ben',
       });
       expect([await isSignedIn('a'), await isSignedIn('b')]).toEqual([false, true]);
-      expect((await actions()).at(-1)).toBe('password-changed');
+      expect((await written()).at(-1)).toBe(idOf('password-changed'));
     });
 
     it('is not set without its entry, or for nobody', async () => {
@@ -267,7 +268,7 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
       });
       expect(await isSignedIn('a')).toBe(true);
       expect(await accounts.setPassword(nobody, 'new-hash', entry('three'))).toBe(false);
-      expect(await actions()).not.toContain('three');
+      expect(await written()).not.toContain(idOf('three'));
     });
   });
 });

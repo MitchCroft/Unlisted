@@ -19,7 +19,6 @@ import { FakeAuditRepository } from '../fake-audit-repository.js';
 import { FakeClock } from '../fake-clock.js';
 import { FakeTimers } from '../fake-timers.js';
 import { RecordingLogger } from '../recording-logger.js';
-import { SequentialIdGenerator } from '../sequential-id-generator.js';
 import {
   FakeAccountData,
   FakeAccountRepository,
@@ -27,6 +26,7 @@ import {
 } from './fake-account-repository.js';
 import { FakePasswordHasher } from './fake-password-hasher.js';
 import { FakeTokenGenerator } from './fake-token-generator.js';
+import { SequentialAppIds } from './sequential-app-ids.js';
 
 /** Keeps what it was given, because the trail lists only entries about a person. */
 export class RecordingAudit extends FakeAuditRepository {
@@ -46,12 +46,15 @@ export class SignInSetup {
   /** The password of each account that `addAccount` adds. */
   readonly password = 'marker horse battery staple';
   /** Somebody who may change accounts. */
-  readonly admin = { accountId: asAccountId('some-admin'), role: 'admin' } as const;
+  readonly admin = {
+    accountId: asAccountId('5d0f3c1e-2b7a-4e96-8c41-a9b8c7d6e5f4'),
+    role: 'admin',
+  } as const;
 
   readonly clock = new FakeClock();
   readonly timers = new FakeTimers();
   readonly logger = new RecordingLogger();
-  readonly ids = new SequentialIdGenerator();
+  readonly ids = new SequentialAppIds();
   readonly data = new FakeAccountData(this.clock);
   readonly accountRepository = new FakeAccountRepository(this.data);
   readonly sessionRepository = new FakeSessionRepository(this.data);
