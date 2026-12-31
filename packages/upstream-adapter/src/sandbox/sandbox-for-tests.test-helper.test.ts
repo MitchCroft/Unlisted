@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { SandboxCheck } from './check.js';
 import { sandboxForTests, type SandboxForTestsInput } from './sandbox-for-tests.test-helper.js';
 
-const EVERY_LIMIT: SandboxCheck = { outcome: 'limited', files: true, ports: true, landlock: 7 };
-const NO_PORTS: SandboxCheck = { outcome: 'limited', files: true, ports: false, landlock: 1 };
-const NO_FILES: SandboxCheck = { outcome: 'limited', files: false, ports: false, landlock: 0 };
+const limited = { outcome: 'limited', udp: false } as const;
+const EVERY_LIMIT: SandboxCheck = { ...limited, files: true, ports: true, landlock: 7 };
+const NO_PORTS: SandboxCheck = { ...limited, files: true, ports: false, landlock: 1 };
+const NO_FILES: SandboxCheck = { ...limited, files: false, ports: false, landlock: 0 };
 const NO_FILTER: SandboxCheck = { outcome: 'no-support', reason: 'something is missing' };
 const BROKEN: SandboxCheck = { outcome: 'failed', reason: 'the limits do not hold' };
 

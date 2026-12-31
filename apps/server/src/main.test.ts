@@ -5,7 +5,9 @@ import { createServer, Server, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type * as Core from '@unlisted/core';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import type * as UpstreamAdapter from '@unlisted/upstream-adapter';
+import type { SandboxCheck } from '@unlisted/upstream-adapter';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ServerParts } from './start-server.js';
 
 /** All data is synthetic. */
@@ -21,6 +23,18 @@ const settings = {
 };
 /** Refused before anything is opened, so the start fails at once. */
 const refusedAddress = 'mysql://made-up-password@db.example.org/x';
+
+/** What this system can do, instead of the real check, which starts a process. */
+const checkSandbox = vi.hoisted(() => vi.fn<typeof UpstreamAdapter.checkSandbox>());
+vi.mock('@unlisted/upstream-adapter', async (importOriginal) => ({
+  ...(await importOriginal<typeof UpstreamAdapter>()),
+  checkSandbox,
+}));
+const limited = { outcome: 'limited', files: true, ports: true, udp: true, landlock: 10 } as const;
+const EVERY_LIMIT: SandboxCheck = limited;
+beforeEach(() => {
+  checkSandbox.mockReset().mockResolvedValue(EVERY_LIMIT);
+});
 
 /** A port that was free a moment ago. */
 async function freePort(): Promise<number> {
@@ -101,6 +115,10 @@ const opening: unknown = {
   level: 'info',
   message: expect.stringContaining('Opening the database') as unknown,
 };
+const everyLimit: unknown = {
+  level: 'info',
+  message: expect.stringMatching(/^Jobs run with every limit\. /) as unknown,
+};
 const notStarted = (reason: string, problemCode: string): unknown => ({
   level: 'error',
   message: 'Unlisted server did not start',
@@ -137,7 +155,11 @@ describe('[error-codes] a start that failed', { timeout: 30_000 }, () => {
     failToListenWith(new Error('another problem'));
     const { exitCode, lines } = await run({});
     expect(exitCode).toBe(1);
-    expect(lines).toEqual([opening, expect.objectContaining({ problemCode: 'APP-01' })]);
+    expect(lines).toEqual([
+      opening,
+      everyLimit,
+      expect.objectContaining({ problemCode: 'APP-01' }),
+    ]);
   });
 });
 
@@ -196,6 +218,7 @@ describe('[logging] a start that failed', { timeout: 30_000 }, () => {
     expect(exitCode).toBe(1);
     expect(lines).toEqual([
       opening,
+      everyLimit,
       {
         level: 'error',
         message: 'Unlisted server did not start',
@@ -221,6 +244,7 @@ describe('[logging] a start that failed', { timeout: 30_000 }, () => {
     expect(exitCode).toBe(1);
     expect(lines).toEqual([
       opening,
+      everyLimit,
       {
         level: 'error',
         message: 'Unlisted server did not start',
@@ -292,6 +316,7 @@ describe('[no-secrets-in-logs] the most detailed level', { timeout: 30_000 }, ()
     expect(exitCode).toBe(0);
     expect(lines).toEqual([
       opening,
+      everyLimit,
       { level: 'info', message: 'Unlisted server started', port, listensOn: 'every interface' },
       { level: 'info', message: 'Unlisted server stopped' },
     ]);
@@ -310,5 +335,59 @@ describe('[no-secrets-in-logs] the most detailed level', { timeout: 30_000 }, ()
     expect(output).toContain('did not start');
     expect(output).toContain('START-15');
     expect(output).not.toMatch(/made-up|example\.org|99999/);
+  });
+});
+
+describe('[isolation-rule-5] JOB_ISOLATION', { timeout: 30_000 }, () => {
+  const reason = 'Landlock, which limits files, is not part of this kernel';
+  const FILTER_ONLY: SandboxCheck = {
+    outcome: 'limited',
+    files: false,
+    ports: false,
+    udp: false,
+    landlock: 0,
+  };
+
+  beforeEach(() => {
+    checkSandbox.mockImplementation(({ acceptWeaker }) =>
+      Promise.resolve(acceptWeaker ? FILTER_ONLY : { outcome: 'no-support', reason }),
+    );
+  });
+
+  it('starts nothing weaker unless it is set, and the server starts', async () => {
+    const { exitCode, lines } = await run({});
+    expect(exitCode).toBe(0);
+    expect(lines[1]).toMatchObject({ level: 'error', reason, problemCode: 'JOB-01' });
+    expect(checkSandbox.mock.calls).toEqual([
+      [{ python: '/usr/bin/python3', acceptWeaker: false }],
+    ]);
+  });
+
+  it('is passed on to the check when it is `weaker`', async () => {
+    const { exitCode, lines } = await run({ JOB_ISOLATION: 'weaker' });
+    expect(exitCode).toBe(0);
+    expect(lines[1]).toMatchObject({ level: 'warn', reason, problemCode: 'JOB-03' });
+  });
+
+  it.each([
+    ['', 'START-22'],
+    ['Weaker', 'START-22'],
+  ])('stops the start before anything is checked or opened when it is %j', async (value, code) => {
+    const { exitCode, lines } = await run({ JOB_ISOLATION: value });
+    expect(exitCode).toBe(1);
+    expect(lines).toEqual([notStarted('JOB_ISOLATION must be exactly', code)]);
+    expect(checkSandbox).not.toHaveBeenCalled();
+  });
+
+  it('stops the start when it is `weaker` and the key is in a file, without its path', async () => {
+    const file = '/made-up-marker/key';
+    const { exitCode, output, lines } = await run({
+      JOB_ISOLATION: 'weaker',
+      SECRET_KEY: '',
+      SECRET_KEY_FILE: file,
+    });
+    expect(exitCode).toBe(1);
+    expect(lines).toEqual([notStarted('SECRET_KEY_FILE', 'START-23')]);
+    expect(output).not.toContain('made-up-marker');
   });
 });

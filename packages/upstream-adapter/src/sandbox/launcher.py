@@ -871,7 +871,11 @@ def end_when_refused(frame, event, what):
 def run(job, version):
     kind, name = job['run']['kind'], job['run'].get('name')
     if kind == 'check':
-        limits = {'files': version > 0, 'ports': version >= LANDLOCK_WITH_TCP_PORTS}
+        limits = {
+            'files': version > 0,
+            'ports': version >= LANDLOCK_WITH_TCP_PORTS,
+            'udp': version >= LANDLOCK_WITH_UDP_PORTS,
+        }
         print(json.dumps({**limits, 'landlock': version}))
         return
     sys.argv = [name, *job['run']['arguments']]
