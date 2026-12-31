@@ -222,6 +222,7 @@ export const requestAnswers: Answers<
     hasLetters: of.person.hasLetters,
     consent: consentOf(of),
     mailbox: mailboxOf(of),
+    ...(of.person.mayDo === 'view' ? {} : { hasMailbox: of.mailbox.state !== 'none' }),
     today: of.today ?? { limit: 50, left: 50, isOneMoreUsed: false },
     whyNotSend: whyNotSend(of),
     damaged: of.damagedLetters ?? 0,

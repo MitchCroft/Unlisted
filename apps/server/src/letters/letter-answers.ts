@@ -128,6 +128,7 @@ export class LetterAnswers {
       stored.waiting.some((letter) => isAbout(each, letter)),
     );
     const mayApprove = decision.via === 'owner';
+    const maySeeMailbox = (await access.authorise(actor, personId, 'manage')).allowed;
     const { consent } = person;
     const laws = new Map(stored.requests.map(({ law, ref }) => [ref, law]));
     const answer: LettersToCheck = {
@@ -135,6 +136,7 @@ export class LetterAnswers {
       detailsVersion: person.profileVersion,
       consent: mayApprove && consent ? consentFingerprint(consent, hash) : undefined,
       mailbox: mayApprove && mailbox ? connectionFingerprint(mailbox, hash) : undefined,
+      ...(maySeeMailbox ? { hasMailbox: mailbox !== undefined } : {}),
       letters: stored.waiting.map((letter) =>
         waitingLetterAnswer(
           this.parts,

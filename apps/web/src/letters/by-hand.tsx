@@ -1,5 +1,5 @@
-import { useContext, type ReactElement } from 'react';
-import { ROUTES, type LettersToCheck, type WaitingLetterAnswer } from '@unlisted/core';
+import { useContext, type ReactElement, type ReactNode } from 'react';
+import { ROUTES, type WaitingLetterAnswer } from '@unlisted/core';
 import { useAccount, useAskAbout } from '../navigation/account.js';
 import { pageOf } from '../navigation/people.js';
 import { PersonFrame } from '../navigation/person-frame.js';
@@ -11,6 +11,7 @@ import {
   PageTitle,
   Row,
   RowGroup,
+  Rows,
   Said,
   SmallText,
   useNarrow,
@@ -33,23 +34,28 @@ export function LettersByHand(props: {
   const loaded = useAnswer(ROUTES.letters, useAskAbout(personId));
   const [said, say] = useSaid();
   const list = loaded.state === 'there' ? loaded.answer : undefined;
-  const { only, others } = inTwo(list);
-  const count = only.length + others.length;
-  const letter = [...only, ...others].find((one) => partOf(one) === open);
+  const letters = list?.letters ?? [];
+  const count = letters.length;
+  const letter = letters.find((one) => partOf(one) === open);
   const again = () => {
     if (loaded.state !== 'loading') void loaded.again();
   };
-  const rows = (letters: readonly WaitingLetterAnswer[]) =>
-    letters.map((one) => (
-      <Row
-        key={partOf(one)}
-        compact
-        href={pageOf.letterByHand(personId, partOf(one))}
-        title={one.company}
-        end={didNotWorkText(one)?.end ?? texts.kind[one.kind].one}
-        current={one === letter}
-      />
-    ));
+  const rows = (those: readonly WaitingLetterAnswer[], saysNotChecked = false) =>
+    those.map((one) => {
+      const kind = texts.kind[one.kind].one;
+      const undone = didNotWorkText(one)?.end;
+      return (
+        <Row
+          key={partOf(one)}
+          compact
+          href={pageOf.letterByHand(personId, partOf(one))}
+          title={one.company}
+          {...(saysNotChecked && one.byHandOnly ? { text: texts.notChecked } : {})}
+          end={undone === undefined ? kind : texts.kindAnd(kind, undone)}
+          current={one === letter}
+        />
+      );
+    });
   return (
     <PersonFrame personId={personId} current={pageOf.letters(personId)}>
       {({ mayDo }) => (
@@ -72,19 +78,14 @@ export function LettersByHand(props: {
                 {() => (
                   <>
                     {count === 0 ? null : <SmallText>{texts.byHandLeftOut}</SmallText>}
-                    {only.length === 0 ? null : (
-                      <RowGroup
-                        title={texts.byHandGroup}
-                        hint={texts.byHandGroupHint}
-                        count={only.length}
-                      >
-                        {rows(only)}
-                      </RowGroup>
-                    )}
-                    {others.length === 0 ? null : (
-                      <RowGroup title={texts.others} hint={texts.othersHint} count={others.length}>
-                        {rows(others)}
-                      </RowGroup>
+                    {count === 0 ? null : list?.hasMailbox === true ? (
+                      <WhoCanSend
+                        letters={letters}
+                        hasToPass={list.whyNotSend === 'mailbox-not-ready'}
+                        rows={rows}
+                      />
+                    ) : (
+                      <Rows name={texts.byHandTab}>{rows(letters, true)}</Rows>
                     )}
                   </>
                 )}
@@ -129,14 +130,28 @@ export function LettersByHand(props: {
   );
 }
 
-/** Those that nobody else sends come first. */
-function inTwo(list: LettersToCheck | undefined): {
-  readonly only: readonly WaitingLetterAnswer[];
-  readonly others: readonly WaitingLetterAnswer[];
-} {
-  const letters = list?.letters ?? [];
-  return {
-    only: letters.filter(({ byHandOnly }) => byHandOnly),
-    others: letters.filter(({ byHandOnly }) => !byHandOnly),
-  };
+/** With a mailbox, Unlisted sends some of them, unless somebody was faster. */
+function WhoCanSend(props: {
+  readonly letters: readonly WaitingLetterAnswer[];
+  /** The mailbox is connected, and nothing goes from it yet. */
+  readonly hasToPass: boolean;
+  readonly rows: (letters: readonly WaitingLetterAnswer[]) => ReactNode;
+}): ReactElement {
+  const { letters, hasToPass, rows } = props;
+  const cannot = letters.filter(({ byHandOnly }) => byHandOnly);
+  const can = letters.filter(({ byHandOnly }) => !byHandOnly);
+  return (
+    <>
+      {cannot.length === 0 ? null : (
+        <RowGroup title={texts.cannotSend} hint={texts.cannotSendHint} count={cannot.length}>
+          {rows(cannot)}
+        </RowGroup>
+      )}
+      {can.length === 0 ? null : (
+        <RowGroup title={texts.canSend} hint={texts.canSendHint(hasToPass)} count={can.length}>
+          {rows(can)}
+        </RowGroup>
+      )}
+    </>
+  );
 }

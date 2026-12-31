@@ -75,6 +75,9 @@ export const texts = {
       does: 'Asks them to delete the details they hold, stop selling them, and say where they got them.',
     },
   } satisfies Record<LetterKind, KindText>,
+  /** At the end of a row: what the letter is, and what became of it. */
+  kindAnd: (kind: string, state: string) =>
+    `${kind}, ${state.charAt(0).toLowerCase()}${state.slice(1)}`,
   letterTo: (kind: string, company: string) => `${kind} to ${company}`,
 
   // One letter
@@ -95,10 +98,13 @@ export const texts = {
   byHandLead: 'They go from your own mail. Nothing counts as sent until you say so.',
   byHandLeftOut:
     'A letter to a company that somebody has left out a short while ago can still be in this list.',
-  byHandGroup: 'Only you can send these',
-  byHandGroupHint: 'Nobody has checked these addresses yet, so Unlisted does not write to them.',
-  others: 'You can send these too',
-  othersHint: 'Unlisted can send these. If you send one yourself, say so, or it goes twice.',
+  notChecked: 'Address not checked yet',
+  cannotSend: 'Unlisted cannot send these',
+  cannotSendHint:
+    'Nobody has checked these addresses yet. Look at the company first, then send it yourself.',
+  canSend: 'Unlisted can send these, or you can',
+  canSendHint: (hasToPass: boolean) =>
+    `They go when somebody sends them under “Check and send”.${hasToPass ? ' First the mailbox has to pass its test.' : ''} If you send one yourself, say so, or it goes twice.`,
   toCheck: 'Check and send',
   toTheLetters: 'Letters to send yourself',
   chosen: 'The letter',

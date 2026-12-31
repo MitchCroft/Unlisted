@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import type { NamedLetter, Sending } from '@unlisted/core';
 import { partOf } from '../letters/letters.js';
+import { texts as letterTexts } from '../letters/texts.js';
 import { pageOf } from '../navigation/people.js';
 import {
   AppLink,
@@ -13,6 +14,7 @@ import {
   SmallText,
   Words,
 } from '../ui/index.js';
+import { kindTexts } from './plan.js';
 import { texts } from './texts.js';
 
 type OnItsWay = Extract<Sending, { state: 'waiting' | 'running' }>;
@@ -43,11 +45,17 @@ export function GoingList(props: {
             compact
             title={letter.company}
             endIcon="check"
-            end={texts.went}
+            end={letterTexts.kindAnd(kindTexts(letter.kind).one, texts.went)}
           />
         ))}
         {others.map((letter) => (
-          <Row key={partOf(letter)} compact title={letter.company} quiet end={texts.notYet} />
+          <Row
+            key={partOf(letter)}
+            compact
+            title={letter.company}
+            quiet
+            end={letterTexts.kindAnd(kindTexts(letter.kind).one, texts.notYet)}
+          />
         ))}
       </Rows>
     </>

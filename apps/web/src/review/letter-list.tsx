@@ -7,6 +7,7 @@ import type {
   WhyNotSend,
 } from '@unlisted/core';
 import { KINDS, didNotWorkText, partOf } from '../letters/letters.js';
+import { texts as letterTexts } from '../letters/texts.js';
 import { isOwner, pageOf } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/planned.js';
 import { AppLink, Button, Buttons, Note, Row, RowGroup } from '../ui/index.js';
@@ -87,11 +88,17 @@ export function ByHandRows(props: {
           compact
           href={pageOf.letterByHand(props.personId, partOf(letter))}
           title={letter.company}
-          {...endOf(didNotWorkText(letter)?.end)}
+          end={endByHand(letter)}
         />
       ))}
     </RowGroup>
   );
+}
+
+function endByHand(letter: WaitingLetterAnswer): string {
+  const kind = kindTexts(letter.kind).one;
+  const undone = didNotWorkText(letter)?.end;
+  return undone === undefined ? kind : letterTexts.kindAnd(kind, undone);
 }
 
 const endOf = (end: string | undefined) => (end === undefined ? {} : { end });

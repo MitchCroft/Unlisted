@@ -75,6 +75,8 @@ export interface LettersToCheck {
   readonly detailsVersion: number;
   readonly consent: string | undefined;
   readonly mailbox: string | undefined;
+  /** Whether one is connected, also one that still has to pass its test. Undefined for who may only look. */
+  readonly hasMailbox?: boolean | undefined;
   readonly letters: readonly WaitingLetterAnswer[];
   /** False for a person who lives where letters cannot be written yet. */
   readonly hasLetters: boolean;

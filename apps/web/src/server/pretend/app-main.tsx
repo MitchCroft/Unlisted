@@ -7,7 +7,7 @@ import { NO_OTHER_TABS } from '../../auth/tabs.js';
 import { giveLetters, giveRequests } from './many-requests.js';
 import { ENDS } from './made-up-sends.js';
 import { PretendServer } from './pretend-server.js';
-import { NOW, ZOE, nameOf, run, type PersonWorld } from './world.js';
+import { BEN, NOW, ZOE, nameOf, newPerson, run, type PersonWorld } from './world.js';
 
 /*
  * The whole app with the pretend server, for developers: `/pretend-app.html`. In the address,
@@ -15,6 +15,7 @@ import { NOW, ZOE, nameOf, run, type PersonWorld } from './world.js';
  * `out` begins signed out, and `first` before there is an admin. Any password and code but "wrong" is right.
  * `companies=900` gives Zoe so many, none of them with `companies=0`. `work` is `running`, `held`, or a
  * reason why nothing goes on, such as `no-mailbox`.
+ * `helper=manage` or `helper=view` gives Ben 12 letters, and the account that right about him.
  * `letters=700` gives her so many letters to check. `ends` names what a send ends with, as in `ENDS`, and
  * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone.
  * With `undone`, the fourth letter was to be set aside and the fifth was sent by somebody, and that did not
@@ -38,7 +39,19 @@ if (letters !== null && zoe !== undefined) giveLetters(zoe, Number(letters));
 const ends = Object.entries(ENDS).find(([name]) => name === asked.get('ends'))?.[1];
 if (ends !== undefined && zoe !== undefined) zoe.sendEnds = ends;
 const why = asked.get('why');
-if (why !== null && zoe !== undefined) zoe.whyNotSend = why as WhyNotSend;
+if (why !== null && zoe !== undefined) {
+  zoe.whyNotSend = why as WhyNotSend;
+  if (why === 'no-mailbox') zoe.mailbox = newPerson(ZOE, '').mailbox;
+}
+const helper = asked.get('helper');
+const ben = pretend.world.people.get(BEN);
+if ((helper === 'manage' || helper === 'view') && zoe !== undefined && ben !== undefined) {
+  const details = { ...zoe.person.details, name: 'Ben Example', email: 'ben@example.org' };
+  const { hasConsent, givenFor, detailsVersion, setUp } = zoe.person;
+  const person = { ...ben.person, ...{ details, hasConsent, givenFor, detailsVersion, setUp } };
+  Object.assign(ben, { person: { ...person, mayDo: helper }, mailbox: zoe.mailbox });
+  giveLetters(ben, 12);
+}
 const going = asked.get('going');
 if (going !== null && zoe !== undefined) {
   const went = zoe.letters.slice(0, Number(going)).map(nameOf);

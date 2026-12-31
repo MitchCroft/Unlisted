@@ -104,14 +104,13 @@ export function OutcomeList(props: {
           >
             {letters.map((letter) => {
               const part = partOf(letter);
-              const end = letter.kind === 'first-letter' ? {} : { end: kindTexts(letter.kind).one };
               return (
                 <Row
                   key={part}
                   compact
                   href={pageOf.letter(personId, part)}
                   title={letter.company}
-                  {...end}
+                  end={kindTexts(letter.kind).one}
                   quiet={name === 'setAside'}
                   current={part === open}
                 />
