@@ -450,10 +450,14 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
     it.skipIf(process.getuid?.() === 0)(
       'says who has to read the files when the app may not',
       async () => {
+        const long = join(code, 'x'.repeat(200));
+        writeFileSync(long, '');
+        writeList();
         for (const [path, what] of [
           [packages, 'its folder'],
           [join(code, 'data'), 'fuck_data_brokers/data'],
           [join(code, 'replies.py'), 'fuck_data_brokers/replies.py'],
+          [long, 'a file in its folder'],
         ] as const) {
           const { mode } = statSync(path);
           chmodSync(path, 0o000);
