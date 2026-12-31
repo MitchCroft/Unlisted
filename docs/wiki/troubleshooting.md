@@ -1088,6 +1088,33 @@ psql "postgres://postgres@127.0.0.1:5432/postgres" -c "select pid, client_addr, 
 
 - An answer was lost, or Postgres is stuck: restart what is in between, or Postgres, and then Unlisted.
 
+## The record of a person's requests
+
+### RECORD-01: Mail in the mailbox made the record of the requests unusable
+
+**What it means.** Unlisted looked for replies in the mailbox of a person. What it found there made the record of that person's requests unusable, most often because it became too large. So Unlisted went back to the record from before that look. Nothing is lost, and no letter went. But no reply was noticed either, and the next look will most likely end the same way. `personId` says whose record it is, and `reason` says what was wrong with it.
+
+One cause is a mail with an extremely long id, which only a broken or hostile program makes. An id is a line that mail programs do not show. Another one is a mailbox with hundreds of thousands of mails.
+
+**How to check.** Look at the size of the records, in the folder that `DATA_ROOT` names. The fifth thing in each line is the size in bytes:
+
+```sh
+sudo sh -c 'ls -ln /path/to/the/data/people/*/state.json'
+```
+
+Unlisted reads up to 33554432 bytes (32 MiB). The record of somebody who has written to every company on the list has about 2000000. If this one is much larger, mail has filled it already, and a few more mails are enough. If it is small, look for one odd mail.
+
+**How to fix it.** The person does this in their own mailbox, with their usual mail program:
+
+1. Make a new folder that Unlisted does not look into, and move all mails there that came since the last look that worked.
+2. Look for replies again in Unlisted. If that works now, one of those mails is the cause.
+3. Move them back in small groups, and look for replies after each. When it fails again, the cause is in the last group. Move back the others of that group.
+4. Delete the mail that is left, or keep it in the other folder. If it is a real answer of a company, read it there, and deal with it by hand.
+
+If it fails also without any new mail, the record itself is nearly full. Unlisted has no way to make it smaller yet. Please open an issue, and write the size and the `reason` in it, but never the record itself: it has the person's name and address.
+
+If `reason` says that the record is gone, another program has probably deleted or moved it. Look whether a virus scanner or a backup program works in that folder.
+
 ## Saved passwords
 
 ### KEY-01: A saved password or token does not open with this SECRET_KEY
