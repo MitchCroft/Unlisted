@@ -5,6 +5,7 @@ import {
   asSendId,
   fingerprintOf,
   storeMailTest,
+  type Actor,
   type AnswerOf,
   type Hold,
   type JobEnd,
@@ -14,6 +15,7 @@ import {
   type MailTestResult,
   type NewPerson,
   type Overview,
+  type PersonId,
   type RequestAnswer,
   type RequestsAnswer,
   type ROUTES,
@@ -201,6 +203,26 @@ describe('[isolation-rule-2] who may see the requests of a person', () => {
         const missing = await it.ask(who, 'GET', page(path, NOBODY));
         expect(refused.statusCode, path).toBe(404);
         expect(refused.body).toBe(missing.body);
+      }
+    }
+  });
+
+  // The routes have a check of their own before this one, so a request would not show that it is gone.
+  it('is asked again behind the routes, for each answer', async () => {
+    const it = await ready();
+    const { requestAnswers } = it;
+    await store(it, { changed: [request('a')] });
+    const answersFor = (who: Actor, person: PersonId) =>
+      Promise.all([
+        requestAnswers.overview(who, person, () => Promise.resolve(undefined)),
+        requestAnswers.requests(who, person),
+        requestAnswers.request(who, person, ref('a')),
+        requestAnswers.runs(who, person),
+      ]);
+    expect((await answersFor(viewer, ZOE)).map(({ ok }) => ok)).toEqual([true, true, true, true]);
+    for (const who of [stranger, admin]) {
+      for (const answer of await answersFor(who, ZOE)) {
+        expect(answer).toEqual({ ok: false, reason: expect.any(String) as string });
       }
     }
   });

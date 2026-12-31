@@ -29,6 +29,7 @@ import { buildApp } from '../app.js';
 import { compose } from '../compose.js';
 import { loadConfig } from '../config.js';
 import { as, fakeAdapters, origin, signedInByHeader } from '../test-support.js';
+import type { RequestAnswers } from '../requests/request-answers.js';
 
 /** The real app on fakes, for the tests of the routes about people. All data is synthetic. */
 
@@ -78,6 +79,7 @@ export interface World {
   readonly requests: FakeRequestRepository;
   readonly replies: FakeReplyRepository;
   readonly sendings: FakeSendingRepository;
+  readonly requestAnswers: RequestAnswers;
   readonly clock: FakeClock;
   readonly timers: FakeTimers;
   readonly logger: RecordingLogger;
@@ -178,5 +180,6 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
   const written = () => setup.audit.written.splice(0).map(({ id: _, ...entry }) => entry);
   written();
   const { clock, logger, timers } = setup;
-  return { ...parts, clock, timers, logger, ask, addPerson, written };
+  const { requestAnswers } = container;
+  return { ...parts, clock, timers, logger, ask, addPerson, written, requestAnswers };
 }
