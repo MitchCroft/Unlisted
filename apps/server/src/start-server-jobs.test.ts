@@ -6,9 +6,16 @@ import {
   asPersonId,
   asRequestRef,
   asSendId,
+  connectionFingerprint,
+  consentFingerprint,
+  CredentialStore,
+  fingerprintOf,
   JOB_KINDS,
   PersonFolderError,
+  Secret,
+  Sendings,
   SESSION_ADDRESS,
+  whatToAct,
   whyJobFailed,
   type Actor,
   type JobKind,
@@ -28,12 +35,16 @@ import type * as App from './app.js';
 import { RandomUuidGenerator, type OpenRepositories } from './compose.js';
 import { loadConfig, type AppConfig, type Environment } from './config.js';
 import { fakeRepositories } from './fake-repositories.test-helper.js';
+import { NodeTextHash } from './infrastructure/node-text-hash.js';
 import { Worker } from './worker/worker.js';
-import type { WritingGateway } from './worker/writing-gateway.js';
+import type { ServerGateway } from './worker/writing-gateway.js';
 import { startServer, type RunningServer, type ServerParts } from './start-server.js';
 
 /** All data is synthetic. */
-const owner: Actor = { accountId: asAccountId('account-owner'), role: 'user' };
+const owner: Actor = {
+  accountId: asAccountId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9b01'),
+  role: 'user',
+};
 const ann = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
 const POLL_MS = 2_000;
 
@@ -119,8 +130,11 @@ async function world(settings: Environment = {}) {
       return Object.assign(Object.create(upstream) as FakeUpstreamGateway, {
         setProfile: (id, ...rest) => telling(id, () => upstream.setProfile(id, ...rest)),
         prepare: (id, ...rest) => telling(id, () => upstream.prepare(id, ...rest)),
+        setAside: (id, ...rest) => telling(id, () => upstream.setAside(id, ...rest)),
+        markSent: (id, ...rest) => telling(id, () => upstream.markSent(id, ...rest)),
+        sendQueued: (id, ...rest) => telling(id, () => upstream.sendQueued(id, ...rest)),
         readRecord: (id) => upstream.readRecord(id),
-      } satisfies WritingGateway);
+      } satisfies ServerGateway);
     },
     stopLimits: { requestsMs: 100, closeMs: 100 },
   };
@@ -223,9 +237,14 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
     expect(await database.folderDetails.versionIn(ann)).toBe(3);
   });
 
-  // The approved limit of this version: it writes letters and sends none.
-  it.each<Environment>([{}, { JOB_ISOLATION: 'weaker' }, { LOG_LEVEL: 'debug' }])(
-    'sends no letter and reads no mail, whatever waits and is set: %j',
+  // Nobody has approved anything here, so a job that sends finds nothing to send.
+  it.each<Environment>([
+    {},
+    { JOB_ISOLATION: 'weaker' },
+    { LOG_LEVEL: 'debug' },
+    { LETTERS_A_DAY: '500' },
+  ])(
+    'sends no letter without an approval and reads no mail, whatever waits and is set: %j',
     async (settings) => {
       const { queue, start, timers, upstream } = await world(settings);
       const states = new Map<JobKind, () => Promise<string | undefined>>();
@@ -328,6 +347,115 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
     expect(logger.entries.map(({ message }) => message)).toContainEqual(
       expect.stringMatching(/^No job starts for a person/),
     );
+  });
+});
+
+describe('[review-approve] a server with letters that somebody approved', () => {
+  const PASSWORD = 'made-up-app-password';
+  const settings = {
+    username: 'ann@example.org',
+    sending: { host: 'smtp.example.org', port: 465, security: 'ssl' },
+    reading: { host: 'imap.example.org', port: 993, security: 'ssl' },
+  } as const;
+
+  /** Ann agreed, connected a mailbox, and has two letters that wait. */
+  async function withLetters(environment: Environment = {}) {
+    const it = await world(environment);
+    const { database, queue, start, timers } = it;
+    await queue('prepare');
+    const { container } = await start();
+    await timers.advance(0);
+    const [hash, ids] = [new NodeTextHash(), new RandomUuidGenerator()];
+    const { clock } = it.parts;
+    const store = new CredentialStore(database.credentials, container.secretBox, ids);
+    const mailbox = await store.saveMailConnection({
+      ...{ id: undefined, personId: ann, kind: 'smtp', preset: undefined, settings },
+      secret: new Secret(PASSWORD),
+    });
+    const { people, requests, sendings } = database;
+    const consent = { givenBy: owner.accountId, givenFor: 'self', wording: 'Yes' } as const;
+    await people.addConsent(ann, 1, { ...consent, givenAt: clock.now() });
+    const service = new Sendings({
+      ...{
+        access: container.access,
+        people,
+        mailboxes: store,
+        requests,
+        sendings,
+        hash,
+        clock,
+        ids,
+      },
+    });
+    /** Presses "Send" for all that waits, but for so many letters. */
+    const approve = async (setAside = 0): Promise<string> => {
+      const [person, stored] = [await people.find(ann), await requests.load(ann)];
+      if (person?.consent === undefined || stored === undefined) throw new Error('No Ann');
+      const shown = stored.waiting.map((letter) => ({
+        ref: letter.ref,
+        fingerprint: fingerprintOf(letter, hash),
+      }));
+      const result = await service.approve(owner, ann, {
+        ...{ listVersion: stored.lettersVersion, profileVersion: person.profileVersion },
+        ...{ letters: shown.slice(setAside), setAside: shown.slice(0, setAside) },
+        consent: consentFingerprint(person.consent, hash),
+        mailbox: connectionFingerprint(mailbox, hash) ?? '',
+        sendAllTheSame: false,
+      });
+      return result.ok ? 'approved' : result.reason;
+    };
+    const waiting = async () => (await database.requests.load(ann))?.waiting ?? [];
+    return { ...it, approve, container, waiting };
+  }
+
+  it('sends them once, from the mailbox of the person, and shows what became of each', async () => {
+    const { approve, database, logger, timers, upstream, waiting } = await withLetters();
+    const sendQueued = vi.spyOn(upstream, 'sendQueued');
+    const letters = await waiting();
+    expect(letters).toHaveLength(2);
+    expect(await approve()).toBe('approved');
+    await timers.advance(3 * POLL_MS);
+    expect(upstream.delivered.map(({ letter }) => letter)).toEqual(letters);
+    expect(sendQueued).toHaveBeenCalledTimes(1);
+    const login = sendQueued.mock.calls[0]?.[1];
+    expect(login?.settings).toEqual(settings);
+    expect(login?.password.reveal()).toBe(PASSWORD);
+    expect(await waiting()).toEqual([]);
+    const last = await database.sendings.findLast(ann);
+    expect(last?.letters.map(({ state }) => state)).toEqual(['went', 'went']);
+    for (const personal of [PASSWORD, 'example.org', 'Example Broker']) {
+      expect(logger.contains(personal)).toBe(false);
+    }
+  });
+
+  it('counts the letters of a day by LETTERS_A_DAY, and tells the job which are left out', async () => {
+    const { approve, timers, upstream, waiting } = await withLetters({ LETTERS_A_DAY: '1' });
+    const [first, second] = await waiting();
+    expect(await approve()).toBe('approved');
+    await timers.advance(POLL_MS);
+    expect(upstream.delivered.map(({ letter }) => letter)).toEqual([first]);
+    expect(await waiting()).toEqual([second]);
+    // With another approval, but not today.
+    expect(await approve()).toBe('approved');
+    await timers.advance(POLL_MS);
+    expect(upstream.delivered).toHaveLength(1);
+  });
+
+  it('leaves out in the removal tool what the person left out, and marks what they sent', async () => {
+    const { approve, container, timers, upstream, waiting } = await withLetters();
+    const [first, second] = await waiting();
+    expect(await approve(1)).toBe('approved');
+    await timers.advance(POLL_MS);
+    expect(upstream.delivered.map(({ letter }) => letter)).toEqual([second]);
+    expect(await waiting()).toEqual([]);
+    // It does not wait any more, so there is nothing to mark.
+    if (first === undefined) throw new Error('No letter');
+    const hash = new NodeTextHash();
+    const shown = [{ ref: first.ref, fingerprint: fingerprintOf(first, hash) }];
+    const started = await container.jobStarts.add(owner, ann, 'act', whatToAct('mark-sent', shown));
+    expect(started).toMatchObject({ queued: true });
+    await timers.advance(POLL_MS);
+    expect(upstream.calls.map(({ method }) => method)).not.toContain('markSent');
   });
 });
 

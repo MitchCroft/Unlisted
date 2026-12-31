@@ -91,6 +91,7 @@ export interface World {
   readonly sendings: FakeSendingRepository;
   readonly access: AccessService;
   readonly service: Sendings;
+  readonly ids: IdGenerator;
   readonly person: () => Promise<Person>;
   /** What a page that is built now shows, with nothing set aside. */
   readonly page: (more?: Partial<WhatWasShown>) => Promise<WhatWasShown>;
@@ -199,7 +200,7 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
     await jobs.finish({ id: job.id, mark: 'mark' }, end);
   };
   return {
-    ...{ clock, people, mailboxes, jobs, logger, requests, audit, sendings, access, service },
+    ...{ clock, people, mailboxes, jobs, logger, requests, audit, sendings, access, service, ids },
     ...{ person, page, approved, now, cutOff },
   };
 }
