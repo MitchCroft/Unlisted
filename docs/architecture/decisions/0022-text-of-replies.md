@@ -8,7 +8,9 @@
 
 **Why a program of our own.** The upstream tool has no command for it, and the app never changes that tool. Python's own library is what upstream uses, so both see the same ids and folders, and no new package gets to see the password. It also keeps the taking apart of a stranger's mail out of the app: the program runs in the same sandbox as upstream, with an empty folder, the port for reading and the one for looking up names.
 
-**What upstream acts on, and this does not give.** Upstream also takes a reference that is only in the text: in a copy of the letter below the answer, or in a report that a letter did not arrive. Then the app knows the request (`only-in-text`), and gives no text. That is what the approved rule says, and it is the safer way. Allowing those too would be a small change.
+**What upstream acts on, and this does not give.** Upstream also takes a reference that is only in the text: in a copy of the letter below the answer, or in a report that a letter did not arrive. Then the app knows the request (`only-in-text`), and gives no text. That is what the approved rule says, and it is the safer way. Whether those are given too is decided in [#474](https://github.com/MitchCroft/Unlisted/issues/474).
+
+**Which mail server it reaches.** The same as the check before a send, because one function starts both (`runMailProgram`): it asks `mailServers` before anything is made or started, and the program reaches only the addresses that were checked ([decision 0020](0020-checked-mail-servers.md)). A refusal is `server-not-usable`, and is in the log once. With STARTTLS, nothing that was said before the encryption counts.
 
 **Limits.** All of them are in the program, because a mail or a server can be made to cost much.
 

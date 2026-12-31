@@ -12,7 +12,8 @@ import type { MailboxLogin, MailProblem, UpstreamRecord } from './upstream.js';
  * company where the person is a customer. Nothing in such a mail is ever given.
  *
  * Both methods throw an `UpstreamError` when no server was asked: the settings cannot be used (`refused`),
- * the job was told to stop (`not-finished`), or it cannot run on this machine (`no-sandbox`, `disk`).
+ * the job was told to stop (`not-finished`), or it cannot run on this machine (`no-sandbox`, `disk`). A server
+ * that the app may not use is not asked either, and `stopped` says so (`server-not-usable`).
  */
 export interface ReplyTextReader {
   /** Signs in once, looks for these mails and leaves. */
@@ -97,7 +98,7 @@ export type NotReadBecause =
   /**
    * It names a request only in its text, for example in a copy of the letter below the answer, or in a
    * report that a letter did not arrive. The rule is that the subject names it, or that the mail answers a
-   * letter, so its text is not given.
+   * letter, so its text is not given (#474).
    */
   | 'only-in-text'
   /** It is in none of the folders. Somebody can have moved or deleted it. */
