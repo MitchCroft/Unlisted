@@ -1,16 +1,42 @@
-import type { PersonLine } from '@unlisted/core';
-import type { Place } from '../ui/index.js';
-import { pageOf } from './people.js';
+import { BUCKET_NAMES, type PersonLine } from '@unlisted/core';
+import { BUCKET_ICONS, type Place } from '../ui/index.js';
+import { GROUPS, pageOf, type Group } from './people.js';
 import { texts } from './texts.js';
+
+/** What a page has loaded about the person and the menu can say too. Without it the menu has no numbers. */
+export interface Known {
+  /** How many things there are to do, counted as the overview lists them. */
+  readonly things: number;
+  readonly counts: Readonly<Record<Group, number>>;
+}
 
 /**
  * The menu of one person. **A screen adds its line here when it is built,** and not before: the menu has no
  * link to a page that is not there.
  */
-export function placesOf({ id, needsYou }: PersonLine): readonly Place[] {
-  const waits = needsYou === 0 ? {} : { count: texts.toDo(needsYou), badge: String(needsYou) };
-  return [{ href: pageOf.overview(id), label: texts.overview, icon: 'home', ...waits }];
+export function placesOf({ id }: PersonLine, known?: Known): readonly Place[] {
+  const things = known?.things ?? 0;
+  const waits = things === 0 ? {} : { count: texts.waits(things), badge: String(things) };
+  const total = known === undefined ? 0 : GROUPS.reduce((sum, of) => sum + known.counts[of], 0);
+  return [
+    { href: pageOf.overview(id), label: texts.overview, icon: 'home', ...waits },
+    {
+      href: pageOf.companies(id),
+      label: texts.companies,
+      icon: 'list',
+      ...(total === 0 ? {} : { count: String(total) }),
+      places: GROUPS.filter((of) => of !== 'unknown' || (known?.counts[of] ?? 0) > 0).map((of) => ({
+        href: pageOf.group(id, of),
+        label: nameOfGroup(of),
+        icon: of === 'unknown' ? 'warning' : BUCKET_ICONS[of],
+        ...(known === undefined ? {} : { count: String(known.counts[of]) }),
+      })),
+    },
+  ];
 }
+
+export const nameOfGroup = (group: Group): string =>
+  group === 'unknown' ? texts.unknownGroup : BUCKET_NAMES[group];
 
 /** The foot of the menu, which is the same for everybody: messages, settings and the pages of an admin. */
 export const FOOT: readonly Place[] = [];

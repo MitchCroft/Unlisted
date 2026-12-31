@@ -1,4 +1,4 @@
-import type { PersonLine } from '@unlisted/core';
+import type { Bucket, PersonLine } from '@unlisted/core';
 
 /** Whether this account has added the person, and may do everything for them. */
 export const isOwner = ({ mayDo }: PersonLine): boolean => mayDo === 'everything';
@@ -15,9 +15,35 @@ export function ownPerson(people: readonly PersonLine[]): PersonLine | undefined
   return others.length === 0 ? first : undefined;
 }
 
+/** A group of requests, and those in a state that this version does not know. */
+export type Group = Bucket | 'unknown';
+
+/** The last part of the address of each group of companies, in the order of the lists and the menu. */
+export const GROUP_ADDRESSES: Readonly<Record<Group, string>> = {
+  needs_you: 'needs-you',
+  needs_escalation: 'can-complain',
+  waiting_on_broker: 'waiting',
+  they_say_resolved: 'they-say-resolved',
+  closed: 'closed',
+  unknown: 'not-known',
+};
+export const GROUPS = Object.keys(GROUP_ADDRESSES) as readonly Group[];
+
+/** What several things to do share is open beside the overview at one of these. */
+export const CHECK_LETTERS = 'check-letters';
+export const COMPLAIN = 'complain';
+
 /** The addresses of the pages of a person. Every link takes them from here. */
 export const pageOf = {
   overview: (id: string) => `/people/${id}`,
+  /** One request, or `CHECK_LETTERS` or `COMPLAIN`, beside the overview. */
+  open: (id: string, what: string) => `/people/${id}/${what}`,
+  companies: (id: string) => `/people/${id}/companies`,
+  group: (id: string, group: Group) => `/people/${id}/companies/${GROUP_ADDRESSES[group]}`,
+  history: (id: string) => `/people/${id}/history`,
+  letters: (id: string) => `/people/${id}/letters`,
+  lettersByHand: (id: string) => `/people/${id}/letters/by-hand`,
+  mailbox: (id: string) => `/people/${id}/settings/mailbox`,
   setUp: (id: string) => `/people/${id}/set-up`,
 } as const;
 export const ADD_PERSON = '/people/new';

@@ -1,10 +1,10 @@
-import type { ReactElement, ReactNode } from 'react';
+import type { MouseEvent, ReactElement, ReactNode } from 'react';
 import { Icon, type IconName } from './icon.js';
 
 export interface ButtonProps {
   readonly children: ReactNode;
   /** Can be left out only for a button that sends a form. */
-  readonly onClick?: () => void;
+  readonly onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   /** `main` is the one thing to do here. `link` is for something small within a text. */
   readonly look?: 'plain' | 'main' | 'link';
   readonly size?: 'normal' | 'big' | 'small';

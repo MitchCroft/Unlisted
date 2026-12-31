@@ -144,7 +144,7 @@ describe('[read-model] what the app stores of a recorded state', () => {
     const asFound = await readFile(file, 'utf8');
     await edit(({ requests }) => {
       for (const request of Object.values(requests)) {
-        request['numbers'] = { 'CASE-77': 'privacy@broker.example.org' };
+        request['numbers'] = [{ number: 'CASE-77', from: 'privacy@broker.example.org' }];
       }
     });
     expect(await rebuild()).toMatchObject({ ok: true });

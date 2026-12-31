@@ -1,7 +1,7 @@
 import { asRequestRef } from '@unlisted/core';
 import { DamagedStateError } from './errors.js';
 import { isRecord, isString, isStrings, own, parseJsonRecord, type JsonRecord } from './json.js';
-import type { QueuedMail, RequestView, UpstreamStateView } from './state-view.js';
+import type { GivenNumber, QueuedMail, RequestView, UpstreamStateView } from './state-view.js';
 import { nameAsUpstreamUses } from './upstream-text.js';
 
 /**
@@ -71,9 +71,11 @@ function readRequest(
     ...present('dueAt', fields.date('due_at')),
     ...present('remindedAt', fields.date('reminded')),
     ...present('noticeDueAt', fields.date('notice_due')),
+    ...present('answeredAt', fields.date('answered_at')),
     answers: fields.take('answers', isStrings) ?? [],
     log: fields.take('log', isStrings) ?? [],
     sentIds: fields.take('sent_ids', isStrings) ?? [],
+    numbers: fields.take('numbers', areNumbers) ?? [],
     sendRefused: fields.take('send_refused', isBoolean) ?? false,
     hasFormSheet: via === 'form',
     extra: fields.rest(),
@@ -133,6 +135,11 @@ function brokerName(broker: unknown): string | undefined {
 }
 
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
+const areNumbers = (value: unknown): value is GivenNumber[] =>
+  Array.isArray(value) &&
+  value.every(
+    (each) => isRecord(each) && isString(own(each, 'number')) && isString(own(each, 'from')),
+  );
 const isForm = (value: unknown): value is 'form' => value === 'form';
 const isEpochSeconds = (value: unknown): value is number =>
   typeof value === 'number' && value >= 0 && !Number.isNaN(new Date(value * 1000).getTime());
