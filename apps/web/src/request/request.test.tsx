@@ -66,6 +66,16 @@ describe('[dashboard] one request', () => {
   });
 
   it.each([
+    ['mark-sent', 'that they sent this letter themselves'],
+    ['set-aside', 'wanted to set this letter aside'],
+  ] as const)('says of a letter that still waits why: %s', async (didNotWork, says) => {
+    await openApp(address(0), changed(0, { waiting: [waitingLetter(0, { didNotWork })] }));
+    expect(pane()).toHaveTextContent(says);
+    expect(pane()).toHaveTextContent('So it still waits.');
+    expect(inPane().getByRole('link', { name: 'Check it and send' })).toBeInTheDocument();
+  });
+
+  it.each([
     [0, 'The first letter is ready', 'Check it and send', `/people/${ZOE}/letters`],
     [4, 'They want more details', 'Check it and send', `/people/${ZOE}/letters`],
   ])('leads from request %s to what there is to do', async (at, title, button, href) => {

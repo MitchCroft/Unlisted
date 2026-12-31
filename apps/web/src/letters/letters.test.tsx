@@ -116,7 +116,7 @@ describe('[manual-send] sending a letter yourself', () => {
   it.each([
     ['letters-on-their-way', /on their way right now/],
     ['open-question', /whether an earlier letter went/],
-    ['still-telling', /still noting that an earlier letter went/],
+    ['still-telling', /still noting what became of a letter/],
     ['letters-changed', /Something changed since this page was opened/],
   ])('has a sentence of its own for %s', async (reason, says) => {
     const pretend = new PretendServer();
@@ -134,6 +134,42 @@ describe('[manual-send] sending a letter yourself', () => {
     await openApp(one, pretend);
     await press('I sent it');
     expect(screen.getByRole('alert')).toHaveTextContent('If you press again, it counts once.');
+  });
+
+  it.each([
+    ['mark-sent', 'Not noted as sent', 'that they sent this letter themselves'],
+    ['set-aside', 'Not set aside', 'Do not send it if it should not go.'],
+  ] as const)('says that something did not work: %s', async (didNotWork, end, says) => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(ZOE);
+    of.letters = of.letters.map((letter) =>
+      letter.ref === refOf(1) ? { ...letter, didNotWork } : letter,
+    );
+    await openApp(one, pretend);
+    expect(within(main()).getByRole('link', { name: `Sample Directory ${end}` })).toBeVisible();
+    expect(pane().getByRole('alert')).toHaveTextContent(says);
+    await press('I sent it');
+    expect(main()).toHaveTextContent('Letter to Sample Directory sent by you');
+  });
+
+  it('shows the letter as it is when it could not be noted', async () => {
+    const pretend = new PretendServer();
+    pretend.world.of(ZOE).cannotAct = true;
+    await openApp(one, pretend);
+    await press('I sent it');
+    expect(screen.getByRole('alert')).toHaveTextContent('It is not noted yet that you sent it');
+    expect(
+      within(main()).getByRole('link', { name: 'Sample Directory Not noted as sent' }),
+    ).toBeVisible();
+  });
+
+  it('says of one that went before that it was to this company', async () => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(ZOE);
+    of.letters = of.letters.map((letter) => ({ ...letter, wentAlready: { at: undefined } }));
+    await openApp(one, pretend);
+    expect(pane().getByText(/The same text went to this company before/)).toBeVisible();
+    expect(main()).not.toHaveTextContent('same address');
   });
 
   it('has the same steps beside the overview, which then has one thing less', async () => {
