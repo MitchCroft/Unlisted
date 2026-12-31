@@ -66,9 +66,9 @@ export function newEvent<Kind extends EventKind>(
   kind: Kind,
   personId: PersonId,
   occurredAt: Date,
-  payload: EventPayload<Kind> = {},
+  payload?: EventPayload<Kind>,
 ): AppEvent {
-  return { kind, severity: EVENT_SEVERITY[kind], personId, occurredAt, payload };
+  return { kind, severity: EVENT_SEVERITY[kind], personId, occurredAt, payload: payload ?? {} };
 }
 
 /** An event that could hold something personal, or that says nothing. The message repeats nothing. */
