@@ -46,8 +46,21 @@ export class FakeCredentialRepository implements CredentialRepository {
     return Promise.resolve();
   }
 
-  replaceMailConnection(connection: StoredMailConnection): Promise<boolean> {
-    if (this.ownConnection(connection.personId, connection.id) === undefined) {
+  async addOnlyMailConnection(connection: StoredMailConnection): Promise<boolean> {
+    const has = [...this.connections.values()].some(
+      ({ personId }) => personId === connection.personId,
+    );
+    if (!has) await this.addMailConnection(connection);
+    return !has;
+  }
+
+  replaceMailConnection(
+    connection: StoredMailConnection,
+    whileItHas?: Pick<StoredMailConnection, 'sealedSecret'>,
+  ): Promise<boolean> {
+    const existing = this.ownConnection(connection.personId, connection.id);
+    if (existing === undefined) return Promise.resolve(false);
+    if (whileItHas !== undefined && existing.sealedSecret !== whileItHas.sealedSecret) {
       return Promise.resolve(false);
     }
     this.connections.set(connection.id, structuredClone(connection));

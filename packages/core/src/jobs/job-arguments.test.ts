@@ -36,6 +36,10 @@ describe('[isolation-rule-6] checkJobArguments', () => {
       'a form that does not work',
       { action: 'report-form', letters: ['req-549c0580'], problem: 'demands-id' },
     ],
+    [
+      'a mailbox to test, by the id in the app',
+      { mailbox: '0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01' },
+    ],
   ])('accepts %s', (_what, given) => {
     expect(() => {
       checkJobArguments(given);
@@ -77,6 +81,7 @@ describe('[isolation-rule-6] checkJobArguments', () => {
     'action',
     'letters',
     'problem',
+    'mailbox',
   ];
 
   it.each(PRIVATE)('refuses %s, wherever it stands, without repeating it', (_what, value) => {

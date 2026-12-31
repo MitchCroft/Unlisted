@@ -115,6 +115,7 @@ export function describePersonRepositoryContract(
           profile: ANN,
           profileVersion: 1,
           consent: { ...consent, profileVersion: 1 },
+          isSetUp: false,
         });
         expect(await harness.access.findOwner(ann)).toBe(owner);
       });
@@ -376,6 +377,18 @@ export function describePersonRepositoryContract(
         expect(await people.changeSettings(ann, {})).toBe(true);
         const after = { ...before, startingSet: 'all', displayName: 'Ann' };
         expect(await people.find(ann)).toEqual(after);
+      });
+
+      it('[onboarding] keeps that the set-up is finished, whatever changes later, for one person', async () => {
+        const before = await found(ann);
+        expect(await people.noteSetUpFinished(ann)).toBe(true);
+        expect(await people.find(ann)).toEqual({ ...before, isSetUp: true });
+        expect(await people.noteSetUpFinished(ann)).toBe(true);
+        await people.changeSettings(ann, { startingSet: 'all' });
+        await people.changeProfile(ann, 1, { profile: { ...ANN, city: 'Perth' }, owner });
+        expect((await found(ann)).isSetUp).toBe(true);
+        expect((await found(ben)).isSetUp).toBe(false);
+        expect(await people.noteSetUpFinished(cleo)).toBe(false);
       });
 
       it('[onboarding] keeps whether sellers of work contacts are written to, and changes nothing else', async () => {
@@ -723,6 +736,7 @@ export function describePersonRepositoryContract(
             profile: ANN,
             profileVersion: 3,
             consent: undefined,
+            isSetUp: false,
           });
           expect(await people.listConsents(ann)).toHaveLength(2);
           expect(await harness.access.findOwner(ann)).toBe(owner);

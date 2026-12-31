@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkMailPassword } from './mail-password.js';
+import { checkMailPassword, MOST_PASSWORD_CHARACTERS } from './mail-password.js';
 
 /** What a person reads, or nothing when the password is accepted. */
 const message = (password: unknown): string => {
@@ -61,6 +61,11 @@ describe('[mail-password] a password that cannot log in is refused', () => {
     ]) {
       expect(message(password)).toMatch(/^Password: .*cannot log in/);
     }
+  });
+
+  it('refuses one that is far longer than any password, with the limit', () => {
+    expect(message('x'.repeat(MOST_PASSWORD_CHARACTERS + 1))).toMatch(/^Password: .*1000/);
+    expect(message('x'.repeat(200_000))).toMatch(/^Password: .*1000/);
   });
 
   it('says what works, and what to do', () => {

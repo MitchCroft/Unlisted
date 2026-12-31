@@ -152,6 +152,7 @@ export const texts = {
     read_replies: 'Looked for replies',
     chase: 'Looked for what is due',
     act: 'Did what you asked for',
+    test_mailbox: 'Tested the mailbox',
   } satisfies Record<JobKind, string>,
   /** The same while it is on, or before. */
   jobNow: {
@@ -161,6 +162,7 @@ export const texts = {
     read_replies: 'Looking for replies',
     chase: 'Looking for what is due',
     act: 'Doing what you asked for',
+    test_mailbox: 'Testing the mailbox',
   } satisfies Record<JobKind, string>,
   needs: {
     'which-request': (count: number) =>

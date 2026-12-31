@@ -15,6 +15,7 @@ export * from './fake-reply-text-reader.js';
 export * from './fake-request-repository.js';
 export * from './fake-sending-repository.js';
 export * from './fake-timers.js';
+export * as mailboxWorld from './mailbox-world.js';
 export * from './never-stops.js';
 export * from './nothing-in-doubt.js';
 export * from './people-who-agreed.js';

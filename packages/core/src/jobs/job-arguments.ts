@@ -24,6 +24,8 @@ export interface JobArguments {
   readonly letters?: readonly string[];
   /** `act`: what is wrong with a form. */
   readonly problem?: 'demands-id' | 'broken' | 'asks-for-more' | 'try-again';
+  /** `test_mailbox`: the id that the app gave the mailbox. Nothing else about it is here. */
+  readonly mailbox?: string;
 }
 
 /** An argument that could be personal data. The message names neither the argument nor its value. */
@@ -55,6 +57,7 @@ const FOLLOW_UPS: readonly string[] = [
   'reminder',
 ];
 const REFERENCE = /^req-[0-9a-f]{8}$/;
+const APP_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SHA_256 = /^[0-9a-f]{64}$/;
 
 const matches =
@@ -83,6 +86,7 @@ const CHECKS = new Map<string, (value: unknown) => boolean>(
     action: oneOf('set-aside', 'mark-sent', 'report-form'),
     letters: (value) => Array.isArray(value) && value.every(isLetter),
     problem: oneOf('demands-id', 'broken', 'asks-for-more', 'try-again'),
+    mailbox: matches(APP_ID),
   } satisfies Record<keyof JobArguments, (value: unknown) => boolean>),
 );
 
