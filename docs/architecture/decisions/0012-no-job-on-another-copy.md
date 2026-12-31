@@ -67,7 +67,7 @@ The rule of decision 0011 only chooses these words. Whether a job starts depends
 - It is refused while a job of the person waits or runs. Those that wait fail by themselves within seconds. So no approval from before is left when the folder is accepted. Every later send needs an approval of the letters that wait then (#178).
 - It also works when the record is gone. The person then starts again from nothing, and every company is written to again. The screen has to say so.
 
-**One older record is put back by the app itself:** the one from right before a mailbox check, when the check has left one that cannot be used. The app itself sends no letter between the two, and it puts nothing back when something else has saved the record in between. [Decision 0016](0016-record-put-back.md) has the rules, and one narrow case that is still open.
+**One older record is put back by the app itself:** the one from right before a mailbox check, when the check has left one that cannot be used. The app itself sends no letter between the two, and it puts nothing back when something else has saved the record in between. [Decision 0016](0016-record-put-back.md) has the rules, and one rare case that the owner has accepted.
 
 **What this does not see.** Both are in the list of what to look at again (#384).
 

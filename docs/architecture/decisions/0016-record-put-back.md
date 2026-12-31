@@ -18,7 +18,7 @@
 
 **After a restart** the app knows less. It has the copy and `state.bak`, and so it knows that the copy is whole and is the record from one save earlier. It does not know which job made the copy, how that check ended, or whether the one save was the check's own. The person's next job does not start then before an admin has said "use what is there" (decision 0012).
 
-**Open: waits for the owner.** One narrow case is not closed. Something else sends one single letter from the same folder during a check and is cut off right after it, what it saved cannot be used either, and the app's own check was cut off too before it saved, or ended with an error that does not tell, or the app was started again in between. The app then takes that save for the one of its own check, and that one letter can go a second time. It is the same when all that the other one saves falls into the few milliseconds between the last look at `state.bak` and the rename. The app cannot take upstream's lock in between. Whether to accept that, or to make it narrower still, is for the owner to say. #386 has it as point 11.
+**One rare case stays, and the owner has accepted it** (31 Dec 2026). A letter can go a second time when all of this comes together: something else sends one single letter from the same folder during a check and is cut off right after it, what it saved cannot be used either, and the app cannot know that its own check saved nothing. That is so when the check was cut off too, when it ended with an error that does not tell, or when the app was started again in between. The app then takes that save for the one of its own check. It is the same when all that the other one saves falls into the few milliseconds between the last look at `state.bak` and the rename, because the app cannot take upstream's lock in between. One running copy of the app, with nothing else on the folder, cannot get there. #386 has it as point 11.
 
 **The owner's rules, and what keeps them.**
 
@@ -78,7 +78,7 @@ If the app itself was cut off in a job, decision 0012 holds as before: the perso
 
 - **Upstream's own copy, `state.bak`.** It is the save before the last one, in a folder that a job can write to, and nobody would know what the last save was. After two saves it can be the unusable one itself. So it only confirms the app's copy, and never takes its place.
 - **Seeing only whether `state.bak` changed during the check.** It always does, and after a restart nobody would know. That it is the same as the copy says more.
-- **Looking for letters in the unusable record.** It would make the open case above narrower: nothing is put back when that record knows of a letter that the copy does not. It needs a second, more lenient reader for records over the limits of the app, and says nothing about a record that is no JSON.
+- **Looking for letters in the unusable record.** It would make the rare case above rarer still: nothing is put back when that record knows of a letter that the copy does not. It needs a second, more lenient reader for records over the limits of the app, and says nothing about a record that is no JSON. The owner decided against it.
 - **Letting an admin decide each time.** Nobody can repair such a record, and the mail would do it again to the next one.
 - **Taking a backup back.** It can lack a letter that went, and decision 0012 is there to prevent just that.
 - **Copying into the person's folder.** Upstream and whatever runs in its sandbox could change the copy.
