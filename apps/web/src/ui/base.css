@@ -1,8 +1,8 @@
 /* Type, spacing, and what every page starts from. */
 
-/* Fonts from our own server, both under the SIL Open Font License. Its text is beside them in
-   public/fonts, so that the build for users has it too. They hold the
-   letters of western Europe. The browser takes others from a font of the system. */
+/* Fonts from our own server, both under the SIL Open Font License. Its text is beside them
+   in public/fonts, so that the build for users has it too. They hold the letters of western Europe. The
+   browser takes others from a font of the system. */
 @font-face {
   font-family: 'Public Sans';
   font-weight: 100 900;
@@ -20,7 +20,6 @@
   --font: 'Public Sans', system-ui, sans-serif;
   /* For the words of letters and replies only. */
   --font-letter: 'Source Serif 4', Georgia, serif;
-  --font-code: ui-monospace, Menlo, Consolas, monospace;
 
   /* In rem, so that they follow the size that somebody has set in the browser. */
   --text-small: 0.875rem;
