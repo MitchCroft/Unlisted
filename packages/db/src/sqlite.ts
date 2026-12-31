@@ -172,8 +172,9 @@ function open(options: SqliteOptions, isSame: CompareCopies): SqliteAppDatabase 
  * again, and keeps what it sets aside during a change in memory. Otherwise it would write the very
  * texts that it overwrites to a temporary file outside the folder of the database.
  *
- * They belong to this connection, like `synchronous`. The deleted data is still there until SQLite moves
- * the change from the log into the file, which it does after about 4 MB of changes and on closing.
+ * They belong to this connection, like `synchronous`. Deleted data is still in the file until SQLite moves
+ * the change from the log into it, which it does after about 4 MB of changes and on closing. The log can
+ * have the data until the next change after that, which begins the log again, or until closing.
  * See docs/architecture/decisions/0013-stored-replies.md.
  */
 const LEAVE_NOTHING_DELETED = {

@@ -58,7 +58,8 @@ The last two differ because nobody wrote a letter with upstream before 2026, so 
 
 | Where                                                                            | For how long                                                                                                                                                                                           |
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The SQLite file and its log (`-wal`)                                             | Until SQLite moves the change from the log into the file. It does that after about 4 MB of changes, and when the app stops in the ordinary way. An app with little to do can take days or weeks (#422) |
+| The SQLite file                                                                  | Until SQLite moves the change from its log into the file. It does that after about 4 MB of changes, and when the app stops in the ordinary way. An app with little to do can take days or weeks (#422) |
+| The log of SQLite (`-wal`)                                                       | Until the next change after that, or until the app stops in the ordinary way. A text is in the log only if it was stored or changed not long before it was deleted                                     |
 | The SQLite file, if the text was deleted by a version that did not overwrite yet | Until the place is used again, or somebody rebuilds the file (`VACUUM`). The app does not do that by itself                                                                                            |
 | The copies that the app makes before an upgrade                                  | Until the app removes them (#384, point 3)                                                                                                                                                             |
 | Postgres                                                                         | It has no setting for this. The text stays in its files until it has cleaned up (`VACUUM`) and written something else to the place, and in its own log, copies and archives                            |
@@ -80,7 +81,7 @@ It was measured with five people who have 1,000 requests and 3,000 replies of 5 
 | Switch the storing off, for 3,000 replies | 43 to 44 | 81 to 105                              |
 | Delete a person                           | 58 to 67 | 119 to 125                             |
 
-An upgrade that builds the table of the replies again, with 141 MB in it, took 1.9 seconds instead of 1.1. For that moment it needed 140 MB more memory, and a log of 282 MB instead of 141 (#384, point 27).
+An upgrade that builds the table of the replies again, with 141 MB in it, took 1.9 seconds instead of 1.1. For that moment it needed 140 MB more memory, and a log of 282 MB instead of 141. Both grow with the table (#384, point 27).
 
 **Consequences.**
 

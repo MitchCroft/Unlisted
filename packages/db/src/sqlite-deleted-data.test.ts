@@ -133,8 +133,9 @@ describe('[retention] deleted data in the files of a SQLite database', () => {
     await withDatabaseFile(async ({ open, filesWith }) => {
       const database = await open();
       await seedPeople(database, CONTRACT_PEOPLE);
-      // One change that is much longer than the ones after it, with the marker at its end.
-      const texts = Array.from({ length: 300 }, (_, number) => long(number === 299 ? GONE : KEPT));
+      // One change that is much longer than the ones after it. The marker is behind what those write over,
+      // and still in the first 4 MB, which SQLite would keep with another limit for its log.
+      const texts = Array.from({ length: 300 }, (_, number) => long(number === 60 ? GONE : KEPT));
       await createReplyRepository(database).add(
         ann,
         texts.map((text, number) =>
@@ -142,7 +143,7 @@ describe('[retention] deleted data in the files of a SQLite database', () => {
         ),
       );
       const { db } = database;
-      db.update(replies).set({ text: null }).where(eq(replies.id, 'r299')).run();
+      db.update(replies).set({ text: null }).where(eq(replies.id, 'r60')).run();
       // Until then the text is still there, and only the app does not find it any more.
       expect(await filesWith(GONE)).not.toEqual([]);
 
