@@ -39,4 +39,10 @@ describe('[sign-in-limits] one visitor', () => {
       expect(visitorOf(address)).toBeUndefined();
     },
   );
+
+  it('takes no time for a very long text', () => {
+    for (const part of ['%', ':', '::ffff:', '1.']) {
+      expect(visitorOf(`:${part.repeat(200_000)}\n`)).toBeUndefined();
+    }
+  });
 });

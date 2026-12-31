@@ -14,7 +14,8 @@ export function visitorOf(address: string | undefined): string | undefined {
   const text = address.toLowerCase().replace(/^::ffff:(?=[0-9]+\.)/, '');
   if (!text.includes(':')) return isIpv4(text.split('.')) ? text : undefined;
   // The part after % names an interface of this machine.
-  const groups = readIpv6(text.replace(/%.*$/, ''));
+  const [plain = ''] = text.split('%', 1);
+  const groups = readIpv6(plain);
   if (groups === undefined) return undefined;
   if (groups.slice(0, 6).join(':') === '0:0:0:0:0:65535') {
     return groups
