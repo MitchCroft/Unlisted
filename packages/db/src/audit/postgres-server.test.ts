@@ -1,10 +1,12 @@
 import { cp } from 'node:fs/promises';
 import type { AuditRepository } from '@unlisted/core';
 import { FakeClock, RecordingLogger } from '@unlisted/testing';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor } from '../migrations.js';
 import { connectPostgres, preparePostgres } from '../postgres.js';
+import * as schema from '../schema/postgres.js';
 import { APP, keepFirstMigrations, readJournal, withTempFolder } from '../test-support.js';
 import { START, ann, entry } from './audit-repository-contract.js';
 import { createAuditRepository } from './index.js';
@@ -20,14 +22,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** A new database that is gone afterwards. `open` starts another process on it. */
 async function withServerDatabase(
-  use: (open: (migrationsFolder?: string) => Promise<TestDatabase>) => Promise<void>,
-  isolation = 'read committed',
+  use: (
+    open: (migrationsFolder?: string) => Promise<TestDatabase>,
+    address: string,
+  ) => Promise<void>,
 ): Promise<void> {
   const admin = new pg.Client({ connectionString: serverUrl });
   await admin.connect();
   const name = `unlisted_audit_test_${String(process.pid)}`;
   await admin.query(`CREATE DATABASE ${name}`);
-  await admin.query(`ALTER DATABASE ${name} SET default_transaction_isolation = '${isolation}'`);
   const url = new URL(serverUrl ?? '');
   url.pathname = name;
   const opened: { readonly close: () => Promise<void> }[] = [];
@@ -38,7 +41,7 @@ async function withServerDatabase(
       const backup = (): Promise<void> => Promise.resolve();
       const options = { ...APP, migrationsFolder, backup };
       return (await preparePostgres(connection, options)) as unknown as TestDatabase;
-    });
+    }, url.href);
   } finally {
     await Promise.all(opened.map((connection) => connection.close()));
     await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
@@ -72,30 +75,45 @@ describe.skipIf(serverUrl === undefined)(
       },
     );
 
-    // An operator can choose a stricter level, with which two that remove the same rows would fail.
+    // Each connection of the app asks for the usual level, but a pooler can refuse that
+    // (`postgres-isolation.ts`). Then a stricter one of the server stays, with which two that remove the
+    // same rows would fail. So these connections are made without that question.
     it.each(['read committed', 'repeatable read', 'serializable'])(
       'removes each old entry once when two processes look at the same moment (%s)',
       async (isolation) => {
-        await withServerDatabase(async (open) => {
+        await withServerDatabase(async (open, address) => {
+          await open();
           const clock = new FakeClock(START);
-          const start = async (): Promise<AuditRepository> =>
-            createAuditRepository(await open(), clock);
-          const [one, two] = [await start(), await start()];
-          for (let round = 0; round < 20; round += 1) {
-            for (let day = 0; day < 20; day += 1) {
-              await one.add(entry(`${String(round)}-${String(day)}`));
-              clock.advanceMs(DAY_MS);
+          const options = `-c default_transaction_isolation=${isolation.replace(' ', '\\ ')}`;
+          const pools = [1, 2].map(() => new pg.Pool({ connectionString: address, options }));
+          const [one, two] = pools.map((pool): AuditRepository => {
+            const db = drizzle(pool, { schema });
+            return createAuditRepository({ dialect: 'postgres', db, schema }, clock);
+          });
+          if (one === undefined || two === undefined) throw new Error('Expected two processes');
+          try {
+            for (const pool of pools) {
+              const { rows } = await pool.query('show transaction_isolation');
+              expect(rows).toEqual([{ transaction_isolation: isolation }]);
             }
-            const before = (await one.list(ann)).entries.length;
-            const [byOne, byTwo] = await Promise.all([
-              one.removeOlderThan(7),
-              two.removeOlderThan(7),
-              two.add(entry(`${String(round)}-added`)),
-            ]);
-            expect(byOne + byTwo).toBeGreaterThan(0);
-            expect((await two.list(ann)).entries).toHaveLength(before - byOne - byTwo + 1);
+            for (let round = 0; round < 20; round += 1) {
+              for (let day = 0; day < 20; day += 1) {
+                await one.add(entry(`${String(round)}-${String(day)}`));
+                clock.advanceMs(DAY_MS);
+              }
+              const before = (await one.list(ann)).entries.length;
+              const [byOne, byTwo] = await Promise.all([
+                one.removeOlderThan(7),
+                two.removeOlderThan(7),
+                two.add(entry(`${String(round)}-added`)),
+              ]);
+              expect(byOne + byTwo).toBeGreaterThan(0);
+              expect((await two.list(ann)).entries).toHaveLength(before - byOne - byTwo + 1);
+            }
+          } finally {
+            await Promise.all(pools.map((pool) => pool.end()));
           }
-        }, isolation);
+        });
       },
     );
   },
