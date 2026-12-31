@@ -120,6 +120,8 @@ export function SendFoot(props: {
   readonly hasToTell: boolean;
   /** What is missing before a send is being done. Undefined while nobody knows. */
   readonly isAtWork: boolean | undefined;
+  /** The last work of that kind did not work, and nothing else on the page says so. */
+  readonly hasFailed: boolean;
   readonly onSend: () => void;
   readonly onSee: () => void;
   readonly onTakeOut: () => void;
@@ -129,7 +131,7 @@ export function SendFoot(props: {
   readonly isSettingAside: boolean;
 }): ReactElement {
   const { person, details, list, plan, onSend, onSee, onTakeOut, isTakingOut } = props;
-  const { hasToTell, isAtWork, isSettingAside, onSetAside, reworded } = props;
+  const { hasFailed, hasToTell, isAtWork, isSettingAside, onSetAside, reworded } = props;
   const { aside, firstTime, goes, stay, today } = plan;
   const { id } = person;
   const isOut = stay.length === 0 && aside.length > 0;
@@ -205,10 +207,17 @@ export function SendFoot(props: {
           : list.whyNotSend === 'not-chosen' && isAtWork === true
             ? texts.areTakenOut
             : undefined;
+    const notDone: Partial<Record<WhyNotSend, string>> = {
+      'folder-behind': texts.notPutIn,
+      'not-chosen': texts.notTakenOut,
+    };
+    const failed =
+      hasFailed && isAtWork === false && !isTakingOut ? notDone[list.whyNotSend] : undefined;
     const way = isOwner(person) ? ways[list.whyNotSend] : undefined;
     return (
       <>
         <strong>{whyNot(list.whyNotSend)}</strong>
+        {failed === undefined ? null : <p>{failed}.</p>}
         {more === undefined ? null : <p>{more}</p>}
         {way === undefined ? null : <Buttons>{way}</Buttons>}
         {changed}

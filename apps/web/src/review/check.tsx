@@ -24,7 +24,7 @@ import { versionOnPage } from '../server/based-on.js';
 import { useFollow } from '../server/use-follow.js';
 import { EACH_SECOND, useLookAgain } from '../server/use-look-again.js';
 import { useAnswer, useSaving, useServer, type Again, type Loaded } from '../server/use-server.js';
-import { useWork, type AwaitedWork } from '../server/use-work.js';
+import { endOfWork, useWork, type AwaitedWork, type WorkEnd } from '../server/use-work.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import { longDay, startOfDay } from '../time/dates.js';
 import { useNow } from '../time/use-now.js';
@@ -86,16 +86,19 @@ const without = (aside: Aside, letters: readonly LetterName[]): Aside => {
   return new Map([...aside].filter(([name]) => !names.has(name)));
 };
 
+/** What is told to the removal tool about letters. */
+const TELLING: AwaitedWork = { kinds: ['act'], eachCounts: true, isSure: true };
+
 /** What the page waits for before letters can go, unless somebody has to do something first. */
 function awaitedWork(list: LettersToCheck, hasToTell: boolean): AwaitedWork | undefined {
   if (list.whyNotSend === 'folder-behind') {
-    return { kinds: ['update_profile', 'prepare'], isSure: false };
+    return { kinds: ['update_profile', 'prepare'], eachCounts: false, isSure: false };
   }
   // The server begins that by itself after a choice for fewer companies.
-  if (list.whyNotSend === 'not-chosen') return { kinds: ['prepare'], isSure: false };
-  return list.whyNotSend === 'still-telling' && !hasToTell
-    ? { kinds: ['act'], isSure: true }
-    : undefined;
+  if (list.whyNotSend === 'not-chosen') {
+    return { kinds: ['prepare'], eachCounts: false, isSure: false };
+  }
+  return list.whyNotSend === 'still-telling' && !hasToTell ? TELLING : undefined;
 }
 
 const undoneIn = (letters: readonly WaitingLetterAnswer[]): ReadonlySet<string> =>
@@ -349,7 +352,10 @@ function Whole(props: {
 
   const hasToTell = ended !== undefined && ended.toTell.length > 0;
   const awaited = awaitedWork(list, hasToTell);
-  const isAtWork = useWork(personId, awaited, async () => {
+  /** How the work ended that the page waited for last. Undefined when nobody knows. */
+  const [workEnd, setWorkEnd] = useState<WorkEnd>();
+  const isAtWork = useWork(personId, awaited, async (end) => {
+    setWorkEnd(end);
     setSeen((before) => before ?? new Set(list.letters.map(identityOf)));
     await reload();
   });
@@ -361,7 +367,11 @@ function Whole(props: {
   if (isWaiting !== (before !== undefined)) {
     setBefore(isWaiting ? told.times : undefined);
     const isToldAlready = isBusy || nothing !== undefined || before !== told.times;
-    if (!isWaiting && list.whyNotSend === undefined && !isToldAlready) say(texts.isDoneNow);
+    if (isWaiting) setWorkEnd(undefined);
+    else if (list.whyNotSend === undefined && !isToldAlready) {
+      if (workEnd === 'done') say(texts.isDoneNow);
+      if (workEnd === 'failed') say(texts.notAllDone);
+    }
   }
 
   /** Sends exactly what was on the page, with the values that came with it. */
@@ -442,6 +452,11 @@ function Whole(props: {
         }
       }
       await Promise.all([again.letters(), again.sending()]);
+      if (error?.reason === 'still-telling') {
+        // It can be over by now, and then the page never waits for it.
+        const now = await server.send(ROUTES.runs, { params: { personId } });
+        setWorkEnd(now.ok ? endOfWork(now.answer.runs, TELLING) : undefined);
+      }
       setAsking(undefined);
       setNothing({ why: 'refused', no: sent, title: texts.nothingSent });
       return undefined;
@@ -523,6 +538,7 @@ function Whole(props: {
         isReworded={isReworded}
         seen={seen}
         isWaiting={isWaiting}
+        workEnd={workEnd}
         again={lookAgain}
       />
       <NotSetAside
@@ -667,6 +683,7 @@ function Whole(props: {
             reworded={isReworded.size}
             hasToTell={hasToTell}
             isAtWork={isAtWork}
+            hasFailed={workEnd === 'failed' && nothing === undefined}
             onSend={() => {
               setWords();
               setNothing(undefined);
@@ -862,14 +879,23 @@ function NothingSent(props: {
   readonly seen: ReadonlySet<string> | undefined;
   /** The page looks by itself whether something is done. */
   readonly isWaiting: boolean;
+  readonly workEnd: WorkEnd | undefined;
   readonly again: () => Promise<void>;
 }): ReactElement | null {
-  const { nothing, letters, isAside, isReworded, seen, isWaiting, again } = props;
+  const { nothing, letters, isAside, isReworded, seen, isWaiting, workEnd, again } = props;
   if (nothing === undefined) return null;
   if (nothing.why === 'refused' && nothing.no.error?.reason === 'still-telling') {
     return (
       <Note kind="error" title={nothing.title}>
-        <p>{isWaiting ? texts.stillNoting : texts.hasNoted}</p>
+        <p>
+          {isWaiting
+            ? texts.stillNoting
+            : workEnd === undefined
+              ? texts.thenAgain
+              : workEnd === 'failed'
+                ? texts.notAllDone
+                : texts.hasNoted}
+        </p>
       </Note>
     );
   }

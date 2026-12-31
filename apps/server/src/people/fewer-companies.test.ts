@@ -25,9 +25,9 @@ const choose = async (it: World, body: object, who = owner) => {
   expect(await it.people.find(ZOE)).toMatchObject(body);
   return response;
 };
-const addJob = (it: World, id: string, kind: JobKind) =>
+const addJob = (it: World, id: string, kind: JobKind, createdAt = at(1)) =>
   it.jobRepository.add({
-    ...{ id, personId: ZOE, kind, arguments: {}, requestedBy: owner.accountId, createdAt: at(1) },
+    ...{ id, personId: ZOE, kind, arguments: {}, requestedBy: owner.accountId, createdAt },
   } as unknown as NewJob);
 
 describe('[review-approve] [manual-send] after somebody chose fewer companies', () => {
@@ -66,14 +66,14 @@ describe('[review-approve] [manual-send] after somebody chose fewer companies', 
       const why = async () => (await page(it)).whyNotSend;
       expect(await why()).toBe('not-chosen');
       // Another kind of job takes nothing out.
-      await addJob(it, 'job-other', 'read_replies');
+      await addJob(it, 'job-other', 'read_replies', it.clock.now());
       await finish(it, await begin(it));
       expect(await why()).toBe('not-chosen');
       expect((await it.ask(owner, 'POST', url('/not-chosen'))).statusCode).toBe(200);
       await finish(it, await begin(it), failure);
       expect(await why()).toBe('not-chosen');
       // One that also writes letters takes out as well, once it is done.
-      await addJob(it, 'job-later', 'prepare');
+      await addJob(it, 'job-later', 'prepare', it.clock.now());
       const later = await begin(it);
       expect(await why()).toBe('not-chosen');
       await finish(it, later);

@@ -63,6 +63,7 @@ export type WhyNotSend =
    *
    * Also while the job that takes them out is open, such as right after somebody chose fewer companies. Then
    * `takeOutNotChosen` answers with that job, or with the one that waits behind it.
+   * And after that job failed, until a later `prepare` is done.
    *
    * The app cannot say which letters these are, and otherwise learns only from a send that there are any.
    */

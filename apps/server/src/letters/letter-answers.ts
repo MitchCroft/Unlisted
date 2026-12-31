@@ -49,7 +49,6 @@ import { DamageReports } from '../requests/damage-reports.js';
 import type { HoldOf } from '../requests/request-answers.js';
 import { timelineOf } from '../requests/timeline.js';
 import { lastSend, type LastSend } from './last-send.js';
-import { isOpen } from '../requests/run-answer.js';
 import { onlyTakesOut } from './letter-decisions.js';
 import { waitingLetterAnswer } from './waiting-letter.js';
 
@@ -234,7 +233,11 @@ export class LetterAnswers {
     if (stored.damaged.waiting.length > 0) return 'unreadable';
     const inFolder = await this.parts.folderDetails.versionIn(person.id);
     if (stored.waiting.length > 0 && inFolder !== person.profileVersion) return 'folder-behind';
-    if (jobs.some((job) => isOpen(job) && onlyTakesOut(job))) return 'not-chosen';
+    // The newest first. One that failed or was cut off has taken nothing out, as far as anybody knows.
+    const takingOut = jobs.find(
+      (job) => job.kind === 'prepare' && (job.state === 'done' || onlyTakesOut(job)),
+    );
+    if (takingOut !== undefined && takingOut.state !== 'done') return 'not-chosen';
     const ended = last.sending === 'unreadable' ? undefined : last.sending?.ended;
     if (ended?.stopped !== 'not-chosen') return undefined;
     const isTakenOut = jobs.some(
