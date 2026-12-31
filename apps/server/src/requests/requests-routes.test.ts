@@ -680,6 +680,40 @@ describe('[dashboard] replies that are damaged', () => {
     expect(await one(it, 'a')).toMatchObject({ toDo: 'reply-damaged', damagedReplies: 1 });
     expect(await one(it, 'b')).toMatchObject({ toDo: 'read-reply', damagedReplies: 0 });
   });
+
+  it('hide nothing else that waits, and are still counted, with one number everywhere', async () => {
+    const it = await ready();
+    const names = ['a', 'b', 'c', 'd'] as const;
+    await store(it, {
+      changed: [
+        request('a', { state: 'refused' }),
+        request('b', { state: 'refused' }),
+        request('c', { state: 'made_up' }),
+        request('d'),
+      ],
+      waiting: [waits('a', { kind: 'final-notice' })],
+    });
+    // The last one belongs to a request that is not there.
+    for (const name of [...names, 'e']) {
+      await addReply(it, name, 'unclear');
+      it.replies.damage(asReplyId(`reply-${name}`));
+    }
+    const whole = await overview(it);
+    expect(whole.toDo.map(({ ref, toDo }) => [ref, toDo])).toEqual([
+      [ref('a'), 'check-letter'],
+      [ref('d'), 'reply-damaged'],
+      [ref('c'), 'look'],
+      [ref('b'), 'complain'],
+    ]);
+    expect(whole).toMatchObject({
+      damagedReplies: 5,
+      counts: { needs_you: 1, needs_escalation: 2 },
+      unknown: 1,
+    });
+    for (const name of names) expect((await one(it, name)).damagedReplies, name).toBe(1);
+    const person = await it.ask(owner, 'GET', `/api/people/${ZOE}`);
+    expect(person.json()).toMatchObject({ needsYou: 1 });
+  });
 });
 
 describe('[job-cycle] what the app did for a person', () => {

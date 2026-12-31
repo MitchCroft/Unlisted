@@ -307,11 +307,11 @@ describe('[sent-log] what went', () => {
     const form = went(4, { how: 'form', kind: undefined, to: undefined, subject: undefined });
     await openApp(sentPage, withSent([form, went(2)]));
     expect(heading('1 letter sent')).toBeInTheDocument();
-    expect(main()).toHaveTextContent('And 1 form that you sent yourself.');
+    expect(main()).toHaveTextContent('And 1 form that was filled in.');
     expect(dayRows('20 December 2026')[0]).toBe('Company 4 Form');
     expect(pane().getByRole('heading', { level: 2 })).toHaveTextContent('Form of Company 4');
     expect(main()).toHaveTextContent(
-      'You filled in their form on 20 December. It was not sent by email.',
+      'Their form was filled in on 20 December. It was not sent by email.',
     );
     expect(pane().queryByText('To')).toBeNull();
     expect(main()).not.toHaveTextContent(/emailed/i);
@@ -321,6 +321,19 @@ describe('[sent-log] what went', () => {
     await openApp(sentPage, withSent([went(3, { how: 'not-by-the-app', to: undefined })]));
     expect(main()).toHaveTextContent('Unlisted did not send this one.');
     expect(pane().queryByText('From')).toBeNull();
+  });
+
+  it.each<[string, Parameters<typeof went>[1]]>([
+    ['a form', { how: 'form', kind: undefined, to: undefined }],
+    ['a form without a day', { how: 'form', kind: undefined, to: undefined, at: undefined }],
+    ['a letter that the app did not send', { how: 'not-by-the-app', to: undefined }],
+  ])('tells nobody that they did it themselves: %s', async (_case, more) => {
+    const pretend = withSent([went(1, { text: 'A made-up text.', ...more })]);
+    const zoe = pretend.world.of(ZOE);
+    zoe.person = { ...zoe.person, mayDo: 'view' };
+    await openApp(sentPage, pretend);
+    expect(main()).toHaveTextContent('A made-up text.');
+    expect(main()).not.toHaveTextContent(/\byou(r|rself)?\b/i);
   });
 
   it('keeps two letters of one kind to one company apart', async () => {

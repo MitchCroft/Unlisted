@@ -247,6 +247,16 @@ describe('[dashboard] the history of a request', () => {
     expect(pane()).toHaveTextContent('It may still be in the mailbox.');
   });
 
+  it('says so too where something else is to do', async () => {
+    const more = {
+      waiting: [waitingLetter(6, { kind: 'final-notice', text: 'A made-up notice' })],
+      damagedReplies: 1,
+    };
+    await openApp(address(6), changed(6, more));
+    expect(pane()).toHaveTextContent('A final notice is written');
+    expect(pane()).toHaveTextContent('1 reply is there and cannot be read');
+  });
+
   it.each([
     ['done', 'They say it is done'],
     ['no_record', 'They say they hold nothing'],

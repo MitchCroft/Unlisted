@@ -5,6 +5,7 @@ import {
   type RequestSummary,
   type StatusContext,
   type WaitingNote,
+  type WhatToDo,
 } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import { filtered, lineOf, linesOf, sorted, summaryOf } from './request-lines.js';
@@ -121,8 +122,8 @@ describe('[dashboard] a reply that cannot be read', () => {
   const lineWith = (more: Partial<RequestSummary>, waiting: readonly WaitingNote[] = []) =>
     lineOf(request(more), waiting, [], context, damaged);
 
-  it.each(['sent', 'done', 'refused', 'bounced', 'made_up'])(
-    'keeps the request with the person, whatever else it is: %s',
+  it.each(['sent', 'done', 'bounced'])(
+    'is the thing to do where there would be nothing else: %s',
     (state) => {
       const its = lineWith({ state });
       expect(its.toDo).toBe('reply-damaged');
@@ -135,9 +136,38 @@ describe('[dashboard] a reply that cannot be read', () => {
     },
   );
 
-  it('hides nothing else that there is to do, because nobody can repair it', () => {
-    const waiting = [note({ kind: 'first-letter' })];
-    expect(lineWith({ state: 'draft' }, waiting)).toEqual(line({ state: 'draft' }, waiting));
+  it.each<[string, WhatToDo, Partial<RequestSummary>, readonly WaitingNote[]]>([
+    ['a first letter', 'check-letter', { state: 'draft' }, [note({ kind: 'first-letter' })]],
+    ['a final notice', 'check-letter', { state: 'refused' }, [note({ kind: 'final-notice' })]],
+    [
+      'an answer with details',
+      'details',
+      { state: 'answered', answer: 'queued' },
+      [note({ followUp: 'answer-wants_details' })],
+    ],
+    [
+      'a letter by hand',
+      'send-by-hand',
+      { state: 'draft', byHandOnly: true },
+      [note({ byHandOnly: true })],
+    ],
+    ['a complaint', 'complain', { state: 'refused' }, []],
+    [
+      'a complaint after the reminder',
+      'complain',
+      { reminder: 'sent', remindedAt: daysAgo(15) },
+      [],
+    ],
+    ['an identity question', 'identity', { state: 'id_wall', via: 'form' }, []],
+    ['a form', 'fill-in-form', { state: 'form', via: 'form' }, []],
+    ['an answer that did not go', 'answer-missing', { state: 'answered' }, []],
+    ['a state that nobody knows', 'look', { state: 'made_up' }, []],
+  ])('never hides %s, because nobody can repair it', (_case, toDo, more, waiting) => {
+    expect(lineWith(more, waiting).toDo).toBe(toDo);
+    expect(lineWith(more, waiting)).toEqual(line(more, waiting));
+  });
+
+  it('comes after a reply that can be read', () => {
     const other = lineOf(request(), [], [reply()], context, damaged);
     expect(other.toDo).toBe('read-reply');
   });

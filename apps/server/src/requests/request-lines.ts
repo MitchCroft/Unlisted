@@ -105,16 +105,21 @@ const DAMAGED: ReplyFirst = {
   toDo: 'reply-damaged',
 };
 
-/** What a reply asks of somebody before anything else. */
+/**
+ * Whether the request asks nobody for anything. Only then is a damaged reply the thing to do: nobody can
+ * repair it, so it would hide for good what else there is.
+ */
+export const asksNothing = (status: StatusView): boolean =>
+  status.kind === 'mapped' && status.bucket !== 'needs_you' && status.bucket !== 'needs_escalation';
+
+/** What a reply asks of somebody in place of what the request says. */
 function replyFirst(
   status: StatusView,
   replies: readonly ReplySummary[],
   damaged: readonly Pick<ReplyDamage, 'isRead'>[],
 ): ReplyFirst | undefined {
   if (replies.some(waitsToBeRead)) return TO_READ;
-  // It may stay damaged for good. So it must not hide a letter or a form that waits for the person.
-  const waitsAlready = status.kind === 'mapped' && status.bucket === 'needs_you';
-  return !waitsAlready && damaged.some(({ isRead }) => isRead !== true) ? DAMAGED : undefined;
+  return asksNothing(status) && damaged.some(({ isRead }) => isRead !== true) ? DAMAGED : undefined;
 }
 
 function toDoOf(
@@ -123,14 +128,13 @@ function toDoOf(
   [letter]: readonly WaitingNote[],
 ): WhatToDo | undefined {
   if (status.kind === 'unmapped') return 'look';
-  const { bucket } = status;
-  if (bucket !== 'needs_you' && bucket !== 'needs_escalation') return undefined;
+  if (asksNothing(status)) return undefined;
   if (letter !== undefined) {
     if (letter.byHandOnly) return 'send-by-hand';
     return letter.followUp === 'answer-wants_details' ? 'details' : 'check-letter';
   }
   if (state === 'id_wall') return 'identity';
-  if (bucket === 'needs_escalation') return 'complain';
+  if (status.bucket === 'needs_escalation') return 'complain';
   if (state === 'answered') return 'answer-missing';
   return via === 'form' || state === 'form' || state === 'form_blocked'
     ? 'fill-in-form'
