@@ -34,13 +34,20 @@ const settings = (section?: string) => (
 );
 
 /** A form that keeps what is typed until somebody saves it, and then goes on by itself. */
-function Form(): ReactElement {
+function Form({ title = 'Form' }: { readonly title?: string }): ReactElement {
   const openPage = useContext(OpenPage);
   const [text, setText] = useState('');
   useUnsaved(text !== '');
   return (
     <>
-      {page('Form')}
+      <PageTitle>{title}</PageTitle>
+      <AppLink href="/people/ben">Ben link</AppLink>
+      <AppLink href="/form">Form link</AppLink>
+      <AppLink href="/form/ann">Ann form</AppLink>
+      <AppLink href="/form/ben">Ben form</AppLink>
+      <AppLink href="/letters/two">Second letter</AppLink>
+      {/* Nobody says that this one is not saved. */}
+      <input aria-label="Note" />
       <input
         aria-label="Text"
         value={text}
@@ -69,6 +76,24 @@ const screens: Screen[] = [
     show: ({ person }) => page(`Person ${person ?? ''}`),
   },
   { address: '/form', title: 'Form', show: () => <Form /> },
+  {
+    address: '/form/:person',
+    title: 'Form',
+    show: ({ person }) => <Form title={`Form of ${person ?? ''}`} />,
+  },
+  {
+    address: '/letters/:letter',
+    title: 'Letter',
+    beside: true,
+    show: ({ letter }) => (
+      <Columns
+        list={<PageTitle>Letters</PageTitle>}
+        pane={{ name: 'x', back: { href: '/letters', label: 'x' }, open: true }}
+      >
+        <Form title={`Letter ${letter ?? ''}`} />
+      </Columns>
+    ),
+  },
   { address: '/settings', title: 'Settings', show: () => settings() },
   { address: '/settings/mail', title: 'Mail', beside: true, show: () => settings('Mail') },
   {
@@ -194,12 +219,40 @@ describe('[ui-pages] the page of an address', () => {
     },
   );
 
+  it.each([
+    ['another page of the same screen', '/form/ann', 'Ben form', 'Form of ann'],
+    ['something else beside the same list', '/letters/one', 'Second letter', 'Letter one'],
+  ])(
+    'tells a screen reader of its title after a step back from %s',
+    async (_what, address, link, title) => {
+      start(address);
+      click(link);
+      const heard: string[] = [];
+      const hear = ({ target }: FocusEvent) => {
+        if (target instanceof HTMLElement) heard.push(target.textContent);
+      };
+      document.addEventListener('focusin', hear);
+      await go(-1);
+      document.removeEventListener('focusin', hear);
+      expect(heard).toEqual([title]);
+      expect(screen.getByRole('heading', { name: title })).toHaveFocus();
+    },
+  );
+
+  it('starts anew for another person, with nothing in it of the one before', () => {
+    start('/form/ann');
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'about Ann' } });
+    click('Ben form');
+    expectPage('Form of ben', 'Form', '/form/ben');
+    expect(screen.getByLabelText('Note')).toHaveValue('');
+  });
+
   it('has the focus on its content while it shows no title', () => {
     start('/loading');
     expect(screen.getByTestId('content')).toHaveFocus();
   });
 
-  it('keeps the frame that the next page has too, so that the menu stays as it is', () => {
+  it('keeps the frame and the list while something opens beside it', () => {
     start('/settings');
     const [menu] = screen.getAllByRole('navigation', { name: 'Main' });
     click('Mail link');
@@ -336,6 +389,41 @@ describe('[ui-pages] something that is not saved', () => {
     });
     expect(question()).toBeNull();
     await go(1);
+    expect(screen.getByLabelText('Text')).toHaveValue('');
+  });
+
+  it('is asked about each time somebody goes back, and not only once', async () => {
+    await typeInForm();
+    await go(-1);
+    press('Leave without saving');
+    await waitFor(() => {
+      expectPage('Start', 'Start', '/');
+    });
+    await go(1);
+    type('made-up text');
+    await go(-1);
+    expect(question()).toBeInTheDocument();
+    expectForm();
+  });
+
+  it.each([
+    ['another person', '/form/ann', 'Ben form', 'Form of ben'],
+    ['something else beside the same list', '/letters/one', 'Second letter', 'Letter two'],
+  ])('is never in the form for %s', async (_what, address, link, title) => {
+    start(address);
+    type('made-up text');
+    click(link);
+    press('Leave without saving');
+    expect(screen.getByRole('heading', { name: title })).toHaveFocus();
+    expect(screen.getByLabelText('Text')).toHaveValue('');
+    // The other way round too, with the back button.
+    type('made-up text');
+    await go(-1);
+    press('Leave without saving');
+    await waitFor(() => {
+      expect(window.location.pathname).toBe(address);
+    });
+    expect(question()).toBeNull();
     expect(screen.getByLabelText('Text')).toHaveValue('');
   });
 
