@@ -940,8 +940,12 @@ describe('[send-result] what came of them', () => {
   it('shows the letters as they are when they could not be set aside', async () => {
     const { of } = await ended(refusedLast(3));
     of.cannotAct = true;
+    of.takesLong = true;
     await press('Set all 3 aside…');
     await answer('Set aside 3 letters');
+    await later();
+    // It goes on, and only its end says that it did not work.
+    act(() => of.finishWork?.());
     await later();
     expect(main()).toHaveTextContent('They were not set aside');
     await press('Check the 3 letters that wait');
