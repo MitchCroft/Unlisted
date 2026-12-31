@@ -11,6 +11,7 @@ export * from './fake-reply-repository.js';
 export * from './fake-request-repository.js';
 export * from './fake-timers.js';
 export * from './never-stops.js';
+export * from './people-who-agreed.js';
 export * from './recording-logger.js';
 export * from './recording-runs.js';
 export * from './sequential-id-generator.js';

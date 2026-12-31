@@ -27,6 +27,15 @@ export function doubtfulBounces(tried: readonly Tried[]): readonly Tried[] {
   return runs.filter((run) => hasTakenNone || new Set(run.map(({ to }) => to)).size > 1).flat();
 }
 
+/**
+ * Whether the mail server refused the last two addresses, whatever it took before. That is enough to end
+ * a call in the middle. One alone can be missing.
+ */
+export function hasRefusedTwoInARow(tried: readonly Tried[]): boolean {
+  const last = tried.slice(tried.findLastIndex(({ fate }) => fate !== 'bounced') + 1);
+  return new Set(last.map(({ to }) => to)).size > 1;
+}
+
 /** Whether the next letter would most likely bounce too, and be lost for the same reason. */
 export function isRefusingAddresses(tried: readonly Tried[]): boolean {
   const last = tried.at(-1);

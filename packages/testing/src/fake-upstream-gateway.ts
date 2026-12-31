@@ -6,6 +6,7 @@ import {
   type AddReplyResult,
   type AnswerProgress,
   type BrokerReply,
+  type ChosenCompanies,
   type Clock,
   type FormProblem,
   type JobHold,
@@ -16,6 +17,7 @@ import {
   type PersonFolders,
   type PersonId,
   type PersonProfile,
+  type PersonRepository,
   type PrepareOptions,
   type PrepareResult,
   type ReadRepliesResult,
@@ -42,7 +44,16 @@ export interface FakeBroker {
   readonly form?: string;
   /** Belongs to the small set to start with. */
   readonly peopleSearch?: boolean;
+  /** Sells the contact details of people at work. It is written to only when that is chosen. */
+  readonly workContacts?: boolean;
 }
+
+/** For a test that is not about who gets a letter. */
+export const EVERY_BROKER: PrepareOptions = {
+  brokers: 'all',
+  workContacts: false,
+  mayHaveGone: [],
+};
 
 /**
  * Upstream without upstream: it keeps people, letters and answers in memory. The suite in
@@ -80,7 +91,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
    * Whether the mail server refuses this address. It is asked about the first five before a letter goes,
    * and nothing goes when it refuses all of them, unless the person sends all the same. After that, as with
    * upstream, a letter that it refuses counts as bounced, and a send ends when two addresses in a row are
-   * refused, or the first one is.
+   * refused, or a first letter is before the mail server took any.
    */
   refusesAddress: (to: string) => boolean = () => false;
   /** Whether the mail server says no to the person, whomever they write to. */
@@ -96,10 +107,14 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   private readonly people = new Map<PersonId, FakePerson>();
   private made = 0;
 
-  /** With `folders`, it refuses people without a folder, as the real one does. */
+  /**
+   * With `folders`, it refuses people without a folder, as the real one does. With `consents`, it sends only
+   * while the consent counts that a send began with. Without them, everybody agrees all the time.
+   */
   constructor(
     private readonly folders?: Pick<PersonFolders, 'open'>,
     private readonly clock: Clock = new FakeClock(),
+    private readonly consents?: Pick<PersonRepository, 'find'>,
   ) {}
 
   /** Puts a broker's answer in the person's mailbox. `readReplies` finds it. */
@@ -123,10 +138,22 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   ): Promise<PrepareResult> {
     const person = await this.begin('prepare', personId, stop);
     const profile = profileOf(person);
+    const others = person.requests.filter(
+      (request) => isUnsent(request) && !isChosen(request.broker, what),
+    );
+    const inDoubt = others.filter(({ ref }) => what.mayHaveGone.includes(ref));
+    const takenOut = others.filter((request) => !inDoubt.includes(request));
+    // Upstream can keep one to a seller only as long as it would write to other sellers too.
+    const writesToSellers =
+      what.brokers === 'all' && inDoubt.some(({ broker }) => broker.workContacts);
+    for (const request of takenOut) this.takeOut(person, request);
     const known = new Set(person.requests.map(({ broker }) => broker.key));
     const next = this.brokers.filter(
-      ({ key, peopleSearch = false }) =>
-        !known.has(key) && !person.leftOut.has(key) && (what.brokers === 'all' || peopleSearch),
+      (broker) =>
+        !writesToSellers &&
+        !known.has(broker.key) &&
+        !person.leftOut.has(broker.key) &&
+        isChosen(broker, what),
     );
     const letters = next.filter(({ email }) => email !== undefined).slice(0, what.letters);
     const forms = next.filter(({ email }) => email === undefined).slice(0, what.forms);
@@ -146,7 +173,23 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     }
     const late = person.requests.filter((request) => isLate(request, this.clock.now()));
     for (const request of late) remind(person, request, this.clock.now());
-    return { letters: letters.length, forms: forms.length, reminders: late.length };
+    return {
+      letters: letters.length,
+      forms: forms.length,
+      reminders: late.length,
+      takenOut: takenOut.length,
+      notTakenOut: inDoubt.map(({ ref }) => ref),
+    };
+  }
+
+  /** Upstream takes a broker back by a part of the name, so this one can have to stay left out. */
+  private takeOut(person: FakePerson, request: FakeRequest): void {
+    person.requests.splice(person.requests.indexOf(request), 1);
+    const { key, name } = request.broker;
+    const isInAnother = this.brokers.some(
+      (other) => person.leftOut.has(other.key) && other.name.includes(name),
+    );
+    if (isInAnother) person.leftOut.add(key);
   }
 
   async setAside(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void> {
@@ -257,7 +300,13 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   async sendQueued(
     personId: PersonId,
     _mailbox: MailboxLogin,
-    { approved, acceptFirstLetterWarning, limit = Infinity, sendAllTheSame = false }: SendOptions,
+    {
+      approved,
+      chosen,
+      acceptFirstLetterWarning,
+      limit = Infinity,
+      sendAllTheSame = false,
+    }: SendOptions,
     hold: JobHold,
   ): Promise<SendResult> {
     const person = await this.arrive('sendQueued', personId);
@@ -273,6 +322,8 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       return { ...nothing, stopped: 'interrupted', mayHaveGone: 'none' };
     }
     profileOf(person);
+    const consent = await this.consentOf(personId);
+    if (consent === undefined) return { ...nothing, stopped: 'no-consent', mayHaveGone: 'none' };
     const waiting = waitingFor(person);
     if (!areSameLetters(waiting, approved)) {
       return { ...nothing, stopped: 'letters-changed', mayHaveGone: 'none' };
@@ -280,6 +331,13 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     const first = waiting.filter(
       ({ followUp, byHandOnly }) => followUp === undefined && !byHandOnly,
     );
+    const isWanted = ({ ref }: LetterId): boolean => {
+      const request = requestOf(person, ref);
+      return !isUnsent(request) || isChosen(request.broker, chosen);
+    };
+    if (!first.every(isWanted)) {
+      return { ...nothing, stopped: 'not-chosen', mayHaveGone: 'none' };
+    }
     if (first.length > 0 && !acceptFirstLetterWarning) {
       return { ...nothing, heldForConsent: first.length, mayHaveGone: 'none' };
     }
@@ -307,11 +365,15 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     const [sent, bounced]: [WaitingLetter[], WaitingLetter[]] = [[], []];
     /** Since the last letter that the mail server took. */
     let inARow: WaitingLetter[] = [];
-    const isInDoubt = (): boolean =>
-      inARow.length > 0 && (sent.length === 0 || new Set(inARow.map(({ to }) => to)).size > 1);
+    const isTwoInARow = (): boolean => new Set(inARow.map(({ to }) => to)).size > 1;
+    const isInDoubt = (): boolean => inARow.length > 0 && (sent.length === 0 || isTwoInARow());
+    let hasConsent = true;
     for (const letter of going) {
-      // All follow-ups and the first of the first letters go before anyone can look.
+      if (isTwoInARow()) break;
+      // One alone ends nothing until all follow-ups and the first of the first letters had their turn.
       if (letter.followUp === undefined && letter !== first[0] && isInDoubt()) break;
+      hasConsent = (await this.consentOf(personId)) === consent;
+      if (!hasConsent) break;
       if (this.refusesAddress(letter.to)) {
         bounce(person, letter);
         bounced.push(letter);
@@ -337,6 +399,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       sent: sent.map(idOf),
       bounced: gone(bounced),
       ...(isInDoubt() ? { doubtfulBounces: gone(inARow), stopped: 'addresses-refused' } : {}),
+      ...(hasConsent ? {} : { stopped: 'no-consent' }),
       mayHaveGone: 'none',
     };
   }
@@ -405,6 +468,13 @@ export class FakeUpstreamGateway implements UpstreamGateway {
 
   private async hasEnded(hold: JobHold): Promise<boolean> {
     return (await this.wasStopped(hold.stop)) || !(await hold.confirm());
+  }
+
+  /** Which consent counts now, by the version of the details that it is for. */
+  private async consentOf(personId: PersonId): Promise<number | undefined> {
+    if (this.consents === undefined) return 0;
+    const person = await this.consents.find(personId).catch(() => undefined);
+    return person?.consent?.profileVersion;
   }
 
   private async begin(
@@ -543,6 +613,15 @@ const idOf = ({ ref, followUp }: LetterId): LetterId => ({
 });
 
 const addressOf = ({ movedTo, broker }: FakeRequest): string | undefined => movedTo ?? broker.email;
+
+/** A first letter, or its form, of which nothing went. */
+const isUnsent = ({ state, sentAt }: FakeRequest): boolean =>
+  state === 'draft' && sentAt === undefined;
+
+const isChosen = (
+  { peopleSearch = false, workContacts = false }: FakeBroker,
+  chosen: ChosenCompanies,
+): boolean => (chosen.brokers === 'all' || peopleSearch) && (chosen.workContacts || !workContacts);
 
 const isFormWaiting = ({ state, via }: FakeRequest): boolean =>
   via === 'form' && (state === 'draft' || state === 'form');

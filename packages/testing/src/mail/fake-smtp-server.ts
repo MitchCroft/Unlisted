@@ -77,6 +77,7 @@ class SmtpSession {
   private connection: LineConnection;
   private encrypted: boolean;
   private loggedIn = false;
+  private logins = 0;
   private sender: string | undefined;
   private recipients: string[] = [];
 
@@ -102,6 +103,10 @@ class SmtpSession {
       const [verb = '', ...rest] = line.split(' ');
       if (verb.toUpperCase() === 'QUIT') {
         this.reply(this.options.quitAnswer ?? '221 2.0.0 Bye');
+        this.connection.end();
+        return;
+      }
+      if (verb.toUpperCase() === 'AUTH' && (this.logins += 1) === this.options.hangUpAtLogin) {
         this.connection.end();
         return;
       }

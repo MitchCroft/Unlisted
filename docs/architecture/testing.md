@@ -37,14 +37,21 @@ npm run check                     typecheck, lint, format check and test
 npm run build -w @unlisted/web    build the web app (CI runs this too)
 ```
 
-`npm run check` can pass while CI fails, because CI does more. The `check` job in `.github/workflows/ci.yml` runs these steps in order:
+`npm run check` can pass while CI fails, because CI does more. `.github/workflows/ci.yml` runs these jobs side by side, each on a machine of its own and after an `npm ci`:
 
-1. **Install:** `npm ci`.
-2. **Static checks:** `npm run typecheck`, `npm run lint` and `npm run format:check`.
-3. **Build the web app:** `npm run build -w @unlisted/web`.
-4. **Test on real Postgres:** runs the `postgres-server.test.ts` files of `packages/db` against a real server for each Postgres version the job starts, and fails if any of its tests is skipped. Everywhere else, including step 6, these tests are skipped unless `UNLISTED_TEST_POSTGRES_URL` is set; the header of `packages/db/src/postgres-server.test.ts` shows how to run them.
-5. **Install the pinned upstream release:** the exact file named in `upstream.lock.json`.
-6. **Test without a network:** runs `npm test` with no network and an almost entirely read-only disk (`.github/scripts/without-network.sh`). This includes the live upstream tests, which are skipped on your machine unless `UNLISTED_UPSTREAM_DIR` is set; [../upstream/versioning.md](../upstream/versioning.md) shows how to run them.
+1. **`static`:** `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run build -w @unlisted/web`, and the test that holds what this workflow has to do (`packages/repo-automation/src/ci/ci-workflow.test.ts`). That one runs in the third job too, so `check` sees it fail whichever single job it no longer waits for.
+2. **`postgres`:** runs the `postgres-server.test.ts` files of `packages/db` against a real server for each Postgres version the job starts, and fails if any of its tests is skipped. Everywhere else, including the next job, these tests are skipped unless `UNLISTED_TEST_POSTGRES_URL` is set; the header of `packages/db/src/postgres-server.test.ts` shows how to run them. A test that needs a real server belongs in a file with that name.
+3. **`tests`, in three parts:** installs the pinned upstream release, the exact file named in `upstream.lock.json`. Then each part runs its own files of `npm test` with no network and an almost entirely read-only disk (`.github/scripts/without-network.sh`). This includes the live upstream tests, which are skipped on your machine unless `UNLISTED_UPSTREAM_DIR` is set; [../upstream/versioning.md](../upstream/versioning.md) shows how to run them. How long a live test may take is in one place, `LIVE_TEST_LIMIT_MS` in `packages/upstream-adapter/src/live-upstream.test-helper.ts`. In a normal run on GitHub, none should need more than half of it, because its machines are sometimes twice as slow.
+
+Then **`check`** passes only if every other job did. One that failed, was skipped or was cancelled makes it fail. The rule on `main` asks for this one alone. It appears on GitHub only once the others have ended.
+
+### Which part a test file runs in
+
+`packages/repo-automation/src/ci/test-parts.ts` has a short list of the slow files for each part. Every other file, also a new one, runs in the last part, so there is nothing to do for most tests. A test there holds that each file runs in exactly one part.
+
+- **To run one part here:** `npm test -- --shard=2/3`.
+- **When one part takes much longer than the others,** look in its log for the files that take the most time, and move one to a part that has room. The machine runs several files at once, so a part takes about as long as its files together, divided by that number, but never less than its longest file.
+- **A new test file that takes more than about 15 seconds** gets a place on the list of the part that ends first.
 
 ## Vitest 5 and jest-dom 8
 

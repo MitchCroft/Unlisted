@@ -3,7 +3,8 @@ import { runUpstreamScript, SYSTEM_PYTHON } from '../sandbox/run-script.js';
 import { parseJurisdictionExport, type JurisdictionExport } from './export-format.js';
 
 const PROBE = fileURLToPath(new URL('./probe.py', import.meta.url));
-const TIMEOUT_MS = 170_000;
+/** A little less than LIVE_TEST_LIMIT_MS, so that a live test says what took too long. */
+const TIMEOUT_MS = 290_000;
 
 export interface ProbeResult {
   readonly export: JurisdictionExport;

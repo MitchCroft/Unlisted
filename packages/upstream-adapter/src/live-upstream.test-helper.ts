@@ -1,5 +1,12 @@
 import type { NetworkInterfaceInfo } from 'node:os';
 
+/**
+ * How long one live test may take, or the preparation before some of them. The longest take about two
+ * minutes in a normal run on GitHub, and twice as long when its machine is slow (#452). So a test that
+ * takes more than half of this in a normal run needs less to do, or more time here.
+ */
+export const LIVE_TEST_LIMIT_MS = 300_000;
+
 export interface LiveUpstreamInput {
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly networkInterfaces: Readonly<Record<string, readonly NetworkInterfaceInfo[] | undefined>>;

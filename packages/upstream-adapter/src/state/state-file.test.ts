@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { UpstreamError } from '@unlisted/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DamagedStateError } from './errors.js';
-import { LARGEST_RECORD, readStateFile, readWhole } from './state-file.js';
+import { LARGEST_RECORD, readStateFile, readWhole, stampOf } from './state-file.js';
 
 // A job can write in the person's folder, and a restore can go wrong. So nothing in it is trusted.
 describe('[read-state-defensively] the state file', () => {
@@ -144,4 +144,35 @@ describe('[read-state-defensively] the state file', () => {
       await handle.close();
     }
   }
+});
+
+// `SendWatch` reads the record again only when this changed.
+describe('[failure-contract] the stamp of the state file', () => {
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'unlisted-state-file-'));
+  });
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  /** As upstream does. */
+  const save = (text: string): void => {
+    writeFileSync(join(home, 'state.new'), text);
+    renameSync(join(home, 'state.new'), join(home, 'state.json'));
+  };
+
+  it('is another one after each save, also of a record of the same length', async () => {
+    save('one');
+    const first = await stampOf(home);
+    expect(await stampOf(home)).toBe(first);
+    save('two');
+    expect(await stampOf(home)).not.toBe(first);
+  });
+
+  it('is not there without a file, and says so without the path', async () => {
+    const error: unknown = await stampOf(home).catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ problem: 'disk' });
+    expect(String(error)).not.toContain(home);
+  });
 });

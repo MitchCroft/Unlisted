@@ -111,13 +111,13 @@ describe('[status-mapping] mapStatus', () => {
       'not_sent',
       'needs_you',
       'Answer not sent',
-      'The broker asked for something, and no answer went from here.',
+      'The company asked for something, and no answer went from here.',
     ],
     [
       'unknown',
       'needs_you',
       'Answer may not have gone',
-      'The broker asked for something, and we cannot tell whether an answer went.',
+      'The company asked for something, and we cannot tell whether an answer went.',
     ],
   ] as const)('shows an answered request by what became of the answer: %s', (answer, ...shown) => {
     const [bucket, label, note] = shown;
@@ -243,7 +243,7 @@ describe('[status-mapping] a reminder that waits to be sent', () => {
     ['unknown', 'Answer may not have gone', 'and we cannot tell whether an answer went.'],
   ] as const)('is mentioned beside an answer that is "%s"', (answer, label, end) => {
     const both = { ...queued, upstreamState: 'answered', answer } as const;
-    const note = `The broker asked for something, ${end}`;
+    const note = `The company asked for something, ${end}`;
     const shown = { kind: 'mapped', bucket: 'needs_you', label };
     expect(mapStatus(both)).toEqual({ ...shown, note: `${note} ${REMINDER_NEEDS_YOU}` });
     expect(mapStatus({ ...both, autopilotSendsIt: true })).toEqual({
@@ -288,7 +288,7 @@ describe('[status-mapping] a broker whose letters go by hand only', () => {
         kind: 'mapped',
         bucket: 'needs_you',
         label,
-        note: `The broker asked for something, ${end} ${REMINDER_BY_HAND}`,
+        note: `The company asked for something, ${end} ${REMINDER_BY_HAND}`,
       });
     }
   });
@@ -462,7 +462,7 @@ describe('[status-mapping] a reminder that went', () => {
   ] as const)('asks for the answer first when it is "%s", and says who to complain to', (...is) => {
     const [answer, label, end] = is;
     const unanswered = { ...reminded, upstreamState: 'answered', answer } as const;
-    const note = `The broker asked for something, ${end}`;
+    const note = `The company asked for something, ${end}`;
     const shown = { kind: 'mapped', bucket: 'needs_you', label };
     expect(mapStatus({ ...unanswered, now: later(DAY) })).toEqual({ ...shown, note });
     expect(mapStatus({ ...unanswered, now: over })).toEqual({
@@ -504,11 +504,11 @@ describe('[honest-wording] mapStatus', () => {
   });
 
   it('says so when no reminder will come, and does not claim that all mail stops', () => {
-    expect(note({ reminder: 'none' })).toBe('No reminder will go to this broker.');
+    expect(note({ reminder: 'none' })).toBe('No reminder will go to this company.');
   });
 
   it('does not hide that a reminder went when none will follow it', () => {
-    expect(note({ reminder: 'no_further' })).toBe('No further reminder will go to this broker.');
+    expect(note({ reminder: 'no_further' })).toBe('No further reminder will go to this company.');
   });
 
   it('says so when it cannot tell whether a reminder went', () => {
@@ -592,6 +592,10 @@ describe('[honest-wording] mapStatus', () => {
     for (const { input } of named) {
       expect(input).toMatchObject({ reminder: 'sent', regulator: REGULATOR, now: later(15 * DAY) });
     }
+  });
+
+  it('calls the brokers "companies", as every screen does', () => {
+    expect(shown.filter(({ text }) => /broker/i.test(text))).toEqual([]);
   });
 
   it('never says that a broker holds nothing, only that they say so', () => {
