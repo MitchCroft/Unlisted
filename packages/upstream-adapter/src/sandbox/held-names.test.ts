@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { sandboxedCommand } from './command.js';
+import { onAFreePort } from './free-port.test-helper.js';
 import { runToEnd, type Ended } from './run-to-end.js';
 import { sandboxOnThisMachine } from './sandbox-for-tests.test-helper.js';
 
@@ -30,6 +31,13 @@ async function listen(address: string, port = 0): Promise<{ port: number; visits
   });
   return { port: (server.address() as AddressInfo).port, visits: () => visits };
 }
+
+/** At the same port of both addresses. */
+const listenAtBoth = (): Promise<Record<'checked' | 'real', Awaited<ReturnType<typeof listen>>>> =>
+  onAFreePort(async () => {
+    const checked = await listen(CHECKED);
+    return { checked, real: await listen(REAL, checked.port) };
+  });
 
 /** Runs a script through the launcher, as a job in a folder of its own. */
 function run(
@@ -92,8 +100,7 @@ describe.skipIf(machine === undefined)(
         'socket.create_connection(socket.getaddrinfo(name, port)[0][4]).close()',
       ],
     ])('when it connects by the name %s', async (_, line) => {
-      const checked = await listen(CHECKED);
-      const real = await listen(REAL, checked.port);
+      const { checked, real } = await listenAtBoth();
       await run(attempt(line), [checked.port], serverAt(checked.port));
       expect({ checked: checked.visits(), real: real.visits() }).toEqual({ checked: 1, real: 0 });
     });
@@ -107,8 +114,7 @@ describe.skipIf(machine === undefined)(
       ['the address in the form of IPv6', "socket.create_connection(('::ffff:127.0.0.1', port))"],
       ['a website at that port', "urllib.request.urlopen(f'http://{other}:{port}/')"],
     ])('and is refused when it connects to %s', async (_, line) => {
-      const checked = await listen(CHECKED);
-      const real = await listen(REAL, checked.port);
+      const { checked, real } = await listenAtBoth();
       const { output } = await run(attempt(line), [checked.port], serverAt(checked.port));
       expect(output).not.toBe('done\n');
       expect({ checked: checked.visits(), real: real.visits() }).toEqual({ checked: 0, real: 0 });
@@ -140,9 +146,9 @@ describe.skipIf(machine === undefined)(
     });
 
     it('for sending and for reading, each at its own port', async () => {
-      const [sending, reading] = [await listen(CHECKED), await listen(REAL)];
-      // The address that was checked for reading, at the port for sending.
-      const wrong = await listen(REAL, sending.port);
+      // The second is the address that was checked for reading, at the port for sending.
+      const { checked: sending, real: wrong } = await listenAtBoth();
+      const reading = await listen(REAL);
       const outputs: string[] = [];
       for (const line of [
         'socket.create_connection((name, port)).close()',

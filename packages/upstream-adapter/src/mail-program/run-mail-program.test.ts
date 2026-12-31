@@ -24,6 +24,7 @@ import { ANOTHER_NAME, reachableAtAnotherName } from '../mail-check/another-name
 import { SubprocessMailCheck } from '../mail-check/index.js';
 import { LOOPBACK, mailServersOnLoopback } from '../mail-servers.test-helper.js';
 import { SubprocessReplyTextReader } from '../reply-text/index.js';
+import { onAFreePort } from '../sandbox/free-port.test-helper.js';
 import { sandboxOnThisMachine } from '../sandbox/sandbox-for-tests.test-helper.js';
 import type { MailProgramParts } from './run-mail-program.js';
 
@@ -214,8 +215,10 @@ describe.skipIf(!machine?.landlock).each(JOBS)(
       mkdirSync(temporaryFolder);
       mkdirSync(packageFolder);
       // For this machine, the name is the address where the other one waits.
-      const port = await reachableAtAnotherName(server.port, onTestFinished);
-      const visits = await decoyAt(port);
+      const { port, visits } = await onAFreePort(async () => {
+        const free = await reachableAtAnotherName(server.port, onTestFinished);
+        return { port: free, visits: await decoyAt(free) };
+      });
       const logger = new RecordingLogger();
       const answer = await job.start(
         {
