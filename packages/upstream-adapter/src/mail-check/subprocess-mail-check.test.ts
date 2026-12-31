@@ -10,6 +10,7 @@ import {
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { TLSSocket } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { Secret, type MailboxLogin, type MailCheckAnswer } from '@unlisted/core';
 import {
@@ -286,6 +287,69 @@ describe.skipIf(!machine?.landlock)(
       expect(answer).toMatchObject({ problem: 'wrong-password', code });
       expect(talkOf(server).filter((line) => line.startsWith('MAIL'))).toEqual([]);
       expect(talkOf(server).slice(-2)).toEqual(['QUIT', '(left)']);
+    });
+
+    const WRONG = 'synthetic-marker-wrong-password';
+    const askWith = (server: FakeSmtpServer | number, security: 'ssl' | 'starttls') => {
+      const mailbox = mailboxAt(typeof server === 'number' ? server : server.port, security);
+      const question = { from: FROM, to: TO };
+      return mailCheck().ask({ ...mailbox, password: new Secret(WRONG) }, question, NEVER_STOPS);
+    };
+    const triesAt = (server: FakeSmtpServer): string[] =>
+      talkOf(server).flatMap((line) => (/^AUTH (\S+)/.exec(line) ?? []).slice(1));
+    const HUNG_UP = {
+      problem: 'server-unreachable',
+      reason: 'the mail server hung up during the sign-in, most likely because of a wrong password',
+    };
+
+    it.each(['starttls', 'ssl'] as const)(
+      'refuses the password, and hangs up at the second way to sign in, with %s',
+      async (security) => {
+        const server = await serverWith({ security, hangUpAtLogin: 2 });
+        const answer = await askWith(server, security);
+        expect(answer).toMatchObject({ problem: 'wrong-password', code: 535, refused: [] });
+        expect(JSON.stringify(answer)).not.toContain('synthetic');
+        // Each way once: more wrong passwords can lock an account.
+        expect(triesAt(server)).toEqual(['PLAIN', 'LOGIN']);
+        expect(talkOf(server).filter((line) => line === '(connected)')).toHaveLength(1);
+      },
+    );
+
+    it.each(['starttls', 'ssl'] as const)(
+      'hangs up when it gets a wrong password, without a refusal, with %s',
+      async (security) => {
+        const server = await serverWith({ security, hangUpAtLogin: 1 });
+        const answer = await askWith(server, security);
+        expect(answer).toMatchObject(HUNG_UP);
+        expect(JSON.stringify(answer)).not.toContain('synthetic');
+        expect(triesAt(server)).toEqual(['PLAIN']);
+        expect(talkOf(server).filter((line) => line === '(connected)')).toHaveLength(1);
+      },
+    );
+
+    it('hangs up before it gets the password, which is then not blamed', async () => {
+      const { certificatePem, privateKeyPem } = createSelfSignedCertificate();
+      writeFileSync(certificates, certificatePem);
+      const heard: string[] = [];
+      const port = await rawServer((socket) => {
+        const encrypted = new TLSSocket(socket, {
+          isServer: true,
+          cert: certificatePem,
+          key: privateKeyPem,
+        });
+        encrypted.on('error', () => undefined);
+        encrypted.write('220 marker\r\n');
+        encrypted.on('data', (data: Buffer) => {
+          heard.push(String(data));
+          encrypted.end();
+        });
+      });
+      const answer = await askWith(port, 'ssl');
+      expect(heard).toEqual(['ehlo localhost\r\n']);
+      expect(answer).toMatchObject({
+        problem: 'server-unreachable',
+        reason: 'the connection to the mail server was lost',
+      });
     });
 
     it('does not take the login for now', async () => {
