@@ -76,6 +76,9 @@ export const PROBLEM_CODES = {
   'START-23': 'With weaker protection, a job could read a file that holds a secret',
   'START-24': 'The start is still waiting for Postgres',
 
+  // What the app keeps about the requests of a person, in their folder.
+  'RECORD-01': 'Mail in the mailbox made the record of the requests unusable',
+
   // The saved passwords and tokens, and the key that protects them.
   'KEY-01': 'A saved password or token does not open with this SECRET_KEY',
 

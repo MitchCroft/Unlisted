@@ -107,6 +107,9 @@ export interface UpstreamGateway {
   /**
    * Reads the mailbox, classifies replies, writes answers and notices. Sends nothing. Throws only when
    * the mailbox was not opened.
+   *
+   * Whoever calls this never repeats it by itself after it stopped. Until a check got to the end again,
+   * they also let no reminder and no final notice be written or sent: the company may have answered.
    */
   readReplies(personId: PersonId, mailbox: MailboxLogin, hold: JobHold): Promise<ReadRepliesResult>;
   /** Everything upstream has recorded about the person. Reads a file, and runs nothing. */
@@ -567,6 +570,13 @@ export type MailProblem =
   | 'disk-full'
   /** What waits is not what the person agreed to. Nothing more was tried. */
   | 'letters-changed'
+  /**
+   * After the mailbox check nobody could use the person's record any more, for example because the mail
+   * in it made the record too large. So the person has the record from before the check again, exactly as
+   * it was, and nothing counts as read. The next check reads the same mail, and most likely ends the same
+   * way until somebody moves mail out of the mailbox. No letter went.
+   */
+  | 'record-put-back'
   /**
    * The person has no consent that counts, or not the one that the send began with, or nobody can tell. No
    * other letter went after that was found. What had not gone still waits. It must not go by itself once the

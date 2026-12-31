@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -78,6 +78,8 @@ export class ScriptedUpstream {
   folderProblem: PersonFolderError | undefined;
   /** The person's folder. */
   readonly home: string;
+  /** The folder that it is in, as those of all people are. */
+  readonly peopleDirectory: string;
   readonly gateway: SubprocessUpstreamGateway;
   readonly parts: GatewayParts;
   private readonly file: string;
@@ -93,9 +95,11 @@ export class ScriptedUpstream {
     private readonly tools: Readonly<Record<string, Answers>> = {},
     runs: UpstreamRuns = new RecordingRuns(),
   ) {
-    const home = (this.home = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-scripted-'))));
+    this.peopleDirectory = realpathSync(mkdtempSync(join(tmpdir(), 'unlisted-scripted-')));
+    const home = (this.home = join(this.peopleDirectory, person));
+    mkdirSync(home, { mode: 0o700 });
     cleanUp(() => {
-      rmSync(home, { recursive: true });
+      rmSync(this.peopleDirectory, { recursive: true });
     });
     this.file = join(home, 'state.json');
     writeFileSync(this.file, fixtureText('v1228'));

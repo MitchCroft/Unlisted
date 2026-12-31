@@ -37,10 +37,10 @@ describe('[onboarding] details that are complete', () => {
   });
 
   it('hold nothing for a field that was left empty', () => {
-    const empty = { otherEmails: [], replyOnly: false, city: ' ', region: '' };
+    const empty = { otherEmails: [], replyOnly: false, region: ' ' };
     const profile = accepted({ ...BEN, ...empty });
     expect(profile).toEqual(BEN);
-    expect(Object.keys(profile).sort()).toEqual(['country', 'email', 'name', 'place']);
+    expect(Object.keys(profile).sort()).toEqual(['city', 'country', 'email', 'name', 'place']);
   });
 
   it.each([
@@ -48,7 +48,7 @@ describe('[onboarding] details that are complete', () => {
     ['an empty braille pattern', '\u2800'],
     ['several of them, with spaces', ' \u2800 \u200b\u3164\u2800\ufe0f '],
   ])('hold nothing for a field in which there is nothing to read: %s', (_what, blank) => {
-    expect(accepted({ ...BEN, city: blank, region: blank })).toEqual(BEN);
+    expect(accepted({ ...BEN, region: blank })).toEqual(BEN);
     // The place decides which law the letters use, and they state the country.
     for (const place of ['uk', 'other']) {
       expect(check({ ...BEN, place, country: blank })).toEqual(
@@ -58,6 +58,7 @@ describe('[onboarding] details that are complete', () => {
     }
     expect(refused({ ...BEN, name: blank })).toEqual(['name']);
     expect(refused({ ...BEN, email: blank })).toEqual(['email']);
+    expect(refused({ ...BEN, city: blank })).toEqual(['city']);
   });
 
   it('keep every character of a field in which there is something to read', () => {
@@ -114,6 +115,7 @@ describe('[onboarding] details that upstream or a broker could not use', () => {
     ['a hidden character in the city', { city: 'marker\u0007' }, 'city'],
     ['half a character in the region', { region: 'marker\ud83d' }, 'region'],
     ['a city that is no text', { city: ['marker'] }, 'city'],
+    ['no city, which letters state', { city: undefined }, 'city'],
     ['a place that is not on the list', { place: 'marker' }, 'place'],
     ['no place', { place: undefined }, 'place'],
     ['no country, which letters state', { country: undefined }, 'country'],

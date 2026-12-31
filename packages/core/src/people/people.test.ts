@@ -466,6 +466,7 @@ describe('[consent] who agreed, to what and for whom', () => {
     const inTexas = {
       name: 'Tex Example',
       email: 'tex@example.org',
+      city: 'Exampleton',
       country: 'United States',
       place: 'us_other',
     };
@@ -1315,5 +1316,81 @@ describe('[people] a person whose record cannot be read', () => {
     expect(await people.find(owner, zoe.id)).toMatchObject({ ok: true });
     expect(await people.listConsents(owner, zoe.id)).toEqual(unreadable);
     expect(logger.entries).toMatchObject([{ fields: { column: 'consent.given_at' } }]);
+  });
+});
+
+describe('[onboarding] a person without a town or city', () => {
+  const { city: _, ...withoutTown } = BEN;
+  const refused = {
+    ok: false,
+    reason: 'invalid',
+    problems: [
+      {
+        field: 'city',
+        message: 'Town or city: Enter your town or city. The letters state it.',
+      },
+    ],
+  };
+
+  /** Saved before the town was needed. */
+  async function worldWithBen(): Promise<World & { readonly ben: Person }> {
+    const made = await world();
+    const { people, repository, folders } = made;
+    const id = asPersonId('0c6d3b1e-5f0a-4b7e-9d53-000000000077');
+    await repository.add({
+      id,
+      owner: owner.accountId,
+      displayName: 'Ben',
+      startingSet: 'people-search',
+      workContacts: false,
+      reviewMode: 'every_batch',
+      profile: withoutTown,
+      consent: undefined,
+    });
+    await folders.create(id);
+    return { ...made, ben: personOf(await people.find(owner, id)) };
+  }
+
+  it('cannot be added', async () => {
+    const { people, repository } = await world();
+    expect(await people.add(owner, { profile: withoutTown, consent: SELF })).toEqual(refused);
+    expect(await repository.listFor(owner.accountId)).toEqual({ ids: [], leftOut: [] });
+  });
+
+  it('stays usable when they are there already: consent and settings need no town', async () => {
+    const { people, ben } = await worldWithBen();
+    expect(ben.profile).toEqual(withoutTown);
+    expect(await people.list(owner)).toEqual({ people: [ben], unreadable: [] });
+    const agreed = await people.giveConsent(owner, ben.id, { basedOn: 1, ...SELF });
+    expect(personOf(agreed).consent).toMatchObject({ profileVersion: 1 });
+    const renamed = await people.changeSettings(owner, ben.id, { displayName: 'Dad' });
+    expect(personOf(renamed)).toMatchObject({ displayName: 'Dad', profile: withoutTown });
+    expect(personOf(renamed).consent).toEqual(personOf(agreed).consent);
+  });
+
+  it('is asked for it the next time that somebody saves the details, and nothing changes until then', async () => {
+    const { people, ben } = await worldWithBen();
+    const renamed = { ...withoutTown, name: 'Ben Newname' };
+    for (const profile of [withoutTown, renamed]) {
+      expect(await people.changeProfile(owner, ben.id, { basedOn: 1, profile })).toEqual(refused);
+    }
+    expect(personOf(await people.find(owner, ben.id))).toEqual(ben);
+    const saved = await people.changeProfile(owner, ben.id, { basedOn: 1, profile: BEN });
+    expect(personOf(saved)).toMatchObject({ profile: BEN, profileVersion: 2 });
+  });
+});
+
+describe('[status-labels] the choice of companies in what a person reads', () => {
+  it('is called as on the screen that they are on', async () => {
+    const { people, zoe } = await worldWithZoe();
+    const wrong = { startingSet: 'marker' } as unknown as SettingsInput;
+    const says = (name: string): object => ({
+      problems: [{ message: `${name}: Choose people-search sites only, or all companies.` }],
+    });
+    const adding = { profile: BEN, ...wrong } as NewPersonInput;
+    expect(await people.add(owner, adding)).toMatchObject(says('Which companies'));
+    expect(await people.changeSettings(owner, zoe.id, wrong)).toMatchObject(
+      says('Who gets a letter'),
+    );
   });
 });

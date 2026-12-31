@@ -156,6 +156,7 @@ describe.each([
         const profile = {
           name: 'Zoe Newname',
           email: 'zoe@example.org',
+          city: 'Leeds',
           country: 'United Kingdom',
         };
         const results: PersonResult[] = [

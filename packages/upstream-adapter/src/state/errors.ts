@@ -6,8 +6,11 @@ import { UpstreamError } from '@unlisted/core';
  * the file, because it holds personal data.
  */
 export class DamagedStateError extends UpstreamError {
-  constructor(problem: string) {
-    super('unreadable-record', `The upstream state file cannot be read: ${problem}`);
+  constructor(
+    /** What is wrong with it. */
+    readonly why: string,
+  ) {
+    super('unreadable-record', `The upstream state file cannot be read: ${why}`);
     this.name = 'DamagedStateError';
   }
 }

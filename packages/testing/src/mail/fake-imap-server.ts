@@ -70,9 +70,18 @@ export class FakeImapServer {
 
   /** Adds a message, as if a reply had just arrived. */
   deliver(folderName: string, message: ImapMessage): void {
-    const folder = findFolder(this.folders, folderName);
-    if (folder === undefined) throw new Error(`No such folder: ${folderName}`);
-    folder.add(message);
+    this.folder(folderName).add(message);
+  }
+
+  /** Takes out every message, as if somebody had moved them. */
+  empty(folderName: string): void {
+    this.folder(folderName).empty();
+  }
+
+  private folder(name: string): ImapFolder {
+    const folder = findFolder(this.folders, name);
+    if (folder === undefined) throw new Error(`No such folder: ${name}`);
+    return folder;
   }
 
   stop(): Promise<void> {
