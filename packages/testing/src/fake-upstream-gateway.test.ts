@@ -56,3 +56,18 @@ describe('[contract-tests] what the fake gateway says of an answer and a reminde
     expect((await gateway.readRecord(person)).waiting).toEqual([]);
   });
 });
+
+describe('[contract-tests] a very long text that is no email address', () => {
+  it('is refused without a noticeable wait', async () => {
+    const gateway = new FakeUpstreamGateway();
+    const text = `!@!.${'!.'.repeat(50_000)}@`;
+    const profile = { name: 'Zoë Example', email: text, place: 'australia' };
+    const from = process.cpuUsage();
+    await expect(gateway.setProfile(person, profile, NEVER_STOPS)).rejects.toMatchObject({
+      problem: 'refused',
+    });
+    // Time on the processor, so that a busy machine makes no difference.
+    const { user, system } = process.cpuUsage(from);
+    expect((user + system) / 1_000).toBeLessThan(500);
+  });
+});
