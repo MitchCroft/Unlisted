@@ -121,6 +121,7 @@ describe('[deployment-web] the built web app', () => {
     // Copied from a letter, with the full stop of the sentence. The app itself says that there is no such page.
     '/people.',
     '/%C3%A4',
+    '/100%25',
   ])('gives the page at the address of a screen, known to it or not: %s', async (url) => {
     const response = await (await start()).inject(url);
     expect(response.statusCode).toBe(200);
@@ -140,6 +141,12 @@ describe('[deployment-web] the built web app', () => {
     '/./api/made-up',
     '/x/../api/made-up',
     '/%2e/api/made-up',
+    '/api;x',
+    '/api;x/made-up',
+    '/api#x',
+    '/api%23x',
+    '/%2561pi/made-up',
+    '/api%252Fmade-up',
   ])('leaves the answer of the API alone: %s', async (path) => {
     const { status, body } = await askExactly(await start(), path);
     expect(status).toBe(404);
@@ -282,11 +289,13 @@ describe('[deployment-web] what a browser keeps', () => {
 
   it('gets the new content after an update', async () => {
     const before = await (await start()).inject('/theme-start.js');
-    await put('dist/theme-start.js', '// made-up new theme');
+    // As long as the old one, so the length alone does not tell them apart.
+    const changed = THEME.replace('theme', 'THEME');
+    await put('dist/theme-start.js', changed);
     const known = { 'if-none-match': String(before.headers.etag) };
     const after = await (await start()).inject({ url: '/theme-start.js', headers: known });
     expect(after.statusCode).toBe(200);
-    expect(after.body).toBe('// made-up new theme');
+    expect(after.body).toBe(changed);
   });
 });
 

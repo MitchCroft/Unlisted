@@ -17,7 +17,12 @@ const POLICY = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-const HEADERS = {
+/**
+ * The headers of every answer, errors included. `Strict-Transport-Security` is left to the reverse proxy
+ * on purpose, because it counts for the whole host name on every port (docs/design.md, Network and
+ * reverse proxy).
+ */
+export const SECURITY_HEADERS = {
   'content-security-policy': POLICY,
   // The browser goes by the type that the server names, and does not guess.
   'x-content-type-options': 'nosniff',
@@ -28,24 +33,15 @@ const HEADERS = {
   'x-frame-options': 'DENY',
 } as const;
 
-/** A year. Only for the app's own name, because it does not know about others below it. */
-const ONLY_HTTPS = { 'strict-transport-security': 'max-age=31536000' } as const;
-
-export type SecurityHeaders = Readonly<Record<string, string>>;
-
-/** The headers of every answer, errors included. The app itself speaks only http, also behind a proxy. */
-export function securityHeaders(baseUrl: string): SecurityHeaders {
-  return baseUrl.startsWith('https:') ? { ...HEADERS, ...ONLY_HTTPS } : HEADERS;
-}
-
 /**
  * Install it before anything that can answer a request. No hook runs for an address that cannot be read,
- * so http/errors.ts adds the headers to those answers. Two have none, and both are a fixed sentence in
- * JSON: to something that is not HTTP, and to a request that comes while the server stops.
+ * so http/errors.ts adds the headers to those answers. Without them is only what never reaches the app:
+ * what Node refuses by itself, such as something that is not HTTP or an address that is too long, and
+ * what comes while the server stops. All of that is fixed text.
  */
-export function installSecurityHeaders(app: FastifyInstance, headers: SecurityHeaders): void {
+export function installSecurityHeaders(app: FastifyInstance): void {
   app.addHook('onRequest', (_request, reply, done) => {
-    reply.headers(headers);
+    reply.headers(SECURITY_HEADERS);
     done();
   });
 }

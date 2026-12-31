@@ -69,13 +69,15 @@ describe('[transport] every answer has the headers that protect a page', () => {
     const response = await appAt('http://localhost:3000').inject(url);
     expect(response.statusCode).toBe(statusCode);
     expect(response.headers).toMatchObject(usual);
-    expect(response.headers).not.toHaveProperty('strict-transport-security');
   });
 
-  it.each(answers)('asks to stay with https when BASE_URL has it: %s', async (_what, url) => {
-    const { headers } = await appAt('https://unlisted.example.org').inject(url);
-    // Only for the name of the app: it does not know about others below it.
-    expect(headers).toMatchObject({ ...usual, 'strict-transport-security': 'max-age=31536000' });
+  // It would count for every service under the same host name, so it is left to the reverse proxy.
+  it.each(answers)('never tells the browser to insist on https: %s', async (_what, url) => {
+    for (const baseUrl of ['http://localhost:3000', 'https://unlisted.example.org']) {
+      const { headers } = await appAt(baseUrl).inject(url);
+      expect(headers).toMatchObject(usual);
+      expect(headers).not.toHaveProperty('strict-transport-security');
+    }
   });
 
   it('also when the browser has the file already', async () => {

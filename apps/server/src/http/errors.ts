@@ -12,7 +12,7 @@ import {
   type Logger,
   type ProblemCode,
 } from '@unlisted/core';
-import type { SecurityHeaders } from './security-headers.js';
+import { SECURITY_HEADERS } from './security-headers.js';
 
 /**
  * Every error reply that the server sends by itself, in words of its own. The text of an error can
@@ -74,8 +74,7 @@ export interface ErrorReplies {
   readonly install: (app: FastifyInstance) => void;
 }
 
-/** `headers` go with every reply that no hook can reach. */
-export function errorReplies(logger: Logger, headers: SecurityHeaders): ErrorReplies {
+export function errorReplies(logger: Logger): ErrorReplies {
   const log = failureLog(logger);
   const answer = (error: unknown, request: FastifyRequest, reply: FastifyReply): void => {
     if (reply.raw.headersSent) {
@@ -86,7 +85,7 @@ export function errorReplies(logger: Logger, headers: SecurityHeaders): ErrorRep
       if (!reply.raw.writableEnded) reply.raw.destroy();
       return;
     }
-    useLastResort(request, reply, log, headers);
+    useLastResort(request, reply, log);
     const statusCode = statusOf(error);
     // Logged first, because sending the reply can throw.
     // Anything below 500 is about the request, not a fault of the server.
@@ -103,8 +102,9 @@ export function errorReplies(logger: Logger, headers: SecurityHeaders): ErrorRep
     );
   };
   return {
+    // No hook runs for these, so the headers are added here.
     beforeRouting: (error, request, reply) => {
-      answer(error, request, reply.headers(headers));
+      answer(error, request, reply.headers(SECURITY_HEADERS));
     },
     afterSending: new FailuresAfterSending(log),
     install: (app) => {
@@ -350,12 +350,7 @@ const ABOUT_THE_ABANDONED_BODY = [
  * first error on, `send` writes a fixed reply past all hooks. The error reply itself is the one call
  * that still goes the normal way.
  */
-function useLastResort(
-  request: FastifyRequest,
-  reply: FastifyReply,
-  log: FailureLog,
-  headers: SecurityHeaders,
-): void {
+function useLastResort(request: FastifyRequest, reply: FastifyReply, log: FailureLog): void {
   const normalSend = reply.send.bind(reply);
   let isErrorReply = true;
   reply.send = (payload?: unknown) => {
@@ -371,7 +366,7 @@ function useLastResort(
       // One of them may be what could not be sent.
       for (const name of raw.getHeaderNames()) raw.removeHeader(name);
       const body = JSON.stringify(failureBody(500, payload, request));
-      raw.writeHead(500, { ...headers, 'content-type': JSON_TYPE }).end(body);
+      raw.writeHead(500, { ...SECURITY_HEADERS, 'content-type': JSON_TYPE }).end(body);
     }
     log.always('An error reply could not be sent as usual', payload, request, reply);
     return reply;

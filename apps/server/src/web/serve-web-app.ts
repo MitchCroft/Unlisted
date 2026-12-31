@@ -35,10 +35,17 @@ function isOfScreen(path: string): boolean {
   if (before !== '' || (parts.length > 1 && parts.includes(''))) return false;
   // Some programs in between take these for a way up, or for a slash.
   if (parts.some((part) => part === undefined || /^\.\.?$|[/\\\p{Cc}]/u.test(part))) return false;
-  return parts[0]?.toLowerCase() !== 'api' && !/\.[a-z0-9]+$/i.test(parts.at(-1) ?? '');
+  return !/^api(?:[;#]|$)/i.test(parts[0] ?? '') && !/\.[a-z0-9]+$/i.test(parts.at(-1) ?? '');
 }
 
+/** Decoded twice, because a program in between may have encoded the address once more. */
 function decoded(part: string): string | undefined {
+  const once = decodedOnce(part);
+  // `/100%25` means `100%`, which cannot be decoded again.
+  return once === undefined ? undefined : (decodedOnce(once) ?? once);
+}
+
+function decodedOnce(part: string): string | undefined {
   try {
     return decodeURIComponent(part);
   } catch {

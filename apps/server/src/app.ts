@@ -3,13 +3,12 @@ import { installVisitorAddress } from './app-visitor-address.js';
 import type { Container } from './compose.js';
 import { installAccessGate } from './http/access/access-gate.js';
 import { errorReplies } from './http/errors.js';
-import { installSecurityHeaders, securityHeaders } from './http/security-headers.js';
+import { installSecurityHeaders } from './http/security-headers.js';
 import { installWebApp } from './web/serve-web-app.js';
 
 /** Builds the HTTP app from an already composed container. It never builds its own dependencies. */
 export function buildApp(container: Container): FastifyInstance {
-  const headers = securityHeaders(container.config.baseUrl);
-  const errors = errorReplies(container.logger, headers);
+  const errors = errorReplies(container.logger);
   const app = Fastify({
     logger: false,
     // Refuse undeclared fields. Fastify's default is to drop them silently and carry on.
@@ -19,7 +18,7 @@ export function buildApp(container: Container): FastifyInstance {
     // `trustProxy` stays off, also behind a proxy: see app-visitor-address.ts.
   });
   errors.install(app);
-  installSecurityHeaders(app, headers);
+  installSecurityHeaders(app);
   installVisitorAddress(app, container);
 
   // Before any route: every route must declare who may use it, or the server does not start.
