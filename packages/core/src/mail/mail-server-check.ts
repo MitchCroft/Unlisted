@@ -110,18 +110,16 @@ export class MailServerCheck {
   }
 
   private async lookUp(name: string, stop: StopSignal | undefined): Promise<Found> {
-    let isSlow = false;
     const limit = new Limit(this.parts.timers, stop);
     try {
       const addresses = await Promise.race([
         this.parts.names.addressesOf(name),
         limit.reached.then((why) => {
           if (why === 'stop') throw toldToStop();
-          isSlow = true;
-          return [];
+          return undefined;
         }),
       ]);
-      if (isSlow) return { refused: 'looking up its name takes too long' };
+      if (addresses === undefined) return { refused: 'looking up its name takes too long' };
       if (addresses.length === 0) return { refused: 'nobody knows its name' };
       if (addresses.length > MOST_ADDRESSES) return { refused: 'its name has too many addresses' };
       return { addresses };
