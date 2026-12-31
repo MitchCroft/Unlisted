@@ -40,7 +40,7 @@ Each press that sends takes one letter to a company that is gone off the list, a
 
 **Limits.** 120 seconds for the whole talk, 64 KB for all that the server says, and after 140 seconds the process is killed.
 
-**What it costs.** One more login for each send. A yes is no promise: a server can refuse the letter itself, or begin to refuse later ([#364](https://github.com/MitchCroft/Unlisted/issues/364)). If companies that come first are really gone, the person has to send several times, as the table above says.
+**What it costs.** One more login for each send. A yes is no promise: a server can refuse the letter itself, or begin to refuse later. Then the send ends after two refusals in a row ([#364](https://github.com/MitchCroft/Unlisted/issues/364)). If companies that come first are really gone, the person has to send several times, as the table above says.
 
 **Not chosen.**
 

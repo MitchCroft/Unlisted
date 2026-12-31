@@ -18,18 +18,27 @@ import { requireRecord } from './decisions-upstream.js';
 import { MailStop, sendingFailure, type MailFailure, type SendingFailure } from './failures.js';
 import type { PersonJob } from './job.js';
 import { beginWithMail, confirm, isToldToStop, MailLog } from './mail-job.js';
-import { doubtfulBounces, isRefusingAddresses, type Tried } from './send-bounces.js';
+import {
+  doubtfulBounces,
+  hasRefusedTwoInARow,
+  isRefusingAddresses,
+  type Tried,
+} from './send-bounces.js';
+import { ConsentOfSend } from './send-consent.js';
 import {
   afterTheLast,
+  callOutcomes,
   endedInRefusals,
   idOf,
   isThrough,
   nameOf,
   outcomes,
+  type CallOutcome,
   type Fate,
   type Outcome,
 } from './send-outcome.js';
 import { trySaving } from './send-room.js';
+import { SendWatch, type SoFar } from './send-watch.js';
 import type { FolderSession } from './watched-calls.js';
 
 /**
@@ -57,6 +66,9 @@ const TIME_LIMIT = { toConnect: 120 * SECOND, forEachLetter: 30 * SECOND } as co
  * What went is told from the record alone. Upstream saves it after each letter, so at most one letter
  * went without a trace: the one it was at when it was cut off, or could not save. Only what waits for the
  * same request as a letter that bounced can go without one too.
+ *
+ * It also ends in the middle of a batch, in the pause between two letters, when the mail server refuses two
+ * addresses in a row or the person's consent ends (`SendWatch`). Nothing is in doubt then.
  */
 export async function sendQueued(
   job: PersonJob,
@@ -101,6 +113,9 @@ class Sending {
   private hasCalled = false;
   /** Set from the call until it is known what became of its letters. A refused call does not set it. */
   private underway: Batch | undefined;
+  /** Of the last call. */
+  private watch: SendWatch | undefined;
+  private readonly consent: ConsentOfSend;
   private isAnyKeptBack = false;
   private heldForConsent = 0;
   private end: Pick<SendResult, 'stopped' | 'mayHaveGone' | 'stoppedAt'> = { mayHaveGone: 'none' };
@@ -111,12 +126,14 @@ class Sending {
     private readonly options: SendOptions & { readonly limit: number },
     private readonly hold: JobHold,
   ) {
+    this.consent = new ConsentOfSend(job.folder.personId, job.people);
     this.log = new MailLog(job.logger, 'Sending mail stopped');
     this.wentOn = new MailLog(job.logger, 'Sending mail went on after an error');
   }
 
   async run(upstream: FolderSession): Promise<void> {
     await requireRecord(this.job);
+    await this.checkConsent();
     this.isAnyKeptBack = isAnyKeptBack(await beginWithMail(upstream, this.hold));
     for (;;) {
       const record = this.leftRecord();
@@ -128,13 +145,11 @@ class Sending {
         return;
       }
       if (!this.hasAsked && !this.options.sendAllTheSame) {
-        await this.checkRoom();
-        await confirm(this.hold);
-        // This can take minutes, so both are looked at again after it.
+        await this.checkMayGoOn();
+        // This can take minutes, so all of it is looked at again after it.
         await this.askMailServer(record.waiting.filter(isSentByUpstream));
       }
-      await this.checkRoom();
-      await confirm(this.hold);
+      await this.checkMayGoOn();
       if (!(await this.send(upstream, batch))) break;
     }
     if (this.isAnyPassedOver()) throw new MailStop(REFUSED_IN_A_ROW);
@@ -172,18 +187,27 @@ class Sending {
   /** Gives whether any letter was tried that was not before. */
   private async send(upstream: FolderSession, batch: Batch): Promise<boolean> {
     const { letters, first } = batch;
-    const answer = await upstream.callTool(
-      'fdb_send',
-      // Upstream takes no 0. Without a first letter in the batch, none waits that it sends.
-      { limit: String(Math.max(1, first)), ...(first > 0 ? { accept_warning: 'yes' } : {}) },
-      {
-        timeoutMs: TIME_LIMIT.toConnect + letters.length * TIME_LIMIT.forEachLetter,
-        onStart: () => {
-          this.hasCalled = true;
-          this.underway = batch;
+    const answer = await upstream
+      .callTool(
+        'fdb_send',
+        // Upstream takes no 0. Without a first letter in the batch, none waits that it sends.
+        { limit: String(Math.max(1, first)), ...(first > 0 ? { accept_warning: 'yes' } : {}) },
+        {
+          timeoutMs: TIME_LIMIT.toConnect + letters.length * TIME_LIMIT.forEachLetter,
+          onStart: () => {
+            this.hasCalled = true;
+            this.underway = batch;
+            this.watch = new SendWatch({
+              home: this.job.folder.home,
+              timers: this.job.timers,
+              consent: this.consent,
+              soFar: (record) => this.soFar(batch, record),
+              interrupt: (why) => upstream.interrupt(why),
+            });
+          },
         },
-      },
-    );
+      )
+      .finally(() => this.watch?.end());
     const after = answer.ok ? this.leftRecord() : this.recordDespite(batch, answer.reason);
     const before = this.fates.size;
     const { isClear } = this.settle(batch, after, answer.ok);
@@ -196,6 +220,17 @@ class Sending {
     this.underway = undefined;
     if (isRefusingAddresses(this.tried)) throw new MailStop(ADDRESSES_REFUSED);
     return this.fates.size > before;
+  }
+
+  /** What the record tells while a call is under way. It notes nothing. */
+  private soFar({ record, letters }: Batch, now: UpstreamRecord): SoFar {
+    const all = callOutcomes(letters, record, now, false);
+    const isRefusing = hasRefusedTwoInARow([...this.tried, ...this.triedIn(all)]);
+    return {
+      told: all.filter(({ fate }) => fate !== undefined).length,
+      isThrough: all.every(({ fate, isInCall }) => fate !== undefined || !isInCall),
+      why: isRefusing ? new MailStop(ADDRESSES_REFUSED) : undefined,
+    };
   }
 
   /**
@@ -263,6 +298,12 @@ class Sending {
     const { isClear, untold } = this.settle(this.underway, after, false);
     if (!isClear) {
       this.end = { stopped, mayHaveGone: 'any' };
+      return;
+    }
+    const between = this.watch?.stoppedBetween;
+    if (between !== undefined && between.fingerprint === after.fingerprint) {
+      // No letter had begun after the last one that has a result.
+      this.end = { stopped, mayHaveGone: 'none' };
       return;
     }
     const waiting = untold.filter(({ waits }) => waits).map(({ letter }) => letter);
@@ -355,6 +396,18 @@ class Sending {
     return { record, letters: waiting.filter((letter) => going.has(letter)), first: count };
   }
 
+  /** Before each call, and before the mail server is asked. */
+  private async checkMayGoOn(): Promise<void> {
+    await this.checkRoom();
+    await confirm(this.hold);
+    await this.checkConsent();
+  }
+
+  private async checkConsent(): Promise<void> {
+    const why = await this.consent.whyNot();
+    if (why !== undefined) throw why;
+  }
+
   private async checkRoom(): Promise<void> {
     try {
       await trySaving(this.job.folder.home);
@@ -395,37 +448,33 @@ class Sending {
     after: UpstreamRecord,
     isFinished: boolean,
   ): { readonly isClear: boolean; readonly untold: readonly Outcome[] } {
-    const batch = new Set(letters.map(nameOf));
-    const all = outcomes(record.waiting, record, after);
-    // Upstream has been through all letters before the last one that it wrote something about.
-    const passed = isFinished ? all.length : all.findLastIndex(({ fate }) => fate !== undefined);
-    const untold: Outcome[] = [];
-    const bounced = new Set(all.filter(({ fate }) => fate === 'bounced').map((o) => o.letter.ref));
+    const all = callOutcomes(letters, record, after, isFinished);
+    this.tried.push(...this.triedIn(all));
     let isClear = true;
-    for (const [at, outcome] of all.entries()) {
-      const { letter, waits } = outcome;
+    for (const { letter, waits, fate, isWithBounced } of all) {
       const name = nameOf(letter);
-      let { fate } = outcome;
       if (!waits) this.gone.add(name);
-      const isWithBounced = fate === undefined && !waits && bounced.has(letter.ref);
-      // When one bounces, upstream takes the others of its request off the queue, and still tries those of
-      // the batch. It has no line for one that the mail server then took.
-      if (isWithBounced && batch.has(name) && at < passed) fate = 'sent';
-      if (fate === undefined && batch.has(name)) untold.push(outcome);
-      // A second refusal says nothing new.
-      if (fate !== undefined && !(fate === 'refused' && this.fates.has(name))) {
-        this.tried.push({ ref: letter.ref, to: letter.to, fate });
-      }
       // Refused for its text, and then taken off the queue because another one of its request bounced.
-      if (fate === 'refused' && !waits && bounced.has(letter.ref)) fate = 'bounced';
-      if (isWithBounced) fate ??= 'bounced';
-      else if (fate === undefined && !waits) isClear = false;
-      if (fate === undefined) continue;
+      const isLost = isWithBounced && (fate === undefined || fate === 'refused');
+      const became = isLost ? 'bounced' : fate;
+      if (became === undefined) {
+        isClear &&= waits;
+        continue;
+      }
       // Last, also when it was refused before.
       this.fates.delete(name);
-      this.fates.set(name, { id: idOf(letter), fate });
+      this.fates.set(name, { id: idOf(letter), fate: became });
     }
-    return { isClear, untold };
+    return { isClear, untold: all.filter(({ fate, isInCall }) => isInCall && fate === undefined) };
+  }
+
+  /** What the mail server said to the letters of one call. A second refusal of the same one says nothing new. */
+  private triedIn(all: readonly CallOutcome[]): readonly Tried[] {
+    return all.flatMap(({ letter, fate }) =>
+      fate === undefined || (fate === 'refused' && this.fates.has(nameOf(letter)))
+        ? []
+        : [{ ref: letter.ref, to: letter.to, fate }],
+    );
   }
 
   private whereItStopped(

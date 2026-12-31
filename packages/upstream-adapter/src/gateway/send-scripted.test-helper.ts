@@ -139,16 +139,19 @@ export function waitsBetweenLetters(
     // No time passed before the first letter, so whoever watches this call waits for the time to pass.
     isWatched ||= timers.count > 0;
     if (!isWatched) return;
-    for (let passed = 0; passed < PAUSE_MS && !scripted.isInterrupted; passed += STEP_MS) {
-      await during(passed);
-      // Without a timer it is looking at this moment.
-      await vi.waitFor(
+    // While it looks, it has no timer.
+    const lookIsDone = (): Promise<void> =>
+      vi.waitFor(
         () => {
-          expect(timers.count > 0 || scripted.isInterrupted).toBe(true);
+          expect(timers.count > 0 || scripted.isGivenUp).toBe(true);
         },
         { interval: 1, timeout: 10_000 },
       );
-      if (!scripted.isInterrupted) await timers.advance(STEP_MS);
+    await lookIsDone();
+    for (let passed = 0; passed < PAUSE_MS && !scripted.isGivenUp; passed += STEP_MS) {
+      await during(passed);
+      await timers.advance(STEP_MS);
+      await lookIsDone();
     }
   };
 }

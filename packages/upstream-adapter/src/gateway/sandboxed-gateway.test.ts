@@ -2,7 +2,14 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asPersonId, type MailboxLogin } from '@unlisted/core';
-import { FakeMailCheck, HELD, RecordingLogger, RecordingRuns } from '@unlisted/testing';
+import {
+  FakeMailCheck,
+  FakeTimers,
+  HELD,
+  peopleWhoAgreed,
+  RecordingLogger,
+  RecordingRuns,
+} from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { UpstreamMcpClient, upstreamMcpCommand, type JobCommand } from '../mcp/index.js';
 import { writeStandIn } from '../mcp/stand-in-upstream.test-helper.js';
@@ -56,6 +63,8 @@ function gatewayWith(command: JobCommand = sandboxed): SubprocessUpstreamGateway
     logger,
     mailCertificates: '/etc/ssl/certs/ca-certificates.crt',
     mailCheck: new FakeMailCheck(),
+    people: peopleWhoAgreed(person),
+    timers: new FakeTimers(),
     runs: new RecordingRuns(),
   });
 }

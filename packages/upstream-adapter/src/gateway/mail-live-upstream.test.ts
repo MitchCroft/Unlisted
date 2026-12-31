@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +12,17 @@ import {
   type SendResult,
   type UpstreamGateway,
 } from '@unlisted/core';
-import { HELD, heldUntil, NEVER_STOPS, RecordingLogger, RecordingRuns } from '@unlisted/testing';
+import {
+  type FakePersonRepository,
+  FakeTimers,
+  HELD,
+  heldUntil,
+  NEVER_STOPS,
+  peopleWhoAgreed,
+  RecordingLogger,
+  RecordingRuns,
+  takeBack,
+} from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, vi, type TestContext } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
@@ -25,6 +35,8 @@ import {
   type Letter,
 } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
+import { REAL_TIMERS } from './real-timers.test-helper.js';
+import { PAUSE_MS } from './send-watch.js';
 
 // Sending and reading mail on the real pinned release, with mail servers on this machine only: what
 // goes wrong there, and what the app then says (docs/research/upstream-findings.md, sections 5 and 7).
@@ -88,6 +100,8 @@ describe
       let fullAfterMail: Installation;
       let fullOnce: Installation;
       let killedAfterReading: Installation;
+      /** Waits as long as it does for everybody. */
+      let atItsPace: Installation;
 
       beforeAll(() => {
         const directory = upstreamDirectory ?? '';
@@ -99,6 +113,7 @@ describe
         fullAfterMail = installUpstream(directory, FAST + diskFullAfter('imaplib.IMAP4', 'login'));
         fullOnce = installUpstream(directory, FAST + diskFullAfter('imaplib.IMAP4', 'login', 1));
         killedAfterReading = installUpstream(directory, KILLED_AFTER_READING);
+        atItsPace = installUpstream(directory);
       });
       afterAll(() => {
         for (const { remove } of [
@@ -107,6 +122,7 @@ describe
           fullAfterMail,
           fullOnce,
           killedAfterReading,
+          atItsPace,
         ]) {
           remove();
         }
@@ -116,6 +132,7 @@ describe
         readonly zoe: Person;
         readonly letters: readonly Letter[];
         readonly gateway: UpstreamGateway;
+        readonly people: FakePersonRepository;
         readonly logger: RecordingLogger;
         readonly send: (mailbox?: MailboxLogin) => Promise<SendResult>;
         /** Without asking the mail server first. For how upstream itself takes the answers of the server. */
@@ -129,9 +146,11 @@ describe
         brokers: readonly Broker[],
         installation = upstream,
       ): Promise<Zoe> {
-        const zoe = await Person.create(upstream, onTestFinished, { brokers });
+        const own = installation === atItsPace ? atItsPace : upstream;
+        const zoe = await Person.create(own, onTestFinished, { brokers });
         const letters = await zoe.writeLetters();
         const logger = new RecordingLogger();
+        const people = peopleWhoAgreed(person);
         const gateway = new SubprocessUpstreamGateway({
           folders: { open: () => Promise.resolve(zoe.home) },
           client: new UpstreamMcpClient({ command: installation.mcp, logger }),
@@ -140,6 +159,9 @@ describe
           logger,
           mailCertificates: zoe.certificates,
           mailCheck: installation.mailCheck(zoe.certificates),
+          people,
+          // With `FAST` there is no pause to stop in, so nobody looks.
+          timers: installation === atItsPace ? REAL_TIMERS : new FakeTimers(),
         });
         const sendWith =
           (more: Partial<SendOptions>) =>
@@ -152,6 +174,7 @@ describe
           zoe,
           letters,
           gateway,
+          people,
           logger,
           send: sendWith({}),
           sendAllTheSame: sendWith({ sendAllTheSame: true }),
@@ -335,41 +358,134 @@ describe
         },
       );
 
+      /** Reminders to that many brokers wait, and nothing else. */
+      async function withReminders(
+        test: TestContext,
+        count: number,
+      ): Promise<Zoe & { readonly ids: readonly LetterId[] }> {
+        const brokers = Array.from({ length: count }, (_, at) =>
+          broker(`Broker-${String(at + 10)}`),
+        );
+        const zoes = await personWith(test, brokers, atItsPace);
+        const { zoe, letters, gateway } = zoes;
+        await zoe.call('fdb_mark_sent', { refs: letters.map(({ ref }) => ref).join(',') });
+        monthPasses(zoe);
+        await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+        const ids = letters.map(({ ref }) => ({
+          ref: asRequestRef(ref),
+          followUp: 'reminder',
+        }));
+        expect((await gateway.readRecord(person)).waiting).toMatchObject(ids);
+        return { ...zoes, ids };
+      }
+
+      // Without a stop in the pause between two letters, this mail server gets each of them, and upstream
+      // never sends those again. An odd answer to the end of the connection hides the interrupt from
+      // upstream, which then ends for that reason.
       it.for([
-        [0, 'every address'],
-        [1, 'every address after the first'],
+        [60, undefined],
+        [5, '421 4.3.2 marker'],
+        [5, '250 2.0.0 marker'],
       ] as const)(
-        '[failure-contract] loses each reminder that is still to come, and one first letter, to a mail server that takes %i and refuses %s',
-        async ([taken], test) => {
-          const brokers = [ALPHA, BRAVO, CHARLIE, broker('Delta'), broker('Echo')];
-          const { zoe, letters, sendAllTheSame, gateway } = await personWith(test, brokers);
-          const reminded = letters.slice(0, 4).map(({ ref }) => ref);
-          await zoe.call('fdb_mark_sent', { refs: reminded.join(',') });
-          monthPasses(zoe);
-          await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+        '[failure-contract] a mail server that takes one letter and then refuses everyone costs two of %i waiting reminders (it ends the connection with "%s")',
+        async ([count, quitAnswer], test) => {
+          const { zoe, ids, gateway, sendAllTheSame, problems, logger } = await withReminders(
+            test,
+            count,
+          );
           await zoe.replaceSmtp({
             recipientAnswer: (_address, number) =>
-              number > taken ? '550 5.7.1 marker: refused by policy' : undefined,
+              number > 1 ? '550 5.7.1 marker: refused by policy' : undefined,
+            ...(quitAnswer === undefined ? {} : { quitAnswer }),
           });
-          const all = [
-            ...reminded.map((ref) => ({ ref, followUp: 'reminder' })),
-            { ref: letters[4]?.ref },
-          ];
-          expect((await gateway.readRecord(person)).waiting).toMatchObject(all);
           expect(await sendAllTheSame()).toEqual({
             ...NOTHING_WENT,
-            sent: all.slice(0, taken),
-            bounced: all.slice(taken),
-            doubtfulBounces: all.slice(taken),
+            sent: ids.slice(0, 1),
+            bounced: ids.slice(1, 3),
+            doubtfulBounces: ids.slice(1, 3),
             stopped: 'addresses-refused',
             mayHaveGone: 'none',
           });
-          // Nothing is left to send when the mail server takes letters again.
-          const { waiting, requests } = await gateway.readRecord(person);
-          expect(waiting).toEqual([]);
-          expect(requests.filter(({ state }) => state === 'bounced')).toHaveLength(5 - taken);
+          expect((await gateway.readRecord(person)).waiting).toMatchObject(ids.slice(3));
+          expect(zoe.delivered).toHaveLength(1);
+          expect(problems()).toMatchObject([
+            { message: 'Sending mail stopped', fields: { failure: 'addresses-refused' } },
+            { fields: { sent: 1, bounced: 2, doubtful: 2, refused: 0 } },
+          ]);
+          expect(logger.contains('marker')).toBe(false);
         },
       );
+
+      it('[consent] a batch ends in the pause after the letter during which the consent was taken back', async (test) => {
+        const { zoe, ids, people, gateway, send, problems } = await withReminders(test, 20);
+        const { waiting } = await gateway.readRecord(person);
+        const sending = send();
+        await vi.waitFor(
+          () => {
+            expect(zoe.delivered).toHaveLength(3);
+          },
+          { timeout: 60_000, interval: 5 },
+        );
+        await takeBack(people, person);
+        const result = await sending;
+        const went = zoe.delivered.length;
+        expect([3, 4]).toContain(went);
+        expect(result).toEqual({
+          ...NOTHING_WENT,
+          sent: ids.slice(0, went),
+          stopped: 'no-consent',
+          mayHaveGone: 'none',
+        });
+        expect((await gateway.readRecord(person)).waiting).toEqual(waiting.slice(went));
+        expect(problems()).toMatchObject([
+          { message: 'Sending mail stopped', fields: { failure: 'no-consent' } },
+        ]);
+      });
+
+      // What `SendWatch` goes by. If a release does otherwise, a stop can hit the middle of a letter.
+      it('[failure-contract] waits two seconds after it has saved a letter, whatever became of that one, before it begins the next', async (test) => {
+        const names = ['Taken', 'Dead', 'Spam', 'Again', 'Last'];
+        const { zoe, letters, logger } = await personWith(test, names.map(broker), atItsPace);
+        const file = join(zoe.home, 'state.json');
+        const told = (): number => {
+          const { requests } = zoe.rawState();
+          return Object.values(requests).filter(
+            (request) => request['state'] !== 'draft' || 'send_refused' in request,
+          ).length;
+        };
+        const stamp = (): bigint => statSync(file, { bigint: true }).ctimeNs;
+        // The last look that found the record as it was before the last save.
+        let savedAfter = -Infinity;
+        let [last, lookedAt] = [stamp(), performance.now()];
+        const looks = setInterval(() => {
+          const [now, found] = [performance.now(), stamp()];
+          if (found !== last) [last, savedAfter] = [found, lookedAt];
+          lookedAt = now;
+        }, 5);
+        test.onTestFinished(() => {
+          clearInterval(looks);
+        });
+        const begun: { readonly told: number; readonly afterMs: number }[] = [];
+        await zoe.replaceSmtp({
+          limitSubjectsContaining: letters[2]?.ref ?? '',
+          limitAnswer: '554 5.7.1 marker looks like spam',
+          // Upstream waits for the answer to this meanwhile.
+          recipientAnswer: (address) => {
+            begun.push({ told: told(), afterMs: performance.now() - savedAfter });
+            return address.includes('dead') ? '550 5.1.1 marker' : undefined;
+          },
+        });
+        const answer = await zoe.call('fdb_send', { accept_warning: 'yes' });
+        expect(answer).toMatchObject({ sent: expect.any(Array) as unknown });
+        // Each one is in the record before the next one begins.
+        expect(begun.map((letter) => letter.told)).toEqual([0, 1, 2, 3, 4]);
+        for (const { afterMs } of begun.slice(1)) {
+          expect(afterMs).toBeGreaterThanOrEqual(PAUSE_MS);
+          expect(afterMs).toBeLessThan(Infinity);
+        }
+        expect(told()).toBe(5);
+        expect(logger.entries).toEqual([]);
+      });
 
       it.for(['421 4.3.2 marker', '502 5.5.2 marker', '250 2.0.0 marker'] as const)(
         '[failure-contract] a mail server that answers the end of the connection with "%s" gets all letters, and that does not hide that it refuses everyone',

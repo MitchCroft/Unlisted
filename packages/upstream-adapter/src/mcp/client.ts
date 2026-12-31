@@ -37,6 +37,12 @@ export interface CallOptions {
 export interface McpSession {
   listTools(options?: CallOptions): Promise<readonly McpTool[]>;
   callTool(name: string, args?: ToolArguments, options?: CallOptions): Promise<ToolResult>;
+  /**
+   * Interrupts upstream in the middle of a call, and ends the session with that. The call fails with `why`,
+   * which the log does not hear of here. Gives whether the interrupt went out. False, with nothing done,
+   * when no call is under way, or when upstream is being stopped already.
+   */
+  interrupt(why: Error): boolean;
 }
 
 export interface UpstreamMcpClientOptions {
@@ -149,6 +155,7 @@ export class UpstreamMcpClient {
           logger.info('Upstream tool finished', { tool: name, ok: result.ok });
           return result;
         },
+        interrupt: (why) => server.interrupt(why),
       });
     } finally {
       await server.close();

@@ -19,8 +19,8 @@ describe('[error-codes] why sending or reading mail stopped', () => {
     expect(new Set(others.map(mailProblemCode)).size).toBe(others.length);
   });
 
-  it('has none of its own when the person only has to try or look again', () => {
-    for (const problem of ['busy', 'letters-changed', 'interrupted'] as const) {
+  it('has none of its own when the person only has to try, look or agree again', () => {
+    for (const problem of ['busy', 'letters-changed', 'no-consent', 'interrupted'] as const) {
       expect(mailProblemCode(problem)).toBe('APP-01');
     }
   });

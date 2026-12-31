@@ -278,20 +278,38 @@ describe('[failure-contract] a stop that misses the pause between two letters', 
     });
   });
 
-  it('says so too when upstream wrote something after the look, or got no interrupt', async () => {
-    const wrote = await reminders(20, refusesAfterOne);
-    wrote.scripted.beforeInterrupt = () => {
-      wrote.scripted.edit((state) => Object.assign(state, { lists: 'another one' }));
+  it('says so too when upstream wrote something after the last look', async () => {
+    const { scripted } = await reminders(20, refusesAfterOne);
+    scripted.beforeInterrupt = () => {
+      scripted.edit((state) => Object.assign(state, { lists: 'another one' }));
     };
-    const deaf = await reminders(20, refusesAfterOne);
-    deaf.scripted.refusesSignals = true;
-    for (const { scripted } of [wrote, deaf]) {
-      expect(await send(scripted)).toMatchObject({
-        stopped: 'addresses-refused',
-        mayHaveGone: 'one',
-        stoppedAt: { followUp: 'reminder' },
-      });
-    }
+    expect(await send(scripted)).toMatchObject({
+      stopped: 'addresses-refused',
+      mayHaveGone: 'one',
+      stoppedAt: { followUp: 'reminder' },
+    });
+  });
+
+  it('tells what upstream did after that when the system did not let the interrupt out', async () => {
+    let mostTried = 21;
+    const { scripted, letters, tried } = await reminders(20, (at) => {
+      // It ends for a reason of its own, in the middle of a letter.
+      if (at === mostTried) throw new UpstreamMcpError('stopped', 'Upstream stopped');
+      return refusesAfterOne(at);
+    });
+    scripted.refusesSignals = true;
+    mostTried = 6;
+    const ids = letters.map(idOf);
+    expect(await send(scripted)).toEqual({
+      ...NOTHING_WENT,
+      sent: ids.slice(0, 1),
+      bounced: ids.slice(1, 5),
+      doubtfulBounces: ids.slice(1, 5),
+      stopped: 'addresses-refused',
+      mayHaveGone: 'one',
+      stoppedAt: ids[5],
+    });
+    expect(tried).toHaveLength(6);
   });
 
   it('is not taken for a pause when the record changes without a letter', async () => {
@@ -328,7 +346,7 @@ describe('[failure-contract] a stop that misses the pause between two letters', 
 });
 
 describe('[consent] a consent that ends while letters go out', () => {
-  const REASON = 'the person has no consent any more, or not the one that this send began with';
+  const REASON = 'the person has no consent, or not the one that this send began with';
 
   it('ends the send in the pause after the third of 20 reminders, and nothing may have gone', async () => {
     const { scripted, letters, tried } = await reminders(

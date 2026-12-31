@@ -64,6 +64,8 @@ export class ScriptedUpstream {
   betweenLetters: (() => Promise<void>) | undefined;
   /** Upstream got an interrupt from the app during the last call. */
   isInterrupted = false;
+  /** The app gave up the last call, whether or not upstream heard of it. */
+  isGivenUp = false;
   /** Right before an interrupt goes out. */
   beforeInterrupt: () => void = () => undefined;
   /** The system lets the app send no signal to upstream. */
@@ -105,7 +107,7 @@ export class ScriptedUpstream {
             return await work({
               listTools: () => Promise.resolve([]),
               callTool: async (tool, args, options) => {
-                this.isInterrupted = false;
+                this.isInterrupted = this.isGivenUp = false;
                 const answer = (async () => this.answer(tool, args, options))();
                 ended = answer.catch(() => undefined);
                 const interrupted = new Promise<never>((_resolve, reject) => (cutOff = reject));
@@ -114,6 +116,7 @@ export class ScriptedUpstream {
               interrupt: (why) => {
                 if (cutOff === undefined) return false;
                 this.beforeInterrupt();
+                this.isGivenUp = true;
                 this.isInterrupted = !this.refusesSignals;
                 cutOff(why);
                 return this.isInterrupted;

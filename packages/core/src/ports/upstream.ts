@@ -77,6 +77,9 @@ export interface UpstreamGateway {
    * there is room to record what goes. It stops at the first failure and tries nothing again: only a
    * person decides about that.
    *
+   * It sends nothing without a consent that counts, whoever calls it. A batch ends in the pause between two
+   * letters when that consent ends, or after the mail server refused two addresses in a row.
+   *
    * Before the first letter it asks the mail server whether it takes this person, and sends nothing
    * after a "no", or when it cannot tell. `sendAllTheSame` leaves the question out.
    *
@@ -411,7 +414,8 @@ export interface SendResult {
    * again, because a broker can then get a letter twice.
    *
    * - `none`: `sent` has all of them.
-   * - `one`: it failed or was cut off, and the mail server may have taken one more letter.
+   * - `one`: it failed or was cut off, and the mail server may have taken one more letter. So it is too
+   *   when the app ended a batch and could not make sure that this was between two letters.
    * - `any`: it began, and the person's record cannot be read since, or it does not tell what became of
    *   several letters. Any approved letter may have gone.
    */
@@ -508,6 +512,12 @@ export type MailProblem =
   | 'disk-full'
   /** What waits is not what the person agreed to. Nothing more was tried. */
   | 'letters-changed'
+  /**
+   * The person has no consent that counts, or not the one that the send began with, or nobody can tell. No
+   * other letter went after that was found. What had not gone still waits. It must not go by itself once the
+   * owner agrees again: it was approved under the consent before, so somebody has to look at it first.
+   */
+  | 'no-consent'
   /**
    * Upstream did not get to the end of the mailbox: it was over the time limit, or ended with an error
    * of its own. As with every other reason, only a person starts it again.

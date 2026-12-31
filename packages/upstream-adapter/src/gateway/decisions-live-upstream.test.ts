@@ -9,7 +9,14 @@ import {
   type UpstreamRecord,
   type WaitingLetter,
 } from '@unlisted/core';
-import { FakeMailCheck, NEVER_STOPS, RecordingLogger, RecordingRuns } from '@unlisted/testing';
+import {
+  FakeMailCheck,
+  FakeTimers,
+  NEVER_STOPS,
+  peopleWhoAgreed,
+  RecordingLogger,
+  RecordingRuns,
+} from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { UpstreamMcpClient, type CallOptions } from '../mcp/index.js';
@@ -189,6 +196,7 @@ describe
                       onCall(tool);
                       return answer;
                     },
+                    interrupt: (why) => session.interrupt(why),
                   }),
                 stop,
               ),
@@ -198,6 +206,8 @@ describe
           logger,
           mailCertificates: '/etc/ssl/certs/ca-certificates.crt',
           mailCheck: new FakeMailCheck(),
+          people: peopleWhoAgreed(person),
+          timers: new FakeTimers(),
         });
       }
 

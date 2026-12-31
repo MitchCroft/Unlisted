@@ -16,6 +16,7 @@ import {
   type PersonFolders,
   type PersonId,
   type PersonProfile,
+  type PersonRepository,
   type PrepareOptions,
   type PrepareResult,
   type ReadRepliesResult,
@@ -80,7 +81,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
    * Whether the mail server refuses this address. It is asked about the first five before a letter goes,
    * and nothing goes when it refuses all of them, unless the person sends all the same. After that, as with
    * upstream, a letter that it refuses counts as bounced, and a send ends when two addresses in a row are
-   * refused, or the first one is.
+   * refused, or a first letter is before the mail server took any.
    */
   refusesAddress: (to: string) => boolean = () => false;
   /** Whether the mail server says no to the person, whomever they write to. */
@@ -96,10 +97,14 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   private readonly people = new Map<PersonId, FakePerson>();
   private made = 0;
 
-  /** With `folders`, it refuses people without a folder, as the real one does. */
+  /**
+   * With `folders`, it refuses people without a folder, as the real one does. With `consents`, it sends only
+   * while the consent counts that a send began with. Without them, everybody agrees all the time.
+   */
   constructor(
     private readonly folders?: Pick<PersonFolders, 'open'>,
     private readonly clock: Clock = new FakeClock(),
+    private readonly consents?: Pick<PersonRepository, 'find'>,
   ) {}
 
   /** Puts a broker's answer in the person's mailbox. `readReplies` finds it. */
@@ -273,6 +278,8 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       return { ...nothing, stopped: 'interrupted', mayHaveGone: 'none' };
     }
     profileOf(person);
+    const consent = await this.consentOf(personId);
+    if (consent === undefined) return { ...nothing, stopped: 'no-consent', mayHaveGone: 'none' };
     const waiting = waitingFor(person);
     if (!areSameLetters(waiting, approved)) {
       return { ...nothing, stopped: 'letters-changed', mayHaveGone: 'none' };
@@ -307,11 +314,15 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     const [sent, bounced]: [WaitingLetter[], WaitingLetter[]] = [[], []];
     /** Since the last letter that the mail server took. */
     let inARow: WaitingLetter[] = [];
-    const isInDoubt = (): boolean =>
-      inARow.length > 0 && (sent.length === 0 || new Set(inARow.map(({ to }) => to)).size > 1);
+    const isTwoInARow = (): boolean => new Set(inARow.map(({ to }) => to)).size > 1;
+    const isInDoubt = (): boolean => inARow.length > 0 && (sent.length === 0 || isTwoInARow());
+    let hasConsent = true;
     for (const letter of going) {
-      // All follow-ups and the first of the first letters go before anyone can look.
+      if (isTwoInARow()) break;
+      // One alone ends nothing until all follow-ups and the first of the first letters had their turn.
       if (letter.followUp === undefined && letter !== first[0] && isInDoubt()) break;
+      hasConsent = (await this.consentOf(personId)) === consent;
+      if (!hasConsent) break;
       if (this.refusesAddress(letter.to)) {
         bounce(person, letter);
         bounced.push(letter);
@@ -337,6 +348,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       sent: sent.map(idOf),
       bounced: gone(bounced),
       ...(isInDoubt() ? { doubtfulBounces: gone(inARow), stopped: 'addresses-refused' } : {}),
+      ...(hasConsent ? {} : { stopped: 'no-consent' }),
       mayHaveGone: 'none',
     };
   }
@@ -405,6 +417,13 @@ export class FakeUpstreamGateway implements UpstreamGateway {
 
   private async hasEnded(hold: JobHold): Promise<boolean> {
     return (await this.wasStopped(hold.stop)) || !(await hold.confirm());
+  }
+
+  /** Which consent counts now, by the version of the details that it is for. */
+  private async consentOf(personId: PersonId): Promise<number | undefined> {
+    if (this.consents === undefined) return 0;
+    const person = await this.consents.find(personId).catch(() => undefined);
+    return person?.consent?.profileVersion;
   }
 
   private async begin(

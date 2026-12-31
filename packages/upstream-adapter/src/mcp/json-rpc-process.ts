@@ -28,7 +28,7 @@ interface PendingRequest {
   readonly what: string;
   readonly timer: NodeJS.Timeout;
   readonly resolve: (result: unknown) => void;
-  readonly reject: (error: UpstreamMcpError) => void;
+  readonly reject: (error: Error) => void;
 }
 
 /**
@@ -137,9 +137,15 @@ export class JsonRpcProcess {
 
   /** Stops the process now, whatever it is doing. A request that waits fails. */
   cancel(): void {
-    this.fail(
-      new UpstreamMcpError('cancelled', 'Upstream was told to stop before it had finished'),
-    );
+    this.fail(toldToStop());
+  }
+
+  /**
+   * As `cancel`, and the request that waits fails with `why`. Gives whether the process got the interrupt.
+   * Does nothing when no request waits.
+   */
+  interrupt(why: Error): boolean {
+    return this.pending !== undefined && this.fail(toldToStop(), why);
   }
 
   /**
@@ -251,23 +257,24 @@ export class JsonRpcProcess {
     pending.resolve(message['result']);
   }
 
-  private fail(error: UpstreamMcpError): void {
-    if (this.failure !== undefined) return;
+  /** The request that waits hears `why`. Gives whether the process got an interrupt for this. */
+  private fail(error: UpstreamMcpError, why: Error = error): boolean {
+    if (this.failure !== undefined) return false;
     this.failure = error;
     if (this.pending !== undefined) {
       clearTimeout(this.pending.timer);
-      this.pending.reject(error);
+      this.pending.reject(why);
       this.pending = undefined;
       this.toldACall = true;
     }
-    this.stop(error.failure);
+    return this.stop(error.failure);
   }
 
-  private stop(why: UpstreamMcpFailure | 'too slow'): void {
-    if (this.stoppedFor !== undefined) return;
+  private stop(why: UpstreamMcpFailure | 'too slow'): boolean {
+    if (this.stoppedFor !== undefined) return false;
     this.stoppedFor = why;
     // An interrupt lets Python remove the temporary copy of the person's data it may be writing.
-    this.child.kill('SIGINT');
+    const isOut = this.child.kill('SIGINT');
     let timer = setTimeout(() => {
       this.child.kill('SIGKILL');
       // Something upstream started could still hold these open, and "close" waits for them.
@@ -280,6 +287,7 @@ export class JsonRpcProcess {
     void this.ended.then(() => {
       clearTimeout(timer);
     });
+    return isOut;
   }
 
   /**
@@ -309,6 +317,9 @@ interface BadEnding {
   readonly signal?: string;
   readonly refused?: string;
 }
+
+const toldToStop = (): UpstreamMcpError =>
+  new UpstreamMcpError('cancelled', 'Upstream was told to stop before it had finished');
 
 function notStarted({ program }: SandboxCommand, why: string): UpstreamMcpError {
   return new UpstreamMcpError('start', `Could not start ${program}: ${why}`, 'JOB-02');

@@ -74,6 +74,7 @@ function describe(error: unknown): Readonly<Record<string, unknown>> {
     const { stopped, reason, code }: MailFailure = error.failure;
     const problemCode = mailProblemCode(stopped);
     return {
+      ...(error.cause === undefined ? {} : describeError(error.cause)),
       failure: stopped,
       reason,
       ...(code === undefined ? {} : { code }),
