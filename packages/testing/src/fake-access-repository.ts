@@ -26,6 +26,12 @@ export class FakeAccessRepository implements AccessRepository {
     return this;
   }
 
+  /** The person is not shared with this account any more. */
+  revoke(personId: PersonId, accountId: AccountId): this {
+    this.grants.delete(`${personId}|${accountId}`);
+    return this;
+  }
+
   /** For an account that was given a right on the person. */
   permit(personId: PersonId, accountId: AccountId, permission: string): this {
     const grant = this.grants.get(`${personId}|${accountId}`);
