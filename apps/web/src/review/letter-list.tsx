@@ -185,11 +185,15 @@ export function SendFoot(props: {
             ),
           }
         : {}),
-      'not-chosen': (
-        <Button look="main" onClick={onTakeOut}>
-          {isTakingOut ? texts.takingOut : texts.takeOut}
-        </Button>
-      ),
+      ...(isAtWork === true && !isTakingOut
+        ? {}
+        : {
+            'not-chosen': (
+              <Button look="main" onClick={onTakeOut}>
+                {isTakingOut ? texts.takingOut : texts.takeOut}
+              </Button>
+            ),
+          }),
     };
     const more =
       list.whyNotSend === 'still-telling' && !hasToTell
@@ -198,7 +202,9 @@ export function SendFoot(props: {
           ? isAtWork
             ? texts.puttingIn
             : texts.putInText
-          : undefined;
+          : list.whyNotSend === 'not-chosen' && isAtWork === true
+            ? texts.areTakenOut
+            : undefined;
     const way = isOwner(person) ? ways[list.whyNotSend] : undefined;
     return (
       <>

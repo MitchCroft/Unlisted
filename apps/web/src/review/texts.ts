@@ -124,6 +124,7 @@ export const texts = {
   sendYourself: 'Send them yourself',
   toMailbox: 'Look at the mailbox',
   takeOut: 'Take those letters out',
+  areTakenOut: 'Unlisted is taking them out right now. The page looks again by itself.',
   takingOut: 'Taking them out',
   notTakenOut: 'The letters were not taken out',
   takenOut: 'They are taken out. Look at what is left.',

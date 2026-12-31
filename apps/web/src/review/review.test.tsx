@@ -826,6 +826,23 @@ describe('[review-approve] why nothing can go', () => {
     expect(main()).toHaveTextContent('Look at what is left.');
   });
 
+  it('says that they are being taken out right after a choice, and offers no press', async () => {
+    const { pretend, of } = withLetters(12, (one) => {
+      one.whyNotSend = 'not-chosen';
+      one.runs = [{ ...run('run-1', 'prepare'), state: 'running' }];
+    });
+    const app = await openApp(page(), pretend);
+    await settled();
+    expect(main()).toHaveTextContent('Unlisted is taking them out right now.');
+    expect(screen.queryByRole('button', { name: /Take those|^Send/ })).toBeNull();
+    of.runs = [run('run-1', 'prepare')];
+    of.letters = of.letters.slice(1);
+    delete of.whyNotSend;
+    await later();
+    expect(button('Send all 11 letters…')).toBeEnabled();
+    expect(app.changes()).toEqual([]);
+  });
+
   it('says that letters cannot be read', async () => {
     const { pretend } = withLetters(12, (of) => {
       of.damagedLetters = 2;

@@ -91,6 +91,8 @@ function awaitedWork(list: LettersToCheck, hasToTell: boolean): AwaitedWork | un
   if (list.whyNotSend === 'folder-behind') {
     return { kinds: ['update_profile', 'prepare'], isSure: false };
   }
+  // The server begins that by itself after a choice for fewer companies.
+  if (list.whyNotSend === 'not-chosen') return { kinds: ['prepare'], isSure: false };
   return list.whyNotSend === 'still-telling' && !hasToTell
     ? { kinds: ['act'], isSure: true }
     : undefined;
