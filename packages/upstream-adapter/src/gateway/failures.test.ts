@@ -14,6 +14,11 @@ describe('[failure-contract] why sending stopped', () => {
     ],
     ['wrong-password', 'untouched', "It failed: (535, b'5.7.8 marker not accepted')"],
     ['wrong-password', 'untouched', `It failed: (534, b"5.7.9 marker isn't one\\n5.7.9 marker")`],
+    [
+      'wrong-password',
+      'untouched',
+      'That mail password has a character this tool cannot sign in with, such as a marker.',
+    ],
     ['bad-certificate', 'untouched', 'Could not verify the mail server certificate. Marker.'],
     [
       'bad-certificate',
@@ -154,6 +159,7 @@ describe('[failure-contract] why reading stopped', () => {
     ['wrong-password', saidNo("b'[AUTHENTICATIONFAILED] Marker'")],
     ['wrong-password', saidNo('LOGIN failed.')],
     ['wrong-password', saidNo('[ALERT] Application-specific password required: marker')],
+    ['wrong-password', 'That mail password has a character this tool cannot sign in with. Marker.'],
     ['server-unreachable', saidNo('[UNAVAILABLE] Marker authentication failure')],
     ['server-unreachable', saidNo("b'[ALERT] Too many simultaneous connections. Marker'")],
     ['server-unreachable', saidNo('Disconnected for inactivity during authentication: marker')],
