@@ -1,0 +1,142 @@
+name: Measure and prove (issue 464, not for main)
+on:
+  push:
+    branches: [agent/464-measure]
+permissions:
+  contents: read
+jobs:
+  tests:
+    # Which files are in which part is in packages/repo-automation/src/ci/test-parts.ts.
+    strategy:
+      # The other parts go on after one has failed, so that one run shows everything that is wrong.
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+        workers: [3, 5, 7]
+    runs-on: ubuntu-latest
+    # Takes 5 to 9 minutes. The last step may take 30 by itself before its script ends it, and the steps
+    # before it take about 1.
+    timeout-minutes: 40
+    steps:
+      # Only saves time. The last step searches the disk for socket files, which is slow the first time
+      # the disk is read. This reads the same folders in the background, 16 at a time, while the other
+      # steps run. Its output is thrown away, so it cannot change that search, and it does no harm if it
+      # fails or is still running then.
+      - name: Read the disk in advance
+        run: |
+          read_folders() {
+            find / -maxdepth 3 '(' -path /proc -o -path /var -o -path /snap -o -path /usr/local/lib/android ')' -prune \
+              -o -type d -regex '/[^/]*/[^/]*/[^/]*' -print0 | xargs -0 -n 1 -P 16 sh -c 'find "$0" -type s'
+          }
+          read_folders > /dev/null 2>&1 < /dev/null &
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci
+      # Downloads the exact file named in upstream.lock.json. pip refuses any other hash, and
+      # installing a wheel runs none of its code.
+      - name: Install the pinned upstream release
+        run: |
+          npx tsx packages/upstream-adapter/src/install/cli.ts requirement > "$RUNNER_TEMP/upstream-requirements.txt"
+          python3 -I -m pip install --require-hashes --only-binary :all: --no-deps --no-compile \
+            --target "$RUNNER_TEMP/upstream" -r "$RUNNER_TEMP/upstream-requirements.txt"
+      # Runs upstream's code. The script takes away the network and lets the command change nothing on
+      # the machine except node_modules and the job summary. Keep this step last: a later one could run
+      # something that upstream's code put there. (GitHub's own clean-up steps still follow, but use
+      # none of them.)
+      - name: Test without a network
+        run: bash .github/scripts/without-network.sh npm test -- "--shard=$PART/3" "--maxWorkers=$WORKERS" || echo "MEASURED FAILED"
+        env:
+          PART: ${{ matrix.part }}
+          WORKERS: ${{ matrix.workers }}
+          UNLISTED_UPSTREAM_DIR: ${{ runner.temp }}/upstream
+
+
+  ok:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: sleep 15
+  failed:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: '[ "$PART" != 2 ]'
+        env:
+          PART: ${{ matrix.part }}
+  skipped:
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: exit 0
+  cancelled:
+    concurrency: { group: prove-464, cancel-in-progress: true }
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: sleep 200
+  canceller:
+    needs: ok
+    concurrency: { group: prove-464, cancel-in-progress: true }
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: exit 0
+  check-ok:
+    if: ${{ always() }}
+    needs: [ok]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job has passed
+        run: |
+          jq --raw-output 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq --exit-status 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS"
+        env:
+          JOBS: ${{ toJSON(needs) }}
+  check-failed:
+    if: ${{ always() }}
+    needs: [ok, failed]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job has passed
+        run: |
+          jq --raw-output 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq --exit-status 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS"
+        env:
+          JOBS: ${{ toJSON(needs) }}
+  check-skipped:
+    if: ${{ always() }}
+    needs: [ok, skipped]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job has passed
+        run: |
+          jq --raw-output 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq --exit-status 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS"
+        env:
+          JOBS: ${{ toJSON(needs) }}
+  check-cancelled:
+    if: ${{ always() }}
+    needs: [ok, cancelled]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job has passed
+        run: |
+          jq --raw-output 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq --exit-status 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS"
+        env:
+          JOBS: ${{ toJSON(needs) }}
+
