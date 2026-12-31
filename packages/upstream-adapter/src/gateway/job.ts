@@ -9,7 +9,9 @@ import {
   type MailCheckQuestion,
   type PersonFolders,
   type PersonId,
+  type PersonRepository,
   type StopSignal,
+  type Timers,
   type UpstreamRecord,
   type UpstreamRuns,
 } from '@unlisted/core';
@@ -38,6 +40,10 @@ export interface GatewayParts {
   readonly mailCertificates: string;
   /** Asks a mail server before the first letter of a send. It has to trust the same certificates. */
   readonly mailCheck: MailCheck;
+  /** Says whether the person has a consent, before a letter goes and between two letters. */
+  readonly people: Pick<PersonRepository, 'find'>;
+  /** For the pause between two letters. Its clock has to be one that nobody can set. */
+  readonly timers: Timers;
 }
 
 /**
@@ -86,6 +92,14 @@ export class PersonJob {
 
   get logger(): Logger {
     return this.parts.logger;
+  }
+
+  get people(): GatewayParts['people'] {
+    return this.parts.people;
+  }
+
+  get timers(): Timers {
+    return this.parts.timers;
   }
 
   /** As `run`, and upstream can reach this mailbox. */
@@ -152,6 +166,7 @@ export class PersonJob {
                 await refuseOtherMailSettings(home);
                 return watched.callTool(...call);
               },
+              interrupt: (why) => watched.interrupt(why),
             });
           },
           this.stop,

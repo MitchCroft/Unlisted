@@ -61,6 +61,11 @@ export interface GatewayHarness {
   readonly mailServerRefusesSender: () => Promise<void>;
   /** From now on the mail server takes everything again. */
   readonly mailServerIsWell: () => Promise<void>;
+  /**
+   * The owner of the person takes the consent back once the mail server took this many more letters, and
+   * agrees again at once when `again` is set.
+   */
+  readonly consentEndsAfter: (letters: number, again?: 'and is given again') => void;
   /** Who got a letter until now, in that order. */
   readonly delivered: () => readonly string[];
   /** The broker of this request writes to the person's mailbox. */

@@ -59,6 +59,19 @@ export async function readRecordFile(file: string): Promise<Buffer | undefined> 
   }
 }
 
+/**
+ * Another one after every save of upstream, for whoever looks often and wants to read only what is new. A
+ * save puts a new file in place of the old one. Fails when there is no file.
+ */
+export async function stampOf(home: string): Promise<string> {
+  try {
+    const { ino, size, mtimeNs, ctimeNs } = await lstat(join(home, STATE_FILE), { bigint: true });
+    return [ino, size, mtimeNs, ctimeNs].join(' ');
+  } catch (error) {
+    throw withoutPath(error);
+  }
+}
+
 const HOW = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
 /** What `readWhole` needs of an open file. */

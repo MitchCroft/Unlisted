@@ -136,8 +136,8 @@ const putBackEntry = (reason: string): unknown => ({
   },
 });
 /** What is beside the folders of people. */
-const beside = ({ people }: ScriptedUpstream): string[] =>
-  readdirSync(people).filter((name) => name !== person);
+const beside = ({ peopleDirectory }: ScriptedUpstream): string[] =>
+  readdirSync(peopleDirectory).filter((name) => name !== person);
 
 describe('[failure-contract] a mailbox check that leaves a record that cannot be used', () => {
   it.each(UNUSABLE)(
@@ -157,7 +157,7 @@ describe('[failure-contract] a mailbox check that leaves a record that cannot be
       expect(runs.events.at(-1)).toEqual({ ended: person, fingerprint });
       expect(problems(scripted)).toEqual([putBackEntry(reason)]);
       expect(scripted.logger.contains('marker')).toBe(false);
-      expect(scripted.logger.contains(scripted.people)).toBe(false);
+      expect(scripted.logger.contains(scripted.peopleDirectory)).toBe(false);
 
       // Everything works from there, and the same check ends the same way.
       await expect(scripted.gateway.readRecord(person)).resolves.toMatchObject({ fingerprint });

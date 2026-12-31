@@ -118,7 +118,7 @@ function personWith(outcome: keyof typeof LEAVES) {
     state.brokers = { [broker]: state.brokers[broker] ?? {} };
     state.mail = [];
   });
-  const { gateway, home, people, logger } = scripted;
+  const { gateway, home, peopleDirectory, logger } = scripted;
   const bytes = (): string => readFileSync(join(home, 'state.json'), 'utf8');
   const before = bytes();
   const after = LEAVES[outcome](before);
@@ -131,9 +131,11 @@ function personWith(outcome: keyof typeof LEAVES) {
     /** Another job, of a kind that changes nothing. */
     nextJob: () => gateway.listForms(person, NEVER_STOPS),
     read: () => gateway.readRecord(person),
-    copy: join(people, `${person}.before-check`),
+    copy: join(peopleDirectory, `${person}.before-check`),
     beside: () =>
-      readdirSync(people).flatMap((name) => (name === person ? [] : name.replace(person, 'ID'))),
+      readdirSync(peopleDirectory).flatMap((name) =>
+        name === person ? [] : name.replace(person, 'ID'),
+      ),
     codes: () => logger.entries.flatMap(({ fields }) => fields['problemCode'] ?? []),
     says: (text: string) => logger.contains(text),
   };

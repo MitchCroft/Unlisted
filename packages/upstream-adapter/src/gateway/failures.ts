@@ -29,8 +29,12 @@ export interface SendingFailure extends MailFailure {
 
 /** Ends the work on a mailbox. The one who catches it logs it, and makes a result of it. */
 export class MailStop extends Error {
-  constructor(readonly failure: MailFailure | SendingFailure) {
-    super(failure.reason);
+  /** The log gets what it may know about `cause` as well (`describeError`). */
+  constructor(
+    readonly failure: MailFailure | SendingFailure,
+    options?: { readonly cause: unknown },
+  ) {
+    super(failure.reason, options);
     this.name = 'MailStop';
   }
 }

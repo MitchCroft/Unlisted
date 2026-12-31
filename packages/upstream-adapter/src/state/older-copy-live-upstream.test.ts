@@ -18,7 +18,9 @@ import {
   FakeMailCheck,
   FakeOpenJobs,
   FakeRequestRepository,
+  FakeTimers,
   NEVER_STOPS,
+  peopleWhoAgreed,
   RecordingLogger,
   asUpstream,
 } from '@unlisted/testing';
@@ -162,6 +164,8 @@ describe.skipIf(upstreamDirectory === undefined)(
         logger,
         mailCertificates: '/dev/null',
         mailCheck: new FakeMailCheck(),
+        people: peopleWhoAgreed(person),
+        timers: new FakeTimers(),
       });
       const readModel = new RequestReadModel({
         gateway,
