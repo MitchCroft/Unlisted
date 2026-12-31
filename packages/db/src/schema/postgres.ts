@@ -24,6 +24,7 @@ import type {
   JobFailure,
   JobKind,
   JobState,
+  News,
   NoContentBecause,
   PersonRight,
   ReminderProgress,
@@ -403,8 +404,23 @@ export const readModel = pgTable('read_model', {
     .references(() => person.id, { onDelete: 'cascade' }),
   version: integer('version').notNull(),
   readAt: time('read_at'),
+  readFrom: text('read_from'),
   fingerprint: text('fingerprint'),
 });
+
+export const untoldNews = pgTable(
+  'untold_news',
+  {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    jobId: text('job_id').notNull(),
+    startedAt: time('started_at'),
+    happened: json('happened').$type<News['happened']>().notNull(),
+  },
+  (table) => [index('untold_news_person_idx').on(table.personId)],
+);
 
 export const reply = pgTable(
   'reply',

@@ -1,3 +1,4 @@
+import type { Happened } from '../events/raise-events.js';
 import type { JobId, PersonId, RequestRef } from '../ids.js';
 import type { KeptLetter, KnownRequest, RequestSummary } from '../requests/request.js';
 import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
@@ -80,6 +81,11 @@ export interface StoredRequests {
    */
   readonly version: string;
   readonly readAt: Date | undefined;
+  /**
+   * The fingerprint of the record that was read then. Undefined when there was no record, and from before
+   * the app noted it. When the last job left another one, the list is not up to date.
+   */
+  readonly readFrom: string | undefined;
   readonly mark: StoredMark;
   readonly requests: readonly KnownRequest[];
   readonly waiting: readonly WaitingLetter[];
@@ -98,9 +104,29 @@ export interface StoredRequests {
   };
 }
 
+/** What a person has to be told of one job. */
+export interface News {
+  /** One message for each person, kind and job, however often it is told. */
+  readonly jobId: JobId;
+  /** When that job began. */
+  readonly startedAt?: Date;
+  /** References of requests, and nothing else: `checkEvent` lets it through. */
+  readonly happened: readonly Happened[];
+}
+
+/** News that nobody was told yet. */
+export interface UntoldNews {
+  readonly id: number;
+  readonly personId: PersonId;
+  /** Undefined when what is stored is damaged. */
+  readonly news: News | undefined;
+}
+
 /** What one read of upstream's record changes. Everything that is not named here stays as it is. */
 export interface RequestChanges {
   readonly readAt: Date;
+  /** `UpstreamRecord.fingerprint` of the record that was read. */
+  readonly readFrom: string | undefined;
   /** New requests, and what takes the place of the ones stored under the same references. */
   readonly changed: readonly KnownRequest[];
   /** Requests that upstream no longer has. `all` empties the list before `changed` is written. */
@@ -109,6 +135,11 @@ export interface RequestChanges {
   readonly waiting: readonly WaitingLetter[] | undefined;
   /** Letters to keep besides those that are there. */
   readonly sent: readonly KeptLetter[];
+  /**
+   * What the person has to be told of these changes. It is saved in the same step, so whatever ends the
+   * app afterwards, it is neither lost nor worked out a second time.
+   */
+  readonly news?: News;
 }
 
 /**
@@ -139,6 +170,8 @@ export interface RequestRepository {
   /**
    * Saves the changes to what has the version `basedOn`. False, with nothing changed, when it has
    * another one by now or there is no such person.
+   *
+   * Throws an `EventError` for news that could hold something personal. Then nothing was changed.
    */
   save(personId: PersonId, basedOn: string, changes: RequestChanges): Promise<boolean>;
   /**
@@ -154,4 +187,18 @@ export interface RequestRepository {
    * other order the letter is there twice, once without the address and the time.
    */
   addSent(personId: PersonId, letters: readonly KeptLetter[]): Promise<boolean>;
+  /**
+   * The people whose last job left another record than the one that their list was read from. Nobody whose
+   * job is at work or was cut off is among them, and nobody whose mark is damaged.
+   */
+  listBehind(): Promise<readonly PersonId[]>;
+  /**
+   * Keeps news that no change of the requests brings. False when there is no such person. Throws an
+   * `EventError` as `save` does.
+   */
+  addNews(personId: PersonId, news: News): Promise<boolean>;
+  /** Everything that nobody was told yet, oldest first: of one person, or of everybody. */
+  listNews(personId?: PersonId): Promise<readonly UntoldNews[]>;
+  /** The person was told. What is gone already does no harm. */
+  removeNews(ids: readonly number[]): Promise<void>;
 }

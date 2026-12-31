@@ -132,6 +132,12 @@ async function world(settings: Environment = {}) {
     await database.jobRepository.add({ id, personId, kind, arguments: {}, requestedBy, createdAt });
     return async () => (await database.jobRepository.find(personId, id))?.state;
   };
+  /** What Ann's owner finds in the message centre, as kind and lists. */
+  const messages = async (): Promise<unknown[]> => {
+    const wanted = { onlyUnread: false, after: undefined, atMost: 10 };
+    const page = await database.events.list(owner.accountId, [ann], wanted);
+    return (page?.messages ?? []).map(({ kind, payload }) => [kind, payload]);
+  };
   /** A job of Ann that stays in upstream until it is told to stop, and then as long as a test wants. */
   const holdUpstream = () => {
     let begun: () => void = () => undefined;
@@ -151,6 +157,7 @@ async function world(settings: Environment = {}) {
     folders,
     holdUpstream,
     logger,
+    messages,
     parts,
     queue,
     start,
@@ -200,20 +207,43 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
     },
   );
 
-  it('tells the owner once why a job failed, and says nothing of one that is done', async () => {
-    const { database, queue, start, timers } = await world();
+  it('tells the owner once why a job failed, and what one did that is done', async () => {
+    const { messages, queue, start, timers } = await world();
     await queue('chase');
     await queue('prepare');
     await start();
     await timers.advance(60_000);
-    const page = await database.events.list(owner.accountId, [ann], {
-      onlyUnread: false,
-      after: undefined,
-      atMost: 10,
-    });
-    expect(page?.messages).toMatchObject([
-      { personId: ann, kind: 'job_failed', payload: { reason: 'not-started' }, isRead: false },
-    ]);
+    const told = await messages();
+    expect(told).toHaveLength(3);
+    expect(told).toEqual(
+      expect.arrayContaining([
+        ['job_failed', { reason: 'not-started' }],
+        ['letters_ready', { firstLetters: ['req-00000001', 'req-00000002'] }],
+        ['action_needed', { forms: ['req-00000003'] }],
+      ]),
+    );
+  });
+
+  it('has the list up to date after a job, with the time, and tells after a crash what is left', async () => {
+    const { database, messages, queue, start, timers } = await world();
+    vi.spyOn(database.events, 'add').mockRejectedValue(new Error('No answer'));
+    await queue('prepare');
+    const first = await start();
+    await timers.advance(POLL_MS);
+    const { readAt, requests } = await database.requests.list(ann);
+    expect(readAt).toBeInstanceOf(Date);
+    expect(requests).toHaveLength(3);
+    expect(await messages()).toEqual([]);
+    await first.stop();
+    expect(timers.count).toBe(0);
+
+    vi.restoreAllMocks();
+    // No job comes.
+    await start();
+    await timers.advance(0);
+    expect(await messages()).toHaveLength(2);
+    await timers.advance(60_000);
+    expect(await messages()).toHaveLength(2);
   });
 
   it('says after a crash whom to ask, because the job that is started again fails too', async () => {

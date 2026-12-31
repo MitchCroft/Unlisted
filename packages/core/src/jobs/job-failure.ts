@@ -24,6 +24,8 @@ export const JOB_FAILURES = [
   'cut-off',
   'took-too-long',
   'app-stopped',
+  /** The mail server refused the login. */
+  'wrong-password',
   /** Upstream did not do its work. */
   'upstream',
   /** Nobody said, or something that has no word here. */
@@ -54,6 +56,9 @@ const WHY: Readonly<Record<JobFailure, string>> = {
   'cut-off': `This was cut off. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
   'took-too-long': `This took too long, so Unlisted stopped it. Start it again. ${ONE_LETTER}`,
   'app-stopped': `Unlisted was stopped while it did this. Start it again. ${ONE_LETTER}`,
+  'wrong-password':
+    'The mailbox did not accept the password. Connect the mailbox again, and then start this again. ' +
+    ONE_LETTER,
   upstream: `The removal tool did not finish this. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
   other: `Something went wrong, and Unlisted cannot say what. Start it again. ${ONE_LETTER} ${IF_AGAIN}`,
 };

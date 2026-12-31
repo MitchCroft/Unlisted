@@ -1,9 +1,20 @@
-import type { PersonId } from '../ids.js';
+import { whatHappened } from '../changes/what-happened.js';
 import { describeError } from '../errors/describe-error.js';
+import type { JobId, PersonId } from '../ids.js';
+import type { JobKind } from '../jobs/job.js';
 import type { Clock } from '../ports/clock.js';
 import type { Logger } from '../ports/logger.js';
-import type { Damage, RequestRepository, StoredRequests } from '../ports/request-repository.js';
-import type { UpstreamGateway, UpstreamRecord } from '../ports/upstream.js';
+import { PersonFolderError } from '../ports/person-folders.js';
+import type {
+  Damage,
+  News,
+  RequestChanges,
+  RequestRepository,
+  StoredRequests,
+} from '../ports/request-repository.js';
+import { UpstreamError, type UpstreamGateway, type UpstreamRecord } from '../ports/upstream.js';
+import type { ProblemCode } from '../problems/problems.js';
+import { isAsLeft } from '../record-check/run-records.js';
 import { changesFrom, whyNotNewest } from './changes.js';
 import { fromRecord } from './from-record.js';
 
@@ -21,6 +32,10 @@ export type RebuildProblem =
   | 'lost'
   /** The record is not as new as what is stored: something that the app saw there is not in it. */
   | 'older'
+  /** Only with `onlyAsLeft`: it is another record than the last job left. */
+  | 'other'
+  /** Only with `onlyAsLeft`: a job of the person is at work, or was cut off. That is not in the log. */
+  | 'at-work'
   /** There is no such person any more. */
   | 'gone'
   /** Other rebuilds of the same person were faster each time. What they saved is there. */
@@ -36,13 +51,35 @@ export type RebuildResult =
       readonly before: StoredRequests | undefined;
       readonly after: Pick<StoredRequests, 'readAt' | 'requests' | 'waiting'>;
     }
-  /** Nothing was changed, and the log says why. */
+  /** Nothing was changed, and the log says why, except for `at-work`. */
   | { readonly ok: false; readonly problem: RebuildProblem };
+
+export interface RebuildOptions {
+  /**
+   * For an operator who has restored an older copy on purpose. Requests that are not in it go from the
+   * list. Letters that went stay. Nobody is told of what is different then.
+   */
+  readonly acceptOlder?: boolean;
+  /**
+   * The job that made the changes. What the person has to be told of it is saved together with them, and
+   * `UpToDate` tells it. Left out, nobody is told.
+   */
+  readonly tell?: Pick<News, 'startedAt'> & {
+    readonly jobId: JobId;
+    /** Left out when nobody knows it any more. */
+    readonly kind?: JobKind;
+  };
+  /**
+   * For a look between two jobs, without the lock of the person. It takes only the record that the last
+   * job left, so it never shows what a job has done halfway, or a copy that no job may start on.
+   */
+  readonly onlyAsLeft?: boolean;
+}
 
 /** One is enough while the person is locked. More can only come from a process that lost its lock. */
 const TRIES = 5;
 
-const MESSAGES: Readonly<Record<RebuildProblem, string>> = {
+const MESSAGES: Readonly<Record<Exclude<RebuildProblem, 'at-work'>, string>> = {
   'cannot-read':
     'The requests of a person could not be read from their folder. The app goes on showing what it ' +
     'read before',
@@ -53,6 +90,9 @@ const MESSAGES: Readonly<Record<RebuildProblem, string>> = {
     'The record of the requests of a person is older than what the app read before. Either an earlier ' +
     'copy was put back in their folder, or the last save there was lost in a power cut, or what the ' +
     'database holds about them is damaged. The app goes on showing what it read before',
+  other:
+    'The record of the requests of a person is another one than their last job left. The app goes on ' +
+    'showing what it read before',
   gone:
     'The requests of a person were not brought up to date, because the person is not in the app any ' +
     'more',
@@ -61,13 +101,16 @@ const MESSAGES: Readonly<Record<RebuildProblem, string>> = {
     'same time again and again',
 };
 
+const PROBLEM_CODE: ProblemCode = 'JOB-07';
+
 /**
  * Keeps the requests and letters that the app shows in step with upstream's record. It reads the record
  * once and changes what differs, in one step. Whatever goes wrong with the record leaves the rows as
  * they are: a list that is out of date says when it was read, and an empty one would look like nothing
  * was ever sent.
  *
- * Methods throw only the errors of the database, which are for the caller to log.
+ * Methods throw only what has nothing to do with the folder and the record, such as the errors of the
+ * database. They are for the caller to log.
  */
 export class RequestReadModel {
   /** What is in the log about each person, so that it is there once and not after every job. */
@@ -76,49 +119,66 @@ export class RequestReadModel {
 
   constructor(private readonly parts: RequestReadModelParts) {}
 
-  /**
-   * Brings the stored rows of one person up to date. Everybody else's stay as they are.
-   *
-   * `acceptOlder` is for an operator who has restored an older copy on purpose. Requests that are not in
-   * it go from the list. Letters that went stay.
-   */
+  /** Brings the stored rows of one person up to date. Everybody else's stay as they are. */
   async rebuild(
     personId: PersonId,
-    { acceptOlder = false }: { readonly acceptOlder?: boolean } = {},
+    { acceptOlder = false, onlyAsLeft = false, tell }: RebuildOptions = {},
   ): Promise<RebuildResult> {
     const { clock, gateway, repository } = this.parts;
     for (let tries = 0; tries < TRIES; tries += 1) {
       // First what is stored, then the file. So the file is at least as new as what is stored, and
       // `save` refuses if anything was stored since.
-      const before = await repository.load(personId);
-      if (before === undefined) return this.failed(personId, 'gone');
+      const stored = await repository.load(personId);
+      if (stored === undefined) return this.failed(personId, 'gone');
+      if (onlyAsLeft && !isBetweenJobs(stored)) return AT_WORK;
       const readAt = clock.now();
       let record: UpstreamRecord;
       try {
         record = await gateway.readRecord(personId);
       } catch (error) {
+        if (!isAboutFolder(error)) throw error;
         return this.failed(personId, 'cannot-read', error);
       }
+      if (onlyAsLeft && !isAsLeft(stored.mark, record.fingerprint)) {
+        // A job can have begun since, and it is no problem then.
+        const now = await repository.load(personId);
+        return now !== undefined && isAsLeft(stored.mark, fingerprintIn(now))
+          ? this.failed(personId, 'other')
+          : AT_WORK;
+      }
       const read = fromRecord(record);
-      const problem = acceptOlder ? undefined : whyNotNewest(before, record, read);
-      if (problem !== undefined) return this.failed(personId, problem);
-      const changes = { readAt, ...changesFrom(before, read) };
-      if (await repository.save(personId, before.version, changes)) {
+      const problem = whyNotNewest(stored, record, read);
+      if (problem !== undefined && !acceptOlder) return this.failed(personId, problem);
+      // When only the time was damaged, the rest says all the same what the app knew.
+      const isFirst = stored.readAt === undefined && stored.damaged.record.length === 0;
+      const before = isFirst ? undefined : stored;
+      const { requests, waiting } = read;
+      const happened =
+        tell === undefined || problem !== undefined ? [] : whatHappened(before, read, tell.kind);
+      const changes: RequestChanges = {
+        readAt,
+        readFrom: record.fingerprint,
+        ...changesFrom(stored, read),
+        ...(tell === undefined || happened.length === 0 ? {} : { news: newsOf(tell, happened) }),
+      };
+      if (await repository.save(personId, stored.version, changes)) {
         this.problems.delete(personId);
-        this.logDamage(personId, before.damaged);
-        const { requests, waiting } = read;
-        return {
-          ok: true,
-          before: before.readAt === undefined ? undefined : before,
-          after: { readAt, requests, waiting },
-        };
+        this.logDamage(personId, stored.damaged);
+        return { ok: true, before, after: { readAt, requests, waiting } };
       }
     }
     return this.failed(personId, 'busy');
   }
 
-  private failed(personId: PersonId, problem: RebuildProblem, error?: unknown): RebuildResult {
-    const fields = error === undefined ? {} : describeError(error);
+  private failed(
+    personId: PersonId,
+    problem: Exclude<RebuildProblem, 'at-work'>,
+    error?: unknown,
+  ): RebuildResult {
+    const fields = {
+      ...(problem === 'gone' ? {} : { problemCode: PROBLEM_CODE }),
+      ...(error === undefined ? {} : describeError(error)),
+    };
     const entry = JSON.stringify([problem, fields]);
     if (this.problems.get(personId) !== entry) {
       this.problems.set(personId, entry);
@@ -159,3 +219,19 @@ export class RequestReadModel {
 const placesOf = (damaged: readonly Damage[]): readonly string[] => [
   ...new Set(damaged.map(({ place }) => place)),
 ];
+
+const AT_WORK = { ok: false, problem: 'at-work' } as const;
+
+const isBetweenJobs = ({ mark }: StoredRequests): boolean =>
+  mark.kind === 'left' || mark.kind === 'none';
+const fingerprintIn = ({ mark }: StoredRequests): string | undefined =>
+  mark.kind === 'left' ? mark.fingerprint : undefined;
+
+/** False for what the database throws when the gateway asks it for the folder of the person. */
+export const isAboutFolder = (error: unknown): boolean =>
+  error instanceof PersonFolderError || error instanceof UpstreamError;
+
+const newsOf = (
+  { jobId, startedAt }: NonNullable<RebuildOptions['tell']>,
+  happened: News['happened'],
+): News => ({ jobId, ...(startedAt === undefined ? {} : { startedAt }), happened });

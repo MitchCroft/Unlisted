@@ -1,6 +1,7 @@
-import { asRequestRef } from '@unlisted/core';
+import { asPersonId, asRequestRef } from '@unlisted/core';
 import type {
   KeptLetter,
+  News,
   PersonId,
   RecordMark,
   RequestChanges,
@@ -10,12 +11,15 @@ import type {
   RequestWithLetters,
   StoredMark,
   StoredRequests,
+  UntoldNews,
   WaitingLetter,
 } from '@unlisted/core';
-import { and, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
+import { fromJson } from '../notifications/stored-json.js';
 import * as schema from '../schema/sqlite.js';
 import { damagedPlace } from '../sqlite-errors.js';
+import { newsRow, toUntoldNews } from './news-row.js';
 import {
   HIGHEST_VERSION,
   NO_MODEL,
@@ -40,7 +44,7 @@ import {
   type Read,
 } from './request-row.js';
 
-const { letter, person, readModel, requestView } = schema;
+const { letter, person, readModel, requestView, untoldNews } = schema;
 
 const { personId: _ofPerson, nextAction: _unused, ...DETAILS } = getTableColumns(requestView);
 const {
@@ -57,6 +61,7 @@ const { personId: _sentFor, number: _number, ...LETTER } = getTableColumns(lette
 const VERSION = sql<string>`quote(${readModel.version})`;
 /** Whatever is stored there. */
 const MARK = sql<unknown>`${readModel.fingerprint}`;
+const READ_FROM = sql<unknown>`${readModel.readFrom}`;
 /** Always another one. A damaged one can be anything, also a number that does not change by adding 1. */
 const NEXT_VERSION = sql<number>`case
   when ${readModel.version} between 1 and ${sql.raw(String(HIGHEST_VERSION))}
@@ -115,7 +120,7 @@ export class SqliteRequestRepository implements RequestRepository {
   save(
     personId: PersonId,
     basedOn: string,
-    { readAt, changed, removed, waiting, sent }: RequestChanges,
+    { readAt, readFrom, changed, removed, waiting, sent, news }: RequestChanges,
   ): Promise<boolean> {
     return this.alone((tx) => {
       const current = tx
@@ -145,13 +150,15 @@ export class SqliteRequestRepository implements RequestRepository {
         addLetters(tx, letterRows(personId, 'waiting', waiting));
       }
       keep(tx, personId, sent);
+      const model = { readAt, readFrom: readFrom ?? null };
       tx.insert(readModel)
-        .values({ personId, version: 1, readAt })
+        .values({ personId, version: 1, ...model })
         .onConflictDoUpdate({
           target: readModel.personId,
-          set: { version: NEXT_VERSION, readAt },
+          set: { version: NEXT_VERSION, ...model },
         })
         .run();
+      if (news !== undefined) tx.insert(untoldNews).values(newsRow(personId, news)).run();
       return true;
     });
   }
@@ -177,6 +184,62 @@ export class SqliteRequestRepository implements RequestRepository {
         .onConflictDoUpdate({ target: readModel.personId, set: { version: NEXT_VERSION } })
         .run();
       return true;
+    });
+  }
+
+  listBehind(): Promise<readonly PersonId[]> {
+    const { fingerprint, personId, readFrom } = readModel;
+    return answered(() =>
+      this.db
+        .select({ personId })
+        .from(readModel)
+        .where(sql`${fingerprint} like 'left:%' and ${fingerprint} is not 'left:' || ${readFrom}`)
+        .orderBy(personId)
+        .all()
+        .map((row) => asPersonId(row.personId)),
+    );
+  }
+
+  addNews(personId: PersonId, news: News): Promise<boolean> {
+    return this.alone((tx) => {
+      const row = newsRow(personId, news);
+      if (!isThere(tx, personId)) return false;
+      tx.insert(untoldNews).values(row).run();
+      return true;
+    });
+  }
+
+  listNews(personId?: PersonId): Promise<readonly UntoldNews[]> {
+    const { id, personId: of, jobId, startedAt, happened } = untoldNews;
+    return answered(() =>
+      this.db
+        // As they are stored: Drizzle fails for the whole query when one of them is damaged.
+        .select({
+          id,
+          personId: of,
+          jobId: sql<unknown>`${jobId}`,
+          startedAt: sql<unknown>`${startedAt}`,
+          happened: sql<unknown>`${happened}`,
+        })
+        .from(untoldNews)
+        .where(personId === undefined ? undefined : eq(of, personId))
+        .orderBy(asc(id))
+        .all()
+        .map((row) =>
+          toUntoldNews({
+            ...row,
+            startedAt: typeof row.startedAt === 'number' ? new Date(row.startedAt) : row.startedAt,
+            happened: fromJson(row.happened),
+          }),
+        ),
+    );
+  }
+
+  removeNews(ids: readonly number[]): Promise<void> {
+    return this.alone((tx) => {
+      for (const portion of inPortions(ids)) {
+        tx.delete(untoldNews).where(inArray(untoldNews.id, portion)).run();
+      }
     });
   }
 
@@ -206,15 +269,19 @@ const isThere = (tx: Transaction, personId: PersonId): boolean =>
 function modelOf(tx: Transaction, personId: PersonId): ModelRow {
   const { readAt } = readModel;
   const its = eq(readModel.personId, personId);
-  const row = tx.select({ version: VERSION, mark: MARK }).from(readModel).where(its).get();
+  const row = tx
+    .select({ version: VERSION, mark: MARK, readFrom: READ_FROM })
+    .from(readModel)
+    .where(its)
+    .get();
   if (row === undefined) return NO_MODEL;
-  const { version, mark } = row;
+  const { version, mark, readFrom } = row;
   try {
     const time = tx.select({ readAt }).from(readModel).where(its).get();
-    return toModel(version, time?.readAt ?? null, mark);
+    return toModel(version, time?.readAt ?? null, mark, readFrom);
   } catch (error) {
     const damage = { ref: undefined, place: placeOf(error) };
-    return { ...toModel(version, null, mark), damage };
+    return { ...toModel(version, null, mark, readFrom), damage };
   }
 }
 

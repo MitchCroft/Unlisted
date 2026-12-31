@@ -508,6 +508,18 @@ Then start the job again. You do not have to start the app again.
 
 **How to fix it.** Most people do not need these settings: take the line out, and the app uses the usual path. Otherwise write the whole path, from the first `/` on and without quotes. In a container it is the path inside the container.
 
+### JOB-07: What people see of their requests is out of date, or a message to them is late
+
+**What it means.** After each job, Unlisted reads the record in the folder of the person again, saves what it shows of their requests, and tells the person what changed. One of these steps did not work. The record itself is not changed by this, and no letter is lost or sent twice because of it. The list goes on showing what it had before, with the time of the last update. Unlisted tries again every 15 seconds, also after a restart, so one such entry by itself is nothing to worry about. The same cause is in the log only once.
+
+**How to check.** Look at the rest of the entry:
+
+- `error` and `code` are about the database: it did not answer, or refused something. Other entries of the same moment say the same. See whether the database runs, and whether its disk is full.
+- The message says that the requests could not be read from the folder, or that the record is gone, older or another one than expected. Then the trouble is in the folder of that person. `personId` is the name of the folder.
+- The message says that what a person has to be told is damaged in the database. Nobody is told of that one change. The list of requests has it all the same.
+
+**How to fix it.** When the database was away, start it again. Nothing else is needed. When the folder is the trouble, restore the newest copy of it from your backups, together with the database of the same time. Jobs do not start for that person before that, and another entry says why. When the list is still out of date a few minutes after everything works again, restart Unlisted once and look at the log.
+
 ## Mailboxes
 
 ### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses

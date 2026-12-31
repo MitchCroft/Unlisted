@@ -34,6 +34,7 @@ export interface ModelRow {
   /** As a text that is another one for each value, whatever the value is. */
   readonly version: string;
   readonly readAt: Date | null;
+  readonly readFrom?: string;
   readonly mark: StoredMark;
   readonly damage?: Damage;
 }
@@ -291,6 +292,7 @@ export const toStored = (
 ): StoredRequests => ({
   version: model.version,
   readAt: model.readAt ?? undefined,
+  readFrom: model.readFrom,
   mark: model.mark,
   requests: itemsOf(requests),
   waiting: itemsOf(waiting),
@@ -310,9 +312,16 @@ export const toStored = (
 const damageOf = ({ damage }: ModelRow): Damage[] => (damage === undefined ? [] : [damage]);
 
 /** The row of `read_model` when both databases could read it. */
-export const toModel = (version: string, readAt: Date | null, mark: unknown): ModelRow => ({
+export const toModel = (
+  version: string,
+  readAt: Date | null,
+  mark: unknown,
+  readFrom: unknown,
+): ModelRow => ({
   version,
   mark: toMark(mark),
+  // A damaged one is no fingerprint, so the list is read again.
+  ...(typeof readFrom === 'string' ? { readFrom } : {}),
   ...(isNoTime(readAt)
     ? { readAt: null, damage: { ref: undefined, place: 'read_model.read_at' } }
     : { readAt }),

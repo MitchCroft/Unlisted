@@ -21,6 +21,7 @@ import type {
   JobFailure,
   JobKind,
   JobState,
+  News,
   NoContentBecause,
   PersonRight,
   ReminderProgress,
@@ -502,12 +503,35 @@ export const readModel = sqliteTable('read_model', {
   version: integer('version').notNull(),
   /** When upstream's record was read. Null while only letters were written. */
   readAt: time('read_at'),
+  /** The fingerprint of the record that was read then. Null when there was none, or before the app noted it. */
+  readFrom: text('read_from'),
   /**
    * What the person's last job left: a fingerprint, or the job itself while it runs (`markText`). Null when
    * no job has left a record yet.
    */
   fingerprint: text('fingerprint'),
 });
+
+/**
+ * What people have to be told of a job, from the moment when their requests changed until it is in `event`.
+ * `Events` has to ask who may be told, and the app can end in between.
+ */
+export const untoldNews = sqliteTable(
+  'untold_news',
+  {
+    /** In the order in which they came. Never used again, as another process may still remove the old one. */
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    /** No foreign key: news also stays when its job goes. */
+    jobId: text('job_id').notNull(),
+    startedAt: time('started_at'),
+    /** References of requests, and nothing else (`EVENT_REQUESTS`). */
+    happened: json('happened').$type<News['happened']>().notNull(),
+  },
+  (table) => [index('untold_news_person_idx').on(table.personId)],
+);
 
 /**
  * That companies answered, and what they wrote. A row stays when the content is deleted: then `sender`,

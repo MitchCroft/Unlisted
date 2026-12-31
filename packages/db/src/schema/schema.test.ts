@@ -48,6 +48,7 @@ const ENTITIES = [
   'request_view',
   'seen_mail',
   'session',
+  'untold_news',
 ];
 
 interface TableShape {

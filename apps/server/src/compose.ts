@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import {
   AccessService,
+  AfterJobs,
   Events,
   MailServerCheck,
   NO_MAIL_SERVER_ALLOWED,
@@ -11,6 +12,7 @@ import {
   ReplyKeeper,
   RequestReadModel,
   RunRecords,
+  UpToDate,
   type AccessRepository,
   type AllowedMailServers,
   type Clock,
@@ -20,6 +22,7 @@ import {
   type JobRepository,
   type KnownPeople,
   type Logger,
+  type MailboxConnections,
   type NameLookup,
   type OpenJobs,
   type PersonFolders,
@@ -249,16 +252,38 @@ export function composeWorker(needs: WorkerNeeds): Worker {
   const folders = needs.createFolders(repositories.knownPeople);
   const runs = new RunRecords();
   const gateway = needs.createGateway({ folders, people, runs, mailServers, logger, timers });
+  const readModel = new RequestReadModel({ gateway, repository: requests, clock, logger });
   const check = new RecordCheck({
     gateway,
     repository: requests,
-    readModel: new RequestReadModel({ gateway, repository: requests, clock, logger }),
+    readModel,
     jobs: repositories.openJobs,
     runs,
     folderDetails,
     logger,
   });
-  const handlers = createJobHandlers({ people, folderDetails, gateway, logger });
+  const events = new Events({
+    repository: repositories.events,
+    access,
+    // There is no channel outside the app yet. #76 puts `OutsideMessages` here.
+    outside: { send: () => undefined },
+    clock,
+    ids,
+    logger,
+  });
+  const upToDate = new UpToDate({
+    readModel,
+    repository: requests,
+    events,
+    mailboxes: NO_MAILBOXES,
+    ids,
+    timers,
+    logger,
+  });
+  // Inside the check, so that the person is still held while their list is brought up to date.
+  const handlers = new AfterJobs({ upToDate, repository: requests, timers }).around(
+    createJobHandlers({ people, folderDetails, gateway, logger }),
+  );
   return new Worker({
     folders,
     newFolders: new NewPersonFolders(people, folders, logger),
@@ -267,23 +292,19 @@ export function composeWorker(needs: WorkerNeeds): Worker {
     runner: new JobRunner({
       ...check.guard(handlers, repositories.jobRepository),
       access,
-      events: new Events({
-        repository: repositories.events,
-        access,
-        // There is no channel outside the app yet. #76 puts `OutsideMessages` here.
-        outside: { send: () => undefined },
-        clock,
-        ids,
-        logger,
-      }),
+      events,
       clock,
       timers,
       ids,
       logger,
     }),
+    upToDate,
     logger,
   });
 }
+
+/** Nobody can connect a mailbox yet, so no job uses one. #173 puts the real one here. */
+const NO_MAILBOXES: MailboxConnections = { needsNewConnection: () => Promise.resolve() };
 
 /** What limits the jobs on this system, for the server at its start and for the check command. */
 export function findJobLimitsHere({ jobIsolation, jobPython }: JobSettings): Promise<JobLimits> {
