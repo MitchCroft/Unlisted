@@ -223,15 +223,21 @@ describe('[deployment-web] nothing from outside the build', () => {
     }
   });
 
-  it('is served through a link in the build, or from its hidden files', async () => {
-    await symlink(join(folder, 'secret.txt'), join(build, 'link.txt'));
-    await symlink(join(folder, 'dist-old'), join(build, 'linked'));
-    await put('dist/.env', OUTSIDE);
-    await put('dist/.vite/manifest.json', OUTSIDE);
+  it.each([
+    ['a link to a file', () => symlink(join(folder, 'secret.txt'), join(build, 'x.txt')), '/x.txt'],
+    [
+      'a link to a folder',
+      () => symlink(join(folder, 'dist-old'), join(build, 'x')),
+      '/x/index.html',
+    ],
+    ['a hidden file', () => put('dist/.env', OUTSIDE), '/.env'],
+    ['a hidden folder', () => put('dist/.vite/manifest.json', OUTSIDE), '/.vite/manifest.json'],
+  ])('is served through %s in the build', async (_what, make, url) => {
+    await make();
     const app = await start();
-    for (const url of ['/link.txt', '/linked/index.html', '/.env', '/.vite/manifest.json']) {
-      expect((await app.inject(url)).json()).toEqual(notFound);
-    }
+    expect((await app.inject(url)).json()).toEqual(notFound);
+    // The rest is served as always.
+    expect((await app.inject('/')).body).toBe(PAGE);
   });
 
   it('is served when a file is put or changed there while the app runs', async () => {
@@ -258,7 +264,7 @@ describe('[deployment-web] what a browser keeps', () => {
       const app = await start();
       const first = await app.inject(url);
       expect(first.headers['cache-control']).toBe('no-cache');
-      const etag = String(first.headers['etag']);
+      const etag = String(first.headers.etag);
       expect(etag).toMatch(/^"[\w-]{20,}"$/);
 
       // A proxy that compresses the answer marks it as weak, and a browser can name several.
@@ -277,7 +283,7 @@ describe('[deployment-web] what a browser keeps', () => {
   it('gets the new content after an update', async () => {
     const before = await (await start()).inject('/theme-start.js');
     await put('dist/theme-start.js', '// made-up new theme');
-    const known = { 'if-none-match': String(before.headers['etag']) };
+    const known = { 'if-none-match': String(before.headers.etag) };
     const after = await (await start()).inject({ url: '/theme-start.js', headers: known });
     expect(after.statusCode).toBe(200);
     expect(after.body).toBe('// made-up new theme');
@@ -294,7 +300,9 @@ describe('[deployment-web] a build that is missing', () => {
     expect(logger.entries).toEqual([
       {
         level: 'error',
-        message: expect.stringMatching(/pages.*missing.*npm run build -w @unlisted\/web.*WEB-01$/s),
+        message: expect.stringMatching(
+          /pages.*missing.*npm run build -w @unlisted\/web.*WEB-01$/s,
+        ) as unknown,
         fields: { ...origin, problemCode: 'WEB-01' },
       },
     ]);
