@@ -7,6 +7,7 @@ import {
   type JobKind,
   type JobResult,
   type Logger,
+  type OpenQuestions,
   type Person,
   type PersonProfile,
   type PersonRepository,
@@ -18,6 +19,8 @@ export interface JobHandlerParts {
   readonly folderDetails: FolderDetails;
   /** Has no way to send a letter or to look into a mailbox. */
   readonly gateway: Pick<WritingGateway, 'setProfile' | 'prepare'>;
+  /** Knows the letters of which nobody can say whether they went. */
+  readonly questions: Pick<OpenQuestions, 'mayHaveGone'>;
   readonly logger: Logger;
 }
 
@@ -56,19 +59,29 @@ class WritingJobs {
   }
 
   async prepare(job: Job, hold: JobHold): Promise<JobResult> {
-    const { folderDetails, gateway, logger } = this.parts;
+    const { folderDetails, gateway, logger, questions } = this.parts;
     let person = await this.findPerson(job);
     if (person === undefined) return FAILED;
+    // No other job of this person runs, so it stays as it is until this one is over.
+    const mayHaveGone = await questions.mayHaveGone(person.id);
     // An `update_profile` job that failed has left the old details there, and new letters would get them.
     if ((await folderDetails.versionIn(person.id)) !== person.profileVersion) {
+      if (mayHaveGone.length > 0) {
+        // Upstream would write them again, and nobody could tell any more which of the two went.
+        logger.warn(
+          'Letters were not written: the details of the person changed, and they have to say first ' +
+            'whether some letters with the old ones went',
+          { jobId: job.id, letters: mayHaveGone.length },
+        );
+        return FAILED;
+      }
       if (!(await this.handOver(person, hold))) return FAILED;
       // That can take minutes. Going back to fewer companies in between counts at once.
       person = await this.findPerson(job);
       if (person === undefined) return FAILED;
     }
     if (!(await hold.confirm())) return FAILED;
-    // Nothing is sent yet, so there is no letter that may have gone (#178).
-    const what = whatToPrepare(person, job.arguments, []);
+    const what = whatToPrepare(person, job.arguments, mayHaveGone);
     const { notTakenOut, ...counts } = await gateway.prepare(person.id, what, hold.stop);
     logger.info('Wrote letters. They wait until somebody has looked at them', {
       jobId: job.id,

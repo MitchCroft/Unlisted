@@ -1,0 +1,750 @@
+import {
+  UnreadableSendingError,
+  approvalFingerprint,
+  asAccountId,
+  asAuditEntryId,
+  asJobId,
+  asPersonId,
+  asSendId,
+  fingerprintOf,
+  letterName,
+} from '@unlisted/core';
+import type {
+  AccountId,
+  Answer,
+  Approval,
+  AuditRepository,
+  JobRepository,
+  JobToQueue,
+  LetterPart,
+  LetterState,
+  NewAuditEntry,
+  PersonId,
+  RequestRepository,
+  Said,
+  SendingBegin,
+  SendingEnd,
+  SendingRepository,
+  SendId,
+  StoredSending,
+  WaitingLetter,
+} from '@unlisted/core';
+import { testHash } from '@unlisted/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { at, changes, letter, storedOf, went } from '../requests/request-repository-contract.js';
+
+/** What the suite needs from one implementation. */
+export interface SendingRepositoryHarness {
+  readonly sendings: SendingRepository;
+  readonly requests: RequestRepository;
+  readonly jobs: JobRepository;
+  readonly audit: AuditRepository;
+  /** Gives the person this `profileVersion`, as a change of the details does. */
+  setProfileVersion(personId: PersonId, version: number): Promise<void>;
+  removePerson(personId: PersonId): Promise<void>;
+  /** Puts a word that is no state where the state of the first letter of this send is. */
+  damage(sendId: SendId): Promise<void>;
+  close(): Promise<void>;
+}
+
+const uuid = (kind: number, number: number): string =>
+  `${String(kind).padStart(8, '0')}-0000-4000-8000-${String(number).padStart(12, '0')}`;
+
+export const owner = asAccountId(uuid(1, 1));
+export const ann = asPersonId(uuid(2, 1));
+export const ben = asPersonId(uuid(2, 2));
+/** A harness with real foreign keys creates these first. Each has `VERSION` as `profileVersion`. */
+export const SENDING_PEOPLE: readonly (readonly [PersonId, AccountId])[] = [
+  [ann, owner],
+  [ben, owner],
+];
+export const VERSION = 3;
+
+export const send = (number: number): SendId => asSendId(uuid(3, number));
+export const jobOf = (number: number): JobToQueue => ({
+  id: asJobId(uuid(4, number)),
+  requestedBy: owner,
+  createdAt: at(number),
+});
+
+export const FIRST = letter('req-00000001', { to: 'one@broker.example.org' });
+export const SECOND = letter('req-00000002', { to: 'two@broker.example.org' });
+export const REMINDER = letter('req-00000003', {
+  followUp: 'reminder',
+  kind: 'reminder',
+  text: 'You have not answered.',
+});
+const BY_HAND = letter('req-00000004', { byHandOnly: true });
+const LEFT_OUT = letter('req-00000005');
+export const WAITING = [FIRST, SECOND, REMINDER, BY_HAND, LEFT_OUT];
+export const TO_SEND = [FIRST, SECOND, REMINDER];
+
+const partOf = (each: WaitingLetter): LetterPart =>
+  each.byHandOnly ? 'by-hand' : each === LEFT_OUT ? 'set-aside' : 'send';
+
+export function approvalOf(
+  number: number,
+  listVersion: string,
+  more: Partial<Omit<Approval, 'fingerprint'>> = {},
+): Approval {
+  const approval = {
+    id: send(number),
+    personId: ann,
+    letters: WAITING.map((each) => ({
+      ref: each.ref,
+      ...(each.followUp === undefined ? {} : { followUp: each.followUp }),
+      kind: each.kind,
+      brokerName: each.brokerName,
+      part: partOf(each),
+      fingerprint: fingerprintOf(each, testHash),
+    })),
+    listVersion,
+    profileVersion: VERSION,
+    consent: testHash.sha256('consent'),
+    mailbox: testHash.sha256('mailbox'),
+    sendAllTheSame: false,
+    approvedBy: owner,
+    approvedAt: at(number),
+    ...more,
+  };
+  return { ...approval, fingerprint: approvalFingerprint(approval, testHash) };
+}
+
+let entries = 0;
+export const approvedEntry = (personId = ann): NewAuditEntry => ({
+  id: asAuditEntryId(uuid(5, (entries += 1))),
+  personId,
+  accountId: owner,
+  action: 'batch-approved',
+  details: { letters: TO_SEND.length },
+});
+export const answeredEntry = (said: Said): NewAuditEntry => ({
+  id: asAuditEntryId(uuid(5, (entries += 1))),
+  personId: ann,
+  accountId: owner,
+  action: 'letters-in-doubt-answered',
+  details: { said, letters: 1 },
+});
+const skippedEntry = (): NewAuditEntry => ({
+  id: asAuditEntryId(uuid(5, (entries += 1))),
+  personId: ann,
+  accountId: owner,
+  action: 'letter-skipped',
+  details: { request: LEFT_OUT.ref },
+});
+
+export const beginOf = (number: number, more: Partial<SendingBegin> = {}): SendingBegin => ({
+  jobId: jobOf(number).id,
+  at: at(number + 1),
+  letters: TO_SEND,
+  tries: 3,
+  ...more,
+});
+
+export const endedWith = (
+  outcomes: readonly (readonly [WaitingLetter, LetterState])[],
+  more: Partial<SendingEnd> = {},
+): SendingEnd => ({
+  at: at(20),
+  mayHaveGone: 'none',
+  tries: 2,
+  outcomes: outcomes.map(([each, state]) => ({
+    ref: each.ref,
+    ...(each.followUp === undefined ? {} : { followUp: each.followUp }),
+    state,
+  })),
+  ...more,
+});
+
+export const says = (
+  said: Said,
+  letters: readonly WaitingLetter[],
+  number = 1,
+  minute = 30,
+): Answer => ({
+  sendId: send(number),
+  letters: letters.map(({ ref: name, followUp }) => ({
+    ref: name,
+    ...(followUp === undefined ? {} : { followUp }),
+  })),
+  said,
+  at: at(minute),
+});
+
+/** The state of each letter, by its reference. */
+const statesOf = (sending: StoredSending | undefined): Record<string, string> =>
+  Object.fromEntries((sending?.letters ?? []).map((each) => [each.ref, each.state]));
+
+export function describeSendingRepositoryContract(
+  name: string,
+  create: () => Promise<SendingRepositoryHarness>,
+): void {
+  describe(`${name} as a SendingRepository`, () => {
+    let harness: SendingRepositoryHarness;
+    beforeEach(async () => {
+      harness = await create();
+      for (const person of [ann, ben]) {
+        await harness.requests.save(person, '', changes({ waiting: WAITING }));
+      }
+    });
+    afterEach(async () => {
+      await harness.close();
+    });
+
+    const listVersion = async (person = ann): Promise<string> =>
+      (await storedOf(harness.requests, person)).lettersVersion;
+
+    /** Ann's letters are approved, for the list as it is now. */
+    const approve = async (number: number, more: Partial<Omit<Approval, 'fingerprint'>> = {}) =>
+      harness.sendings.approve(
+        approvalOf(number, await listVersion(), more),
+        jobOf(number),
+        approvedEntry(),
+      );
+
+    const run = async (number: number): Promise<void> => {
+      const claim = { mark: `mark-${String(number)}`, startedAt: at(number), except: [] };
+      expect((await harness.jobs.claimNext(claim))?.id).toBe(jobOf(number).id);
+    };
+    const finish = async (number: number, state: 'done' | 'failed' = 'failed'): Promise<void> => {
+      const start = { id: jobOf(number).id, mark: `mark-${String(number)}` };
+      const end = { state, exitCode: undefined, finishedAt: at(number) };
+      expect(await harness.jobs.finish(start, end)).toBe(true);
+    };
+
+    /** The job of send 1 has begun, and the app was killed. */
+    const cutOffSend = async (): Promise<void> => {
+      expect(await approve(1)).toEqual({ result: 'approved' });
+      await run(1);
+      expect(await harness.sendings.begin(ann, send(1), beginOf(1))).toBe(true);
+      await finish(1);
+    };
+
+    const auditActions = async (): Promise<string[]> =>
+      (await harness.audit.list(ann)).entries.map(({ action }) => action).sort();
+
+    describe('[review-approve] an approval', () => {
+      it('is stored with all that it says, a job that names it, and an entry', async () => {
+        const approval = approvalOf(1, await listVersion(), { sendAllTheSame: true });
+        const { id: jobId } = jobOf(1);
+        expect(await harness.sendings.approve(approval, jobOf(1), approvedEntry())).toEqual({
+          result: 'approved',
+        });
+
+        const stored = {
+          ...approval,
+          letters: approval.letters.map((each) => ({ ...each, state: 'waits' })),
+          jobId,
+          beganAt: undefined,
+          tries: 0,
+          ended: undefined,
+        };
+        expect(await harness.sendings.find(ann, send(1))).toEqual(stored);
+        expect(await harness.sendings.findLast(ann)).toEqual(stored);
+        expect(await harness.sendings.findByJob(ann, jobId)).toEqual(stored);
+        expect(await harness.jobs.find(ann, jobId)).toMatchObject({
+          kind: 'send_approved',
+          state: 'queued',
+          requestedBy: owner,
+          arguments: { approved: approval.fingerprint },
+        });
+        expect(await auditActions()).toEqual(['batch-approved']);
+        // A page that is open still shows what waits.
+        expect(await listVersion()).toBe(approval.listVersion);
+      });
+
+      it('counts once: a second press names the first, also at the same moment', async () => {
+        const version = await listVersion();
+        const results = await Promise.all(
+          [1, 2, 3].map((number) =>
+            harness.sendings.approve(approvalOf(number, version), jobOf(number), approvedEntry()),
+          ),
+        );
+        const approved = results.findIndex(({ result }) => result === 'approved') + 1;
+        expect(approved).toBeGreaterThan(0);
+        expect(results.filter(({ result }) => result === 'approved')).toHaveLength(1);
+        const others = results.filter(({ result }) => result !== 'approved');
+        expect(others).toEqual(
+          [1, 2].map(() => ({ result: 'on-their-way', sendId: send(approved) })),
+        );
+        for (const number of [1, 2, 3].filter((each) => each !== approved)) {
+          expect(await harness.sendings.find(ann, send(number))).toBeUndefined();
+          expect(await harness.jobs.find(ann, jobOf(number).id)).toBeUndefined();
+        }
+        expect(await auditActions()).toEqual(['batch-approved']);
+
+        await run(approved);
+        const again = approvalOf(7, version);
+        expect(await harness.sendings.approve(again, jobOf(7), approvedEntry())).toEqual({
+          result: 'on-their-way',
+          sendId: send(approved),
+        });
+      });
+
+      it('does not count for another list or other details, and nothing is saved then', async () => {
+        const version = await listVersion();
+        await harness.requests.save(
+          ann,
+          (await storedOf(harness.requests, ann)).version,
+          changes({ waiting: [...WAITING, letter('req-00000009')] }),
+        );
+        const old = approvalOf(1, version);
+        const lookAgain = { result: 'look-again' };
+        expect(await harness.sendings.approve(old, jobOf(1), approvedEntry())).toEqual(lookAgain);
+        expect(await approve(1, { listVersion: '' })).toEqual(lookAgain);
+
+        const now = approvalOf(1, await listVersion());
+        await harness.setProfileVersion(ann, VERSION + 1);
+        expect(await harness.sendings.approve(now, jobOf(1), approvedEntry())).toEqual(lookAgain);
+
+        expect(await harness.sendings.findLast(ann)).toBeUndefined();
+        expect(await harness.jobs.find(ann, jobOf(1).id)).toBeUndefined();
+        expect(await auditActions()).toEqual([]);
+      });
+
+      it('cannot stand for a list that was never stored', async () => {
+        await harness.removePerson(ben);
+        const missing = approvalOf(1, 'any', { personId: ben });
+        expect(await harness.sendings.approve(missing, jobOf(1), approvedEntry(ben))).toEqual({
+          result: 'no-such-person',
+        });
+      });
+
+      it('that no job took up any more makes way for the next one', async () => {
+        await approve(1);
+        await run(1);
+        await finish(1);
+        expect(await approve(2)).toEqual({ result: 'approved' });
+        expect(await harness.sendings.find(ann, send(1))).toMatchObject({
+          beganAt: undefined,
+          ended: { at: at(2), stopped: 'cut-off', mayHaveGone: 'none' },
+        });
+        expect(await harness.sendings.listInDoubt(ann)).toEqual([]);
+        expect((await harness.sendings.findLast(ann))?.id).toBe(send(2));
+      });
+
+      it('is not saved when its entry or its job cannot be', async () => {
+        const entry = { ...approvedEntry(), details: { letters: -1 } } as NewAuditEntry;
+        const approval = approvalOf(1, await listVersion());
+        await expect(harness.sendings.approve(approval, jobOf(1), entry)).rejects.toThrow();
+        expect(await harness.sendings.findLast(ann)).toBeUndefined();
+        expect(await harness.jobs.find(ann, jobOf(1).id)).toBeUndefined();
+        expect(await approve(1)).toEqual({ result: 'approved' });
+      });
+
+      it('[isolation-rule-1] is found only under its own person', async () => {
+        await approve(1);
+        expect(await harness.sendings.find(ben, send(1))).toBeUndefined();
+        expect(await harness.sendings.findLast(ben)).toBeUndefined();
+        expect(await harness.sendings.findByJob(ben, jobOf(1).id)).toBeUndefined();
+        await run(1);
+        expect(await harness.sendings.begin(ben, send(1), beginOf(1))).toBe(false);
+        expect(await harness.sendings.begin(ann, send(1), beginOf(1))).toBe(true);
+        const end = endedWith([[FIRST, 'went']]);
+        expect(await harness.sendings.end(ben, send(1), end, [])).toBe(false);
+        await finish(1);
+        expect(await harness.sendings.listInDoubt(ben)).toEqual([]);
+        expect(await harness.sendings.listTries(ben, at(0))).toEqual([]);
+        const entry = answeredEntry('went');
+        expect(await harness.sendings.answer(ben, says('went', [FIRST]), jobOf(2), entry)).toBe(
+          'look-again',
+        );
+        const settled = [{ sendId: send(1), ref: FIRST.ref, state: 'went' as const }];
+        expect(await harness.sendings.settle(ben, settled)).toBe(false);
+        expect(await harness.sendings.listInDoubt(ann)).toHaveLength(3);
+      });
+    });
+
+    describe('[review-approve] the begin of a send', () => {
+      it('leaves every letter that is to go open, with what it says, before the first one goes', async () => {
+        await approve(1);
+        await run(1);
+        expect(await harness.sendings.begin(ann, send(1), beginOf(1))).toBe(true);
+        const stored = await harness.sendings.findLast(ann);
+        expect(stored).toMatchObject({ beganAt: at(2), tries: 3, ended: undefined });
+        expect(statesOf(stored)).toEqual({
+          [FIRST.ref]: 'open',
+          [SECOND.ref]: 'open',
+          [REMINDER.ref]: 'open',
+          [BY_HAND.ref]: 'waits',
+          [LEFT_OUT.ref]: 'waits',
+        });
+        expect(await harness.sendings.listInDoubt(ann)).toEqual(
+          TO_SEND.map((each) => ({
+            sendId: send(1),
+            jobId: jobOf(1).id,
+            ref: each.ref,
+            ...(each.followUp === undefined ? {} : { followUp: each.followUp }),
+            kind: each.kind,
+            brokerName: each.brokerName,
+            fingerprint: fingerprintOf(each, testHash),
+            state: 'open',
+            isWithFirst: false,
+            letter: { to: each.to, subject: each.subject, text: each.text },
+          })),
+        );
+      });
+
+      it('tells which answers go with the first letter to the same company', async () => {
+        const answer = { ...REMINDER, ref: FIRST.ref };
+        const letters = [FIRST, answer, SECOND, { ...REMINDER, ref: BY_HAND.ref }];
+        const parts = ['send', 'send', 'by-hand', 'send'] as const;
+        const approved = letters.map(({ ref, followUp, kind, brokerName }, index) => ({
+          ...{ ref, kind, brokerName, fingerprint: 'f', part: parts[index] ?? 'send' },
+          ...(followUp === undefined ? {} : { followUp }),
+        }));
+        await approve(1, { letters: approved });
+        await run(1);
+        const toSend = letters.filter((each) => each !== SECOND);
+        expect(await harness.sendings.begin(ann, send(1), beginOf(1, { letters: toSend }))).toBe(
+          true,
+        );
+        const inDoubt = await harness.sendings.listInDoubt(ann);
+        expect(inDoubt.map(({ isWithFirst }) => isWithFirst)).toEqual([false, true, false]);
+      });
+
+      it('is possible once, for its own job, while that runs, and for exactly its letters', async () => {
+        await approve(1);
+        const begin = (more: Partial<SendingBegin> = {}): Promise<boolean> =>
+          harness.sendings.begin(ann, send(1), beginOf(1, more));
+        expect(await begin()).toBe(false);
+        await run(1);
+        expect(await begin({ jobId: jobOf(2).id })).toBe(false);
+        expect(await begin({ letters: [FIRST, SECOND] })).toBe(false);
+        expect(await begin({ letters: [...TO_SEND, LEFT_OUT] })).toBe(false);
+        expect(await begin({ letters: [FIRST, FIRST, REMINDER] })).toBe(false);
+        expect(await harness.sendings.listInDoubt(ann)).toEqual([]);
+
+        const both = await Promise.all([begin(), begin()]);
+        expect(both.filter(Boolean)).toHaveLength(1);
+        expect(await begin()).toBe(false);
+      });
+
+      it('is not possible for a send that is over', async () => {
+        await approve(1);
+        await run(1);
+        const end = endedWith([], { stopped: 'letters-differ', tries: 0 });
+        expect(await harness.sendings.end(ann, send(1), end, [])).toBe(true);
+        expect(await harness.sendings.begin(ann, send(1), beginOf(1))).toBe(false);
+      });
+    });
+
+    describe('[sent-log] the end of a send', () => {
+      it('saves what came of each letter, and keeps those that went, in one step', async () => {
+        await approve(1);
+        await run(1);
+        await harness.sendings.begin(ann, send(1), beginOf(1));
+        const version = await listVersion();
+        const end = endedWith(
+          [
+            [FIRST, 'went'],
+            [SECOND, 'doubtful'],
+            [REMINDER, 'went'],
+            [LEFT_OUT, 'set-aside'],
+          ],
+          { stopped: 'server-unreachable', stoppedAt: { ref: REMINDER.ref, followUp: 'reminder' } },
+        );
+        expect(await harness.sendings.end(ann, send(1), end, [skippedEntry()])).toBe(true);
+
+        const stored = await harness.sendings.findLast(ann);
+        const { outcomes: _, tries, ...ended } = end;
+        expect(stored).toMatchObject({ tries, ended });
+        expect(statesOf(stored)).toEqual({
+          [FIRST.ref]: 'went',
+          [SECOND.ref]: 'doubtful',
+          [REMINDER.ref]: 'went',
+          [BY_HAND.ref]: 'waits',
+          [LEFT_OUT.ref]: 'set-aside',
+        });
+        const { byHandOnly: _one, ...first } = FIRST;
+        const { byHandOnly: _two, ...reminder } = REMINDER;
+        expect((await storedOf(harness.requests, ann)).sent).toEqual([
+          { ...first, sentAt: at(20) },
+          { ...reminder, sentAt: at(20) },
+        ]);
+        expect(await harness.sendings.listInDoubt(ann)).toEqual([]);
+        expect(await auditActions()).toEqual(['batch-approved', 'letter-skipped']);
+        expect(await listVersion()).not.toBe(version);
+      });
+
+      it('changes nothing when it comes again', async () => {
+        await approve(1);
+        await run(1);
+        await harness.sendings.begin(ann, send(1), beginOf(1));
+        const end = endedWith([
+          [FIRST, 'went'],
+          [SECOND, 'open'],
+        ]);
+        const skipped = skippedEntry();
+        await harness.sendings.end(ann, send(1), end, [skipped]);
+        await finish(1);
+        const answer = says('cannot-tell', [SECOND]);
+        await harness.sendings.answer(ann, answer, jobOf(2), answeredEntry('cannot-tell'));
+        const [stored, requests] = [
+          await harness.sendings.findLast(ann),
+          await harness.requests.load(ann),
+        ];
+        expect(await harness.sendings.end(ann, send(1), end, [skipped])).toBe(true);
+        expect(await harness.sendings.findLast(ann)).toEqual(stored);
+        expect(await harness.requests.load(ann)).toEqual(requests);
+      });
+
+      it('keeps no letter twice when a rebuild was first, and adds what only the app knows', async () => {
+        await approve(1);
+        await run(1);
+        // The same words went to the same company before. That was another letter.
+        const { byHandOnly: _, ...before } = FIRST;
+        await harness.requests.addSent(ann, [{ ...before, sentAt: at(0) }]);
+        await harness.sendings.begin(ann, send(1), beginOf(1));
+        const { version } = await storedOf(harness.requests, ann);
+        const { to: _to, ...fromRecord } = before;
+        await harness.requests.save(ann, version, changes({ sent: [fromRecord] }));
+        await harness.sendings.end(ann, send(1), endedWith([[FIRST, 'went']]), []);
+        expect((await storedOf(harness.requests, ann)).sent).toEqual([
+          { ...before, sentAt: at(0) },
+          { ...before, sentAt: at(20) },
+        ]);
+      });
+
+      it('counts after the send was given up, for what nobody knows yet', async () => {
+        await cutOffSend();
+        expect(await approve(2)).toEqual({ result: 'open-question' });
+        expect((await harness.sendings.findLast(ann))?.ended).toEqual({
+          at: at(2),
+          stopped: 'cut-off',
+          mayHaveGone: 'any',
+        });
+        const answer = says('did-not-go', [SECOND]);
+        await harness.sendings.answer(ann, answer, jobOf(3), answeredEntry('did-not-go'));
+
+        const end = endedWith([
+          [FIRST, 'went'],
+          [SECOND, 'refused'],
+        ]);
+        expect(await harness.sendings.end(ann, send(1), end, [])).toBe(true);
+        const stored = await harness.sendings.findLast(ann);
+        expect(stored?.ended).toEqual({ at: at(20), mayHaveGone: 'none' });
+        expect(statesOf(stored)).toMatchObject({
+          [FIRST.ref]: 'went',
+          [SECOND.ref]: 'waits',
+          [REMINDER.ref]: 'waits',
+        });
+        expect((await storedOf(harness.requests, ann)).sent).toHaveLength(1);
+      });
+
+      it('saves nothing of it when one part cannot be saved', async () => {
+        await approve(1);
+        await run(1);
+        await harness.sendings.begin(ann, send(1), beginOf(1));
+        const wrong = { ...skippedEntry(), details: { request: 'Broker One' } } as NewAuditEntry;
+        const end = endedWith([[FIRST, 'went']]);
+        await expect(harness.sendings.end(ann, send(1), end, [wrong])).rejects.toThrow();
+        expect((await harness.sendings.findLast(ann))?.ended).toBeUndefined();
+        expect(await harness.sendings.listInDoubt(ann)).toHaveLength(3);
+        expect((await storedOf(harness.requests, ann)).sent).toEqual([]);
+      });
+    });
+
+    describe('[review-approve] letters of which nobody knows whether they went', () => {
+      it('stay open after the app was killed, and keep the next approval from counting', async () => {
+        await cutOffSend();
+        expect(await harness.sendings.listInDoubt(ann)).toHaveLength(3);
+        expect(await approve(2)).toEqual({ result: 'open-question' });
+        expect(await harness.sendings.find(ann, send(2))).toBeUndefined();
+        expect(await harness.jobs.find(ann, jobOf(2).id)).toBeUndefined();
+      });
+
+      it('wait again after "it did not go", and go with a new approval of the new list', async () => {
+        await cutOffSend();
+        const version = await listVersion();
+        const entry = answeredEntry('did-not-go');
+        expect(
+          await harness.sendings.answer(ann, says('did-not-go', TO_SEND), jobOf(2), entry),
+        ).toBe('answered');
+        expect(await harness.sendings.listInDoubt(ann)).toEqual([]);
+        // Nothing has to be told to upstream.
+        expect(await harness.jobs.find(ann, jobOf(2).id)).toBeUndefined();
+        expect((await storedOf(harness.requests, ann)).sent).toEqual([]);
+        expect((await harness.sendings.findLast(ann))?.letters[0]).toMatchObject({
+          state: 'waits',
+          said: 'did-not-go',
+        });
+
+        const old = approvalOf(3, version);
+        expect(await harness.sendings.approve(old, jobOf(3), approvedEntry())).toEqual({
+          result: 'look-again',
+        });
+        expect(await approve(3)).toEqual({ result: 'approved' });
+      });
+
+      it('are kept as letters that went after "it went", and upstream has to be told', async () => {
+        await cutOffSend();
+        const entry = answeredEntry('went');
+        const answer = says('went', [FIRST, REMINDER]);
+        expect(await harness.sendings.answer(ann, answer, jobOf(2), entry)).toBe('answered');
+        // Nobody knows when they went.
+        const { byHandOnly: _one, ...first } = FIRST;
+        const { byHandOnly: _two, ...reminder } = REMINDER;
+        expect((await storedOf(harness.requests, ann)).sent).toEqual([first, reminder]);
+        expect(await harness.jobs.find(ann, jobOf(2).id)).toMatchObject({
+          kind: 'act',
+          arguments: { action: 'mark-sent' },
+          requestedBy: owner,
+        });
+        expect((await harness.sendings.listInDoubt(ann)).map(({ state }) => state)).toEqual([
+          'to-mark',
+          'open',
+          'to-mark',
+        ]);
+        expect(await auditActions()).toEqual(['batch-approved', 'letters-in-doubt-answered']);
+
+        // The job failed, and the person says it once more. The letters are not kept a second time.
+        const again = answeredEntry('went');
+        expect(await harness.sendings.answer(ann, answer, jobOf(3), again)).toBe('answered');
+        expect((await storedOf(harness.requests, ann)).sent).toHaveLength(2);
+
+        const settled = [FIRST, REMINDER].map((each) => ({
+          sendId: send(1),
+          ref: each.ref,
+          ...(each.followUp === undefined ? {} : { followUp: each.followUp }),
+          state: 'went' as const,
+        }));
+        expect(await harness.sendings.settle(ann, settled)).toBe(true);
+        expect(await harness.sendings.settle(ann, settled)).toBe(false);
+        expect((await harness.sendings.listInDoubt(ann)).map((each) => each.ref)).toEqual([
+          SECOND.ref,
+        ]);
+        expect((await storedOf(harness.requests, ann)).sent).toHaveLength(2);
+      });
+
+      it.each([
+        ['send-again', 'waits', 0],
+        ['count-as-sent', 'to-mark', 1],
+      ] as const)(
+        'can only then be answered with "%s" when the person cannot tell',
+        async (said, state, kept) => {
+          await cutOffSend();
+          const answer = async (word: Said, job: number): Promise<string> =>
+            harness.sendings.answer(ann, says(word, [FIRST]), jobOf(job), answeredEntry(word));
+          expect(await answer(said, 2)).toBe('look-again');
+          expect(await answer('cannot-tell', 2)).toBe('answered');
+          expect((await harness.sendings.listInDoubt(ann))[0]).toMatchObject({
+            state: 'cannot-tell',
+            letter: { text: FIRST.text },
+          });
+          expect(await answer(said, 2)).toBe('answered');
+          expect(statesOf(await harness.sendings.findLast(ann))[FIRST.ref]).toBe(state);
+          expect((await storedOf(harness.requests, ann)).sent).toHaveLength(kept);
+        },
+      );
+
+      it('cannot be answered while the send is at work, nor when they are not in doubt', async () => {
+        await approve(1);
+        const answer = (letters: readonly WaitingLetter[]): Promise<string> =>
+          harness.sendings.answer(
+            ann,
+            says('did-not-go', letters),
+            jobOf(2),
+            answeredEntry('did-not-go'),
+          );
+        expect(await answer([FIRST])).toBe('on-their-way');
+        await run(1);
+        await harness.sendings.begin(ann, send(1), beginOf(1));
+        expect(await answer([FIRST])).toBe('on-their-way');
+        await finish(1);
+        for (const letters of [[], [BY_HAND], [FIRST, LEFT_OUT], [letter('req-00000009')]]) {
+          expect(await answer(letters)).toBe('look-again');
+        }
+        expect(await harness.sendings.listInDoubt(ann)).toHaveLength(3);
+        expect(await auditActions()).toEqual(['batch-approved']);
+        expect(await answer([FIRST])).toBe('answered');
+        expect(await answer([FIRST])).toBe('look-again');
+      });
+
+      it('are over when the record tells what became of them, with the letters that went kept', async () => {
+        await cutOffSend();
+        const settled = [
+          { sendId: send(1), ref: FIRST.ref, state: 'went' as const },
+          { sendId: send(1), ref: SECOND.ref, state: 'not-delivered' as const },
+          { sendId: send(9), ref: FIRST.ref, state: 'went' as const },
+        ];
+        const version = await listVersion();
+        expect(await harness.sendings.settle(ann, settled)).toBe(true);
+        expect(await listVersion()).not.toBe(version);
+        expect((await harness.sendings.listInDoubt(ann)).map(letterName)).toEqual([
+          letterName(REMINDER),
+        ]);
+        const { byHandOnly: _, ...first } = FIRST;
+        expect((await storedOf(harness.requests, ann)).sent).toEqual([first]);
+      });
+
+      it('are among them when what is stored about them is damaged', async () => {
+        await approve(1);
+        await harness.damage(send(1));
+        const [found, ...others] = await harness.sendings.listInDoubt(ann);
+        expect(found).toMatchObject({ ref: FIRST.ref, state: 'open' });
+        expect(others).toEqual([]);
+        const error: unknown = await harness.sendings
+          .findLast(ann)
+          .catch((reason: unknown) => reason);
+        expect(error).toBeInstanceOf(UnreadableSendingError);
+        expect(error).toMatchObject({ place: 'sending_letter.state' });
+        await run(1);
+        await finish(1);
+        const entry = answeredEntry('did-not-go');
+        expect(
+          await harness.sendings.answer(ann, says('did-not-go', [FIRST]), jobOf(2), entry),
+        ).toBe('answered');
+        expect(statesOf(await harness.sendings.findLast(ann))[FIRST.ref]).toBe('waits');
+      });
+    });
+
+    describe('[review-approve] the version of the list', () => {
+      it('is another one when what waits changes or another copy is accepted, and only then', async () => {
+        const save = async (more: Parameters<typeof changes>[0]): Promise<string> => {
+          const { version } = await storedOf(harness.requests, ann);
+          expect(await harness.requests.save(ann, version, changes(more))).toBe(true);
+          return listVersion();
+        };
+        const first = await listVersion();
+        expect(first).not.toBe('');
+        // A look for replies that found something, and no other letter.
+        expect(await save({ readAt: at(40), sent: [went('req-00000008')] })).toBe(first);
+        const second = await save({ isOtherCopy: true });
+        const third = await save({ waiting: WAITING });
+        expect(new Set([first, second, third, await listVersion(ben)]).size).toBe(4);
+      });
+    });
+
+    describe('[review-approve] the tries of a day', () => {
+      it('are those of the sends that were at work since then', async () => {
+        await approve(1);
+        await run(1);
+        expect(await harness.sendings.listTries(ann, at(0))).toEqual([]);
+        await harness.sendings.begin(ann, send(1), beginOf(1));
+        const began = { beganAt: at(2), endedAt: undefined, count: 3 };
+        expect(await harness.sendings.listTries(ann, at(2))).toEqual([began]);
+        expect(await harness.sendings.listTries(ann, at(3))).toEqual([]);
+        await harness.sendings.end(ann, send(1), endedWith([]), []);
+        const ended = { beganAt: at(2), endedAt: at(20), count: 2 };
+        expect(await harness.sendings.listTries(ann, at(20))).toEqual([ended]);
+        expect(await harness.sendings.listTries(ann, at(21))).toEqual([]);
+      });
+    });
+
+    it('[data-model] a deleted person takes all of it along, and nobody else does', async () => {
+      await cutOffSend();
+      await harness.sendings.approve(
+        approvalOf(2, await listVersion(ben), { personId: ben }),
+        jobOf(2),
+        approvedEntry(ben),
+      );
+      await harness.removePerson(ann);
+      expect(await harness.sendings.findLast(ann)).toBeUndefined();
+      expect(await harness.sendings.listInDoubt(ann)).toEqual([]);
+      expect(await harness.sendings.listTries(ann, at(0))).toEqual([]);
+      expect(await harness.sendings.end(ann, send(1), endedWith([]), [])).toBe(false);
+      expect((await harness.sendings.findLast(ben))?.id).toBe(send(2));
+    });
+  });
+}

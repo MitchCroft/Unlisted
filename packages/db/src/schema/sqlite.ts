@@ -20,9 +20,14 @@ import type {
   JobArguments,
   JobKind,
   JobState,
+  LetterPart,
+  LetterState,
   NoContentBecause,
   PersonRight,
   ReminderProgress,
+  Said,
+  SendEnded,
+  SendStop,
   SignInMethod,
   StartingSet,
   UpstreamRequest,
@@ -498,7 +503,77 @@ export const readModel = sqliteTable('read_model', {
    * no job has left a record yet.
    */
   fingerprint: text('fingerprint'),
+  /** Another one, and random, whenever an approval from before must not count. Empty before the first save. */
+  lettersVersion: text('letters_version').notNull().default(''),
 });
+
+/**
+ * What somebody approved by pressing "Send", and what came of it. The job itself has no place for this: it
+ * is over after a crash, and the question what went is not.
+ */
+export const sending = sqliteTable(
+  'sending',
+  {
+    id: text('id').primaryKey(),
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    /** From 1, for each person: the order in which they were approved. */
+    number: integer('number').notNull(),
+    jobId: text('job_id').notNull(),
+    /** Not a reference, so that it stays when the account is deleted. */
+    approvedBy: text('approved_by').notNull(),
+    approvedAt: time('approved_at').notNull(),
+    /** What the approval stands for. See `Approval` in the core. The last four are fingerprints. */
+    listVersion: text('list_version').notNull(),
+    profileVersion: integer('profile_version').notNull(),
+    sendAllTheSame: flag('send_all_the_same').notNull(),
+    consent: text('consent').notNull(),
+    mailbox: text('mailbox').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    /** Saved before the first letter goes. Null while the approval is not used up. */
+    beganAt: time('began_at'),
+    /** How many letters were kept as sent when it began. Those after it can be of this send. */
+    keptBefore: integer('kept_before').notNull().default(0),
+    tries: integer('tries').notNull().default(0),
+    endedAt: time('ended_at'),
+    stopped: text('stopped').$type<SendStop>(),
+    stoppedAtRef: text('stopped_at_ref'),
+    stoppedAtFollowUp: text('stopped_at_follow_up'),
+    mayHaveGone: text('may_have_gone').$type<SendEnded['mayHaveGone']>(),
+  },
+  (table) => [
+    uniqueIndex('sending_number_unique').on(table.personId, table.number),
+    /** An approval counts once, and it holds against every process that uses the database. */
+    uniqueIndex('sending_one_unfinished_per_person')
+      .on(table.personId)
+      .where(sql`${table.endedAt} is null`),
+  ],
+);
+
+export const sendingLetter = sqliteTable(
+  'sending_letter',
+  {
+    sendId: text('send_id')
+      .notNull()
+      .references(() => sending.id, { onDelete: 'cascade' }),
+    /** From 1: the order in which they waited. */
+    number: integer('number').notNull(),
+    part: text('part').$type<LetterPart>().notNull(),
+    requestRef: text('request_ref').notNull(),
+    followUp: text('follow_up'),
+    kind: text('kind').$type<WaitingLetter['kind']>().notNull(),
+    brokerName: text('broker_name').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    state: text('state').$type<LetterState>().notNull(),
+    said: text('said').$type<Said>(),
+    /** These three only while nobody knows whether it went. After that `letter` has it, or it waits. */
+    recipient: text('recipient'),
+    subject: text('subject'),
+    text: text('text'),
+  },
+  (table) => [primaryKey({ name: 'sending_letter_pk', columns: [table.sendId, table.number] })],
+);
 
 /**
  * That companies answered, and what they wrote. A row stays when the content is deleted: then `sender`,

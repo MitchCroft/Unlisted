@@ -62,6 +62,11 @@ const NEXT_VERSION = sql<number>`case
   when ${readModel.version} between 1 and ${sql.raw(String(HIGHEST_VERSION))}
   then ${readModel.version} + 1 else 1 end`;
 
+/** What is no text is none that an approval can stand for. */
+const LETTERS_VERSION = sql<string>`case
+  when typeof(${readModel.lettersVersion}) = 'text' then ${readModel.lettersVersion} else '' end`;
+const ANOTHER_LIST = sql<string>`lower(hex(randomblob(16)))`;
+
 export class SqliteRequestRepository implements RequestRepository {
   constructor(private readonly db: Database) {}
 
@@ -115,7 +120,7 @@ export class SqliteRequestRepository implements RequestRepository {
   save(
     personId: PersonId,
     basedOn: string,
-    { readAt, changed, removed, waiting, sent }: RequestChanges,
+    { readAt, changed, removed, waiting, sent, isOtherCopy = false }: RequestChanges,
   ): Promise<boolean> {
     return this.alone((tx) => {
       const current = tx
@@ -146,10 +151,18 @@ export class SqliteRequestRepository implements RequestRepository {
       }
       keep(tx, personId, sent);
       tx.insert(readModel)
-        .values({ personId, version: 1, readAt })
+        .values({ personId, version: 1, readAt, lettersVersion: ANOTHER_LIST })
         .onConflictDoUpdate({
           target: readModel.personId,
-          set: { version: NEXT_VERSION, readAt },
+          set: {
+            version: NEXT_VERSION,
+            readAt,
+            lettersVersion:
+              waiting === undefined && !isOtherCopy
+                ? sql`case when ${LETTERS_VERSION} = '' then ${ANOTHER_LIST}
+                    else ${readModel.lettersVersion} end`
+                : ANOTHER_LIST,
+          },
         })
         .run();
       return true;
@@ -172,10 +185,7 @@ export class SqliteRequestRepository implements RequestRepository {
     return this.alone((tx) => {
       if (!isThere(tx, personId)) return false;
       keep(tx, personId, letters);
-      tx.insert(readModel)
-        .values({ personId, version: 1 })
-        .onConflictDoUpdate({ target: readModel.personId, set: { version: NEXT_VERSION } })
-        .run();
+      giveOtherVersions(tx, personId);
       return true;
     });
   }
@@ -191,11 +201,11 @@ export class SqliteRequestRepository implements RequestRepository {
   }
 }
 
-type Database = BetterSQLite3Database<typeof schema>;
-type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+export type Database = BetterSQLite3Database<typeof schema>;
+export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 /** The driver answers at once. What it throws in here becomes a rejection. */
-const answered = <Result>(work: () => Result): Promise<Result> =>
+export const answered = <Result>(work: () => Result): Promise<Result> =>
   new Promise((resolve) => {
     resolve(work());
   });
@@ -203,18 +213,22 @@ const answered = <Result>(work: () => Result): Promise<Result> =>
 const isThere = (tx: Transaction, personId: PersonId): boolean =>
   tx.select({ id: person.id }).from(person).where(eq(person.id, personId)).get() !== undefined;
 
-function modelOf(tx: Transaction, personId: PersonId): ModelRow {
+export function modelOf(tx: Transaction, personId: PersonId): ModelRow {
   const { readAt } = readModel;
   const its = eq(readModel.personId, personId);
-  const row = tx.select({ version: VERSION, mark: MARK }).from(readModel).where(its).get();
+  const row = tx
+    .select({ version: VERSION, lettersVersion: LETTERS_VERSION, mark: MARK })
+    .from(readModel)
+    .where(its)
+    .get();
   if (row === undefined) return NO_MODEL;
-  const { version, mark } = row;
+  const { mark, ...versions } = row;
   try {
     const time = tx.select({ readAt }).from(readModel).where(its).get();
-    return toModel(version, time?.readAt ?? null, mark);
+    return toModel(versions, time?.readAt ?? null, mark);
   } catch (error) {
     const damage = { ref: undefined, place: placeOf(error) };
-    return { ...toModel(version, null, mark), damage };
+    return { ...toModel(versions, null, mark), damage };
   }
 }
 
@@ -349,7 +363,19 @@ function placeOf(error: unknown): string {
   return place;
 }
 
-function keep(tx: Transaction, personId: PersonId, letters: readonly KeptLetter[]): void {
+/** For everything that changes the letters without a look at upstream's record. */
+export function giveOtherVersions(tx: Transaction, personId: PersonId): void {
+  const lettersVersion = ANOTHER_LIST;
+  tx.insert(readModel)
+    .values({ personId, version: 1, lettersVersion })
+    .onConflictDoUpdate({
+      target: readModel.personId,
+      set: { version: NEXT_VERSION, lettersVersion },
+    })
+    .run();
+}
+
+export function keep(tx: Transaction, personId: PersonId, letters: readonly KeptLetter[]): void {
   if (letters.length === 0) return;
   const there = tx
     .select({ number: sql<unknown>`${letter.number}` })

@@ -1,10 +1,13 @@
 import {
+  FakeAuditRepository,
+  FakeClock,
   FakeFolderDetails,
   FakeJobRepository,
   FakeOpenJobs,
   FakePersonRepository,
   FakeReplyRepository,
   FakeRequestRepository,
+  FakeSendingRepository,
 } from '@unlisted/testing';
 import type { OpenRepositories } from './compose.js';
 
@@ -13,15 +16,18 @@ export function fakeRepositories(
   close: OpenRepositories['close'] = () => Promise.resolve(),
 ): OpenRepositories {
   const people = new FakePersonRepository();
+  const [jobs, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
+  const audit = new FakeAuditRepository(new FakeClock());
   return {
     accessRepository: people,
     people,
     knownPeople: people,
     folderDetails: new FakeFolderDetails(),
-    jobRepository: new FakeJobRepository(),
+    jobRepository: jobs,
     openJobs: new FakeOpenJobs(),
-    requests: new FakeRequestRepository(),
+    requests,
     replies: new FakeReplyRepository(),
+    sendings: new FakeSendingRepository({ people, jobs, requests, audit }),
     close,
   };
 }

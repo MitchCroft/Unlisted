@@ -7,6 +7,7 @@ import {
   FakeTimers,
   RecordingLogger,
   asUpstream,
+  nothingInDoubt,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { asAccountId, asJobId, asPersonId, type PersonId } from '../ids.js';
@@ -93,7 +94,13 @@ function world() {
         return (database.replaceMark ?? repository.replaceMark.bind(repository))(...given);
       },
     };
-    const readModel = new RequestReadModel({ gateway, repository: connection, clock, logger });
+    const readModel = new RequestReadModel({
+      sendings: nothingInDoubt,
+      gateway,
+      repository: connection,
+      clock,
+      logger,
+    });
     const runs = new RunRecords();
     const parts = { gateway, repository: connection, readModel, jobs, runs, folderDetails, logger };
     return { readModel, runs, check: new RecordCheck(parts) };

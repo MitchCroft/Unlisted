@@ -1,0 +1,128 @@
+import type { AccountId, JobId, PersonId, SendId } from '../ids.js';
+import type { NewAuditEntry } from '../audit/audit-entry.js';
+import type { ApprovalDecision, SettledLetter } from '../sending/changes.js';
+import type { Tries } from '../sending/daily-limit.js';
+import type { SendingEnd } from '../sending/end-of-send.js';
+import type { Approval, LetterInDoubt, Said, StoredSending } from '../sending/sending.js';
+import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
+import type { LetterId, WaitingLetter } from './upstream.js';
+
+/** What is stored about a send is damaged. Holds no stored value. */
+export class UnreadableSendingError extends DatabaseError {
+  readonly code = UNREADABLE_VALUE;
+
+  constructor(
+    readonly personId: PersonId,
+    /** The table and the column, for example `sending.began_at`. */
+    readonly place: string,
+  ) {
+    super('What is stored about a send cannot be read');
+  }
+}
+
+/** A job that is queued in the same step. */
+export interface JobToQueue {
+  readonly id: JobId;
+  readonly requestedBy: AccountId;
+  readonly createdAt: Date;
+}
+
+export type ApproveResult =
+  | { readonly result: 'approved' }
+  /** Names the send that is on its way. */
+  | { readonly result: 'on-their-way'; readonly sendId: SendId }
+  | { readonly result: Exclude<ApprovalDecision['result'], 'approved' | 'on-their-way'> };
+
+export interface SendingBegin {
+  readonly jobId: JobId;
+  readonly at: Date;
+  /** Exactly the letters that the approval lets go, each with all of its text. */
+  readonly letters: readonly WaitingLetter[];
+  /** From `mostTries`. */
+  readonly tries: number;
+}
+
+export interface Answer {
+  readonly sendId: SendId;
+  /** One or more letters of this send. */
+  readonly letters: readonly LetterId[];
+  readonly said: Said;
+  readonly at: Date;
+}
+
+export type AnswerResult =
+  | 'answered'
+  /** The job of the send still waits or runs, so nobody has to say anything yet. */
+  | 'on-their-way'
+  /** One of the letters is not in doubt any more, or this cannot be said about it. */
+  | 'look-again';
+
+/**
+ * What people approved, what came of it, and the letters of which nobody knows whether they went.
+ *
+ * It does not check who may do what: ask `AccessService` first. Every method names one person, and
+ * nothing of another one is ever read or changed. Each method saves all of its change or nothing, also
+ * when several processes ask at once. Everything here goes when the person is deleted. Errors never repeat
+ * a stored value.
+ *
+ * Whatever happens to a send gives the person's stored requests another `version` and `lettersVersion`.
+ * So a page from before that cannot be approved.
+ */
+export interface SendingRepository {
+  /**
+   * Saves the approval, a `send_approved` job for it and the entry of the audit trail. An approval counts
+   * once, and a person has one unfinished send at most: whatever comes second saves nothing.
+   */
+  approve(approval: Approval, job: JobToQueue, entry: NewAuditEntry): Promise<ApproveResult>;
+
+  /** Fails with an `UnreadableSendingError` when it is damaged, like the next two. */
+  find(personId: PersonId, sendId: SendId): Promise<StoredSending | undefined>;
+  /** The last one that was approved. */
+  findLast(personId: PersonId): Promise<StoredSending | undefined>;
+  /** For the job, which knows only its own id. */
+  findByJob(personId: PersonId, jobId: JobId): Promise<StoredSending | undefined>;
+
+  /**
+   * Uses up the approval: every letter that is to go may have gone from now on. **Call it right before the
+   * first letter, and send only after a yes.** Whatever happens then, the question stays open until `end`.
+   *
+   * False, with nothing changed, when it has begun before or is over, when its job is not running, or when
+   * these are not the letters that it lets go.
+   */
+  begin(personId: PersonId, sendId: SendId, begin: SendingBegin): Promise<boolean>;
+  /**
+   * Saves what came of it: the state of each letter, and the letters that went, which stay for good. Call
+   * it before the rebuild after the job, and with a reason also when nothing was sent.
+   *
+   * Harmless when it is repeated. After a send was given up, it still counts for the letters of which
+   * nobody knows yet. `entries` are saved once, and only with a change. False when there is no such send.
+   */
+  end(
+    personId: PersonId,
+    sendId: SendId,
+    end: SendingEnd,
+    entries: readonly NewAuditEntry[],
+  ): Promise<boolean>;
+
+  /**
+   * Every letter that nobody knows about, oldest first, and those that upstream still has to count as
+   * sent. A damaged one is among them, so nothing is sent before somebody has looked.
+   */
+  listInDoubt(personId: PersonId): Promise<readonly LetterInDoubt[]>;
+  /**
+   * Saves what the person says about letters in doubt. When they went or count as sent, they are kept as
+   * letters that went, and an `act` job with `mark-sent` and no letters is queued: it has to tell upstream
+   * about every letter that is `to-mark`. Saves nothing when the answer does not fit one of the letters.
+   */
+  answer(
+    personId: PersonId,
+    answer: Answer,
+    job: JobToQueue,
+    entry: NewAuditEntry,
+  ): Promise<AnswerResult>;
+  /** Saves what upstream's record tells about letters in doubt. False when it changes nothing. */
+  settle(personId: PersonId, letters: readonly SettledLetter[]): Promise<boolean>;
+
+  /** The sends that began and were at work at this time or later, for the limit of a day. */
+  listTries(personId: PersonId, since: Date): Promise<readonly Tries[]>;
+}

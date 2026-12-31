@@ -33,13 +33,20 @@ export type StoredLetterRow = Omit<LetterRow, 'personId' | 'number'>;
 export interface ModelRow {
   /** As a text that is another one for each value, whatever the value is. */
   readonly version: string;
+  /** Empty when there is none that an approval can stand for. */
+  readonly lettersVersion: string;
   readonly readAt: Date | null;
   readonly mark: StoredMark;
   readonly damage?: Damage;
 }
 /** No person ever has so many changes. A number above it is damaged, and Postgres takes no larger one. */
 export const HIGHEST_VERSION = 2_000_000_000;
-export const NO_MODEL: ModelRow = { version: '', readAt: null, mark: { kind: 'none' } };
+export const NO_MODEL: ModelRow = {
+  version: '',
+  lettersVersion: '',
+  readAt: null,
+  mark: { kind: 'none' },
+};
 
 /**
  * What `read_model.fingerprint` holds for a mark: nothing, `left:<fingerprint>`, `job:<job id>` or
@@ -290,6 +297,7 @@ export const toStored = (
   sent: readonly Read<KeptLetter>[],
 ): StoredRequests => ({
   version: model.version,
+  lettersVersion: model.lettersVersion,
   readAt: model.readAt ?? undefined,
   mark: model.mark,
   requests: itemsOf(requests),
@@ -310,8 +318,13 @@ export const toStored = (
 const damageOf = ({ damage }: ModelRow): Damage[] => (damage === undefined ? [] : [damage]);
 
 /** The row of `read_model` when both databases could read it. */
-export const toModel = (version: string, readAt: Date | null, mark: unknown): ModelRow => ({
+export const toModel = (
+  { version, lettersVersion }: Pick<ModelRow, 'version' | 'lettersVersion'>,
+  readAt: Date | null,
+  mark: unknown,
+): ModelRow => ({
   version,
+  lettersVersion,
   mark: toMark(mark),
   ...(isNoTime(readAt)
     ? { readAt: null, damage: { ref: undefined, place: 'read_model.read_at' } }

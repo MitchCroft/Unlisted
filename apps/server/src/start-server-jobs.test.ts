@@ -4,10 +4,13 @@ import {
   asAccountId,
   asJobId,
   asPersonId,
+  asRequestRef,
+  asSendId,
   JOB_KINDS,
   PersonFolderError,
   type Actor,
   type JobKind,
+  type LetterInDoubt,
   type PersonId,
 } from '@unlisted/core';
 import {
@@ -210,6 +213,40 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
     expect(logger.entries.map(({ message }) => message)).toContainEqual(
       expect.stringMatching(/^No job starts for a person/),
     );
+  });
+});
+
+describe('[review-approve] while nobody knows whether a letter went', () => {
+  const letter: LetterInDoubt = {
+    ...{ ref: asRequestRef('req-00000001'), kind: 'first-letter', brokerName: 'Synthetic Broker' },
+    ...{ sendId: asSendId('send-1'), jobId: asJobId('job-0'), fingerprint: 'f', state: 'open' },
+    ...{ isWithFirst: false, letter: undefined },
+  };
+
+  it('writes nothing for the person, and goes on once they have said something', async () => {
+    const { database, queue, start, timers, upstream } = await world();
+    const inDoubt = vi.spyOn(database.sendings, 'listInDoubt').mockResolvedValue([letter]);
+    const prepare = vi.spyOn(upstream, 'prepare');
+    const states = [await queue('prepare'), await queue('update_profile')];
+    await start();
+    await timers.advance(2 * POLL_MS);
+    expect(await Promise.all(states.map((stateOf) => stateOf()))).toEqual(['failed', 'failed']);
+    const called = new Set(upstream.calls.map(({ method }) => method));
+    expect([...called]).toEqual(['readRecord']);
+
+    inDoubt.mockResolvedValue([]);
+    const stateOf = await queue('prepare');
+    await timers.advance(POLL_MS);
+    expect(await stateOf()).toBe('done');
+    // "I cannot tell".
+    inDoubt.mockResolvedValue([{ ...letter, state: 'cannot-tell' }]);
+    const next = await queue('prepare');
+    await timers.advance(POLL_MS);
+    expect(await next()).toBe('done');
+    expect(prepare.mock.calls.map(([, { mayHaveGone }]) => mayHaveGone)).toEqual([
+      [],
+      [letter.ref],
+    ]);
   });
 });
 

@@ -47,6 +47,8 @@ const ENTITIES = [
   'reply',
   'request_view',
   'seen_mail',
+  'sending',
+  'sending_letter',
   'session',
 ];
 

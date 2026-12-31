@@ -3,6 +3,7 @@ import type { RequestChanges, StoredMark, StoredRequests } from '../ports/reques
 import type { UpstreamRecord } from '../ports/upstream.js';
 import type { ReadRequests } from './from-record.js';
 import type { KeptLetter, KnownRequest } from './request.js';
+import { stableText } from './stored-text.js';
 
 /**
  * Why a record that could be read is not the newest one, if it is not. The checks rest on what upstream
@@ -48,7 +49,7 @@ export function changesFrom(
 ): Pick<RequestChanges, 'changed' | 'removed' | 'waiting' | 'sent'> {
   const { damaged } = stored;
   const isWaitingSame =
-    damaged.waiting.length === 0 && textOf(stored.waiting) === textOf(read.waiting);
+    damaged.waiting.length === 0 && stableText(stored.waiting) === stableText(read.waiting);
   return {
     ...(damaged.requests.length > 0
       ? { changed: read.requests, removed: 'all' }
@@ -62,10 +63,10 @@ function requestChanges(
   stored: readonly KnownRequest[],
   read: readonly KnownRequest[],
 ): { readonly changed: readonly KnownRequest[]; readonly removed: readonly RequestRef[] } {
-  const before = new Map(stored.map((request) => [request.ref, textOf(request)]));
+  const before = new Map(stored.map((request) => [request.ref, stableText(request)]));
   const refs = new Set(read.map(({ ref }) => ref));
   return {
-    changed: read.filter((request) => before.get(request.ref) !== textOf(request)),
+    changed: read.filter((request) => before.get(request.ref) !== stableText(request)),
     removed: stored.map(({ ref }) => ref).filter((ref) => !refs.has(ref)),
   };
 }
@@ -90,11 +91,3 @@ function notKept(stored: readonly KeptLetter[], read: readonly KeptLetter[]): Ke
         ),
   );
 }
-
-/** The same text for the same values, in whatever order the fields are. */
-const textOf = (value: unknown): string =>
-  JSON.stringify(value, (_key, part: unknown) =>
-    typeof part === 'object' && part !== null && !Array.isArray(part)
-      ? Object.entries(part).sort(([a], [b]) => (a < b ? -1 : 1))
-      : part,
-  );

@@ -9,7 +9,7 @@ import {
   type StoredRequests,
   type UpstreamRecord,
 } from '@unlisted/core';
-import { FakeClock, RecordingLogger } from '@unlisted/testing';
+import { FakeClock, RecordingLogger, nothingInDoubt } from '@unlisted/testing';
 import Database from 'better-sqlite3';
 import { eq, sql, type SQL } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
@@ -53,6 +53,7 @@ async function withPeople(
 async function rebuild(database: SqliteAppDatabase, record: UpstreamRecord, person = ann) {
   const logger = new RecordingLogger();
   const model = new RequestReadModel({
+    sendings: nothingInDoubt,
     gateway: { readRecord: () => Promise.resolve(record) },
     repository: createRequestRepository(database),
     clock: new FakeClock(START),
@@ -380,9 +381,11 @@ describe('[read-model] SQLite rows with a value of another type', () => {
       expect(result).toMatchObject({ ok: true });
       expect(logger.entries).toMatchObject([{ level: 'warn', fields: { places: [place] } }]);
       expect(logger.contains(MARKER)).toBe(false);
-      expect({ ...(await storedOf(repository, ann)), version: before.version }).toStrictEqual(
-        before,
-      );
+      const after = await storedOf(repository, ann);
+      const { version, lettersVersion } = before;
+      expect({ ...after, version, lettersVersion }).toStrictEqual(before);
+      // Letters that were written again are another list, and any other row is not.
+      expect(after.lettersVersion === lettersVersion).toBe(part !== 'waiting');
       expect(await storedOf(repository, ben)).toStrictEqual(ofBen);
     });
   });

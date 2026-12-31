@@ -1,0 +1,405 @@
+import {
+  UnreadableSendingError,
+  areThoseToSend,
+  changesAtEnd,
+  changesByAnswer,
+  changesBySettling,
+  cutOff,
+  decideApproval,
+  inDoubt,
+  keepOnce,
+  keptOf,
+  letterName,
+} from '@unlisted/core';
+import type {
+  Answer,
+  AnswerResult,
+  Approval,
+  ApproveResult,
+  Clock,
+  JobId,
+  JobToQueue,
+  KeptLetter,
+  LetterInDoubt,
+  NewAuditEntry,
+  PersonId,
+  Said,
+  SendingBegin,
+  SendingEnd,
+  SendingRepository,
+  SendId,
+  SettledLetter,
+  StateChange,
+  StoredSending,
+  Tries,
+} from '@unlisted/core';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  type SQL,
+} from 'drizzle-orm';
+import { toRow } from '../audit/audit-row.js';
+import { queued } from '../jobs/job-row.js';
+import { inPortions } from '../requests/request-row.js';
+import {
+  answered,
+  giveOtherVersions,
+  keep,
+  modelOf,
+  type Database,
+  type Transaction,
+} from '../requests/sqlite-request-repository.js';
+import * as schema from '../schema/sqlite.js';
+import { damagedPlace } from '../sqlite-errors.js';
+import {
+  NO_TEXT,
+  anyState,
+  approvedRows,
+  endedColumns,
+  isInDoubt,
+  nextNumber,
+  sendingRow,
+  toDoubts,
+  toKeptRow,
+  toLetterOfRow,
+  toSending,
+  toTries,
+  type LetterOfRow,
+} from './sending-row.js';
+
+const { auditEvent, job, letter, person, sending, sendingLetter } = schema;
+
+const LETTER = { ...getTableColumns(sendingLetter), state: anyState(sendingLetter.state) };
+
+export class SqliteSendingRepository implements SendingRepository {
+  constructor(
+    private readonly db: Database,
+    private readonly clock: Clock,
+  ) {}
+
+  approve(approval: Approval, added: JobToQueue, entry: NewAuditEntry): Promise<ApproveResult> {
+    const { personId } = approval;
+    return this.alone(personId, (tx): ApproveResult => {
+      const { profileVersion } = person;
+      const known = tx.select({ profileVersion }).from(person).where(eq(person.id, personId)).get();
+      const unfinished = tx
+        .select({ id: sending.id, jobId: sending.jobId, beganAt: sending.beganAt })
+        .from(sending)
+        .where(and(eq(sending.personId, personId), isNull(sending.endedAt)))
+        .get();
+      const { closesUnfinished, result } = decideApproval(
+        {
+          profileVersion: known?.profileVersion,
+          listVersion: modelOf(tx, personId).lettersVersion,
+          isAnyInDoubt: doubtsOf(tx, personId).length > 0,
+          unfinished: unfinished && { isJobOpen: isJobOpen(tx, unfinished.jobId) },
+        },
+        approval,
+      );
+      if (result === 'on-their-way') {
+        if (unfinished === undefined) throw new Error('There is no unfinished send');
+        return { result, sendId: unfinished.id as SendId };
+      }
+      if (closesUnfinished && unfinished !== undefined) {
+        giveUp(tx, unfinished.id, approval.approvedAt, unfinished.beganAt !== null);
+      }
+      if (result !== 'approved') return { result };
+      const numbers = tx
+        .select({ number: sending.number })
+        .from(sending)
+        .where(eq(sending.personId, personId))
+        .all();
+      const number = nextNumber(numbers.map((each) => each.number));
+      tx.insert(sending)
+        .values(sendingRow(approval, added.id, number))
+        .run();
+      for (const rows of inPortions(approvedRows(approval))) {
+        tx.insert(sendingLetter).values(rows).run();
+      }
+      const about = { approved: approval.fingerprint };
+      tx.insert(job)
+        .values(queued({ ...added, personId, kind: 'send_approved', arguments: about }))
+        .run();
+      tx.insert(auditEvent).values(toRow(entry, this.clock.now())).run();
+      return { result };
+    });
+  }
+
+  find(personId: PersonId, sendId: SendId): Promise<StoredSending | undefined> {
+    return this.read(personId, eq(sending.id, sendId));
+  }
+
+  findLast(personId: PersonId): Promise<StoredSending | undefined> {
+    return this.read(personId);
+  }
+
+  findByJob(personId: PersonId, jobId: JobId): Promise<StoredSending | undefined> {
+    return this.read(personId, eq(sending.jobId, jobId));
+  }
+
+  begin(
+    personId: PersonId,
+    sendId: SendId,
+    { at, jobId, letters, tries }: SendingBegin,
+  ): Promise<boolean> {
+    return this.alone(personId, (tx) => {
+      const its = and(
+        eq(sending.id, sendId),
+        eq(sending.personId, personId),
+        eq(sending.jobId, jobId),
+        isNull(sending.beganAt),
+        isNull(sending.endedAt),
+      );
+      if (tx.select({ id: sending.id }).from(sending).where(its).get() === undefined) return false;
+      const running = and(eq(job.id, jobId), eq(job.state, 'running'));
+      if (tx.select({ id: job.id }).from(job).where(running).get() === undefined) return false;
+      const approved = lettersOf(tx, sendId);
+      if (!areThoseToSend(approved, letters)) return false;
+      const kept = tx
+        .select({ keptBefore: count() })
+        .from(letter)
+        .where(and(eq(letter.personId, personId), eq(letter.status, 'sent')))
+        .get();
+      tx.update(sending)
+        .set({ beganAt: at, tries, keptBefore: kept?.keptBefore ?? 0 })
+        .where(its)
+        .run();
+      const numbers = new Map(approved.map((each) => [letterName(each), each.number]));
+      for (const each of letters) {
+        const { subject, text, to: recipient } = each;
+        tx.update(sendingLetter)
+          .set({ state: 'open', recipient, subject, text })
+          .where(isLetter(sendId, numbers.get(letterName(each)) ?? 0))
+          .run();
+      }
+      return true;
+    });
+  }
+
+  end(
+    personId: PersonId,
+    sendId: SendId,
+    end: SendingEnd,
+    entries: readonly NewAuditEntry[],
+  ): Promise<boolean> {
+    return this.alone(personId, (tx) => {
+      const found = one(tx, personId, sendId);
+      if (found === undefined) return false;
+      const hasEnded = found.endedAt !== null;
+      const changes = changesAtEnd(lettersOf(tx, sendId), end, hasEnded);
+      if (hasEnded && changes.length === 0) return true;
+      if (!hasEnded || found.stopped === 'cut-off') {
+        tx.update(sending)
+          .set({ ...endedColumns(end), tries: end.tries })
+          .where(eq(sending.id, sendId))
+          .run();
+      }
+      save(tx, personId, found, changes, { sentAt: end.at });
+      for (const entry of entries) {
+        tx.insert(auditEvent).values(toRow(entry, this.clock.now())).run();
+      }
+      return true;
+    });
+  }
+
+  listInDoubt(personId: PersonId): Promise<readonly LetterInDoubt[]> {
+    return this.reading(personId, (tx) => doubtsOf(tx, personId));
+  }
+
+  answer(
+    personId: PersonId,
+    { at, letters, said, sendId }: Answer,
+    added: JobToQueue,
+    entry: NewAuditEntry,
+  ): Promise<AnswerResult> {
+    return this.alone(personId, (tx): AnswerResult => {
+      const found = one(tx, personId, sendId);
+      if (found === undefined) return 'look-again';
+      if (isJobOpen(tx, found.jobId)) return 'on-their-way';
+      const changes = changesByAnswer(lettersOf(tx, sendId), letters, said);
+      if (changes === undefined) return 'look-again';
+      if (found.endedAt === null) giveUp(tx, sendId, at, found.beganAt !== null);
+      save(tx, personId, found, changes, { said });
+      if (changes.some(({ state }) => state === 'to-mark')) {
+        const about = { action: 'mark-sent' } as const;
+        tx.insert(job)
+          .values(queued({ ...added, personId, kind: 'act', arguments: about }))
+          .run();
+      }
+      tx.insert(auditEvent).values(toRow(entry, this.clock.now())).run();
+      return 'answered';
+    });
+  }
+
+  settle(personId: PersonId, letters: readonly SettledLetter[]): Promise<boolean> {
+    return this.alone(personId, (tx) => {
+      let isChanged = false;
+      for (const sendId of new Set(letters.map((each) => each.sendId))) {
+        const found = one(tx, personId, sendId);
+        if (found === undefined) continue;
+        const its = letters.filter((each) => each.sendId === sendId);
+        const changes = changesBySettling(lettersOf(tx, sendId), its);
+        if (changes.length === 0) continue;
+        save(tx, personId, found, changes, {});
+        isChanged = true;
+      }
+      return isChanged;
+    });
+  }
+
+  listTries(personId: PersonId, since: Date): Promise<readonly Tries[]> {
+    return this.reading(personId, (tx) =>
+      tx
+        .select()
+        .from(sending)
+        .where(and(eq(sending.personId, personId), isNotNull(sending.beganAt)))
+        .orderBy(sending.number)
+        .all()
+        .flatMap((row) => toTries(since, row)),
+    );
+  }
+
+  private read(personId: PersonId, which?: SQL): Promise<StoredSending | undefined> {
+    return this.reading(personId, (tx) => {
+      const row = tx
+        .select()
+        .from(sending)
+        .where(and(eq(sending.personId, personId), which))
+        .orderBy(desc(sending.number))
+        .limit(1)
+        .get();
+      if (row === undefined) return undefined;
+      const letters = tx
+        .select(LETTER)
+        .from(sendingLetter)
+        .where(eq(sendingLetter.sendId, row.id))
+        .orderBy(sendingLetter.number)
+        .all();
+      return toSending(row, letters);
+    });
+  }
+
+  /** Everything that `work` reads is from the same moment, whatever other processes write. */
+  private reading<Result>(personId: PersonId, work: (tx: Transaction) => Result): Promise<Result> {
+    return answered(() => sayingWhere(personId, () => this.db.transaction(work)));
+  }
+
+  /** While `work` goes on, no other process can write, so what it has read stays true. */
+  private alone<Result>(personId: PersonId, work: (tx: Transaction) => Result): Promise<Result> {
+    return answered(() =>
+      sayingWhere(personId, () => this.db.transaction(work, { behavior: 'immediate' })),
+    );
+  }
+}
+
+/** SQLite stores bytes where a text or a number belongs, and a query then fails as a whole. */
+function sayingWhere<Result>(personId: PersonId, work: () => Result): Result {
+  try {
+    return work();
+  } catch (error) {
+    const place = damagedPlace(error);
+    throw place === undefined ? error : new UnreadableSendingError(personId, place);
+  }
+}
+
+type Row = typeof sending.$inferSelect;
+
+const one = (tx: Transaction, personId: PersonId, sendId: SendId): Row | undefined =>
+  tx
+    .select()
+    .from(sending)
+    .where(and(eq(sending.id, sendId), eq(sending.personId, personId)))
+    .get();
+
+const isToGoFirst = and(isNull(sendingLetter.followUp), eq(sendingLetter.part, 'send'));
+
+const isLetter = (sendId: string, number: number): SQL | undefined =>
+  and(eq(sendingLetter.sendId, sendId), eq(sendingLetter.number, number));
+
+const lettersOf = (tx: Transaction, sendId: SendId): LetterOfRow[] =>
+  tx
+    .select(LETTER)
+    .from(sendingLetter)
+    .where(eq(sendingLetter.sendId, sendId))
+    .orderBy(sendingLetter.number)
+    .all()
+    .map(toLetterOfRow);
+
+function doubtsOf(tx: Transaction, personId: PersonId): LetterInDoubt[] {
+  const rows = tx
+    .select({ jobId: sending.jobId, letter: LETTER })
+    .from(sendingLetter)
+    .innerJoin(sending, eq(sending.id, sendingLetter.sendId))
+    .where(and(eq(sending.personId, personId), isInDoubt(sendingLetter.state)))
+    .orderBy(sending.number, sendingLetter.number)
+    .all();
+  if (rows.length === 0) return [];
+  const { requestRef, sendId } = sendingLetter;
+  const sends = [...new Set(rows.map((row) => row.letter.sendId))];
+  const first = tx
+    .select({ sendId, requestRef })
+    .from(sendingLetter)
+    .where(and(inArray(sendId, sends), isToGoFirst))
+    .all();
+  return toDoubts(rows, first);
+}
+
+function isJobOpen(tx: Transaction, jobId: string): boolean {
+  const row = tx.select({ state: job.state }).from(job).where(eq(job.id, jobId)).get();
+  return row?.state === 'queued' || row?.state === 'running';
+}
+
+function giveUp(tx: Transaction, sendId: string, at: Date, isBegun: boolean): void {
+  tx.update(sending)
+    .set(endedColumns(cutOff(at, isBegun)))
+    .where(eq(sending.id, sendId))
+    .run();
+}
+
+function save(
+  tx: Transaction,
+  personId: PersonId,
+  { id, keptBefore }: Pick<Row, 'id' | 'keptBefore'>,
+  changes: readonly StateChange<LetterOfRow>[],
+  { said, sentAt }: { readonly said?: Said; readonly sentAt?: Date },
+): void {
+  for (const { letter: its, state } of changes) {
+    tx.update(sendingLetter)
+      .set({
+        state,
+        ...(said === undefined ? {} : { said }),
+        ...(inDoubt(state) === undefined ? NO_TEXT : {}),
+      })
+      .where(isLetter(id, its.number))
+      .run();
+  }
+  const went = changes.flatMap(({ isKept, letter: its }): KeptLetter[] =>
+    isKept && its.given !== undefined ? [keptOf(its, its.given, sentAt)] : [],
+  );
+  const since = and(eq(letter.personId, personId), eq(letter.status, 'sent'));
+  const rows =
+    went.length === 0
+      ? []
+      : tx
+          .select()
+          .from(letter)
+          .where(and(since, gt(letter.number, keptBefore)))
+          .orderBy(letter.number)
+          .all();
+  const { added, completed } = keepOnce(rows.map(toKeptRow), went);
+  for (const { letter: its, row } of completed) {
+    tx.update(letter)
+      .set({ recipient: its.to ?? null, subject: its.subject ?? null, sentAt: its.sentAt ?? null })
+      .where(and(since, eq(letter.number, row.number)))
+      .run();
+  }
+  keep(tx, personId, added);
+  giveOtherVersions(tx, personId);
+}

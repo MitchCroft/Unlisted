@@ -1,0 +1,127 @@
+import { RecordingLogger } from '@unlisted/testing';
+import pg from 'pg';
+import { describe, expect, it } from 'vitest';
+import { createJobRepository } from '../jobs/index.js';
+import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
+import { createRequestRepository } from '../requests/index.js';
+import { changes, storedOf } from '../requests/request-repository-contract.js';
+import { seedPeople } from '../requests/test-support.js';
+import { APP } from '../test-support.js';
+import { createSendingRepository } from './index.js';
+import {
+  FIRST,
+  SENDING_PEOPLE,
+  TO_SEND,
+  VERSION,
+  WAITING,
+  ann,
+  answeredEntry,
+  approvalOf,
+  approvedEntry,
+  beginOf,
+  endedWith,
+  jobOf,
+  says,
+  send,
+} from './sending-repository-contract.js';
+
+/**
+ * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
+ * session, so nothing there ever happens at the same moment.
+ */
+const serverUrl = process.env['UNLISTED_TEST_POSTGRES_URL'];
+
+/** A new database with three processes on it, each with connections of its own, and letters that wait. */
+async function withProcesses(
+  run: (databases: readonly PostgresAppDatabase[]) => Promise<void>,
+): Promise<void> {
+  const admin = new pg.Client({ connectionString: serverUrl });
+  await admin.connect();
+  const name = `unlisted_sendings_test_${String(process.pid)}`;
+  await admin.query(`CREATE DATABASE ${name}`);
+  // The app sets what it needs itself, whatever the server says.
+  await admin.query(`ALTER DATABASE ${name} SET default_transaction_isolation = 'repeatable read'`);
+  const url = new URL(serverUrl ?? '');
+  url.pathname = name;
+  const databases: PostgresAppDatabase[] = [];
+  try {
+    for (let number = 0; number < 3; number += 1) {
+      databases.push(await preparePostgres(connectPostgres(url.href, new RecordingLogger()), APP));
+    }
+    const [first] = databases;
+    if (first === undefined) throw new Error('No database');
+    await seedPeople(first, SENDING_PEOPLE);
+    await first.db.update(first.schema.person).set({ profileVersion: VERSION });
+    await createRequestRepository(first).save(ann, '', changes({ waiting: WAITING }));
+    await run(databases);
+  } finally {
+    await Promise.all(databases.map((database) => database.close()));
+    await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+    await admin.end();
+  }
+}
+
+// These take a few seconds. The limit is for a machine that is busy with others.
+const options = { timeout: 60_000 };
+
+describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server', options, () => {
+  it('lets one of many approvals count, begin once and be answered once at the same moment', async () => {
+    await withProcesses(async (databases) => {
+      const [first] = databases;
+      if (first === undefined) throw new Error('No database');
+      const requests = createRequestRepository(first);
+      const jobs = createJobRepository(first);
+      const each = [...databases, ...databases].map((database) =>
+        createSendingRepository(database, APP.clock),
+      );
+      for (let round = 0; round < 15; round += 1) {
+        const { lettersVersion } = await storedOf(requests, ann);
+        const numbers = each.map((_, index) => round * 100 + index + 1);
+        const approved = await Promise.all(
+          each.map((sendings, index) => {
+            const number = numbers[index] ?? 0;
+            const approval = approvalOf(number, lettersVersion);
+            return sendings.approve(approval, jobOf(number), approvedEntry());
+          }),
+        );
+        const index = approved.findIndex(({ result }) => result === 'approved');
+        const number = numbers[index] ?? 0;
+        expect(approved.filter(({ result }) => result === 'approved')).toHaveLength(1);
+        expect(approved.filter((_, other) => other !== index)).toEqual(
+          Array.from({ length: 5 }, () => ({ result: 'on-their-way', sendId: send(number) })),
+        );
+
+        const claim = { mark: 'mark', startedAt: APP.clock.now(), except: [] };
+        const { id } = jobOf(number);
+        expect((await jobs.claimNext(claim))?.id).toBe(id);
+        const begun = await Promise.all(
+          each.map((sendings) => sendings.begin(ann, send(number), beginOf(number))),
+        );
+        expect(begun.filter(Boolean)).toHaveLength(1);
+        const end = { state: 'failed', exitCode: undefined, finishedAt: APP.clock.now() } as const;
+        await jobs.finish({ id, mark: 'mark' }, end);
+
+        // The person answers in two windows while the lost process comes back with its result.
+        const answers = await Promise.all([
+          ...each
+            .slice(0, 3)
+            .map((sendings, window) =>
+              sendings.answer(
+                ann,
+                says('did-not-go', TO_SEND.slice(1), number),
+                jobOf(number + 50 + window),
+                answeredEntry('did-not-go'),
+              ),
+            ),
+          each[3]?.end(ann, send(number), endedWith([[FIRST, 'went']]), []),
+          each[4]?.end(ann, send(number), endedWith([[FIRST, 'went']]), []),
+        ]);
+        expect(answers.slice(3)).toEqual([true, true]);
+        expect(answers.filter((answer) => answer === 'answered').length).toBeLessThan(2);
+        const { sent } = await storedOf(requests, ann);
+        expect(sent).toHaveLength(round + 1);
+        expect(await each[0]?.listInDoubt(ann)).toEqual([]);
+      }
+    });
+  });
+});

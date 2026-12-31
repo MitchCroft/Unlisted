@@ -1,0 +1,77 @@
+# 0024. An approval counts once, for exactly what was shown, and a letter in doubt stops the others
+
+**Status:** accepted, 31 Dec 2026 (#178, part one). The plan is the owner's. This says how it is stored and checked. Part one sends nothing: the job that sends is part two.
+
+**Decision.** Pressing "Send" stores one row in `sending` and one row in `sending_letter` for each letter that was on the page. Both stay for good, until the person is deleted. All rules are pure functions in `packages/core/src/sending`, and both databases decide with them, inside one transaction.
+
+## What an approval says
+
+- **Every letter that waited,** each with a fingerprint of all that was shown of it: company, address, subject, text, and whether approving sends it. The page gets the fingerprints with the letters and sends them back, so they say what was on the screen and not what is stored by then. Each letter has a part: it goes, it is set aside, or it is for sending by hand. A page that leaves out a letter without a word is out of date.
+- **The version of the list, the version of the details, and the agreement.** An agreement that was given again is another one, also with the same words, because its time is another.
+- **The mailbox** that the letters go from: which one, the account and the server. Not the password, so typing it in again needs no new approval.
+- Whether the person sends although the mail server refuses. That counts for this one time.
+- Who approved, and when. Only the owner of the person can (until #356).
+
+A fingerprint of all of that is stored too and is what the job names. If something in the rows is damaged, nothing goes.
+
+**It counts once.** A person has one unfinished send at most, which a unique index keeps, also when two processes ask at the same moment. The second press gets the answer "on their way" and the id of the first send. The approval, its job and the entry of the audit trail are saved in one step.
+
+**The version of the list** (`read_model.letters_version`) is random. It changes when the letters that wait are replaced by others, when an admin says "use what is there", and whenever something is done with a send. A look for replies that finds nothing new does not change it, so nobody loses the page they are reading. No version is used twice, so an approval of an older list cannot fit by chance.
+
+## May it be sent now?
+
+`mayBeSent` compares the approval with everything as it is now, and gives one of twelve reasons when the answer is no. The job asks before it does anything, again when upstream has left out what was set aside, and before each batch. Before the first letter, what waits has to be exactly what was shown. Between batches some have gone, so there it is enough that nothing new waits.
+
+It does not look at the companies that are chosen. The adapter does that before it sends (#398).
+
+## The open question
+
+**Before the first letter goes, every letter that is to go is marked as open**, with its whole text. That is saved for good before upstream starts. If the app is killed at any moment after that, the question is there when it is back. The result of the send answers it for each letter that upstream has told of.
+
+**If a letter is still open, the person is asked:** "It went", "It did not go" or "I cannot tell". After "I cannot tell" they choose: send it again, or count it as sent. That choice is not offered first, so that nobody takes it without having looked.
+
+| What is known                              | Writing letters, looking for replies                                       | Sending, changing the details, everything else |
+| ------------------------------------------ | -------------------------------------------------------------------------- | ---------------------------------------------- |
+| Nobody has said anything                   | stops                                                                      | stops                                          |
+| "I cannot tell"                            | goes on, and upstream is asked to write no other letter for these requests | stops                                          |
+| It went, and upstream still has it waiting | goes on, in the same way                                                   | stops, except the job that tells upstream      |
+| It did not go, or send it again            | goes on                                                                    | goes on                                        |
+
+**This is in one place that every job passes:** `OpenQuestions.guard`, around all handlers and inside the check for another copy of the folder. A new kind of job is stopped by everything in doubt until somebody decides otherwise.
+
+**Upstream's record is looked at first.** If it says that exactly this text went, or that this address was refused, nobody has to be asked. A letter that is only gone from the list says nothing, because it can also have been left out. A follow-up says nothing either when its first letter was in the same send, because upstream counts both as sent with the first one.
+
+**A result that comes late still counts,** for the letters that nobody has said anything about. What the person said is never changed by it.
+
+## What went
+
+The end of a send saves, in one step: what became of each letter, the letters that went with their address and time, how often the mail server was tried, and the entries of the audit trail. The job calls it before it reads upstream's record again.
+
+**No letter is there twice.** After a cut-off, the record may have been read first, and that has no address and no time. Then these are filled in, and no second row is made. Letters of the same request that went before this send are never taken for it.
+
+The text of a letter in doubt is deleted from `sending_letter` as soon as it is not in doubt any more. The letters that went are in `letter`, as before.
+
+## At most 50 letters in a day
+
+`lettersToday` says how many first letters may go now, and how many wait. **Answers and reminders are never held back,** because they can be about a deadline, but they count. So do letters that the mail server refused. A day begins at midnight in the time zone of the operator.
+
+- **One first letter can go above the limit.** Upstream cannot send answers alone while a first letter waits. If no first letter is left for today, one goes along, and the result says so.
+- **It counts rather too many than too few:** a send over midnight counts for both days, one that was cut off counts with all its letters, and refused letters count for each try that they may have had.
+- First letters that are held back need another approval. Nothing goes by itself the next day.
+
+## What it costs
+
+- After a crash in the middle of a send, the person is asked about every letter of it that the record does not settle, not only about those of one batch.
+- Whoever has a letter in doubt cannot change their details at upstream until they have said something. New letters wait then too, because they would have the old details.
+- After a crash, two things have to be said: an admin says that the folder can be used ([0012](0012-no-job-on-another-copy.md)), and the owner of the person says what became of the letters.
+- A damaged row of a send stops the jobs of this person until it is repaired.
+- The time of a letter that went is the time at which its send ended. Upstream has only the day.
+- The database and the folders of the people have to be restored from the same moment, as before ([0012](0012-no-job-on-another-copy.md)).
+
+## Not chosen
+
+- **The version of the read model as the version of the list.** Every look for replies changes it, so a page would often be out of date with the same letters on it.
+- **Marking only the letters of one batch as open.** Upstream sends its batches inside one call of the adapter, and all answers go with the first one. More questions after a crash are better than a letter that nobody asks about.
+- **Asking nothing and never sending such a letter again.** A company would then not be written to, and nobody would know.
+- **Sending it again by itself.** It could arrive twice, which the owner has ruled out since #12.
+- **Holding back everything above the limit.** An answer that is a day late can cost the person their request.
