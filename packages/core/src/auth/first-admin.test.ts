@@ -45,6 +45,28 @@ describe('[first-run] the code for the first admin', () => {
     expect(admins()).toHaveLength(1);
   });
 
+  it.each(['the code itself', 'another copy of the app'] as const)(
+    'stays used up when the admin that %s has made is gone again, until the next start',
+    async (madeBy) => {
+      const code = await shown();
+      if (madeBy === 'the code itself') await setUp(code);
+      else {
+        await app.addAccount('ann@example.org', 'admin');
+        expect(await app.firstAdmin.isOpen()).toBe(false);
+      }
+      app.data.accounts.clear();
+      app.data.logins.clear();
+      expect(await app.accounts.needsFirstAdmin()).toBe(true);
+      expect(await app.firstAdmin.isOpen()).toBe(false);
+      expect(await setUp(code, { email: 'ben@example.org' })).toEqual(CLOSED);
+      expect(admins()).toEqual([]);
+
+      const next = await shown();
+      expect(next).not.toBe(code);
+      expect((await setUp(next)).ok).toBe(true);
+    },
+  );
+
   it('works with a space or a line break around it, as it is copied from a log', async () => {
     const code = await shown();
     expect((await setUp(`  ${code}\n`)).ok).toBe(true);

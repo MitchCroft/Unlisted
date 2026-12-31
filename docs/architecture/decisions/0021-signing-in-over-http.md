@@ -1,6 +1,6 @@
 # 0021. How somebody signs in over HTTP
 
-**Status:** accepted, 31 Dec 2026 (#74). The owner decided the token and the check of the origin, the setting for home networks without https, and the one-time code. [Decision 0017](0017-passwords-and-sessions.md) has the passwords, the limits and what a session is.
+**Status:** accepted, 31 Dec 2026 (#74). The owner decided the token and the check of the origin, and the setting for home networks without https. [Decision 0017](0017-passwords-and-sessions.md) has the passwords, the limits and what a session is.
 
 **Decision.** The browser has the session in a cookie that no script can read. Each request that changes something has to come from a page of the app: its `Origin` is exactly `BASE_URL`, and it brings along a token that belongs to the session. One place checks both for every route, so no route can leave them out. The first admin is made with a code that only the operator can read.
 
@@ -41,7 +41,7 @@
 - **Whoever can read the log can make the first admin,** as long as there is none. After that, the code in the log is worth nothing.
 - It makes the account and no session. The page then signs in like everybody, so there is one place that gives out sessions.
 
-There is no way to set the email address and the password of an admin in the settings. The owner decided that on 30 December 2026: a password there stays in files, backups and the output of `docker inspect`.
+There is no way to set the email address and the password of an admin in the settings. The owner had asked for one and then left the choice open (#74, 30 December 2026). One way to start is easier to explain and to test, and a password in the settings stays in files, backups and the output of `docker inspect`.
 
 ## A known browser
 
