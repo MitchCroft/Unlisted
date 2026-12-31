@@ -135,7 +135,7 @@ Dependabot opens routine and security update pull requests (`.github/dependabot.
 
 ### When the dependency audit fails
 
-`.github/workflows/audit.yml` asks npm every day whether the packages in `package-lock.json` have known weaknesses, and also on pull requests that change that file. It can be started by hand too. It fails only on a finding that is high or critical in a package the app runs with. The rest is in the job summary, which also names the package that has to be updated. `tsx` and `esbuild` count as part of the app, although the lock file has them as development packages, because `npm start` runs them. It is not a required check. A pull request fails only because of what it adds, not because of what `main` has already.
+`.github/workflows/audit.yml` asks npm every day whether the packages in `package-lock.json` have known weaknesses, and also on pull requests that change that file. It can be started by hand too. It fails only on a finding that is high or critical in a package the app runs with. The rest is in the job summary, which also names the package that has to be updated. It is not a required check. A pull request fails only because of what it adds, not because of what `main` has already.
 
 The daily run fails when a finding is new, and then once a week until it is dealt with. The owner gets a message each time. On the days in between it passes, with the open findings at the top of the summary, so a green run alone does not mean that nothing is open. Do one of these soon:
 
