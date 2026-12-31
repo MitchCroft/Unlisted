@@ -16,6 +16,7 @@ import {
 import {
   FakeAccessRepository,
   FakeClock,
+  FakeFolderDetails,
   FakeJobRepository,
   FakeKnownPeople,
   FakeMailCheck,
@@ -121,6 +122,7 @@ async function world(time?: FakeTimers) {
     readModel,
     jobs: new FakeOpenJobs(),
     runs,
+    folderDetails: new FakeFolderDetails(),
     logger,
   });
   let atEnd: (stop: StopSignal) => unknown = () => undefined;

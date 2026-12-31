@@ -12,17 +12,12 @@ import {
   type AccountId,
 } from '@unlisted/core';
 import { openDatabase } from '@unlisted/db';
-import {
-  FakeAccessRepository,
-  FakeClock,
-  FakeTimers,
-  FakeUpstreamGateway,
-  RecordingLogger,
-  SequentialIdGenerator,
-} from '@unlisted/testing';
+import { FakeClock, FakeTimers, RecordingLogger, SequentialIdGenerator } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as App from './app.js';
+import { jobAdaptersFor, openRepositories } from './compose.js';
 import { loadConfig, type AppConfig } from './config.js';
+import { fakeRepositories } from './fake-repositories.test-helper.js';
 import type { JobLimits } from './job-isolation/find-job-limits.js';
 import { startServer, type RunningServer, type ServerParts } from './start-server.js';
 
@@ -60,13 +55,14 @@ function configFor(databaseUrl: string, port = 0, listenAddress?: string): AppCo
   return { ...config, port };
 }
 
-function parts(open: ServerParts['openDatabase'] = openDatabase): ServerParts {
+/** The real folders and the real upstream, which has nothing to do as long as there is no job. */
+function parts(open: ServerParts['openDatabase'] = openRepositories): ServerParts {
   return {
+    ...jobAdaptersFor(configFor('sqlite::memory:')),
     clock: new FakeClock(NOW),
     timers: new FakeTimers(),
     logger,
     ids: new SequentialIdGenerator(),
-    upstream: new FakeUpstreamGateway(),
     appVersion: '0.0.0-test',
     openDatabase: open,
     findJobLimits: () => Promise.resolve({ kind: 'full' }),
@@ -152,7 +148,7 @@ describe('[deployment] the server and its database', () => {
     let given: unknown;
     const using = parts((options) => {
       given = options;
-      return openDatabase(options);
+      return openRepositories(options);
     });
     await start(configFor('sqlite::memory:'), using);
     expect(given).toEqual({
@@ -175,12 +171,11 @@ describe('[deployment] the server and its database', () => {
     const server = await startServer(
       configFor('sqlite::memory:'),
       parts(() =>
-        Promise.resolve({
-          accessRepository: new FakeAccessRepository(),
-          close: async () => {
+        Promise.resolve(
+          fakeRepositories(async () => {
             answers.push(await ask());
-          },
-        }),
+          }),
+        ),
       ),
     );
     address = server.address;
@@ -207,13 +202,12 @@ describe('[deployment] the server and its database', () => {
       const error = await failedStart(
         configFor('sqlite::memory:', port),
         parts(() =>
-          Promise.resolve({
-            accessRepository: new FakeAccessRepository(),
-            close: () => {
+          Promise.resolve(
+            fakeRepositories(() => {
               closed += 1;
               return Promise.reject(new Error('closing failed too'));
-            },
-          }),
+            }),
+          ),
         ),
       );
       expect(error).toMatchObject({ origin: { error: 'Error', code: 'EADDRINUSE' } });
@@ -238,13 +232,14 @@ describe('[isolation-rule-5] the start says what limits the jobs', () => {
       { ...configFor('sqlite::memory:'), jobIsolation },
       {
         ...parts(),
-        findJobLimits: (setting) => {
-          asked.push(setting);
+        findJobLimits: ({ jobIsolation, jobPython }) => {
+          asked.push({ jobIsolation, jobPython });
           return Promise.resolve(found);
         },
       },
     );
-    expect(asked).toEqual([jobIsolation]);
+    // With the same Python as for the jobs, or the answer says nothing about them.
+    expect(asked).toEqual([{ jobIsolation, jobPython: '/usr/bin/python3' }]);
     expect(logger.entries.map(({ message }) => message)).toEqual([
       expect.stringContaining('Opening the database'),
       expect.stringMatching(/^(Jobs|No job|The check of the limits for jobs) /),
@@ -482,13 +477,12 @@ describe('[deployment] a stop finishes within a fixed time', () => {
     ['half-finished', 'POST /healthz HTTP/1.1\r\nHost: localhost\r\nContent-Le'],
   ])('cuts a %s connection, then closes the database', async (_kind, sent) => {
     let closed = false;
-    const accessRepository = new FakeAccessRepository();
     const close = (): Promise<void> => {
       closed = true;
       return Promise.resolve();
     };
     const server = await startServer(configFor('sqlite::memory:'), {
-      ...parts(() => Promise.resolve({ accessRepository, close })),
+      ...withDatabase(close),
       stopLimits,
     });
     const socket = connect(Number(new URL(server.address).port), '127.0.0.1');
@@ -525,8 +519,7 @@ describe('[deployment] a stop finishes within a fixed time', () => {
 
 /** A server with a database that closes in this way. */
 function withDatabase(close: () => Promise<void>): ServerParts {
-  const accessRepository = new FakeAccessRepository();
-  return parts(() => Promise.resolve({ accessRepository, close }));
+  return parts(() => Promise.resolve(fakeRepositories(close)));
 }
 
 describe('[logging] a server that does not end cleanly', () => {
@@ -666,7 +659,7 @@ describe('[deployment] a start that may have to wait', () => {
       configFor('sqlite::memory:'),
       parts((options) => {
         said = JSON.stringify(logger.entries);
-        return openDatabase(options);
+        return openRepositories(options);
       }),
     );
     expect(said).toContain('Opening the database');

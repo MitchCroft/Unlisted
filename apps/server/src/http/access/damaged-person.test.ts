@@ -1,7 +1,8 @@
 import { asAccountId, asPersonId, type AccessRepository, type Actor } from '@unlisted/core';
 import {
   FakeClock,
-  FakeUpstreamGateway,
+  FakeJobRepository,
+  FakeTimers,
   RecordingLogger,
   SequentialIdGenerator,
 } from '@unlisted/testing';
@@ -96,7 +97,8 @@ async function setup(name: keyof typeof databases) {
       clock: new FakeClock(new Date('2026-12-31T00:00:00Z')),
       logger,
       ids: new SequentialIdGenerator(),
-      upstream: new FakeUpstreamGateway(),
+      timers: new FakeTimers(),
+      jobRepository: new FakeJobRepository(),
       accessRepository,
       actorSource: {
         actorFor: ({ headers }) =>
