@@ -242,6 +242,9 @@ describe('[sent-log] what went', () => {
     for (const says of ['privacy2@example.org', '20 December 2026', 'about Zoe Example.']) {
       expect(letter).toHaveTextContent(says);
     }
+    // The name and the address of now can be others than those with which it went.
+    expect(pane().queryByText('From')).toBeNull();
+    expect(pane().queryByText('zoe@example.org')).toBeNull();
     expect(pane().getByRole('link', { name: 'All with this company' })).toHaveAttribute(
       'href',
       `/people/${ZOE}/companies/${refOf(2)}`,

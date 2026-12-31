@@ -213,7 +213,201 @@ describe('[review-approve] leaving one out', () => {
     const { pretend } = withLetters(1);
     await openApp(page(), pretend);
     await setAside(COMPANY.answer);
-    expect(button(/^Send/)).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+  });
+
+  it('can be done for every letter, at once and without a send', async () => {
+    const { pretend, of } = withLetters(2);
+    const app = await openApp(page(), pretend);
+    await setAside(COMPANY.answer);
+    expect(screen.queryByRole('button', { name: /^Set all/ })).toBeNull();
+    await setAside(COMPANY.reminder);
+    expect(main()).toHaveTextContent('All 2 letters are set aside.');
+    expect(main()).toHaveTextContent('this is not saved yet');
+    expect(app.changes()).toEqual([]);
+    await press('Set all 2 aside…');
+    expect(screen.getByRole('dialog')).toHaveTextContent('This is done at once');
+    await answer('Set aside 2 letters');
+    await later();
+    expect(app.changes().map(({ url }) => url)).toEqual([
+      expect.stringContaining('/letters/set-aside'),
+    ]);
+    expect(of.letters).toEqual([]);
+    expect(heading('No letters to check')).toBeInTheDocument();
+    expect(main()).toHaveTextContent(`${COMPANY.answer}, ${COMPANY.reminder} are set aside.`);
+  });
+
+  it('says so when they could not be set aside, and offers it again', async () => {
+    const { pretend, of } = withLetters(1);
+    const app = await openApp(page(), pretend);
+    await setAside(COMPANY.answer);
+    of.cannotAct = true;
+    await press('Set it aside…');
+    await answer('Set aside 1 letter');
+    await later();
+    expect(screen.getAllByRole('alert')[0]).toHaveTextContent('It was not set aside');
+    expect(screen.getAllByRole('button', { name: 'Set it aside…' })[0]).toBeEnabled();
+    expect(sends(app)).toBe(0);
+  });
+
+  it.each([
+    ['no-mailbox', true],
+    ['on-hold', false],
+    ['open-question', false],
+  ] as const)('can be done where the server does it: %s', async (why, isThere) => {
+    const { pretend } = withLetters(1, (of) => {
+      of.whyNotSend = why;
+    });
+    await openApp(page(), pretend);
+    await setAside(COMPANY.answer);
+    expect(main()).toHaveTextContent(texts.why[why]);
+    expect(screen.queryAllByRole('button', { name: 'Set it aside…' })).toHaveLength(
+      isThere ? 1 : 0,
+    );
+  });
+
+  /** Somebody changes the details in another window, and the letter to this company says so. */
+  const reword = (of: PersonWorld, company: string) => {
+    of.letters = of.letters.map((letter) =>
+      letter.company === company
+        ? { ...letter, text: 'Other words.', fingerprint: `newer than ${letter.fingerprint}` }
+        : letter,
+    );
+    of.listVersion += 1;
+  };
+
+  it('stays so when the letter says something else, and the page says that', async () => {
+    const { pretend, of } = withLetters(4);
+    const app = await openApp(page(), pretend);
+    await setAside(COMPANY.reminder);
+    reword(of, COMPANY.reminder);
+    await press('Send 3 letters…');
+    await answer(/^Send/);
+    // The other one stands beside the letter.
+    const [alert] = screen.getAllByRole('alert');
+    expect(alert).toHaveTextContent(
+      `One that you set aside says something else now: the reminder to ${COMPANY.reminder}.`,
+    );
+    expect(alert).not.toHaveTextContent('A new letter was written');
+    expect(
+      screen.getByRole('link', { name: `${COMPANY.reminder} Set aside, new text` }),
+    ).toBeInTheDocument();
+    expect(main()).toHaveTextContent('It says something else since you set it aside.');
+    expect(button('Put it back')).toBeEnabled();
+    expect(main()).toHaveTextContent('Read it, and decide again.');
+    await press('Send 3 letters…');
+    expect(screen.getByRole('dialog')).toHaveTextContent('It still does not go.');
+    await answer('Send 3 letters to 3 companies');
+    expect(sentBody(app)?.letters.map(({ ref }) => ref)).toEqual([refOf(0), refOf(2), refOf(3)]);
+    expect(sentBody(app)?.setAside).toEqual([
+      expect.objectContaining({ ref: refOf(1), fingerprint: 'newer than letter-1' }),
+    ]);
+  });
+
+  it('stays so too when the page has looked again by itself', async () => {
+    const { pretend, of } = withLetters(4, (one) => {
+      one.runs = [{ ...run('run-1', 'act'), state: 'running' }];
+    });
+    await openApp(page(), pretend);
+    await setAside(COMPANY.reminder);
+    reword(of, COMPANY.reminder);
+    of.runs = [run('run-1', 'act')];
+    await later();
+    expect(button('Send 3 letters…')).toBeEnabled();
+    expect(main()).toHaveTextContent('It says something else since you set it aside.');
+  });
+
+  it('is over once it is done, so a later letter to that company is a new one', async () => {
+    const { pretend, of } = withLetters(4);
+    const [, reminder] = of.letters;
+    of.sendEnds = (letters) => ({
+      went: letters.slice(0, 2).map(nameOf),
+      stillWait: letters.slice(2).map(nameOf),
+    });
+    await openApp(page(), pretend);
+    await setAside(COMPANY.reminder);
+    await send();
+    if (reminder === undefined) throw new Error('No letter');
+    of.letters = [...of.letters, { ...reminder, fingerprint: 'the next one' }];
+    of.listVersion += 1;
+    await press('Check the 1 letter that waits');
+    await press('Send 1 letter…');
+    await answer(/^Send/);
+    expect(button('Send all 2 letters…')).toBeEnabled();
+    expect(rows(/^Reminder/)).toEqual([`${COMPANY.reminder} New since you looked`]);
+  });
+});
+
+describe('[accessibility] the short message of the page', () => {
+  /** What a screen reader has. A part that is not shown is none of it. */
+  const announced = () =>
+    screen
+      .getAllByRole('status')
+      .filter((place) => place.className === 'ui-said')
+      .map((place) => place.textContent);
+
+  it('goes away after five seconds, and is read out once', async () => {
+    const { pretend } = withLetters();
+    await openApp(page(), pretend);
+    expect(announced()).toEqual(['']);
+    await setAside(COMPANY.first);
+    expect(announced()).toEqual([`${COMPANY.first} is set aside. 11 letters go.`]);
+    await later(4);
+    expect(announced()).toEqual([`${COMPANY.first} is set aside. 11 letters go.`]);
+    await later();
+    expect(announced()).toEqual(['']);
+  });
+
+  it('goes at once when "Send" is pressed', async () => {
+    const { pretend } = withLetters();
+    await openApp(page(), pretend);
+    await setAside(COMPANY.first);
+    await press('Send 11 letters…');
+    expect(main()).not.toHaveTextContent('is set aside. 11 letters go.');
+    await answer('Go back');
+    expect(announced()).toEqual(['']);
+  });
+
+  it('does not stay when its number is not true any more', async () => {
+    const { pretend, of } = withLetters(4, (one) => {
+      one.runs = [{ ...run('run-1', 'act'), state: 'running' }];
+    });
+    await openApp(page(), pretend);
+    await setAside(COMPANY.first);
+    expect(announced()).toEqual([`${COMPANY.first} is set aside. 3 letters go.`]);
+    // Another letter has gone from somewhere else.
+    of.letters = of.letters.slice(1);
+    of.listVersion += 1;
+    of.runs = [run('run-1', 'act')];
+    await later();
+    expect(button('Send 2 letters…')).toBeEnabled();
+    expect(main()).not.toHaveTextContent('3 letters go.');
+  });
+
+  it('is shown on a phone beside the letter that is open, and stands above "Send" in the list', async () => {
+    setNarrow(true);
+    const { pretend } = withLetters();
+    await openApp(page(), pretend);
+    await setAside(COMPANY.first);
+    expect(announced()).toEqual([`${COMPANY.first} is set aside. 11 letters go.`]);
+    await follow(/The letters/);
+    expect(announced()).toEqual([`${COMPANY.first} is set aside. 11 letters go.`]);
+    // The style sheet puts it above whatever comes next.
+    const place = screen.getAllByRole('status').find((one) => one.className === 'ui-said');
+    expect(place?.nextElementSibling).toContainElement(button(/^Send/));
+  });
+
+  it('comes into a place that was there before, also when the last letter is gone', async () => {
+    const { pretend } = withLetters(1);
+    await openApp(page(), pretend);
+    const place = document.querySelector('.ui-said');
+    await setAside(COMPANY.answer);
+    await press('Set it aside…');
+    await answer('Set aside 1 letter');
+    await later();
+    expect(heading('No letters to check')).toBeInTheDocument();
+    expect(place).toBeInTheDocument();
+    expect(place).toHaveTextContent(`${COMPANY.answer} is set aside.`);
   });
 });
 
@@ -414,18 +608,110 @@ describe('[review-approve] when nothing was sent', () => {
     expect(
       screen.getByRole('dialog', { name: `Send the reminder to ${COMPANY.reminder} again?` }),
     ).toHaveTextContent('may get it twice');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('letters go.');
+    expect(dialog().getByRole('button', { name: 'Leave it out' })).toBeEnabled();
     await answer('Send it, even if it arrives twice');
     expect(sends(app)).toBe(1);
     expect(
       screen.getByRole('dialog', { name: `Send the reminder to ${COMPANY.other} again?` }),
     ).toHaveTextContent('gets no reminder this time');
-    await answer('Leave it out');
+    // This was the last question, so the answer sends the others.
+    expect(screen.getByRole('dialog')).toHaveTextContent('the other 11 letters go.');
+    await answer('Leave it out, and send the other 11');
     expect(sends(app)).toBe(2);
     const body = sentBody(app);
     expect(
       body?.letters.filter(({ mayArriveTwice }) => mayArriveTwice).map(({ ref }) => ref),
     ).toEqual([refOf(1)]);
     expect(body?.setAside.map(({ ref }) => ref)).toEqual([refOf(2)]);
+  });
+
+  it('sends nothing when the only letter is left out', async () => {
+    const { pretend, of } = withLetters(1);
+    of.mayArriveTwice = of.letters.map(nameOf);
+    const app = await openApp(page(), pretend);
+    await send();
+    await answer('Leave it out');
+    expect(sends(app)).toBe(1);
+    expect(main()).toHaveTextContent('Nothing was sent');
+    expect(button('Set it aside…')).toBeEnabled();
+  });
+
+  it.each(['the last question', 'the question about one'])(
+    'does not say that nothing was sent when somebody goes back too late from %s',
+    async (which) => {
+      const { pretend, of } = withLetters();
+      if (which !== 'the last question') of.mayArriveTwice = of.letters.slice(0, 1).map(nameOf);
+      const app = await openApp(page(), pretend);
+      await press('Send all 12 letters…');
+      if (which !== 'the last question') await answer(/^Send/);
+      const before = sends(app);
+      fireEvent.click(dialog().getByRole('button', { name: /^Send/ }));
+      fireEvent.click(dialog().getByRole('button', { name: 'Go back' }));
+      expect(main()).not.toHaveTextContent('Nothing was sent');
+      expect(main()).toHaveTextContent('Your press is on its way already');
+      // It is too late to choose.
+      expect(screen.queryByRole('button', { name: 'Set this one aside' })).toBeNull();
+      await settled();
+      expect(sends(app)).toBe(before + 1);
+      expect(heading('All 12 letters went')).toBeInTheDocument();
+    },
+  );
+
+  it('says that others were on their way when somebody was faster in another window', async () => {
+    const { pretend, of } = withLetters(4);
+    const app = await openApp(page(), pretend);
+    await setAside(COMPANY.reminder);
+    await press('Send 3 letters…');
+    of.sending = {
+      state: 'running',
+      id: 'send-9',
+      went: of.letters.slice(0, 1).map(nameOf),
+      of: 4,
+    };
+    await answer(/^Send/);
+    expect(heading('Sending 4 letters')).toBeInTheDocument();
+    expect(main()).toHaveTextContent('so your press sent nothing');
+    // The page knows only those that have gone, and names none that it chose itself.
+    const list = screen.getByRole('list', { name: 'What happened to each' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+    expect(sends(app)).toBe(1);
+  });
+
+  it('says that on a phone too, where only half of the page is shown', async () => {
+    setNarrow(true);
+    const { pretend, of } = withLetters(4);
+    await openApp(page(), pretend);
+    await press('Send all 4 letters…');
+    of.sending = { state: 'running', id: 'send-9', went: [], of: 4 };
+    await answer(/^Send/);
+    expect(main()).toHaveTextContent('so your press sent nothing');
+    of.sending = {
+      ...{
+        state: 'ended',
+        id: 'send-9',
+        at: '2026-12-30T10:00:00Z',
+        stopped: undefined,
+        of: 4,
+        mayHaveGone: 'none',
+      },
+      ...{ went: of.letters.map(nameOf), saidToHaveGone: [], notDelivered: [], doubtful: [] },
+      ...{ refused: [], refusedWhenAsked: [], setAside: [], stillWait: [], open: [], toTell: [] },
+      canCloseAnyway: false,
+    };
+    await later();
+    expect(main()).toHaveTextContent('so your press sent nothing');
+  });
+
+  it('names only what has gone when it cannot know whether they are the letters of this press', async () => {
+    const { pretend, of } = withLetters(4);
+    await openApp(page(), pretend);
+    await press('Send all 4 letters…');
+    pretend.behave({ kind: 'no-connection' }, 'sendLetters');
+    of.sending = { state: 'running', id: 'send-9', went: [], of: 3 };
+    await answer(/^Send/);
+    expect(heading('Sending 3 letters')).toBeInTheDocument();
+    expect(main()).not.toHaveTextContent(COMPANY.first);
   });
 
   it('sends nothing when somebody goes back from that question', async () => {
@@ -923,6 +1209,159 @@ describe('[send-result] what came of them', () => {
       expect(sentBody(app)?.sendAllTheSame).toBe(true);
     },
   );
+
+  it('does not offer to send all the same while the work is on hold, and says why', async () => {
+    const { pretend, of } = withLetters();
+    of.sendEnds = ENDS.sender;
+    await openApp(page(), pretend);
+    await press('Send all 12 letters…');
+    of.whyNotSend = 'on-hold';
+    await answer(/^Send/);
+    await later(2);
+    expect(heading('Nothing went, and every letter still waits', 2)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /all the same/ })).toBeNull();
+    expect(main()).toHaveTextContent('The work is on hold, so nothing can go.');
+  });
+
+  /** Somebody sends letters by hand that the mail server refused, and looks at the page again. */
+  const byHandSince = async (count: number, all: number) => {
+    const { pretend, of } = withLetters(all);
+    of.sendEnds = refusedLast(count);
+    const app = await openApp(page(), pretend);
+    await send();
+    app.unmount();
+    of.letters = [];
+    of.listVersion += 1;
+    await openApp(page(), pretend);
+    await press('What came of the last letters');
+  };
+
+  it('never says that all went when the mail server refused one that was sent by hand since', async () => {
+    await byHandSince(1, 1);
+    expect(heading('No letter went')).toBeInTheDocument();
+    expect(heading('One letter did not go', 2)).toBeInTheDocument();
+    expect(main()).toHaveTextContent('it was sent by hand, set aside or taken out.');
+    expect(main()).not.toHaveTextContent(/All of them went|every letter/);
+  });
+
+  it('counts those as well that were refused and do not wait any more', async () => {
+    await byHandSince(2, 12);
+    expect(heading('10 of 12 letters went')).toBeInTheDocument();
+    expect(heading('Two letters did not go', 2)).toBeInTheDocument();
+    expect(main()).toHaveTextContent('2 letters did not go with these, and do not wait any more');
+    expect(main()).not.toHaveTextContent(/All of them went|every letter/);
+  });
+
+  it('does not say that every letter still waits when one was sent by hand since', async () => {
+    const { pretend, of } = withLetters(3);
+    of.sendEnds = ENDS.sender;
+    const app = await openApp(page(), pretend);
+    await send();
+    app.unmount();
+    of.letters = of.letters.slice(1);
+    of.listVersion += 1;
+    await openApp(page(), pretend);
+    await press('What came of the last letters');
+    expect(heading('No letter went', 2)).toBeInTheDocument();
+    expect(main()).toHaveTextContent('2 still wait.');
+    expect(main()).not.toHaveTextContent('every letter still waits');
+  });
+
+  it('does not say that the mail server took every letter when it cannot know that', async () => {
+    await ended(
+      (letters) =>
+        ({
+          went: letters.map(nameOf),
+          stillWait: [],
+          of: undefined,
+        }) as unknown as Partial<SendingEnded>,
+    );
+    expect(heading('12 letters went')).toBeInTheDocument();
+    expect(main()).not.toHaveTextContent(/All of them went|every letter/);
+  });
+
+  it('does not count one as gone that is still being noted, or offer to close its question yet', async () => {
+    const { app, of, pretend } = await ended(ENDS.stopped);
+    if (of.sending.state !== 'ended') throw new Error('It has not ended');
+    const toTell = of.sending.open.map((letter) => ({ ...nameOf(letter), said: 'went' }));
+    const body = { ...of.sending, open: [], toTell, canCloseAnyway: false };
+    pretend.behave({ kind: 'answers', status: 200, body }, 'sending');
+    app.unmount();
+    await openApp(page(), pretend);
+    expect(heading('6 of 12 letters went')).toBeInTheDocument();
+    expect(rows(/^Being noted, as somebody said/)).toEqual(['Grovefield Finder']);
+    expect(rows(/^Went/)).toHaveLength(6);
+    expect(heading('Noting that the letter to Grovefield Finder went', 3)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Close the question|Try again/ })).toBeNull();
+    const failed = { ...body, canCloseAnyway: true };
+    pretend.behave({ kind: 'answers', status: 200, body: failed }, 'sending');
+    await later();
+    expect(button('Close the question')).toBeEnabled();
+  });
+
+  /** Two letters of which nobody knows. */
+  const twoOpen = () =>
+    ended(
+      (letters) => ({
+        open: letters.map((letter) => ({ ...nameOf(letter), said: 'nothing' })),
+        stillWait: [],
+        mayHaveGone: 'any',
+      }),
+      (of) => {
+        of.letters = of.letters.slice(0, 2);
+      },
+    );
+  const about = (company: string) =>
+    within(
+      screen.getByRole('heading', { name: new RegExp(`^Did the .* ${company} go`) })
+        .parentElement ?? main(),
+    );
+  const say = async (company: string, name: string) => {
+    fireEvent.click(about(company).getByRole('button', { name }));
+    await settled();
+  };
+
+  it('says of one that only counts as sent that the company may never have got it', async () => {
+    const { app } = await twoOpen();
+    await say(COMPANY.answer, 'It went');
+    await say(COMPANY.reminder, 'I cannot tell');
+    await say(COMPANY.reminder, 'Count it as sent');
+    await later(3);
+    expect(heading('1 of 2 letters went')).toBeInTheDocument();
+    expect(rows(/^Went/)).toEqual([`${COMPANY.answer} Answer`]);
+    expect(rows(/^Counted as sent/)).toEqual([`${COMPANY.reminder} Reminder`]);
+    expect(main()).toHaveTextContent('the company may never have got it.');
+    // It is still so when somebody opens the page later.
+    app.unmount();
+    await openApp(page(), app.pretend);
+    await press('What came of the last letters');
+    expect(main()).toHaveTextContent('the company may never have got it.');
+  });
+
+  it('keeps apart what somebody said went and what the mail server took', async () => {
+    await twoOpen();
+    await say(COMPANY.answer, 'It went');
+    await say(COMPANY.reminder, 'It went');
+    await later(3);
+    expect(heading('2 letters went')).toBeInTheDocument();
+    expect(main()).toHaveTextContent('Of 2 letters, somebody said that they went.');
+    expect(main()).not.toHaveTextContent(/All of them went|every letter/);
+  });
+
+  it('tries to note the same answer again, and not another one', async () => {
+    const { app, of } = await ended(ENDS.stopped);
+    of.cannotBeTold = true;
+    await press('I cannot tell');
+    await press('Count it as sent');
+    await later(2);
+    await press('Try again');
+    expect(app.changes().at(-1)?.body).toMatchObject({ said: 'count-as-sent' });
+  });
+
+  it('does not say from which address they went, because it can be another one by now', async () => {
+    await ended(ENDS.partly);
+    expect(main()).not.toHaveTextContent('zoe@example.org');
+  });
 
   it('sets all aside that the mail server refused, with one press and one question', async () => {
     const { app, of } = await ended(refusedLast(3));
