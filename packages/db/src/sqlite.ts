@@ -143,6 +143,8 @@ function open(options: SqliteOptions, isSame: CompareCopies): SqliteAppDatabase 
     // then a power cut can undo the last ones. Set before migrating, to cover that as well: unlike
     // the journal mode, it belongs to this connection and is not written into the file.
     client.pragma('synchronous = FULL');
+    // Also before migrating, because an upgrade can delete data too.
+    leaveNothingDeleted(client);
     const backupFile = migrateSafely(client, options, isSame);
     // Only now, because it is written into the file, and a database that is refused may belong to
     // another program.
@@ -161,6 +163,38 @@ function open(options: SqliteOptions, isSame: CompareCopies): SqliteAppDatabase 
   } catch (error) {
     client.close();
     throw error;
+  }
+}
+
+/**
+ * SQLite only marks the place of deleted data as free, and leaves the data in the file. With these
+ * settings it overwrites the place with zeros, cuts off the old end of its log when it begins the log
+ * again, and keeps what it sets aside during a change in memory. Otherwise it would write the very
+ * texts that it overwrites to a temporary file outside the folder of the database.
+ *
+ * They belong to this connection, like `synchronous`. Deleted data is still in the file until SQLite moves
+ * the change from the log into it, which it does after about 4 MB of changes and on closing. The log can
+ * have the data until the next change after that, which begins the log again, or until closing.
+ * See docs/architecture/decisions/0013-stored-replies.md.
+ */
+const LEAVE_NOTHING_DELETED = {
+  secure_delete: 1,
+  journal_size_limit: 0,
+  // In memory.
+  temp_store: 2,
+};
+
+function leaveNothingDeleted(client: Database.Database): void {
+  for (const [setting, value] of Object.entries(LEAVE_NOTHING_DELETED)) {
+    client.pragma(`${setting} = ${String(value)}`);
+    if (client.pragma(setting, { simple: true }) === value) continue;
+    // Only another build of SQLite than the one of the app could do that. The app tells people that
+    // something is deleted, so it does not go on without a word when that is not so.
+    throw new ProblemError(
+      'APP-01',
+      `SQLite does not take the setting ${setting}, so it could keep deleted data in its files. ` +
+        'Nothing was changed. Install Unlisted again, with the SQLite that comes with it.',
+    );
   }
 }
 
