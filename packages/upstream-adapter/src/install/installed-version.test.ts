@@ -10,6 +10,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
@@ -416,6 +417,68 @@ describe('[upstream-version] PackageFolderVersionReader', () => {
     it('leaves out a name that upstream would not have', async () => {
       writeFileSync(join(code, 'Zoë\n.txt'), '');
       await expectRefused(/: a file in its folder was not installed with it\. /);
+    });
+
+    // A damaged list can hold a name of any length, and each refused job writes one entry.
+    it('leaves out a name that is longer than any that upstream has', async () => {
+      const lines = listLines();
+      const listed = (name: string) => {
+        writeList([...lines, `fuck_data_brokers/${name},sha256=${'a'.repeat(43)},1`]);
+      };
+      const longest = 'x'.repeat(200 - 'fuck_data_brokers/'.length);
+      listed(longest);
+      await expectRefused(new RegExp(`: fuck_data_brokers/${longest} is missing\\. `));
+      for (const name of [`${longest}x`, 'x'.repeat(900_000)]) {
+        listed(name);
+        await expectRefused(/: a file in its folder is missing\. /);
+      }
+
+      const path = join(code, `${longest}x`);
+      listed(`${longest}x`);
+      symlinkSync(join(root, 'nowhere'), path);
+      await expectRefused(/: a file in its folder is not an ordinary file\. /);
+      rmSync(path);
+      writeFileSync(path, 'x');
+      await expectRefused(/: a file in its folder is not the file that was installed\. /);
+      truncateSync(path, 1024 * 1024 + 1);
+      await expectRefused(/: a file in its folder is too large\. /);
+      writeList(lines);
+      await expectRefused(/: a file in its folder was not installed with it\. /);
+    });
+
+    // To install it again in the same way would not help. Root may read everything.
+    it.skipIf(process.getuid?.() === 0)(
+      'says who has to read the files when the app may not',
+      async () => {
+        for (const [path, what] of [
+          [packages, 'its folder'],
+          [join(code, 'data'), 'fuck_data_brokers/data'],
+          [join(code, 'replies.py'), 'fuck_data_brokers/replies.py'],
+        ] as const) {
+          const { mode } = statSync(path);
+          chmodSync(path, 0o000);
+          const error: unknown = await read().catch((reason: unknown) => reason);
+          chmodSync(path, mode);
+          expect(describeError(error)).toMatchObject({
+            reason:
+              'Upstream was not started, because something is wrong with its installation: ' +
+              `${what} cannot be read (EACCES). Let the user that the app runs as read the folder of ` +
+              'the installation and everything in it',
+          });
+        }
+        expect(await read()).toBe(VERSION);
+      },
+    );
+
+    // The text of any other error can hold a path.
+    it('passes on an error of another kind as it is, and the log gets nothing from its text', async () => {
+      const problem = new RangeError(`something about ${root}`);
+      const handle = await open(file);
+      vi.spyOn(Object.getPrototypeOf(handle) as FileHandle, 'read').mockRejectedValueOnce(problem);
+      await handle.close();
+      const error: unknown = await read().catch((reason: unknown) => reason);
+      expect(error).toBe(problem);
+      expect(describeError(error)).toEqual({ error: 'RangeError' });
     });
   });
 
