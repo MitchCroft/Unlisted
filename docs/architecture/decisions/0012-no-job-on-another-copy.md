@@ -66,6 +66,7 @@ The rule of decision 0011 only chooses these words. Whether a job starts depends
 
 - It is refused while a job of the person waits or runs. Those that wait fail by themselves within seconds. So no approval from before is left when the folder is accepted. Every later send needs an approval of the letters that wait then (#178).
 - It also works when the record is gone. The person then starts again from nothing, and every company is written to again. The screen says so and asks twice, and the route refuses a request without a fingerprint that does not say `fromNothing`.
+- The screen says that a copy lets the work go on by itself only for `lost`, `older`, `other` and a folder that cannot be read. For `cut-off`, `unknown` and `damaged` no copy is let through, so there it is the last step in any case. For `cut-off` it warns of a copy from before that job, which does not know what the job sent.
 
 **Who is told.** `HoldMessages` gives every active admin one message (`work_on_hold`) when a job is refused, when the folder cannot be read, or when a job is what lost the record. Whether they were told is in the database: the stored event of that kind stays open until a job starts again or an admin says "use what is there". So a restart gives no second message, and the next stop is a new one. While nobody could be told, because there is no admin or the message was not saved, `EventRepository.holdOf` says nothing, the log has it under RECORD-02, and each refused job tries it again.
 

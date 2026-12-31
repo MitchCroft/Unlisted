@@ -4,10 +4,12 @@ import { AppLink, OpenPage } from './app-link.js';
 import { Button } from './button.js';
 import { DataTable } from './data-table.js';
 import { Note, Said } from './note.js';
+import { PageTitle } from './page-title.js';
 import { Card, Details, Facts, Row, RowGroup, Rows, Section } from './rows.js';
 import { Empty, Loading } from './states.js';
 import { StatusLabel } from './status-label.js';
 import { texts } from './texts.js';
+import parts from './parts.css?raw';
 import timeline from './timeline.css?raw';
 
 describe('[ui-parts] buttons and links', () => {
@@ -280,5 +282,24 @@ describe('[ui-parts] what a stranger can make long', () => {
   // The tests have no layout, so this only guards the rule. It was tried out in a browser.
   it('breaks in the small words of an event, such as a mail address', () => {
     expect(timeline).toMatch(/\.ui-event small \{[^}]*overflow-wrap: anywhere;/);
+  });
+});
+
+describe('[ui-parts] the way back to where a page belongs', () => {
+  it('is hidden on a phone only beside a list, where the frame shows one', () => {
+    const phone = /@media \(max-width: 700px\) \{\n(.*?)\n\}/s.exec(parts)?.[1];
+    if (phone === undefined) throw new Error('Expected styles for a phone');
+    const up = <PageTitle up={{ href: '/list', label: 'Everybody' }}>Alex Example</PageTitle>;
+    const { container } = render(
+      <>
+        <style>{phone}</style>
+        <div className="ui-list">{up}</div>
+        <div className="ui-pane">{up}</div>
+      </>,
+    );
+    const shown = [...container.querySelectorAll('.ui-up')].map(
+      (each) => getComputedStyle(each).display,
+    );
+    expect(shown).toEqual(['block', 'none']);
   });
 });

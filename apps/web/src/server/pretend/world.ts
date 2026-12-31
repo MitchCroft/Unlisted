@@ -463,7 +463,7 @@ const channels = (): readonly ChannelAnswer[] => [
   },
 ];
 
-/** All that the pretend server knows. It is gone with the page. A test may change anything in it. */
+/** Somebody whose work is on hold, for the page of the admins. */
 export const onHold = (more: Partial<OnHoldAnswer> = {}): OnHoldAnswer => ({
   id: BEN,
   name: 'Ben Example',
@@ -475,6 +475,7 @@ export const onHold = (more: Partial<OnHoldAnswer> = {}): OnHoldAnswer => ({
   ...more,
 });
 
+/** All that the pretend server knows. It is gone with the page. A test may change anything in it. */
 export class World {
   signedIn = true;
   needsFirstAdmin = false;

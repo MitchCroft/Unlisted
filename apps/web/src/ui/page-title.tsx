@@ -10,7 +10,7 @@ export function PageTitle(props: {
   /** One or two sentences below it. */
   readonly lead?: ReactNode;
   /**
-   * Where this belongs, if it is a page within what is open beside the list. A phone shows the way back of
+   * Where this belongs, if it is a page within another one. Beside a list, a phone shows the way back of
    * `Columns` instead.
    */
   readonly up?: { readonly href: string; readonly label: string };

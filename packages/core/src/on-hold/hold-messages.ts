@@ -29,9 +29,20 @@ export interface HoldMessagesParts {
  * because there is no admin or the message could not be saved, each refused job tries it again.
  */
 export class HoldMessages implements Holds {
+  private readonly telling = new Map<PersonId, Promise<void>>();
+
   constructor(private readonly parts: HoldMessagesParts) {}
 
-  async stopped(personId: PersonId, jobId: JobId): Promise<void> {
+  /** For two at the same time, the admins are told once. */
+  stopped(personId: PersonId, jobId: JobId): Promise<void> {
+    const before = this.telling.get(personId);
+    if (before !== undefined) return before;
+    const work = this.tell(personId, jobId).finally(() => this.telling.delete(personId));
+    this.telling.set(personId, work);
+    return work;
+  }
+
+  private async tell(personId: PersonId, jobId: JobId): Promise<void> {
     const { clock, ids, logger, outside, repository } = this.parts;
     try {
       if ((await repository.holdOf(personId)) !== undefined) return;

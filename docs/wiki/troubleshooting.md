@@ -1304,13 +1304,19 @@ If `reason` says that the record is gone, another program has probably deleted o
 
 ### RECORD-02: The work for a person is on hold, because their folder is not as Unlisted left it
 
-**What it means.** Unlisted keeps a folder for each person, and remembers how its last work left it. What is there now is something else, or cannot be read. So no letter goes for this person and no reply is read, and everybody else's work goes on. If Unlisted went on by itself, companies could get a letter a second time. Nothing in the folder was changed.
+**What it means.** Unlisted keeps a folder for each person, and remembers how its last work left it. What is there now is something else, or cannot be read, or the last work was cut off, so that nobody knows what it still sent. So no letter goes for this person and no reply is read, and everybody else's work goes on. If Unlisted went on by itself, companies could get a letter a second time. Nothing in the folder was changed.
 
 The most usual reasons are a backup that was put back, a power cut in the middle of the work, and a disk that is not connected. `personId` in the entry says who it is. `message` says what is different, and also when the admins of the app could not be told.
 
 **How to check.** Sign in as an admin and open **On hold** in the menu. The page has everybody whose work has stopped, with the reason, the folder, and the day of the newest entry in what is there now. Then look whether you have a newer copy of that folder, for example in another backup. If nothing is there at all, look first whether the disk is connected.
 
-**How to fix it.** If you have the newest copy, put it back:
+**How to fix it.** It depends on the reason that the page gives:
+
+- **The last work was cut off.** What is there is normally the newest, and no copy lets the work go on by itself. Do not put back a copy from before that work: it does not know what the work sent, so more companies may get a second letter. Only if somebody has put a copy back since then, and you still have the folder from before that, put that folder back with the steps below. Then press **Use what is there**.
+- **The last work is not over yet.** Wait a few minutes, and look again.
+- **Any other reason.** If you have a newer copy than the one that is there, put it back with the steps below.
+
+To put a copy back:
 
 1. Stop Unlisted. A folder that is replaced while it works can be mixed up with what it is just saving.
 2. Keep what is there now. Take the folder from the page:
@@ -1332,11 +1338,14 @@ The most usual reasons are a backup that was put back, a power cut in the middle
    sudo chmod -R u+rwX,go= /path/to/the/data/people/THE-ID
    ```
 
-5. Start Unlisted, open **On hold**, and press **Look at the folder again**. If it was the newest copy, the person is not in the list any more, and the work goes on by itself.
+5. Start Unlisted, open **On hold**, and press **Look at the folder again**. What comes then depends on the reason that the page gave before:
+
+   - **An older copy is in the folder**, **The folder is not as Unlisted left it**, **The folder is empty** or **The folder cannot be read**: if it was the newest copy, the person is normally not in the list any more, and the work goes on by itself. If they still are, it was not the newest one, or the last work was cut off as well. If you have no newer copy, **Use what is there** is the last step.
+   - **The last work was cut off** or **The folder may not be the newest one**: the person is still in the list, also with the newest copy, because Unlisted has nothing to compare it with. **Use what is there** is the last step.
 
 In a container, the page shows the folder as it is inside the container. On the computer it is in the place that stands before the colon under `volumes:` in the compose file.
 
-If there is no newer copy, open the person on that page and press **Use what is there**. The page says before what follows: letters that wait have to be checked again, and companies that got a letter after the copy was made may get a second one. If nothing is there, the person begins from nothing, and every company is written to again. This cannot be undone. It does not work while the last job is not over, which takes a few minutes at most, and not when the folder cannot be read: then a copy has to be put back.
+If there is no newer copy, or the person is still in the list with the newest one, open the person on that page and press **Use what is there**. The page says before what follows: letters that wait have to be checked again, and companies that got a letter after the copy was made may get a second one. If nothing is there, the person begins from nothing, and every company is written to again. This cannot be undone. It does not work while the last job is not over, which takes a few minutes at most, and not when the folder cannot be read: then a copy has to be put back.
 
 ## Saved passwords
 

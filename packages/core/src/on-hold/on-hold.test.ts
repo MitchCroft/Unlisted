@@ -14,13 +14,14 @@ import type { JobResult } from '../jobs/job-handler.js';
 import type { Job } from '../jobs/job.js';
 import type { JobRepository } from '../ports/job-repository.js';
 import { PersonFolderError } from '../ports/person-folders.js';
+import type { RecordMark } from '../ports/request-repository.js';
 import type { UpstreamRecord } from '../ports/upstream.js';
 import { RecordCheck } from '../record-check/record-check.js';
 import { RunRecords } from '../record-check/run-records.js';
 import { RequestReadModel } from '../requests/read-model.js';
 import { draft, record, sent } from '../requests/test-support.js';
 import { HoldMessages } from './hold-messages.js';
-import { PeopleOnHold } from './people-on-hold.js';
+import { PeopleOnHold, type PersonOnHold } from './people-on-hold.js';
 
 /** All data is synthetic. */
 const { admin, ann, ben, manager, olive, viewer } = messagesCast;
@@ -127,8 +128,15 @@ async function world() {
     job,
     jobs,
     people,
+    requests,
     send,
     onHold: () => app.onHold,
+    /** What the app remembers of how the last job left the folder. */
+    setMark: async (personId: PersonId, mark: RecordMark) => {
+      const was = (await requests.load(personId))?.mark;
+      if (was === undefined) throw new Error('Expected a mark');
+      expect(await requests.replaceMark(personId, was, mark)).toBe(true);
+    },
     restart: () => {
       app = start();
     },
@@ -139,6 +147,8 @@ async function world() {
     },
   };
 }
+
+type World = Awaited<ReturnType<typeof world>>;
 
 describe('[isolation-rule-7] the message to the admins when the work for somebody stops', () => {
   it('comes once for each time that it stops, and not for each job that is refused', async () => {
@@ -179,6 +189,32 @@ describe('[isolation-rule-7] the message to the admins when the work for somebod
     const before = { ...admin, role: 'user' } as const;
     expect((await its.messages.list(before))?.messages).toEqual([]);
     expect(await its.messages.open(before, message.id)).toMatchObject({ ok: false });
+  });
+
+  it('comes once when two jobs are refused at the same time', async () => {
+    const its = await world();
+    its.folders.set(ann, OLD);
+    its.folders.set(ben, OLD);
+    await Promise.all([its.job(ann), its.job(ann), its.job(ben)]);
+    const page = await its.messages.list(admin);
+    expect(page?.messages.map(({ personId }) => personId).sort()).toEqual([ann, ben]);
+    expect(its.send).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not go outside to somebody who is no admin any more', async () => {
+    const its = await world();
+    await its.connect(admin, 'phone', { kinds: ['work_on_hold'] });
+    its.folders.set(ann, OLD);
+    // It was for an admin when the work stopped, and the first try did not get through.
+    its.channel.fail('not-reached', 1);
+    await its.job(ann);
+    await its.timers.advance(0);
+    expect(its.channel.tries).toBe(1);
+    its.setStatus({ ...admin, role: 'user' }, 'active');
+    await its.timers.advance(60_000);
+    await its.outside.settled();
+    expect(its.channel.tries).toBe(1);
+    expect(its.channel.sent).toEqual([]);
   });
 
   it('goes outside with words that say nothing about anybody', async () => {
@@ -303,11 +339,68 @@ describe('[isolation-rule-7] the people whose work is on hold, for an admin', ()
     ]);
     expect(await its.list()).toEqual([]);
     expect(await its.job(ann)).toEqual({ outcome: 'done' });
+  });
 
-    // The next time is another one, also when no job ran in between.
+  it('tells the admins again the next time, also when no job ran after "use what is there"', async () => {
+    const its = await world();
+    its.folders.set(ann, OLD);
+    await its.job(ann);
+    expect(await its.onHold().useWhatIsThere(admin, ann, 'old')).toEqual({ ok: true });
     its.folders.set(ann, EMPTY);
     await its.job(ann);
     expect(await its.inboxOf(admin)).toHaveLength(2);
+  });
+
+  it('does it once, however often somebody presses', async () => {
+    const its = await world();
+    its.folders.set(ann, OLD);
+    await its.job(ann);
+    const press = () => its.onHold().useWhatIsThere(admin, ann, 'old');
+    const both = await Promise.all([press(), press()]);
+    expect(both.filter(({ ok }) => ok)).toHaveLength(1);
+    expect(await press()).toEqual({ ok: false, reason: 'not-stopped' });
+    expect(its.audit).toHaveLength(1);
+    expect(await its.job(ann)).toEqual({ outcome: 'done' });
+  });
+
+  // What the page and RECORD-02 in the troubleshooting page say about each reason.
+  it.each<[PersonOnHold['why'], (its: World) => unknown]>([
+    ['older', (its) => its.folders.set(ann, OLD)],
+    ['other', (its) => its.folders.set(ann, OTHER)],
+    ['lost', (its) => its.folders.set(ann, EMPTY)],
+    ['cannot-read', (its) => its.folders.set(ann, gone)],
+  ])('lets the work go on by itself once the newest copy is back: %s', async (why, happens) => {
+    const its = await world();
+    happens(its);
+    expect(await its.list()).toMatchObject([{ id: ann, why }]);
+    its.folders.set(ann, NEW);
+    expect(await its.list()).toEqual([]);
+    expect(await its.job(ann)).toEqual({ outcome: 'done' });
+  });
+
+  it.each<[PersonOnHold['why'], (its: World) => unknown]>([
+    ['cut-off', (its) => its.setMark(ann, { kind: 'job', jobId: asJobId('gone'), before: 'new' })],
+    ['unknown', (its) => its.setMark(ann, { kind: 'none' })],
+    ['damaged', (its) => its.requests.damageMark(ann)],
+  ])('needs an admin also when the newest copy is there: %s', async (why, happens) => {
+    const its = await world();
+    await happens(its);
+    its.folders.set(ann, OTHER);
+    await its.job(ann);
+    its.folders.set(ann, NEW);
+    expect(await its.list()).toMatchObject([{ id: ann, why, fingerprint: 'new' }]);
+    expect(await its.job(ann)).toMatchObject({ failure: 'folder' });
+    expect(await its.onHold().useWhatIsThere(admin, ann, 'new')).toEqual({ ok: true });
+    expect(await its.job(ann)).toEqual({ outcome: 'done' });
+  });
+
+  it('needs an admin also when a job lost the record and the newest copy is back', async () => {
+    const its = await world();
+    await its.job(ann, EMPTY);
+    expect(await its.list()).toMatchObject([{ id: ann, why: 'lost' }]);
+    its.folders.set(ann, NEW);
+    expect(await its.list()).toMatchObject([{ id: ann, why: 'cut-off' }]);
+    expect(await its.job(ann)).toMatchObject({ failure: 'folder' });
   });
 
   it('changes nothing when the folder is another one than the page showed', async () => {

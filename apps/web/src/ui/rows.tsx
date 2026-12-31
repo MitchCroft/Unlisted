@@ -102,6 +102,17 @@ export function Points(props: {
   );
 }
 
+/** Short points within a text, without a box. */
+export function PlainList({ points }: { readonly points: readonly string[] }): ReactElement {
+  return (
+    <ul className="ui-plain-list">
+      {points.map((point) => (
+        <li key={point}>{point}</li>
+      ))}
+    </ul>
+  );
+}
+
 /** A whole letter on paper: who, to whom and when, and its words. */
 export function LetterSheet(props: {
   readonly facts: readonly { readonly name: string; readonly value: ReactNode }[];

@@ -593,6 +593,22 @@ select.ui-input {
 .ui-points > li + li {
   border-top: 1px solid var(--colour-rule);
 }
+.ui-plain-list {
+  margin-top: 4px;
+}
+.ui-plain-list > li {
+  position: relative;
+  padding-left: 18px;
+}
+.ui-plain-list > li::before {
+  position: absolute;
+  top: 0.7em;
+  left: 3px;
+  width: 7px;
+  height: 2px;
+  background: var(--colour-text-quiet);
+  content: '';
+}
 .ui-letter {
   max-width: 68ch;
   font: 1.0313rem / 1.62 var(--font-letter);
@@ -915,7 +931,7 @@ select.ui-input {
   .ui-show-all {
     padding-inline: 16px;
   }
-  .ui-up {
+  .ui-pane .ui-up {
     display: none;
   }
   .ui-title :is(h1, h2) {

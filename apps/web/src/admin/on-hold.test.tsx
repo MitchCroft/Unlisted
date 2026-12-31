@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OnHoldAnswer } from '@unlisted/core';
 import { openApp, settled } from '../server/pretend/open-app.js';
@@ -38,7 +38,7 @@ describe('[isolation-rule-7] the page "On hold" of an admin', () => {
     await settled();
     expect(title()).toHaveTextContent('On hold');
     const row = within(page()).getByRole('link', { name: /Ben Example/ });
-    expect(row).toHaveTextContent(/An older copy is in the folder\. Since 29 December/);
+    expect(row).toHaveTextContent(/An older copy is in the folder.*Since 29 December/);
     fireEvent.click(row);
     await settled();
     expect(title()).toHaveTextContent('Ben Example');
@@ -50,7 +50,89 @@ describe('[isolation-rule-7] the page "On hold" of an admin', () => {
     expect(page()).toHaveTextContent('The newest entry is from 20 December');
     expect(page()).toHaveTextContent('Letters that wait have to be checked again.');
     expect(page()).toHaveTextContent('may get a second one.');
+    expect(page()).toHaveTextContent('Noticed on 29 December');
     expect(page()).toHaveTextContent('(RECORD-02)');
+  });
+
+  it.each(['older', 'other', 'lost', 'cannot-read'] as const)(
+    'says that the newest copy normally lets the work go on, and what is left if not: %s',
+    async (why) => {
+      await openApp(PAGE, holding(onHold({ why })));
+      expect(page()).toHaveTextContent('normally goes on by itself');
+      expect(page()).toHaveTextContent('“Use what is there” is the last step');
+    },
+  );
+
+  it.each(['cut-off', 'unknown', 'damaged'] as const)(
+    'never says that a copy is enough where it is not: %s',
+    async (why) => {
+      await openApp(PAGE, holding(onHold({ why })));
+      expect(page()).not.toHaveTextContent('normally goes on by itself');
+      expect(screen.getByRole('heading', { name: 'The last step' })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'If there is no other copy' })).toBeNull();
+    },
+  );
+
+  it('asks for no copy from before the work that was cut off', async () => {
+    await openApp(PAGE, holding(onHold({ why: 'cut-off' })));
+    expect(page()).toHaveTextContent('nothing newer exists');
+    expect(page()).toHaveTextContent('Do not put back a copy from before the last work');
+    expect(page()).not.toHaveTextContent('how to put a copy back');
+    expect(page()).toHaveTextContent('(RECORD-02)');
+  });
+
+  it('says that everybody is written to again whenever nothing is there', async () => {
+    const held = onHold({ why: 'cut-off', fingerprint: undefined, lastEntryOn: undefined });
+    await openApp(PAGE, holding(held));
+    expect(page()).toHaveTextContent('Every company is written to again');
+    expect(page()).not.toHaveTextContent('A few companies');
+  });
+
+  it('sends one request, however often somebody presses', async () => {
+    const pretend = holding(onHold());
+    pretend.behave({ kind: 'slow', ms: 20 }, 'useWhatIsThere');
+    const { changes } = await openApp(PAGE, pretend);
+    await press('Use what is there…');
+    await press('Use what is there');
+    expect(changes()).toHaveLength(1);
+    const yes = screen.getByRole('button', { name: 'Use what is there' });
+    expect(yes).toBeDisabled();
+    fireEvent.click(yes);
+    await waitFor(() => {
+      expect(title()).toHaveTextContent('goes on');
+    });
+    expect(changes()).toHaveLength(1);
+  });
+
+  it('puts the focus on what has changed after "Look at the folder again"', async () => {
+    const pretend = holding(onHold());
+    await openApp(PAGE, pretend);
+    const button = 'Look at the folder again';
+    await press(button);
+    expect(document.activeElement).toHaveTextContent(/^Looked just now/);
+    pretend.world.onHold = [onHold({ why: 'cut-off' })];
+    await press(button);
+    expect(document.activeElement).toHaveTextContent(/^The last work was cut off/);
+    pretend.behave({ kind: 'fails', problemCode: 'DATABASE-02' }, 'peopleOnHold');
+    await press(button);
+    expect(document.activeElement).toContainElement(screen.getByRole('alert'));
+    pretend.behave({ kind: 'works' }, 'peopleOnHold');
+    pretend.world.onHold = [];
+    await press(button);
+    expect(document.activeElement).toBe(title());
+  });
+
+  it('puts the focus on what has changed after "Use what is there"', async () => {
+    const pretend = holding(onHold());
+    await openApp(PAGE, pretend);
+    await press('Use what is there…');
+    pretend.world.onHold = [onHold({ fingerprint: 'made-up-2' })];
+    await press('Use what is there');
+    expect(document.activeElement).toContainElement(screen.getByRole('alert'));
+    await press('Use what is there…');
+    await press('Use what is there');
+    expect(title()).toHaveTextContent('goes on');
+    expect(document.activeElement).toBe(title());
   });
 
   it('uses what was on the page after one question', async () => {
@@ -137,7 +219,7 @@ describe('[isolation-rule-7] the page "On hold" of an admin', () => {
     const held = onHold({ why, name: undefined, since: undefined });
     await openApp(LIST, holding(held));
     const row = screen.getByRole('link', { name: /Somebody whose name cannot be read/ });
-    expect(row).toHaveTextContent(`${texts.cases[why].title}. No work has come to it yet`);
+    expect(row).toHaveTextContent(`${texts.cases[why].title} No work has come to it yet`);
   });
 
   it('says that nobody is on hold, also at the address of somebody', async () => {

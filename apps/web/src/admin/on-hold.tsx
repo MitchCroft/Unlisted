@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { ROUTES, type OnHoldAnswer, type OnHoldListAnswer } from '@unlisted/core';
 import { useAccount } from '../navigation/account.js';
 import { ON_HOLD } from '../navigation/places.js';
@@ -6,22 +6,24 @@ import { OwnFrame } from '../navigation/person-frame.js';
 import { UnknownPage } from '../pages/unknown-page.js';
 import { useAnswer, useSaving, useServer, type Loaded } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
-import { moment, pastDay } from '../time/dates.js';
+import { clock, moment, pastDay } from '../time/dates.js';
 import { useNow } from '../time/use-now.js';
 import {
   Button,
   Buttons,
-  Card,
   Columns,
   Empty,
   Facts,
+  Icon,
   Note,
   Outcome,
   PageTitle,
+  PlainList,
   Problem,
   Question,
   Row,
   Rows,
+  Section,
   WithCode,
 } from '../ui/index.js';
 import { texts } from './texts.js';
@@ -59,11 +61,12 @@ export function PeopleOnHold(): ReactElement {
                         href={`${ON_HOLD}/${held.id}`}
                         icon="stopped"
                         title={nameOf(held)}
-                        text={`${texts.cases[held.why].title}. ${
+                        text={texts.cases[held.why].title}
+                        end={
                           held.since === undefined
                             ? texts.notNoticed
                             : texts.since(moment(held.since, now))
-                        }`}
+                        }
                       />
                     ))}
                   </Rows>
@@ -93,19 +96,31 @@ export function PersonOnHold({ personId }: { readonly personId: string }): React
               if (held !== undefined && loaded.state === 'there') {
                 return <Held held={held} again={loaded.again} onShown={setShown} />;
               }
-              return (
-                <PageTitle
-                  lead={shown === undefined ? texts.notHeldText : texts.goesOnText}
-                  up={UP}
-                >
-                  {shown === undefined ? texts.notHeld : texts.goesOn(shown)}
+              return shown === undefined ? (
+                <PageTitle lead={texts.notHeldText} up={UP}>
+                  {texts.notHeld}
                 </PageTitle>
+              ) : (
+                <GoesOn name={shown} />
               );
             }}
           </WhenLoaded>
         }
       />
     </OwnFrame>
+  );
+}
+
+/** After a press, so the focus goes to it. */
+function GoesOn({ name }: { readonly name: string }): ReactElement {
+  useEffect(() => {
+    // Without a part of its own around it, because the list gives its title a size of its own.
+    document.querySelector<HTMLElement>('main h1')?.focus();
+  }, []);
+  return (
+    <PageTitle lead={texts.goesOnText} up={UP}>
+      {texts.goesOn(name)}
+    </PageTitle>
   );
 }
 
@@ -134,10 +149,26 @@ function Held(props: {
   const [said, setSaid] = useState<Said>();
   const [asking, setAsking] = useState<{ readonly about: OnHoldAnswer; readonly twice: boolean }>();
   const { fingerprint, folder, id, lastEntryOn, since, why } = held;
-  const { title, text, check, then } = texts.cases[why];
+  const { title, text, check, newest, then } = texts.cases[why];
   const name = nameOf(held);
+  const [news, reason, looked] = [
+    useRef<HTMLDivElement>(null),
+    useRef<HTMLDivElement>(null),
+    useRef<HTMLDivElement>(null),
+  ];
+  /** What the page showed when somebody pressed a button. */
+  const pressed = useRef<OnHoldAnswer>(undefined);
+  // The button is off while it works, and loses the focus. The keys go on where something is new.
+  useEffect(() => {
+    const before = pressed.current;
+    if (saving || before === undefined) return;
+    pressed.current = undefined;
+    const isSame = JSON.stringify(before) === JSON.stringify(held);
+    (said !== 'looked' ? news : isSame ? looked : reason).current?.focus();
+  }, [saving, said, held]);
 
   const look = () => {
+    pressed.current = held;
     setSaid(undefined);
     onShown(name);
     save(async () => {
@@ -148,6 +179,7 @@ function Held(props: {
   };
   /** With what the question was about, and not with what the page may have loaded since. */
   const use = (about: OnHoldAnswer) => {
+    pressed.current = held;
     setSaid(undefined);
     onShown(name);
     save(async () => {
@@ -169,34 +201,40 @@ function Held(props: {
   const note = said === undefined || said === 'looked' ? undefined : NOTES[said];
   return (
     <>
-      <PageTitle
-        up={UP}
-        lead={since === undefined ? texts.notNoticed : texts.since(moment(since, now))}
-      >
-        {name}
-      </PageTitle>
-      {note === undefined ? null : (
-        <Note kind="warning" title={note[0]}>
-          {note[1]}
-        </Note>
-      )}
-      {failure === undefined ? null : <Problem failure={failure} />}
-      <Card title={title}>
-        <p>{text}</p>
-        <Facts
-          facts={[
-            { name: texts.folder, hint: texts.folderHint, value: <code>{folder}</code> },
-            ...(why === 'cannot-read' || why === 'jobs-left'
-              ? []
-              : [{ name: texts.newest, value: thereNow(fingerprint, lastEntryOn, now) }]),
-          ]}
-        />
-      </Card>
-      <Card look="soft" title={texts.checkFirst}>
+      <PageTitle up={UP}>{name}</PageTitle>
+      <div ref={news} tabIndex={-1}>
+        {note === undefined ? null : (
+          <Note kind="warning" title={note[0]}>
+            {note[1]}
+          </Note>
+        )}
+        {failure === undefined ? null : <Problem failure={failure} />}
+      </div>
+      <div ref={reason} tabIndex={-1} className="ui-status">
+        <p>
+          <Icon name="stopped" />
+          <b>{title}</b>
+        </p>
+        <p className="ui-below">
+          {text}{' '}
+          {since === undefined
+            ? `${texts.notNoticed}.`
+            : texts.noticed(`${pastDay(since, now)}, ${clock(since)}`)}
+        </p>
+      </div>
+      <Facts
+        facts={[
+          { name: texts.folder, hint: texts.folderHint, value: <code>{folder}</code> },
+          ...(why === 'cannot-read' || why === 'jobs-left'
+            ? []
+            : [{ name: texts.newest, value: thereNow(fingerprint, lastEntryOn, now) }]),
+        ]}
+      />
+      <Section title={texts.checkFirst}>
         <p>{check}</p>
         {why === 'jobs-left' ? null : (
           <p>
-            <WithCode sentence={texts.howTo} code="RECORD-02" />
+            <WithCode sentence={why === 'cut-off' ? texts.more : texts.howTo} code="RECORD-02" />
           </p>
         )}
         <Buttons>
@@ -204,16 +242,14 @@ function Held(props: {
             {texts.lookAgain}
           </Button>
         </Buttons>
-        <Outcome>{said === 'looked' ? texts.looked : undefined}</Outcome>
-      </Card>
+        <div ref={looked} tabIndex={-1}>
+          <Outcome>{said === 'looked' ? texts.looked : undefined}</Outcome>
+        </div>
+      </Section>
       {then.length === 0 ? null : (
-        <Card title={texts.noOther}>
+        <Section title={newest === 'goes-on' ? texts.noOther : texts.lastStep}>
           <p>{texts.goOnThen}</p>
-          <ul className="ui-points">
-            {then.map((point) => (
-              <li key={point}>{point}</li>
-            ))}
-          </ul>
+          <PlainList points={fingerprint === undefined ? texts.fromNothing : then} />
           <Buttons>
             <Button
               disabled={saving}
@@ -224,7 +260,7 @@ function Held(props: {
               {texts.use}
             </Button>
           </Buttons>
-        </Card>
+        </Section>
       )}
       {asking === undefined ? null : (
         <UseQuestion
