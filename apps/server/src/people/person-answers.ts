@@ -112,7 +112,10 @@ export class PersonAnswers {
     return (await this.parts.mailboxes.isConnected(id)) ? 'reply-texts' : 'mailbox';
   }
 
-  /** What is damaged is not counted. The next look at upstream's record repairs a request. */
+  /**
+   * A request that is damaged is not counted: the next look at upstream's record repairs it. Nothing repairs
+   * a reply, so one that nobody has read counts, as in `lineOf`.
+   */
   private async needsYou(actor: Actor, personId: PersonId): Promise<number> {
     const { clock, places, replies, requests } = this.parts;
     // Nothing sends by itself yet, so what waits always waits for somebody.
@@ -128,6 +131,9 @@ export class PersonAnswers {
     const received = await replies.list(actor, personId);
     if (received.ok) {
       for (const reply of received.replies) if (waitsToBeRead(reply)) waiting.add(reply.ref);
+      for (const { isRead, ref } of received.damaged) {
+        if (ref !== undefined && isRead !== true) waiting.add(ref);
+      }
     }
     return waiting.size;
   }

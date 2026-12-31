@@ -11,7 +11,10 @@ import type {
   Actor,
   AddedEvent,
   EventId,
+  EventKind,
+  EventPayload,
   EventRepository,
+  JobId,
   Message,
   MessageAbout,
   MessagePage,
@@ -24,7 +27,7 @@ import type {
 import { and, count, desc, eq, gt, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import * as schema from '../schema/postgres.js';
-import { holdFrom, toMessage, toPage, type MessageValues } from './event-row.js';
+import { holdFrom, toBrought, toMessage, toPage, type MessageValues } from './event-row.js';
 
 const { account, event, notification, person, personAccess } = schema;
 
@@ -94,6 +97,18 @@ export class PostgresEventRepository implements EventRepository {
   async add(added: NewEvent, tell: readonly AccountId[]): Promise<AddedEvent | undefined> {
     checkEvent(added);
     return this.db.transaction((tx) => save(tx, added, tell), COMMITTED);
+  }
+
+  async broughtBy(
+    personId: PersonId,
+    kind: EventKind,
+    jobIds: readonly JobId[],
+  ): Promise<ReadonlyMap<JobId, EventPayload>> {
+    const rows = await this.db
+      .select({ jobId: event.jobId, payload: event.payload })
+      .from(event)
+      .where(broughtBy(personId, kind, jobIds));
+    return toBrought(kind, rows);
   }
 
   async peopleOf(accountId: AccountId): Promise<readonly PersonId[]> {
@@ -264,6 +279,12 @@ const isAmong = (people: readonly PersonId[], forAdmins = false): SQL | undefine
   const isAbout = and(inArray(event.personId, people), ne(event.kind, 'work_on_hold'));
   return forAdmins ? or(isAbout, IS_HOLD) : isAbout;
 };
+const broughtBy = (
+  personId: PersonId,
+  kind: EventKind,
+  jobIds: readonly JobId[],
+): SQL | undefined =>
+  and(eq(event.personId, personId), eq(event.kind, kind), inArray(event.jobId, jobIds));
 const holdsOf = (personId: PersonId): SQL | undefined => and(eq(event.personId, personId), IS_HOLD);
 /** Somebody was told. */
 const isTold = sql`exists (select 1 from ${notification} where ${notification.eventId} = ${event.id})`;

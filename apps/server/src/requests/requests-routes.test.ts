@@ -308,6 +308,7 @@ describe('[dashboard] the overview of a person', () => {
       },
       unknown: 1,
       damaged: 0,
+      damagedReplies: 0,
     });
     expect(answer.toDo.map(({ company, toDo }) => [company, toDo])).toEqual([
       ['Company b', 'check-letter'],
@@ -339,6 +340,7 @@ describe('[dashboard] the overview of a person', () => {
       toDo: [],
       next: [],
       damaged: 0,
+      damagedReplies: 0,
     });
   });
 
@@ -493,6 +495,7 @@ describe('[dashboard] the list of requests', () => {
       requests: [],
       total: 3,
       damaged: 0,
+      damagedReplies: 0,
       readAt: at(28).toISOString(),
     });
   });
@@ -703,6 +706,31 @@ describe('[job-cycle] what the app did for a person', () => {
   });
 
   type Letter = Partial<SendingLetter> & Pick<SendingLetter, 'state'>;
+  const storedSending = (letters: readonly Letter[]): StoredSending => ({
+    id: asSendId('send-1'),
+    personId: ZOE,
+    letters: letters.map((one) => ({
+      ref: ref('a'),
+      kind: 'first-letter',
+      brokerName: 'Company a',
+      part: 'send',
+      fingerprint: 'made-up',
+      ...one,
+    })),
+    listVersion: '1',
+    profileVersion: 1,
+    consent: 'made-up',
+    mailbox: 'made-up',
+    sendAllTheSame: false,
+    approvedBy: owner.accountId,
+    approvedAt: at(3),
+    fingerprint: 'made-up',
+    jobId: asJobId('job-1'),
+    beganAt: at(3),
+    tries: letters.length,
+    isOneMore: false,
+    ended: { at: at(4), mayHaveGone: 'none' },
+  });
   const outcomeOf = async (letters: readonly Letter[] | 'unreadable' | undefined) => {
     const it = await ready();
     const id = asJobId(await job(it, 'send_approved', 3, done(4)));
@@ -711,9 +739,7 @@ describe('[job-cycle] what the app did for a person', () => {
       if (letters === 'unreadable') {
         return Promise.reject(new UnreadableSendingError(ZOE, 'sending.began_at'));
       }
-      return Promise.resolve(
-        letters && ({ letters: letters.map((one) => ({ part: 'send', ...one })) } as StoredSending),
-      );
+      return Promise.resolve(letters && storedSending(letters));
     };
     return (await runs(it))[0]?.outcome;
   };

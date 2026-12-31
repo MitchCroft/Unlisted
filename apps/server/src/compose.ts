@@ -312,6 +312,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       replies,
       jobs: jobRepository,
       sendings,
+      events: adapters.events,
       mailboxes: credentials,
       places,
       readHistoryLine,
@@ -367,7 +368,8 @@ export type UsedByRequests =
   | 'openJobs'
   | 'requests'
   | 'replies'
-  | 'sendings';
+  | 'sendings'
+  | 'events';
 
 export interface OpenRepositories extends Repositories {
   readonly close: () => Promise<void>;

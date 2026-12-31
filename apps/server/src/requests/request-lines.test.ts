@@ -117,7 +117,7 @@ describe('[dashboard] what a request asks somebody to do', () => {
 });
 
 describe('[dashboard] a reply that cannot be read', () => {
-  const damaged = [{ isRead: false }];
+  const damaged = [{}];
   const lineWith = (more: Partial<RequestSummary>, waiting: readonly WaitingNote[] = []) =>
     lineOf(request(more), waiting, [], context, damaged);
 
@@ -217,7 +217,7 @@ describe('[dashboard] the list of requests', () => {
     named('5', 'Alpha 10', { state: 'made_up', sentAt: daysAgo(5) }),
     named('6', 'Alpha 9', { sentAt: daysAgo(4), reminder: 'sent', remindedAt: daysAgo(3) }),
   ];
-  const lines = linesOf({ requests, waiting: [], replies: [] }, context);
+  const lines = linesOf({ requests, waiting: [], replies: [], damagedReplies: [] }, context);
   const names = (of: typeof lines): string[] => of.map(({ company }) => company);
 
   it('is sorted as somebody asks for it', () => {
