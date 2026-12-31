@@ -92,6 +92,8 @@ export function installPeopleRoutes(
     const { wordingId, givenFor, basedOn } = body;
     const newest = CONSENT_WORDINGS[givenFor];
     if (wordingId !== newest.id) {
+      const known = await people.find(actor, personId);
+      if (!known.ok) return no(reply, known);
       const isOwner = (await personAnswers.mayDo(actor, personId)) === 'everything';
       return no(reply, { ok: false, reason: isOwner ? 'wording-changed' : 'only-owner-consents' });
     }

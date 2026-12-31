@@ -67,6 +67,23 @@ describe('[isolation-rule-2] who gets to a person', () => {
     expect(it.written()).toEqual([]);
   });
 
+  it.each(REQUESTS)(
+    'somebody who %s just when the person is gone gets the same as for nobody',
+    async (_name, method, path, body) => {
+      const it = await world();
+      await it.addPerson(ZOE, { consent: consentBy(owner) });
+      const nobodys = await it.ask(owner, method, at(path, NOBODY), body);
+      // The access check in front still finds them, and the next look does not.
+      const owners = [owner.accountId];
+      it.people.findOwner = () => Promise.resolve(owners.pop());
+      const response = await it.ask(owner, method, at(path), body);
+      expect(owners).toEqual([]);
+      expect(response.statusCode).toBe(404);
+      expect(response.json()).toEqual(nobodys.json());
+      expect(it.written()).toEqual([]);
+    },
+  );
+
   it.each(REQUESTS.filter(([, method]) => method !== 'GET'))(
     'a viewer who %s is refused',
     async (_name, method, path, body) => {
