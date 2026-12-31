@@ -29,6 +29,7 @@ describe('[notify-inbox] an event that is raised', () => {
       ],
       damaged: [],
       unread: 1,
+      newest: { id: 'id-1', occurredAt: START },
       after: undefined,
     });
   });
@@ -87,9 +88,9 @@ describe('[notify-routing] who is told of an event', () => {
   });
 
   it('is told outside only while the account is not disabled, and finds it later', async () => {
-    const { events, inboxOf, connect, channel, outside, repository } = world();
+    const { events, inboxOf, connect, channel, outside, setStatus } = world();
     await connect(olive, 'one');
-    repository.disable(olive.accountId);
+    setStatus(olive, 'disabled');
     await events.raise(ann, jobOne, [{ kind: 'job_failed', payload: {} }]);
     await outside.settled();
     expect(channel.sent).toEqual([]);
@@ -196,6 +197,20 @@ describe('[notify-dedup] events of one job', () => {
     await events.raise(ann, jobOne, [replied(1, 2)]);
     expect(await isRead()).toBe(false);
     expect((await messages.list(olive))?.messages[0]?.occurredAt).toEqual(clock.now());
+  });
+});
+
+describe('[notify-routing] a helper who may only look by now', () => {
+  it('gets no message from before back as unread', async () => {
+    const { events, messages, accessRepository } = world();
+    await events.raise(ann, jobOne, [replied(1)]);
+    const id = (await messages.list(manager))?.messages[0]?.id;
+    if (id === undefined) throw new Error('Expected a message');
+    for (const who of [olive, manager]) await messages.open(who, id);
+    accessRepository.grant(ann, manager.accountId, 'view');
+    await events.raise(ann, jobOne, [replied(2)]);
+    expect((await messages.list(manager))?.unread).toBe(0);
+    expect((await messages.list(olive))?.unread).toBe(1);
   });
 });
 

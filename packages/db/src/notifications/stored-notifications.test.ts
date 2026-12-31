@@ -1,7 +1,7 @@
 import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
-import type { ChannelRepository, EventRepository } from '@unlisted/core';
+import type { ChannelRepository, EventRepository, MessagePage } from '@unlisted/core';
 import Database from 'better-sqlite3';
 import { eq, sql, type SQL } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
@@ -24,6 +24,7 @@ import {
   START,
   alma,
   ann,
+  at,
   event,
   id,
   minutesLater,
@@ -139,14 +140,18 @@ describe.each(databases)('[data-model] a damaged event in %s', (name, open) => {
 
         // Page by page, wherever the damaged one stands.
         const seen: unknown[] = [];
-        let after = undefined as ReturnType<typeof id> | undefined;
+        let after = undefined as MessagePage['after'];
         do {
           const one = await events.list(alma, [ann], { ...ALL, after, atMost: 1 });
           seen.push(one?.messages[0]?.id ?? one?.damaged[0]?.id);
           after = one?.after;
         } while (after !== undefined && seen.length < 9);
         expect([...seen].sort()).toEqual(['e1', 'e2', 'e3']);
-        expect(await events.mark(alma, id('e2'), START)).toBe(true);
+        // It goes with all others, also when nobody can tell how old it is.
+        const newest = page?.newest;
+        expect(newest).toEqual(at('e3', 2));
+        expect(await events.markAll(alma, [ann], at('e3', 2), START)).toBe(true);
+        expect((await events.list(alma, [ann], ALL))?.unread).toBe(0);
       });
     },
   );
@@ -297,7 +302,7 @@ describe('[notify-dedup] two processes of the app on one SQLite file', () => {
             await events.add(event('e1', 0, { job: 'job-1' }), [alma]);
             const payload = { requests: [ref(2)] };
             await events.add(event('e2', 1, { job: 'job-1', payload }), [alma]);
-            expect(await events.markAll(alma, [ann], id('e1'), START)).toBe(true);
+            expect(await events.markAll(alma, [ann], at('e1', 1), START)).toBe(true);
           } finally {
             two.close();
           }
@@ -419,6 +424,7 @@ describe.each([
             ],
             damaged: [],
             unread: 1,
+            newest: { id: 'old-2', occurredAt: START },
             after: undefined,
           });
           const added = { kind: 'action_needed', payload: { forms: [ref(1)] } } as const;

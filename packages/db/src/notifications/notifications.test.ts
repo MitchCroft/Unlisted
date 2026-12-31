@@ -29,9 +29,6 @@ async function eventHarness(open: typeof openTestSqlite): Promise<EventRepositor
     share: async (personId, accountId, rights) => {
       await db.insert(personAccess).values({ personId, accountId, rights });
     },
-    disable: async (accountId) => {
-      await db.update(account).set({ status: 'disabled' }).where(eq(account.id, accountId));
-    },
     removePerson: async (personId) => {
       await db.delete(person).where(eq(person.id, personId));
     },
@@ -57,7 +54,6 @@ function fakeEventHarness(): EventRepositoryHarness {
   return {
     repository,
     share: (...share) => (access.grant(...share), done),
-    disable: (accountId) => (repository.disable(accountId), done),
     removePerson: (personId) => (repository.deletePerson(personId), done),
     damage: (id) => (repository.damage(id), done),
     close: () => done,

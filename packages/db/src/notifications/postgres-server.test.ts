@@ -11,6 +11,7 @@ import {
   START,
   alma,
   ann,
+  at,
   bert,
   event,
   ref,
@@ -96,13 +97,32 @@ describe.skipIf(serverUrl === undefined)(
       },
     );
 
+    it('loses nothing that two processes add to a message that is there already', async () => {
+      await withProcesses(async (one, two) => {
+        for (const round of rounds) {
+          const say = ({ events }: App, name: string, number: number) =>
+            events.add(
+              event(`${name}-${round}`, 0, {
+                job: `job-${round}`,
+                payload: { requests: [ref(number)] },
+              }),
+              [alma],
+            );
+          const id = (await say(one, 'first', 1))?.id ?? asEventId('none');
+          await Promise.all([say(one, 'a', 2), say(two, 'b', 3), say(one, 'c', 4)]);
+          const message = await two.events.find(alma, id);
+          expect([...(message?.payload.requests ?? [])].sort()).toEqual([1, 2, 3, 4].map(ref));
+        }
+      });
+    });
+
     it('[isolation-rule-1] leaves nothing of a person who is deleted at the same moment', async () => {
       await withProcesses(async (one, two) => {
         const { db, schema } = one.database;
         for (const round of rounds) {
           await Promise.all([
             one.events.add(event(round, 0, { job: 'job' }), [alma, bert]),
-            two.events.markAll(alma, [ann], asEventId(round), START),
+            two.events.markAll(alma, [ann], at(round), START),
             two.database.db.delete(schema.person).where(eq(schema.person.id, ann)),
           ]);
           expect(await db.select().from(schema.event)).toEqual([]);

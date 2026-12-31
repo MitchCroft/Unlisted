@@ -19,6 +19,13 @@ const raise = async ({ events }: World, kind: EventKind, payload: EventPayload =
 const overdue = { requests: [ref(1)] };
 const failureOf = async ({ channels }: World, who = olive) =>
   (await channels.list(who.accountId)).channels[0]?.failure;
+function signal(): { readonly given: Promise<void>; readonly give: () => void } {
+  let give = (): void => undefined;
+  const given = new Promise<void>((resolve) => {
+    give = resolve;
+  });
+  return { given, give };
+}
 /** The longest that the tries for one message take. */
 const ALL_TRIES_MS = 60_000;
 
@@ -233,6 +240,20 @@ describe('[isolation-rule-2] a message that is tried again', () => {
     expect(it.logger.entries).toEqual([]);
   });
 
+  it('goes nowhere once the account is disabled', async () => {
+    const it = world();
+    await it.connect(olive, 'one');
+    it.channel.fail('not-reached', 1);
+    await raise(it, 'job_failed');
+    await it.timers.advance(0);
+    expect(it.channel.tries).toBe(1);
+    it.setStatus(olive, 'disabled');
+    await it.timers.advance(ALL_TRIES_MS);
+    expect(it.channel.tries).toBe(1);
+    expect(await failureOf(it)).toBeUndefined();
+    expect(it.logger.entries).toEqual([]);
+  });
+
   it('goes nowhere once the channel is off, removed or not wanted for it', async () => {
     for (const change of [
       ({ channels }: World) => channels.choose(olive.accountId, 'one', { isEnabled: false }),
@@ -270,6 +291,44 @@ describe('[notify-failure] when the app stops', () => {
     await it.outside.settled();
     expect(it.channel.tries).toBe(2);
     expect(await it.inboxOf(olive)).toHaveLength(2);
+  });
+
+  it('sends nothing more, also when the secret of the channel is being read', async () => {
+    const it = world();
+    await it.connect(olive, 'one');
+    const read = signal();
+    const isReading = signal();
+    it.credentials.findChannelSecret = async () => {
+      isReading.give();
+      await read.given;
+      return {};
+    };
+    await raise(it, 'job_failed');
+    await isReading.given;
+    const stopped = it.outside.stop();
+    read.give();
+    await stopped;
+    expect(it.channel.tries).toBe(0);
+    expect(it.logger.entries).toEqual([
+      expect.objectContaining({ level: 'warn', fields: { messages: 1 } }),
+    ]);
+    expect(await failureOf(it)).toBeUndefined();
+  });
+
+  it('says nothing of the channel for a test message that it cuts off', async () => {
+    const it = world();
+    await it.connect(olive, 'one');
+    it.channel.hang();
+    const test = it.outside.sendTest(olive.accountId, 'one');
+    await it.timers.advance(0);
+    expect(it.channel.tries).toBe(1);
+    await it.outside.stop();
+    const stopped = { ok: false, reason: 'stopped' };
+    expect(await test).toEqual(stopped);
+    expect(await it.outside.sendTest(olive.accountId, 'one')).toEqual(stopped);
+    expect(it.channel.tries).toBe(1);
+    expect(await failureOf(it)).toBeUndefined();
+    expect(it.logger.entries).toEqual([]);
   });
 
   it('says nothing when all messages have gone', async () => {

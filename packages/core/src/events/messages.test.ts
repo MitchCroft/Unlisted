@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import type { Actor } from '../access/authorise.js';
 import { asEventId, asJobId } from '../ids.js';
+import type { MessagePage } from '../ports/event-repository.js';
 import { UnreadableReplyError } from '../ports/reply-repository.js';
 
 const { START, admin, ann, ben, manager, olive, ref, stranger, viewer } = messagesCast;
@@ -16,6 +17,11 @@ const [first, second, third] = ['id-1', 'id-2', 'id-3'].map(asEventId) as [
   ReturnType<typeof asEventId>,
   ReturnType<typeof asEventId>,
 ];
+/** Where a message stood on the screen. The second and the third came an hour after the first. */
+const onScreen = (
+  id: ReturnType<typeof asEventId>,
+  occurredAt = new Date(START.getTime() + (id === first ? 0 : 3_600_000)),
+) => ({ id, occurredAt });
 const NOT_THERE = { ok: false, reason: 'no-such-message' };
 const damaged = (place = 'person.owner_account_id') => new UnreadableReplyError(ann, place);
 
@@ -48,8 +54,8 @@ describe('[isolation-rule-2] messages', () => {
       for (const id of [first, asEventId('never-was'), asEventId('')]) {
         expect(await it.messages.open(who, id)).toEqual(NOT_THERE);
         expect(await it.messages.mark(who, id, 'read')).toEqual(NOT_THERE);
-        expect(await it.messages.markAll(who, 'read', id)).toEqual(NOT_THERE);
-        expect(await it.messages.list(who, { after: id })).toBeUndefined();
+        expect(await it.messages.markAll(who, 'read', onScreen(id))).toEqual(NOT_THERE);
+        expect(await it.messages.list(who, { after: onScreen(id) })).toBeUndefined();
       }
     }
     expect(await unreadOf(it, olive)).toEqual([second, first]);
@@ -63,11 +69,12 @@ describe('[isolation-rule-2] messages', () => {
       messages: [],
       damaged: [],
       unread: 0,
+      newest: undefined,
       after: undefined,
     });
     expect(await it.messages.open(manager, first)).toEqual(NOT_THERE);
     expect(await it.messages.mark(manager, first, 'read')).toEqual(NOT_THERE);
-    expect(await it.messages.markAll(manager, 'read', second)).toEqual(NOT_THERE);
+    expect(await it.messages.markAll(manager, 'read', onScreen(second))).toEqual(NOT_THERE);
 
     // Nothing was marked meanwhile, and whoever may see the person again has them again.
     it.accessRepository.grant(ann, manager.accountId, 'view');
@@ -141,15 +148,76 @@ describe('[notify-inbox] read and unread', () => {
   it('changes for all at once, and not for what came after the list was shown', async () => {
     const it = await withThree();
     await it.events.raise(ann, undefined, [{ kind: 'job_failed', payload: {} }]);
-    expect(await it.messages.markAll(olive, 'read', second)).toEqual({ ok: true });
+    expect(await it.messages.markAll(olive, 'read', onScreen(second))).toEqual({ ok: true });
     expect(await unreadOf(it, olive)).toEqual(['id-4']);
-    expect(await it.messages.markAll(olive, 'unread', second)).toEqual({ ok: true });
+    expect(await it.messages.markAll(olive, 'unread', onScreen(second))).toEqual({ ok: true });
     expect(await unreadOf(it, olive)).toEqual(['id-4', second, first]);
     expect(await unreadOf(it, stranger)).toEqual([third]);
   });
 });
 
+describe('[notify-inbox] a message to which something is added while the list is on the screen', () => {
+  const HOUR = 3_600_000;
+  const about = (...numbers: number[]) =>
+    ({ kind: 'reply_received', payload: { requests: numbers.map(ref) } }) as const;
+
+  it('stays unread when all are marked, and so does all that came since', async () => {
+    const it = await withThree();
+    const newest = (await it.messages.list(olive))?.newest;
+    if (newest === undefined) throw new Error('Expected a message');
+    expect(newest).toEqual(onScreen(second));
+    it.clock.advanceMs(HOUR);
+    await it.events.raise(ann, undefined, [{ kind: 'credentials_failed', payload: {} }]);
+    it.clock.advanceMs(HOUR);
+    await it.events.raise(ann, jobTwo, [about(2)]);
+    expect(await it.messages.markAll(olive, 'read', newest)).toEqual({ ok: true });
+    expect(await unreadOf(it, olive)).toEqual([second, 'id-4']);
+  });
+
+  it('does not make the next page begin at the top again', async () => {
+    const it = world();
+    for (let number = 1; number <= 25; number += 1) {
+      it.clock.advanceMs(60_000);
+      await it.events.raise(ann, asJobId(`job-${String(number)}`), [about(1)]);
+    }
+    const page = await it.messages.list(olive);
+    if (page?.after === undefined) throw new Error('Expected another page');
+    expect(page.after.id).toBe('id-6');
+    it.clock.advanceMs(60_000);
+    await it.events.raise(ann, asJobId('job-6'), [about(2)]);
+    const next = await it.messages.list(olive, { after: page.after });
+    expect(next?.messages.map(({ id }) => id)).toEqual(['id-5', 'id-4', 'id-3', 'id-2', 'id-1']);
+  });
+});
+
+describe('[isolation-rule-2] marking all messages', () => {
+  it('leaves out older ones about a person whom the account may not see at the moment', async () => {
+    const it = await withThree();
+    it.accessRepository.grant(ben, olive.accountId, 'manage');
+    await it.events.raise(ben, jobTwo, [{ kind: 'job_failed', payload: {} }]);
+    it.clock.advanceMs(60_000);
+    await it.events.raise(ann, undefined, [{ kind: 'job_failed', payload: {} }]);
+    it.accessRepository.revoke(ben, olive.accountId);
+    const newest = (await it.messages.list(olive))?.newest;
+    if (newest === undefined) throw new Error('Expected a message');
+    expect(await it.messages.markAll(olive, 'read', newest)).toEqual({ ok: true });
+    it.accessRepository.grant(ben, olive.accountId, 'view');
+    expect(await unreadOf(it, olive)).toEqual(['id-4']);
+  });
+});
+
 describe('[notify-inbox] the list of messages', () => {
+  it.each([new Date(NaN), new Date(8.64e15), new Date(-1)])(
+    'takes no place at a time that no message can have (%#)',
+    async (time) => {
+      const it = await withThree();
+      expect(await it.messages.list(olive, { after: onScreen(first, time) })).toBeUndefined();
+      const marked = await it.messages.markAll(olive, 'read', onScreen(first, time));
+      expect(marked).toEqual(NOT_THERE);
+      expect(await unreadOf(it, olive)).toEqual([second, first]);
+    },
+  );
+
   it('comes in pages, each with where the next one begins', async () => {
     const { events, messages, clock } = world();
     for (let number = 1; number <= 45; number += 1) {
@@ -158,7 +226,7 @@ describe('[notify-inbox] the list of messages', () => {
     }
     const pages: number[] = [];
     const seen: string[] = [];
-    let after: ReturnType<typeof asEventId> | undefined;
+    let after: MessagePage['after'];
     do {
       const page = await messages.list(olive, after === undefined ? {} : { after });
       expect(page?.unread).toBe(45);
@@ -185,7 +253,7 @@ describe('[notify-inbox] the list of messages', () => {
       ['error', { error: 'UnreadableMessageError', code: 'UNREADABLE_VALUE', column: place }],
     ]);
     // It can still be put away.
-    expect(await it.messages.markAll(olive, 'read', second)).toEqual({ ok: true });
+    expect(await it.messages.markAll(olive, 'read', onScreen(second))).toEqual({ ok: true });
     expect((await it.messages.list(olive))?.unread).toBe(0);
   });
 });

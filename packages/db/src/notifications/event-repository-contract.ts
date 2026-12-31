@@ -12,6 +12,7 @@ import {
   type EventPayload,
   type EventRepository,
   type MessagePage,
+  type MessagePlace,
   type NewEvent,
   type PersonId,
   type RequestRef,
@@ -22,7 +23,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 export interface EventRepositoryHarness {
   readonly repository: EventRepository;
   share(personId: PersonId, accountId: AccountId, right: 'view' | 'manage'): Promise<void>;
-  disable(accountId: AccountId): Promise<void>;
   removePerson(personId: PersonId): Promise<void>;
   /** Makes the payload of an event one that the app cannot have written. */
   damage(id: EventId): Promise<void>;
@@ -46,6 +46,11 @@ export const CONTRACT_PEOPLE: readonly (readonly [PersonId, AccountId])[] = [
 export const START = new Date('2026-12-31T08:12:00.123Z');
 export const minutesLater = (minutes: number): Date => new Date(START.getTime() + minutes * 60_000);
 export const id = asEventId;
+/** Where the message `event(name, minutes)` stood when it was read. */
+export const at = (name: string, minutes = 0): MessagePlace => ({
+  id: id(name),
+  occurredAt: minutesLater(minutes),
+});
 export const ref = (number: number): RequestRef =>
   asRequestRef(`req-${String(number).padStart(8, '0')}`);
 
@@ -85,12 +90,11 @@ export function describeEventRepositoryContract(
       it('are the owner and everybody with a share, with what the access check asks for', async () => {
         await harness.share(ann, bert, 'view');
         await harness.share(ann, cora, 'manage');
-        await harness.disable(cora);
         const near = await repository.accountsNear(ann);
         expect(near).toEqual([
-          { accountId: alma, role: 'user', isActive: true },
-          { accountId: bert, role: 'user', isActive: true },
-          { accountId: cora, role: 'user', isActive: false },
+          { accountId: alma, role: 'user' },
+          { accountId: bert, role: 'user' },
+          { accountId: cora, role: 'user' },
         ]);
         expect(await repository.accountsNear(ben)).toEqual(near.slice(0, 1));
         expect(await repository.accountsNear(nobody)).toEqual([]);
@@ -138,13 +142,19 @@ export function describeEventRepositoryContract(
           await repository.add(event(name, index < 3 ? 0 : 1), [alma]);
         }
         const pages: unknown[] = [];
-        let after: EventId | undefined;
+        let after: MessagePage['after'];
         do {
           const page = await repository.list(alma, [ann], { ...ALL, after, atMost: 2 });
           pages.push(idsOf(page));
           after = page?.after;
         } while (after !== undefined);
         expect(pages).toEqual([['e5', 'e4'], ['e3', 'e2'], ['e1']]);
+        const second = await repository.list(alma, [ann], {
+          ...ALL,
+          after: at('e4', 1),
+          atMost: 2,
+        });
+        expect(second).toMatchObject({ newest: at('e3'), after: at('e2') });
         const exact = await repository.list(alma, [ann], { ...ALL, atMost: 5 });
         expect(exact?.after).toBeUndefined();
       });
@@ -158,7 +168,7 @@ export function describeEventRepositoryContract(
           [bert, 'e1'],
           [alma, 'e1\0'],
         ] as const) {
-          const page = await repository.list(accountId, [ann], { ...ALL, after: id(after) });
+          const page = await repository.list(accountId, [ann], { ...ALL, after: at(after) });
           expect(page).toBeUndefined();
         }
       });
@@ -220,12 +230,23 @@ export function describeEventRepositoryContract(
         });
         const more = { id: id('e3'), payload: { requests: [ref(2)] } };
         await repository.add({ ...first, ...more, occurredAt: minutesLater(9) }, [alma]);
-        for (const accountId of [alma, bert]) {
-          expect(await repository.find(accountId, id('e1'))).toMatchObject({
-            occurredAt: minutesLater(9),
-            isRead: false,
-          });
-        }
+        const its = { occurredAt: minutesLater(9), payload: { requests: [ref(1), ref(2)] } };
+        expect(await repository.find(alma, id('e1'))).toMatchObject({ ...its, isRead: false });
+        // Bert is not told any more, but the message from before is his.
+        expect(await repository.find(bert, id('e1'))).toMatchObject({ ...its, isRead: true });
+      });
+
+      it('do not move what was on the screen before something was added', async () => {
+        const first = event('e2', 1, { job: 'job-1' });
+        await repository.add(event('e1'), [alma]);
+        await repository.add(first, [alma]);
+        await repository.add(event('e3', 2), [alma]);
+        const more = { id: id('e4'), payload: { requests: [ref(2)] } };
+        await repository.add({ ...first, ...more, occurredAt: minutesLater(3) }, [alma]);
+        const next = await repository.list(alma, [ann], { ...ALL, after: at('e2', 1) });
+        expect(idsOf(next)).toEqual(['e1']);
+        expect(await repository.markAll(alma, [ann], at('e2', 1), START)).toBe(true);
+        expect(await unreadOf(alma)).toEqual(['e2', 'e3']);
       });
     });
 
@@ -251,13 +272,17 @@ export function describeEventRepositoryContract(
       });
 
       it('change for one message and all older ones about these people', async () => {
-        expect(await repository.markAll(alma, [ann], id('e2'), START)).toBe(true);
+        expect(await repository.markAll(alma, [ann], at('e2', 1), START)).toBe(true);
         expect(await unreadOf(alma)).toEqual(['e4', 'e3']);
-        expect(await repository.markAll(alma, [ann, ben], id('e4'), START)).toBe(true);
+        expect(await repository.markAll(alma, [ann, ben], at('e4', 3), START)).toBe(true);
         expect(await unreadOf(alma)).toEqual([]);
         expect(await unreadOf(bert)).toEqual(['e2', 'e1']);
-        expect(await repository.markAll(alma, [ann], id('e2'), undefined)).toBe(true);
+        expect(await repository.markAll(alma, [ann], at('e2', 1), undefined)).toBe(true);
         expect(await unreadOf(alma)).toEqual(['e2', 'e1']);
+        // The one about Ben is older than the last one.
+        expect(await repository.mark(alma, id('e3'), undefined)).toBe(true);
+        expect(await repository.markAll(alma, [ann], at('e4', 3), START)).toBe(true);
+        expect(await unreadOf(alma)).toEqual(['e3']);
       });
 
       it('do not change by a message that is not theirs', async () => {
@@ -268,7 +293,7 @@ export function describeEventRepositoryContract(
           [alma, [ann, ben], 'never-was'],
           [alma, [ann, ben], 'e1\0'],
         ] as const) {
-          expect(await repository.markAll(accountId, people, id(upTo), START)).toBe(false);
+          expect(await repository.markAll(accountId, people, at(upTo, 9), START)).toBe(false);
         }
         expect(await unreadOf(alma)).toEqual(['e4', 'e3', 'e2', 'e1']);
         expect(await unreadOf(bert)).toEqual(['e2', 'e1']);
@@ -284,15 +309,20 @@ export function describeEventRepositoryContract(
         const place = 'event.payload';
         const page = await repository.list(alma, [ann], { ...ALL, atMost: 2 });
         expect(idsOf(page)).toEqual(['e3']);
-        expect(page).toMatchObject({ damaged: [{ id: 'e2', place }], unread: 3, after: 'e2' });
-        const rest = await repository.list(alma, [ann], { ...ALL, after: id('e2') });
+        expect(page).toMatchObject({
+          damaged: [{ id: 'e2', place }],
+          unread: 3,
+          newest: at('e3', 2),
+          after: at('e2', 1),
+        });
+        const rest = await repository.list(alma, [ann], { ...ALL, after: at('e2', 1) });
         expect(idsOf(rest)).toEqual(['e1']);
         await expect(repository.find(alma, id('e2'))).rejects.toMatchObject({
           code: 'UNREADABLE_VALUE',
           place,
         });
         expect(await repository.find(bert, id('e2'))).toBeUndefined();
-        expect(await repository.markAll(alma, [ann], id('e3'), START)).toBe(true);
+        expect(await repository.markAll(alma, [ann], at('e3', 2), START)).toBe(true);
         expect(await unreadOf(alma)).toEqual([]);
       });
     });
