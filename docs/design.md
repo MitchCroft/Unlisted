@@ -840,6 +840,16 @@ Decided on 29 December 2026 and recorded in [architecture/decisions](architectur
 - Accessible to WCAG 2.2 AA.
 - All user-facing strings are externalised for translation. English first.
 
+**The look.** The owner approved the fifth round of mock-ups for the first version on 31 December 2026 ([#395](https://github.com/MitchCroft/Unlisted/issues/395)). It is clean and minimalist, and calls the brokers "companies". What needs to change is seen in use.
+
+- **Every screen is made of the shared parts** in `apps/web/src/ui` ([#365](https://github.com/MitchCroft/Unlisted/issues/365)). `npm run dev:web` shows all of them at `/parts.html`. A part that several screens need is added there.
+- **Colours are named by what they are for,** in `colours.css`, each with a value for light and one for dark. Nothing else names a colour, so that a theme can change all of them ([#399](https://github.com/MitchCroft/Unlisted/issues/399)). A test computes the contrast of each pair that is used together.
+- **Light, dark, or the same as the system.** The system is the default. The browser keeps the choice for now. Later the account keeps it too.
+- **A hint explains a field,** and opens with the mouse, the keyboard or a tap. Each field has one, or the code says why it needs none. Warnings, errors, consent, costs and whatever somebody needs to finish the step are never only in a hint.
+- **One part shows every failure,** with its code in brackets after the sentence. An answer without a code, or no answer at all, gets a sentence of its own and no made-up code.
+- **Nothing comes from another server,** fonts included, and no script or style is written into the page, so that the strict content security policy can stay strict.
+- **Browsers from about 2024 on:** Chrome and Edge 114, Firefox 125, Safari 17. The reason is in [decision 0018](architecture/decisions/0018-own-parts-for-the-look.md).
+
 ### Reference deployment
 
 The first install is a home server using an existing Docker host managed through a Git-backed stack, a reverse proxy, an OIDC identity provider, an ntfy server, and automated dependency updates. These are conveniences of that deployment, not requirements of the app.
