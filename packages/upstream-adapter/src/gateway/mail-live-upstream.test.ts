@@ -64,12 +64,21 @@ describe
         await zoes.zoe.replaceSmtp({
           recipientAnswer: (_address, number) => (number === 1 ? '550 5.1.1 marker' : undefined),
         });
+        const marks = async () => {
+          const { requests } = await zoes.gateway.readRecord(person);
+          const { letterIds = [], wentLines = [] } =
+            requests.find(({ ref }) => ref === answer?.ref) ?? {};
+          return { ids: letterIds.length, lines: wentLines.length };
+        };
+        const before = await marks();
         expect(await zoes.sendAllTheSame()).toEqual({
           ...NOTHING_WENT,
           sent: [reminder, letter],
           bounced: [answer],
           mayHaveGone: 'none',
         });
+        // One of the two went, and only its id says so.
+        expect(await marks()).toEqual({ ids: before.ids + 1, lines: before.lines });
         expect(zoes.zoe.delivered).toEqual([ALPHA.email, BRAVO.email]);
       });
 

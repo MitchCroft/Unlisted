@@ -6,6 +6,7 @@ import {
   type NewPersonFolders,
   type PersonFolders,
   type ReplyKeeper,
+  type UpToDate,
 } from '@unlisted/core';
 import type { JobRunner } from '@unlisted/jobs';
 
@@ -15,6 +16,8 @@ export interface WorkerParts {
   readonly replies: Pick<ReplyKeeper, 'removeOld'>;
   /** Its handlers and its queue are the guarded ones (`RecordCheck.guard`). */
   readonly runner: Pick<JobRunner, 'start' | 'stop'>;
+  /** The one that the handlers use. Alone it does what they could not. */
+  readonly upToDate: Pick<UpToDate, 'start' | 'stop'>;
   readonly logger: Logger;
 }
 
@@ -55,14 +58,17 @@ export class Worker {
 
   /** Starts no job unless `setUp` has found all that it needs. */
   start(): void {
-    if (this.canStart) this.parts.runner.start();
+    if (!this.canStart) return;
+    this.parts.upToDate.start();
+    this.parts.runner.start();
   }
 
   /**
    * Starts no more jobs, tells the running ones to stop, and waits for them, for 6.5 seconds at most. False
    * when one has not ended by then. It ends together with the process, so end that soon.
    */
-  stop(): Promise<boolean> {
-    return this.parts.runner.stop();
+  async stop(): Promise<boolean> {
+    const [allEnded] = await Promise.all([this.parts.runner.stop(), this.parts.upToDate.stop()]);
+    return allEnded;
   }
 }

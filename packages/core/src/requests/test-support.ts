@@ -1,5 +1,10 @@
 import { asRequestRef, type RequestRef } from '../ids.js';
-import type { UpstreamRecord, UpstreamRequest, WaitingLetter } from '../ports/upstream.js';
+import type {
+  UpstreamRecord,
+  UpstreamRequest,
+  WaitingLetter,
+  WentLine,
+} from '../ports/upstream.js';
 
 /** Helpers for the tests of the read model. All data is synthetic. */
 
@@ -23,9 +28,29 @@ export const sent = (name: string, more: Partial<UpstreamRequest> = {}): Upstrea
   reminder: 'not_written',
   sentLetter: { subject: `Privacy request ${name}`, text: `Dear ${name}, delete my data.` },
   log: ['2026-12-01 written', '2026-12-01 sent'],
+  wentLines: [{ line: 1, what: 'first-letter' }],
+  letterIds: [`<1.${name}@example.org>`],
   sendRefused: false,
   ...more,
 });
+
+/** The request after more of its letters went: by mail, or `byHand`. */
+export function went(
+  request: UpstreamRequest,
+  what: WentLine['what'],
+  { byHand = false, ...more }: Partial<UpstreamRequest> & { readonly byHand?: boolean } = {},
+): UpstreamRequest {
+  const { log, wentLines = [], letterIds = [], ref: its } = request;
+  return {
+    ...request,
+    log: [...log, `2026-12-02 ${what} sent`],
+    wentLines: [...wentLines, { line: log.length, what }],
+    letterIds: byHand
+      ? letterIds
+      : [...letterIds, `<${String(letterIds.length + 1)}.${its}@example.org>`],
+    ...more,
+  };
+}
 
 /** A request whose letter waits. */
 export const draft = (name: string, more: Partial<UpstreamRequest> = {}): UpstreamRequest => ({

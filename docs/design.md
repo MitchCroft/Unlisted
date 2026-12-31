@@ -163,7 +163,7 @@ The web app never runs upstream. It writes a job to the database, the worker pic
 
 1. **Web app:** serves the UI and API, handles login through auth plug-ins, enforces the central access check, and queues jobs. It holds no upstream knowledge.
 2. **Worker:** runs the scheduler and the job queue, takes the per-person lock, calls the adapter, turns state changes into events, and sends them to the message centre and through notify plug-ins.
-3. **Adapter:** the single module that knows upstream's commands, environment variables and `state.json` shape. It builds each job's environment from the person's decrypted mail settings, runs upstream, reads the result, updates the read model and reports what changed.
+3. **Adapter:** the single module that knows upstream's commands, environment variables and `state.json` shape. It builds each job's environment from the person's decrypted mail settings, runs upstream and reads the result.
 4. **Upstream:** installed unmodified at a pinned version. It runs only as a short-lived subprocess with a scrubbed environment and the person's own folder as `FDB_HOME`.
 5. **Provider plug-ins:** registered by name, each with a settings schema and a `test()` action. Auth plug-ins turn a login into an external identity. Mail plug-ins prepare transport settings and, later, deliver mail. Notify plug-ins send a short message to a target; the test message comes from the part that they share.
 6. **External systems** are reached by one part each: the identity provider by the web app, ntfy and other channels by the worker, and the user's mail servers and the broker registry by upstream.
@@ -193,9 +193,10 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | `notification` | account id, event id, read time | The in-app inbox, also called the message centre |
 | `request_view` | person id, request ref, broker, upstream's state, form or email, law, dates, what became of the answer and the reminder, history lines | Read model for the dashboard, rebuilt after each job. It holds facts, not the status: that is worked out when somebody looks ([decision 0011](architecture/decisions/0011-stored-requests.md)) |
 | `letter` | person id, `waiting` or `sent`, number, request ref, follow-up, kind, broker name, recipient, subject, sent time, full text | The letters that wait, replaced after each job, and the ones that went, which are only added because upstream forgets some |
-| `read_model` | person id, version, version of the list of letters that wait, when upstream's record was read, the fingerprint of the record that the last job left, or the job that is running | Tells when the two tables above were last updated, keeps a late update from replacing a newer one, and tells another copy of the folder (isolation rule 7) |
+| `read_model` | person id, version, version of the list of letters that wait, when upstream's record was read and its fingerprint then, the fingerprint of the record that the last job left, or the job that is running | Tells when the two tables above were last updated, keeps a late update from replacing a newer one, and tells another copy of the folder (isolation rule 7) |
 | `sending` | id, person id, number, job id, what was approved (versions of the list and the details, fingerprints of the agreement and the mailbox), approved by, when it was approved, began and ended, why it stopped, tries, whether it took one more first letter than the limit of the day | An approval, which counts once, and what came of it. Never deleted before the person is ([decision 0024](architecture/decisions/0024-approvals-and-open-questions.md)) |
 | `sending_letter` | send id, number, request ref, follow-up, kind, broker name, fingerprint of what was shown, whether it is to go, state, what the person said, address and text while nobody knows whether it went | Each letter that was on the page of an approval |
+| `untold_news` | person id, job id, start of the job, what happened (references of requests) | What people have to be told of a job, from the step that changed the list until they were told ([decision 0026](architecture/decisions/0026-the-list-and-what-people-are-told.md)) |
 | `reply` | person id, request ref, received time, class, sender, subject, text | Stored text of matched broker replies, never their attachments, with a per-person off switch and a retention period |
 
 ### Isolation rules
@@ -364,14 +365,14 @@ The app turns state changes into typed **events**. Events become entries in the 
 
 | Event | Default severity | Meaning |
 | --- | --- | --- |
-| `letters_ready` | Info | A batch is drafted and awaits review |
-| `action_needed` | Warning | A broker needs something from the user: a form, an ID decision, a link to check, an unclear reply |
+| `letters_ready` | Info | First letters or answers are written and await review |
+| `action_needed` | Warning | A broker needs something from the user: a form, an ID decision, more details, a link to check, an unclear reply, or a letter came back |
 | `reply_received` | Info | A broker answered and it was classified |
 | `reminder_ready` | Warning | A reminder is written and awaits review |
-| `request_overdue` | Warning | A broker did not answer within upstream's waiting time |
+| `request_overdue` | Warning | A broker did not answer within upstream's waiting time, and a reminder is written |
 | `batch_sent` | Info | A batch was sent |
 | `final_notice_due` | Warning | A broker refused twice and the regulator step is next |
-| `credentials_failed` | Critical | Mailbox login failed and the person's jobs are paused |
+| `credentials_failed` | Critical | The mail server refused the password. The mailbox needs a new connection, and the person's schedule is paused (#24). A lost connection does not raise it |
 | `job_failed` | Warning | A job failed, for any reason, also when it never started or was cut off. The job runner raises it, once for each job |
 | `weekly_digest` | Info | Summary of counts and open actions |
 
@@ -491,7 +492,7 @@ Schedule: per person, default weekly, with a Run now button. Upstream writes 20 
 
 ### 5. Replies and actions
 
-After each `read_replies`, the adapter compares the person's state before and after, emits events, and updates the read model. Each reply class maps to an **action card** written in friendly language by the app, not copied from upstream:
+After each job, the app updates the read model, compares it with what was there before, and tells people what changed, each change once ([decision 0026](architecture/decisions/0026-the-list-and-what-people-are-told.md)). What a reply was about comes from `read_replies` itself. Each reply class maps to an **action card** written in friendly language by the app, not copied from upstream:
 
 | Reply class | What the user sees | User choices |
 | --- | --- | --- |
@@ -600,7 +601,7 @@ Upstream marks a reminder as made when it writes it, and a request as `answered`
 4. **Run history:** recent jobs per person with outcome, so a stalled person is obvious without reading logs.
 5. **Empty and error states** that explain what is happening and what to do. A paused person shows why and offers the fix.
 6. **Plain wording.** Upstream state names appear only in a details view.
-7. **Freshness.** The read model updates after every job, and the page shows when it was last updated. A record that is missing, damaged or older than what the app read before never empties or changes the list: the log says why, and the page keeps its earlier date.
+7. **Freshness.** The read model updates after every job, and the page shows when it was last updated. If that fails, the app tries again every 15 seconds. A record that is missing, damaged or older than what the app read before never empties or changes the list: the log says why, and the page keeps its earlier date.
 8. **Sent log:** for each person, every letter and notice actually sent, with recipient, date, subject and full text, taken from upstream's request records and the mail queue, so the user can see exactly what went out in their name.
 9. **Audit view:** the owner can see the audit trail for their people (logins, mailbox changes, approvals, sharing).
 

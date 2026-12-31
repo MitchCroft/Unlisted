@@ -80,7 +80,7 @@ The rule of decision 0011 only chooses these words. Whether a job starts depends
 - The gateway and `RecordCheck` need the same `RunRecords`, and the runner needs the queue that `guard` returns. If one of these is forgotten, no letter goes twice: upstream is not called, or nobody gets a second job. The log then names `OutsideGuardedJobError` and what is wrong. For a record that is another one, it is `RecordReplacedError`.
 - After a crash or a power cut, everybody whose job was running is stopped until an admin has decided. At most as many people as jobs run at the same time, which is two.
 - The same happens when the app stops while the database is away, and the database is not back within the 6.5 seconds that the app waits for its jobs. That is so when Postgres is stopped together with the app. So Postgres has to stop after the app, and the compose file has to see to it (#23). SQLite is not affected.
-- Rebuilding the stored requests belongs inside the guarded handler (#175). It does not change what is remembered, so no order of calls can undo the check. A handler must not wait long for the database itself. The runner tells a job to stop that has had no sign of life confirmed for a minute, and such a job counts as failed.
+- Rebuilding the stored requests belongs inside the guarded handler. `AfterJobs` does it there ([0026](0026-the-list-and-what-people-are-told.md)). It does not change what is remembered, so no order of calls can undo the check. A handler must not wait long for the database itself. The runner tells a job to stop that has had no sign of life confirmed for a minute, and such a job counts as failed.
 
 **Alternatives considered.**
 

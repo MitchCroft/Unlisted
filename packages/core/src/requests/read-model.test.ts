@@ -81,7 +81,8 @@ describe('[read-model] a rebuild from one read', () => {
 
     await model.rebuild(zoe);
 
-    const { sentLetter: _, log: __, ...alpha } = sent('alpha', { answer: 'queued' });
+    const whole = sent('alpha', { answer: 'queued' });
+    const { sentLetter: _, log, wentLines: __, letterIds, ...alpha } = whole;
     const { log: ___, ...bravo } = draft('bravo');
     expect(await repository.list(zoe)).toEqual({
       readAt: START,
@@ -96,7 +97,8 @@ describe('[read-model] a rebuild from one read', () => {
         ...alpha,
         byHandOnly: false,
         lastEvent: '2026-12-01 sent',
-        log: ['2026-12-01 written', '2026-12-01 sent'],
+        log,
+        lastLetterId: letterIds?.[0],
       },
       waiting: [answer],
       sent: [
@@ -292,7 +294,6 @@ describe('[read-model] a read that failed, or that is not the newest', () => {
   const older: readonly [string, Folder, string][] = [
     ['is damaged', unreadable, 'cannot-read'],
     ['is not there with its folder', gone, 'cannot-read'],
-    ['fails in a way that nobody thought of', new TypeError(MARKER), 'cannot-read'],
     ['is not there', { ...record([]), fingerprint: undefined }, 'lost'],
     ['lacks a request whose letter went', record([draft('bravo')], [waits('bravo')]), 'older'],
     ['has it as a draft', record([draft('alpha')], [waits('alpha')]), 'older'],
@@ -315,6 +316,17 @@ describe('[read-model] a read that failed, or that is not the newest', () => {
       expect(logger.contains(MARKER)).toBe(false);
     },
   );
+
+  it('passes on what has nothing to do with the folder, such as a database that does not answer', async () => {
+    const { repository, logger, model, put } = await withTwo();
+    const before = await storedOf(repository);
+    const error = new TypeError(MARKER);
+    put(error);
+    await expect(model.rebuild(zoe)).rejects.toBe(error);
+    expect(await storedOf(repository)).toEqual(before);
+    // The caller logs it. It would send an operator to the disk.
+    expect(logger.entries).toEqual([]);
+  });
 
   const left: RecordMark = { kind: 'left', fingerprint: 'fingerprint-1' };
   const jobId = asJobId('4f0c2a7e-6b1d-4d52-9a83-1e5b7c9d0f21');
@@ -364,8 +376,15 @@ describe('[read-model] a read that failed, or that is not the newest', () => {
         error: 'UpstreamError',
         failure: 'unreadable-record',
         reason: 'The record is damaged',
+        problemCode: 'JOB-07',
       },
-      { personId: zoe, error: 'PersonFolderError', problem: 'missing', affects: 'this-person' },
+      {
+        personId: zoe,
+        error: 'PersonFolderError',
+        problem: 'missing',
+        affects: 'this-person',
+        problemCode: 'JOB-07',
+      },
     ]);
   });
 
@@ -622,5 +641,118 @@ describe('[isolation-rule-1] a rebuild of one person', () => {
       await model.rebuild(person);
     }
     expect(logger.entries.map(({ fields }) => fields['personId'])).toEqual([zoe, ben]);
+  });
+});
+
+describe('[events] what a rebuild notes for the person', () => {
+  const jobId = asJobId('4f0c2a7e-6b1d-4d52-9a83-1e5b7c9d0f21');
+  const tell = { jobId, kind: 'prepare', startedAt: START } as const;
+  const [first, second] = ['0000000a', '0000000b'];
+  const one = record([draft(first)], [waits(first)], 'one');
+  const both = record([draft(first), draft(second)], [waits(first), waits(second)], 'both');
+  const told = (name: string) => ({
+    jobId,
+    startedAt: START,
+    happened: [{ kind: 'letters_ready', payload: { firstLetters: [ref(name)] } }],
+  });
+  const newsOf = async ({ repository }: World) =>
+    (await repository.listNews(zoe)).map(({ news }) => news);
+
+  it('is what changed since the last one, once, and nothing the first time', async () => {
+    const it = world();
+    it.put(one);
+    await it.model.rebuild(zoe, { tell });
+    expect(await newsOf(it)).toEqual([]);
+    expect(await storedOf(it.repository)).toMatchObject({ readFrom: 'one' });
+    it.put(both);
+    await Promise.all([it.model.rebuild(zoe, { tell }), it.model.rebuild(zoe, { tell })]);
+    await it.model.rebuild(zoe, { tell });
+    expect(await newsOf(it)).toEqual([told(second)]);
+    expect(await storedOf(it.repository)).toMatchObject({ readFrom: 'both' });
+  });
+
+  it('is nothing when nobody says which job it was', async () => {
+    const it = world();
+    it.put(one);
+    await it.model.rebuild(zoe);
+    it.put(both);
+    await it.model.rebuild(zoe);
+    expect(await newsOf(it)).toEqual([]);
+  });
+
+  it('is nothing when an older copy takes the place of what was there', async () => {
+    const it = world();
+    it.put(record([sent(first)]));
+    await it.model.rebuild(zoe);
+    it.put(both);
+    expect(await it.model.rebuild(zoe, { tell, acceptOlder: true })).toMatchObject({ ok: true });
+    expect(await newsOf(it)).toEqual([]);
+  });
+
+  it('is there when only the time of the last read was damaged', async () => {
+    const it = world();
+    it.put(one);
+    await it.model.rebuild(zoe);
+    it.put(both);
+    const place = { ref: undefined, place: 'read_model.read_at' };
+    const model = new RequestReadModel({
+      gateway: { readRecord: () => Promise.resolve(both) },
+      sendings: nothingInDoubt,
+      repository: {
+        load: async (person) => {
+          const stored = await it.repository.load(person);
+          return (
+            stored && {
+              ...stored,
+              readAt: undefined,
+              damaged: { ...stored.damaged, record: [place] },
+            }
+          );
+        },
+        save: (...given) => it.repository.save(...given),
+      },
+      clock: it.clock,
+      logger: it.logger,
+    });
+    expect(await model.rebuild(zoe, { tell })).toMatchObject({ ok: true, before: {} });
+    expect(await newsOf(it)).toEqual([told(second)]);
+  });
+});
+
+describe('[job-cycle] a rebuild of only what the last job left', () => {
+  const left = (fingerprint: string): RecordMark => ({ kind: 'left', fingerprint });
+  const only = { onlyAsLeft: true };
+
+  it('reads the record that the job left', async () => {
+    const { repository, model } = await withTwo();
+    await repository.replaceMark(zoe, { kind: 'none' }, left('fingerprint-1'));
+    expect(await model.rebuild(zoe, only)).toMatchObject({ ok: true });
+  });
+
+  it('takes in no other record, and says so once', async () => {
+    const { repository, logger, model, put } = await withTwo();
+    await repository.replaceMark(zoe, { kind: 'none' }, left('fingerprint-1'));
+    const before = await storedOf(repository);
+    put(record([sent('alpha'), sent('bravo')], [], 'other'));
+    for (let times = 0; times < 2; times += 1) {
+      expect(await model.rebuild(zoe, only)).toEqual({ ok: false, problem: 'other' });
+    }
+    expect(await storedOf(repository)).toEqual(before);
+    expect(logger.entries).toMatchObject([{ level: 'error', fields: { problemCode: 'JOB-07' } }]);
+  });
+
+  it('leaves the person alone while a job is at work, also one that began since', async () => {
+    const { repository, logger, model, put, reading } = await withTwo();
+    const job: RecordMark = { kind: 'job', jobId: asJobId('job-1'), before: 'fingerprint-1' };
+    await repository.replaceMark(zoe, { kind: 'none' }, left('fingerprint-1'));
+    put(record([sent('alpha'), sent('bravo')], [], 'half'));
+    reading.before = async () => {
+      await repository.replaceMark(zoe, left('fingerprint-1'), job);
+    };
+    const before = { ...(await storedOf(repository)), mark: job };
+    expect(await model.rebuild(zoe, only)).toEqual({ ok: false, problem: 'at-work' });
+    expect(await model.rebuild(zoe, only)).toEqual({ ok: false, problem: 'at-work' });
+    expect(await storedOf(repository)).toEqual(before);
+    expect(logger.entries).toEqual([]);
   });
 });

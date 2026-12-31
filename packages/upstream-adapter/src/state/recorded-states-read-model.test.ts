@@ -154,8 +154,9 @@ describe('[read-model] what the app stores of a recorded state', () => {
       }
     });
     expect(await rebuild()).toMatchObject({ ok: true });
-    const { version, ...after } = await stored();
+    const { version, readFrom, ...after } = await stored();
     expect(version).not.toBe(before.version);
+    expect(readFrom).not.toBe(before.readFrom);
     expect(await readFile(file, 'utf8')).not.toBe(asFound);
     expect({ ...before, ...after }).toEqual(before);
     expect(JSON.stringify(after)).not.toContain('CASE-77');

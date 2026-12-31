@@ -30,7 +30,10 @@ export interface RequestSummary extends Pick<
 
 /** All that the app keeps of a request, apart from its letters. */
 export interface KnownRequest
-  extends RequestSummary, Pick<UpstreamRequest, 'log' | 'theirRef' | 'bouncedTo' | 'formText'> {}
+  extends RequestSummary, Pick<UpstreamRequest, 'log' | 'theirRef' | 'bouncedTo' | 'formText'> {
+  /** The newest of `letterIds`. A later one says that another letter was mailed. */
+  readonly lastLetterId?: string;
+}
 
 /** A letter that went. */
 export interface KeptLetter extends Pick<

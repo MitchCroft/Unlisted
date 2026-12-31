@@ -254,6 +254,7 @@ describe('[http-messages] the answer about a person', () => {
     });
     await it.requests.save(ZOE, '', {
       readAt: new Date(),
+      readFrom: undefined,
       changed: [
         request('1', 'draft'),
         request('2', 'sent'),

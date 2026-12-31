@@ -1,4 +1,5 @@
 import {
+  EventError,
   UnreadableRequestError,
   asAccountId,
   asJobId,
@@ -9,6 +10,7 @@ import type {
   AccountId,
   KeptLetter,
   KnownRequest,
+  News,
   PersonId,
   RecordMark,
   RequestChanges,
@@ -35,6 +37,8 @@ export interface RequestRepositoryHarness {
   ): Promise<void>;
   /** Puts something in place of the person's mark that is none. */
   damageMark(personId: PersonId): Promise<void>;
+  /** Puts something in place of what happened that is none. */
+  damageNews(id: number): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -86,6 +90,7 @@ const whole = (name: string): KnownRequest =>
     byHandOnly: true,
     lastEvent: 'the newest line\nwith "quotes", ünïcode 😀',
     log: ['the oldest line', 'the newest line\nwith "quotes", ünïcode 😀'],
+    lastLetterId: '<10@example.org>',
     theirRef: 'CASE-1',
     bouncedTo: 'old@broker.example.org',
     formText: 'Please delete my data.\n',
@@ -113,6 +118,7 @@ export const went = (name: string, more: Partial<KeptLetter> = {}): KeptLetter =
 
 export const changes = (more: Partial<RequestChanges> = {}): RequestChanges => ({
   readAt: at(10),
+  readFrom: 'record-1',
   changed: [],
   removed: [],
   waiting: undefined,
@@ -161,6 +167,7 @@ export function describeRequestRepositoryContract(
         expect(await repository.listWaiting(ann)).toEqual([]);
         expect(await storedOf(repository, ann)).toEqual({
           ...nothing,
+          readFrom: undefined,
           version: '',
           lettersVersion: '',
           mark: NO_MARK,
@@ -195,6 +202,7 @@ export function describeRequestRepositoryContract(
           version: expect.stringMatching(/./) as string,
           lettersVersion: expect.stringMatching(/./) as string,
           readAt: at(10),
+          readFrom: 'record-1',
           mark: NO_MARK,
           requests,
           waiting,
@@ -204,7 +212,14 @@ export function describeRequestRepositoryContract(
         expect(await repository.list(ann)).toStrictEqual({
           readAt: at(10),
           requests: requests.map(
-            ({ log: _1, theirRef: _2, bouncedTo: _3, formText: _4, ...summary }) => summary,
+            ({
+              log: _1,
+              lastLetterId: _2,
+              theirRef: _3,
+              bouncedTo: _4,
+              formText: _5,
+              ...summary
+            }) => summary,
           ),
           damaged: [],
         });
@@ -471,6 +486,104 @@ export function describeRequestRepositoryContract(
         expect(await repository.replaceMark(ann, job, left('0a1b'))).toBe(false);
         expect(await repository.load(ann)).toBeUndefined();
         expect(await markOf(ben)).toStrictEqual(left('of-ben'));
+      });
+    });
+
+    describe('[events] news that nobody was told yet', () => {
+      const eventRef = ref('req-0000000a');
+      const happened: News['happened'] = [
+        { kind: 'letters_ready', payload: { firstLetters: [eventRef] } },
+        { kind: 'credentials_failed', payload: {} },
+      ];
+      const news: News = { jobId: FIRST, startedAt: at(1), happened };
+      const personal = {
+        jobId: FIRST,
+        happened: [{ kind: 'reply_received', payload: { requests: [ref('someone@example.org')] } }],
+      } satisfies News;
+
+      it('is saved together with the changes that it tells of, or not at all', async () => {
+        await save(ann, { changed: [request('alpha')], news });
+        const [first] = await repository.listNews();
+        expect(first).toStrictEqual({ id: first?.id, personId: ann, news });
+        expect(await repository.save(ann, '', changes({ news }))).toBe(false);
+        expect(await repository.save(nobody, '', changes({ news }))).toBe(false);
+
+        const { version } = await storedOf(repository, ann);
+        const refused = repository.save(ann, version, changes({ removed: 'all', news: personal }));
+        await expect(refused).rejects.toBeInstanceOf(EventError);
+        expect(await repository.listNews()).toStrictEqual([first]);
+        expect(await storedOf(repository, ann)).toMatchObject({ version, requests: [{}] });
+      });
+
+      it('is told of one person or of everybody, oldest first, until it is removed', async () => {
+        const later: News = { jobId: asJobId('later'), happened: happened.slice(1) };
+        expect(await repository.addNews(ann, news)).toBe(true);
+        expect(await repository.addNews(ben, news)).toBe(true);
+        expect(await repository.addNews(ann, later)).toBe(true);
+        expect(await repository.addNews(nobody, news)).toBe(false);
+        await expect(repository.addNews(ann, personal)).rejects.toBeInstanceOf(EventError);
+
+        const all = await repository.listNews();
+        expect(all.map(({ personId, news: its }) => [personId, its])).toStrictEqual([
+          [ann, news],
+          [ben, news],
+          [ann, later],
+        ]);
+        const ofAnn = await repository.listNews(ann);
+        expect(ofAnn).toStrictEqual([all[0], all[2]]);
+        expect(await repository.listNews(nobody)).toEqual([]);
+        // It says nothing of the requests.
+        expect(await storedOf(repository, ann)).toMatchObject({ version: '', readAt: undefined });
+
+        await repository.removeNews(ofAnn.map(({ id }) => id));
+        await repository.removeNews(ofAnn.map(({ id }) => id));
+        await repository.removeNews([]);
+        expect(await repository.listNews()).toStrictEqual([all[1]]);
+        // A removal that comes late never takes away another one.
+        await repository.addNews(ann, news);
+        const [added] = await repository.listNews(ann);
+        expect(all.map(({ id }) => id)).not.toContain(added?.id);
+        await repository.removeNews([added?.id ?? 0]);
+        await harness.removePerson(ben);
+        expect(await repository.listNews()).toEqual([]);
+      });
+
+      it('does not hide the others when it is damaged', async () => {
+        await repository.addNews(ann, news);
+        await repository.addNews(ben, news);
+        const [first, second] = await repository.listNews();
+        await harness.damageNews(first?.id ?? 0);
+        expect(await repository.listNews()).toStrictEqual([
+          { id: first?.id, personId: ann, news: undefined },
+          second,
+        ]);
+      });
+    });
+
+    describe('[job-cycle] people whose list is behind their record', () => {
+      const left = (fingerprint: string): RecordMark => ({ kind: 'left', fingerprint });
+
+      it('are those whose last job left another record than the list was read from', async () => {
+        await repository.replaceMark(ben, NO_MARK, left('record-1'));
+        await repository.replaceMark(ann, NO_MARK, left('record-1'));
+        expect(await repository.listBehind()).toEqual([ann, ben]);
+        await save(ann, {});
+        expect(await repository.listBehind()).toEqual([ben]);
+        await repository.replaceMark(ann, left('record-1'), left('record-2'));
+        expect(await repository.listBehind()).toEqual([ann, ben]);
+        await save(ann, { readFrom: 'record-2' });
+        await save(ben, { readFrom: undefined });
+        expect(await repository.listBehind()).toEqual([ben]);
+      });
+
+      it('are none whose job is at work, whose mark is damaged, or who have no record', async () => {
+        const job: RecordMark = { kind: 'job', jobId: FIRST, before: 'record-9' };
+        await save(ann, { readFrom: undefined });
+        expect(await repository.listBehind()).toEqual([]);
+        await repository.replaceMark(ann, NO_MARK, job);
+        await repository.replaceMark(ben, NO_MARK, left('record-1'));
+        await harness.damageMark(ben);
+        expect(await repository.listBehind()).toEqual([]);
       });
     });
 

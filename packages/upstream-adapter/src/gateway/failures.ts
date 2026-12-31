@@ -211,6 +211,8 @@ function mailboxSaidNo(quoted: string): MailFailure {
 
 const HUNG_UP: Row = [/^/, 'server-unreachable', LOST];
 const SAID_NO: readonly Row[] = [
+  // The code says it for sure, whatever the words around it are.
+  [/\[AUTHENTICATIONFAILED\]/i, 'wrong-password', LOGIN],
   [/^(?:\* |invalid greeting|socket error|server not IMAP4)/, 'server-unreachable', LOST],
   [
     /^(?:TLS not supported|Couldn't establish TLS|LOGIN command error)/,

@@ -25,6 +25,12 @@ function world(fail: Readonly<Record<string, Error>> = {}, hasEnded = true) {
         return Promise.resolve(hasEnded);
       },
     },
+    upToDate: {
+      start: () => {
+        calls.push('look');
+      },
+      stop: call('stopLooking'),
+    },
     logger,
   });
   return { calls, logger, worker };
@@ -34,12 +40,12 @@ const problem = (kind: PersonFolderProblem): Error =>
   new PersonFolderError(kind, 'Words of the app', 'everybody');
 
 describe('[job-cycle] the start of the jobs', () => {
-  it('sets up the folders first, then those of new people, and only then the jobs', async () => {
+  it('sets up the folders first, then those of new people, and only then looks and starts jobs', async () => {
     const { calls, logger, worker } = world();
     await worker.setUp();
     expect(calls).toEqual(['removeOld', 'setUp', 'makeMissing']);
     worker.start();
-    expect(calls.slice(3)).toEqual(['start']);
+    expect(calls.slice(3)).toEqual(['look', 'start']);
     expect(logger.entries).toEqual([]);
   });
 
@@ -85,7 +91,8 @@ describe('[job-cycle] the start of the jobs', () => {
   });
 
   it.each([true, false])('says whether every job has ended: %s', async (hasEnded) => {
-    const { worker } = world({}, hasEnded);
+    const { calls, worker } = world({}, hasEnded);
     expect(await worker.stop()).toBe(hasEnded);
+    expect(calls).toEqual(['stop', 'stopLooking']);
   });
 });

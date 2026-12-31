@@ -24,6 +24,7 @@ import type {
   JobFailure,
   JobKind,
   JobState,
+  News,
   LetterPart,
   LetterState,
   NoContentBecause,
@@ -372,6 +373,8 @@ export const requestView = pgTable(
     bouncedTo: text('bounced_to'),
     formText: text('form_text'),
     log: json('log').$type<readonly string[]>().notNull().default([]),
+    /** The `Message-ID` of the newest letter that upstream sent. */
+    lastLetterId: text('last_letter_id'),
     checksum: text('checksum').notNull().default(''),
   },
   (table) => [primaryKey({ name: 'request_view_pk', columns: [table.personId, table.requestRef] })],
@@ -408,6 +411,7 @@ export const readModel = pgTable('read_model', {
     .references(() => person.id, { onDelete: 'cascade' }),
   version: integer('version').notNull(),
   readAt: time('read_at'),
+  readFrom: text('read_from'),
   fingerprint: text('fingerprint'),
   lettersVersion: text('letters_version').notNull().default(''),
 });
@@ -467,6 +471,20 @@ export const sendingLetter = pgTable(
     text: text('text'),
   },
   (table) => [primaryKey({ name: 'sending_letter_pk', columns: [table.sendId, table.number] })],
+);
+
+export const untoldNews = pgTable(
+  'untold_news',
+  {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    jobId: text('job_id').notNull(),
+    startedAt: time('started_at'),
+    happened: json('happened').$type<News['happened']>().notNull(),
+  },
+  (table) => [index('untold_news_person_idx').on(table.personId)],
 );
 
 export const reply = pgTable(
