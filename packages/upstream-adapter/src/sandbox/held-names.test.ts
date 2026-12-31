@@ -141,20 +141,24 @@ describe.skipIf(machine === undefined)(
 
     it('for sending and for reading, each at its own port', async () => {
       const [sending, reading] = [await listen(CHECKED), await listen(REAL)];
-      const lines = [
+      // The address that was checked for reading, at the port for sending.
+      const wrong = await listen(REAL, sending.port);
+      const outputs: string[] = [];
+      for (const line of [
         'socket.create_connection((name, port)).close()',
         "socket.create_connection((name, int(os.environ['FDB_IMAP_PORT']))).close()",
-      ];
-      for (const line of lines) {
+        'socket.create_connection((other, port)).close()',
+      ]) {
         const { output } = await run(attempt(line), [sending.port, reading.port], {
           ...serverAt(sending.port),
           FDB_IMAP_HOST: '[LOCALHOST]',
           FDB_IMAP_PORT: String(reading.port),
           UNLISTED_MAIL_ADDRESSES: JSON.stringify({ sending: [CHECKED], reading: [REAL] }),
         });
-        expect(output).toBe('done\n');
+        outputs.push(output);
       }
-      expect([sending.visits(), reading.visits()]).toEqual([1, 1]);
+      expect(outputs).toEqual(['done\n', 'done\n', 'OSError 113\n']);
+      expect([sending, reading, wrong].map(({ visits }) => visits())).toEqual([1, 1, 0]);
     });
 
     it('and can still go to a website, and look up its name', async () => {

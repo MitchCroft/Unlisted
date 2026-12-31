@@ -24,6 +24,7 @@ import {
   type FakeImapServerOptions,
   type ImapMessage,
 } from '@unlisted/testing';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 import { sandboxOnThisMachine } from '../sandbox/sandbox-for-tests.test-helper.js';
 import {
   SubprocessReplyTextReader,
@@ -109,6 +110,7 @@ export class Bench {
       upstream: this.upstream,
       inherited: {},
       certificates: this.certificates,
+      mailServers: mailServersOnLoopback(),
       temporaryFolder: this.temporary,
       logger: this.logger,
       ...more,
@@ -149,16 +151,25 @@ export class Bench {
 
   /** The command lines of all readers of this test that run now. */
   running(): string[] {
+    return this.processes().map(({ line }) => line);
+  }
+
+  /** What the system lets each reader of this test have, one limit in a line. */
+  limits(): string[] {
+    return this.processes().map(({ id }) => readFileSync(`/proc/${id}/limits`, 'utf8'));
+  }
+
+  private processes(): { readonly id: string; readonly line: string }[] {
     return readdirSync('/proc')
       .filter((name) => /^\d+$/.test(name))
       .map((id) => {
         try {
-          return readFileSync(`/proc/${id}/cmdline`, 'utf8');
+          return { id, line: readFileSync(`/proc/${id}/cmdline`, 'utf8') };
         } catch {
-          return '';
+          return { id, line: '' };
         }
       })
-      .filter((line) => line.includes('read_replies.py') && line.includes(this.root));
+      .filter(({ line }) => line.includes('read_replies.py') && line.includes(this.root));
   }
 }
 

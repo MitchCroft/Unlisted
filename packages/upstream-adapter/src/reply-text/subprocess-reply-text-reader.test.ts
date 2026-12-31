@@ -528,6 +528,27 @@ describe.skipIf(!machine?.landlock)(
       ]);
     });
 
+    it('is at most 12 million letters in one look, and says that there is more', async () => {
+      const ids = Array.from({ length: 7 }, (_, number) => `<${String(number)}@example.net>`);
+      const long = 'a'.repeat(100_000);
+      // Twenty different mails with each id, so the last id is the one that is too much.
+      const inbox = ids.flatMap((id) =>
+        Array.from({ length: 20 }, (_, number) =>
+          mail(id, long, { subject: `${REF} ${String(number)}` }),
+        ),
+      );
+      const { mails, stopped } = await bench.read(await bench.server({ inbox }), ids);
+      expect(stopped).toEqual({
+        problem: 'mailbox-not-read',
+        reason: 'the replies are longer than what is read at once',
+      });
+      const read = mails.filter(({ outcome }) => outcome === 'read');
+      expect(read).toHaveLength(120);
+      expect(mails.slice(120)).toEqual([
+        { mailId: ids[6], withThisId: 0, outcome: 'not-read', because: 'not-reached' },
+      ]);
+    });
+
     it('is the text before a very large attachment, or that there was none', async () => {
       const large = 'bWFya2Vy'.repeat(400_000);
       const pdf = file('application/pdf', large, 'Content-Transfer-Encoding: base64');
@@ -667,6 +688,58 @@ describe.skipIf(!machine?.landlock)(
       expect(server.talk).toEqual([]);
     });
 
+    it('has a certificate that nobody vouches for after STARTTLS, and gets no password', async () => {
+      const server = await scriptedImapServer(
+        { security: 'starttls', script: honest('', 'IMAP4rev1 STARTTLS') },
+        onTestFinished,
+      );
+      const stopped = { problem: 'bad-certificate' };
+      const signInAt = (port: number, host?: string): Promise<unknown> =>
+        bench
+          .reader()
+          .signIn(mailboxAt(port, { security: 'starttls', ...(host && { host }) }), NEVER_STOPS);
+      bench.trust(createSelfSignedCertificate().certificatePem);
+      expect(await signInAt(server.port)).toMatchObject({ stopped });
+      // One that is trusted, but for another name.
+      bench.trust(server.certificatePem);
+      const port = await reachableAtAnotherName(server.port, onTestFinished);
+      expect(await signInAt(port, ANOTHER_NAME)).toMatchObject({ stopped });
+      expect(server.heard.map((line) => line.replace(/ \S+/, ''))).toEqual(
+        ['CAPABILITY', 'STARTTLS', 'CAPABILITY', 'STARTTLS'].map((command) => `(open) ${command}`),
+      );
+    });
+
+    it.each([
+      ['before', 'CAPABILITY'],
+      ['before', 'STARTTLS'],
+      ['after', 'STARTTLS'],
+    ])(
+      'says something without encryption, %s its answer to %s, and that does not count',
+      async (place, command) => {
+        const text = mail(ID, THANKS).raw.replaceAll('\n', '\r\n');
+        const honestly = honest(text, 'IMAP4rev1 STARTTLS');
+        const isSaid = new Set<string>();
+        const script: Script = (tag, asked, rest, socket) => {
+          const answer = honestly(tag, asked, rest, socket);
+          // Only the first time, which is before the encryption.
+          if (asked !== command || isSaid.has(command)) return answer;
+          isSaid.add(command);
+          const words = '* LIST (\\Junk) "/" "marker"\r\n';
+          return place === 'before' ? words + answer : answer + words;
+        };
+        const server = await scriptedImapServer({ security: 'starttls', script }, onTestFinished);
+        bench.trust(server.certificatePem);
+        const question = { mailIds: [ID], letters: LETTERS };
+        const mailbox = mailboxAt(server.port, { security: 'starttls' });
+        expect(await bench.reader().read(mailbox, question, NEVER_STOPS)).toMatchObject({
+          mails: [{ content: { text: THANKS } }],
+        });
+        expect(isSaid).toEqual(new Set([command]));
+        const opened = server.heard.filter((line) => line.includes('EXAMINE'));
+        expect(opened).toEqual([expect.stringMatching(/EXAMINE "?INBOX"?$/)]);
+      },
+    );
+
     it('is down', async () => {
       const server = await bench.server();
       await server.stop();
@@ -697,14 +770,23 @@ describe.skipIf(!machine?.landlock)(
       }
     });
 
-    it('gives another mail than the one that was asked for, and nothing of it is passed on', async () => {
+    it.each([
+      ['another id', '<2@example.net>'],
+      ['an id that has the wanted one in it', `x${ID}`],
+      ['no id', undefined],
+    ])('gives another mail than the one that was asked for, with %s', async (_, id) => {
       const wanted = mail(ID, THANKS).raw;
-      const other = mail('<2@example.net>', 'marker').raw;
+      const other = mail(id, 'marker').raw;
       const script: Script = (tag, command, rest, socket) =>
         honest(rest.includes('HEADER') ? wanted : other)(tag, command, rest, socket);
       const server = await scriptedImapServer({ script }, onTestFinished);
       bench.trust(server.certificatePem);
-      expect((await bench.read(server, [ID])).mails).toMatchObject([{ because: 'not-found' }]);
+      const answer = await bench.read(server, [ID]);
+      expect(answer.mails).toEqual([
+        { mailId: ID, withThisId: 0, outcome: 'not-read', because: 'not-found' },
+      ]);
+      expect(server.heard.filter((line) => line.includes('BODY.PEEK[]'))).not.toEqual([]);
+      expect(JSON.stringify([answer, bench.logger.entries])).not.toContain('marker');
     });
   },
 );
@@ -770,6 +852,26 @@ describe.skipIf(!machine?.landlock)(
       expect(mails).toMatchObject([{ content: { text: THANKS } }, { because: 'not-reached' }]);
       expect(JSON.stringify(bench.logger.entries)).not.toContain('marker');
       expect(bench.running()).toEqual([]);
+    });
+
+    it('may use 768 MB of memory by then, and no more', async () => {
+      const controller = new AbortController();
+      let limits: readonly string[] = [];
+      const script: Script = () => {
+        limits = bench.limits();
+        controller.abort();
+        return '';
+      };
+      const server = await scriptedImapServer({ script }, onTestFinished);
+      bench.trust(server.certificatePem);
+      await expect(
+        bench.reader().signIn(mailboxAt(server.port), controller.signal),
+      ).rejects.toMatchObject({ problem: 'not-finished' });
+      const most = String(768 * 1024 * 1024);
+      expect(limits).toEqual([
+        // What it may use now, and what it could ask for.
+        expect.stringMatching(new RegExp(`^Max address space +${most} +${most} `, 'm')),
+      ]);
     });
 
     it('is killed when it does not end by itself', async () => {

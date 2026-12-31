@@ -40,7 +40,10 @@ export async function scriptedImapServer(
         const [tag = '', command = '', ...more] = line.split(' ');
         const answer = script(tag, command.toUpperCase(), more.join(' '), socket);
         if (answer !== '') socket.write(Buffer.from(answer, 'latin1'));
-        if (command === 'STARTTLS' && answer.startsWith(`${tag} OK`)) {
+        if (
+          command === 'STARTTLS' &&
+          answer.split('\r\n').some((said) => said.startsWith(`${tag} OK`))
+        ) {
           socket.off('data', read);
           talk(encrypt(socket), true);
         }

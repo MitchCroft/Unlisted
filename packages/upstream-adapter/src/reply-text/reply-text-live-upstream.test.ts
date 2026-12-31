@@ -108,6 +108,7 @@ describe.skipIf(upstreamDirectory === undefined)(
         },
         inherited: {},
         certificates: zoe.certificates,
+        mailServers: mailServersOnLoopback(),
         temporaryFolder: tmpdir(),
         logger,
       });
