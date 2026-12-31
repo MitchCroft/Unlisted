@@ -39,6 +39,7 @@ export * from './ports/person-folders.js';
 export * from './ports/person-repository.js';
 export * from './ports/job-repository.js';
 export * from './ports/reply-repository.js';
+export * from './ports/reply-text-reader.js';
 export * from './ports/request-repository.js';
 export type * from './ports/open-jobs.js';
 export type * from './ports/timers.js';
