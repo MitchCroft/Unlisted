@@ -73,8 +73,8 @@ export class Sessions {
         id: asAuditEntryId(ids.newId()),
         personId: undefined,
         accountId,
-        action: 'signed-in',
-        details: { method },
+        action: 'login',
+        details: {},
       },
       passwordHash,
     );

@@ -37,7 +37,7 @@ A wrong password, an address that nobody has and a disabled account give the sam
 
 ## Failed sign-ins in the audit trail
 
-One entry with a count for each reason and each account when an hour is over, however often somebody tries. Entries stay for good, so one for each try would let a stranger fill the database. The entry has a fixed word for the reason and, if the address belongs to an account, its id under `account`. It never says that this account did it, because nobody knows who it was. What was typed is nowhere: some people type their password where the address goes.
+One entry with a count for each reason and each account when an hour is over, however often somebody tries. Entries stay for good, so one for each try would let a stranger fill the database. It is `login-refused-to-account` with the id of the account if the address belongs to one, and `login-refused` otherwise. The first one never says that this account did it, because nobody knows who it was. What was typed is nowhere: some people type their password where the address goes.
 
 The count of the last hour is written when the app stops. After a crash it is missing.
 

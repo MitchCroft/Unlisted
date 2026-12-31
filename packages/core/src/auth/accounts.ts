@@ -1,5 +1,5 @@
 import type { Actor } from '../access/authorise.js';
-import { asAuditEntryId, type AuditDetails, type NewAuditEntry } from '../audit/audit-entry.js';
+import { asAuditEntryId, type AuditEntryId } from '../audit/audit-entry.js';
 import type { Secret } from '../credentials/secret.js';
 import { asAccountId, type AccountId } from '../ids.js';
 import type { AccountRole } from '../ports/access-repository.js';
@@ -92,7 +92,11 @@ export class Accounts {
   async setRole(by: Actor, accountId: AccountId, role: AccountRole): Promise<ChangeAccountResult> {
     if (by.role !== 'admin') return NOT_ALLOWED;
     const { repository, ways } = this.parts;
-    const entry = this.entry(by.accountId, 'role-changed', { account: accountId, role });
+    const entry = {
+      ...this.entryOf(by.accountId),
+      action: role === 'admin' ? 'admin-right-given' : 'admin-right-taken',
+      details: { account: accountId },
+    } as const;
     return answer(await repository.setRole(accountId, role, ways, entry));
   }
 
@@ -100,13 +104,21 @@ export class Accounts {
   async disable(by: Actor, accountId: AccountId): Promise<ChangeAccountResult> {
     if (by.role !== 'admin') return NOT_ALLOWED;
     const { repository, ways } = this.parts;
-    const entry = this.entry(by.accountId, 'account-disabled', { account: accountId });
+    const entry = {
+      ...this.entryOf(by.accountId),
+      action: 'account-disabled',
+      details: { account: accountId },
+    } as const;
     return answer(await repository.disable(accountId, ways, entry));
   }
 
   async enable(by: Actor, accountId: AccountId): Promise<ChangeAccountResult> {
     if (by.role !== 'admin') return NOT_ALLOWED;
-    const entry = this.entry(by.accountId, 'account-enabled', { account: accountId });
+    const entry = {
+      ...this.entryOf(by.accountId),
+      action: 'account-enabled',
+      details: { account: accountId },
+    } as const;
     return answer(await this.parts.repository.enable(accountId, entry));
   }
 
@@ -124,7 +136,11 @@ export class Accounts {
     const problems = passwordProblems(password);
     if (problems.length > 0) return invalid(problems);
     const hash = await this.parts.hasher.hash(password);
-    const entry = this.entry(by, 'password-changed', { account: accountId });
+    const entry = {
+      ...this.entryOf(by),
+      action: 'password-changed',
+      details: { account: accountId },
+    } as const;
     const isSet = await this.parts.repository.setPassword(accountId, hash, entry);
     return isSet ? { ok: true } : { ok: false, reason: 'no-password' };
   }
@@ -142,15 +158,19 @@ export class Accounts {
     const passwordHash = await this.parts.hasher.hash(typed.password);
     const added = await add(
       { id, displayName, email, role, loginName, passwordHash },
-      this.entry(by, 'account-added', { account: id, role }),
+      { ...this.entryOf(by), action: 'account-added', details: { account: id, role } },
     );
     if (added === 'login-name-taken') return invalid([accountProblem('email', 'addressTaken')]);
     return added === 'added' ? { ok: true, accountId: id } : { ok: false, reason: added };
   }
 
-  private entry(by: AccountId | undefined, action: string, details: AuditDetails): NewAuditEntry {
-    const id = asAuditEntryId(this.parts.ids.newId());
-    return { id, personId: undefined, accountId: by, action, details };
+  /** What all entries of this service have in common. */
+  private entryOf(accountId: AccountId | undefined): {
+    readonly id: AuditEntryId;
+    readonly personId: undefined;
+    readonly accountId: AccountId | undefined;
+  } {
+    return { id: asAuditEntryId(this.parts.ids.newId()), personId: undefined, accountId };
   }
 }
 

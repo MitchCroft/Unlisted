@@ -1,24 +1,18 @@
-import { asAuditEntryId } from '../audit/audit-entry.js';
+import { asAuditEntryId, type DetailsOf } from '../audit/audit-entry.js';
 import { describeError } from '../errors/describe-error.js';
-import type { AccountId } from '../ids.js';
 import type { AuditRepository } from '../ports/audit-repository.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import type { Logger } from '../ports/logger.js';
 import type { Timers } from '../ports/timers.js';
 import { problemCodeOf } from '../problems/problems.js';
 
-/** Fixed words, because they stand in the audit trail. */
-export type SignInFailure =
-  | 'wrong-password'
-  /** Nobody signs in with the address that was typed. */
-  | 'unknown-address'
-  | 'account-not-active'
-  /** Not looked at. So nobody knows whose address it was. */
-  | 'too-many-tries';
+/** Why a sign-in failed, and at which account if that is known. */
+export type FailedSignIn =
+  | Pick<DetailsOf<'login-refused'>, 'why'>
+  | Pick<DetailsOf<'login-refused-to-account'>, 'why' | 'account'>;
 
 interface Stretch {
-  readonly why: SignInFailure;
-  readonly accountId: AccountId | undefined;
+  readonly failure: FailedSignIn;
   readonly since: number;
   readonly stopWaiting: () => void;
   count: number;
@@ -50,8 +44,9 @@ export class FailedSignIns {
   constructor(private readonly parts: FailedSignInsParts) {}
 
   /** Only counts, so that no answer takes longer because of what it says. */
-  add(why: SignInFailure, accountId?: AccountId): void {
-    const key = `${why} ${accountId ?? ''}`;
+  add(failure: FailedSignIn): void {
+    const { why } = failure;
+    const key = 'account' in failure ? `${why} ${failure.account}` : why;
     const known = this.stretches.get(key);
     if (known !== undefined) {
       known.count += 1;
@@ -59,8 +54,7 @@ export class FailedSignIns {
     }
     const { timers, logger } = this.parts;
     this.stretches.set(key, {
-      why,
-      accountId,
+      failure,
       since: timers.now(),
       stopWaiting: timers.after(STRETCH_MS, () => {
         this.end(key);
@@ -92,26 +86,32 @@ export class FailedSignIns {
   /** Never fails, because nobody waits for it but `stop`. */
   private async write(stretch: Stretch): Promise<void> {
     const { audit, ids, logger, timers } = this.parts;
-    const { why, accountId, since, count } = stretch;
+    const { failure, since, count } = stretch;
+    const stretchOf = {
+      times: Math.min(count, MOST),
+      minutes: Math.min(Math.ceil((timers.now() - since) / 60_000), MOST),
+    };
+    const entry = {
+      id: asAuditEntryId(ids.newId()),
+      personId: undefined,
+      // Nobody knows who that was. Certainly it was nobody who has shown that the account is theirs.
+      accountId: undefined,
+    };
     try {
-      await audit.add({
-        id: asAuditEntryId(ids.newId()),
-        personId: undefined,
-        // Nobody knows who that was. Certainly it was nobody who has shown that the account is theirs.
-        accountId: undefined,
-        action: 'sign-in-failed',
-        details: {
-          why,
-          ...(accountId === undefined ? {} : { account: accountId }),
-          count: Math.min(count, MOST),
-          minutes: Math.min(Math.ceil((timers.now() - since) / 60_000), MOST),
-        },
-      });
+      await audit.add(
+        'account' in failure
+          ? {
+              ...entry,
+              action: 'login-refused-to-account',
+              details: { why: failure.why, account: failure.account, ...stretchOf },
+            }
+          : { ...entry, action: 'login-refused', details: { why: failure.why, ...stretchOf } },
+      );
     } catch (error) {
       logger.error('Failed sign-ins could not be written into the audit trail', {
         problemCode: problemCodeOf(error),
-        why,
-        count,
+        why: failure.why,
+        times: count,
         ...describeError(error),
       });
     }

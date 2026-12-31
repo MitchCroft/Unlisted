@@ -27,10 +27,29 @@ type DetailForm = 'count' | 'yes-or-no' | 'app-id' | 'request-ref' | readonly [s
  */
 export const AUDIT_ACTIONS = {
   login: {},
-  /** One entry for a stretch of time, written when that is over (#73, #423). */
-  'login-refused': { times: 'count' },
-  'admin-right-given': {},
-  'admin-right-taken': {},
+  /**
+   * With a name that no account has, or without a look at the name. This and the next one are one entry
+   * for a stretch of time, written when that is over (#73, #423).
+   */
+  'login-refused': {
+    why: ['unknown-address', 'too-many-tries'],
+    times: 'count',
+    minutes: 'count',
+  },
+  /** Somebody tried to get into `account`. Nobody knows who, so it is not the account of the entry. */
+  'login-refused-to-account': {
+    account: 'app-id',
+    why: ['wrong-password', 'account-not-active'],
+    times: 'count',
+    minutes: 'count',
+  },
+  /** In these six, `account` is the one that was changed. */
+  'account-added': { account: 'app-id', role: ['admin', 'user'] },
+  'account-disabled': { account: 'app-id' },
+  'account-enabled': { account: 'app-id' },
+  'password-changed': { account: 'app-id' },
+  'admin-right-given': { account: 'app-id' },
+  'admin-right-taken': { account: 'app-id' },
   'mailbox-connected': {},
   'mailbox-changed': {},
   'mailbox-removed': {},

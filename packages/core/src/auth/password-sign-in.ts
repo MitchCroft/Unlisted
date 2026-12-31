@@ -41,21 +41,25 @@ export class PasswordSignIn implements PasswordAuthProvider {
     const loginName = loginNameOf(email) ?? '';
     const attempt = limits.take(loginName, from);
     if (!attempt.ok) {
-      failed.add('too-many-tries');
+      failed.add({ why: 'too-many-tries' });
       return { ok: false, reason: 'wait', seconds: attempt.seconds };
     }
     try {
       const login = await this.findLogin(loginName);
       const isRight = await this.verify(password, login);
       if (login === undefined || !isRight) {
-        failed.add(login === undefined ? 'unknown-address' : 'wrong-password', login?.accountId);
+        failed.add(
+          login === undefined
+            ? { why: 'unknown-address' }
+            : { why: 'wrong-password', account: login.accountId },
+        );
         return REFUSED;
       }
       const { accountId, passwordHash } = login;
       // It looks at the account only now, so that one that is disabled takes as long as any other.
       const token = await sessions.start(accountId, this.kind, passwordHash);
       if (token === undefined) {
-        failed.add('account-not-active', accountId);
+        failed.add({ why: 'account-not-active', account: accountId });
         return REFUSED;
       }
       attempt.succeeded();
@@ -64,7 +68,7 @@ export class PasswordSignIn implements PasswordAuthProvider {
       // The database failed, or the app is too busy. That is nobody's failed try.
       attempt.notChecked();
       if (!(error instanceof TooManyPasswordsError)) throw error;
-      failed.add('too-many-tries');
+      failed.add({ why: 'too-many-tries' });
       return { ok: false, reason: 'wait', seconds: SECONDS_WHEN_BUSY };
     }
   }
