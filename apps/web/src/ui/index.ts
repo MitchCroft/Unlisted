@@ -6,6 +6,7 @@ export * from './dialog.js';
 export * from './events.js';
 export {
   FieldGroup,
+  FieldPair,
   FilterSelect,
   ListTools,
   SearchField,

@@ -12,9 +12,9 @@ type Repairable = Exclude<Stuck, 'on-hold'>;
 const FIXED_AT: Partial<Record<Repairable, (personId: string) => string>> = {
   'no-details': pageOf.setUp,
   'no-consent': pageOf.setUp,
-  'no-mailbox': pageOf.mailbox,
-  'mailbox-refused': pageOf.mailbox,
-  'reconnect-mailbox': pageOf.mailbox,
+  'no-mailbox': pageOf.setUp,
+  'mailbox-refused': pageOf.setUp,
+  'reconnect-mailbox': pageOf.setUp,
   'open-question': pageOf.letters,
 };
 

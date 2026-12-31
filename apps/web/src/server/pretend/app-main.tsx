@@ -1,4 +1,4 @@
-import type { Stuck } from '@unlisted/core';
+import { mailProblemCode, type MailProblem, type Stuck } from '@unlisted/core';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../ui/ui.css';
@@ -14,6 +14,8 @@ import { NOW, ZOE, run, type PersonWorld } from './world.js';
  * `out` begins signed out, and `first` before there is an admin. Any password and code but "wrong" is right.
  * `companies=900` gives Zoe so many, none of them with `companies=0`. `work` is `running`, `held`, or a
  * reason why nothing goes on, such as `no-mailbox`.
+ * `mailbox=none` shows Zoe's set-up before there is one, and `mailbox=wrong-password`, or another problem,
+ * lets each test of it end that way.
  * Loading the page again leads to the real app, because the address is that of a page then.
  */
 const asked = new URLSearchParams(window.location.search);
@@ -27,6 +29,16 @@ const zoe = pretend.world.people.get(ZOE);
 if (companies !== null && zoe !== undefined) giveRequests(zoe, Number(companies));
 const work = asked.get('work');
 if (work !== null && zoe !== undefined) zoe.work = workLike(work, companies === '0');
+const mailbox = asked.get('mailbox');
+if (mailbox !== null && zoe !== undefined) {
+  zoe.person.setUp = 'mailbox';
+  zoe.mailbox = { state: 'none', settings: undefined, test: { state: 'never' } };
+  if (mailbox !== 'none') {
+    const problem = mailbox as MailProblem;
+    const problemCode = mailProblemCode(problem);
+    zoe.testEnds = { state: 'failed', at: NOW, about: 'sending', problem, problemCode };
+  }
+}
 window.history.replaceState(null, '', asked.get('at') ?? '/');
 
 const root = document.getElementById('root');

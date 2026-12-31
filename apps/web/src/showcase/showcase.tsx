@@ -29,6 +29,7 @@ import {
   ListPart,
   Loading,
   Note,
+  Numbered,
   PageTitle,
   PlainText,
   Problem,
@@ -251,6 +252,13 @@ function Fields(): ReactElement {
         value="made-up"
         onChange={() => undefined}
         error={{ sentence: 'The mailbox did not accept this password.', code: 'APP-01' }}
+      />
+      <Numbered
+        steps={[
+          'Open the page for app passwords.',
+          'Copy the code.',
+          'Paste it into the field above.',
+        ]}
       />
       <Section title="Finding something">
         <SearchField label="Find a company" value={find} onChange={setFind} />

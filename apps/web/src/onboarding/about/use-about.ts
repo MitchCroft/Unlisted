@@ -5,6 +5,7 @@ import {
   isSameProfile,
   placeListOf,
   withoutFieldName,
+  type AddsCompanies,
   type ConsentFor,
   type ConsentWording,
   type ErrorAnswer,
@@ -46,6 +47,8 @@ export interface AboutProps {
   readonly wordings: Readonly<Record<ConsentFor, ConsentWording>>;
   readonly forOther: boolean;
   readonly onSaved: (person: PersonAnswer) => void;
+  /** These choices went back to the fewest companies, because the place is another one. */
+  readonly onBackToFewest: (settings: readonly AddsCompanies[]) => void;
   readonly onWordingChanged: () => void;
 }
 
@@ -238,7 +241,10 @@ export function useAbout(props: AboutProps): About {
             });
       if (!sent.ok) return refused(sent, texts.notSaved);
       if (!store(sent.answer.person)) return undefined;
-      if (sent.answer.backToFewest.length > 0) outcome.push(texts.backToFewest);
+      if (sent.answer.backToFewest.length > 0) {
+        outcome.push(texts.backToFewest);
+        props.onBackToFewest(sent.answer.backToFewest);
+      }
       if (sent.answer.mustAgreeAgain && !mayAgree) outcome.unshift(texts.savedForOwner);
     }
     if (now === undefined) return undefined;

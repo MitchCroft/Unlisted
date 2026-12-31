@@ -10,7 +10,7 @@ const you = {
   nameHint:
     'Your full name, as these companies would know it. It is how they find you in their records. A nickname finds nothing.',
   emailHint:
-    'The letters go out from this address, and the answers come back to it. You connect it later.',
+    'The letters go out from this address, and the answers come back to it. You connect it further down.',
   where: 'Where you live now',
   whereHint:
     'Where you live now, not where you are from. The country decides which law the letters use. Your street is never asked for.',
@@ -38,7 +38,7 @@ const them: typeof you = {
   nameHint:
     'Their full name, as these companies would know it. It is how they are found in the records. A nickname finds nothing.',
   emailHint:
-    'The letters go out from this address, and the answers come back to it. You connect it later.',
+    'The letters go out from this address, and the answers come back to it. You connect it further down.',
   where: 'Where they live now',
   whereHint:
     'Where they live now, not where they are from. The country decides which law the letters use. Their street is never asked for.',
@@ -98,9 +98,11 @@ export const texts = {
   to: 'To',
   whenGoes: 'Goes',
   notConnected: 'Mailbox not connected yet',
+  connected: 'Mailbox connected',
+  byHand: 'You send it from your own mail',
   aboutCompanies: (count: number) => `About ${String(count)} companies`,
   someCompanies: 'The companies on the list',
-  perWeek: 'One letter each, up to 20 a week',
+  oneEach: 'One letter each',
   iAm: 'I am',
   ownRequest: 'This is my own request about my own personal information.',
   between: 'Then the law, and what you ask for',
@@ -135,7 +137,7 @@ export const texts = {
   savedNotAgreed: 'Saved. Nothing is sent until you agree.',
   savedForOwner: 'Saved. Nothing is sent until the owner agrees to the new details.',
   backToFewest:
-    'The place is another one, so letters go only to people-search sites again. You can choose more companies later.',
+    'The place is another one, so letters go only to people-search sites again. “Which companies” asks whether to write to more again.',
   notSaved: 'The details could not be saved',
   notAgreedNow: 'The details are saved, but your agreement is not',
   notTakenBack: 'Your agreement could not be taken back',
