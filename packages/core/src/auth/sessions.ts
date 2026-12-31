@@ -1,0 +1,144 @@
+import { asAuditEntryId } from '../audit/audit-entry.js';
+import type { Actor } from '../access/authorise.js';
+import type { Secret } from '../credentials/secret.js';
+import { describeError } from '../errors/describe-error.js';
+import type { AccountId } from '../ids.js';
+import type { SignInMethod } from '../ports/auth-provider.js';
+import type { Clock } from '../ports/clock.js';
+import { DatabaseError } from '../ports/database-error.js';
+import type { IdGenerator } from '../ports/id-generator.js';
+import type { Logger } from '../ports/logger.js';
+import type { SessionRepository } from '../ports/session-repository.js';
+import type { TokenGenerator } from '../ports/token-generator.js';
+import { problemCodeOf } from '../problems/problems.js';
+
+export interface SessionLimits {
+  /** After so long without being used, a session ends. */
+  readonly idleMs: number;
+  /** After so long it ends, however much it is used. */
+  readonly absoluteMs: number;
+}
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+export const DEFAULT_SESSION_LIMITS: SessionLimits = { idleMs: 7 * DAY, absoluteMs: 30 * DAY };
+
+/** How far ahead of the clock a session may have begun. Two computers never agree to the second. */
+const CLOCKS_DIFFER_BY = 5 * MINUTE;
+
+/** Who asks, and how they signed in. */
+export interface SignedIn extends Actor {
+  readonly method: SignInMethod;
+}
+
+export interface SessionsParts {
+  readonly repository: SessionRepository;
+  readonly tokens: TokenGenerator;
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+  readonly logger: Logger;
+  readonly limits: SessionLimits;
+}
+
+/**
+ * Who is signed in. The browser has a random token, and the database only a hash of it, so nobody can
+ * sign in with what is in a copy of the database. Every way to sign in starts its sessions here.
+ *
+ * Whether the account is active and what it may do is looked up each time, so a change of either counts at
+ * once.
+ */
+export class Sessions {
+  constructor(private readonly parts: SessionsParts) {
+    const { idleMs, absoluteMs } = parts.limits;
+    // With anything else, no session would ever end.
+    if (![idleMs, absoluteMs].every((limit) => Number.isSafeInteger(limit) && limit > 0)) {
+      throw new RangeError('The limits of a session have to be whole numbers above 0');
+    }
+  }
+
+  /**
+   * Starts a session with a new token, after a sign-in. Undefined when the account is not active, or when
+   * its password was replaced since `passwordHash` was read: then the sign-in did not work.
+   */
+  async start(
+    accountId: AccountId,
+    method: SignInMethod,
+    passwordHash?: string,
+  ): Promise<Secret | undefined> {
+    const { repository, tokens, ids } = this.parts;
+    const token = tokens.newToken();
+    const isStarted = await repository.add(
+      { tokenHash: tokens.hashOf(token), accountId, method },
+      {
+        id: asAuditEntryId(ids.newId()),
+        personId: undefined,
+        accountId,
+        action: 'login',
+        details: {},
+      },
+      passwordHash,
+    );
+    return isStarted ? token : undefined;
+  }
+
+  /** Who has this token. Undefined for nobody. Counts as a use of the session. */
+  async find(token: Secret): Promise<SignedIn | undefined> {
+    const { repository, tokens, clock, limits } = this.parts;
+    const tokenHash = tokens.hashOf(token);
+    const session = await this.read(tokenHash);
+    if (session === undefined) return undefined;
+    const now = clock.now().getTime();
+    const age = now - session.startedAt.getTime();
+    const idle = now - session.lastSeenAt.getTime();
+    if (age >= limits.absoluteMs || idle >= limits.idleMs) {
+      await repository.remove(tokenHash);
+      return undefined;
+    }
+    // The clock was wrong then, or is now, so nobody can tell how old it is. It is not removed, because it
+    // counts again when the clock is right.
+    if (Math.min(age, idle) < -CLOCKS_DIFFER_BY) return undefined;
+    // Not with each request, because each would then write to the disk.
+    if (idle >= Math.min(10 * MINUTE, limits.idleMs / 10)) await repository.touch(tokenHash);
+    const { accountId, role, method } = session;
+    return { accountId, role, method };
+  }
+
+  /** Signs out. */
+  end(token: Secret): Promise<void> {
+    return this.parts.repository.remove(this.parts.tokens.hashOf(token));
+  }
+
+  /** Signs the account out everywhere. */
+  endAll(accountId: AccountId): Promise<void> {
+    return this.parts.repository.removeAll(accountId);
+  }
+
+  /** Deletes what has ended without being used again. For each start of the app, and once a day. */
+  removeEnded(): Promise<number> {
+    const { repository, clock, limits } = this.parts;
+    const now = clock.now().getTime();
+    return repository.removeOlder({
+      startedBefore: new Date(now - limits.absoluteMs),
+      seenBefore: new Date(now - limits.idleMs),
+    });
+  }
+
+  private async read(tokenHash: string): ReturnType<SessionRepository['find']> {
+    try {
+      return await this.parts.repository.find(tokenHash);
+    } catch (error) {
+      if (!isDamage(error)) throw error;
+      this.parts.logger.error('A session cannot be read, so whoever has it is signed out', {
+        problemCode: problemCodeOf(error),
+        ...describeError(error),
+      });
+      // Signing in again gives a new one, and nobody has to read about this one twice.
+      await this.parts.repository.remove(tokenHash);
+      return undefined;
+    }
+  }
+}
+
+/** Whether one stored value is at fault, and not the database as a whole. */
+export const isDamage = (error: unknown): boolean =>
+  error instanceof DatabaseError && error.place !== undefined;
