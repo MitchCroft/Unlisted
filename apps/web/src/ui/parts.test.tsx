@@ -57,6 +57,68 @@ describe('[ui-parts] buttons and links', () => {
   });
 });
 
+describe('[safe-links] an address that comes from outside', () => {
+  const LEADS_AWAY = [
+    'javascript:alert(1)',
+    ' java\tscript:alert(1)',
+    'data:text/html,made-up',
+    'file:///etc/hostname',
+    'made-up-program:open',
+    'mailto:alex@example.org',
+    '',
+    'https://',
+  ];
+
+  it.each([...LEADS_AWAY, '/form', '//example.org/form', 'example.org/form'])(
+    'shows only the words when it is no web address: %j',
+    (href) => {
+      render(
+        <AppLink href={href} outside>
+          Their form
+        </AppLink>,
+      );
+      expect(document.querySelector('a')).toBeNull();
+      expect(document.body).toHaveTextContent(/^Their form$/);
+    },
+  );
+
+  it.each([
+    ...LEADS_AWAY,
+    'https://example.org/',
+    '//example.org/',
+    '/\\example.org/',
+    '/\t/example.org/',
+    'settings',
+  ])('shows only the words when it should be a page of the app and is none: %j', (href) => {
+    const open = vi.fn();
+    render(
+      <OpenPage value={open}>
+        <AppLink href={href}>Settings</AppLink>
+      </OpenPage>,
+    );
+    expect(document.querySelector('a')).toBeNull();
+    fireEvent.click(screen.getByText('Settings'));
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it.each(['/', '/settings/mailbox?from=1#top', '#top'])('leads on within the app: %s', (href) => {
+    render(<AppLink href={href}>Settings</AppLink>);
+    expect(screen.getByRole('link')).toHaveAttribute('href', href);
+  });
+
+  it.each(['https://example.org/remove?a=1', 'http://example.org/remove'])(
+    'leads to a page of somebody else: %s',
+    (href) => {
+      render(
+        <AppLink href={href} outside>
+          Their form
+        </AppLink>,
+      );
+      expect(screen.getByRole('link')).toHaveAttribute('href', href);
+    },
+  );
+});
+
 describe('[ui-parts] cards and rows', () => {
   it('lead on, do something, or only tell', () => {
     const pressed = vi.fn();

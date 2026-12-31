@@ -30,9 +30,37 @@ describe('[ui-parts] a dialog with a question', () => {
     expect(onYes).toHaveBeenCalledTimes(1);
   });
 
+  it('does it once when somebody presses twice, and again after the screen has shown something', () => {
+    const onYes = vi.fn();
+    const question = (busy: boolean) => (
+      <Question title="Send?" yes="Send" onYes={onYes} onClose={vi.fn()} busy={busy}>
+        <p>Text</p>
+      </Question>
+    );
+    const { rerender } = render(question(false));
+    const send = screen.getByRole('button', { name: 'Send' });
+    send.focus();
+    fireEvent.click(send);
+    fireEvent.click(send);
+    expect(onYes).toHaveBeenCalledTimes(1);
+
+    rerender(question(true));
+    expect(send).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Go back' })).toBeEnabled();
+    // A button that is switched off loses the focus, so it goes to the question.
+    expect(screen.getByRole('heading', { name: 'Send?' })).toHaveFocus();
+    fireEvent.click(send);
+    expect(onYes).toHaveBeenCalledTimes(1);
+
+    rerender(question(false));
+    fireEvent.click(send);
+    expect(onYes).toHaveBeenCalledTimes(2);
+  });
+
   it('goes back with Escape and with a tap beside it, but not with one inside', () => {
     const { onYes, onClose, dialog } = setup();
-    fireEvent(dialog, new Event('cancel', { cancelable: true }));
+    // The screen closes it, and not the browser by itself. So the browser is told to leave it open.
+    expect(fireEvent(dialog, new Event('cancel', { cancelable: true }))).toBe(false);
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.pointerDown(dialog);
     fireEvent.click(dialog);

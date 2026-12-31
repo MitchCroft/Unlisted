@@ -17,7 +17,11 @@ beforeEach(() => {
     <>
       <Hint label={<label htmlFor="name">Full name</label>} about="Full name" text={TEXT} />
       <input id="name" />
-      <Hint label="Law" text="The law that the letter quotes." learnMore="/guide/law" />
+      <Hint
+        label="Law"
+        text="The law that the letter quotes."
+        learnMore="https://example.org/guide/law"
+      />
     </>,
   );
 });
@@ -97,7 +101,10 @@ describe('[ui-parts] the hint', () => {
 
   it('can lead to the guide', () => {
     fireEvent.click(mark('More about: Law'));
-    const link = screen.getByRole('link', { name: 'Learn more about: Law', hidden: true });
-    expect(link).toHaveAttribute('href', '/guide/law');
+    const link = screen.getByRole('link', {
+      name: 'Learn more about: Law (opens in a new tab)',
+      hidden: true,
+    });
+    expect(link).toHaveAttribute('href', 'https://example.org/guide/law');
   });
 });

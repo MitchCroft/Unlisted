@@ -75,8 +75,19 @@ describe('[ui-parts] the named colours', () => {
     for (const [name, css] of others) {
       expect(css.match(/#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|oklch|oklab)\(/gi), name).toBeNull();
       const used = [...css.matchAll(/var\(--colour-([a-z-]+)\)/g)].map(([, colour]) => colour);
-      for (const colour of used) expect([...NAMED.keys(), 'veil'], name).toContain(colour);
+      for (const colour of used) expect([...NAMED.keys()], name).toContain(colour);
     }
+  });
+
+  it('are not needed behind a dialog, where older browsers know no variables', () => {
+    expect(colours).toMatch(/\.ui-dialog::backdrop \{\s*background: rgb\([^)]*\);/);
+    for (const css of Object.values(files)) expect(css).not.toMatch(/::backdrop \{[^}]*var\(/);
+  });
+
+  it('mark the title of what is chosen on the overview', () => {
+    expect(files['./frame.css']).toMatch(
+      /\.ui-columns-wide [^{}]*\.ui-row\[aria-current\] b \{\s*color: var\(--colour-accent\);/,
+    );
   });
 
   it('come from no other server, and neither does a font', () => {

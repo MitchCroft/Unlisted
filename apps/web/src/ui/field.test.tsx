@@ -42,6 +42,16 @@ describe('[ui-parts] fields', () => {
     expect(without).toBeDefined();
   });
 
+  it('can lead from the hint to the guide', () => {
+    const more = { text: hint, learnMore: 'https://example.org/guide/name' };
+    render(<TextField label="Full name" hint={more} value="" onChange={vi.fn()} />);
+    expect(
+      screen.getByRole('button', { name: 'More about: Full name' }),
+    ).toHaveAccessibleDescription(hint);
+    const link = screen.getByRole('link', { name: /^Learn more about: Full name/, hidden: true });
+    expect(link).toHaveAttribute('href', more.learnMore);
+  });
+
   it('are described by their error, which is always in sight, and by the text below them', () => {
     render(
       <TextField
