@@ -7,7 +7,9 @@ describe('[pretend-server] the build for users', () => {
     const built = await build({ root, logLevel: 'silent', build: { write: false } });
     const files = [built].flat().flatMap((bundle) => ('output' in bundle ? bundle.output : []));
     const code = files.map((file) => ('code' in file ? file.code : String(file.source))).join('\n');
-    expect(files.map(({ fileName }) => fileName)).toContain('index.html');
+    // So nobody can take a pretend sign-in for the real one.
+    const pages = files.map(({ fileName }) => fileName).filter((name) => name.endsWith('.html'));
+    expect(pages).toEqual(['index.html']);
     // It is really the app.
     expect(code).toContain('Unlisted');
     expect(code).not.toMatch(/pretend|Zoe Example|made-up/i);

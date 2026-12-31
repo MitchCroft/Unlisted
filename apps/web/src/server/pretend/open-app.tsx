@@ -1,6 +1,7 @@
 import { act, render } from '@testing-library/react';
 import { App } from '../../App.js';
 import { PretendServer } from './pretend-server.js';
+import { PretendTabs } from './pretend-tabs.js';
 
 export interface Asked {
   readonly method: string;
@@ -10,6 +11,8 @@ export interface Asked {
 
 export interface OpenedApp {
   readonly pretend: PretendServer;
+  /** The other tabs of the browser. */
+  readonly tabs: PretendTabs;
   /** Everything that the app asked the server for. */
   readonly asked: readonly Asked[];
   /** Only what changes something. */
@@ -24,9 +27,11 @@ export interface OpenedApp {
  */
 export async function openApp(address: string, pretend = new PretendServer()): Promise<OpenedApp> {
   const asked: Asked[] = [];
+  const tabs = new PretendTabs();
   window.history.replaceState(null, '', address);
   const { unmount } = render(
     <App
+      tabs={tabs}
       fetch={(url, init) => {
         const body: unknown = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
         asked.push({ method: init.method ?? 'GET', url, body });
@@ -35,7 +40,13 @@ export async function openApp(address: string, pretend = new PretendServer()): P
     />,
   );
   await settled();
-  return { pretend, asked, changes: () => asked.filter(({ method }) => method !== 'GET'), unmount };
+  return {
+    pretend,
+    tabs,
+    asked,
+    changes: () => asked.filter(({ method }) => method !== 'GET'),
+    unmount,
+  };
 }
 
 /** Lets the pretend server answer. Use it after a press on a button that asks for something. */

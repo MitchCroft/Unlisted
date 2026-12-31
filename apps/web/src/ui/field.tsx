@@ -31,6 +31,8 @@ interface FieldProps {
   readonly placeholder?: string;
   /** What the browser may fill in. Nothing, unless a screen says so. */
   readonly autoComplete?: HTMLInputAutoCompleteAttribute;
+  /** For a code or a password: nothing in the browser or on a phone corrects it or checks its spelling. */
+  readonly exact?: boolean;
 }
 
 export function ErrorText(props: {
@@ -113,6 +115,7 @@ export function TextField({
 }: FieldProps & { readonly type?: 'text' | 'email' | 'password' | 'url' }): ReactElement {
   const id = useId();
   const { value, onChange, error, below, disabled, placeholder, autoComplete = 'off' } = props;
+  const { exact = false } = props;
   return (
     <Around {...props} id={id}>
       <input
@@ -124,6 +127,7 @@ export function TextField({
         disabled={disabled}
         placeholder={placeholder}
         autoComplete={autoComplete}
+        {...(exact ? { spellCheck: false, autoCapitalize: 'none', autoCorrect: 'off' } : {})}
         onChange={(event) => {
           onChange(event.target.value);
         }}
