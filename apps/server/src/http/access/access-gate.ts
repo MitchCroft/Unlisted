@@ -8,6 +8,7 @@ import type {
   RouteOptions,
 } from 'fastify';
 import {
+  OnceAnHour,
   ProblemError,
   UnreadableAccessError,
   asAccountId,
@@ -16,7 +17,9 @@ import {
   type AccessService,
   type Actor,
   type Logger,
+  type PageRefusal,
   type ProblemCode,
+  type Timers,
 } from '@unlisted/core';
 import { asPlainJson, describeError, problemCodeFor } from '../errors.js';
 import {
@@ -29,6 +32,7 @@ import {
   type DeclaredInput,
   type UnknownQuery,
 } from './declared-input.js';
+import { changesSomething, hasPageToken, isFromTheApp } from './forged-requests.js';
 import {
   parseAccess,
   routeProblems,
@@ -36,13 +40,16 @@ import {
   type RouteAccess,
 } from './route-access.js';
 
-/** Says which account a request comes from. Sessions will supply the real one. */
-export interface ActorSource {
-  actorFor(request: { readonly headers: IncomingHttpHeaders }): Promise<Actor | undefined>;
+/** Who a request comes from, and how a request of theirs can be told from a forged one. */
+export interface Asker extends Actor {
+  /** What each request that changes something has to bring along, in the header `PAGE_HEADER`. */
+  readonly pageToken: string;
 }
 
-/** Until sessions exist, nobody is signed in. */
-export const nobodySignedIn: ActorSource = { actorFor: () => Promise.resolve(undefined) };
+/** Says which account a request comes from. In the app, that is `SessionActorSource`. */
+export interface ActorSource {
+  actorFor(request: { readonly headers: IncomingHttpHeaders }): Promise<Asker | undefined>;
+}
 
 /**
  * Fastify copies a route's `config` once, when it adds the route, and requests carry that copy. This
@@ -70,6 +77,8 @@ export interface AccessGateDependencies {
   readonly access: AccessService;
   readonly actorSource: ActorSource;
   readonly logger: Logger;
+  readonly timers: Pick<Timers, 'now'>;
+  readonly config: { readonly baseUrl: string };
 }
 
 /** The log of a start that fails shows only what is marked as the app's own. For whoever adds a route. */
@@ -89,6 +98,9 @@ const startProblem = (message: string): ProblemError => new ProblemError('APP-01
  *
  * Fastify reads the schema, the validator and `attachValidation` from the route once more while the
  * server starts, so the server does not start if one of them has changed by then.
+ *
+ * It also refuses requests that another website makes in somebody's browser (forged-requests.ts), on every
+ * route and without a way to switch that off.
  *
  * A "not found" handler is not a route: it is open to anyone and must never serve a person's data.
  */
@@ -181,6 +193,7 @@ export function installAccessGate(
   });
 
   const recordOf = recordFinder();
+  const elsewhere = new OnceAnHour(dependencies.timers);
   // onRequest is the first hook, so a refused request's body is never read.
   app.addHook('onRequest', async (request, reply) => {
     const record = recordOf(request);
@@ -189,7 +202,9 @@ export function installAccessGate(
     let refusal: Refusal | undefined;
     try {
       refusal =
-        (await check(request, declared?.access, dependencies)) ?? checkInput(request, declared);
+        checkOrigin(request, dependencies, elsewhere) ??
+        (await check(request, declared?.access, dependencies)) ??
+        checkInput(request, declared);
     } catch (error) {
       refusal = { ...REFUSALS.checkFailed, problemCode: problemCodeFor(error, request) };
       asPlainJson(reply);
@@ -321,13 +336,35 @@ interface Refusal {
   readonly statusCode: number;
   readonly error: string;
   readonly message: string;
-  /** Only when the check itself failed. */
+  /** When the check itself failed, or when the operator can do something about it. */
   readonly problemCode?: ProblemCode;
+  /** When the page can do something about it. */
+  readonly reason?: PageRefusal['reason'];
+  readonly details?: PageRefusal['details'];
 }
 
 const REFUSALS = {
   notSignedIn: { statusCode: 401, error: 'Unauthorized', message: 'Sign in first' },
   notAllowed: { statusCode: 403, error: 'Forbidden', message: 'You may not do this' },
+  forged: {
+    statusCode: 403,
+    error: 'Forbidden',
+    message: 'This did not come from a page of the app. Load the page again',
+  },
+  // Only for somebody who is signed in, and for a request that says that it comes from the app.
+  outOfDate: {
+    statusCode: 403,
+    error: 'Forbidden',
+    message: 'This page is not up to date any more. Load it again',
+    reason: 'page-out-of-date',
+    details: {},
+  },
+  openedElsewhere: {
+    statusCode: 403,
+    error: 'Forbidden',
+    message: 'This works only at the address that is set as BASE_URL. Open the app there',
+    problemCode: 'ADDRESS-01',
+  },
   notFound: { statusCode: 404, error: 'Not Found', message: 'Not found' },
   undeclaredQuery: {
     statusCode: 400,
@@ -346,6 +383,27 @@ const CANNOT_TELL =
   'Nobody can tell whether an account may see a person, because what is stored about that is damaged. ' +
   'The answer was "not found"';
 
+const OPENED_ELSEWHERE =
+  'Somebody has tried to change something from another address than the one in BASE_URL, and it was ' +
+  'refused. If nobody can sign in, BASE_URL is not the address at which people open the app. Otherwise ' +
+  'another website may have tried it, and there is nothing to do. This is logged once an hour at most';
+
+/** Before anything looks at who is asking, because it is the same for everybody. */
+function checkOrigin(
+  request: FastifyRequest,
+  { config, logger }: AccessGateDependencies,
+  elsewhere: OnceAnHour,
+): Refusal | undefined {
+  if (!changesSomething(request) || isFromTheApp(request, config.baseUrl)) return undefined;
+  const { origin } = request.headers;
+  // A browser writes "null" when it does not want to say from where.
+  if (origin === undefined || origin === '' || origin === 'null') return REFUSALS.forged;
+  elsewhere.run(() => {
+    logger.warn(OPENED_ELSEWHERE, { problemCode: REFUSALS.openedElsewhere.problemCode });
+  });
+  return REFUSALS.openedElsewhere;
+}
+
 async function check(
   request: FastifyRequest,
   declared: RouteAccess | undefined,
@@ -353,8 +411,11 @@ async function check(
 ): Promise<Refusal | undefined> {
   if (declared === 'public') return undefined;
 
-  const actor = parseActor(await actorSource.actorFor(request));
+  const answer: unknown = await actorSource.actorFor(request);
+  const actor = parseActor(answer);
   if (actor === undefined) return REFUSALS.notSignedIn;
+  if (changesSomething(request) && !hasPageToken(request, answer)) return REFUSALS.outOfDate;
+  // Without the token, which no handler needs.
   request.actor = actor;
 
   if (declared === 'signed-in') return undefined;

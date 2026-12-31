@@ -19,6 +19,9 @@ export const FIRST_ADMIN_ADDRESS = '/api/first-admin';
  */
 export const PAGE_HEADER = 'x-csrf-token';
 
+/** The most characters of the code for the first admin, also of one that the operator has chosen. */
+export const LONGEST_SETUP_CODE = 200;
+
 /** What the page to sign in has to know, and nothing else about how the app is run. */
 export interface Door {
   /** No admin has a password, so the first one is made with the code from the log. */

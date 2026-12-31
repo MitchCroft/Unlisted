@@ -66,7 +66,10 @@ interface Run {
 }
 
 /** Runs the server's own entry point until it ends. It is asked to stop once it has started. */
-async function run(env: Readonly<Record<string, string>>): Promise<Run> {
+async function run(
+  env: Readonly<Record<string, string>>,
+  started = 'server started',
+): Promise<Run> {
   for (const [name, value] of Object.entries({ ...settings, ...env })) vi.stubEnv(name, value);
   const written: string[] = [];
   for (const method of ['debug', 'info', 'log', 'warn', 'error'] as const) {
@@ -95,7 +98,7 @@ async function run(env: Readonly<Record<string, string>>): Promise<Run> {
   let asked = false;
   await vi.waitFor(
     () => {
-      if (!asked && written.some((line) => line.includes('server started'))) {
+      if (!asked && written.some((line) => line.includes(started))) {
         asked = true;
         const stop = on.mock.calls.find(([signal]) => signal === 'SIGTERM')?.[1];
         // After the entry point has received the running server.
@@ -349,6 +352,7 @@ describe('[no-secrets-in-logs] the most detailed level', { timeout: 30_000 }, ()
       opening,
       everyLimit,
       { level: 'info', message: 'Unlisted server started', port, listensOn: 'every interface' },
+      codeLine,
       { level: 'info', message: 'Unlisted server stopped' },
     ]);
     for (const value of [SECRET_KEY, settings.DATA_ROOT, settings.DATABASE_URL]) {
@@ -367,6 +371,62 @@ describe('[no-secrets-in-logs] the most detailed level', { timeout: 30_000 }, ()
     expect(output).toContain('START-15');
     expect(output).not.toMatch(/made-up|example\.org|99999/);
   });
+});
+
+/** The one line that shows a secret, on purpose: the code to make the first admin. */
+const codeLine = {
+  level: 'info',
+  message: expect.stringContaining('to make the first one') as unknown,
+  setupCode: expect.stringMatching(/^[\w-]{43}$/) as unknown,
+};
+
+describe('[first-run] the code for the first admin', { timeout: 30_000 }, () => {
+  it('is shown also when only errors are logged, and is another one at each start', async () => {
+    const codes = new Set<unknown>();
+    for (let start = 0; start < 2; start += 1) {
+      // Without the line about the start, `run` waits for this one.
+      const { exitCode, lines } = await run({ LOG_LEVEL: 'error' }, 'to make the first one');
+      expect(exitCode).toBe(0);
+      expect(lines).toEqual([codeLine]);
+      codes.add((lines[0] as typeof codeLine).setupCode);
+      // Otherwise the next run sees that this one has ended.
+      vi.restoreAllMocks();
+    }
+    expect(codes.size).toBe(2);
+  });
+
+  it('is not shown when the operator has chosen one', async () => {
+    const code = 'made-up-code-of-the-operator';
+    const { output } = await run({ SETUP_TOKEN: code, LOG_LEVEL: 'debug' });
+    expect(output).toContain('enter the code from SETUP_TOKEN');
+    expect(output).not.toMatch(new RegExp(`${code}|setupCode`));
+  });
+});
+
+describe('[session-cookie] signing in without encryption', { timeout: 30_000 }, () => {
+  it.each(['debug', 'info', 'warn', 'error'])(
+    'is said at each start with LOG_LEVEL %s',
+    async (level) => {
+      const { exitCode, lines } = await run(
+        {
+          BASE_URL: 'http://unlisted.example.org',
+          ALLOW_HTTP_SIGN_IN: 'true',
+          LOG_LEVEL: level,
+        },
+        'to make the first one',
+      );
+      expect(exitCode).toBe(0);
+      const warning = {
+        level: 'warn',
+        message: expect.stringContaining('People sign in without encryption') as unknown,
+        problemCode: 'START-26',
+      };
+      expect(lines.filter((line) => (line as { level: string }).level === 'warn')).toEqual([
+        warning,
+      ]);
+      if (level === 'error') expect(lines).toEqual([warning, codeLine]);
+    },
+  );
 });
 
 describe('[isolation-rule-5] JOB_ISOLATION', { timeout: 30_000 }, () => {

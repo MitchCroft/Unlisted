@@ -4,11 +4,12 @@ import {
   type ErrorFields,
   type Logger,
   type ProblemCode,
-  type Timers,
+  type Secret,
 } from '@unlisted/core';
 import type { DatabaseOptions } from '@unlisted/db';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
+import { SessionCleanup } from './auth/session-cleanup.js';
 import {
   compose,
   composeWorker,
@@ -16,6 +17,7 @@ import {
   type Container,
   type JobAdapters,
   type OpenRepositories,
+  type UsedByRequests,
 } from './compose.js';
 import { parseAddress } from './config-addresses.js';
 import type { AppConfig, JobIsolation, JobSettings } from './config.js';
@@ -24,13 +26,16 @@ import type { JobLimits } from './job-isolation/find-job-limits.js';
 import { whatWentWrong } from './what-went-wrong.js';
 
 export interface ServerParts
-  extends Omit<Adapters, 'accessRepository' | 'jobRepository' | 'allowedMailServers'>, JobAdapters {
-  readonly timers: Timers;
+  extends Omit<Adapters, UsedByRequests | 'allowedMailServers'>, JobAdapters {
   /** Recorded in the database with each migration. */
   readonly appVersion: string;
   readonly openDatabase: (options: DatabaseOptions) => Promise<OpenRepositories>;
   /** Finds out what limits the jobs on this system. It never fails, and takes about a minute at most. */
   readonly findJobLimits: (settings: JobSettings) => Promise<JobLimits>;
+  /** For what the operator has to see at each start, whatever LOG_LEVEL says. */
+  readonly alwaysLogger: Logger;
+  /** Shows the operator the code that the app has made for the first admin, whatever LOG_LEVEL says. */
+  readonly showSetupCode: (code: Secret) => void;
   /** Tests use shorter times. */
   readonly stopLimits?: StopLimits;
 }
@@ -44,6 +49,17 @@ export interface StopLimits {
   /** How long each of the two later steps may take: cutting connections, and closing the database. */
   readonly closeMs: number;
 }
+
+const WITHOUT_ENCRYPTION = [
+  'People sign in without encryption, because BASE_URL is an http:// address and ALLOW_HTTP_SIGN_IN is ' +
+    'true. Whoever can listen in this network can read their passwords, and take over their sessions. Use ' +
+    'an https:// address as soon as you can',
+  { problemCode: 'START-26' satisfies ProblemCode },
+] as const;
+
+const USE_CHOSEN_CODE =
+  'No admin has a password yet. Open the app and enter the code from SETUP_TOKEN to make the first one. ' +
+  'It works once. Take the setting out afterwards';
 
 /** At most 8 seconds in all, because containers are usually killed 10 seconds after the signal. */
 const STOP_LIMITS: StopLimits = { requestsMs: 5_000, closeMs: 1_500 };
@@ -66,6 +82,8 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     findJobLimits,
     createFolders,
     createGateway,
+    alwaysLogger,
+    showSetupCode,
     appVersion,
     stopLimits = STOP_LIMITS,
     ...adapters
@@ -89,11 +107,8 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
   try {
     // Without limits the server starts all the same, so that everybody can still read what is there.
     logJobLimits(await findJobLimits(config), config.jobIsolation, logger);
-    const container = compose(config, {
-      ...adapters,
-      accessRepository: database.accessRepository,
-      jobRepository: database.jobRepository,
-    });
+    if (config.isSignInWithoutEncryption) alwaysLogger.warn(...WITHOUT_ENCRYPTION);
+    const container = compose(config, { ...adapters, ...database });
     const worker = composeWorker({
       ...adapters,
       createFolders,
@@ -104,6 +119,9 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     });
     await worker.setUp();
     const app = buildApp(container);
+    // Before the first request, so that nobody finds the setup closed.
+    const setupCode = await container.firstAdmin.open(config.setupToken);
+    const isCodeChosen = setupCode === undefined && (await container.firstAdmin.isOpen());
     const address = await app
       .listen({ port: config.port, host: config.listenAddress })
       .catch((error: unknown) => {
@@ -113,6 +131,12 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       port: config.port,
       listensOn: describeInterface(config.listenAddress),
     });
+    if (setupCode !== undefined) showSetupCode(setupCode);
+    else if (isCodeChosen) logger.info(USE_CHOSEN_CODE);
+    const cleanup = new SessionCleanup(container);
+    cleanup.start();
+    const closeRest = (): Promise<void> =>
+      closeDatabase(database, stopLimits, [container.failedSignIns, cleanup]);
     // Last, so that no job runs when the start fails.
     worker.start();
     return {
@@ -124,17 +148,17 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
           closeApp(app, stopLimits, logger),
           worker.stop(),
         ]);
-        // Only now, because a job that has just ended still writes that down.
+        // Only now, because a request or a job that has just ended still writes that down.
         const failed = [requests, jobs].find((one) => one.status === 'rejected');
         if (failed !== undefined) {
-          await closeDatabase(database, stopLimits).catch((second: unknown) => {
+          await closeRest().catch((second: unknown) => {
             // Only one of the two can be passed on.
             const message = 'Could not close the database when the server stopped';
             logger.error(message, whatWentWrong(second));
           });
           throw failed.reason;
         }
-        await closeDatabase(database, stopLimits);
+        await closeRest();
       },
     };
   } catch (error) {
@@ -227,8 +251,21 @@ async function closeApp(
   });
 }
 
-async function closeDatabase(database: OpenRepositories, { closeMs }: StopLimits): Promise<void> {
-  const closing = database.close().catch((error: unknown) => {
+/** What still writes to the database when no request does any more. */
+interface LastWriter {
+  readonly stop: () => Promise<void>;
+}
+
+async function closeDatabase(
+  database: OpenRepositories,
+  { closeMs }: StopLimits,
+  writers: readonly LastWriter[],
+): Promise<void> {
+  const close = async (): Promise<void> => {
+    await Promise.all(writers.map((writer) => writer.stop()));
+    await database.close();
+  };
+  const closing = close().catch((error: unknown) => {
     throw notClosed('The database could not be closed', error);
   });
   if (await settlesWithin(closeMs, closing)) return;

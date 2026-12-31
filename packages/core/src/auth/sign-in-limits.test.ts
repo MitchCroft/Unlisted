@@ -96,6 +96,48 @@ describe('[sign-in-limits] tries to sign in', () => {
     expect(restarted.take(ANN, 'home').ok).toBe(false);
   });
 
+  describe('in a browser that is known', () => {
+    it('are 5, and then one more every 3 minutes, wherever it is', async () => {
+      const from = (index: number) => `place-${String(index)}`;
+      const tries = Array.from({ length: 10 }, (_, index) => limits.take(ANN, from(index), 'one'));
+      expect(tries.filter(({ ok }) => ok)).toHaveLength(5);
+      expect(limits.take(ANN, 'one more place', 'one')).toEqual({ ok: false, seconds: 180 });
+      await timers.advance(3 * MINUTE);
+      expect(limits.take(ANN, 'here', 'one').ok).toBe(true);
+      expect(limits.take(ANN, 'here', 'one').ok).toBe(false);
+    });
+
+    it('are there after strangers have used up all that there are for the address', () => {
+      through(100, (index) => [ANN, String(index)]);
+      expect(limits.take(ANN, 'a new place').ok).toBe(false);
+      expect(limits.take(ANN, 'a new place', 'one').ok).toBe(true);
+    });
+
+    it('are not used up by a stranger in the same network, until that one has tried very often', () => {
+      through(5, () => [ANN, 'here']);
+      expect(limits.take(ANN, 'here').ok).toBe(false);
+      expect(limits.take(ANN, 'here', 'one').ok).toBe(true);
+      through(50, (index) => [`${String(index)}@example.org`, 'here']);
+      expect(limits.take(ANN, 'here', 'one').ok).toBe(false);
+    });
+
+    it('count for that browser alone, and still for the visitor', () => {
+      for (let index = 0; index < 5; index += 1) limits.take(ANN, 'here', 'one');
+      expect(limits.take(ANN, 'here', 'another').ok).toBe(true);
+      // They took nothing from the tries of strangers with this address.
+      expect(through(60, (index) => [ANN, String(index)])).toBe(50);
+      expect(through(50, (index) => [`${String(index)}@example.org`, 'here'])).toBe(14);
+    });
+
+    it('do not count when they worked', () => {
+      for (let round = 0; round < 100; round += 1) {
+        const attempt = limits.take(ANN, 'here', 'one');
+        expect(attempt.ok).toBe(true);
+        if (attempt.ok) attempt.succeeded();
+      }
+    });
+  });
+
   it('that worked do not count', () => {
     for (let round = 0; round < 100; round += 1) {
       const attempt = limits.take(ANN, 'here');

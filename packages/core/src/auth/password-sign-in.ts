@@ -1,6 +1,7 @@
 import { describeError } from '../errors/describe-error.js';
 import type { LocalLogin, AccountRepository } from '../ports/account-repository.js';
 import type { PasswordAuthProvider, SignInResult, TypedLogin } from '../ports/auth-provider.js';
+import type { KnownBrowsers } from '../ports/known-browsers.js';
 import type { Logger } from '../ports/logger.js';
 import { TooManyPasswordsError, type PasswordHasher } from '../ports/password-hasher.js';
 import type { Timers } from '../ports/timers.js';
@@ -9,6 +10,7 @@ import type { FailedSignIns } from './failed-sign-ins.js';
 import { loginNameOf } from './login-name.js';
 import { isDamage, type Sessions } from './sessions.js';
 import { isTooLong } from './new-login.js';
+import { OnceAnHour } from './once-an-hour.js';
 import type { SignInLimits } from './sign-in-limits.js';
 import { visitorOf } from './visitor.js';
 
@@ -16,6 +18,7 @@ export interface PasswordSignInParts {
   readonly accounts: Pick<AccountRepository, 'findLogin'>;
   readonly sessions: Pick<Sessions, 'start'>;
   readonly hasher: PasswordHasher;
+  readonly browsers: KnownBrowsers;
   readonly limits: SignInLimits;
   readonly failed: FailedSignIns;
   readonly logger: Logger;
@@ -24,8 +27,7 @@ export interface PasswordSignInParts {
 
 const REFUSED = { ok: false, reason: 'refused' } as const;
 /** When many people sign in at the same moment, the next one gets a turn after about this long. */
-const SECONDS_WHEN_BUSY = 5;
-const HOUR_MS = 60 * 60_000;
+export const SECONDS_WHEN_BUSY = 5;
 
 /**
  * Signs somebody in with the email address and the password of their account.
@@ -38,18 +40,20 @@ const HOUR_MS = 60 * 60_000;
 export class PasswordSignIn implements PasswordAuthProvider {
   readonly kind = 'local';
 
-  /** When the log last said that too many wait. */
-  private busyLoggedAt: number | undefined;
+  private readonly tooBusy: OnceAnHour;
 
-  constructor(private readonly parts: PasswordSignInParts) {}
+  constructor(private readonly parts: PasswordSignInParts) {
+    this.tooBusy = new OnceAnHour(parts.timers);
+  }
 
-  async signIn({ email, password, from }: TypedLogin): Promise<SignInResult> {
-    const { failed, limits, sessions } = this.parts;
+  async signIn({ email, password, from, browser, session }: TypedLogin): Promise<SignInResult> {
+    const { browsers, failed, limits, sessions } = this.parts;
     // It cannot be right, so nobody has guessed anything, and it takes no work and none of the tries.
     if (isTooLong(password)) return REFUSED;
     // Something that is no address is looked for all the same. Nobody has it.
     const loginName = loginNameOf(email) ?? '';
-    const attempt = limits.take(loginName, visitorOf(from));
+    const known = browser && browsers.numberOf(browser, loginName);
+    const attempt = limits.take(loginName, visitorOf(from), known);
     if (!attempt.ok) {
       failed.add({ why: 'too-many-tries' });
       return { ok: false, reason: 'wait', seconds: attempt.seconds };
@@ -67,13 +71,14 @@ export class PasswordSignIn implements PasswordAuthProvider {
       }
       const { accountId, passwordHash } = login;
       // It looks at the account only now, so that one that is disabled takes as long as any other.
-      const token = await sessions.start(accountId, this.kind, passwordHash);
+      const token = await sessions.start(accountId, this.kind, passwordHash, session);
       if (token === undefined) {
         failed.add({ why: 'account-not-active', account: accountId });
         return REFUSED;
       }
+      const mark = browsers.mark(loginName);
       attempt.succeeded();
-      return { ok: true, accountId, token };
+      return { ok: true, accountId, token, browser: mark };
     } catch (error) {
       // The database failed, or the app is too busy. That is nobody's failed try.
       attempt.notChecked();
@@ -84,14 +89,12 @@ export class PasswordSignIn implements PasswordAuthProvider {
   }
 
   private logBusy(): void {
-    const { logger, timers } = this.parts;
-    const now = timers.now();
-    if (this.busyLoggedAt !== undefined && now - this.busyLoggedAt < HOUR_MS) return;
-    this.busyLoggedAt = now;
-    logger.warn(
-      'Too many people sign in at the same moment, so somebody was asked to try again. This is ' +
-        'logged once an hour at most',
-    );
+    this.tooBusy.run(() => {
+      this.parts.logger.warn(
+        'Too many people sign in at the same moment, so somebody was asked to try again. This is ' +
+          'logged once an hour at most',
+      );
+    });
   }
 
   /** Undefined also for a login that is damaged. Nobody can sign in with it, and the log says why. */

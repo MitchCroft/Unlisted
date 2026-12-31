@@ -41,6 +41,7 @@ export type * from './ports/channel-repository.js';
 export * from './ports/event-repository.js';
 export * from './ports/notify-channel.js';
 export type * from './ports/auth-provider.js';
+export * from './ports/known-browsers.js';
 export * from './ports/password-hasher.js';
 export * from './ports/session-repository.js';
 export type * from './ports/token-generator.js';

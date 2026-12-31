@@ -18,6 +18,11 @@ export interface NewSession {
   readonly tokenHash: string;
   readonly accountId: AccountId;
   readonly method: SignInMethod;
+  /**
+   * The hash of the session that the browser had before. When it is one of the same account, it ends in the
+   * same step, so that it takes no place of another one. One of somebody else stays as it is.
+   */
+  readonly replaces?: string | undefined;
 }
 
 /** A session with what its account may do at this moment, not when it began. */

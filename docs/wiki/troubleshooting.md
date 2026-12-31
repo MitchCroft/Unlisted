@@ -76,6 +76,22 @@ If `message` is `Unlisted server crashed, because nothing caught an error`, the 
 
 **How to fix it.** Start the app again. If it starts, there is nothing more to do, and whoever was saving something looks whether it is there. With SQLite, leave the files beside `unlisted.db` where they are: the last changes can still be in them. If it happens each time that you stop the app, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new.
 
+## The address of the app
+
+### ADDRESS-01: Unlisted is opened at another address than the one in BASE_URL
+
+**What it means.** Somebody has tried to sign in, or to change something, from a page at another address than `BASE_URL`. Unlisted refuses that, because another website could be behind it. Looking at pages works at any address, so it can seem that only signing in is broken.
+
+`https://` and `http://` are different here, and so are two ports, and a name and the IP address behind it. The log says it once an hour at most.
+
+**How to check.** Compare what is in the address bar of your browser with `BASE_URL` in the output of `docker compose config`. Everything up to the first single `/` has to be the same.
+
+If they are the same, and signing in works, a stranger has tried it. It did not work, and there is nothing to do.
+
+If they are the same, and it does not work, something in between changes the header `Origin`. Look for that word in the settings of your reverse proxy.
+
+**How to fix it.** Open the app at the address in `BASE_URL`. If that is not the address that people use, correct it, and start the app again. The app works at one address only. To use another one as well, such as one with `www`, let your reverse proxy send people on to the right one.
+
 ## The copies of the database
 
 These are for SQLite only. Before an upgrade changes the database, the app makes a copy of it in the folder `backups` beside the database. The name of a copy says which version of the database it holds, and when it was made: `unlisted.db.v6.2026-12-27T09-55-53-000Z.before-migration` holds version 6 and is from 27 December 2026. After a start that has worked, the app removes the copies that are no longer needed.
@@ -701,11 +717,9 @@ Only you can read the new file. If the app runs as another user, START-02 says h
 
 - `https://unlisted.example.org` works.
 - `http://localhost:3000` works, for trying the app on the same computer.
-- `http://192.168.1.20:3000` is an address in a home network. The app starts with it, but signing in will need `https://`, or `localhost` on the same computer.
+- `http://192.168.1.20:3000` is an address in a home network. The app starts with it only if you accept that signing in is not encrypted. START-25 says how.
 - `unlisted.example.org` does not work, because `https://` is missing.
 - `https://example.org/unlisted` does not work, because something comes after the name.
-
-<!-- Check the sentence about signing in again when that is built (#74). -->
 
 **How to fix it.** Correct the value. For anything but trying it out, use an `https://` address, with a reverse proxy in front of the app. Without `https`, others in the network can read the passwords on their way. If the app is in a folder of another website now, give it a name of its own in your reverse proxy, such as `unlisted.example.org`.
 
@@ -1050,15 +1064,17 @@ If several poolers share one address, look at each of them. When there are four 
 
 ### START-23: With weaker protection, a job could read a file that holds a secret
 
-**What it means.** `JOB_ISOLATION` is `weaker`. A job can then read every file that the app can read, and that includes the file with the key, or the one with the address of the database and its password. `reason` names the setting. A variable is not a full protection either, only a better one: JOB-03 says what a job can still do.
+**What it means.** `JOB_ISOLATION` is `weaker`. A job can then read every file that the app can read, and that includes the file with the key, the one with the address of the database and its password, or the one with the code for the first admin. `reason` names the setting. A variable is not a full protection either, only a better one: JOB-03 says what a job can still do.
 
-The app looks only at these two settings. Any other file with a secret that the app can read is open to a job as well, and the app does not notice it. An example is a password file for Postgres, such as `.pgpass`.
+The app looks only at these three settings. Any other file with a secret that the app can read is open to a job as well, and the app does not notice it. An example is a password file for Postgres, such as `.pgpass`.
 
 This does not depend on the system. The app also stops where it could limit jobs, and there you can simply take `JOB_ISOLATION` out.
 
-**How to check.** Look for `SECRET_KEY_FILE` and `DATABASE_URL_FILE` in the output of `docker compose config`. With SQLite only the first one counts.
+**How to check.** Look for `SECRET_KEY_FILE`, `DATABASE_URL_FILE` and `SETUP_TOKEN_FILE` in the output of `docker compose config`. With SQLite the second one does not count.
 
-**How to fix it.** If the system can limit jobs, take `JOB_ISOLATION` out and leave the files as they are. JOB-01 says how to find out. Otherwise, the app has to get the key from the variable itself. Do these steps in this order, and take out only what they name. **Do not delete the file with the key, and do not make a new key.** Without the old one, nobody can open the saved passwords again.
+**How to fix it.** If `reason` names `SETUP_TOKEN`, take out `SETUP_TOKEN_FILE`. Once there is an admin, nothing needs it. Until then, the app makes a code by itself and shows it in its log.
+
+For the other two: if the system can limit jobs, take `JOB_ISOLATION` out and leave the files as they are. JOB-01 says how to find out. Otherwise, the app has to get the key from the variable itself. Do these steps in this order, and take out only what they name. **Do not delete the file with the key, and do not make a new key.** Without the old one, nobody can open the saved passwords again.
 
 1. Look at the part for Unlisted in the output of `docker compose config`. It shows secrets, so show it to nobody. If `SECRET_KEY` has a value there, the app uses that one and not the file, and the two can be different keys. Then leave it as it is, skip steps 2 and 3, and take out only the lines about the file in step 4. `""`, `null` or no line at all means that it has no value.
 2. If it has no value, copy the key to the end of a file called `.env` beside the compose file. This does not show the key, and what is in `.env` already stays. If your file with the key has another name than `unlisted_key.txt`, write that:
@@ -1155,6 +1171,62 @@ psql "postgres://postgres@127.0.0.1:5432/postgres" -c "select pid, client_addr, 
   ```
 
 - An answer was lost, or Postgres is stuck: restart what is in between, or Postgres, and then Unlisted.
+
+### START-25: BASE_URL has no https, and signing in without it is not allowed
+
+**What it means.** `BASE_URL` begins with `http://`. Passwords and sessions would then go through the network in a form that everybody in it can read. So the app does not start. The only exception is an address of the same computer, such as `http://localhost:3000`, because nothing leaves the computer then.
+
+**How to check.** Look at `BASE_URL` in the output of `docker compose config`. `http://localhost` and `http://127.0.0.1` work, with any port. A name that only you use for this computer, such as `http://myserver`, does not count.
+
+**How to fix it.** Choose one of these:
+
+- **Best:** put a reverse proxy in front of the app that has a certificate, such as Caddy, Traefik or nginx, and give `BASE_URL` its `https://` address. Do that in any case if the app can be reached from the internet.
+- To try the app on the computer that it runs on, use `http://localhost:3000`.
+- Only for a home network in which you trust everybody and every device: set `ALLOW_HTTP_SIGN_IN` to `true`. START-26 says what is missing then.
+
+### START-26: People sign in without encryption
+
+**What it means.** `BASE_URL` begins with `http://`, and you have set `ALLOW_HTTP_SIGN_IN` to `true`. Everything works. But whoever can listen in your network can read the passwords, and everything else that people see and type. They can also take over a session without the password. That can be a guest in your Wi-Fi, or a device that somebody else has taken over. This warning comes with each start, whatever `LOG_LEVEL` says, so that nobody forgets it.
+
+There is one more risk. Browsers give the cookies of the app also to other programs on the same computer, with another port.
+
+**How to check.** There is nothing to check. The app does what the setting says.
+
+**How to fix it.** Put a reverse proxy with a certificate in front of the app, give `BASE_URL` its `https://` address, and take `ALLOW_HTTP_SIGN_IN` out. With an `https://` address the setting changes nothing, so it does no harm if you forget it.
+
+Then every password that somebody has typed over `http` needs a new one, and not only one that is used elsewhere as well. That counts for the passwords for Unlisted, and for those of mailboxes and other services that were typed into it. The browsers ask everybody to sign in again, but **the sessions from before go on:** whoever has copied one can still use it. Signing out at the new address does not end it. It ends when that account gets a new password or is disabled, or when its time is over, which is after 30 days at most unless `SESSION_MAX_HOURS` says something else.
+
+If you accept the risk, there is nothing to do. Never open the port to the internet like this.
+
+### START-27: ALLOW_HTTP_SIGN_IN is neither true nor false
+
+**What it means.** `ALLOW_HTTP_SIGN_IN` says whether people may sign in without encryption. Only the words `true` and `false` count, so that nobody switches it on by a slip. Empty is the same as `false`.
+
+**How to check.** Look at `ALLOW_HTTP_SIGN_IN` in the output of `docker compose config`. `'"true"'` has quotes that have become part of the value.
+
+**How to fix it.** Take the setting out if `BASE_URL` begins with `https://` or is on `localhost`: it changes nothing there. Read START-26 before you write `true`.
+
+### START-28: SETUP_TOKEN is too short or too long
+
+**What it means.** Whoever has the code in `SETUP_TOKEN` can make themselves the admin, as long as there is none. A short one can be guessed, so it needs at least 16 characters. It can have at most 200, because the page to make the first admin takes no more. `reason` says which of the two it is. Spaces and line breaks around it do not count.
+
+**How to check.** If you use `SETUP_TOKEN_FILE`, look whether the file has more in it than a line break.
+
+**How to fix it.** Take the setting out. The app then makes a code by itself and shows it in its log, in a line with `setupCode`. If you want to choose it, let the computer make one:
+
+```sh
+openssl rand -base64 24
+```
+
+Once there is an admin, take the setting out again. Nothing needs it any more.
+
+### START-29: The time after which people are signed out is not a number of hours
+
+**What it means.** `SESSION_IDLE_HOURS` says after how many hours without use somebody is signed out. `SESSION_MAX_HOURS` says after how many hours in any case. `reason` names the one that is wrong. Both take a whole number from 1 to 8760, which is a year.
+
+**How to check.** Look at both in the output of `docker compose config`. `7 days` and `1.5` do not work.
+
+**How to fix it.** Write the number of hours, such as `24` for a day, or take the setting out. Then it is 168, which is a week, and 720, which is 30 days.
 
 ## The record of a person's requests
 

@@ -217,12 +217,35 @@ describe.each(accountHarnesses())('[contract-tests] SessionRepository: %s', (_na
       ]);
     });
 
+    it('loses only the one that the new one replaces, which makes the room', async () => {
+      const { sessions } = harness;
+      await sessions.add(session('b', ben), entry());
+      await signIn(twenty);
+      const replacing = (hash: string, replaces: string) =>
+        sessions.add({ ...session(hash, ann), replaces }, entry());
+      expect(await replacing('new1', 's7')).toBe(true);
+      const left = [...twenty.filter((each) => each !== 's7'), 'new1'];
+      expect(await openOf([...twenty, 'new1'])).toEqual(left);
+      // That of another account is not for this one to end, and one that is not there makes no room.
+      expect(await replacing('new2', 'b')).toBe(true);
+      expect(await replacing('new3', 's7')).toBe(true);
+      expect(await openOf([...left, 'new2', 'new3', 'b'])).toEqual([
+        ...left.slice(2),
+        'new2',
+        'new3',
+        'b',
+      ]);
+    });
+
     it('loses none when the sign-in does not work', async () => {
       const { sessions } = harness;
       await signIn(twenty);
       await expect(sessions.add(session('x', ann), refusedEntry())).rejects.toThrow();
       await expect(sessions.add(session('s1', ann), entry())).rejects.toThrow();
       expect(await sessions.add(session('x', ann), entry(), 'hash-of-ben')).toBe(false);
+      const replacing = { ...session('x', ann), replaces: 's7' };
+      await expect(sessions.add(replacing, refusedEntry())).rejects.toThrow();
+      expect(await sessions.add(replacing, entry(), 'hash-of-ben')).toBe(false);
       expect(await openOf([...twenty, 'x'])).toEqual(twenty);
     });
   });

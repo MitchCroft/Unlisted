@@ -77,7 +77,7 @@ A clock that jumps ahead finds the same two entries as before.
 
 **Consequences.**
 
-- Accounts and sign-ins write entries (#73), as soon as the app uses them (#74). The other features add theirs. Nothing removes entries yet: #423 does.
+- Accounts and sign-ins write entries (#73, #74). The other features add theirs. Nothing removes entries yet: #423 does.
 - The number in an entry cannot grow. What is counted, such as repeated failed sign-ins (#73), gets its entry when the stretch of time is over. One entry for each try would let somebody who tries passwords fill the database.
 - Entries that somebody should not see any more, for example after a wrong use of a detail, can only be deleted.
 - An entry has about the same size whatever is in it, because the list limits its details.
