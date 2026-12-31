@@ -565,12 +565,12 @@ export function copyComparer(logger: Logger | undefined): CompareCopies {
 
 /**
  * What the system says when a disk is full, read-only or damaged, or refuses the app. SQLite has names
- * of its own for a fault.
+ * of its own for a full disk and for a fault.
  */
-const OF_THE_DISK = /^(?:EACCES|EPERM|EROFS|ENOSPC|EIO|SQLITE_IOERR(?:_[A-Z_]+)?)$/;
+const OF_THE_DISK = /^(?:EACCES|EPERM|EROFS|ENOSPC|EIO|SQLITE_FULL|SQLITE_IOERR(?:_[A-Z_]+)?)$/;
 
-/** The code for a problem with the disk and not with the copies. Only for an error from using a file. */
-function diskProblem(error: unknown): ProblemCode | undefined {
+/** The code for a problem with the disk and not with what is on it. Only for an error from using a file. */
+export function diskProblem(error: unknown): ProblemCode | undefined {
   const { code = '' } = describeError(error);
   return OF_THE_DISK.test(code) || isQuotaUsedUp(error) ? REFUSED_BY_DISK : undefined;
 }
