@@ -23,8 +23,8 @@ import {
 import { SendWatch } from './send-watch.js';
 
 // The app looks at the record while a call sends, and can end the call in the pause between two letters.
-// Time only passes in those pauses here. live-upstream.test.ts and mail-live-upstream.test.ts show the
-// same with the pinned release.
+// Time only passes in those pauses here. contract-mail-live-upstream.test.ts and
+// mail-refused-live-upstream.test.ts show the same with the pinned release.
 
 const NOTHING_WENT = {
   sent: [],

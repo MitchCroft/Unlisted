@@ -12,22 +12,28 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node';
  */
 export const TEST_PARTS: readonly (readonly string[])[] = [
   [
-    // Keep this part at about the time of its first file: add only what ends long before that one.
-    'packages/upstream-adapter/src/gateway/live-upstream.test.ts', // 315
-    'packages/upstream-adapter/src/send-path/live-upstream.test.ts', // 88
-    'packages/upstream-adapter/src/reminders/live-upstream.test.ts', // 76
-    'packages/upstream-adapter/src/mcp/live-upstream.test.ts', // 51
-    'packages/upstream-adapter/src/state/older-copy-live-upstream.test.ts', // 38
-    'packages/upstream-adapter/src/mail-check/subprocess-mail-check.test.ts', // 27
-    'packages/upstream-adapter/src/profile/work-contacts-live-upstream.test.ts', // 24
-    'packages/upstream-adapter/src/reply-rules/live-upstream.test.ts', // 21
+    'packages/upstream-adapter/src/gateway/decisions-live-upstream.test.ts', // 160
+    'packages/upstream-adapter/src/jurisdictions/counted-live-upstream.test.ts', // 145
+    'packages/upstream-adapter/src/send-path/live-upstream.test.ts', // 72
+    'packages/upstream-adapter/src/gateway/contract-prepare-live-upstream.test.ts', // 66
+    'packages/upstream-adapter/src/reminders/live-upstream.test.ts', // 56
+    'packages/upstream-adapter/src/gateway/contract-decisions-live-upstream.test.ts', // 52
+    'packages/upstream-adapter/src/gateway/contract-mail-live-upstream.test.ts', // 51
+    'packages/upstream-adapter/src/gateway/contract-record-live-upstream.test.ts', // 36
+    'packages/upstream-adapter/src/gateway/live-upstream.test.ts', // 15
   ],
   [
-    'packages/upstream-adapter/src/gateway/mail-live-upstream.test.ts', // 201
-    'packages/upstream-adapter/src/gateway/decisions-live-upstream.test.ts', // 149
-    'packages/upstream-adapter/src/jurisdictions/live-upstream.test.ts', // 128
-    'packages/upstream-adapter/src/mailbox/live-upstream.test.ts', // 98
-    'packages/upstream-adapter/src/state/live-upstream.test.ts', // 62
+    'packages/upstream-adapter/src/gateway/mail-refused-live-upstream.test.ts', // 133
+    'packages/upstream-adapter/src/mailbox/live-upstream.test.ts', // 116
+    'packages/upstream-adapter/src/gateway/mail-live-upstream.test.ts', // 77
+    'packages/upstream-adapter/src/jurisdictions/live-upstream.test.ts', // 75
+    'packages/upstream-adapter/src/gateway/mail-reading-live-upstream.test.ts', // 69
+    'packages/upstream-adapter/src/state/live-upstream.test.ts', // 63
+    'packages/upstream-adapter/src/mcp/live-upstream.test.ts', // 44
+    'packages/upstream-adapter/src/state/older-copy-live-upstream.test.ts', // 23
+    'packages/upstream-adapter/src/mail-check/subprocess-mail-check.test.ts', // 19
+    'packages/upstream-adapter/src/reply-rules/live-upstream.test.ts', // 13
+    'packages/upstream-adapter/src/profile/work-contacts-live-upstream.test.ts', // 10
   ],
   [
     // And every file that is not named above.

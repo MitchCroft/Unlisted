@@ -100,17 +100,27 @@ export type CreateGatewayHarness = (
 
 /**
  * The behaviour every `UpstreamGateway` must have, the fake as well as the pinned release behind the
- * real one. Each part is in a file of its own, next to the method it is about.
+ * real one. Each suite is in a file of its own, next to the method it is about. The real one runs each
+ * of these parts in a test file of its own, `contract-<part>-live-upstream.test.ts`, side by side.
  */
-export function describeGatewayContract(create: CreateGatewayHarness): void {
-  describeFolderContract(create);
-  describeSetProfileContract(create);
-  describeReadRecordContract(create);
-  describePrepareContract(create);
-  describeChosenCompaniesContract(create);
-  describeDecisionsContract(create);
-  describeSendContract(create);
-  describeReadRepliesContract(create);
+export const GATEWAY_CONTRACT = {
+  record: [describeFolderContract, describeSetProfileContract, describeReadRecordContract],
+  prepare: [describePrepareContract, describeChosenCompaniesContract],
+  decisions: [describeDecisionsContract],
+  mail: [describeSendContract, describeReadRepliesContract],
+} as const satisfies Record<string, readonly ((create: CreateGatewayHarness) => void)[]>;
+
+export type GatewayContractPart = keyof typeof GATEWAY_CONTRACT;
+
+export const GATEWAY_CONTRACT_PARTS = Object.keys(GATEWAY_CONTRACT) as GatewayContractPart[];
+
+export function describeGatewayContract(
+  create: CreateGatewayHarness,
+  parts: readonly GatewayContractPart[] = GATEWAY_CONTRACT_PARTS,
+): void {
+  for (const part of parts) {
+    for (const describeSuite of GATEWAY_CONTRACT[part]) describeSuite(create);
+  }
 }
 
 /** What is read of one request. */
