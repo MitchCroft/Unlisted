@@ -84,8 +84,7 @@ export const texts = {
     'on-hold': 'The work is on hold, so nothing can go.',
     'no-consent': 'The letters are waiting for your OK.',
     'open-question': 'First say what became of an earlier letter. Until then nothing can go.',
-    'still-telling':
-      'Unlisted is still noting that an earlier letter went. Until then nothing can go.',
+    'still-telling': 'Unlisted is still noting what became of a letter. Until then nothing can go.',
     'no-mailbox': 'No mailbox is connected, so Unlisted cannot send them.',
     'mailbox-not-ready': 'The mailbox has to pass its test first, so nothing can go now.',
     unreadable: 'Some letters cannot be read, so nothing can go now.',
@@ -93,6 +92,17 @@ export const texts = {
     'not-chosen':
       'Some of these letters are for companies that are not chosen any more, so nothing can go. Unlisted can take those out.',
   } satisfies Record<WhyNotSend, string>,
+  looksAgain: 'This takes a moment. The page looks again by itself.',
+  isDoneNow: 'That is done. Look at the letters once more before you send them.',
+  stillNoting:
+    'Unlisted is still noting what became of a letter, such as one that was set aside. This page looks again by itself.',
+  hasNoted: 'That is done now. Look at the letters once more, then press Send again.',
+  puttingIn: 'Unlisted is putting them in right now. The page looks again by itself.',
+  putInText: 'One press puts them in. It can change what the letters say, and sends nothing.',
+  putIn: 'Put the newest details in',
+  puttingThemIn: 'Putting them in',
+  notPutIn: 'The newest details were not put in',
+  isPutIn: 'The newest details are in. Read the letters again before you send them.',
   whyUnknown: 'Nothing can go right now. Ask your admin.',
   agree: 'Read it and agree',
   toOverview: 'Go to the overview',
@@ -105,6 +115,12 @@ export const texts = {
   takingOut: 'Taking them out',
   notTakenOut: 'The letters were not taken out',
   takenOut: 'They are taken out. Look at what is left.',
+
+  // One about which something did not work
+  goesAlong: 'It goes with the others when they are sent.',
+  asideNow: 'Set it aside…',
+  asideNotOne: 'It was not set aside this time either',
+  saidAsideNow: (names: string) => `${names} is set aside.`,
 
   // One letter
   letter: 'The letter',
@@ -151,6 +167,12 @@ export const texts = {
   perhapsTwice: 'Perhaps twice',
   twice: (name: string, day: string | undefined) =>
     `The same text went to ${name} ${day === undefined ? 'before' : `on ${day}`}.`,
+  sentByHand: (name: string) =>
+    `Somebody said that they sent the letter to ${name} themselves. You are asked about it once more.`,
+  notAside: 'What was not set aside',
+  goesAnyway: (name: string) =>
+    `${name} was to be set aside, and that did not work. If you send now, the letter goes.`,
+  moreNotAside: (count: number) => `The same is true for ${letters(count)} more.`,
   waits: 'What waits',
   noWayBack: 'No way back',
   noWayBackText: 'Once sending starts, nobody can stop it, and no letter can be called back.',
@@ -179,6 +201,9 @@ export const texts = {
   arriveTwice: (what: string) => `Send ${what} again?`,
   arriveTwiceText: (name: string) =>
     `Somebody has said that this letter went. If it goes now, ${name} may get it twice.`,
+  arriveTwiceByHand: (name: string) =>
+    `Somebody has said that they sent this letter themselves. If it goes now, ${name} may get it twice.`,
+  ifYouSentIt: 'If you sent it, go back, open it, and press “I sent it” beside the letter.',
   arriveTwiceNo: 'If you leave it out:',
   yesTwice: 'Send it, even if it arrives twice',
   noTwice: 'Leave it out',
@@ -194,6 +219,10 @@ export const texts = {
     `A new letter was written while you were looking, or it says something else now: ${what}. Read it, then press Send again.`,
   changedSome: (count: number) =>
     `${letters(count)} are new or say something else now. They are marked in the list. Read them, then press Send again.`,
+  changedUndone: (what: string) =>
+    `This letter was set aside or sent by somebody, and that did not work: ${what}. So it still waits. Look at it, then press Send again.`,
+  changedSomeUndone: (count: number) =>
+    `${letters(count)} still wait, because setting them aside or noting that somebody sent them did not work. They are marked in the list. Look at them, then press Send again.`,
   changedElse:
     'A letter is not there any more, or the details, the agreement or the mailbox are not the same. This page shows it as it is now. Look at it, then press Send again.',
 
@@ -283,6 +312,7 @@ export const texts = {
   asideAllText: 'This is done at once, and cannot be taken back here.',
   asideAllYes: (count: number) => `Set aside ${letters(count)}`,
   settingAside: 'Setting them aside',
+  settingOneAside: 'Setting it aside',
   asideAllDone: 'They are set aside.',
   asideStayed: (names: string) =>
     `These say something else now, so they were not set aside: ${names}. Look at them once more.`,
@@ -440,7 +470,7 @@ export const texts = {
     },
     'folder-behind': {
       title: 'The newest details are not in the letters yet',
-      text: 'Wait some minutes until Unlisted has put them in. Then look at the letters again, and press Send once more.',
+      text: 'Go back to the letters. The page says whether Unlisted is putting them in, or has a button for it. Then read the letters again, and press Send once more.',
     },
     'mailbox-changed': {
       title: 'The mailbox changed after the letters were approved',

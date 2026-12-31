@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { ROUTES, type PersonAnswer, type WaitingLetterAnswer } from '@unlisted/core';
 import { MarkSwitch, WholeLetter } from '../letters/letter-sheet.js';
 import { texts as letterTexts } from '../letters/texts.js';
@@ -21,6 +21,8 @@ export function LetterPane(props: {
   readonly isAside: boolean;
   /** Left out for somebody who may not decide about it. */
   readonly onAside: (() => void) | undefined;
+  /** `StillWaits`. */
+  readonly children?: ReactNode;
 }): ReactElement {
   const { letter, person, at, count, onStep, marks, onMarks, isAside, onAside } = props;
   const { company, kind, wentAlready } = letter;
@@ -36,6 +38,7 @@ export function LetterPane(props: {
           <Button onClick={onAside}>{isAside ? texts.putBack : texts.setAside}</Button>
         )}
       </LetterTools>
+      {props.children}
       {wentAlready === undefined ? null : (
         <Note kind="warning">
           {wentAlready.at === undefined

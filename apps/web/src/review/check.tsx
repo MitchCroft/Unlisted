@@ -14,6 +14,7 @@ import { knownFromRequests } from '../dashboard/things.js';
 import { asShown, partOf } from '../letters/letters.js';
 import { Refused, type No } from '../letters/refused.js';
 import { texts as letterTexts } from '../letters/texts.js';
+import { useSentByHand } from '../letters/use-sent-by-hand.js';
 import { useAccount, useAskAbout } from '../navigation/account.js';
 import { WHAT_HAPPENED, isOwner, pageOf } from '../navigation/people.js';
 import { PersonFrame } from '../navigation/person-frame.js';
@@ -22,6 +23,7 @@ import { versionOnPage } from '../server/based-on.js';
 import { useFollow } from '../server/use-follow.js';
 import { EACH_SECOND, useLookAgain } from '../server/use-look-again.js';
 import { useAnswer, useSaving, useServer, type Again, type Loaded } from '../server/use-server.js';
+import { useWork, type AwaitedWork } from '../server/use-work.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import { longDay, startOfDay } from '../time/dates.js';
 import { useNow } from '../time/use-now.js';
@@ -43,7 +45,9 @@ import { LetterPane } from './letter-pane.js';
 import { OutcomeList, OutcomePane } from './outcome.js';
 import { identityOf, planOf, toCheck, within } from './plan.js';
 import { SendQuestion } from './send-question.js';
+import { StillWaits } from './still-waits.js';
 import { texts } from './texts.js';
+import { useSetAside } from './use-set-aside.js';
 
 /** What the page asks before it does something. */
 type Asking =
@@ -66,11 +70,25 @@ type Asking =
 
 /** Why the last press sent nothing. */
 type Nothing =
-  | { readonly why: 'changed' }
+  /** With those of which the page said already that something did not work. */
+  | { readonly why: 'changed'; readonly undone: ReadonlySet<string> }
   | { readonly why: 'not-known' }
   | { readonly why: 'refused'; readonly no: No; readonly title: string };
 
 const EMPTY: ReadonlySet<string> = new Set();
+
+/** What the page waits for before letters can go, unless somebody has to do something first. */
+function awaitedWork(list: LettersToCheck, hasToTell: boolean): AwaitedWork | undefined {
+  if (list.whyNotSend === 'folder-behind') {
+    return { kinds: ['update_profile', 'prepare'], isSure: false };
+  }
+  return list.whyNotSend === 'still-telling' && !hasToTell
+    ? { kinds: ['act'], isSure: true }
+    : undefined;
+}
+
+const undoneIn = (letters: readonly WaitingLetterAnswer[]): ReadonlySet<string> =>
+  new Set(letters.filter(({ didNotWork }) => didNotWork !== undefined).map(identityOf));
 
 /**
  * Check the letters that wait, send them with one press, and see what came of each. One page, because the
@@ -271,6 +289,50 @@ function Whole(props: {
     await Promise.all([again.letters(), again.sending(), again.person()]);
   };
 
+  /** After something was done here, so that nothing of it is new for whoever did it. */
+  const reload = async () => {
+    await Promise.all([again.letters(), again.sending()]);
+  };
+  const hasFewer = async () => {
+    await Promise.all([reload(), requests.state === 'there' ? requests.again() : undefined]);
+    peopleChanged();
+  };
+  const setAside = useSetAside(personId, async (done) => {
+    if (done === undefined) return reload();
+    toLetters();
+    await hasFewer();
+    setSaid(texts.saidAsideNow(done.map(({ company }) => company).join(', ')));
+  });
+  const byHandNow = useSentByHand({
+    personId,
+    onBegun: () => void reload(),
+    onSent: async (one) => {
+      toLetters();
+      await hasFewer();
+      setSaid(letterTexts.noted(one.company));
+    },
+    onChanged: reload,
+  });
+
+  const hasToTell = ended !== undefined && ended.toTell.length > 0;
+  const awaited = awaitedWork(list, hasToTell);
+  const isAtWork = useWork(personId, awaited, async () => {
+    setSeen((before) => before ?? new Set(list.letters.map(identityOf)));
+    await reload();
+  });
+  // Whoever pressed something here is told what came of that.
+  const isBusy = taking.saving || setAside.saving || byHandNow.saving;
+  const isWaiting = awaited !== undefined;
+  /** What the page had said when it began to wait. */
+  const [before, setBefore] = useState<{ readonly said: string | undefined } | undefined>(
+    isWaiting ? { said } : undefined,
+  );
+  if (isWaiting !== (before !== undefined)) {
+    setBefore(isWaiting ? { said } : undefined);
+    const isToldAlready = isBusy || nothing !== undefined || before?.said !== said;
+    if (!isWaiting && list.whyNotSend === undefined && !isToldAlready) setSaid(texts.isDoneNow);
+  }
+
   /** Sends exactly what was on the page, with the values that came with it. */
   const send = (
     { list: shown, allTheSame }: Extract<Asking, { list: LettersToCheck }>,
@@ -285,7 +347,7 @@ function Whole(props: {
       const changed = async () => {
         await lookAgain();
         setAsking(undefined);
-        setNothing({ why: 'changed' });
+        setNothing({ why: 'changed', undone: undoneIn(shown.letters) });
         return undefined;
       };
       // The details in the question came with another answer than the letters.
@@ -348,18 +410,23 @@ function Whole(props: {
     });
   };
 
+  /** What stops every send: letters for companies that are not chosen any more, or details from before. */
   const takeOut = () => {
+    const isBehind = list.whyNotSend === 'folder-behind';
+    const [title, done] = isBehind
+      ? [texts.notPutIn, texts.isPutIn]
+      : [texts.notTakenOut, texts.takenOut];
     taking.save(async () => {
       setNothing(undefined);
       const sent = await server.send(ROUTES.takeOutNotChosen, { params: { personId } });
       if (!sent.ok) {
-        setNothing({ why: 'refused', no: sent, title: texts.notTakenOut });
+        setNothing({ why: 'refused', no: sent, title });
         return undefined;
       }
       const run = await follow(sent.answer);
       await lookAgain();
       if (run?.state === 'done') {
-        setSaid(texts.takenOut);
+        setSaid(done);
         toLetters();
       } else {
         const no = {
@@ -367,7 +434,7 @@ function Whole(props: {
           failure: { kind: 'answer', status: 0, body: run },
           error: undefined,
         };
-        setNothing({ why: 'refused', no: no as No, title: texts.notTakenOut });
+        setNothing({ why: 'refused', no: no as No, title });
       }
       return undefined;
     });
@@ -401,7 +468,15 @@ function Whole(props: {
     );
   }
 
-  const failed = <NothingSent nothing={nothing} letters={letters} seen={seen} again={lookAgain} />;
+  const failed = (
+    <NothingSent
+      nothing={nothing}
+      letters={letters}
+      seen={seen}
+      isWaiting={isWaiting}
+      again={lookAgain}
+    />
+  );
 
   if (shows === 'outcome' && ended !== undefined) {
     const letter = [
@@ -446,6 +521,7 @@ function Whole(props: {
             onTakeOut={takeOut}
             isTakingOut={taking.saving}
             again={again.sending}
+            onChanged={hasFewer}
           />
         ) : (
           <RequestPane
@@ -528,6 +604,8 @@ function Whole(props: {
             details={person.details}
             list={list}
             plan={plan}
+            hasToTell={hasToTell}
+            isAtWork={isAtWork}
             onSend={() => {
               setNothing(undefined);
               setAsking({ what: 'send', list, allTheSame: false });
@@ -564,16 +642,26 @@ function Whole(props: {
             onMarks={setMarks}
             isAside={isAside.has(identityOf(letter))}
             onAside={
-              owner
+              // `StillWaits` has the button for one that could not be set aside.
+              owner && (letter.didNotWork !== 'set-aside' || isAside.has(identityOf(letter)))
                 ? () => {
                     if (isAside.has(identityOf(letter))) putAside(letter, false);
                     else setAsking({ what: 'aside', letter });
                   }
                 : undefined
             }
-          />
+          >
+            <StillWaits
+              person={line}
+              letter={letter}
+              isAside={isAside.has(identityOf(letter))}
+              setAside={setAside}
+              byHand={byHandNow}
+            />
+          </LetterPane>
         )}
       </Columns>
+      {setAside.question}
       {asking?.what === 'aside' ? (
         <Question
           title={texts.asideTitle(within(asking.letter))}
@@ -645,6 +733,9 @@ function TwiceQuestion(props: {
   const { asking, busy, onAnswer, onClose } = props;
   const letter = asking.letters[asking.at];
   if (letter === undefined) return null;
+  const isByHand = asking.list.letters.some(
+    (one) => partOf(one) === partOf(letter) && one.didNotWork === 'mark-sent',
+  );
   return (
     <Question
       title={texts.arriveTwice(within(letter))}
@@ -665,7 +756,8 @@ function TwiceQuestion(props: {
         <p>{texts.ofSeveral(asking.at + 1, asking.letters.length)}</p>
       )}
       <p>
-        <b>{texts.arriveTwiceText(letter.company)}</b>
+        <b>{(isByHand ? texts.arriveTwiceByHand : texts.arriveTwiceText)(letter.company)}</b>{' '}
+        {isByHand ? texts.ifYouSentIt : null}
       </p>
       <p>
         {texts.arriveTwiceNo} {texts.asideMeans[letter.kind](letter.company)}
@@ -678,10 +770,19 @@ function NothingSent(props: {
   readonly nothing: Nothing | undefined;
   readonly letters: readonly WaitingLetterAnswer[];
   readonly seen: ReadonlySet<string> | undefined;
+  /** The page looks by itself whether something is done. */
+  readonly isWaiting: boolean;
   readonly again: () => Promise<void>;
 }): ReactElement | null {
-  const { nothing, letters, seen, again } = props;
+  const { nothing, letters, seen, isWaiting, again } = props;
   if (nothing === undefined) return null;
+  if (nothing.why === 'refused' && nothing.no.error?.reason === 'still-telling') {
+    return (
+      <Note kind="error" title={nothing.title}>
+        <p>{isWaiting ? texts.stillNoting : texts.hasNoted}</p>
+      </Note>
+    );
+  }
   if (nothing.why === 'refused') return <Refused no={nothing.no} title={nothing.title} />;
   if (nothing.why === 'not-known') {
     return (
@@ -696,11 +797,19 @@ function NothingSent(props: {
   }
   const fresh = letters.filter((letter) => seen?.has(identityOf(letter)) === false);
   const [first] = fresh;
+  const undone = letters.filter(
+    (letter) => letter.didNotWork !== undefined && !nothing.undone.has(identityOf(letter)),
+  );
+  const [firstUndone] = undone;
   return (
     <Note kind="error" title={texts.changedTitle}>
       <p>
         {first === undefined
-          ? texts.changedElse
+          ? firstUndone === undefined
+            ? texts.changedElse
+            : undone.length === 1
+              ? texts.changedUndone(within(firstUndone))
+              : texts.changedSomeUndone(undone.length)
           : fresh.length === 1
             ? texts.changedOne(within(first))
             : texts.changedSome(fresh.length)}

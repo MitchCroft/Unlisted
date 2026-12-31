@@ -10,11 +10,10 @@ import {
 } from '@unlisted/core';
 import { titleOf } from '../dashboard/thing-rows.js';
 import { thingsToDo } from '../dashboard/things.js';
-import { asShown, nameOnly, partOf } from '../letters/letters.js';
+import { nameOnly, partOf } from '../letters/letters.js';
 import { Refused, type No } from '../letters/refused.js';
 import { isOwner, pageOf, WHAT_HAPPENED } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/planned.js';
-import { useFollow } from '../server/use-follow.js';
 import type { Again } from '../server/use-server.js';
 import { useSaving, useServer } from '../server/use-server.js';
 import { capital, longDay, moment, startOfDay, until } from '../time/dates.js';
@@ -24,10 +23,8 @@ import {
   Buttons,
   Card,
   Days,
-  Note,
   Outcome,
   PageTitle,
-  Question,
   Row,
   RowGroup,
   WithCode,
@@ -37,6 +34,7 @@ import {
 } from '../ui/index.js';
 import { endingOf, kindTexts, stillThere, within } from './plan.js';
 import { texts } from './texts.js';
+import { NotSetAside, useSetAside } from './use-set-aside.js';
 
 type Said = keyof typeof texts.noted;
 
@@ -132,6 +130,8 @@ export function OutcomePane(props: {
   readonly isTakingOut: boolean;
   /** Asks again what came of them, after somebody has said something. */
   readonly again: Again;
+  /** Letters were set aside, or that did not work. */
+  readonly onChanged: () => Promise<unknown>;
 }): ReactElement {
   const { person, ended, list, requests, now, onLetters, onAllTheSame } = props;
   const { open, setAside, stopped, toTell } = ended;
@@ -235,7 +235,7 @@ export function OutcomePane(props: {
         title={texts.askedMany(refusedWhenAsked.length)}
         text={texts.askedManyText}
         canSetAside={canAsk}
-        onChanged={props.again}
+        onChanged={props.onChanged}
       />
       <NotTaken
         personId={person.id}
@@ -247,7 +247,7 @@ export function OutcomePane(props: {
         }
         text={refused.length === 1 ? texts.refusedText : texts.refusedManyText}
         canSetAside={canAsk && refused.length > 1}
-        onChanged={props.again}
+        onChanged={props.onChanged}
         {...(refused.length === 1
           ? {
               more: (
@@ -495,90 +495,31 @@ function NotTaken(props: {
   readonly text: string;
   readonly canSetAside: boolean;
   readonly more?: ReactNode;
-  readonly onChanged: Again;
-}): ReactElement | null {
+  readonly onChanged: () => Promise<unknown>;
+}): ReactElement {
   const { personId, letters, title, text, canSetAside, more, onChanged } = props;
-  const server = useServer();
-  const follow = useFollow(personId);
-  const { saving, save } = useSaving();
-  const [asks, setAsks] = useState<readonly RefusedLetter[]>();
-  const [no, setNo] = useState<No>();
-  const [says, setSays] = useState<{ readonly isDone: boolean; readonly text: string }>();
-
-  const setAside = (those: readonly RefusedLetter[]) => {
-    save(async () => {
-      setNo(undefined);
-      setSays(undefined);
-      const params = { personId };
-      const body = { letters: those.map(asShown) };
-      const sent = await server.send(ROUTES.setAsideLetters, { params, body });
-      setAsks(undefined);
-      if (!sent.ok) {
-        setNo(sent);
-      } else {
-        const run = await follow(sent.answer);
-        const stayed = run?.needs?.reason === 'letters-stayed' ? run.needs.letters : [];
-        if (stayed.length > 0) {
-          const names = stayed.map(({ company }) => company).join(', ');
-          setSays({ isDone: false, text: texts.asideStayed(names) });
-        } else if (run?.state === 'done' && run.needs === undefined) {
-          setSays({ isDone: true, text: texts.asideAllDone });
-        } else {
-          setSays({ isDone: false, text: texts.tryLater });
-        }
-      }
-      await onChanged();
-      return undefined;
-    });
-  };
-
-  const outcome = (
-    <>
-      {no === undefined ? null : <Refused no={no} title={texts.asideNot} />}
-      {says?.isDone === false ? (
-        <Note kind="error" title={texts.asideNot}>
-          <p>{says.text}</p>
-        </Note>
-      ) : null}
-      <Outcome>{says?.isDone === true ? says.text : null}</Outcome>
-    </>
-  );
-  if (letters.length === 0) return outcome;
+  const { ask, last, question, saving } = useSetAside(personId, onChanged);
   return (
     <>
-      <Card title={title}>
-        <p>{text}</p>
-        {more}
-        {canSetAside ? (
-          <Button
-            disabled={saving}
-            onClick={() => {
-              setAsks(letters);
-            }}
-          >
-            {saving ? texts.settingAside : texts.asideAll(letters.length)}
-          </Button>
-        ) : null}
-      </Card>
-      {outcome}
-      {asks === undefined ? null : (
-        <Question
-          title={texts.asideAllTitle(asks.length)}
-          yes={texts.asideAllYes(asks.length)}
-          busy={saving}
-          onYes={() => {
-            setAside(asks);
-          }}
-          onClose={() => {
-            setAsks(undefined);
-          }}
-        >
-          {asks.map((letter) => (
-            <p key={partOf(letter)}>{texts.asideMeans[letter.kind](letter.company)}</p>
-          ))}
-          <p>{texts.asideAllText}</p>
-        </Question>
+      {letters.length === 0 ? null : (
+        <Card title={title}>
+          <p>{text}</p>
+          {more}
+          {canSetAside ? (
+            <Button
+              disabled={saving}
+              onClick={() => {
+                ask(letters);
+              }}
+            >
+              {saving ? texts.settingAside : texts.asideAll(letters.length)}
+            </Button>
+          ) : null}
+        </Card>
       )}
+      <NotSetAside last={last} title={texts.asideNot} />
+      <Outcome>{last?.result.is === 'done' ? texts.asideAllDone : null}</Outcome>
+      {question}
     </>
   );
 }

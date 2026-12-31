@@ -24,6 +24,8 @@ export function SendQuestion(props: {
   const { aside, companies, firstTime, goes, kinds, stay } = plan;
   const { displayName, details } = person;
   const again = stay.filter(({ wentAlready }) => wentAlready !== undefined);
+  const byHand = stay.filter(({ didNotWork }) => didNotWork === 'mark-sent');
+  const notAside = stay.filter(({ didNotWork }) => didNotWork === 'set-aside');
   const followUps = stay.filter(({ followUp }) => followUp !== undefined).length;
   const held = plan.today.heldBack + plan.today.followUpsHeldBack;
   return (
@@ -92,16 +94,35 @@ export function SendQuestion(props: {
                   ),
                 },
               ]),
-          ...(again.length === 0
+          ...(notAside.length === 0
+            ? []
+            : [
+                {
+                  name: texts.notAside,
+                  value: (
+                    <b>
+                      {notAside
+                        .slice(0, NAMED)
+                        .map(({ company }) => texts.goesAnyway(company))
+                        .join(' ')}
+                      {notAside.length > NAMED
+                        ? ` ${texts.moreNotAside(notAside.length - NAMED)}`
+                        : null}
+                    </b>
+                  ),
+                },
+              ]),
+          ...(again.length + byHand.length === 0
             ? []
             : [
                 {
                   name: texts.perhapsTwice,
-                  value: again
-                    .map(({ company, wentAlready }) =>
+                  value: [
+                    ...byHand.map(({ company }) => texts.sentByHand(company)),
+                    ...again.map(({ company, wentAlready }) =>
                       texts.twice(company, wentAlready?.at && longDay(wentAlready.at)),
-                    )
-                    .join(' '),
+                    ),
+                  ].join(' '),
                 },
               ]),
           { name: texts.noWayBack, value: texts.noWayBackText },

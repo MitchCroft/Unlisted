@@ -1,5 +1,5 @@
-import type { LetterName, PersonAnswer } from '@unlisted/core';
-import type { LetterKind } from './texts.js';
+import type { LetterName, PersonAnswer, WaitingLetterAnswer } from '@unlisted/core';
+import { texts, type DidNotWorkText, type LetterKind } from './texts.js';
 
 /** The kinds in the order of the list. The first letters come last, because there are the most of them. */
 export const KINDS: readonly LetterKind[] = [
@@ -39,3 +39,14 @@ export function toldBy(details: PersonAnswer['details']): readonly string[] {
 /** The place, as the letters say it. */
 export const placeOf = ({ city, region, country }: NonNullable<PersonAnswer['details']>): string =>
   [city, region, country].filter((part) => part !== undefined && part !== '').join(', ');
+
+/** What to say of a letter that somebody set aside or sent, and that still waits because it did not get done. */
+export function didNotWorkText({
+  didNotWork,
+}: Pick<WaitingLetterAnswer, 'didNotWork'>): DidNotWorkText | undefined {
+  // A newer server can have one that this page does not know.
+  const known: Readonly<Record<string, DidNotWorkText>> = texts.didNotWork;
+  return didNotWork === undefined || !Object.hasOwn(known, didNotWork)
+    ? undefined
+    : known[didNotWork];
+}

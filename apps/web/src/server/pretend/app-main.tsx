@@ -17,6 +17,9 @@ import { NOW, ZOE, nameOf, run, type PersonWorld } from './world.js';
  * reason why nothing goes on, such as `no-mailbox`.
  * `letters=700` gives her so many letters to check. `ends` names what a send ends with, as in `ENDS`, and
  * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone.
+ * With `undone`, the fourth letter was to be set aside and the fifth was sent by somebody, and that did not
+ * work. `acting` shows such work that goes on. `behind` has details that the letters do not have yet, and
+ * `behind=now` shows them being put in.
  * Loading the page again leads to the real app, because the address is that of a page then.
  */
 const asked = new URLSearchParams(window.location.search);
@@ -40,6 +43,25 @@ const going = asked.get('going');
 if (going !== null && zoe !== undefined) {
   const went = zoe.letters.slice(0, Number(going)).map(nameOf);
   zoe.sending = { state: 'running', id: 'send-1', went, of: zoe.letters.length };
+}
+if (asked.has('undone') && zoe !== undefined) {
+  const [aside, sent] = zoe.letters.slice(3, 5);
+  zoe.letters = zoe.letters.map((letter) =>
+    letter === aside
+      ? { ...letter, didNotWork: 'set-aside' }
+      : letter === sent
+        ? { ...letter, didNotWork: 'mark-sent' }
+        : letter,
+  );
+  zoe.mayArriveTwice = sent === undefined ? [] : [nameOf(sent)];
+}
+if (asked.has('acting') && zoe !== undefined) {
+  zoe.runs = [{ ...run('run-9', 'act'), state: 'running' }];
+}
+const behind = asked.get('behind');
+if (behind !== null && zoe !== undefined) {
+  zoe.folderBehind = true;
+  if (behind === 'now') zoe.runs = [{ ...run('run-9', 'update_profile'), state: 'running' }];
 }
 window.history.replaceState(null, '', asked.get('at') ?? '/');
 

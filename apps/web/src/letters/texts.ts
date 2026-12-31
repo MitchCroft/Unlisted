@@ -1,6 +1,34 @@
-import type { WaitingLetterAnswer } from '@unlisted/core';
+import type { LetterAction, Reason, WaitingLetterAnswer } from '@unlisted/core';
 
 export type LetterKind = WaitingLetterAnswer['kind'];
+
+type Known<R extends Reason> = R;
+/**
+ * No press about letters is refused for these, or the page asks something in place of saying why. The type
+ * check names every other reason that has no sentence in `refused`, also one that is new.
+ */
+type NotSaid = Known<
+  // They have a sentence with the time, or a question for each letter.
+  | 'wait'
+  | 'may-arrive-twice'
+  // Signing in
+  | 'wrong-login'
+  | 'passwords-off'
+  | 'wrong-code'
+  | 'nothing-to-set-up'
+  | 'page-out-of-date'
+  // People, their details and settings
+  | 'changed-since'
+  | 'already-added'
+  | 'confirm-place'
+  | 'confirm-more-companies'
+  | 'wording-changed'
+  | 'confirm-delete-replies'
+  | 'mail-provider-unsupported'
+  | 'no-channel-server'
+  | 'mail-server-unusable'
+  | 'set-up-not-finished'
+>;
 
 const letters = (count: number) => (count === 1 ? '1 letter' : `${String(count)} letters`);
 const forms = (count: number) => (count === 1 ? '1 form' : `${String(count)} forms`);
@@ -98,9 +126,26 @@ export const texts = {
   notNotedOther: 'Unlisted could not note it. Try again in a moment.',
   notKnownNoted: 'Unlisted does not know whether it is noted. If you press again, it counts once.',
   wentBefore: (when: string) =>
-    `The same text went to the same address on ${when}. If it goes again, they get it twice.`,
+    `The same text went to this company on ${when}. If it goes again, they can get it twice.`,
   wentBeforeNoDay:
-    'The same text went to the same address before. If it goes again, they get it twice.',
+    'The same text went to this company before. If it goes again, they can get it twice.',
+
+  // Somebody decided about it, that did not get done, and so it still waits
+  didNotWork: {
+    'set-aside': {
+      end: 'Not set aside',
+      title: 'It was not set aside',
+      text: () =>
+        'Somebody wanted to set this letter aside, and that did not work. So it still waits.',
+    },
+    'mark-sent': {
+      end: 'Not noted as sent',
+      title: 'It is not noted that this letter went',
+      text: (company) =>
+        `Somebody said that they sent this letter themselves, and that could not be noted. So it still waits. If it goes once more, ${company} can get it twice.`,
+    },
+  } satisfies Record<LetterAction, DidNotWorkText>,
+  doNotSend: 'Do not send it if it should not go. “Check and send” can set it aside.',
   onlyLook: 'You can look at everything, and change nothing.',
 
   // Why the server did not do it
@@ -110,7 +155,7 @@ export const texts = {
     'open-question':
       'Somebody has to say first whether an earlier letter went. “Check and send” asks about it.',
     'still-telling':
-      'Unlisted is still noting that an earlier letter went. Wait a moment, then try again.',
+      'Unlisted is still noting what became of a letter. Wait a moment, then try again.',
     'mailbox-not-ready':
       'The mailbox has not passed its test as it is saved now, or it needs another password.',
     'no-consent':
@@ -120,7 +165,7 @@ export const texts = {
       'Some of what is stored for these letters cannot be read. Ask your admin if it stays like this.',
     'letters-changed':
       'Something changed since this page was opened. What you see now is up to date.',
-  } as Readonly<Record<string, string>>,
+  } satisfies Record<Exclude<Reason, NotSaid>, string>,
   wait: (time: string) => `These were too many tries for now. Try again in ${time}.`,
 
   // The letters that went
@@ -154,6 +199,13 @@ export const texts = {
   damagedSentText: 'What is stored of it is damaged. Ask your admin.',
   what: 'the letters',
 } as const;
+
+export interface DidNotWorkText {
+  /** At the end of its row. */
+  readonly end: string;
+  readonly title: string;
+  readonly text: (company: string) => string;
+}
 
 export interface KindText {
   readonly one: string;

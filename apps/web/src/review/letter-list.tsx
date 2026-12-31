@@ -6,7 +6,7 @@ import type {
   WaitingLetterAnswer,
   WhyNotSend,
 } from '@unlisted/core';
-import { KINDS, partOf } from '../letters/letters.js';
+import { KINDS, didNotWorkText, partOf } from '../letters/letters.js';
 import { isOwner, pageOf } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/planned.js';
 import { AppLink, Button, Buttons, Note, Row, RowGroup } from '../ui/index.js';
@@ -29,6 +29,8 @@ export const LetterRows = memo(function LetterRows(props: {
   const says = (letter: WaitingLetterAnswer): string | undefined => {
     const identity = identityOf(letter);
     if (isAside.has(identity)) return texts.isAside;
+    const undone = didNotWorkText(letter);
+    if (undone !== undefined) return undone.end;
     if (seen !== undefined && !seen.has(identity)) return texts.isNew;
     if (letter.wentAlready !== undefined) return texts.wentBefore;
     return notTaken.has(identity) ? texts.notTaken : undefined;
@@ -55,7 +57,7 @@ export const LetterRows = memo(function LetterRows(props: {
                   compact
                   href={pageOf.letter(personId, part)}
                   title={letter.company}
-                  {...(end === undefined ? {} : { end })}
+                  {...endOf(end)}
                   out={isAside.has(identityOf(letter))}
                   current={part === open}
                 />
@@ -83,11 +85,14 @@ export function ByHandRows(props: {
           compact
           href={pageOf.letterByHand(props.personId, partOf(letter))}
           title={letter.company}
+          {...endOf(didNotWorkText(letter)?.end)}
         />
       ))}
     </RowGroup>
   );
 }
+
+const endOf = (end: string | undefined) => (end === undefined ? {} : { end });
 
 /** Below the list: what goes, and the button, or why nothing can go and the way to repair it. */
 export function SendFoot(props: {
@@ -95,12 +100,17 @@ export function SendFoot(props: {
   readonly details: PersonAnswer['details'];
   readonly list: LettersToCheck;
   readonly plan: Plan;
+  /** Somebody has said that letters went, and what came of them says how far that is. */
+  readonly hasToTell: boolean;
+  /** What is missing before a send is being done. Undefined while nobody knows. */
+  readonly isAtWork: boolean | undefined;
   readonly onSend: () => void;
   readonly onSee: () => void;
   readonly onTakeOut: () => void;
   readonly isTakingOut: boolean;
 }): ReactElement {
   const { person, details, list, plan, onSend, onSee, onTakeOut, isTakingOut } = props;
+  const { hasToTell, isAtWork } = props;
   const { aside, firstTime, goes, stay, today } = plan;
   const { id } = person;
   if (list.whyNotSend !== undefined) {
@@ -119,7 +129,7 @@ export function SendFoot(props: {
           {texts.sayWhat}
         </Button>
       ),
-      'still-telling': <Button onClick={onSee}>{texts.see}</Button>,
+      ...(hasToTell ? { 'still-telling': <Button onClick={onSee}>{texts.see}</Button> } : {}),
       'letters-on-their-way': <Button onClick={onSee}>{texts.see}</Button>,
       'no-mailbox': (
         <>
@@ -133,16 +143,34 @@ export function SendFoot(props: {
         </>
       ),
       'mailbox-not-ready': <LeadsTo personId={id} page={pageOf.mailbox} label={texts.toMailbox} />,
+      ...(isAtWork === false
+        ? {
+            'folder-behind': (
+              <Button look="main" onClick={onTakeOut}>
+                {isTakingOut ? texts.puttingThemIn : texts.putIn}
+              </Button>
+            ),
+          }
+        : {}),
       'not-chosen': (
         <Button look="main" onClick={onTakeOut}>
           {isTakingOut ? texts.takingOut : texts.takeOut}
         </Button>
       ),
     };
+    const more =
+      list.whyNotSend === 'still-telling' && !hasToTell
+        ? texts.looksAgain
+        : list.whyNotSend === 'folder-behind' && isAtWork !== undefined
+          ? isAtWork
+            ? texts.puttingIn
+            : texts.putInText
+          : undefined;
     const way = isOwner(person) ? ways[list.whyNotSend] : undefined;
     return (
       <>
         <strong>{why}</strong>
+        {more === undefined ? null : <p>{more}</p>}
         {way === undefined ? null : <Buttons>{way}</Buttons>}
       </>
     );

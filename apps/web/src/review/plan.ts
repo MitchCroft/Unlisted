@@ -55,7 +55,10 @@ export function planOf(list: LettersToCheck, isAside: ReadonlySet<string>): Plan
     })).filter(({ count }) => count > 0),
     firstTime: Math.min(
       first.length,
-      stay.filter((letter) => isFirst(letter) && letter.wentAlready === undefined).length,
+      stay.filter(
+        (letter) =>
+          isFirst(letter) && letter.wentAlready === undefined && letter.didNotWork !== 'mark-sent',
+      ).length,
     ),
     today,
   };

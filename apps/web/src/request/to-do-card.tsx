@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import type { PersonLine, RequestAnswer } from '@unlisted/core';
 import { ByHandSteps } from '../letters/by-hand-steps.js';
+import { didNotWorkText } from '../letters/letters.js';
 import { isOwner, pageOf } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/planned.js';
 import { Card, Facts, Section, SmallText } from '../ui/index.js';
@@ -37,7 +38,8 @@ export function ToDoCard(props: {
       const [letter] = waiting;
       return card(
         texts.letterReady[letter?.kind ?? 'other'],
-        letter?.wentAlready === undefined ? texts.letterText : texts.wentAlready,
+        (letter && didNotWorkText(letter)?.text(letter.company)) ??
+          (letter?.wentAlready === undefined ? texts.letterText : texts.wentAlready),
         send(texts.checkIt, pageOf.letters),
       );
     }

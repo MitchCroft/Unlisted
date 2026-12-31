@@ -26,11 +26,14 @@ function whyNotSend(of: PersonWorld): WhyNotSend | undefined {
   if (!person.hasConsent) return 'no-consent';
   if (sending.state === 'ended' && sending.open.length > 0) return 'open-question';
   if (sending.state === 'ended' && sending.toTell.length > 0) return 'still-telling';
+  if (of.runs.some(({ kind, state }) => kind === 'act' && isOpen(state))) return 'still-telling';
   if (mailbox.state === 'none') return 'no-mailbox';
   if (mailbox.test.state !== 'passed') return 'mailbox-not-ready';
   if (of.folderBehind === true) return 'folder-behind';
   return foundNotChosen(of) ? 'not-chosen' : undefined;
 }
+
+const isOpen = (state: RunAnswer['state']): boolean => state === 'queued' || state === 'running';
 
 const foundNotChosen = ({ notChosen = [], sending }: PersonWorld): boolean =>
   notChosen.length > 0 && sending.state === 'ended' && sending.stopped?.why === 'not-chosen';
@@ -53,6 +56,32 @@ function start(world: World, of: PersonWorld, kind: RunAnswer['kind']): RunAnswe
   const started = run(world.newId('run'), kind);
   of.runs = [started, ...of.runs];
   return started;
+}
+
+/** Starts something that can fail and can take long. Only when it is over, what it did or did not do is there. */
+function work(
+  world: World,
+  of: PersonWorld,
+  kind: RunAnswer['kind'],
+  { done, failed }: { readonly done: () => void; readonly failed: () => void },
+): RunAnswer {
+  const begun: RunAnswer = { ...run(world.newId('run'), kind), state: 'running' };
+  of.runs = [begun, ...of.runs];
+  const finish = (): RunAnswer => {
+    const isDone = of.cannotAct !== true;
+    (isDone ? done : failed)();
+    const over: RunAnswer = { ...begun, state: isDone ? 'done' : 'failed' };
+    of.runs = of.runs.map((one) => (one.id === begun.id ? over : one));
+    return over;
+  };
+  if (of.takesLong !== true) return finish();
+  const others = of.finishWork;
+  of.finishWork = () => {
+    others?.();
+    finish();
+    of.finishWork = undefined;
+  };
+  return begun;
 }
 
 /** Those of the waiting letters that were on the screen, exactly as they were there. */
@@ -79,7 +108,13 @@ function notDone(
   letters: readonly LetterName[],
   didNotWork: 'set-aside' | 'mark-sent',
 ): void {
-  of.letters = of.letters.map((one) => (isAmong(letters, one) ? { ...one, didNotWork } : one));
+  // That somebody sent it needs an answer before it goes, so that stays.
+  const now = (waiting: PersonWorld['letters']) =>
+    waiting.map((one) =>
+      isAmong(letters, one) && one.didNotWork !== 'mark-sent' ? { ...one, didNotWork } : one,
+    );
+  of.letters = now(of.letters);
+  of.requests = of.requests.map((one) => ({ ...one, waiting: now(one.waiting) }));
   of.listVersion += 1;
 }
 
@@ -195,8 +230,7 @@ export const requestAnswers: Answers<
     if (of.sending.state === 'running') return of.sending;
     const why = whyNotSend(of);
     if (why === 'only-the-owner') throw refuse(why, 403);
-    if (why === 'no-consent' || why === 'open-question' || why === 'still-telling')
-      throw refuse(why);
+    if (why === 'no-consent') throw refuse(why);
     const named = [...body.letters, ...body.setAside];
     const list = of.letters.filter(({ byHandOnly }) => !byHandOnly);
     const isSame =
@@ -207,7 +241,8 @@ export const requestAnswers: Answers<
       shownLetters(of, named).every(({ byHandOnly }) => !byHandOnly) &&
       named.length === list.length;
     if (!isSame) throw refuse('letters-changed');
-    if (why === 'mailbox-not-ready') throw refuse(why);
+    if (why === 'mailbox-not-ready' || why === 'open-question' || why === 'still-telling')
+      throw refuse(why);
     if (body.letters.length === 0) throw refuse('nothing-to-send');
     const again = list.filter((letter) => {
       const asked = body.letters.find((one) => sameLetter(one, letter));
@@ -220,7 +255,9 @@ export const requestAnswers: Answers<
     const isIn = (names: readonly LetterName[]) =>
       list.filter((letter) => names.some((one) => sameLetter(one, letter))).map(nameOf);
     const [went, setAside] = [isIn(body.letters), isIn(body.setAside)];
-    if (went.some((letter) => isAmong(of.notChosen, letter))) {
+    if (of.folderBehind === true) {
+      ended.set(of, { went: [], setAside: [], stopped: FOLDER_BEHIND });
+    } else if (went.some((letter) => isAmong(of.notChosen, letter))) {
       ended.set(of, { went: [], setAside: [], stopped: NOT_CHOSEN });
     } else if (of.sendEnds !== undefined) {
       const approved = list
@@ -319,30 +356,40 @@ export const requestAnswers: Answers<
 
   setAsideLetters: ({ world, of, asks: { body } }) => {
     const letters = shownLetters(of, body.letters);
-    if (of.cannotAct === true) notDone(of, letters, 'set-aside');
-    else takeOut(of, letters);
-    return start(world, of, 'act');
+    return work(world, of, 'act', {
+      done: () => {
+        takeOut(of, letters);
+      },
+      failed: () => {
+        notDone(of, letters, 'set-aside');
+      },
+    });
   },
 
   markLetterSent: ({ world, of, asks: { body } }) => {
     const [letter] = shownLetters(of, [body]);
     if (letter === undefined) throw refuse('letters-changed');
-    if (of.cannotAct === true) {
-      notDone(of, [letter], 'mark-sent');
-      of.mayArriveTwice = [...(of.mayArriveTwice ?? []), nameOf(letter)];
-      return start(world, of, 'act');
-    }
-    takeOut(of, [body]);
-    of.sent = [{ ...sentLine(letter), how: 'not-by-the-app', to: undefined }, ...of.sent];
-    return start(world, of, 'act');
+    return work(world, of, 'act', {
+      done: () => {
+        takeOut(of, [body]);
+        of.sent = [{ ...sentLine(letter), how: 'not-by-the-app', to: undefined }, ...of.sent];
+      },
+      failed: () => {
+        notDone(of, [letter], 'mark-sent');
+        of.mayArriveTwice = [...(of.mayArriveTwice ?? []), nameOf(letter)];
+      },
+    });
   },
 
-  takeOutNotChosen: ({ world, of }) => {
-    takeOut(of, of.notChosen ?? []);
-    of.notChosen = [];
-    of.folderBehind = false;
-    return start(world, of, 'prepare');
-  },
+  takeOutNotChosen: ({ world, of }) =>
+    work(world, of, 'prepare', {
+      done: () => {
+        takeOut(of, of.notChosen ?? []);
+        of.notChosen = [];
+        of.folderBehind = false;
+      },
+      failed: () => undefined,
+    }),
 
   sentLetters: ({ of, asks: { query } }) => ({
     sent: of.sent.filter(({ company }) => contains(company, query?.search)),
@@ -403,6 +450,11 @@ export const requestAnswers: Answers<
   },
 };
 
+const FOLDER_BEHIND = {
+  why: 'folder-behind',
+  problemCode: undefined,
+  letter: undefined,
+} as const;
 const NOT_CHOSEN = { why: 'not-chosen', problemCode: undefined, letter: undefined } as const;
 
 const sentLine = (letter: PersonWorld['letters'][number]): SentLine => {

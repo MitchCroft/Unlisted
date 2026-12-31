@@ -16,7 +16,7 @@ import {
   useNarrow,
 } from '../ui/index.js';
 import { ByHandSteps } from './by-hand-steps.js';
-import { partOf } from './letters.js';
+import { didNotWorkText, partOf } from './letters.js';
 import { texts } from './texts.js';
 
 /** The letters that somebody sends from their own mail, and the steps for one of them. */
@@ -45,7 +45,7 @@ export function LettersByHand(props: {
         compact
         href={pageOf.letterByHand(personId, partOf(one))}
         title={one.company}
-        end={texts.kind[one.kind].one}
+        end={didNotWorkText(one)?.end ?? texts.kind[one.kind].one}
         current={one === letter}
       />
     ));

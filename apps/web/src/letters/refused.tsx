@@ -6,6 +6,12 @@ import { texts } from './texts.js';
 
 export type No = Extract<Sent<unknown>, { ok: false }>;
 
+/** Undefined for a reason that no press about letters should get. `NotSaid` has them. */
+function sentenceFor(reason: string): string | undefined {
+  const known: Readonly<Record<string, string>> = texts.refused;
+  return Object.hasOwn(known, reason) ? known[reason] : undefined;
+}
+
 /** Why the server did not do something with letters. `title` says what did not happen. */
 export function Refused(props: { readonly no: No; readonly title: string }): ReactElement {
   const { no, title } = props;
@@ -17,7 +23,7 @@ export function Refused(props: { readonly no: No; readonly title: string }): Rea
         ? texts.wait(minutesOf(undefined))
         : error?.reason === undefined
           ? undefined
-          : texts.refused[error.reason];
+          : sentenceFor(error.reason);
   if (says === undefined) return <Problem failure={no.failure} title={title} />;
   return (
     <Note kind="error" title={title}>
