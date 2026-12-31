@@ -3,6 +3,7 @@ import type {
   ChannelAnswer,
   ConsentAnswer,
   LetterName,
+  LettersToCheck,
   MailboxAnswer,
   MessageAnswer,
   NamedLetter,
@@ -10,15 +11,18 @@ import type {
   PersonAnswer,
   PlaceAnswer,
   PlacesAnswer,
+  RefusedLetter,
   ReplyAnswer,
   RequestAnswer,
   RequestLine,
   RunAnswer,
   Sending,
+  SendingEnded,
   SentLine,
   StatusView,
   WaitingLetterAnswer,
   WhatToDo,
+  WhyNotSend,
 } from '@unlisted/core';
 
 /** Everybody and everything here is made up. */
@@ -46,6 +50,14 @@ export interface PersonWorld {
   mayArriveTwice?: readonly LetterName[];
   /** It does not work to tell the removal tool what went. */
   cannotBeTold?: boolean;
+  /** Why nothing can be sent, where that does not follow from the rest. */
+  whyNotSend?: WhyNotSend;
+  /** Letters that wait and cannot be read. */
+  damagedLetters?: number;
+  /** What is left of the day. Left out, there is room for 50. */
+  today?: LettersToCheck['today'];
+  /** What the next send ends with, from the letters that were approved. Left out, all of them go. */
+  sendEnds?: (letters: readonly RefusedLetter[]) => Partial<SendingEnded>;
   sending: Sending;
   sent: readonly SentLine[];
   requests: readonly RequestAnswer[];

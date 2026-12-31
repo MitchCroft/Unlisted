@@ -201,19 +201,32 @@ export interface ColumnsProps {
     /** On a phone: whether somebody opened it. A computer always shows it. */
     readonly open: boolean;
   };
+  /**
+   * Stays below the list while that is scrolled, such as the button for all of it. Give `null` where the page
+   * can have one and has none now, so that the list stays the same and keeps the focus.
+   */
+  readonly foot?: ReactNode;
   /** What the pane shows. */
   readonly children?: ReactNode;
 }
 
 /** The content of a page: a list, and what is open beside it. A phone shows one of the two. */
-export function Columns({ list, width = 'normal', pane, children }: ColumnsProps): ReactElement {
+export function Columns(props: ColumnsProps): ReactElement {
+  const { list, width = 'normal', pane, foot, children } = props;
   const narrow = useNarrow();
   const alone = narrow && pane?.open === true;
   return (
     <div className={`ui-columns ui-columns-${pane === undefined ? 'one' : width}`}>
-      <div className="ui-list" hidden={alone}>
-        {list}
-      </div>
+      {foot === undefined ? (
+        <div className="ui-list" hidden={alone}>
+          {list}
+        </div>
+      ) : (
+        <div className="ui-list-side" hidden={alone}>
+          <div className="ui-list">{list}</div>
+          {foot === null ? null : <div className="ui-list-foot">{foot}</div>}
+        </div>
+      )}
       {pane === undefined ? null : (
         <section className="ui-pane" aria-label={pane.name} hidden={narrow && !pane.open}>
           <p className="ui-back">

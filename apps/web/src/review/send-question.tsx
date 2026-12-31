@@ -1,0 +1,124 @@
+import type { ReactElement } from 'react';
+import type { LettersToCheck, PersonAnswer } from '@unlisted/core';
+import { placeOf } from '../letters/letters.js';
+import { longDay } from '../time/dates.js';
+import { Before, Question } from '../ui/index.js';
+import { kindsInWords, type Plan } from './plan.js';
+import { texts } from './texts.js';
+
+/** So many are named one by one. */
+const NAMED = 5;
+
+/** The last question before letters go: how many, to whom, what that tells, and that nobody can stop it. */
+export function SendQuestion(props: {
+  readonly plan: Plan;
+  readonly today: LettersToCheck['today'];
+  readonly person: PersonAnswer;
+  /** Without asking the mail server first. */
+  readonly allTheSame: boolean;
+  readonly busy: boolean;
+  readonly onYes: () => void;
+  readonly onClose: () => void;
+}): ReactElement {
+  const { plan, today, person, allTheSame, busy, onYes, onClose } = props;
+  const { aside, companies, firstTime, goes, kinds, stay } = plan;
+  const { displayName, details } = person;
+  const again = stay.filter(({ wentAlready }) => wentAlready !== undefined);
+  const followUps = stay.filter(({ followUp }) => followUp !== undefined).length;
+  const held = plan.today.heldBack + plan.today.followUpsHeldBack;
+  return (
+    <Question
+      wide
+      big
+      title={
+        allTheSame ? texts.allTheSameTitle : texts.sendTitle(goes, details?.name ?? displayName)
+      }
+      yes={texts.yesSend(goes, companies)}
+      onYes={onYes}
+      busy={busy}
+      onClose={onClose}
+    >
+      <Before
+        rows={[
+          {
+            name: texts.whatGoes,
+            value: texts.goes(kindsInWords(kinds), companies, details?.email ?? ''),
+          },
+          ...(allTheSame
+            ? [
+                {
+                  name: texts.cost,
+                  value: (
+                    <>
+                      <b>{texts.costAll(followUps, stay.length > followUps)}</b> {texts.costFirst}{' '}
+                      {texts.onlyNow}
+                    </>
+                  ),
+                },
+              ]
+            : []),
+          ...(held === 0
+            ? []
+            : [{ name: texts.waits, value: <HeldBack plan={plan} limit={today.limit} /> }]),
+          ...(firstTime === 0 || details === undefined
+            ? []
+            : [
+                {
+                  name: texts.whoLearns,
+                  value: (
+                    <>
+                      <b>{texts.firstTime(firstTime)}</b> {texts.firstTimeMore}
+                      <span>
+                        <mark>{details.name}</mark> <mark>{details.email}</mark>{' '}
+                        <mark>{placeOf(details)}</mark>
+                      </span>
+                    </>
+                  ),
+                },
+              ]),
+          ...(aside.length === 0
+            ? []
+            : [
+                {
+                  name: texts.whatAside,
+                  value: (
+                    <b>
+                      {aside
+                        .slice(0, NAMED)
+                        .map(({ kind, company }) => texts.asideShort[kind](company))
+                        .join(' ')}
+                      {aside.length > NAMED ? ` ${texts.moreAside(aside.length - NAMED)}` : null}
+                    </b>
+                  ),
+                },
+              ]),
+          ...(again.length === 0
+            ? []
+            : [
+                {
+                  name: texts.perhapsTwice,
+                  value: again
+                    .map(({ company, wentAlready }) =>
+                      texts.twice(company, wentAlready?.at && longDay(wentAlready.at)),
+                    )
+                    .join(' '),
+                },
+              ]),
+          { name: texts.noWayBack, value: texts.noWayBackText },
+        ]}
+      />
+    </Question>
+  );
+}
+
+/** What does not go today, and when it can. */
+export function HeldBack(props: { readonly plan: Plan; readonly limit: number }): ReactElement {
+  const { plan, limit } = props;
+  const { followUpsHeldBack, heldBack } = plan.today;
+  return (
+    <>
+      {plan.goes === 0 ? texts.noneToday(limit) : texts.heldBack(plan.goes, heldBack, limit)}
+      {followUpsHeldBack === 0 ? null : ` ${texts.followUpsHeldBack(followUpsHeldBack)}`}
+    </>
+  );
+}

@@ -22,6 +22,7 @@ const bucketOf = ({ status }: PersonWorld['requests'][number]): Bucket | 'unknow
 function whyNotSend(of: PersonWorld): WhyNotSend | undefined {
   const { mailbox, person, sending } = of;
   if (person.mayDo !== 'everything') return 'only-the-owner';
+  if (of.whyNotSend !== undefined) return of.whyNotSend;
   if (!person.hasConsent) return 'no-consent';
   if (sending.state === 'ended' && sending.open.length > 0) return 'open-question';
   if (sending.state === 'ended' && sending.toTell.length > 0) return 'still-telling';
@@ -174,9 +175,9 @@ export const requestAnswers: Answers<
     hasLetters: of.person.hasLetters,
     consent: consentOf(of),
     mailbox: mailboxOf(of),
-    today: { limit: 50, left: 50, isOneMoreUsed: false },
+    today: of.today ?? { limit: 50, left: 50, isOneMoreUsed: false },
     whyNotSend: whyNotSend(of),
-    damaged: 0,
+    damaged: of.damagedLetters ?? 0,
   }),
 
   sendLetters: ({ world, of, asks: { body } }) => {
@@ -211,6 +212,15 @@ export const requestAnswers: Answers<
     const [went, setAside] = [isIn(body.letters), isIn(body.setAside)];
     if (went.some((letter) => isAmong(of.notChosen, letter))) {
       ended.set(of, { went: [], setAside: [], stopped: NOT_CHOSEN });
+    } else if (of.sendEnds !== undefined) {
+      const approved = list
+        .filter((one) => isAmong(went, one))
+        .map((one) => ({ ...nameOf(one), fingerprint: one.fingerprint }));
+      const result = { went: [], setAside, stopped: undefined, ...of.sendEnds(approved) };
+      const gone = [...result.went, ...result.setAside, ...(result.notDelivered ?? [])];
+      of.sent = [...list.filter((one) => isAmong(result.went, one)).map(sentLine), ...of.sent];
+      takeOut(of, gone);
+      ended.set(of, result);
     } else {
       of.sent = [...list.filter((one) => isAmong(went, one)).map(sentLine), ...of.sent];
       takeOut(of, named);
@@ -228,7 +238,6 @@ export const requestAnswers: Answers<
         state: 'ended',
         id: of.sending.id,
         at: NOW,
-        ...result,
         notDelivered: [],
         doubtful: [],
         refused: [],
@@ -238,6 +247,7 @@ export const requestAnswers: Answers<
         toTell: [],
         canCloseAnyway: false,
         mayHaveGone: 'none',
+        ...result,
       };
     } else if (of.sending.state === 'ended' && of.sending.toTell.length > 0) {
       const { toTell, went } = of.sending;
@@ -255,6 +265,12 @@ export const requestAnswers: Answers<
     if (of.sending.state !== 'ended' || of.sending.id !== sendId) throw refuse('letters-changed');
     const { open, stillWait, toTell } = of.sending;
     const isNamed = (letter: LetterName) => isAmong(body.letters, letter);
+    // Said once more about one that the removal tool still has to be told of, it is only tried again.
+    if ((said === 'went' || said === 'count-as-sent') && toTell.some(isNamed)) {
+      start(world, of, 'act');
+      of.sending = { ...of.sending, canCloseAnyway: false };
+      return of.sending;
+    }
     const about = said === 'close-anyway' ? toTell.filter(isNamed) : open.filter(isNamed);
     const isAnswer =
       !(said === 'send-again' || said === 'count-as-sent') ||
@@ -379,9 +395,5 @@ const sentLine = (letter: PersonWorld['letters'][number]): SentLine => {
 /** What a send that is on will have done. */
 const ended = new WeakMap<
   PersonWorld,
-  {
-    readonly went: readonly ReturnType<typeof nameOf>[];
-    readonly setAside: readonly ReturnType<typeof nameOf>[];
-    readonly stopped: SendingEnded['stopped'];
-  }
+  Partial<SendingEnded> & Pick<SendingEnded, 'went' | 'setAside' | 'stopped'>
 >();

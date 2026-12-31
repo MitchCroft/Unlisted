@@ -1,0 +1,67 @@
+import type { ReactElement } from 'react';
+import type { NamedLetter, Sending } from '@unlisted/core';
+import { partOf } from '../letters/letters.js';
+import { pageOf } from '../navigation/people.js';
+import { AppLink, Buttons, PageTitle, Progress, Row, Rows, SmallText, Words } from '../ui/index.js';
+import { texts } from './texts.js';
+
+type OnItsWay = Extract<Sending, { state: 'waiting' | 'running' }>;
+
+/** While they go: how many have gone. Of the others nobody knows yet, so the page says no more. */
+export function GoingList(props: {
+  readonly now: OnItsWay;
+  /** What this page has sent. Undefined when it was opened later: then only those that went are known. */
+  readonly approved: readonly NamedLetter[] | undefined;
+  readonly hasNoConnection: boolean;
+}): ReactElement {
+  const { now, approved, hasNoConnection } = props;
+  const gone = new Set(now.went.map(partOf));
+  const others = (approved ?? []).filter((letter) => !gone.has(partOf(letter)));
+  return (
+    <>
+      <PageTitle>{texts.sending(now.of)}</PageTitle>
+      <Progress label={texts.progress} done={now.went.length} of={now.of} />
+      <p role="status">{texts.haveGone(now.went.length, now.of)}</p>
+      {hasNoConnection ? <SmallText>{texts.noConnection}</SmallText> : null}
+      <Rows name={texts.each}>
+        {now.went.map((letter) => (
+          <Row
+            key={partOf(letter)}
+            compact
+            title={letter.company}
+            endIcon="check"
+            end={texts.went}
+          />
+        ))}
+        {others.map((letter) => (
+          <Row key={partOf(letter)} compact title={letter.company} quiet end={texts.notYet} />
+        ))}
+      </Rows>
+    </>
+  );
+}
+
+/** One letter takes about this long. */
+const SECONDS = 2;
+
+export function GoingPane(props: {
+  readonly personId: string;
+  readonly now: OnItsWay;
+}): ReactElement {
+  const { personId, now } = props;
+  const left = Math.max(1, now.of - now.went.length) * SECONDS;
+  return (
+    <>
+      <PageTitle lead={texts.takes(left)}>{texts.leave}</PageTitle>
+      <Words>
+        <p>{texts.goOn}</p>
+        <p>{texts.ifWrong}</p>
+      </Words>
+      <Buttons>
+        <AppLink href={pageOf.overview(personId)} className="ui-button">
+          {texts.toOverview}
+        </AppLink>
+      </Buttons>
+    </>
+  );
+}
