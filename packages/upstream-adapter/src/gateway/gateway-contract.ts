@@ -7,12 +7,15 @@ import type {
   WaitingLetter,
 } from '@unlisted/core';
 import { describeChosenCompaniesContract } from './chosen-companies-contract.js';
-import { describeDecisionsContract } from './decisions-contract.js';
+import {
+  describeDecisionsContract,
+  describeFormsAndRepliesContract,
+} from './decisions-contract.js';
 import { describeFolderContract } from './folder-contract.js';
 import { describePrepareContract } from './prepare-contract.js';
 import { describeReadRecordContract } from './read-record-contract.js';
 import { describeReadRepliesContract } from './read-replies-contract.js';
-import { describeSendContract } from './send-contract.js';
+import { describeSendContract, describeStoppedSendContract } from './send-contract.js';
 import { describeSetProfileContract } from './set-profile-contract.js';
 
 /** One gateway, and what the suite needs to do behind its back. */
@@ -105,8 +108,11 @@ export type CreateGatewayHarness = (
  */
 export const GATEWAY_CONTRACT = {
   record: [describeFolderContract, describeSetProfileContract, describeReadRecordContract],
-  prepare: [describePrepareContract, describeChosenCompaniesContract],
+  prepare: [describePrepareContract],
+  companies: [describeChosenCompaniesContract],
   decisions: [describeDecisionsContract],
+  forms: [describeFormsAndRepliesContract],
+  'stopped-send': [describeStoppedSendContract],
   mail: [describeSendContract, describeReadRepliesContract],
 } as const satisfies Record<string, readonly ((create: CreateGatewayHarness) => void)[]>;
 
