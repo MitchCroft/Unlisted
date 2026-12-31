@@ -16,6 +16,7 @@ const CODES: Readonly<Record<MailProblem, ProblemCode>> = {
   'addresses-refused': 'MAILBOX-07',
   'address-not-supported': 'MAILBOX-08',
   'sender-not-checked': 'MAILBOX-09',
+  'server-not-usable': 'MAILBOX-10',
   'disk-full': 'DISK-01',
   'record-put-back': 'RECORD-01',
   busy: 'APP-01',

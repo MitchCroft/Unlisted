@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import {
   asPersonId,
+  Secret,
   type MailboxLogin,
   type SendOptions,
   type UpstreamGateway,
@@ -20,6 +21,7 @@ import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { ANOTHER_NAME, reachableAtAnotherName } from './another-name.test-helper.js';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 
 // The check has to ask a mail server what the pinned release will ask it, and to read the answer as that
 // does. When a test here fails for a new release, see docs/upstream/versioning.md.
@@ -50,6 +52,7 @@ describe
       async function personWith({ onTestFinished }: TestContext): Promise<{
         readonly zoe: Person;
         readonly gateway: UpstreamGateway;
+        readonly logger: RecordingLogger;
       }> {
         const zoe = await Person.create(upstream, onTestFinished, { brokers: [ALPHA] });
         await zoe.writeLetters();
@@ -61,11 +64,12 @@ describe
           runs: new RecordingRuns(),
           logger,
           mailCertificates: zoe.certificates,
+          mailServers: mailServersOnLoopback(),
           mailCheck: upstream.mailCheck(zoe.certificates),
           people: peopleWhoAgreed(person),
           timers: new FakeTimers(),
         });
-        return { zoe, gateway };
+        return { zoe, gateway, logger };
       }
 
       const sendAll = async (
@@ -149,6 +153,27 @@ print(json.dumps({'differ': differ, 'seen': len(seen)}))
         expect(told).toEqual({ differ: [], seen: 3 });
       });
 
+      // It waits a minute for each answer, which is too long for a test, so the connection is made up.
+      it('takes a server that is silent during the sign-in for slow, and not for one that hangs up', async () => {
+        const told = await upstream.ask(`
+import json, smtplib, types
+from unittest import mock
+check = types.ModuleType('check')
+exec(${JSON.stringify(SCRIPT)}, check.__dict__)
+kinds = []
+for heard in (TimeoutError('timed out'), [b'']):
+    server = smtplib.SMTP()
+    server.sock = mock.Mock()
+    server.file = mock.Mock(readline=mock.Mock(side_effect=heard))
+    try:
+        server.docmd('AUTH', 'PLAIN marker')
+    except smtplib.SMTPServerDisconnected as error:
+        kinds.append(check.failure_of(error, 'login')['kind'])
+print(json.dumps({'kinds': kinds}))
+`);
+        expect(told).toEqual({ kinds: ['slow', 'lost'] });
+      });
+
       it.for(['starttls', 'ssl'] as const)(
         'both refuse a server with a trusted certificate for another name, and give it no password, with %s',
         async (security, test) => {
@@ -174,6 +199,29 @@ print(json.dumps({'differ': differ, 'seen': len(seen)}))
         },
       );
 
+      it.for([
+        [1, 'server-unreachable', 'MAILBOX-03', 'most likely because of a wrong password'],
+        [2, 'wrong-password', 'MAILBOX-02', 'refused the login'],
+      ] as const)(
+        'end a send with a wrong password at a server that hangs up at the login number %i, and every letter waits',
+        async ([hangUpAtLogin, stopped, problemCode, words], test) => {
+          const { zoe, gateway, logger } = await personWith(test);
+          await zoe.replaceSmtp({ hangUpAtLogin });
+          const { waiting } = await gateway.readRecord(person);
+          const marker = 'synthetic-marker-wrong-password';
+          const mailbox = { ...zoe.mailbox, password: new Secret(marker) };
+          const result = await sendAll(gateway, mailbox);
+          expect(result).toMatchObject({ sent: [], bounced: [], stopped, mayHaveGone: 'none' });
+          expect((await gateway.readRecord(person)).waiting).toEqual(waiting);
+          // Upstream was not started, so the password was tried no more often than that.
+          expect(zoe.smtp.talk.filter((line) => /^auth/i.test(line))).toHaveLength(hangUpAtLogin);
+          const entries = JSON.stringify(logger.entries);
+          expect(entries).toContain(words);
+          expect(entries).toContain(problemCode);
+          expect(entries + JSON.stringify(result)).not.toContain(marker);
+        },
+      );
+
       it('both refuse the server that takes no passwords, without a connection', async (test) => {
         const { zoe, gateway } = await personWith(test);
         const { settings, password } = zoe.mailbox;
@@ -182,7 +230,7 @@ import json
 from fuck_data_brokers import mailsettings
 print(json.dumps(mailsettings.FREE_MAIL['outlook.com']))
 `);
-        const sending = { ...settings.sending, host: String(outlook) };
+        const sending = { ...settings.sending, host: String(outlook), port: 587 };
         const mailbox = { settings: { ...settings, sending }, password };
         const refused = { sent: [], stopped: 'server-unreachable', mayHaveGone: 'none' };
         const reasons: unknown[] = [];

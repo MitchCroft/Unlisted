@@ -134,7 +134,7 @@ Other commands in current code: `update` (checks PyPI for a newer version), `pas
 ### Unverified
 
 - Gmail and Microsoft OAuth sending and reading, and the access-token variables. Both need an app registration of the person’s own, and neither was exercised.
-- Gmail with an app password: sending limits for a new account, and whether Gmail accepts the per-broker From address that `alias_domain` produces. Gmail may rewrite or refuse a From address that is not an alias on the account; this is an expectation, not a test. The owner's check is issue #117.
+- Gmail with an app password: how many letters a new account may send, and whether Gmail accepts the per-broker From address that `alias_domain` produces. Gmail may rewrite or refuse a From address that is not an alias on the account; this is an expectation, not a test. The rest works, as the owner's check showed ([findings](research/upstream-findings.md#gmail-with-an-app-password)). An address for each company is [#434](https://github.com/MitchCroft/Unlisted/issues/434).
 - What the file lock does on a particular network drive. On a drive without locks upstream goes on without one (tested), and a bind mount is safe.
 - Whether state written by a future upstream version loads in the pinned version (only older states were tried), and whether upstream will ever add a state version field.
 
@@ -162,10 +162,10 @@ The web app never runs upstream. It writes a job to the database, the worker pic
 ### Component rules
 
 1. **Web app:** serves the UI and API, handles login through auth plug-ins, enforces the central access check, and queues jobs. It holds no upstream knowledge.
-2. **Worker:** runs the scheduler and the job queue, takes the per-person lock, calls the adapter, turns state changes into events, and sends them through notify plug-ins.
+2. **Worker:** runs the scheduler and the job queue, takes the per-person lock, calls the adapter, turns state changes into events, and sends them to the message centre and through notify plug-ins.
 3. **Adapter:** the single module that knows upstream's commands, environment variables and `state.json` shape. It builds each job's environment from the person's decrypted mail settings, runs upstream, reads the result, updates the read model and reports what changed.
 4. **Upstream:** installed unmodified at a pinned version. It runs only as a short-lived subprocess with a scrubbed environment and the person's own folder as `FDB_HOME`.
-5. **Provider plug-ins:** registered by name, each with a settings schema and a `test()` action. Auth plug-ins turn a login into an external identity. Mail plug-ins prepare transport settings and, later, deliver mail. Notify plug-ins send an event to a target.
+5. **Provider plug-ins:** registered by name, each with a settings schema and a `test()` action. Auth plug-ins turn a login into an external identity. Mail plug-ins prepare transport settings and, later, deliver mail. Notify plug-ins send a short message to a target; the test message comes from the part that they share.
 6. **External systems** are reached by one part each: the identity provider by the web app, ntfy and other channels by the worker, and the user's mail servers and the broker registry by upstream.
 
 ## Data model and isolation
@@ -187,10 +187,10 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | `person_access` | person id, account id, rights (`view`: see all details and every consent; `manage`: also change the details and the settings, but not agree for the person or let more companies get their data) | Sharing with delegates |
 | `person_permission` | person id, account id, permission (`take-back-consent`) | What the owner allowed a delegate besides the rights, one row for each. Goes with the sharing. |
 | `mail_connection` | person id, kind, preset, non-secret settings, encrypted secret, last test time and result | How that person's letters are sent and replies read |
-| `notification_channel` | account id, kind, settings, encrypted secret, enabled, event filters | Where alerts go |
+| `notification_channel` | account id, kind, settings, encrypted secret, enabled, event filters, when the last message failed and why (a fixed word) | Where alerts go outside the app |
 | `job` | person id, kind, state (`queued`, `running`, `done`, `failed`), arguments (references, fingerprints, counts and fixed words only), requested by, timestamps, exit code, log reference, attempt, place in the order, mark of the start, signs of life | A single upstream run |
-| `event` | person id, kind, severity, payload, timestamp | Something worth showing or notifying |
-| `notification` | account id, event id, read time | The in-app inbox |
+| `event` | person id, kind, severity, payload (references of requests only), timestamp, job id | Something worth showing or notifying. One for each person, kind and job. |
+| `notification` | account id, event id, read time | The in-app inbox, also called the message centre |
 | `request_view` | person id, request ref, broker, upstream's state, form or email, law, dates, what became of the answer and the reminder, history lines | Read model for the dashboard, rebuilt after each job. It holds facts, not the status: that is worked out when somebody looks ([decision 0011](architecture/decisions/0011-stored-requests.md)) |
 | `letter` | person id, `waiting` or `sent`, number, request ref, follow-up, kind, broker name, recipient, subject, sent time, full text | The letters that wait, replaced after each job, and the ones that went, which are only added because upstream forgets some |
 | `read_model` | person id, version, when upstream's record was read, the fingerprint of the record that the last job left, or the job that is running | Tells when the two tables above were last updated, keeps a late update from replacing a newer one, and tells another copy of the folder (isolation rule 7) |
@@ -302,7 +302,9 @@ The wizard detects the preset from the profile email's domain and preselects it.
 
 **Decided by the owner ([#162](https://github.com/MitchCroft/Unlisted/issues/162)):** STARTTLS for reading mail is offered only when the mail server is on the same machine. For every other server, reading mail uses SSL/TLS from the start. The app decides this from the server name as written (`localhost`, an address starting with 127, or `::1`) and never looks the name up.
 
-**Gmail setup guide** (the default path): turn on two-step verification, create an app password, copy the 16-character code, paste it into the app. Each step has a screenshot and a link to the right Google page. This is the highest-friction part of onboarding and deserves the most design effort.
+**Gmail setup guide** (the default path): turn on two-step verification, create an app password, copy the 16-character code, paste it into the app. Each step has a screenshot and a link to the right Google page. This is the highest-friction part of onboarding and deserves the most design effort. The code can be pasted with its spaces.
+
+**What a real Gmail account does** (the owner's check of 31 December 2026, [#117](https://github.com/MitchCroft/Unlisted/issues/117)): sending works on ports 587 and 465, and replies are found in the inbox and in spam without a setting for folders. With a wrong password, Gmail hangs up on port 587, and no refusal could be seen. Port 465 was not tried with a wrong one. So when a mail server hangs up right after it got the password, the app names a wrong password as the most likely reason, and does not claim it. If the server had refused one way to sign in before that, the app says that the password was not accepted. Letters from a new account can land in spam ([#433](https://github.com/MitchCroft/Unlisted/issues/433)).
 
 **Unsupported:** Outlook.com, Hotmail and Live over SMTP and IMAP (Microsoft allows only its own sign-in). The wizard shows a plain explanation and offers three choices: use a different address, create a free Gmail address for this purpose, or use the manual send page. Upstream’s Microsoft Graph mode needs an app registration of the person’s own, so it is left to advanced users and to the later OAuth extension.
 
@@ -314,6 +316,7 @@ The wizard detects the preset from the profile email's domain and preselects it.
 - If a later job fails to authenticate, the person's jobs pause, an alert is raised, and a reconnect prompt appears. The app never retries a failing login repeatedly.
 - Sending is rate-limited. Upstream already pauses between messages. The app adds a per-person daily cap, to avoid triggering provider abuse limits, with a conservative default to be tuned during the spike.
 - Credentials are encrypted at rest and decrypted only inside the worker, per job.
+- **The app looks at each mail server before it connects** (approved by the owner in [#346](https://github.com/MitchCroft/Unlisted/issues/346)). Without an admin's permission it uses only servers on the internet, at 465 or 587 for sending and at 993 for reading. All addresses behind a name are looked at, and one that is not public refuses it. The permission is for exactly one name, port and use. The person reads the same sentence for a server that nobody knows and for one that is not allowed, and the log says which it was, without the name (`MAILBOX-10`). This happens when a mailbox is saved and tested ([#173](https://github.com/MitchCroft/Unlisted/issues/173)) and before each job, and the job then connects only to the addresses that were looked at.
 - Two programs get the password: upstream, and the app's own check of the mail server before a send. Both run in the sandbox, and get it only through the environment of that one process.
 
 ### Connection health
@@ -339,7 +342,7 @@ Upstream already has Gmail API and Microsoft Graph transports, which remove app 
 
 ## Notifications
 
-The app turns state changes into typed **events**. Events become entries in the in-app inbox and, depending on each user's settings, messages on external channels. Channels are plug-ins behind one interface, `send(target, message)`, with a declared settings schema and a `test()` action.
+The app turns state changes into typed **events**. Events become entries in the in-app inbox and, depending on each user's settings, messages on external channels. Channels are plug-ins behind one interface: a name, the fields that a person fills in, and `send(target, message)`. Everything else is the same for all of them: who gets what, further tries, the test message, and the note about a failure. The inbox is not a plug-in: it is saved in the same step as the event, so nothing can keep a message from it ([decision 0019](architecture/decisions/0019-events-and-messages.md)).
 
 ### Channels
 
@@ -360,7 +363,8 @@ The app turns state changes into typed **events**. Events become entries in the 
 | `letters_ready` | Info | A batch is drafted and awaits review |
 | `action_needed` | Warning | A broker needs something from the user: a form, an ID decision, a link to check, an unclear reply |
 | `reply_received` | Info | A broker answered and it was classified |
-| `request_overdue` | Info | A broker did not answer within upstream's waiting time and a reminder was queued |
+| `reminder_ready` | Warning | A reminder is written and awaits review |
+| `request_overdue` | Warning | A broker did not answer within upstream's waiting time |
 | `batch_sent` | Info | A batch was sent |
 | `final_notice_due` | Warning | A broker refused twice and the regulator step is next |
 | `credentials_failed` | Critical | Mailbox login failed and the person's jobs are paused |
@@ -370,10 +374,11 @@ The app turns state changes into typed **events**. Events become entries in the 
 ### Behaviour
 
 - Users choose channels and which events go to each. Defaults: critical and warning events go to every enabled channel, the rest go only to the inbox.
-- Messages never contain letter text, broker reply text, email addresses or credentials. They carry a short summary and a link into the app, since ntfy and webhook messages leave the system.
-- Events are de-duplicated and rate-limited. A burst of replies becomes one grouped message.
-- A delivery failure on an external channel is recorded and shown to the user, but never blocks the job that raised the event.
-- A shared person notifies every account that has `manage` rights, unless that account turned the event off.
+- Messages never contain letter text, broker reply text, email addresses or credentials. They carry one of a few fixed sentences, with a number at most, and a link into the app, since ntfy and webhook messages leave the system. An event itself holds only references of requests, so nothing else can get out. Names go into a message only if the person switches that on ([#428](https://github.com/MitchCroft/Unlisted/issues/428)).
+- A person gets one message for each kind of event and job, so a burst of replies becomes one. What the same job adds later goes into the same message, which becomes unread again, and gives no second message outside.
+- Opening a message in the inbox marks it as read. One message, or all, can be marked as read or as unread. Reading a message finishes nothing: what has to be done stays on the overview until it is done.
+- A delivery failure on an external channel is recorded and shown to the user, but never blocks the job that raised the event. There are three tries within a minute, and none after a restart, because the inbox has the message.
+- A shared person notifies every account that has `manage` rights, unless that account turned the event off for its channels. The access check is asked when the event is raised, before each try to send, and whenever the inbox is read. So the messages about a person are gone from an account as soon as it may not see the person any more.
 
 ## Jurisdictions and coverage
 
@@ -551,8 +556,8 @@ Each waiting request has a note that says what happens next. Upstream reminds **
 | Written, for a broker whose letters go by hand only | “A reminder is written. This one does not go by itself: you have to send it yourself.” The request is under “Needs you” |
 | Gone, up to 14 days ago | “The reminder has gone. We wait 14 days after it for a result, then tell you who to complain to: …” Where the place has no regulator: “The reminder has gone. We have no regulator to name for this place.”, however long ago it went |
 | Gone, more than 14 days ago, where the place has a regulator | “The reminder went more than 14 days ago. You can complain to …” The request is under “Needs escalation” |
-| None went and none will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this broker.” |
-| Gone, and then the person skipped the broker, or upstream took it off its list. Upstream does no more then, and names no regulator | “No further reminder will go to this broker.” |
+| None went and none will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this company.” |
+| Gone, and then the person skipped the broker, or upstream took it off its list. Upstream does no more then, and names no regulator | “No further reminder will go to this company.” |
 | Upstream's record does not tell whether it went | “We cannot tell whether a reminder went.” |
 
 The notes about a waiting reminder also stand beside “Answer not sent” and “Answer may not have gone”.
@@ -601,7 +606,7 @@ The app holds mailbox credentials and personal details for several people, which
 | Authorisation | One central check for (account, person, right), used by every handler and worker. Cross-user tests on every endpoint in CI. |
 | Secrets | Mail and notification secrets encrypted at rest with a key from an environment variable or secret file. Replacing the key means users reconnect their mailboxes. Secrets never appear in logs, job records, error pages or person folders. |
 | Transport | Run behind TLS. Secure, HttpOnly, SameSite cookies. HSTS and a strict content security policy. |
-| Outbound URLs | Destinations that a user can set (ntfy, webhook, Apprise) are checked against private, loopback, link-local and cloud-metadata ranges and refused by default. The admin can allow-list LAN targets such as a home ntfy server. OIDC issuers on private addresses need the explicit per-provider switch. |
+| Outbound URLs | Destinations that a user can set (mail servers, ntfy, webhook, Apprise) may only have addresses on the internet (`isPublicAddress`). Everything else, such as private, loopback, link-local and cloud-metadata ranges, is refused by default. The admin can allow-list LAN targets such as a home mail or ntfy server. OIDC issuers on private addresses need the explicit per-provider switch. For mail servers, see [Rules](#rules) under the mailbox and [decision 0020](architecture/decisions/0020-checked-mail-servers.md). |
 | Untrusted content | Broker replies are untrusted input. Render as escaped plain text, cap sizes, never execute or auto-follow links, and show link domains in plain view. |
 | Abuse limits | Rate-limit logins, invite redemption, test-connection and run-now actions. Cap sends per person per day. |
 | Process isolation | Containers run as non-root with a read-only root filesystem where practical. Only the data volume is writable. No container-runtime socket is mounted. Jobs run as separate processes with a scrubbed environment, each in a sandbox of its own ([decision 0009](architecture/decisions/0009-job-sandbox.md)). |
@@ -863,6 +868,7 @@ Decided on 29 December 2026 and recorded in [architecture/decisions](architectur
 - **Light, dark, or the same as the system.** The system is the default. The browser keeps the choice for now. Later the account keeps it too.
 - **A hint explains a field,** and opens with the mouse, the keyboard or a tap. Each field has one, or the code says why it needs none. Warnings, errors, consent, costs and whatever somebody needs to finish the step are never only in a hint.
 - **One part shows every failure,** with its code in brackets after the sentence. An answer without a code, or no answer at all, gets a sentence of its own and no made-up code.
+- **Every screen has an address,** in the list in `apps/web/src/App.tsx` ([#442](https://github.com/MitchCroft/Unlisted/issues/442)). Each address starts its page anew, so nothing of one person can stay on the page of another. Only a list stays while something opens beside it. After each change the title gets the focus anew, so that a screen reader can say it, and the tab gets its title. So a screen shows its title at once, also while the rest is loading. The browser's back and forward buttons work, and a page comes back where somebody left it. An id in an address takes only letters, digits, `-` and `_`. Any other address shows a page that says so. A form that says so (`useUnsaved`) is never left without a question while something in it is not saved. Whoever leaves all the same gets an empty form.
 - **Nothing comes from another server,** fonts included, and no script or style is written into the page, so that the strict content security policy can stay strict.
 - **Browsers from about 2024 on:** Chrome and Edge 114, Firefox 125, Safari 17. The reason is in [decision 0018](architecture/decisions/0018-own-parts-for-the-look.md).
 
@@ -959,7 +965,7 @@ Run these in a scratch folder, with a test mail server, before any app code is w
 - [x] Confirm what `auto`, `auto --send` and `send` do with queued answers. They send the whole queue, answers included, and nothing selects items. The app needs its own pause rule or an upstream option.
 - [x] Run two `FDB_HOME` folders concurrently and confirm no cross-effects. A lock held on one folder did not delay the other.
 - [x] Find where reply text is stored. It is not stored; `reply` reads a file or pasted text.
-- [ ] Test Gmail with an app password: SMTP on 465 and 587, IMAP login, which folders are read, and observed sending limits.
+- [x] Test Gmail with an app password: SMTP on 465 and 587, IMAP login, and which folders are read. Done by the owner on 31 December 2026 (#117). No sending limit was reached.
 - [x] Finish the failure modes. Dead address and refused letters are done (`form` or `bounced`, other letters continue). An interrupted batch is done too (one letter can go twice). A wrong password or a server that is down changes nothing.
 - [x] Record every network destination. Done per command with outside network blocked: only `cppa.ca.gov`, PyPI, Have I Been Pwned, broker form pages and the mail servers.
 - [x] Check performance and file size with several hundred requests. 719 requests gave a 2.0 MB state file, 10 ms saves and 0.2 s `status`.

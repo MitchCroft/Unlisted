@@ -64,6 +64,16 @@ describe('[isolation-rule-5] buildJobEnvironment', () => {
     });
   });
 
+  it('has the checked addresses of the mail servers for the launcher, if there are any', () => {
+    const job = { home: '/data/people/p1', mail: {}, inherited: {} };
+    expect(buildJobEnvironment(job)).not.toHaveProperty('UNLISTED_MAIL_ADDRESSES');
+    const mailAddresses = { sending: ['192.0.2.1', '2001:db8::1'] };
+    expect(buildJobEnvironment({ ...job, mailAddresses })).toEqual({
+      FDB_HOME: '/data/people/p1',
+      UNLISTED_MAIL_ADDRESSES: '{"sending":["192.0.2.1","2001:db8::1"]}',
+    });
+  });
+
   it('never inherits anything else from the process environment', () => {
     process.env['APP_MASTER_KEY'] = 'super-secret';
     const env = buildJobEnvironment({ home: '/data/people/p1', mail: {}, inherited: {} });

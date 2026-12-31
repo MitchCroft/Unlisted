@@ -528,9 +528,15 @@ export type MailProblem =
   | 'sender-not-checked'
   /**
    * The mail server does not answer, went away in the middle, or does not offer the encryption and the
-   * login that the settings ask for. It says nothing about the password.
+   * login that the settings ask for. It says nothing about the password, except when the check before a send
+   * finds that it hung up right after it got the password: a wrong password is then the most likely reason.
    */
   | 'server-unreachable'
+  /**
+   * The app did not connect to one of the two mail servers: nobody knows its name, or it is not on the
+   * internet or at an unusual port, and no admin allowed it. The person is not told which of these it is.
+   */
+  | 'server-not-usable'
   | 'bad-certificate'
   /** The person's mail provider takes no more letters for now. */
   | 'sending-limit'

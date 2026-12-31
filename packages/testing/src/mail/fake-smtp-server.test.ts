@@ -117,6 +117,17 @@ describe('[mail-contract] FakeSmtpServer', () => {
     expect(await client.command('MAIL FROM:<person@example.org>')).toMatch(/^530 /);
   });
 
+  it('hangs up at the try to sign in that a test chose, in each connection', async () => {
+    const server = await start({ hangUpAtLogin: 2, loginAnswer: '535 5.7.8 Not accepted' });
+    const login = plainLogin('person@example.org', 'wrong');
+    for (let connection = 1; connection <= 2; connection += 1) {
+      const client = await SmtpTestClient.connect(server);
+      await client.startTls(server.certificatePem);
+      expect(await client.command(login)).toMatch(/^535 /);
+      await expect(client.command(login)).rejects.toThrow();
+    }
+  });
+
   it('numbers letters and records every envelope recipient, including blind copies', async () => {
     const server = await start();
     const client = await SmtpTestClient.connectAndLogIn(server);

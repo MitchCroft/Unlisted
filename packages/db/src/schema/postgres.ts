@@ -17,6 +17,7 @@ import type {
   AnswerProgress,
   AppEvent,
   ConsentFor,
+  DeliveryProblem,
   EventKind,
   EventSeverity,
   JobArguments,
@@ -259,6 +260,8 @@ export const notificationChannel = pgTable(
     encryptedSecret: text('encrypted_secret'),
     enabled: flag('enabled').notNull(),
     eventFilters: json('event_filters').$type<readonly EventKind[]>().notNull(),
+    failedAt: time('failed_at'),
+    failure: text('failure').$type<DeliveryProblem>(),
   },
   (table) => [index('notification_channel_account_idx').on(table.accountId)],
 );
@@ -304,8 +307,12 @@ export const event = pgTable(
     severity: text('severity').$type<EventSeverity>().notNull(),
     payload: json('payload').$type<AppEvent['payload']>().notNull(),
     occurredAt: time('occurred_at').notNull(),
+    jobId: text('job_id'),
   },
-  (table) => [index('event_person_idx').on(table.personId, table.occurredAt)],
+  (table) => [
+    index('event_person_idx').on(table.personId, table.occurredAt),
+    uniqueIndex('event_once_per_job').on(table.personId, table.kind, table.jobId),
+  ],
 );
 
 export const notification = pgTable(

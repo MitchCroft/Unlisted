@@ -7,8 +7,10 @@ import {
   type MailCheck,
   type MailCheckAnswer,
   type MailCheckQuestion,
+  type MailServerCheck,
   type StopSignal,
 } from '@unlisted/core';
+import { mailServersIn } from '../gateway/mail-servers.js';
 import { mailVariables } from '../gateway/mail-variables.js';
 import { buildJobEnvironment, type JobEnvironmentInput } from '../job-environment.js';
 import { sandboxRefusal, upstreamCommand, type SandboxedUpstream } from '../sandbox/index.js';
@@ -23,6 +25,8 @@ export interface MailCheckParts {
   readonly inherited: JobEnvironmentInput['inherited'];
   /** As `mailCertificates` of the gateway: the check has to trust the servers that a send trusts. */
   readonly certificates: string;
+  /** As `mailServers` of the gateway. It is asked again, because some time has passed since a job began. */
+  readonly mailServers: Pick<MailServerCheck, 'check'>;
   /** Where the empty folder is made that each check runs in. Never a person's folder. */
   readonly temporaryFolder: string;
   /** For tests. */
@@ -99,6 +103,8 @@ export class SubprocessMailCheck implements MailCheck {
     stop: StopSignal,
   ): Promise<Meaning> {
     if (stop.aborted) throw toldToStop();
+    const servers = await this.parts.mailServers.check(mailServersIn(mail), stop);
+    if (!servers.usable) return notUsable(servers.message);
     const { talkMs, killMs } = this.parts.limits ?? LIMITS;
     const input = JSON.stringify({ sender: from, addresses: to, seconds: talkMs / 1_000 });
     const folder = await this.makeFolder();
@@ -106,6 +112,7 @@ export class SubprocessMailCheck implements MailCheck {
       const environment = buildJobEnvironment({
         home: folder,
         mail,
+        mailAddresses: servers.addresses,
         inherited: this.parts.inherited,
       });
       const run = { kind: 'script', name: SCRIPT, arguments: [] } as const;
@@ -170,6 +177,13 @@ function whatCameOut(
   // What it wrote to the error output can hold anything, so it stays here.
   return withoutAnswer(signal ?? code ?? undefined);
 }
+
+const notUsable = (reason: string): Meaning => ({
+  outcome: 'stopped',
+  problem: 'server-not-usable',
+  reason,
+  refused: [],
+});
 
 const toldToStop = (): UpstreamError =>
   new UpstreamError('not-finished', 'The check of the mail server was told to stop');

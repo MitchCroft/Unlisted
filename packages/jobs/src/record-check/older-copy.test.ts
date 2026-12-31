@@ -108,6 +108,8 @@ async function world(time?: FakeTimers) {
     runs,
     logger,
     mailCertificates: '/dev/null',
+    // This test has no mailbox.
+    mailServers: { check: () => Promise.reject(new Error('no mail server')) },
     mailCheck: new FakeMailCheck(),
     people: peopleWhoAgreed(),
     timers,

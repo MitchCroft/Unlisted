@@ -1,15 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import type {
   AccessRepository,
+  AllowedMailServers,
   Clock,
   IdGenerator,
   Logger,
+  NameLookup,
   SecretBox,
+  Timers,
   UpstreamGateway,
 } from '@unlisted/core';
-import { AccessService } from '@unlisted/core';
+import { AccessService, MailServerCheck, NO_MAIL_SERVER_ALLOWED } from '@unlisted/core';
+import { NodeTimers } from '@unlisted/jobs';
 import { checkSandbox } from '@unlisted/upstream-adapter';
 import { AesGcmSecretBox } from './infrastructure/aes-gcm-secret-box.js';
+import { SystemNameLookup } from './infrastructure/system-name-lookup.js';
 import type { AppConfig, JobIsolation } from './config.js';
 import { nobodySignedIn, type ActorSource } from './http/access/access-gate.js';
 import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
@@ -24,6 +29,8 @@ export interface Container {
   readonly secretBox: SecretBox;
   readonly upstream: UpstreamGateway;
   readonly access: AccessService;
+  /** Goes before everything that connects to a mail server that somebody typed in. */
+  readonly mailServers: MailServerCheck;
   readonly actorSource: ActorSource;
 }
 
@@ -39,6 +46,12 @@ export interface Adapters {
   readonly accessRepository: AccessRepository;
   /** Optional: defaults to AES-256-GCM with the configured master key. */
   readonly secretBox?: SecretBox;
+  /** Optional: defaults to the timers of Node. */
+  readonly timers?: Timers;
+  /** Optional: defaults to asking the system. */
+  readonly names?: NameLookup;
+  /** Optional: which mail servers an admin allowed. Defaults to none until there is a list (#460). */
+  readonly allowedMailServers?: AllowedMailServers;
   /** Optional: who a request comes from. Defaults to nobody until sessions exist. */
   readonly actorSource?: ActorSource;
 }
@@ -56,6 +69,12 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     secretBox: adapters.secretBox ?? new AesGcmSecretBox(config.masterKey),
     upstream: adapters.upstream,
     access: new AccessService(adapters.accessRepository),
+    mailServers: new MailServerCheck({
+      names: adapters.names ?? new SystemNameLookup(),
+      allowed: adapters.allowedMailServers ?? NO_MAIL_SERVER_ALLOWED,
+      timers: adapters.timers ?? new NodeTimers(),
+      logger: adapters.logger,
+    }),
     actorSource: adapters.actorSource ?? nobodySignedIn,
   };
 }

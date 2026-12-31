@@ -14,6 +14,7 @@ import type {
   AnswerProgress,
   AppEvent,
   ConsentFor,
+  DeliveryProblem,
   EventKind,
   EventSeverity,
   JobArguments,
@@ -311,7 +312,11 @@ export const notificationChannel = sqliteTable(
     /** Output of `SecretBox.seal`, never plaintext. */
     encryptedSecret: text('encrypted_secret'),
     enabled: flag('enabled').notNull(),
+    /** The kinds of events that go there. The others are only in the app. */
     eventFilters: json('event_filters').$type<readonly EventKind[]>().notNull(),
+    /** When the last message did not arrive, and why. Both are null when it did. */
+    failedAt: time('failed_at'),
+    failure: text('failure').$type<DeliveryProblem>(),
   },
   (table) => [index('notification_channel_account_idx').on(table.accountId)],
 );
@@ -355,6 +360,7 @@ export const job = sqliteTable(
   ],
 );
 
+/** What happened. Only `EventRepository` uses it and `notification`. */
 export const event = sqliteTable(
   'event',
   {
@@ -364,12 +370,20 @@ export const event = sqliteTable(
       .references(() => person.id, { onDelete: 'cascade' }),
     kind: text('kind').$type<EventKind>().notNull(),
     severity: text('severity').$type<EventSeverity>().notNull(),
+    /** References of requests, and nothing else (`EVENT_REQUESTS`). */
     payload: json('payload').$type<AppEvent['payload']>().notNull(),
     occurredAt: time('occurred_at').notNull(),
+    /** Null for an event that comes from no job. No foreign key: messages stay when a job goes. */
+    jobId: text('job_id'),
   },
-  (table) => [index('event_person_idx').on(table.personId, table.occurredAt)],
+  (table) => [
+    index('event_person_idx').on(table.personId, table.occurredAt),
+    /** One message for each person, kind and job. Rows without a job are never the same. */
+    uniqueIndex('event_once_per_job').on(table.personId, table.kind, table.jobId),
+  ],
 );
 
+/** The message centre: which account was told of which event, and when it read that. */
 export const notification = sqliteTable(
   'notification',
   {

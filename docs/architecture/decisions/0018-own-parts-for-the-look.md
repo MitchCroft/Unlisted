@@ -12,7 +12,7 @@
 - **Colours are variables** with `light-dark()`. The build tool rewrites that for browsers that do not know it. The attribute `data-theme` on the page decides, and without it the system does.
 - **A kept choice of light or dark has to be there before the first picture.** The policy allows no script in the page, so `public/theme-start.js` is a small file of its own that the page loads first.
 - **The theme is behind `ThemeStore`,** which keeps it in the browser now. The account can be a second place later.
-- **Links are real links.** `OpenPage` takes over a click on them once something decides which screen an address shows. No package for that is chosen yet.
+- **Links are real links,** and `OpenPage` takes over a click on them. Which screen an address shows is decided by a small part of our own, `apps/web/src/pages` (#442). `react-router` has much more than is needed here, and `wouter` is kept up by few people. The screens know only `OpenPage`, so this can change later without touching them.
 - **All sentences of the parts are in `texts.ts`,** and a test finds others.
 - **Fonts are files in `public/fonts`,** with their licences beside them, so that the build has both (SIL Open Font License 1.1). They come unchanged from the npm packages `@fontsource-variable/public-sans` 6.0.2 and `@fontsource-variable/source-serif-4` 6.0.3, and hold the letters of western Europe.
 

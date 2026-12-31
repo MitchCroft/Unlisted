@@ -10,6 +10,7 @@ import {
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { TLSSocket } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { Secret, type MailboxLogin, type MailCheckAnswer } from '@unlisted/core';
 import {
@@ -26,6 +27,7 @@ import { runToEnd } from '../sandbox/run-to-end.js';
 import { sandboxOnThisMachine } from '../sandbox/sandbox-for-tests.test-helper.js';
 import { ANOTHER_NAME, reachableAtAnotherName } from './another-name.test-helper.js';
 import { SubprocessMailCheck, type MailCheckParts } from './subprocess-mail-check.js';
+import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 
 const machine = await sandboxOnThisMachine();
 
@@ -72,6 +74,7 @@ const mailCheck = (more: Partial<MailCheckParts> = {}): SubprocessMailCheck =>
     },
     inherited: {},
     certificates,
+    mailServers: mailServersOnLoopback(),
     temporaryFolder: temporary,
     ...more,
   });
@@ -288,6 +291,109 @@ describe.skipIf(!machine?.landlock)(
       expect(talkOf(server).slice(-2)).toEqual(['QUIT', '(left)']);
     });
 
+    const WRONG = 'synthetic-marker-wrong-password';
+    const askWith = (server: FakeSmtpServer | number, security: 'ssl' | 'starttls') => {
+      const mailbox = mailboxAt(typeof server === 'number' ? server : server.port, security);
+      const question = { from: FROM, to: TO };
+      return mailCheck().ask({ ...mailbox, password: new Secret(WRONG) }, question, NEVER_STOPS);
+    };
+    const triesAt = (server: FakeSmtpServer): string[] =>
+      talkOf(server).flatMap((line) => (/^AUTH (\S+)/.exec(line) ?? []).slice(1));
+    const HUNG_UP = {
+      problem: 'server-unreachable',
+      reason: 'the mail server hung up during the sign-in, most likely because of a wrong password',
+    };
+
+    it.each(['starttls', 'ssl'] as const)(
+      'refuses the password, and hangs up at the second way to sign in, with %s',
+      async (security) => {
+        const server = await serverWith({ security, hangUpAtLogin: 2 });
+        const answer = await askWith(server, security);
+        expect(answer).toMatchObject({ problem: 'wrong-password', code: 535, refused: [] });
+        expect(JSON.stringify(answer)).not.toContain('synthetic');
+        // Each way once: more wrong passwords can lock an account.
+        expect(triesAt(server)).toEqual(['PLAIN', 'LOGIN']);
+        expect(talkOf(server).filter((line) => line === '(connected)')).toHaveLength(1);
+      },
+    );
+
+    it.each(['starttls', 'ssl'] as const)(
+      'hangs up when it gets a wrong password, without a refusal, with %s',
+      async (security) => {
+        const server = await serverWith({ security, hangUpAtLogin: 1 });
+        const answer = await askWith(server, security);
+        expect(answer).toMatchObject(HUNG_UP);
+        expect(JSON.stringify(answer)).not.toContain('synthetic');
+        expect(triesAt(server)).toEqual(['PLAIN']);
+        expect(talkOf(server).filter((line) => line === '(connected)')).toHaveLength(1);
+      },
+    );
+
+    const NAME = Buffer.from(FROM).toString('base64');
+    const UNKNOWN = '504 5.5.4 marker';
+    const ASKS_ON = `334 ${Buffer.from('marker').toString('base64')}`;
+    const offers = (ways: string): string => `250-marker\r\n250 AUTH ${ways}`;
+    it.each([
+      ['before the sign-in', [], false, ['ehlo localhost']],
+      ['after the username, with LOGIN', [offers('LOGIN')], false, [`AUTH LOGIN ${NAME}`]],
+      ['after the name of the way, with CRAM-MD5', [offers('CRAM-MD5')], false, ['AUTH CRAM-MD5']],
+      [
+        'after the username, when it did not know PLAIN',
+        [offers('PLAIN LOGIN'), UNKNOWN],
+        false,
+        [expect.stringMatching(/^AUTH PLAIN \S+$/), `AUTH LOGIN ${NAME}`],
+      ],
+      [
+        'after the password, with PLAIN',
+        [offers('PLAIN')],
+        true,
+        [expect.stringMatching(/^AUTH PLAIN \S+$/)],
+      ],
+      [
+        'after the password, with LOGIN',
+        [offers('LOGIN'), ASKS_ON],
+        true,
+        [`AUTH LOGIN ${NAME}`, Buffer.from(WRONG).toString('base64')],
+      ],
+      [
+        'after what is made from the password, with CRAM-MD5',
+        [offers('CRAM-MD5'), ASKS_ON],
+        true,
+        ['AUTH CRAM-MD5', expect.stringMatching(/^\S+$/)],
+      ],
+    ] as const)('hangs up %s', async (_, answers, isBlamed, last) => {
+      const { certificatePem, privateKeyPem } = createSelfSignedCertificate();
+      writeFileSync(certificates, certificatePem);
+      const heard: string[] = [];
+      const port = await rawServer((socket) => {
+        const encrypted = new TLSSocket(socket, {
+          isServer: true,
+          cert: certificatePem,
+          key: privateKeyPem,
+        });
+        encrypted.on('error', () => undefined);
+        encrypted.write('220 marker\r\n');
+        encrypted.on('data', (data: Buffer) => {
+          const next = answers[heard.length];
+          heard.push(String(data).trimEnd());
+          if (next === undefined) encrypted.end();
+          else encrypted.write(`${next}\r\n`);
+        });
+      });
+      const answer = await askWith(port, 'ssl');
+      expect(heard).toHaveLength(answers.length + 1);
+      expect(heard.slice(-last.length)).toEqual(last);
+      expect(answer).toMatchObject(
+        isBlamed
+          ? HUNG_UP
+          : {
+              problem: 'server-unreachable',
+              reason: 'the connection to the mail server was lost',
+            },
+      );
+      expect(JSON.stringify(answer)).not.toMatch(/synthetic|marker/);
+    });
+
     it('does not take the login for now', async () => {
       const server = await serverWith({ loginAnswer: '454 4.7.0 marker: temporary' });
       expect(await ask(server, [FROM])).toMatchObject({ problem: 'sending-limit', code: 454 });
@@ -330,6 +436,29 @@ describe.skipIf(!machine?.landlock)(
       await server.stop();
       const answer = await ask(server.port, [FROM]);
       expect(answer).toMatchObject({ problem: 'server-unreachable', code: 111 });
+    });
+
+    it('is one that the app may not use, so nothing starts', async () => {
+      const server = await serverWith();
+      const message = 'made-up sentence';
+      const refuse = { usable: false, use: 'sending', message } as const;
+      const asked: unknown[] = [];
+      const mailServers: MailCheckParts['mailServers'] = {
+        check: (servers) => {
+          asked.push(...servers);
+          return Promise.resolve(refuse);
+        },
+      };
+      expect(await ask(server, TO, { mailServers })).toEqual({
+        outcome: 'stopped',
+        problem: 'server-not-usable',
+        reason: message,
+        refused: [],
+        leftOut: 0,
+      });
+      expect(asked).toEqual([{ host: 'localhost', port: server.port, use: 'sending' }]);
+      expect(server.talk).toEqual([]);
+      expect(readdirSync(temporary)).toEqual([]);
     });
 
     it('has an IPv6 address, which has no brackets once it gets to Python', async () => {
@@ -570,6 +699,7 @@ describe.skipIf(!machine?.landlock)(
           home: temporary,
           inherited: {},
           mail: await mailVariables(mailboxAt(port), certificates),
+          mailAddresses: { sending: ['127.0.0.1'] },
         });
         const script = fileURLToPath(new URL('./check_sender.py', import.meta.url));
         const run = { kind: 'script', name: script, arguments: [] } as const;
