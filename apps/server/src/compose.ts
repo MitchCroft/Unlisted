@@ -15,6 +15,7 @@ import {
   MailServerCheck,
   NO_MAIL_SERVER_ALLOWED,
   NewPersonFolders,
+  OpenQuestions,
   PasswordSignIn,
   People,
   RecordCheck,
@@ -45,6 +46,7 @@ import {
   type ReplyRepository,
   type RequestRepository,
   type SecretBox,
+  type SendingRepository,
   type SessionRepository,
   type Timers,
   type TokenGenerator,
@@ -61,6 +63,7 @@ import {
   createPersonRepository,
   createReplyRepository,
   createRequestRepository,
+  createSendingRepository,
   createSessionRepository,
   databasePort,
   openDatabase,
@@ -258,6 +261,7 @@ export interface Repositories {
   readonly openJobs: OpenJobs;
   readonly requests: RequestRepository;
   readonly replies: ReplyRepository;
+  readonly sendings: SendingRepository;
   readonly events: EventRepository;
 }
 
@@ -294,6 +298,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     openJobs: createOpenJobs(database),
     requests: createRequestRepository(database),
     replies: createReplyRepository(database),
+    sendings: createSendingRepository(database, options.clock),
     events: createEventRepository(database),
     close: () => database.close(),
   };
@@ -380,26 +385,35 @@ export interface WorkerNeeds extends Pick<JobAdapters, 'createGateway'> {
  */
 export function composeWorker(needs: WorkerNeeds): Worker {
   const { access, clock, folders, ids, logger, mailServers, repositories, timers } = needs;
-  const { folderDetails, people, requests } = repositories;
+  const { folderDetails, people, requests, sendings } = repositories;
   const runs = new RunRecords();
   const gateway = needs.createGateway({ folders, people, runs, mailServers, logger, timers });
+  const readModel = new RequestReadModel({
+    gateway,
+    repository: requests,
+    sendings,
+    clock,
+    logger,
+  });
   const check = new RecordCheck({
     gateway,
     repository: requests,
-    readModel: new RequestReadModel({ gateway, repository: requests, clock, logger }),
+    readModel,
     jobs: repositories.openJobs,
     runs,
     folderDetails,
     logger,
   });
-  const handlers = createJobHandlers({ people, folderDetails, gateway, logger });
+  const questions = new OpenQuestions({ sendings, readModel, logger });
+  const handlers = createJobHandlers({ people, folderDetails, gateway, questions, logger });
   return new Worker({
     folders,
     newFolders: new NewPersonFolders(people, folders, logger),
     replies: new ReplyKeeper({ repository: repositories.replies, clock, ids, logger }),
     // The queue has to be the guarded one too. With the plain one, nobody gets a second job.
     runner: new JobRunner({
-      ...check.guard(handlers, repositories.jobRepository),
+      // Whether a letter may have gone is looked at in every job, and only once its folder was checked.
+      ...check.guard(questions.guard(handlers), repositories.jobRepository),
       access,
       events: new Events({
         repository: repositories.events,

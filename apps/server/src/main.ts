@@ -9,6 +9,7 @@ import {
   SystemClock,
 } from './compose.js';
 import { loadConfig } from './config.js';
+import { checkDataIsKept, readMounts } from './data-folder/check-data-is-kept.js';
 import { ConsoleLogger } from './infrastructure/console-logger.js';
 import { placesInCode } from './infrastructure/places-in-code.js';
 import { setupCodeWriter } from './infrastructure/setup-code-writer.js';
@@ -41,6 +42,8 @@ async function main(): Promise<void> {
   process.on('SIGINT', stop);
   const config = loadConfig(process.env);
   logger = new ConsoleLogger(config.logLevel, clock, output.write);
+  // Before anything makes a new, empty database.
+  await checkDataIsKept(config, readMounts);
   server = await startServer(config, {
     clock,
     timers: new NodeTimers(),

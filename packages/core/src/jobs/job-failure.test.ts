@@ -15,6 +15,9 @@ describe('[job-cycle] why a job failed', () => {
         'This did not start: whoever asked for it may not do that for this person any more. If it is ' +
         'still needed, start it yourself.',
       'no-details': 'The details are not complete yet. Fill them in first.',
+      'letters-in-doubt':
+        'This did not start: nobody has said yet whether some letters were sent. Answer that first, ' +
+        'and then start it again.',
       folder:
         'Unlisted cannot use the folder of this person as it is. Starting this again does not help. ' +
         `Ask whoever runs Unlisted. ${ONE_LETTER}`,
@@ -40,7 +43,9 @@ describe('[job-cycle] why a job failed', () => {
       JOB_FAILURES.filter((each) => whyJobFailed(each).includes(words));
     expect(saying('nothing was sent')).toEqual(['not-started']);
     expect(saying('arrive twice')).toEqual(
-      JOB_FAILURES.filter((each) => !['not-started', 'not-allowed', 'no-details'].includes(each)),
+      JOB_FAILURES.filter(
+        (each) => !['not-started', 'not-allowed', 'no-details', 'letters-in-doubt'].includes(each),
+      ),
     );
   });
 

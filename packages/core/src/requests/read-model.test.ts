@@ -1,4 +1,9 @@
-import { FakeClock, FakeRequestRepository, RecordingLogger } from '@unlisted/testing';
+import {
+  FakeClock,
+  FakeRequestRepository,
+  RecordingLogger,
+  nothingInDoubt,
+} from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { asJobId, asPersonId } from '../ids.js';
 import { PersonFolderError } from '../ports/person-folders.js';
@@ -42,7 +47,13 @@ function world(repository: RequestRepository = new FakeRequestRepository()) {
       return found ?? { fingerprint: undefined, requests: [], waiting: [], mailRead: [] };
     },
   };
-  const model = new RequestReadModel({ gateway, repository, clock, logger });
+  const model = new RequestReadModel({
+    sendings: nothingInDoubt,
+    gateway,
+    repository,
+    clock,
+    logger,
+  });
   return {
     repository,
     clock,
@@ -424,7 +435,7 @@ describe('[read-model] a read that failed, or that is not the newest', () => {
     reading.before = async () => {
       await repository.addSent(zoe, []);
     };
-    const { version: _, ...before } = await storedOf(repository);
+    const { version: _, lettersVersion: __, ...before } = await storedOf(repository);
     expect(await model.rebuild(zoe)).toEqual({ ok: false, problem: 'busy' });
     expect(await storedOf(repository)).toMatchObject(before);
     expect(logger.entries).toMatchObject([{ level: 'error', fields: { personId: zoe } }]);

@@ -2,7 +2,12 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RequestReadModel, asPersonId, asRequestRef, type StoredRequests } from '@unlisted/core';
-import { FakeClock, FakeRequestRepository, RecordingLogger } from '@unlisted/testing';
+import {
+  FakeClock,
+  FakeRequestRepository,
+  RecordingLogger,
+  nothingInDoubt,
+} from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { fixtureHome, fixtureNames, rawFixture } from './fixtures.test-helper.js';
 import { readUpstreamRecord } from './index.js';
@@ -26,6 +31,7 @@ async function withRecord(fixture: string) {
   const repository = new FakeRequestRepository();
   const logger = new RecordingLogger();
   const model = new RequestReadModel({
+    sendings: nothingInDoubt,
     gateway: { readRecord: async () => (await readUpstreamRecord(home)) ?? nothing },
     repository,
     clock: new FakeClock(new Date('2026-12-29T00:00:00Z')),

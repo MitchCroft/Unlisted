@@ -67,6 +67,11 @@ export const AUDIT_ACTIONS = {
   /** Because the person lives in another place now (#171). */
   'companies-back-to-fewest': {},
   'batch-approved': { letters: 'count' },
+  /** What somebody said about so many letters of which nobody knows whether they went (#178). */
+  'letters-in-doubt-answered': {
+    said: ['went', 'did-not-go', 'cannot-tell', 'send-again', 'count-as-sent'],
+    letters: 'count',
+  },
   'letter-skipped': { request: 'request-ref' },
   'reply-storing-switched': { on: 'yes-or-no', deleted: 'count' },
   'autopilot-switched': { on: 'yes-or-no' },

@@ -1,5 +1,6 @@
 import { ProblemError, type ProblemCode } from '@unlisted/core';
 import type { JobSettings } from '../config.js';
+import { checkKeyIsClosed } from './check-key-is-closed.js';
 import { describeJobLimits } from './describe-job-limits.js';
 import type { JobLimits } from './find-job-limits.js';
 
@@ -19,11 +20,14 @@ export async function runCheckCommand(
   try {
     settings = readSettings();
   } catch (error) {
-    if (!(error instanceof ProblemError)) throw error;
-    const answer = ['No, because a setting is wrong.', `${error.message}.`];
-    return { text: inParts(answer, error.problemCode), canJobsRun: false };
+    return no('No, because a setting is wrong.', error);
   }
   const limits = await findLimits(settings);
+  try {
+    checkKeyIsClosed(limits, settings);
+  } catch (error) {
+    return no('No, the app does not start like this.', error);
+  }
   const { canJobsRun, message, reason, problemCode } = describeJobLimits(
     limits,
     settings.jobIsolation,
@@ -41,6 +45,11 @@ const ANSWERS: Readonly<Record<JobLimits['kind'], string>> = {
   none: 'No, jobs cannot run on this system.',
   'check-failed': 'No, jobs can probably not run on this system.',
 };
+
+function no(answer: string, error: unknown): CheckAnswer {
+  if (!(error instanceof ProblemError)) throw error;
+  return { text: inParts([answer, `${error.message}.`], error.problemCode), canJobsRun: false };
+}
 
 function inParts(parts: readonly string[], problemCode: ProblemCode | undefined): string {
   const page =

@@ -24,9 +24,14 @@ import type {
   JobFailure,
   JobKind,
   JobState,
+  LetterPart,
+  LetterState,
   NoContentBecause,
   PersonRight,
   ReminderProgress,
+  Said,
+  SendEnded,
+  SendStop,
   SignInMethod,
   StartingSet,
   UpstreamRequest,
@@ -404,7 +409,65 @@ export const readModel = pgTable('read_model', {
   version: integer('version').notNull(),
   readAt: time('read_at'),
   fingerprint: text('fingerprint'),
+  lettersVersion: text('letters_version').notNull().default(''),
 });
+
+export const sending = pgTable(
+  'sending',
+  {
+    id: text('id').primaryKey(),
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    jobId: text('job_id').notNull(),
+    approvedBy: text('approved_by').notNull(),
+    approvedAt: time('approved_at').notNull(),
+    listVersion: text('list_version').notNull(),
+    profileVersion: integer('profile_version').notNull(),
+    sendAllTheSame: flag('send_all_the_same').notNull(),
+    consent: text('consent').notNull(),
+    mailbox: text('mailbox').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    beganAt: time('began_at'),
+    keptBefore: integer('kept_before').notNull().default(0),
+    tries: integer('tries').notNull().default(0),
+    isOneMore: flag('is_one_more').notNull().default(false),
+    endedAt: time('ended_at'),
+    stopped: text('stopped').$type<SendStop>(),
+    stoppedAtRef: text('stopped_at_ref'),
+    stoppedAtFollowUp: text('stopped_at_follow_up'),
+    mayHaveGone: text('may_have_gone').$type<SendEnded['mayHaveGone']>(),
+  },
+  (table) => [
+    uniqueIndex('sending_number_unique').on(table.personId, table.number),
+    uniqueIndex('sending_one_unfinished_per_person')
+      .on(table.personId)
+      .where(sql`${table.endedAt} is null`),
+  ],
+);
+
+export const sendingLetter = pgTable(
+  'sending_letter',
+  {
+    sendId: text('send_id')
+      .notNull()
+      .references(() => sending.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    part: text('part').$type<LetterPart>().notNull(),
+    requestRef: text('request_ref').notNull(),
+    followUp: text('follow_up'),
+    kind: text('kind').$type<WaitingLetter['kind']>().notNull(),
+    brokerName: text('broker_name').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    state: text('state').$type<LetterState>().notNull(),
+    said: text('said').$type<Said>(),
+    recipient: text('recipient'),
+    subject: text('subject'),
+    text: text('text'),
+  },
+  (table) => [primaryKey({ name: 'sending_letter_pk', columns: [table.sendId, table.number] })],
+);
 
 export const reply = pgTable(
   'reply',

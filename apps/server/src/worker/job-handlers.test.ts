@@ -2,6 +2,7 @@ import {
   asAccountId,
   asJobId,
   asPersonId,
+  asRequestRef,
   JOB_KINDS,
   UnreadablePersonError,
   UpstreamError,
@@ -12,6 +13,7 @@ import {
   type PersonProfile,
   type PrepareOptions,
   type PrepareResult,
+  type RequestRef,
 } from '@unlisted/core';
 import {
   FakeFolderDetails,
@@ -71,13 +73,15 @@ async function world() {
       return RESULT;
     },
   };
-  const handlers = createJobHandlers({ people, folderDetails, gateway, logger });
+  const inDoubt: RequestRef[] = [];
+  const questions = { mayHaveGone: () => Promise.resolve(inDoubt) };
+  const handlers = createJobHandlers({ people, folderDetails, gateway, questions, logger });
   const run = (
     kind: 'update_profile' | 'prepare',
     hold: JobHold = HELD,
     about: JobArguments = {},
   ) => handlers[kind].run(jobOf(kind, about), hold);
-  return { people, folderDetails, logger, asked, signals, during, handlers, run };
+  return { people, folderDetails, logger, asked, signals, during, inDoubt, handlers, run };
 }
 
 const jobOf = (kind: JobKind, about: JobArguments): Job => ({
@@ -245,6 +249,23 @@ describe('[job-cycle] prepare', () => {
       ['prepare', {}],
     ]);
     expect(await folderDetails.versionIn(ann)).toBe(2);
+  });
+
+  it('[review-approve] says which letters may have gone, and hands over no other details then', async () => {
+    const { asked, folderDetails, inDoubt, logger, run } = await world();
+    await folderDetails.noteVersion(ann, 1);
+    inDoubt.push(asRequestRef('req-00000001'));
+    expect(await run('prepare')).toEqual({ outcome: 'done' });
+    expect(asked).toMatchObject([['prepare', { mayHaveGone: inDoubt }]]);
+
+    await folderDetails.noteVersion(ann, undefined);
+    expect(await run('prepare')).toEqual({ outcome: 'failed', failure: 'letters-in-doubt' });
+    expect(asked).toHaveLength(1);
+    expect(logger.entries.at(-1)).toEqual({
+      level: 'warn',
+      message: expect.stringContaining('Letters were not written') as string,
+      fields: { jobId: 'job-1', letters: 1 },
+    });
   });
 
   it('writes nothing when upstream does not take the details', async () => {
