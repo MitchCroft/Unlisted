@@ -6,7 +6,7 @@ import {
   type SendOptions,
   type SendResult,
 } from '@unlisted/core';
-import { HELD, heldUntil } from '@unlisted/testing';
+import { EVERY_BROKER, HELD, heldUntil } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { MAILBOX, MARKER_PASSWORD } from './every-method.test-helper.js';
 import { answers, failureOf, person, ScriptedUpstream } from './scripted-upstream.test-helper.js';
@@ -30,7 +30,12 @@ async function send(
   hold = HELD,
 ): Promise<SendResult> {
   const { waiting } = await recordOf(scripted);
-  const options = { approved: waiting, acceptFirstLetterWarning: true, ...more };
+  const options = {
+    approved: waiting,
+    acceptFirstLetterWarning: true,
+    chosen: EVERY_BROKER,
+    ...more,
+  };
   return scripted.gateway.sendQueued(person, MAILBOX, options, hold);
 }
 
@@ -166,7 +171,7 @@ describe('[failure-contract] a mail server that is asked before the first letter
 describe('[consent-send-queue] nobody is named to a mail server', () => {
   it('without the consent', async () => {
     const scripted = withFirstLetters(3);
-    await send(scripted, { acceptFirstLetterWarning: false });
+    await send(scripted, { acceptFirstLetterWarning: false, chosen: EVERY_BROKER });
     expect(scripted.mailCheck.asked).toEqual([]);
   });
 

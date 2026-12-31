@@ -1,5 +1,5 @@
 import { Secret, type MailboxLogin, type MailSettings } from '@unlisted/core';
-import { HELD } from '@unlisted/testing';
+import { EVERY_BROKER, HELD } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { MARKER_PASSWORD } from './every-method.test-helper.js';
 import { mailVariables } from './mail-variables.js';
@@ -77,7 +77,7 @@ describe('[isolation-rule-5] the mail settings of a job', () => {
       });
       const { gateway } = scripted;
       const { waiting } = await gateway.readRecord(person);
-      const options = { approved: waiting, acceptFirstLetterWarning: true };
+      const options = { approved: waiting, acceptFirstLetterWarning: true, chosen: EVERY_BROKER };
       if (method === 'sendQueued') await gateway.sendQueued(person, login(), options, HELD);
       else await gateway.readReplies(person, login(), HELD);
       expect(scripted.job?.mail).toEqual(await mailVariables(login(), CERTIFICATES));

@@ -1,0 +1,172 @@
+import type { AccountId, PersonId } from '../ids.js';
+
+declare const brand: unique symbol;
+/** The app's own id of an audit entry. It is random and says nothing about what happened. */
+export type AuditEntryId = string & { readonly [brand]: 'AuditEntryId' };
+export const asAuditEntryId = (value: string): AuditEntryId => value as AuditEntryId;
+
+/**
+ * What a detail can be: a whole number from 0 to 100,000, yes or no, a random id of the app, upstream's
+ * reference of a request, or one of the words that stand here.
+ */
+type DetailForm = 'count' | 'yes-or-no' | 'app-id' | 'request-ref' | readonly [string, ...string[]];
+
+/**
+ * Everything that the audit trail can say: each action, with exactly the details that it has. An entry
+ * cannot be corrected, and it stays when the person is deleted, so nothing else is ever written down.
+ *
+ * Here are the actions that the design names (docs/design.md, "Audit trail"), and those of the issues of
+ * phase 1. A feature that writes another one adds a line here, in the same pull request:
+ *
+ * - The action and the names of its details are fixed words of the app.
+ * - A detail that is a word lists all words that it can be. There is no form for free text, and none may
+ *   be added: what somebody typed must not get in, also not in small letters.
+ * - At most 10 details. The entry has the person, the account and the time already.
+ * - An action that was written once keeps its name, because the old entries keep theirs. If its details
+ *   change, whoever shows the trail has to cope with both.
+ */
+export const AUDIT_ACTIONS = {
+  login: {},
+  /** One entry for a stretch of time, written when that is over (#73, #423). */
+  'login-refused': { times: 'count' },
+  'admin-right-given': {},
+  'admin-right-taken': {},
+  'mailbox-connected': {},
+  'mailbox-changed': {},
+  'mailbox-removed': {},
+  'profile-changed': {},
+  /** Also to what the consent screen says about first letters. What it was stands in the consent itself. */
+  'consent-given': {},
+  'consent-taken-back': {},
+  /** The owner said yes to so many more companies. The settings are those after it (#171, #296). */
+  'more-companies-agreed': {
+    startingSet: ['people-search', 'all'],
+    workContacts: 'yes-or-no',
+    companies: 'count',
+  },
+  /** Because the person lives in another place now (#171). */
+  'companies-back-to-fewest': {},
+  'batch-approved': { letters: 'count' },
+  'letter-skipped': { request: 'request-ref' },
+  'reply-storing-switched': { on: 'yes-or-no', deleted: 'count' },
+  'autopilot-switched': { on: 'yes-or-no' },
+  /** `account` is the one that the person is shared with. */
+  'sharing-granted': { account: 'app-id' },
+  'sharing-revoked': { account: 'app-id' },
+  'person-exported': {},
+  'person-deleted': {},
+} as const satisfies Readonly<Record<string, Readonly<Record<string, DetailForm>>>>;
+
+export type AuditAction = keyof typeof AUDIT_ACTIONS;
+
+type ValueOf<Form> = Form extends readonly (infer Word)[]
+  ? Word
+  : Form extends 'count'
+    ? number
+    : Form extends 'yes-or-no'
+      ? boolean
+      : string;
+/** The details of one action. */
+export type DetailsOf<Action extends AuditAction> =
+  keyof (typeof AUDIT_ACTIONS)[Action] extends never
+    ? Readonly<Record<string, never>>
+    : {
+        readonly [Name in keyof (typeof AUDIT_ACTIONS)[Action]]: ValueOf<
+          (typeof AUDIT_ACTIONS)[Action][Name]
+        >;
+      };
+
+interface WhoAndWhom {
+  readonly id: AuditEntryId;
+  /** Whom it is about. Undefined when it is about nobody, such as a login. */
+  readonly personId: PersonId | undefined;
+  /** Who did it. Undefined when that is not known, such as a login with a name that no account has. */
+  readonly accountId: AccountId | undefined;
+}
+
+/** One of `AUDIT_ACTIONS`, with exactly its details. */
+export type NewAuditEntry = {
+  [Action in AuditAction]: WhoAndWhom & {
+    readonly action: Action;
+    readonly details: DetailsOf<Action>;
+  };
+}[AuditAction];
+
+/** Details as they are read. Another version of the app may have had other ones. */
+export type AuditDetails = Readonly<Record<string, string | number | boolean>>;
+
+/** Who did what, and when the app wrote it down. It never changes. */
+export interface AuditEntry extends WhoAndWhom {
+  /** One of `AUDIT_ACTIONS`, or of another version of that list. */
+  readonly action: string;
+  readonly details: AuditDetails;
+  readonly occurredAt: Date;
+}
+
+/** An entry that could hold a secret or personal data. The message repeats nothing of it. */
+export class AuditEntryError extends Error {
+  override readonly name = 'AuditEntryError';
+
+  constructor() {
+    super(
+      'An audit entry can hold only an action of the list AUDIT_ACTIONS with exactly its details, and ' +
+        'random ids of the app, never text',
+    );
+  }
+}
+
+/** As `randomUUID` makes them: version 4. */
+const APP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+/** Such as `req-549c0580`. */
+const REQUEST_REF = /^req-[0-9a-f]{8}$/;
+/** Too small for a phone number or a day. */
+const LARGEST_COUNT = 100_000;
+
+const matches = (value: unknown, form: RegExp): boolean =>
+  typeof value === 'string' && form.test(value);
+const isAppId = (value: unknown): boolean => matches(value, APP_ID);
+
+function hasForm(value: unknown, form: DetailForm): boolean {
+  if (typeof form !== 'string') return form.some((word) => word === value);
+  switch (form) {
+    case 'count':
+      return (
+        Number.isInteger(value) && (value as number) >= 0 && (value as number) <= LARGEST_COUNT
+      );
+    case 'yes-or-no':
+      return typeof value === 'boolean';
+    case 'app-id':
+      return isAppId(value);
+    case 'request-ref':
+      return matches(value, REQUEST_REF);
+  }
+}
+
+/** Whether the list has this action, and exactly these details for it. */
+function isOnTheList(action: unknown, details: unknown): boolean {
+  if (typeof action !== 'string' || !Object.hasOwn(AUDIT_ACTIONS, action)) return false;
+  if (typeof details !== 'object' || details === null || Array.isArray(details)) return false;
+  const forms = Object.entries<DetailForm>(AUDIT_ACTIONS[action as AuditAction]);
+  const given = new Map<string, unknown>(Object.entries(details));
+  return (
+    given.size === forms.length &&
+    forms.every(([name, form]) => given.has(name) && hasForm(given.get(name), form))
+  );
+}
+
+/**
+ * Throws an `AuditEntryError` for anything but an action of `AUDIT_ACTIONS` with exactly its details, and
+ * ids in the form of the app's own ones. So nothing that somebody typed fits anywhere, whatever a caller
+ * passes on by mistake. It cannot tell whether an id is the right one.
+ *
+ * Every `AuditRepository` calls it before it saves an entry, so no caller can go around it.
+ */
+export function checkAuditEntry(entry: NewAuditEntry): void {
+  // Whatever its type says.
+  const { id, personId, accountId, action, details }: Record<keyof NewAuditEntry, unknown> = entry;
+  const isAllowed =
+    isAppId(id) &&
+    [personId, accountId].every((each) => each === undefined || isAppId(each)) &&
+    isOnTheList(action, details);
+  if (!isAllowed) throw new AuditEntryError();
+}

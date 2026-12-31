@@ -1,7 +1,13 @@
-import { UpstreamError, type PrepareOptions, type PrepareResult } from '@unlisted/core';
+import {
+  UpstreamError,
+  type PrepareOptions,
+  type PrepareResult,
+  type RequestRef,
+} from '@unlisted/core';
 import type { McpSession, ToolArguments } from '../mcp/index.js';
 import { decode, isRecord, isString, own, parseJsonRecord } from '../state/json.js';
 import { readStateFile } from '../state/state-file.js';
+import { isSellerAmong, isUnsent, takeOutNotChosen } from './chosen-companies.js';
 import { ask, askFirst, NoNewListError, requireRecord } from './decisions-upstream.js';
 import { refused, unexpected } from './decisions-refusal.js';
 import type { OpenedFolder, PersonJob } from './job.js';
@@ -44,15 +50,18 @@ async function hasBrokerList({ home }: OpenedFolder): Promise<boolean> {
 /** Runs upstream once. `begin` sees to the list of brokers. */
 async function prepareOnce(
   job: PersonJob,
-  { brokers, letters = Infinity, forms = Infinity }: PrepareOptions,
+  options: PrepareOptions,
   begin: (upstream: McpSession) => Promise<unknown>,
 ): Promise<PrepareResult> {
+  const { brokers, letters = Infinity, forms = Infinity } = options;
   if (![letters, forms].every(isCount)) throw refused('this is not a number of letters or forms');
   const type = brokers === 'all' ? '' : brokers;
   return job.run(async (upstream) => {
     const { requests } = await requireRecord(job);
     const known = new Set<string>(requests.map(({ ref }) => ref));
     await begin(upstream);
+    const { takenOut, notTakenOut, writesToSellers } = await keepToChosen(job, upstream, options);
+    const mostOf = (most: number): number => (writesToSellers ? 0 : most);
 
     /** Calls the tool until it wrote as many as asked, or finds no more brokers to write to. */
     const write = async (tool: string, key: string, most: number): Promise<number> => {
@@ -73,11 +82,52 @@ async function prepareOnce(
       );
     };
     return {
-      letters: await write('fdb_write_letters', 'letters', letters),
-      forms: await write('fdb_forms', 'forms', forms),
+      letters: await write('fdb_write_letters', 'letters', mostOf(letters)),
+      forms: await write('fdb_forms', 'forms', mostOf(forms)),
       reminders: (await listed(upstream, 'fdb_chase', 'reminders')).length,
+      takenOut,
+      notTakenOut,
     };
   });
+}
+
+interface KeptToChosen extends Pick<PrepareResult, 'takenOut' | 'notTakenOut'> {
+  /** Upstream would write to sellers of work contact details now, although they are not chosen. */
+  readonly writesToSellers: boolean;
+}
+
+/**
+ * Tells upstream who is chosen, and takes out what waits for anybody else. Upstream keeps the switch in
+ * the person's folder, also when the person moved, so it is told each time.
+ *
+ * Turned off, upstream throws away the unsent first letters to those sellers itself. So it stays on while
+ * one of them may have gone. The others are then taken out like any other letter.
+ */
+async function keepToChosen(
+  job: PersonJob,
+  upstream: McpSession,
+  { mayHaveGone, ...chosen }: PrepareOptions,
+): Promise<KeptToChosen> {
+  const before = job.leftRecord().requests.filter(isUnsent);
+  const inDoubt = new Set<RequestRef>(mayHaveGone);
+  const staysOn =
+    !chosen.workContacts &&
+    (await isSellerAmong(
+      job.folder.home,
+      before.filter(({ ref }) => inDoubt.has(ref)),
+    ));
+  if (!staysOn) {
+    const answer = await ask(upstream, 'fdb_business', { on: chosen.workContacts ? 'yes' : 'no' });
+    if (own(answer, 'written_to') !== chosen.workContacts) throw unexpected('fdb_business');
+  }
+  const notTakenOut = await takeOutNotChosen(job, upstream, chosen, inDoubt);
+  const after = new Set(job.leftRecord().requests.map(({ ref }) => ref));
+  return {
+    takenOut: before.filter(({ ref }) => !after.has(ref)).length,
+    notTakenOut,
+    // With people-search sites only, upstream leaves them out whatever the switch says.
+    writesToSellers: staysOn && chosen.brokers === 'all',
+  };
 }
 
 const isCount = (most: number): boolean =>

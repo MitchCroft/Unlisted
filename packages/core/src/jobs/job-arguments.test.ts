@@ -6,8 +6,7 @@ const HASH = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 describe('[isolation-rule-6] checkJobArguments', () => {
   it.each<[string, JobArguments]>([
     ['nothing', {}],
-    ['the small set to start with', { brokers: 'people-search' }],
-    ['all brokers, with limits', { brokers: 'all', atMostLetters: 20, atMostForms: 0 }],
+    ['limits for what is written', { atMostLetters: 20, atMostForms: 0 }],
     ['an approval of what was shown', { approved: HASH, atMostLetters: 50 }],
     [
       'letters to set aside',
@@ -96,6 +95,16 @@ describe('[isolation-rule-6] checkJobArguments', () => {
       }
       expect(error, JSON.stringify(one)).toBeInstanceOf(JobArgumentError);
       expect(String(error).toLowerCase()).not.toMatch(/marker|1980|614915/);
+    }
+  });
+
+  // Somebody may have gone back to fewer companies while the job waited, so the person is asked instead.
+  it('refuses to be told which companies to write to', () => {
+    for (const brokers of ['people-search', 'all']) {
+      const given: object = { brokers, atMostLetters: 20 };
+      expect(() => {
+        checkJobArguments(given);
+      }).toThrow(JobArgumentError);
     }
   });
 

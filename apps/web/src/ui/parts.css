@@ -1,0 +1,736 @@
+/* The parts that the screens are made of. */
+
+.ui-icon {
+  display: inline-block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  vertical-align: -5px;
+}
+.ui-icon-needsYou,
+.ui-icon-flag {
+  color: var(--colour-needs-you);
+}
+
+/* Buttons and links */
+.ui-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: var(--press);
+  padding: 7px 14px;
+  border: 1px solid var(--colour-line);
+  border-radius: var(--radius);
+  background: var(--colour-paper);
+  font-weight: 550;
+  text-align: center;
+}
+.ui-button .ui-icon {
+  width: 18px;
+  height: 18px;
+}
+.ui-button:hover {
+  border-color: var(--colour-text);
+}
+.ui-button-main {
+  border-color: var(--colour-button);
+  background: var(--colour-button);
+  color: var(--colour-on-button);
+}
+.ui-button-main:hover {
+  border-color: var(--colour-button-hover);
+  background: var(--colour-button-hover);
+}
+.ui-button-big {
+  min-height: 46px;
+  padding: 10px 22px;
+  font-size: var(--text-large);
+}
+.ui-button-small {
+  min-height: 32px;
+  padding: 3px 11px;
+  font-size: var(--text-small);
+}
+.ui-button-wide {
+  width: 100%;
+}
+.ui-button:disabled {
+  border-color: var(--colour-line);
+  opacity: 0.5;
+  cursor: default;
+}
+.ui-link {
+  display: inline;
+  min-height: 26px;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--colour-accent);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ui-link:hover {
+  text-decoration-thickness: 2px;
+}
+.ui-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-3);
+}
+
+/* The hint */
+.ui-hint {
+  display: inline-flex;
+  align-items: center;
+}
+.ui-hint-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  margin-left: 2px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--colour-text-quiet);
+}
+.ui-hint-mark > span {
+  width: 16px;
+  height: 16px;
+  border: 1.3px solid currentcolor;
+  border-radius: 50%;
+  font: 600 11px/13.5px var(--font);
+}
+.ui-hint-mark:hover {
+  color: var(--colour-text);
+}
+.ui-hint-mark[aria-expanded='true'] > span {
+  border-color: var(--colour-text);
+  background: var(--colour-text);
+  color: var(--colour-page);
+}
+.ui-hint-bubble {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  max-width: min(300px, 100vw - 24px);
+  margin: 0;
+  padding: 11px 14px;
+  overflow: visible;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--colour-text);
+  color: var(--colour-page);
+  font-size: 0.9063rem;
+  font-weight: 400;
+  line-height: 1.45;
+}
+/* Lets the mouse go from the mark to the text without leaving the hint. */
+.ui-hint-bubble::before {
+  content: '';
+  position: absolute;
+  inset: -9px;
+  z-index: -1;
+}
+.ui-hint-bubble .ui-link,
+.ui-said .ui-link {
+  color: inherit;
+}
+.ui-hint-bubble :focus-visible,
+.ui-said :focus-visible {
+  outline-color: currentcolor;
+}
+
+/* Fields */
+.ui-field {
+  margin-top: 15px;
+}
+.ui-field > .ui-hint,
+.ui-field > label {
+  display: flex;
+  align-items: center;
+  margin-bottom: var(--space-1);
+  font-weight: 570;
+}
+.ui-input {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 11px;
+  border: 1px solid var(--colour-field);
+  border-radius: var(--radius);
+  background-color: var(--colour-paper);
+  /* A phone zooms into a field with smaller letters. */
+  font-size: var(--text-large);
+}
+textarea.ui-input {
+  resize: vertical;
+  line-height: 1.4;
+}
+select.ui-input {
+  appearance: none;
+  padding-right: 30px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentcolor 50%),
+    linear-gradient(-45deg, transparent 50%, currentcolor 50%);
+  background-position:
+    right 17px center,
+    right 11px center;
+  background-repeat: no-repeat;
+  background-size: 6px 6px;
+  text-overflow: ellipsis;
+}
+.ui-input[aria-invalid] {
+  border: 2px solid var(--colour-bad);
+}
+.ui-input:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+::placeholder {
+  color: var(--colour-text-quiet);
+  opacity: 1;
+}
+.ui-error {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--colour-bad);
+  font-weight: 550;
+}
+.ui-below {
+  margin-top: 6px;
+  color: var(--colour-text-quiet);
+}
+.ui-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: var(--press);
+  padding: 0 10px;
+  border: 1px solid var(--colour-field);
+  border-radius: var(--radius);
+  background: var(--colour-paper);
+  color: var(--colour-text-quiet);
+}
+.ui-search:focus-within {
+  outline: 2.5px solid var(--colour-accent);
+  outline-offset: 1px;
+}
+.ui-search input {
+  width: 100%;
+  min-height: 36px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--colour-text);
+}
+
+/* Choices and switches */
+.ui-choices {
+  margin-top: var(--space-2);
+}
+.ui-tick {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 10px;
+  align-items: start;
+  min-height: 30px;
+  padding: 5px 0;
+}
+.ui-tick input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--colour-button);
+}
+.ui-tick small {
+  grid-column: 2;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+}
+.ui-choice-more {
+  padding: 0 0 7px 30px;
+}
+.ui-switch input {
+  position: relative;
+  appearance: none;
+  width: 36px;
+  height: 21px;
+  border-radius: 12px;
+  background: var(--colour-field);
+  cursor: pointer;
+}
+.ui-switch input::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--colour-paper);
+}
+.ui-switch input:checked {
+  background: var(--colour-accent);
+}
+.ui-switch input:checked::after {
+  left: 18px;
+}
+.ui-segments {
+  display: inline-flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  border: 1px solid var(--colour-field);
+  border-radius: var(--radius);
+  background: var(--colour-paper);
+}
+.ui-segments label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 4px 14px;
+}
+.ui-segments label + label {
+  border-left: 1px solid var(--colour-field);
+}
+.ui-segments input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.ui-segments label:has(:checked) {
+  background: var(--colour-text);
+  color: var(--colour-page);
+  font-weight: 600;
+}
+.ui-segments label:has(:focus-visible) {
+  outline: 2.5px solid var(--colour-accent);
+  outline-offset: -4px;
+}
+.ui-segments label:has(:checked:focus-visible) {
+  outline-color: currentcolor;
+}
+
+/* Notes, warnings and failures */
+.ui-note {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding: 14px 16px;
+  border: 1px solid var(--colour-text);
+  border-radius: var(--radius);
+  background: var(--colour-soft);
+}
+.ui-note > .ui-icon {
+  width: 24px;
+  height: 24px;
+}
+.ui-note strong + div:not(:empty),
+.ui-note p + p {
+  margin-top: var(--space-1);
+}
+.ui-note-about {
+  padding: 10px 14px;
+  border: 0;
+}
+.ui-note-done {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.ui-note-done > .ui-icon {
+  width: 20px;
+  height: 20px;
+}
+.ui-note-warning,
+.ui-note-error {
+  border-color: var(--colour-bad);
+  background: var(--colour-bad-soft);
+}
+.ui-note-warning > .ui-icon,
+.ui-note-error > .ui-icon {
+  color: var(--colour-bad);
+}
+/* A code stays on one line, and one press selects it whole. */
+.ui-code {
+  white-space: nowrap;
+}
+.ui-code code {
+  font: inherit;
+  user-select: all;
+}
+.ui-said > div {
+  position: fixed;
+  bottom: 26px;
+  left: 50%;
+  z-index: 15;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  width: max-content;
+  max-width: calc(100% - 28px);
+  padding: 9px 18px;
+  border-radius: var(--radius);
+  background: var(--colour-text);
+  color: var(--colour-page);
+  transform: translateX(-50%);
+}
+
+/* Status labels */
+.ui-status {
+  margin-top: 9px;
+}
+.ui-status > p:first-child {
+  display: flex;
+  gap: 7px;
+  font-size: var(--text-large);
+}
+
+/* Titles and sections */
+.ui-title :is(h1, h2) {
+  font-size: 1.625rem;
+  font-weight: 690;
+  letter-spacing: -0.016em;
+  overflow-wrap: anywhere;
+}
+.ui-title p {
+  margin-top: 7px;
+  color: var(--colour-text-quiet);
+  font-size: var(--text-large);
+}
+.ui-up {
+  margin-top: 6px;
+}
+.ui-section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--colour-rule);
+}
+/* Right below a title there is nothing to divide it from. */
+.ui-title:not(:has(p)) + .ui-section {
+  margin-top: var(--space-2);
+  padding-top: 10px;
+  border-top: 0;
+}
+.ui-section > :is(h2, h3) {
+  margin-bottom: 7px;
+  font-size: var(--text-section);
+}
+
+/* Cards, facts and details */
+.ui-card {
+  margin-top: var(--space-4);
+  padding: 16px 19px 18px;
+  border-radius: 3px;
+}
+.ui-card-paper {
+  border: 1px solid var(--colour-rule);
+  background: var(--colour-paper);
+}
+.ui-card-soft {
+  border-radius: var(--radius);
+  background: var(--colour-soft);
+}
+/* What changes its form in a narrow place, wherever that is: beside a list, in a dialog or on a phone. */
+.ui-measured {
+  container: measured / inline-size;
+}
+.ui-facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 11.5em) 1fr;
+  gap: 10px;
+  padding: 7px 0;
+}
+.ui-facts > div + div {
+  border-top: 1px solid var(--colour-rule);
+}
+.ui-facts dt {
+  color: var(--colour-text-quiet);
+}
+.ui-facts dd {
+  overflow-wrap: anywhere;
+}
+.ui-details {
+  margin-top: var(--space-4);
+}
+.ui-details summary {
+  min-height: 26px;
+  color: var(--colour-accent);
+}
+.ui-details > div {
+  margin-top: var(--space-2);
+}
+.ui-letter {
+  max-width: 68ch;
+  font: 1.0313rem / 1.62 var(--font-letter);
+  overflow-wrap: break-word;
+}
+.ui-letter p + p {
+  margin-top: 0.95em;
+}
+
+/* Rows */
+.ui-rows {
+  margin-top: var(--space-3);
+}
+.ui-rows > li + li .ui-row:not(.ui-row-compact),
+.ui-rows > li + .ui-row:not(.ui-row-compact) {
+  border-top-color: var(--colour-rule);
+}
+.ui-row {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 6px;
+  border: 0;
+  border-block: 1px solid transparent;
+  background: none;
+  text-align: left;
+  text-decoration: none;
+}
+.ui-row b {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.ui-row-main {
+  flex: 1;
+}
+.ui-row-main span,
+.ui-row-end {
+  color: var(--colour-text-quiet);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+.ui-row-end {
+  max-width: 50%;
+  text-align: right;
+}
+.ui-row > .ui-icon {
+  color: var(--colour-text-quiet);
+}
+.ui-row-leads:hover {
+  background: var(--colour-soft);
+}
+.ui-row:focus-visible {
+  outline-offset: -3px;
+}
+.ui-row-compact {
+  min-height: 36px;
+  padding: 7px 20px;
+}
+.ui-row-compact b {
+  font-weight: 500;
+}
+.ui-row[aria-current] {
+  border-block-color: var(--colour-rule);
+  background: var(--colour-pane);
+}
+.ui-row[aria-current] b {
+  font-weight: 680;
+}
+
+.ui-row-needs-you > .ui-icon:first-child,
+.ui-row-needs-you > .ui-row-end {
+  color: var(--colour-needs-you);
+}
+.ui-row-needs-you > .ui-row-end {
+  font-weight: 650;
+}
+.ui-group > :is(h2, h3) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 15px 0 5px;
+  background: var(--colour-page);
+  font-size: 0.9063rem;
+}
+.ui-pane .ui-group > :is(h2, h3) {
+  background: var(--colour-pane);
+}
+.ui-group > :is(h2, h3) > b {
+  margin-left: auto;
+  color: var(--colour-text-quiet);
+  font-weight: 500;
+}
+.ui-group > .ui-rows {
+  margin-top: 0;
+}
+
+/* The table */
+.ui-table {
+  width: 100%;
+  margin-top: var(--space-3);
+  border-collapse: collapse;
+  font-size: 0.9063rem;
+}
+.ui-table :is(th, td) {
+  padding: 8px 12px 8px 0;
+  border-top: 1px solid var(--colour-rule);
+  color: var(--colour-text-quiet);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+.ui-table thead th {
+  padding-block: 0 4px;
+  border: 0;
+  font-size: var(--text-small);
+}
+.ui-table tbody th {
+  color: var(--colour-text);
+  font-weight: 600;
+}
+.ui-table .ui-icon {
+  width: 17px;
+  height: 17px;
+  color: var(--colour-needs-you);
+}
+@container measured (max-width: 430px) {
+  .ui-facts > div {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .ui-table,
+  .ui-table :is(tbody, tr, th, td) {
+    display: block;
+  }
+  .ui-table thead {
+    display: none;
+  }
+  .ui-table tr {
+    padding: 8px 0;
+    border-top: 1px solid var(--colour-rule);
+  }
+  .ui-table :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+  .ui-table td::before {
+    content: attr(data-column) ': ';
+  }
+}
+
+/* Nothing here, and not here yet */
+.ui-empty {
+  padding: var(--space-5) 0;
+  color: var(--colour-text-quiet);
+}
+.ui-empty strong {
+  color: var(--colour-text);
+  font-size: var(--text-large);
+}
+.ui-loading {
+  padding: 8px 0;
+}
+.ui-loading i {
+  display: block;
+  width: 78%;
+  height: 15px;
+  margin: 22px 0;
+  border-radius: 4px;
+  background: var(--colour-rule);
+}
+.ui-loading i:nth-child(3n) {
+  width: 55%;
+}
+.ui-loading i:nth-child(3n + 1) {
+  width: 88%;
+}
+
+/* Dialogs */
+.ui-dialog {
+  width: min(480px, 100% - 28px);
+  max-height: calc(100% - 28px);
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--colour-line);
+  border-radius: 10px;
+  background: var(--colour-paper);
+  color: var(--colour-text);
+}
+.ui-dialog-wide {
+  width: min(600px, 100% - 28px);
+}
+.ui-dialog > div {
+  padding: 26px;
+}
+.ui-dialog h2 {
+  margin-bottom: var(--space-3);
+  font-size: var(--text-dialog);
+  letter-spacing: -0.012em;
+}
+.ui-dialog p + p {
+  margin-top: 10px;
+}
+.ui-dialog > div > .ui-buttons {
+  gap: 10px;
+  margin-top: var(--space-5);
+}
+
+@media (max-width: 700px) {
+  .ui-up {
+    display: none;
+  }
+  .ui-title :is(h1, h2) {
+    font-size: 1.4375rem;
+  }
+  .ui-dialog > div {
+    padding: 20px 18px;
+  }
+  .ui-dialog > div > .ui-buttons > .ui-button {
+    flex: 1 1 auto;
+  }
+  .ui-row-compact {
+    min-height: 46px;
+    padding-inline: 16px;
+  }
+}
+
+/* The system uses its own few colours. These say with a line or a full field what a shade says otherwise. */
+@media (forced-colors: active) {
+  .ui-row[aria-current],
+  .ui-place[aria-current],
+  .ui-tab[aria-current],
+  .ui-segments label:has(:checked) {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+  .ui-hint-bubble,
+  .ui-said > div,
+  .ui-note {
+    border: 1px solid CanvasText;
+  }
+  .ui-switch input {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+  .ui-switch input::after,
+  .ui-switch input:checked {
+    background: CanvasText;
+  }
+  .ui-switch input:checked::after {
+    background: Canvas;
+  }
+  .ui-dot,
+  .ui-loading i {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}

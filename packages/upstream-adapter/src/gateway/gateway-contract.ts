@@ -6,6 +6,7 @@ import type {
   UpstreamRequest,
   WaitingLetter,
 } from '@unlisted/core';
+import { describeChosenCompaniesContract } from './chosen-companies-contract.js';
 import { describeDecisionsContract } from './decisions-contract.js';
 import { describeFolderContract } from './folder-contract.js';
 import { describePrepareContract } from './prepare-contract.js';
@@ -44,6 +45,8 @@ export interface GatewayHarness {
   readonly publishBrokerList: () => void;
   /** Whether the list says that this broker shows people's details to anyone. */
   readonly isPeopleSearch: (brokerKey: string) => boolean;
+  /** The brokers on the list of `newPerson` that sell the contact details of people at work. */
+  readonly sellersOfWorkContacts: () => ReadonlySet<string>;
   /** 40 days pass, which is more than a broker gets to answer. */
   readonly waitingTimeIsOver: () => void;
   /** Sends what waits, and gives who got a letter, in that order. */
@@ -99,6 +102,7 @@ export function describeGatewayContract(create: CreateGatewayHarness): void {
   describeSetProfileContract(create);
   describeReadRecordContract(create);
   describePrepareContract(create);
+  describeChosenCompaniesContract(create);
   describeDecisionsContract(create);
   describeSendContract(create);
   describeReadRepliesContract(create);

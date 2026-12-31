@@ -284,7 +284,12 @@ describe.skipIf(upstreamDirectory === undefined)(
 
       // Upstream leaves the record alone before its first call, between two and after the last one.
       for (const work of [
-        () => gateway.prepare(person, { brokers: 'all', letters: 3, forms: 2 }, NEVER_STOPS),
+        () =>
+          gateway.prepare(
+            person,
+            { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 3, forms: 2 },
+            NEVER_STOPS,
+          ),
         () => gateway.listForms(person, NEVER_STOPS),
         () => Promise.resolve(),
       ]) {

@@ -1,5 +1,5 @@
 import type { ReadRepliesResult } from '@unlisted/core';
-import { HELD, heldUntil, NEVER_STOPS } from '@unlisted/testing';
+import { EVERY_BROKER, HELD, heldUntil, NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import {
   requestIn,
@@ -136,7 +136,7 @@ export function describeReadRepliesContract(create: CreateGatewayHarness): void 
         (await gateway.readRecord(person)).fingerprint;
       const send = async (): Promise<unknown> => {
         const { waiting } = await gateway.readRecord(person);
-        const what = { approved: waiting, acceptFirstLetterWarning: true };
+        const what = { approved: waiting, acceptFirstLetterWarning: true, chosen: EVERY_BROKER };
         return gateway.sendQueued(person, mailbox(), what, HELD);
       };
       const putBack = { ...NOTHING_READ, stopped: 'record-put-back' };

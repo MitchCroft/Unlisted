@@ -9,7 +9,7 @@ import {
   type SendResult,
   type WaitingLetter,
 } from '@unlisted/core';
-import { HELD, heldUntil, NEVER_STOPS } from '@unlisted/testing';
+import { EVERY_BROKER, HELD, heldUntil, NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { UpstreamMcpError, type ToolResult } from '../mcp/index.js';
 import { MAILBOX, MARKER_PASSWORD } from './every-method.test-helper.js';
@@ -43,7 +43,12 @@ async function send(
   hold: JobHold = HELD,
 ): Promise<SendResult> {
   const { waiting } = await recordOf(scripted);
-  const options = { approved: waiting, acceptFirstLetterWarning: true, ...more };
+  const options = {
+    approved: waiting,
+    acceptFirstLetterWarning: true,
+    chosen: EVERY_BROKER,
+    ...more,
+  };
   return scripted.gateway.sendQueued(person, MAILBOX, options, hold);
 }
 
@@ -146,14 +151,16 @@ describe('[consent-send-queue] sending in batches', () => {
   it('makes no call without the consent while first letters wait, although upstream would not ask', async () => {
     const scripted = withFirstLetters(25);
     scripted.edit((state) => Object.assign(state, { letters_warning_accepted: true }));
-    expect(await send(scripted, { acceptFirstLetterWarning: false })).toEqual({
-      sent: [],
-      bounced: [],
-      doubtfulBounces: [],
-      refused: [],
-      heldForConsent: 25,
-      mayHaveGone: 'none',
-    });
+    expect(await send(scripted, { acceptFirstLetterWarning: false, chosen: EVERY_BROKER })).toEqual(
+      {
+        sent: [],
+        bounced: [],
+        doubtfulBounces: [],
+        refused: [],
+        heldForConsent: 25,
+        mayHaveGone: 'none',
+      },
+    );
     expect(sends(scripted)).toEqual([]);
   });
 
@@ -166,7 +173,7 @@ describe('[consent-send-queue] sending in batches', () => {
     const { waiting } = await recordOf(scripted);
     expect(waiting.filter(({ byHandOnly }) => byHandOnly)).toHaveLength(1);
 
-    const result = await send(scripted, { acceptFirstLetterWarning: false });
+    const result = await send(scripted, { acceptFirstLetterWarning: false, chosen: EVERY_BROKER });
     expect(result).toMatchObject({ heldForConsent: 0, mayHaveGone: 'none' });
     expect(result.sent).toEqual(waiting.filter(({ byHandOnly }) => !byHandOnly).map(idOf));
     // Without a first letter in it, the call says nothing about the consent.
@@ -178,7 +185,7 @@ describe('[consent-send-queue] sending in batches', () => {
     scripted.edit(({ brokers }) => {
       Object.assign(brokers['me-copy-1'] ?? {}, { unseen: true });
     });
-    const result = await send(scripted, { acceptFirstLetterWarning: false });
+    const result = await send(scripted, { acceptFirstLetterWarning: false, chosen: EVERY_BROKER });
     expect(result).toMatchObject({ sent: [], heldForConsent: 2 });
     expect(sends(scripted)).toEqual([]);
   });
