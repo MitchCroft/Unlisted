@@ -51,11 +51,7 @@ export class SqliteChannelRepository implements ChannelRepository {
     await this.db.insert(notificationChannel).values(toRow(channel));
   }
 
-  async choose(
-    accountId: AccountId,
-    id: string,
-    choice: Partial<ChannelChoice>,
-  ): Promise<boolean> {
+  async choose(accountId: AccountId, id: string, choice: Partial<ChannelChoice>): Promise<boolean> {
     const columns = choiceColumns(choice);
     const its = own(accountId, id);
     const found = await (columns === undefined

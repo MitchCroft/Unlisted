@@ -50,9 +50,9 @@ export const EVENT_REQUESTS = {
   weekly_digest: [],
 } as const satisfies Record<EventKind, readonly string[]>;
 
-export type EventPayload<Kind extends EventKind = EventKind> = {
-  readonly [Name in (typeof EVENT_REQUESTS)[Kind][number]]?: readonly RequestRef[];
-};
+export type EventPayload<Kind extends EventKind = EventKind> = Readonly<
+  Partial<Record<(typeof EVENT_REQUESTS)[Kind][number], readonly RequestRef[]>>
+>;
 
 export interface AppEvent {
   readonly kind: EventKind;

@@ -1,4 +1,8 @@
-import { FakeAccessRepository, FakeChannelRepository, FakeEventRepository } from '@unlisted/testing';
+import {
+  FakeAccessRepository,
+  FakeChannelRepository,
+  FakeEventRepository,
+} from '@unlisted/testing';
 import { eq, sql } from 'drizzle-orm';
 import { testDatabases } from '../requests/test-support.js';
 import { seedAccounts, seedPerson, type openTestSqlite } from '../test-support.js';
@@ -32,7 +36,10 @@ async function eventHarness(open: typeof openTestSqlite): Promise<EventRepositor
       await db.delete(person).where(eq(person.id, personId));
     },
     damage: async (id) => {
-      await db.update(event).set({ payload: sql`'["marker"]'` }).where(eq(event.id, id));
+      await db
+        .update(event)
+        .set({ payload: sql`'["marker"]'` })
+        .where(eq(event.id, id));
     },
     close,
   };
