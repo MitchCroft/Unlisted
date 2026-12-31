@@ -20,6 +20,8 @@ export type Behaviour =
   | { readonly kind: 'slow'; readonly ms: number }
   | { readonly kind: 'fails'; readonly problemCode: ProblemCode }
   | { readonly kind: 'refuses'; readonly refusal: Refusal }
+  /** Anything else, such as what a proxy in between says. */
+  | { readonly kind: 'answers'; readonly status: number; readonly body: unknown }
   | { readonly kind: 'no-connection' };
 
 const ANSWERS: Answers<RouteName> = { ...accountAnswers, ...peopleAnswers, ...requestAnswers };
@@ -62,6 +64,9 @@ export class PretendServer {
     const behaviour = (found && this.forOne.get(found.name)) ?? this.forAll;
     if (behaviour.kind === 'slow') await this.wait(behaviour.ms);
     if (behaviour.kind === 'no-connection') throw new TypeError('Failed to fetch');
+    if (behaviour.kind === 'answers') {
+      return new Response(JSON.stringify(behaviour.body), { status: behaviour.status });
+    }
     try {
       if (behaviour.kind === 'fails') {
         throw new Refused(500, { problemCode: behaviour.problemCode });

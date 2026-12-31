@@ -1,4 +1,6 @@
 import { BUCKET_NAMES, type PersonLine, type WhoIsSignedIn } from '@unlisted/core';
+import { ACCOUNT } from '../auth/address.js';
+import { texts as authTexts } from '../auth/texts.js';
 import { BUCKET_ICONS, type Place } from '../ui/index.js';
 import { GROUPS, pageOf, type Group } from './people.js';
 import { texts } from './texts.js';
@@ -41,5 +43,9 @@ export const nameOfGroup = (group: Group): string =>
 export const ON_HOLD = '/admin/on-hold';
 
 /** The foot of the menu, whoever it is about: messages, settings and the pages of an admin. */
-export const footOf = ({ role }: WhoIsSignedIn): readonly Place[] =>
-  role === 'admin' ? [{ href: ON_HOLD, label: texts.onHold, icon: 'stopped', top: true }] : [];
+export const footOf = ({ role }: WhoIsSignedIn): readonly Place[] => [
+  ...(role === 'admin'
+    ? [{ href: ON_HOLD, label: texts.onHold, icon: 'stopped', top: true } as const]
+    : []),
+  { href: ACCOUNT, label: authTexts.account, icon: 'person', top: true },
+];

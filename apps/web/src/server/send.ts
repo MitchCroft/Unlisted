@@ -1,5 +1,6 @@
 import {
   PAGE_HEADER,
+  ROUTES,
   readError,
   type AnswerOf,
   type Asks,
@@ -90,9 +91,15 @@ export class Server {
     const isOutOfDate = reason === 'page-out-of-date';
     if (isOutOfDate || (isSignedOut && this.fromThisPage !== undefined)) {
       this.fromThisPage = undefined;
-      this.parts.onWhoChanged();
+      // Whoever has asked just that knows it already.
+      if (isOutOfDate || route !== ROUTES.whoIsSignedIn) this.parts.onWhoChanged();
     }
     return sent;
+  }
+
+  /** After signing out. */
+  forget(): void {
+    this.fromThisPage = undefined;
   }
 
   private headersFor({ method }: Route, body: unknown): Record<string, string> {

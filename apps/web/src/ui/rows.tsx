@@ -82,6 +82,11 @@ export function Details(props: {
   );
 }
 
+/** A command to copy. One press selects it whole. */
+export function Command({ children }: { readonly children: string }): ReactElement {
+  return <code className="ui-command">{children}</code>;
+}
+
 /** What somebody has to read, one point after the other. `first` begins the sentence and stands out. */
 export function Points(props: {
   readonly points: readonly { readonly first: string; readonly rest: string }[];

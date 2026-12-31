@@ -27,6 +27,7 @@ export interface SignInRoutesDependencies {
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
   readonly signInCookies: SignInCookies;
+  readonly config: { readonly baseUrl: string };
   readonly sessionActors: Pick<SessionActorSource, 'pageTokenOf'>;
 }
 
@@ -52,6 +53,8 @@ const WRONG_LOGIN = {
 const NO_PASSWORDS = {
   statusCode: 403,
   message: 'Nobody signs in with a password here. Use the sign-in service',
+  reason: 'passwords-off',
+  details: NO_DETAILS,
 } as const;
 const WRONG_CODE = {
   statusCode: 403,
@@ -75,7 +78,7 @@ export function installSignInRoutes(
   app: FastifyInstance,
   dependencies: SignInRoutesDependencies,
 ): void {
-  const { accounts, sessions, firstAdmin, passwordSignIn, signInCookies, sessionActors } =
+  const { accounts, sessions, firstAdmin, passwordSignIn, signInCookies, sessionActors, config } =
     dependencies;
 
   app.route({
@@ -83,6 +86,7 @@ export function installSignInRoutes(
     handler: async (): Promise<Door> => ({
       needsFirstAdmin: await firstAdmin.isOpen(),
       takesPasswords: passwordSignIn !== undefined,
+      needsHttps: config.baseUrl.startsWith('https:'),
     }),
   });
 

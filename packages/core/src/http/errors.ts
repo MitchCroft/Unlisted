@@ -58,6 +58,7 @@ export type Reason = keyof Refusals;
 const REASONS: Readonly<Record<Reason, true>> = {
   'wrong-login': true,
   wait: true,
+  'passwords-off': true,
   'wrong-code': true,
   'nothing-to-set-up': true,
   'page-out-of-date': true,

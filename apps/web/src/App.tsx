@@ -1,6 +1,10 @@
 import { useState, type ReactElement } from 'react';
 import { PeopleOnHold, PersonOnHold } from './admin/on-hold.js';
 import { texts as adminTexts } from './admin/texts.js';
+import { AccountPage } from './auth/account-page.js';
+import { ACCOUNT } from './auth/address.js';
+import type { OtherTabs } from './auth/tabs.js';
+import { texts as authTexts } from './auth/texts.js';
 import { Companies } from './dashboard/companies.js';
 import { Overview } from './dashboard/overview.js';
 import { texts as dashboardTexts } from './dashboard/texts.js';
@@ -21,6 +25,7 @@ import type { Fetch } from './server/send.js';
 /** The address of every screen. If two fit, the one that comes first is shown. */
 const screens: readonly Screen[] = [
   { address: '/', title: frameTexts.start, show: () => <Start /> },
+  { address: ACCOUNT, title: authTexts.account, show: () => <AccountPage /> },
   { address: '/people/new', title: setUpTexts.titleOther, show: () => <NewSetUp /> },
   {
     address: '/people/:person',
@@ -83,10 +88,13 @@ const screens: readonly Screen[] = [
 /** What the overview can have open beside it. Everything else is no page. */
 const OPENS_BESIDE = new RegExp(`^(req-.+|${CHECK_LETTERS}|${COMPLAIN})$`);
 
-/** `fetch` is the browser's own, or that of the pretend server. */
-export function App({ fetch }: { readonly fetch: Fetch }): ReactElement {
+export function App(props: {
+  /** The browser's own, or that of the pretend server. */
+  readonly fetch: Fetch;
+  readonly tabs: OtherTabs;
+}): ReactElement {
   return (
-    <SignedIn fetch={fetch}>
+    <SignedIn {...props}>
       <Pages screens={screens} />
     </SignedIn>
   );

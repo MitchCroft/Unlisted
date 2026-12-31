@@ -476,6 +476,8 @@ export const onHold = (more: Partial<OnHoldAnswer> = {}): OnHoldAnswer => ({
 export class World {
   signedIn = true;
   needsFirstAdmin = false;
+  takesPasswords = true;
+  needsHttps = false;
   accountId = 'account-1';
   displayName = 'Zoe';
   role: WhoIsSignedIn['role'] = 'admin';
