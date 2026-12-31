@@ -68,6 +68,8 @@ const KNOWN = [
   'START-27: ALLOW_HTTP_SIGN_IN is neither true nor false',
   'START-28: SETUP_TOKEN is too short or too long',
   'START-29: The time after which people are signed out is not a number of hours',
+  'START-30: The data would be lost together with the container',
+  'START-31: In the container, a job could read the key',
   'RECORD-01: Mail in the mailbox made the record of the requests unusable',
   'KEY-01: A saved password or token does not open with this SECRET_KEY',
   'PROXY-01: A reverse proxy is not named in TRUSTED_PROXIES',

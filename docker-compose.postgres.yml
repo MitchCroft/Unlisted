@@ -1,0 +1,65 @@
+# Added to docker-compose.yml to keep the database in Postgres and not in a SQLite file. Most people do not
+# need it. In .env:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.postgres.yml
+#
+# docs/install.md has the command that makes the two files with the password.
+services:
+  unlisted:
+    environment:
+      DATABASE_URL_FILE: /run/secrets/unlisted_database
+    secrets:
+      - unlisted_database
+    # Also decides the order of a stop: the app first, because it still writes down how its jobs ended.
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - default
+      - database
+
+  postgres:
+    # Unlisted works with Postgres 16 to 19. A newer main version cannot read the files of an older one, so
+    # do not just change the number. The digest decides which image it is; the version is for readers.
+    image: postgres:19.0@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
+    restart: unless-stopped
+    stop_grace_period: 1m
+    # Leave fsync, full_page_writes and synchronous_commit as they are. If Postgres loses what it has
+    # confirmed, companies can be written to twice.
+    environment:
+      POSTGRES_USER: unlisted
+      POSTGRES_DB: unlisted
+      POSTGRES_PASSWORD_FILE: /run/secrets/unlisted_postgres_password
+    secrets:
+      - unlisted_postgres_password
+    volumes:
+      - postgres:/var/lib/postgresql
+    networks:
+      - database
+    # It keeps the rights that Docker gives by default, because it begins as root: it hands its folder to a
+    # user of its own, reads the file with the password, and goes on as that user, who has none of them.
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # Over TCP, because the temporary server that sets up the database answers only on a socket.
+      test: [CMD, pg_isready, --host, 127.0.0.1, --username, unlisted]
+      interval: 5s
+      timeout: 5s
+      start_period: 5m
+      start_interval: 1s
+      retries: 5
+
+secrets:
+  # The address with the password, for the app, and the password by itself, for Postgres.
+  unlisted_database:
+    file: ./unlisted_database.txt
+  unlisted_postgres_password:
+    file: ./unlisted_postgres_password.txt
+
+networks:
+  # Only for these two. Nothing in it can reach the internet or be reached from outside.
+  database:
+    internal: true
+
+volumes:
+  postgres:

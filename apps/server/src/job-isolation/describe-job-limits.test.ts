@@ -96,7 +96,8 @@ const WORDS: readonly [JobIsolation, JobLimits, JobLimitsInWords][] = [
         'Jobs run with weaker protection, because this system cannot limit files and JOB_ISOLATION ' +
         'is weaker. A job cannot start another program. But it can read and change everything that ' +
         'Unlisted can, such as the folders of all people and a SQLite database, and connect to any ' +
-        'computer. It can also read SECRET_KEY, and with it the saved passwords of all mailboxes',
+        'computer. It can also read SECRET_KEY, and with it the saved passwords of all mailboxes. The ' +
+        'container of Unlisted closes that way to the key, if it is started with its compose file',
     },
   ],
   [

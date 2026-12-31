@@ -46,6 +46,10 @@ npm run build -w @unlisted/web    build the web app (CI runs this too)
 
 Then **`check`** passes only if every other job did. One that failed, was skipped or was cancelled makes it fail. The rule on `main` asks for this one alone. It appears on GitHub only once the others have ended.
 
+### The container image
+
+`.github/workflows/image.yml` builds the image and runs `docker/smoke-test.sh`, only when a pull request changes what the image is made of or how it starts. It is not part of `check`. The script takes its commands out of `docs/install.md`, so a change there is tried too. To run it here: `docker/smoke-test.sh`, with Docker, `curl`, `jq` and `openssl`. What can be told by reading the files is in `packages/repo-automation/src/image/image.test.ts`, which runs for every pull request.
+
 ### Which part a test file runs in
 
 `packages/repo-automation/src/ci/test-parts.ts` has a short list of the slow files for each part. Every other file, also a new one, runs in the last part, so there is nothing to do for most tests. A test there holds that each file runs in exactly one part.

@@ -17,6 +17,10 @@ Unlisted is a self-hostable web app for families and households. It wraps the op
 
 It says what brokers say ("they say deleted") and never claims a deletion on its own authority.
 
+## Install
+
+There is no release yet. [docs/install.md](docs/install.md) says how to build the image and start it with Docker Compose, to look around.
+
 ## Development
 
 Development needs Node 22.18 or newer (or 24).
