@@ -301,7 +301,7 @@ describe('[notify-failure] when the app stops', () => {
     it.credentials.findChannelSecret = async () => {
       isReading.give();
       await read.given;
-      return {};
+      return { sealedSecret: undefined };
     };
     await raise(it, 'job_failed');
     await isReading.given;

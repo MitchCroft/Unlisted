@@ -1,17 +1,38 @@
-import { asEventId, asPersonId, checkEvent, joinPayloads, readPayload } from '@unlisted/core';
+import {
+  LATEST_MESSAGE_TIME,
+  asEventId,
+  asPersonId,
+  checkEvent,
+  joinPayloads,
+  readPayload,
+} from '@unlisted/core';
 import type {
   AccountId,
+  Actor,
   AddedEvent,
   EventId,
   EventRepository,
   Message,
   MessagePage,
-  NearAccount,
+  MessagePlace,
   NewEvent,
+  PageEnd,
   PageWanted,
   PersonId,
 } from '@unlisted/core';
-import { and, count, desc, eq, inArray, isNull, or, sql, type Column, type SQL } from 'drizzle-orm';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  or,
+  sql,
+  type Column,
+  type SQL,
+} from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
 import { toMessage, toPage, type MessageValues } from './event-row.js';
@@ -39,7 +60,7 @@ const NEWEST_FIRST = [desc(event.occurredAt), desc(event.id)];
 export class SqliteEventRepository implements EventRepository {
   constructor(private readonly db: Database) {}
 
-  accountsNear(personId: PersonId): Promise<readonly NearAccount[]> {
+  accountsNear(personId: PersonId): Promise<readonly Actor[]> {
     return answered(() => {
       const owner = this.db
         .select({ id: person.ownerAccountId })
@@ -50,20 +71,12 @@ export class SqliteEventRepository implements EventRepository {
         .from(personAccess)
         .where(eq(personAccess.personId, personId));
       return this.db
-        .select({
-          accountId: account.id,
-          role: account.role,
-          isActive: sql<number>`(${account.status} = 'active')`,
-        })
+        .select({ accountId: account.id, role: account.role })
         .from(account)
         .where(or(inArray(account.id, owner), inArray(account.id, helpers)))
         .orderBy(account.id)
         .all()
-        .map(({ accountId, role, isActive }) => ({
-          accountId: accountId as AccountId,
-          role,
-          isActive: isActive === 1,
-        }));
+        .map(({ accountId, role }) => ({ accountId: accountId as AccountId, role }));
     });
   }
 
@@ -94,7 +107,7 @@ export class SqliteEventRepository implements EventRepository {
     return answered(() =>
       this.db.transaction((tx) => {
         const its = itsMessages(accountId, people);
-        if (after !== undefined && !isThere(tx, its, after)) return undefined;
+        if (after !== undefined && !isThere(tx, its, after.id)) return undefined;
         const unread = tx
           .select({ messages: count() })
           .from(notification)
@@ -148,18 +161,24 @@ export class SqliteEventRepository implements EventRepository {
   markAll(
     accountId: AccountId,
     people: readonly PersonId[],
-    upTo: EventId,
+    upTo: MessagePlace,
     readAt: Date | undefined,
   ): Promise<boolean> {
     return answered(() =>
       this.db.transaction(
         (tx) => {
-          if (!isThere(tx, itsMessages(accountId, people), upTo)) return false;
+          if (!isThere(tx, itsMessages(accountId, people), upTo.id)) return false;
           const older = tx
             .select({ id: event.id })
             .from(event)
             .where(
-              and(inArray(event.personId, people), sql`${PLACE_IN_TIME} <= ${placeInTime(upTo)}`),
+              and(
+                inArray(event.personId, people),
+                or(
+                  sql`${PLACE_IN_TIME} <= ${placeInTime(upTo)}`,
+                  gt(event.occurredAt, LATEST_MESSAGE_TIME),
+                ),
+              ),
             );
           tx.update(notification)
             .set({ readAt: readAt ?? null })
@@ -213,7 +232,10 @@ function save(
     const joined = joinPayloads(kind, before, payload);
     if (joined.hasMore) {
       tx.update(event).set({ payload: joined.payload, occurredAt }).where(eq(event.id, id)).run();
-      tx.update(notification).set({ readAt: null }).where(eq(notification.eventId, id)).run();
+      tx.update(notification)
+        .set({ readAt: null })
+        .where(and(eq(notification.eventId, id), inArray(notification.accountId, tell)))
+        .run();
     }
   }
   const accounts = tx
@@ -241,8 +263,11 @@ const itsMessages = (accountId: AccountId, people: readonly PersonId[]): SQL | u
 
 /** Also right for a damaged time: SQLite can compare any two values. */
 const PLACE_IN_TIME = sql`(${event.occurredAt}, ${event.id})`;
-const placeInTime = (id: EventId): SQL =>
-  sql`(select its.occurred_at, its.id from event as its where its.id = ${id})`;
+/** Where the message was, or where it is now when nobody can tell. */
+const placeInTime = ({ id, occurredAt }: PageEnd): SQL =>
+  occurredAt === undefined
+    ? sql`(select its.occurred_at, its.id from event as its where its.id = ${id})`
+    : sql`(${sql.param(occurredAt, event.occurredAt)}, ${id})`;
 
 const isThere = (tx: Transaction, its: SQL | undefined, id: EventId): boolean =>
   tx

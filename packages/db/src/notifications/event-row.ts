@@ -3,11 +3,12 @@ import {
   asEventId,
   asPersonId,
   isEventKind,
+  isMessageTime,
   readPayload,
-  type EventId,
   type Message,
   type MessageDamage,
   type MessagePage,
+  type PageEnd,
 } from '@unlisted/core';
 
 /** Whatever is in the columns of a message. Times are dates, and a payload is no text any more. */
@@ -20,8 +21,7 @@ export type MessageValues = Readonly<
 
 const isText = (value: unknown): value is string => typeof value === 'string';
 /** Postgres has a time that never comes, and one before all others. */
-const isTime = (value: unknown): value is Date =>
-  value instanceof Date && !Number.isNaN(value.getTime());
+const isTime = (value: unknown): value is Date => value instanceof Date && isMessageTime(value);
 
 /** Fails with an `UnreadableMessageError` for a value that the app cannot have written. */
 export function toMessage(row: MessageValues): Message {
@@ -37,8 +37,10 @@ export function toMessage(row: MessageValues): Message {
   return { id: asEventId(id), personId: asPersonId(personId), kind, payload, occurredAt, isRead };
 }
 
-const idOf = ({ id }: MessageValues): EventId | undefined =>
-  isText(id) ? asEventId(id) : undefined;
+const placeOf = ({ id, occurredAt }: MessageValues): PageEnd | undefined =>
+  isText(id)
+    ? { id: asEventId(id), occurredAt: isTime(occurredAt) ? occurredAt : undefined }
+    : undefined;
 
 /** `rows` are newest first, with one more than fits if there is an older one. */
 export function toPage(
@@ -54,10 +56,11 @@ export function toPage(
       messages.push(toMessage(row));
     } catch (error) {
       if (!(error instanceof UnreadableMessageError)) throw error;
-      damaged.push({ id: idOf(row), place: error.place });
+      damaged.push({ id: placeOf(row)?.id, place: error.place });
     }
   }
-  const last = page.findLast((row) => idOf(row) !== undefined);
-  const after = rows.length > atMost && last !== undefined ? idOf(last) : undefined;
-  return { messages, damaged, unread, after };
+  const places = page.flatMap((row) => placeOf(row) ?? []);
+  const [newest] = places.flatMap(({ id, occurredAt }) => (occurredAt ? [{ id, occurredAt }] : []));
+  const after = rows.length > atMost ? places.at(-1) : undefined;
+  return { messages, damaged, unread, newest, after };
 }

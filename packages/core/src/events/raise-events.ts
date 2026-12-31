@@ -33,7 +33,7 @@ export type Happened = {
 interface Told {
   /** Whoever finds the message in the app. */
   readonly inside: readonly AccountId[];
-  /** Whoever may get it outside as well. */
+  /** Whoever may get it outside as well. `OutsideMessages` leaves out those that are disabled. */
   readonly outside: readonly Actor[];
 }
 
@@ -53,7 +53,8 @@ export class Events {
    *
    * A person gets one message for each kind of event and job. So bring everything of a job at once: what
    * comes later is added to the message in the app, and gives no other one outside. Raising the same again
-   * changes nothing, also after a call that failed halfway.
+   * with the same `jobId` changes nothing, also after a call that failed halfway. Without a `jobId`, each
+   * call makes a message of its own.
    *
    * Throws the errors of the database, for the caller to log, and an `EventError` for an event that could
    * hold something personal. Then nothing was saved.
@@ -86,12 +87,12 @@ export class Events {
     const { repository, access, logger } = this.parts;
     const [inside, outside]: [AccountId[], Actor[]] = [[], []];
     let damage: Error | undefined;
-    for (const { isActive, ...actor } of await repository.accountsNear(personId)) {
+    for (const actor of await repository.accountsNear(personId)) {
       try {
         const decision = await access.authorise(actor, personId, 'manage');
         if (!decision.allowed) continue;
         inside.push(actor.accountId);
-        if (isActive) outside.push(actor);
+        outside.push(actor);
       } catch (error) {
         if (!isDamagedAccess(error)) throw error;
         damage ??= error;

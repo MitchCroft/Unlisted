@@ -8,7 +8,7 @@ import type {
   EventRepository,
   Message,
   MessagePage,
-  NearAccount,
+  MessagePlace,
   NewEvent,
   PageWanted,
   PersonId,
@@ -28,7 +28,6 @@ export class FakeEventRepository implements EventRepository {
   private readonly told = new Map<AccountId, Map<EventId, Date | undefined>>();
   private readonly people = new Set<PersonId>();
   private readonly damaged = new Set<EventId>();
-  private readonly disabled = new Set<AccountId>();
 
   constructor(
     private readonly access: AccessRepository,
@@ -50,19 +49,14 @@ export class FakeEventRepository implements EventRepository {
     return this;
   }
 
-  disable(accountId: AccountId): this {
-    this.disabled.add(accountId);
-    return this;
-  }
-
   /** From now on this event cannot be read. */
   damage(id: EventId): this {
     this.damaged.add(id);
     return this;
   }
 
-  async accountsNear(personId: PersonId): Promise<readonly NearAccount[]> {
-    const near: NearAccount[] = [];
+  async accountsNear(personId: PersonId): Promise<readonly Actor[]> {
+    const near: Actor[] = [];
     for (const { accountId, role } of this.accounts) {
       // Damage does not hide who is near, as in a database.
       const isNear = await Promise.all([
@@ -72,7 +66,7 @@ export class FakeEventRepository implements EventRepository {
         (answers) => answers.includes(true),
         () => true,
       );
-      if (isNear) near.push({ accountId, role, isActive: !this.disabled.has(accountId) });
+      if (isNear) near.push({ accountId, role });
     }
     return near.sort((a, b) => (a.accountId < b.accountId ? -1 : 1));
   }
@@ -94,7 +88,7 @@ export class FakeEventRepository implements EventRepository {
     const { payload, hasMore } = joinPayloads(event.kind, same?.payload ?? {}, event.payload);
     if (same === undefined || hasMore) {
       this.events.set(id, structuredClone({ ...event, id, payload }));
-      for (const messages of this.told.values()) if (messages.has(id)) messages.set(id, undefined);
+      for (const accountId of tell) this.told.get(accountId)?.delete(id);
     }
     for (const accountId of tell) {
       if (!this.accounts.some((account) => account.accountId === accountId)) continue;
@@ -115,9 +109,12 @@ export class FakeEventRepository implements EventRepository {
     { onlyUnread, after, atMost }: PageWanted,
   ): Promise<MessagePage | undefined> {
     const all = this.of(accountId).filter(({ personId }) => people.includes(personId));
-    const start = after === undefined ? 0 : all.findIndex(({ id }) => id === after) + 1;
-    if (after !== undefined && start === 0) return Promise.resolve(undefined);
-    const found = all.slice(start).filter(({ isRead }) => !onlyUnread || !isRead);
+    const last = all.find(({ id }) => id === after?.id);
+    if (after !== undefined && last === undefined) return Promise.resolve(undefined);
+    const end = last && { id: last.id, occurredAt: after?.occurredAt ?? last.occurredAt };
+    const found = all
+      .filter((message) => end === undefined || newestFirst(end, message) < 0)
+      .filter(({ isRead }) => !onlyUnread || !isRead);
     const page = found.slice(0, atMost);
     return Promise.resolve({
       messages: structuredClone(page.filter(({ id }) => !this.damaged.has(id))),
@@ -125,7 +122,8 @@ export class FakeEventRepository implements EventRepository {
         .filter(({ id }) => this.damaged.has(id))
         .map(({ id }) => ({ id, place: PLACE })),
       unread: all.filter(({ isRead }) => !isRead).length,
-      after: found.length > atMost ? page.at(-1)?.id : undefined,
+      newest: placeOf(page[0]),
+      after: found.length > atMost ? placeOf(page.at(-1)) : undefined,
     });
   }
 
@@ -149,13 +147,14 @@ export class FakeEventRepository implements EventRepository {
   async markAll(
     accountId: AccountId,
     people: readonly PersonId[],
-    upTo: EventId,
+    upTo: MessagePlace,
     readAt: Date | undefined,
   ): Promise<boolean> {
     const all = this.of(accountId).filter(({ personId }) => people.includes(personId));
-    const start = all.findIndex(({ id }) => id === upTo);
-    if (start === -1) return false;
-    for (const { id } of all.slice(start)) await this.mark(accountId, id, readAt);
+    if (!all.some(({ id }) => id === upTo.id)) return false;
+    for (const message of all) {
+      if (newestFirst(upTo, message) <= 0) await this.mark(accountId, message.id, readAt);
+    }
     return true;
   }
 
@@ -172,6 +171,12 @@ export class FakeEventRepository implements EventRepository {
         const { personId, kind, payload, occurredAt } = event;
         return [{ id, personId, kind, payload, occurredAt, isRead: readAt !== undefined }];
       })
-      .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || (a.id < b.id ? 1 : -1));
+      .sort(newestFirst);
   }
 }
+
+const newestFirst = (a: MessagePlace, b: MessagePlace): number =>
+  b.occurredAt.getTime() - a.occurredAt.getTime() || (a.id === b.id ? 0 : a.id < b.id ? 1 : -1);
+
+const placeOf = (message: Message | undefined): MessagePlace | undefined =>
+  message && { id: message.id, occurredAt: message.occurredAt };

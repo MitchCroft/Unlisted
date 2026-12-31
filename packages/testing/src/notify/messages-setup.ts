@@ -9,11 +9,13 @@ import {
   asAccountId,
   asPersonId,
   asRequestRef,
+  type AccountStatus,
   type Actor,
   type Channel,
   type PersonId,
   type RequestRef,
 } from '@unlisted/core';
+import { FakeAccountData, FakeAccountRepository } from '../auth/fake-account-repository.js';
 import { FakeAccessRepository } from '../fake-access-repository.js';
 import { FakeClock } from '../fake-clock.js';
 import { FakeCredentialRepository } from '../fake-credential-repository.js';
@@ -83,6 +85,7 @@ export interface MessagesSetup {
   readonly outside: OutsideMessages;
   readonly events: Events;
   readonly messages: Messages;
+  readonly setStatus: (who: Actor, status: AccountStatus) => void;
   /** Gives an account a channel that works. */
   readonly connect: (who: Actor, id: string, its?: Partial<Channel>) => Promise<void>;
   /** The ids of what an account finds in its message centre. */
@@ -110,6 +113,11 @@ export function messagesSetup(): MessagesSetup {
     .addPerson(ben);
   const [channels, credentials] = [new FakeChannelRepository(), new FakeCredentialRepository()];
   const channel = new FakeNotifyChannel();
+  const accounts = new FakeAccountData(clock);
+  const setStatus = ({ accountId: id, role }: Actor, status: AccountStatus): void => {
+    accounts.accounts.set(id, { id, displayName: id, email: `${id}@example.org`, role, status });
+  };
+  for (const who of [olive, manager, viewer, stranger, admin]) setStatus(who, 'active');
   const box = {
     seal: (text: string) => `sealed:${text}`,
     open: (sealed: string) => {
@@ -122,6 +130,7 @@ export function messagesSetup(): MessagesSetup {
     plugins: [channel],
     secrets: new CredentialReader(credentials, box, logger),
     access,
+    accounts: new FakeAccountRepository(accounts),
     timers,
     clock,
     logger,
@@ -155,6 +164,7 @@ export function messagesSetup(): MessagesSetup {
     outside,
     events,
     messages,
+    setStatus,
     connect,
     inboxOf,
   };

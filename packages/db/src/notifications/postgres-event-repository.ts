@@ -1,17 +1,26 @@
-import { asEventId, asPersonId, checkEvent, joinPayloads, readPayload } from '@unlisted/core';
+import {
+  LATEST_MESSAGE_TIME,
+  asEventId,
+  asPersonId,
+  checkEvent,
+  joinPayloads,
+  readPayload,
+} from '@unlisted/core';
 import type {
   AccountId,
+  Actor,
   AddedEvent,
   EventId,
   EventRepository,
   Message,
   MessagePage,
-  NearAccount,
+  MessagePlace,
   NewEvent,
+  PageEnd,
   PageWanted,
   PersonId,
 } from '@unlisted/core';
-import { and, count, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import * as schema from '../schema/postgres.js';
 import { toMessage, toPage, type MessageValues } from './event-row.js';
@@ -40,7 +49,7 @@ const COMMITTED = { isolationLevel: 'read committed' } as const;
 export class PostgresEventRepository implements EventRepository {
   constructor(private readonly db: PostgresDatabase) {}
 
-  async accountsNear(personId: PersonId): Promise<readonly NearAccount[]> {
+  async accountsNear(personId: PersonId): Promise<readonly Actor[]> {
     const owner = this.db
       .select({ id: person.ownerAccountId })
       .from(person)
@@ -50,11 +59,7 @@ export class PostgresEventRepository implements EventRepository {
       .from(personAccess)
       .where(eq(personAccess.personId, personId));
     const rows = await this.db
-      .select({
-        accountId: account.id,
-        role: account.role,
-        isActive: sql<boolean>`(${account.status} = 'active')`,
-      })
+      .select({ accountId: account.id, role: account.role })
       .from(account)
       .where(or(inArray(account.id, owner), inArray(account.id, helpers)))
       .orderBy(account.id);
@@ -82,7 +87,7 @@ export class PostgresEventRepository implements EventRepository {
   ): Promise<MessagePage | undefined> {
     return this.db.transaction(async (tx) => {
       const its = itsMessages(accountId, people);
-      if (after !== undefined && !(await isThere(tx, its, after))) return undefined;
+      if (after !== undefined && !(await isThere(tx, its, after.id))) return undefined;
       const [unread] = await tx
         .select({ messages: count() })
         .from(notification)
@@ -128,15 +133,23 @@ export class PostgresEventRepository implements EventRepository {
   async markAll(
     accountId: AccountId,
     people: readonly PersonId[],
-    upTo: EventId,
+    upTo: MessagePlace,
     readAt: Date | undefined,
   ): Promise<boolean> {
     return this.db.transaction(async (tx) => {
-      if (!(await isThere(tx, itsMessages(accountId, people), upTo))) return false;
+      if (!(await isThere(tx, itsMessages(accountId, people), upTo.id))) return false;
       const older = tx
         .select({ id: event.id })
         .from(event)
-        .where(and(inArray(event.personId, people), sql`${PLACE_IN_TIME} <= ${placeInTime(upTo)}`));
+        .where(
+          and(
+            inArray(event.personId, people),
+            or(
+              sql`${PLACE_IN_TIME} <= ${placeInTime(upTo)}`,
+              gt(event.occurredAt, LATEST_MESSAGE_TIME),
+            ),
+          ),
+        );
       await tx
         .update(notification)
         .set({ readAt: readAt ?? null })
@@ -197,7 +210,10 @@ async function save(
     const joined = joinPayloads(kind, readPayload(kind, same.payload) ?? {}, payload);
     if (joined.hasMore) {
       await tx.update(event).set({ payload: joined.payload, occurredAt }).where(eq(event.id, id));
-      await tx.update(notification).set({ readAt: null }).where(eq(notification.eventId, id));
+      await tx
+        .update(notification)
+        .set({ readAt: null })
+        .where(and(eq(notification.eventId, id), inArray(notification.accountId, tell)));
     }
   }
   if (accounts.length > 0) {
@@ -213,8 +229,11 @@ const itsMessages = (accountId: AccountId, people: readonly PersonId[]): SQL | u
   and(eq(notification.accountId, accountId), inArray(event.personId, people));
 
 const PLACE_IN_TIME = sql`(${event.occurredAt}, ${event.id})`;
-const placeInTime = (id: EventId): SQL =>
-  sql`(select its.occurred_at, its.id from event as its where its.id = ${id})`;
+/** Where the message was, or where it is now when nobody can tell. */
+const placeInTime = ({ id, occurredAt }: PageEnd): SQL =>
+  occurredAt === undefined
+    ? sql`(select its.occurred_at, its.id from event as its where its.id = ${id})`
+    : sql`(${sql.param(occurredAt, event.occurredAt)}, ${id})`;
 
 /** Postgres refuses a question with the character 0 in it. Nothing that is stored has it. */
 const isStorable = (id: EventId): boolean => !id.includes('\0');

@@ -3,6 +3,7 @@ import type { CredentialReader } from '../credentials/credential-reader.js';
 import { describeError } from '../errors/describe-error.js';
 import { requestsIn, type AppEvent } from '../events/events.js';
 import type { AccountId, EventId } from '../ids.js';
+import type { AccountRepository } from '../ports/account-repository.js';
 import type { Channel, ChannelRepository } from '../ports/channel-repository.js';
 import type { Clock } from '../ports/clock.js';
 import type { Logger } from '../ports/logger.js';
@@ -22,6 +23,7 @@ export interface OutsideMessagesParts {
   readonly plugins: readonly NotifyChannel[];
   readonly secrets: Pick<CredentialReader, 'openChannelSecret'>;
   readonly access: AccessService;
+  readonly accounts: Pick<AccountRepository, 'find'>;
   readonly timers: Timers;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -32,6 +34,8 @@ export interface OutsideMessagesParts {
 export type TestResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: 'no-such-channel' }
+  /** The app is stopping, so nobody can tell whether the channel works. */
+  | { readonly ok: false; readonly reason: 'stopped' }
   | { readonly ok: false; readonly reason: 'failed'; readonly problem: DeliveryProblem };
 
 /** How long to wait before each try. All of them together take less than a minute. */
@@ -46,8 +50,8 @@ type Outcome = 'sent' | 'not-wanted' | ChannelError;
  * that fails or hangs only leaves a note on itself, which the person sees in the settings, and an entry
  * in the log. The message is in the message centre in any case, so nothing here is kept over a restart.
  *
- * It asks before each try whether the account may still manage the person, and whether it still wants
- * the message there. What a channel gets is only `NotifyMessage`.
+ * It asks before each try whether the account is still active and may still manage the person, and whether
+ * it still wants the message there. What a channel gets is only `NotifyMessage`.
  */
 export class OutsideMessages {
   private readonly running = new Set<Promise<void>>();
@@ -72,12 +76,14 @@ export class OutsideMessages {
    * only the errors of the database.
    */
   async sendTest(accountId: AccountId, channelId: string): Promise<TestResult> {
+    if (this.stopping.aborted) return { ok: false, reason: 'stopped' };
     const channel = await this.find(accountId, channelId);
     if (channel === undefined) return { ok: false, reason: 'no-such-channel' };
     const link = `${this.parts.baseUrl}/`;
     const failure = await failureOf(
       this.pass(channel, { text: TEST_TEXT, severity: 'info', link }),
     );
+    if (failure !== undefined && this.stopping.aborted) return { ok: false, reason: 'stopped' };
     await this.note(channel, failure);
     return failure === undefined
       ? { ok: true }
@@ -95,8 +101,8 @@ export class OutsideMessages {
     await this.settled();
     if (this.unsent === 0) return;
     this.parts.logger.warn(
-      'The app stopped before these messages had reached a channel outside. They are in the app all ' +
-        'the same, and are not sent again',
+      'The app stopped before it knew that these messages had reached a channel outside. They are in the ' +
+        'app all the same, and are not sent again',
       { messages: this.unsent },
     );
     this.unsent = 0;
@@ -162,6 +168,8 @@ export class OutsideMessages {
     try {
       const channel = await this.find(actor.accountId, channelId);
       if (channel === undefined || !isWanted(channel, event)) return 'not-wanted';
+      const account = await this.parts.accounts.find(actor.accountId);
+      if (account?.status !== 'active') return 'not-wanted';
       const decision = await this.parts.access.authorise(actor, event.personId, 'manage');
       if (!decision.allowed) return 'not-wanted';
       const message = {
@@ -183,6 +191,8 @@ export class OutsideMessages {
     const opened = await secrets.openChannelSecret(channel.accountId, channel.id);
     if (opened?.state === 'reconnect') throw new ChannelError('secret');
     const secret = opened?.state === 'stored' ? opened.secret : undefined;
+    // From here to `send` nothing waits, so nothing goes out once the app stops.
+    if (this.stopping.aborted) throw new ChannelError('other');
     const stop = new StopSwitch();
     const giveUp = (): void => {
       stop.pull();
@@ -195,7 +205,6 @@ export class OutsideMessages {
     });
     const cancel = timers.after(LONGEST_TRY_MS, giveUp);
     this.stopping.addEventListener('abort', giveUp);
-    if (this.stopping.aborted) giveUp();
     try {
       await Promise.race([
         tooLong,

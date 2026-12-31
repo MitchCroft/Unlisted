@@ -10,12 +10,6 @@ export interface NewEvent extends AppEvent {
   readonly jobId: JobId | undefined;
 }
 
-/** An account that something about a person may be for. */
-export interface NearAccount extends Actor {
-  /** False for one that is disabled. */
-  readonly isActive: boolean;
-}
-
 export interface AddedEvent {
   /** Of the event that was there already, if this one was added to it. */
   readonly id: EventId;
@@ -34,6 +28,22 @@ export interface Message {
   readonly isRead: boolean;
 }
 
+/**
+ * Where a message stood in the list when it was read there. It has the time as well as the id, because
+ * the message moves to the top when something is added to it.
+ */
+export interface MessagePlace {
+  readonly id: EventId;
+  readonly occurredAt: Date;
+}
+
+const [EARLIEST, LATEST] = [0, Date.UTC(10_000, 0) - 1];
+/** The latest time that a message can have. A later one is damage. */
+export const LATEST_MESSAGE_TIME = new Date(LATEST);
+/** Whether a message can have this time. False for an invalid date too. */
+export const isMessageTime = (time: Date): boolean =>
+  time.getTime() >= EARLIEST && time.getTime() <= LATEST;
+
 /** A message that cannot be read: where the damage is, and never what is there. */
 export interface MessageDamage {
   /** Undefined where that is damaged as well. */
@@ -49,14 +59,22 @@ export interface MessagePage {
   readonly damaged: readonly MessageDamage[];
   /** All of the account's unread ones, and not only those of this page. A damaged one counts too. */
   readonly unread: number;
+  /** The first of this page, for `markAll`. Undefined when there is none with a time that can be read. */
+  readonly newest: MessagePlace | undefined;
   /** Where the next page begins. Undefined when there is nothing older. */
-  readonly after: EventId | undefined;
+  readonly after: PageEnd | undefined;
+}
+
+/** The last message of a page. */
+export interface PageEnd extends Pick<MessagePlace, 'id'> {
+  /** Undefined when it cannot be read. The next page then begins where the message is now. */
+  readonly occurredAt: Date | undefined;
 }
 
 export interface PageWanted {
   readonly onlyUnread: boolean;
   /** `MessagePage.after` of the page before. */
-  readonly after: EventId | undefined;
+  readonly after: PageEnd | undefined;
   readonly atMost: number;
 }
 
@@ -80,14 +98,14 @@ export class UnreadableMessageError extends DatabaseError {
  */
 export interface EventRepository {
   /** The owner, and everybody with whom the person is shared, whatever their right is. */
-  accountsNear(personId: PersonId): Promise<readonly NearAccount[]>;
+  accountsNear(personId: PersonId): Promise<readonly Actor[]>;
   /**
    * Saves an event together with a message for each of these accounts. An account that is gone by now is
    * left out.
    *
    * A person has only one event of each kind from the same job. When there is one, the requests of this
-   * one are added to it. If any of them is new, the message is unread again for everybody, and has the
-   * time of this one. The same event twice changes nothing.
+   * one are added to it. If any of them is new, the message has the time of this one, and is unread again
+   * for these accounts, but not for one that was told only before. The same event twice changes nothing.
    *
    * Fails with an `EventError` for a payload that could hold more than references of requests. Undefined
    * when there is no such person.
@@ -111,13 +129,14 @@ export interface EventRepository {
   /** `readAt` undefined makes it unread. False when the account has no such message. */
   mark(accountId: AccountId, id: EventId, readAt: Date | undefined): Promise<boolean>;
   /**
-   * The same for `upTo` and everything older about these people. False, with nothing changed, when `upTo`
-   * is not a message of this account about one of them.
+   * The same for everything about these people that stands at `upTo` now or is older, and for what has a
+   * time that cannot be read. False, with nothing changed, when `upTo` is not a message of this account
+   * about one of them.
    */
   markAll(
     accountId: AccountId,
     people: readonly PersonId[],
-    upTo: EventId,
+    upTo: MessagePlace,
     readAt: Date | undefined,
   ): Promise<boolean>;
 }

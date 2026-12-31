@@ -5,9 +5,12 @@ import type { EventId, PersonId } from '../ids.js';
 import type { Clock } from '../ports/clock.js';
 import {
   UnreadableMessageError,
+  isMessageTime,
   type EventRepository,
   type Message,
   type MessagePage,
+  type MessagePlace,
+  type PageEnd,
 } from '../ports/event-repository.js';
 import type { Logger } from '../ports/logger.js';
 
@@ -21,7 +24,7 @@ export interface MessagesParts {
 export interface ListWanted {
   readonly onlyUnread?: boolean;
   /** `MessagePage.after` of the page before. */
-  readonly after?: EventId;
+  readonly after?: PageEnd;
 }
 
 /** Also when it is somebody else's, or about a person whom the account may not see any more. */
@@ -63,6 +66,7 @@ export class Messages {
     actor: Actor,
     { onlyUnread = false, after }: ListWanted = {},
   ): Promise<MessagePage | undefined> {
+    if (after?.occurredAt !== undefined && !isMessageTime(after.occurredAt)) return undefined;
     const page = await this.parts.repository.list(
       actor.accountId,
       await this.peopleWhomItSees(actor),
@@ -115,10 +119,12 @@ export class Messages {
   }
 
   /**
-   * Changes all messages. `newest` is the first one of the list that was on the screen: what came after it
-   * stays as it is, because nobody has seen it yet.
+   * Changes all messages. `newest` is `MessagePage.newest` of the first page that was on the screen, as it
+   * was then. What came after it stays as it is, because nobody has seen it yet, and so does a message to
+   * which something was added since.
    */
-  async markAll(actor: Actor, as: 'read' | 'unread', newest: EventId): Promise<MarkResult> {
+  async markAll(actor: Actor, as: 'read' | 'unread', newest: MessagePlace): Promise<MarkResult> {
+    if (!isMessageTime(newest.occurredAt)) return NO_SUCH_MESSAGE;
     const isMarked = await this.parts.repository.markAll(
       actor.accountId,
       await this.peopleWhomItSees(actor),
