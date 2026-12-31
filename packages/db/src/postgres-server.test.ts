@@ -1687,7 +1687,15 @@ describe.skipIf(serverUrl === undefined)('[logging] [error-codes] a start that h
   it('says that another start is not finished, and goes on when it is', async () => {
     await withServerDatabase(async (connect, url) => {
       let finish = (): void => undefined;
-      const other = connect().exclusively(() => new Promise<void>((resolve) => (finish = resolve)));
+      let other: Promise<void> = Promise.resolve();
+      // The other one has its turn first. On a slow machine this start would otherwise be before it.
+      await new Promise<void>((resolve, reject) => {
+        other = connect().exclusively(() => {
+          resolve();
+          return new Promise<void>((done) => (finish = done));
+        });
+        other.catch(reject);
+      });
       const logger = new RecordingLogger();
       const timers = new FakeTimers();
       const starting = openDatabase({ url, ...APP, timers, logger });
@@ -1697,7 +1705,7 @@ describe.skipIf(serverUrl === undefined)('[logging] [error-codes] a start that h
         .from(sql`pg_locks`)
         .where(sql`locktype = 'advisory' and not granted`);
       try {
-        await expect.poll(async () => (await waitingForLock).length).toBe(1);
+        await expect.poll(async () => (await waitingForLock).length, { timeout: 20_000 }).toBe(1);
         await timers.advance(LONG);
       } finally {
         finish();
