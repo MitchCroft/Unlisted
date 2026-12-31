@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
+import { isAbsolute } from 'node:path';
 import { ProblemError } from '@unlisted/core';
 import { coverEverybody, parseRange, type AddressRange } from './config-addresses.js';
 
@@ -20,7 +21,20 @@ export interface AppConfig {
    */
   readonly trustedProxies: readonly AddressRange[];
   readonly jobIsolation: JobIsolation;
+  /** The full path of the system's own Python, which runs the jobs and the check of their limits. */
+  readonly jobPython: string;
+  /** The full path of the folder that upstream is installed in, and nothing else. */
+  readonly upstreamFolder: string;
+  /** The full path of the file with the certificates that mail servers are checked against. */
+  readonly mailCertificates: string;
+  /** All that a job gets of the environment of the app. Everything else of it stays in `loadConfig`. */
+  readonly inheritedByJobs: Readonly<Partial<Record<(typeof INHERITED_BY_JOBS)[number], string>>>;
 }
+
+const INHERITED_BY_JOBS = ['PATH', 'LANG', 'LC_ALL', 'TZ'] as const;
+
+/** What the check of the limits for jobs needs to know. */
+export type JobSettings = Pick<AppConfig, 'jobIsolation' | 'jobPython'>;
 
 /**
  * Whether the operator has accepted weaker protection. `weaker` changes nothing where the system can limit
@@ -37,7 +51,7 @@ export type FileReader = (path: string) => string;
  * need no real files.
  */
 export function loadConfig(env: Environment, readFile: FileReader = defaultReader): AppConfig {
-  const jobIsolation = readJobIsolation(env);
+  const { jobIsolation, jobPython } = readJobSettings(env);
   const sources: Sources = { env, readFile, jobIsolation };
   const keyText = secret(sources, 'SECRET_KEY');
   const masterKey = Buffer.from(keyText.trim(), 'base64');
@@ -62,6 +76,25 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
     port: parsePort(optional(env, 'PORT') ?? '3000'),
     trustedProxies: parseTrustedProxies(optional(env, 'TRUSTED_PROXIES')),
     jobIsolation,
+    jobPython,
+    upstreamFolder: fullPath(env, 'UPSTREAM_FOLDER', 'folder', '/opt/unlisted/upstream'),
+    mailCertificates: fullPath(
+      env,
+      'MAIL_CERTIFICATES',
+      'file',
+      '/etc/ssl/certs/ca-certificates.crt',
+    ),
+    inheritedByJobs: Object.fromEntries(
+      INHERITED_BY_JOBS.flatMap((name) => (env[name] === undefined ? [] : [[name, env[name]]])),
+    ),
+  };
+}
+
+/** For the server, and for the command that checks the limits before the app is set up. */
+export function readJobSettings(env: Environment): JobSettings {
+  return {
+    jobIsolation: readJobIsolation(env),
+    jobPython: fullPath(env, 'JOB_PYTHON', 'file', '/usr/bin/python3'),
   };
 }
 
@@ -69,7 +102,7 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
  * Only the exact word counts, so that nobody gets weaker protection by a slip. Unlike elsewhere, an empty
  * value is refused too: whoever has left the setting there without a word may think that it says something.
  */
-export function readJobIsolation(env: Environment): JobIsolation {
+function readJobIsolation(env: Environment): JobIsolation {
   const value = env['JOB_ISOLATION'];
   if (value === undefined) return 'required';
   if (value === 'required' || value === 'weaker') return value;
@@ -77,6 +110,17 @@ export function readJobIsolation(env: Environment): JobIsolation {
     'START-22',
     'JOB_ISOLATION must be exactly required or weaker, in small letters, without spaces or ' +
       'quotes. Leave the whole setting out for required: it may not be empty',
+  );
+}
+
+/** A job runs in the folder of a person, so any other path would be looked for there. */
+function fullPath(env: Environment, name: string, what: 'file' | 'folder', usual: string): string {
+  const value = optional(env, name) ?? usual;
+  if (isAbsolute(value)) return value;
+  throw new ProblemError(
+    'JOB-06',
+    `${name} must be the full path of a ${what}, from the first / on, such as ${usual}, without ` +
+      'quotes',
   );
 }
 

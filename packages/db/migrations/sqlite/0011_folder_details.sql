@@ -1,0 +1,1 @@
+ALTER TABLE `person` ADD `folder_profile_version` integer;

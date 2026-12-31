@@ -14,6 +14,7 @@ import {
 } from '@unlisted/core';
 import {
   FakeClock,
+  FakeFolderDetails,
   FakeOpenJobs,
   FakeRequestRepository,
   HELD,
@@ -67,6 +68,7 @@ async function world() {
       readModel: new RequestReadModel({ gateway, repository, clock: new FakeClock(), logger }),
       jobs: new FakeOpenJobs(),
       runs,
+      folderDetails: new FakeFolderDetails(),
       logger,
     });
     return { gateway, check };

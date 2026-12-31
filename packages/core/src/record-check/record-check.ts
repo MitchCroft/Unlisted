@@ -3,6 +3,7 @@ import { describeError } from '../errors/describe-error.js';
 import type { JobId, PersonId } from '../ids.js';
 import type { JobHandler, JobHandlers, JobHold, JobResult } from '../jobs/job-handler.js';
 import type { Job } from '../jobs/job.js';
+import type { FolderDetails } from '../ports/folder-details.js';
 import type { JobRepository } from '../ports/job-repository.js';
 import type { Logger } from '../ports/logger.js';
 import type { OpenJobs } from '../ports/open-jobs.js';
@@ -26,6 +27,7 @@ export interface RecordCheckParts {
   readonly jobs: OpenJobs;
   /** The one that the gateway tells of each call of upstream. */
   readonly runs: RunRecords;
+  readonly folderDetails: Pick<FolderDetails, 'noteVersion'>;
   readonly logger: Logger;
 }
 
@@ -204,7 +206,7 @@ export class RecordCheck {
     personId: PersonId,
     shown: string | undefined,
   ): Promise<UseResult> {
-    const { jobs, logger, readModel, repository } = this.parts;
+    const { folderDetails, jobs, logger, readModel, repository } = this.parts;
     const found = await this.findFor(actor, personId);
     if ('ok' in found) return found;
     const { mark, fingerprint, problem } = found;
@@ -215,6 +217,8 @@ export class RecordCheck {
     // The mark comes last. If anything fails before it, the jobs are still stopped.
     const rebuilt = await readModel.rebuild(personId, { acceptOlder: true });
     if (!rebuilt.ok) return { ok: false, reason: rebuilt.problem };
+    // After an older database was put back, the letters there can have later details than it says.
+    await folderDetails.noteVersion(personId, undefined);
     if (!(await repository.replaceMark(personId, mark, markOf(fingerprint)))) return CHANGED_SINCE;
     this.reported.delete(personId);
     logger.info('An admin said "use what is there" for a person. Their jobs can start again', {

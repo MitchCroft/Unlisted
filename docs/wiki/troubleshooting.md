@@ -315,6 +315,34 @@ findmnt -T /path/to/the/folder
 - `ENOSPC`, `SQLITE_FULL`, `28`, `122`, or no code: make room on the disk, or let the user have more of it. In the folder with the data, delete nothing but old copies of the database. The end of BACKUP-01 says which ones to keep, and how to delete the others.
 - `EIO`, or a code that begins with `SQLITE_IOERR`: look first whether the disk is full. If it is not, copy the whole folder to another disk, while it can still be read. The app must not run while you do that: a copy that is made while it saves something can be of no use. Then look at the cable or the network, and replace the disk if it happens again.
 
+### DISK-02: The folders of the people are not there, or cannot be trusted
+
+**What it means.** Unlisted keeps a folder for each person, with the letters that were written and sent. They are all in a folder named `people`, in the folder that `DATA_ROOT` names. When the app started, that was not as it has to be. So no letters are written, and everything else works. If a job ran all the same, it would take everybody for new and write to every company again. `reason` says what is wrong:
+
+- `is not there`: most often the disk with the data is not connected, or `DATA_ROOT` names another folder than before. It is also so when a backup of the database was put back without the folders.
+- Anything else is about who may use the folder: it is a link, it belongs to another user than the one that the app runs as, or others may change it. This can happen after files were copied.
+
+**How to check.** Look at both folders on the computer that runs Unlisted:
+
+```sh
+sudo ls -ldn /path/to/the/data /path/to/the/data/people
+```
+
+- `No such file or directory` means that the disk or the folder is missing.
+- Each line has to begin with `drwx`, and may have no `w` after that. The third thing in it has to be the number of the user that the app runs as. For the first folder, `0` is fine too.
+
+**How to fix it.** Do not make the folder `people` yourself. An empty one would hide that the letters are missing.
+
+- If it is not there: connect the disk, or correct `DATA_ROOT` or the line under `volumes:` in the compose file. If the folder is really gone, put it back from the backup that the database is from.
+- The wrong owner or rights: give the folders back to the user that the app runs as, and close them to others. Replace `1000` with the number of that user. START-02 says how to find it.
+
+  ```sh
+  sudo chown -R 1000 /path/to/the/data/people
+  sudo chmod -R u+rwX,go= /path/to/the/data/people
+  ```
+
+Then start Unlisted again. It looks at this only when it starts.
+
 ## Jobs
 
 Unlisted writes letters, sends them and reads replies with another program, and starts it anew for each piece of work. That is a job. Each job gets limits: it can use the folder of one person and the ports of their mail servers, and nothing else on this computer. So a mistake or bad code in that program does not reach the other people, the app or its database. A job that cannot be limited does not start.
@@ -363,14 +391,14 @@ If `reason` is about Landlock and you cannot change the system, you can accept w
 
 **What it means.** The system has what the limits need, but this job could not be started with them. Most often a file is missing, or a folder has the wrong owner. If the message is `The check of the limits for jobs failed`, this happened when the app started and tried it with a job that does nothing. `reason` in the same entry says what is wrong:
 
-- `Python could not be started`: there is no Python at `/usr/bin/python3`, or it cannot be run. On Windows it is always so, because jobs need Linux: see JOB-01.
+- `Python could not be started`: there is no Python at the path in `JOB_PYTHON`, or it cannot be run. Without that setting, the path is `/usr/bin/python3`. On Windows it is always so, because jobs need Linux: see JOB-01.
 - `a temporary folder could not be made`: the app may not write to the folder for temporary files, which is usually `/tmp`. Only the check needs it.
-- `the check of the sandbox ended without saying why`: something stopped it, for example because the computer is short of memory. It is also so when something else than a working Python is at `/usr/bin/python3`, or when a part of Unlisted is damaged.
-- `the check of the sandbox did not end`: it took longer than 30 seconds, and the app has stopped waiting for it. The computer is too busy, or what is at `/usr/bin/python3` is not Python itself but starts another program, and that one hangs.
+- `the check of the sandbox ended without saying why`: something stopped it, for example because the computer is short of memory. It is also so when something else than a working Python is at that path, or when a part of Unlisted is damaged.
+- `the check of the sandbox did not end`: it took longer than 30 seconds, and the app has stopped waiting for it. The computer is too busy, or what is at that path is not Python itself but starts another program, and that one hangs.
 - `Could not start`, with a path: Python is not there, or cannot be run. The name after the path is the system's own, such as `ENOENT` for a missing file.
 - `this Python lacks a module that the launcher needs`: only a part of Python is installed, as with the package `python3-minimal` of Debian and Ubuntu.
 - `Python could not open the launcher, which is a part of Unlisted`: a file of the app is missing, or the user that the app runs as may not read it.
-- `something that the job has to read is missing`: the folder with the other program, or the file with the certificates for mail servers, is not where the settings say.
+- `something that the job has to read is missing`: the folder with the other program (`UPSTREAM_FOLDER`), or the file with the certificates for mail servers (`MAIL_CERTIFICATES`), is not where the settings say. Without the second one, the file is `/etc/ssl/certs/ca-certificates.crt`. On Debian and Ubuntu it comes with the package `ca-certificates`.
 - `the job's folder must belong to its user and be closed to all others`: the folder of a person belongs to another user than the one that the app runs as, or others may open it. This can happen after a backup was restored or files were copied.
 - `a folder in the job's folder belongs to another user`: the same, for the folder `outbox` inside the folder of a person.
 - `could not close the folders in the job's folder`: the app may not open or change that `outbox`. One reason is a disk that can only be read. `EUCLEAN` means that the disk has to be repaired.
@@ -395,8 +423,8 @@ Other folders in there stop nothing. If one belongs to another user, the log has
 - A missing file: correct the path, or put the file there. If it is a part of Unlisted, install the app again.
 - No Python, or only a part of it: install all of it. On Debian and Ubuntu, that is the package `python3`.
 - No temporary folder: with `read_only: true` in the compose file, add `tmpfs: /tmp` beside it. Otherwise, let the user that the app runs as write to `/tmp`.
-- The check ended without saying why: start the app again when the computer has less to do. If that does not help, run `/usr/bin/python3 --version` where the app runs. If it does not answer with a version, install Python again. If it does, install Unlisted again.
-- The check did not end: start the app again when the computer has less to do. If it is the same then, put the Python of the system itself at `/usr/bin/python3`, as its package does.
+- The check ended without saying why: start the app again when the computer has less to do. If that does not help, run `/usr/bin/python3 --version` where the app runs, with your own path if you have set `JOB_PYTHON`. If it does not answer with a version, install Python again. If it does, install Unlisted again.
+- The check did not end: start the app again when the computer has less to do. If it is the same then, let `JOB_PYTHON` name the Python of the system itself, which is usually `/usr/bin/python3`.
 - The wrong owner or rights: give the folders back to the user that the app runs as, and close them to others. Replace `1000` with the number of that user:
 
   ```sh
@@ -451,6 +479,34 @@ uname -r
 **How to fix it.** You do not have to do anything. If you want the limit too, update the system of the computer to one with Linux 6.7 or newer, such as Debian 13 or Ubuntu 24.04. A newer image of Unlisted does not change this.
 
 The limit does not close everything. It is on TCP, which mail and websites use. With UDP, another way to send, a job can still reach every port on nearly all systems of today. And it limits ports, not computers: a job can still reach a router or a printer at a port that it needs, such as 443.
+
+### JOB-05: The program that writes the letters is missing, damaged or of another version
+
+**What it means.** Unlisted looks at the files of the other program before each job, and runs only a version that it was tested with. This time it did not start the program. Nothing was written or sent, and everything that was there before is as it was. `reason` in the same entry says what is wrong: nothing is installed, the version is another one, or a file is not the one that was installed.
+
+**How to check.** Show what is in the folder of the program. `UPSTREAM_FOLDER` names it, and without that setting it is `/opt/unlisted/upstream`. In a container, that is a path inside the container:
+
+```sh
+ls /opt/unlisted/upstream
+```
+
+There should be two folders in it: `fuck_data_brokers`, and one whose name ends with the version and `.dist-info`. Nothing else should be there.
+
+**How to fix it.** It depends on how you run Unlisted:
+
+- If you use the image of Unlisted, the program is a part of it. Take `UPSTREAM_FOLDER` out of the compose file if it is there, and do not mount anything over that folder. Then fetch the image again and start it.
+- If you have installed Unlisted yourself, stop it, take the folder away, and install the program again as [this page](https://github.com/MitchCroft/Unlisted/blob/main/docs/upstream/versioning.md#installing-the-pinned-version) says. Do not install a newer version than the one that it names: only an update of Unlisted brings that.
+- If `reason` says that a file cannot be read, let the user that the app runs as read the folder and everything in it.
+
+Then start the job again. You do not have to start the app again.
+
+### JOB-06: A setting for the jobs is not a full path
+
+**What it means.** `JOB_PYTHON`, `UPSTREAM_FOLDER` or `MAIL_CERTIFICATES` has a value that does not begin with `/`, so the app does not start. `reason` says which one. They say where the things are that the jobs need, and a job does not run in the folder of the app, so it would look for any other path in the wrong place.
+
+**How to check.** Look at the value in the compose file. The section "See which settings the app gets" at the top of this page shows what really reaches the app. Typical mistakes are `python3` in place of `/usr/bin/python3`, a path that begins with `./` or `~`, and quotes that became a part of the value.
+
+**How to fix it.** Most people do not need these settings: take the line out, and the app uses the usual path. Otherwise write the whole path, from the first `/` on and without quotes. In a container it is the path inside the container.
 
 ## Mailboxes
 
