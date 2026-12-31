@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { StopSignal } from '@unlisted/core';
@@ -42,23 +42,62 @@ describe('[subprocess-only-in-adapter] a command that is run to its end', () => 
     }
   });
 
+  const newFolder = (): string => {
+    const folder = mkdtempSync(join(tmpdir(), 'unlisted-run-'));
+    onTestFinished(() => {
+      rmSync(folder, { recursive: true });
+    });
+    return folder;
+  };
+  const script = (
+    code: string,
+    more: Partial<RunOptions>,
+    folder = newFolder(),
+  ): Promise<Ended> => {
+    const program = join(folder, 'stand-in');
+    writeFileSync(program, `#!/bin/sh\n${code}\n`, { mode: 0o755 });
+    return runToEnd(anyCommand(program, []), {
+      folder,
+      environment: {},
+      timeoutMs: 20_000,
+      ...more,
+    });
+  };
+
+  it.each(['time', 'stop'] as const)(
+    'loses nothing of a program that ended before the app was told to kill it for "%s", because the app was busy',
+    async (why) => {
+      const controller = new AbortController();
+      const more = why === 'time' ? { timeoutMs: 200 } : { stop: controller.signal };
+      if (why === 'stop')
+        setTimeout(() => {
+          controller.abort();
+        }, 200);
+      const folder = newFolder();
+      const ended = script(
+        'echo an answer; echo a reason >&2; : > has-ended; exit 3',
+        more,
+        folder,
+      );
+      // Nothing else happens in the app meanwhile. The program gets half a second for its last step.
+      const nothing = new Int32Array(new SharedArrayBuffer(4));
+      const began = performance.now();
+      while (!existsSync(join(folder, 'has-ended')) && performance.now() - began < 15_000) {
+        Atomics.wait(nothing, 0, 0, 20);
+      }
+      Atomics.wait(nothing, 0, 0, 500);
+      expect(await ended).toMatchObject({
+        code: 3,
+        signal: null,
+        output: 'an answer\n',
+        problem: 'a reason\n',
+      });
+    },
+    30_000,
+  );
+
   // To kill a program does not end those that it has started, and they have the same outputs.
   describe('when it has started another program', () => {
-    const script = (code: string, more: Partial<RunOptions>): Promise<Ended> => {
-      const folder = mkdtempSync(join(tmpdir(), 'unlisted-run-'));
-      onTestFinished(() => {
-        rmSync(folder, { recursive: true });
-      });
-      const program = join(folder, 'stand-in');
-      writeFileSync(program, `#!/bin/sh\n${code}\n`, { mode: 0o755 });
-      return runToEnd(anyCommand(program, []), {
-        folder,
-        environment: {},
-        timeoutMs: 20_000,
-        ...more,
-      });
-    };
-
     it.each([1, 2])('reads no more than the limit from that one, at output %i', async (to) => {
       // It ends after 50 MB, so that a failure of this test does not fill the memory.
       const writes = `head -c 50000000 /dev/zero >&${String(to)} & exec sleep 60`;

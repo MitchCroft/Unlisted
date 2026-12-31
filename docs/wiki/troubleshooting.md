@@ -363,8 +363,8 @@ If `reason` is about Landlock and you cannot change the system, you can accept w
 
 - `Python could not be started`: there is no Python at `/usr/bin/python3`, or it cannot be run. On Windows it is always so, because jobs need Linux: see JOB-01.
 - `a temporary folder could not be made`: the app may not write to the folder for temporary files, which is usually `/tmp`. Only the check needs it.
-- `the check of the sandbox ended without saying why`: it was stopped, or took longer than 30 seconds, because the computer is too busy or short of memory. It is also so when something else than a working Python is at `/usr/bin/python3`, or when a part of Unlisted is damaged.
-- `the check of the sandbox did not end`: what is at `/usr/bin/python3` is not Python itself but starts another program, and that one hangs. The app has stopped waiting for it.
+- `the check of the sandbox ended without saying why`: something stopped it, for example because the computer is short of memory. It is also so when something else than a working Python is at `/usr/bin/python3`, or when a part of Unlisted is damaged.
+- `the check of the sandbox did not end`: it took longer than 30 seconds, and the app has stopped waiting for it. The computer is too busy, or what is at `/usr/bin/python3` is not Python itself but starts another program, and that one hangs.
 - `Could not start`, with a path: Python is not there, or cannot be run. The name after the path is the system's own, such as `ENOENT` for a missing file.
 - `this Python lacks a module that the launcher needs`: only a part of Python is installed, as with the package `python3-minimal` of Debian and Ubuntu.
 - `Python could not open the launcher, which is a part of Unlisted`: a file of the app is missing, or the user that the app runs as may not read it.
@@ -394,7 +394,7 @@ Other folders in there stop nothing. If one belongs to another user, the log has
 - No Python, or only a part of it: install all of it. On Debian and Ubuntu, that is the package `python3`.
 - No temporary folder: with `read_only: true` in the compose file, add `tmpfs: /tmp` beside it. Otherwise, let the user that the app runs as write to `/tmp`.
 - The check ended without saying why: start the app again when the computer has less to do. If that does not help, run `/usr/bin/python3 --version` where the app runs. If it does not answer with a version, install Python again. If it does, install Unlisted again.
-- The check did not end: put the Python of the system itself at `/usr/bin/python3`, as its package does.
+- The check did not end: start the app again when the computer has less to do. If it is the same then, put the Python of the system itself at `/usr/bin/python3`, as its package does.
 - The wrong owner or rights: give the folders back to the user that the app runs as, and close them to others. Replace `1000` with the number of that user:
 
   ```sh
@@ -466,7 +466,7 @@ The limit does not close everything. It is on TCP, which mail and websites use. 
 
 **How to check.** Sign in to the website of the mail provider as usual. If that works, most often only the password for programs is wrong or missing. With a number such as 550, look also for a message from the provider about the account. Search the help pages of the provider for "app password".
 
-**How to fix it.** Make a new app password there, and save it in the settings of the mailbox. If the username is wrong, correct that too: most providers want the whole address. Do not try the same password again and again. Some providers lock an account after a few wrong ones.
+**How to fix it.** Make a new app password there, and save it in the settings of the mailbox. If the username is wrong, correct that too: most providers want the whole address. Do not try the same password again and again. Some providers lock an account after a few wrong ones. With a number such as 550, a new password does not help: ask the provider to open the account again, or to allow programs to sign in to it.
 
 ### MAILBOX-03: The mail server cannot be reached, or does not offer what Unlisted needs
 

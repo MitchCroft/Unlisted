@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { anyCommand } from './any-command.test-helper.js';
 import { checkSandbox } from './check.js';
 import { sandboxOnThisMachine } from './sandbox-for-tests.test-helper.js';
@@ -132,17 +132,45 @@ describe.skipIf(machine === undefined)('[isolation-rule-5] the check of the sand
       expect(await checkSandbox({ python, acceptWeaker: true, times })).toEqual(NO_END);
     });
 
-    it('longer than 35 seconds at a real start', async () => {
+    it('when it cannot be killed either', async () => {
+      const times = { killAfterMs: 60_000, giveUpAfterMs: 500 };
+      expect(await checkSandbox({ python, acceptWeaker: true, times })).toEqual(NO_END);
+      while (!existsSync(note)) await sleep(20);
+    });
+
+    it('longer than 30 seconds at a real start', async () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const ended = vi.fn();
       const check = checkSandbox({ python, acceptWeaker: true }).finally(ended);
       while (!existsSync(note)) await sleep(20);
-      await vi.advanceTimersByTimeAsync(34_999);
+      await vi.advanceTimersByTimeAsync(29_999);
       await sleep(100);
       expect(ended).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       expect(await check).toEqual(NO_END);
     });
+  });
+
+  it('reads the answer of a program that ended in time, also when the app was busy until later', async () => {
+    const [note, go] = [join(place.outside, 'started'), join(place.outside, 'go')];
+    const python = join(place.outside, 'program');
+    const answer = '{"files": true, "ports": true, "udp": false, "landlock": 7}';
+    const script = `echo $$ > '${note}.new'\nmv '${note}.new' '${note}'\nuntil [ -e '${go}' ]; do sleep 0.05; done\necho '${answer}'\n`;
+    writeFileSync(python, `#!/bin/sh\n${script}`, { mode: 0o700 });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const check = checkSandbox({ python, acceptWeaker: true });
+    while (!existsSync(note)) await sleep(20);
+    // From here on the app does nothing else, and so reads nothing, until the time is over.
+    writeFileSync(go, '');
+    const state = `/proc/${readFileSync(note, 'utf8').trim()}/stat`;
+    const giveUp = performance.now() + 15_000;
+    while (!readFileSync(state, 'utf8').includes(') Z '))
+      expect(performance.now()).toBeLessThan(giveUp);
+    vi.advanceTimersByTime(30_000);
+    expect(await check).toMatchObject({ outcome: 'limited', files: true, landlock: 7 });
   });
 
   it('fails when Python cannot be started, and names no path', async () => {
