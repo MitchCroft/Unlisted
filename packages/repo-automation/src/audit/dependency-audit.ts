@@ -23,14 +23,6 @@ export interface KnownFinding {
  */
 export const knownFindings: readonly KnownFinding[] = [];
 
-/**
- * Where `package-lock.json` has what `npm start` of the server runs, although it is there as a package
- * for development: `tsx`, and what comes with it. Another copy that only a tool uses does not count.
- * This goes when `tsx` moves to `dependencies` (#77), because npm then counts it itself.
- */
-const RUN_BY_START = /^node_modules\/(tsx|esbuild|@esbuild\/[^/]+|fsevents)$/;
-export const alsoInTheApp = (path: string): boolean => RUN_BY_START.test(path);
-
 const LONGEST_NOTE_DAYS = 90;
 /** The audit fails again because of the same finding after this many days, and passes in between. */
 const REMIND_AFTER_DAYS = 7;
@@ -241,12 +233,7 @@ function readReports(
   const all = readFindings(reports.all);
   if (runTime === undefined || all === undefined) return undefined;
   const known = new Set(runTime.map(keyOf));
-  const others = all.filter((finding) => !known.has(keyOf(finding)));
-  const isInTheApp = (finding: Finding): boolean => finding.paths.some(alsoInTheApp);
-  return {
-    app: [...runTime, ...others.filter(isInTheApp)],
-    development: others.filter((finding) => !isInTheApp(finding)),
-  };
+  return { app: runTime, development: all.filter((finding) => !known.has(keyOf(finding))) };
 }
 
 /** Undefined when this is not a report that can be relied on. */

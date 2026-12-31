@@ -12,6 +12,7 @@ import {
   type Logger,
   type ProblemCode,
 } from '@unlisted/core';
+import { SECURITY_HEADERS } from './security-headers.js';
 
 /**
  * Every error reply that the server sends by itself, in words of its own. The text of an error can
@@ -101,7 +102,10 @@ export function errorReplies(logger: Logger): ErrorReplies {
     );
   };
   return {
-    beforeRouting: answer,
+    // No hook runs for these, so the headers are added here.
+    beforeRouting: (error, request, reply) => {
+      answer(error, request, reply.headers(SECURITY_HEADERS));
+    },
     afterSending: new FailuresAfterSending(log),
     install: (app) => {
       app.setErrorHandler(answer);
@@ -362,7 +366,7 @@ function useLastResort(request: FastifyRequest, reply: FastifyReply, log: Failur
       // One of them may be what could not be sent.
       for (const name of raw.getHeaderNames()) raw.removeHeader(name);
       const body = JSON.stringify(failureBody(500, payload, request));
-      raw.writeHead(500, { 'content-type': JSON_TYPE }).end(body);
+      raw.writeHead(500, { ...SECURITY_HEADERS, 'content-type': JSON_TYPE }).end(body);
     }
     log.always('An error reply could not be sent as usual', payload, request, reply);
     return reply;
