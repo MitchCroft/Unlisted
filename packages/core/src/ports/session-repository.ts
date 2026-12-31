@@ -4,6 +4,15 @@ import type { AccountRole } from './access-repository.js';
 import type { SignInMethod } from './auth-provider.js';
 import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
 
+/** How many open sessions one account can have. With one more, the one unused for the longest ends. */
+export const MOST_SESSIONS = 20;
+
+/** A session that began at or before the one time, or was last seen at or before the other, is over. */
+export interface SessionsOver {
+  readonly startedBefore: Date;
+  readonly seenBefore: Date;
+}
+
 export interface NewSession {
   /** From `TokenGenerator.hashOf`, never the token. */
   readonly tokenHash: string;
@@ -37,8 +46,17 @@ export interface SessionRepository {
    * Adds the session, and writes the entry into the audit trail in the same step. False, with neither of
    * them, when the account is not active, or when `passwordHash` is given and is not its password any more.
    * Checking a password takes a moment in which both can change.
+   *
+   * Also in this step, others of the account end until it has `MOST_SESSIONS` with the new one: those that
+   * were not used for the longest time, and never the new one. Those that are `over` do not count. Without
+   * `over`, all count. Ending them writes nothing into the audit trail, as with `remove`.
    */
-  add(session: NewSession, entry: NewAuditEntry, passwordHash?: string): Promise<boolean>;
+  add(
+    session: NewSession,
+    entry: NewAuditEntry,
+    passwordHash?: string,
+    over?: SessionsOver,
+  ): Promise<boolean>;
   /** Undefined also when the account is not active. Fails with `UnreadableSessionError`. */
   find(tokenHash: string): Promise<StoredSession | undefined>;
   /** Writes down that it is in use now. Does nothing when it has ended. */
@@ -46,6 +64,9 @@ export interface SessionRepository {
   remove(tokenHash: string): Promise<void>;
   /** All of this account. */
   removeAll(accountId: AccountId): Promise<void>;
-  /** Those that began or were last seen before these times. Answers with how many. */
-  removeOlder(limits: { readonly startedBefore: Date; readonly seenBefore: Date }): Promise<number>;
+  /**
+   * Those that are over. Answers with how many. One that something else changes at this moment can stay
+   * until the next time.
+   */
+  removeOlder(over: SessionsOver): Promise<number>;
 }

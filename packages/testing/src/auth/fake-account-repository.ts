@@ -1,4 +1,4 @@
-import { checkAuditEntry } from '@unlisted/core';
+import { MOST_SESSIONS, checkAuditEntry } from '@unlisted/core';
 import type {
   Account,
   AccountAdded,
@@ -12,6 +12,7 @@ import type {
   NewLocalAccount,
   NewSession,
   SessionRepository,
+  SessionsOver,
   StoredSession,
   WaysToSignIn,
 } from '@unlisted/core';
@@ -158,10 +159,23 @@ export class FakeAccountRepository implements AccountRepository {
   }
 }
 
+const isOver = ({ startedAt, lastSeenAt }: Session, over: SessionsOver | undefined): boolean =>
+  over !== undefined && (startedAt <= over.startedBefore || lastSeenAt <= over.seenBefore);
+
+const lastUsedFirst = (a: Session, b: Session): number =>
+  b.lastSeenAt.getTime() - a.lastSeenAt.getTime() ||
+  b.startedAt.getTime() - a.startedAt.getTime() ||
+  (a.tokenHash < b.tokenHash ? 1 : -1);
+
 export class FakeSessionRepository implements SessionRepository {
   constructor(private readonly data: FakeAccountData) {}
 
-  add(session: NewSession, entry: NewAuditEntry, passwordHash?: string): Promise<boolean> {
+  add(
+    session: NewSession,
+    entry: NewAuditEntry,
+    passwordHash?: string,
+    over?: SessionsOver,
+  ): Promise<boolean> {
     return later(() => {
       const { accounts, clock, logins, sessions } = this.data;
       const { accountId, method, tokenHash } = session;
@@ -172,6 +186,11 @@ export class FakeSessionRepository implements SessionRepository {
       if (passwordHash !== undefined && !isCurrent) return false;
       if (sessions.has(tokenHash)) throw new Error('This hash is taken');
       this.data.record(entry);
+      const surplus = [...sessions.values()]
+        .filter((each) => each.accountId === accountId && !isOver(each, over))
+        .sort(lastUsedFirst)
+        .slice(MOST_SESSIONS - 1);
+      for (const each of surplus) sessions.delete(each.tokenHash);
       const now = clock.now();
       sessions.set(tokenHash, { tokenHash, accountId, method, startedAt: now, lastSeenAt: now });
       return true;
@@ -208,16 +227,10 @@ export class FakeSessionRepository implements SessionRepository {
     });
   }
 
-  removeOlder(limits: {
-    readonly startedBefore: Date;
-    readonly seenBefore: Date;
-  }): Promise<number> {
+  removeOlder(over: SessionsOver): Promise<number> {
     return later(() => {
       const { sessions } = this.data;
-      const old = [...sessions.values()].filter(
-        ({ startedAt, lastSeenAt }) =>
-          startedAt <= limits.startedBefore || lastSeenAt <= limits.seenBefore,
-      );
+      const old = [...sessions.values()].filter((each) => isOver(each, over));
       for (const { tokenHash } of old) sessions.delete(tokenHash);
       return old.length;
     });

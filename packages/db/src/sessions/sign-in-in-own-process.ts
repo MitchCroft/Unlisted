@@ -1,4 +1,4 @@
-import { FakeTimers, RecordingLogger } from '@unlisted/testing';
+import { RecordingLogger } from '@unlisted/testing';
 import { ann, entry, session } from '../accounts/test-support.js';
 import { openSqlite } from '../sqlite.js';
 import { createSessionRepository } from './index.js';
@@ -12,7 +12,6 @@ const clock = { now: () => new Date() };
 const database = await openSqlite({
   path,
   clock,
-  timers: new FakeTimers(),
   appVersion: '0.0.0-test',
   logger: new RecordingLogger(),
 });
