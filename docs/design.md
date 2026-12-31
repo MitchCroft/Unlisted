@@ -846,7 +846,7 @@ Decided on 29 December 2026 and recorded in [architecture/decisions](architectur
 - **A hint explains a field,** and opens with the mouse, the keyboard or a tap. Each field has one, or the code says why it needs none. Warnings, errors, consent, costs and whatever somebody needs to finish the step are never only in a hint.
 - **One part shows every failure,** with its code in brackets after the sentence. An answer without a code, or no answer at all, gets a sentence of its own and no made-up code.
 - **Nothing comes from another server,** fonts included, and no script or style is written into the page, so that the strict content security policy can stay strict.
-- **Browsers from about 2024 on:** Chrome and Edge 114, Firefox 125, Safari 17. The reason is in [decision 0016](architecture/decisions/0016-own-parts-for-the-look.md).
+- **Browsers from about 2024 on:** Chrome and Edge 114, Firefox 125, Safari 17. The reason is in [decision 0018](architecture/decisions/0018-own-parts-for-the-look.md).
 
 ### Reference deployment
 

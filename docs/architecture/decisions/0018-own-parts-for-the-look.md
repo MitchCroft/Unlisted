@@ -1,4 +1,4 @@
-# 0016. The shared parts of the look are our own, without a library
+# 0018. The shared parts of the look are our own, without a library
 
 **Status:** accepted, 31 Dec 2026 (#365).
 
