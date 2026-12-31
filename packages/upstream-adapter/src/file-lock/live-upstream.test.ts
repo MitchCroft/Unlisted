@@ -1,6 +1,6 @@
 import { networkInterfaces } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
 
 // The lock on a person's folder where it might not work, and the state file across versions
@@ -29,7 +29,7 @@ describe
   .skipIf(upstreamDirectory === undefined)
   .concurrent(
     '[contract-tests] upstream file lock (skipped unless UNLISTED_UPSTREAM_DIR is set)',
-    { timeout: 60_000 },
+    { timeout: LIVE_TEST_LIMIT_MS },
     () => {
       let upstream: Installation;
       let withoutLocks: Installation;

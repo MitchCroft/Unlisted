@@ -103,7 +103,10 @@ const hasFollowUp = ({ waiting }: UpstreamRecord, ref: RequestRef): boolean =>
   waiting.some((letter) => letter.ref === ref && letter.followUp !== undefined);
 
 /** Whether anything waits for this broker, or for its form, but the first letter of this request. */
-const isMoreWaitingFor = (record: UpstreamRecord, { ref, brokerKey }: UpstreamRequest): boolean =>
+export const isMoreWaitingFor = (
+  record: UpstreamRecord,
+  { ref, brokerKey }: UpstreamRequest,
+): boolean =>
   record.requests.some(
     (each) =>
       each.brokerKey === brokerKey &&

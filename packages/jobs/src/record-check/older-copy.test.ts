@@ -22,6 +22,7 @@ import {
   FakeOpenJobs,
   FakeRequestRepository,
   FakeTimers,
+  peopleWhoAgreed,
   RecordingLogger,
   SequentialIdGenerator,
 } from '@unlisted/testing';
@@ -100,6 +101,7 @@ async function world(time?: FakeTimers) {
             await writeFile(file, `${text}\n`);
             return { ok: true, value: {} };
           },
+          interrupt: () => false,
         }),
     },
     inherited: {},
@@ -107,6 +109,8 @@ async function world(time?: FakeTimers) {
     logger,
     mailCertificates: '/dev/null',
     mailCheck: new FakeMailCheck(),
+    people: peopleWhoAgreed(),
+    timers,
   });
   const readModel = new RequestReadModel({ gateway, repository: requests, clock, logger });
   const check = new RecordCheck({

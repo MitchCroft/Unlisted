@@ -16,7 +16,7 @@ const KNOWN = [
   'APP-02: Unlisted did not stop cleanly',
   'BACKUP-01: Old copies of the database are not removed',
   'BACKUP-02: A copy of the database is damaged or cannot be read',
-  'BROKERS-01: The newest list of data brokers cannot be fetched',
+  'BROKERS-01: The newest list of companies cannot be fetched',
   'DATABASE-01: Postgres does not let Unlisted set the isolation level',
   'DATABASE-02: A connection to the database fails, or the database does not answer',
   'DATABASE-03: Postgres may lose changes that it has confirmed',
@@ -88,6 +88,10 @@ describe('[error-codes] the list of codes', () => {
   it('has a sentence of its own for each code, on one line and without a full stop', () => {
     expect(new Set(sentences).size).toBe(sentences.length);
     for (const sentence of sentences) expect(sentence).toMatch(/^[A-Z][^\n:]+[^.\s]$/);
+  });
+
+  it('calls the brokers "companies", as every screen does', () => {
+    for (const sentence of sentences) expect(sentence).not.toMatch(/broker/i);
   });
 });
 

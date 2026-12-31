@@ -13,6 +13,7 @@ packages/
   upstream-adapter/  The ONLY code that knows upstream: environment, subprocess, MCP calls, state.json reading
   db/                Database: Drizzle schema and migrations for SQLite and Postgres, backup before migrating, repositories
   jobs/              Upstream jobs: the folder of each person, the queue and the runner
+  auth-local/        Hashing of passwords and random tokens for sessions
   testing/           Fakes and test helpers shared by every package (fake clock, fake gateway, recording logger)
   repo-automation/   Repository housekeeping run by GitHub Actions (marks issues ready when their dependencies close, and reads the daily dependency audit), and checks of the whole repository that run as tests; depends on nothing else
 docs/                Design, research, architecture, agent workflow
@@ -21,7 +22,7 @@ tools/reference-lab/ Python scripts from the research, kept as a reference for t
 .github/             Issue and pull request templates, CI
 ```
 
-Planned additions, each its own issue: `packages/auth-local` and `packages/auth-oidc`, `packages/notify-ntfy`, `packages/notify-inapp`. A new package follows the same rules as the existing ones.
+Planned additions, each its own issue: `packages/auth-oidc`, `packages/notify-ntfy`, `packages/notify-inapp`. A new package follows the same rules as the existing ones.
 
 ## Dependency rules (enforced by lint)
 
@@ -38,7 +39,7 @@ core ──► nothing
 - `packages/core` is pure. It may not import Node built-ins, Fastify, React or the database. A rule in `eslint.config.js` fails the build if it does. Anything that touches the outside world is a **port** (an interface in `core/src/ports`) with an implementation elsewhere.
 - Only `packages/upstream-adapter` may start subprocesses or mention upstream's commands, environment variables or `state.json` shape. Tests elsewhere may start this repository's own code as a separate process, but no other program.
 - Every process that runs upstream starts through `src/sandbox/launcher.py`, which limits what it can do ([decision 0009](decisions/0009-job-sandbox.md)). So in the adapter, too, only a short list of files in `eslint.config.js` may start a process: `mcp/json-rpc-process.ts` for jobs, `sandbox/run-to-end.ts` for everything else, and a few tests and helpers.
-- `packages/db` does not depend on `packages/jobs`. Only its tests import from there, by path: the runner, for a queue that several runners share, and the folders, for people on a real disk. In the same way its tests read the recorded upstream states with the reader of `packages/upstream-adapter`, and one test of `packages/jobs` uses the gateway from there.
+- `packages/db` does not depend on `packages/jobs`. Only its tests import from there, by path: the runner, for a queue that several runners share, and the folders, for people on a real disk. In the same way one test looks for passwords in the files of a database with the real hashing of `packages/auth-local`, and its tests read the recorded upstream states with the reader of `packages/upstream-adapter`, and one test of `packages/jobs` uses the gateway from there.
 - Only `apps/server/src/compose.ts` (and `main.ts`) may choose concrete implementations. See [dependency-injection.md](dependency-injection.md).
 
 ## Ports (interfaces in `packages/core/src/ports`)
@@ -54,6 +55,7 @@ core ──► nothing
 | `JobRepository`        | The job queue, with one running job per person              | `SqliteJobRepository`, `PostgresJobRepository` (db)               | `FakeJobRepository`         |
 | `RequestRepository`    | Requests and letters that the app shows of each person      | `SqliteRequestRepository`, `PostgresRequestRepository` (db)       | `FakeRequestRepository`     |
 | `ReplyRepository`      | Replies of companies, and which mails were looked at        | `SqliteReplyRepository`, `PostgresReplyRepository` (db)           | `FakeReplyRepository`       |
+| `AuditRepository`      | Who did what, and when: add, read and remove old entries    | `SqliteAuditRepository`, `PostgresAuditRepository` (db)           | `FakeAuditRepository`       |
 | `OpenJobs`             | Whether a job of a person waits or runs                     | `createOpenJobs` (db)                                             | `FakeOpenJobs`              |
 | `UpstreamRuns`         | Told of each call of upstream, and can refuse it            | `RunRecords` (core)                                               | `RecordingRuns`             |
 | `Timers`               | Waits that do not depend on the time of day                 | `NodeTimers` (jobs)                                               | `FakeTimers`                |
@@ -62,7 +64,11 @@ core ──► nothing
 | `PersonRepository`     | People with their details, settings and consents            | `SqlitePersonRepository`, `PostgresPersonRepository` (db)         | `FakePersonRepository`      |
 | `UpstreamGateway`      | Run upstream for a person, and read what it recorded        | `SubprocessUpstreamGateway`                                       | `FakeUpstreamGateway`       |
 | `MailCheck`            | Ask a mail server whether it takes letters from a person    | `SubprocessMailCheck` (upstream-adapter)                          | `FakeMailCheck`             |
-| `AuthProvider`         | Login method (local, OIDC)                                  | Planned                                                           | Planned fake IdP            |
+| `AuthProvider`         | Login method: a password, or a sign-in service              | `PasswordSignIn` (core); the service is planned (#158)            | Planned fake IdP            |
+| `AccountRepository`    | Accounts, their passwords, and that an admin is left        | `SqliteAccountRepository`, `PostgresAccountRepository` (db)       | `FakeAccountRepository`     |
+| `SessionRepository`    | Who is signed in                                            | `SqliteSessionRepository`, `PostgresSessionRepository` (db)       | `FakeSessionRepository`     |
+| `PasswordHasher`       | Hash a password, and check one                              | `Argon2PasswordHasher` (auth-local)                               | `FakePasswordHasher`        |
+| `TokenGenerator`       | Random tokens, and the hash that is stored                  | `RandomTokenGenerator` (auth-local)                               | `FakeTokenGenerator`        |
 | `NotifyChannel`        | In-app inbox, ntfy, later webhook                           | Planned                                                           | Planned fake ntfy           |
 
 Mail transports are not a separate port in version 1: the adapter only assembles the environment variables upstream needs (see `buildJobEnvironment`). A delivery-by-the-app transport is a later extension.
@@ -71,19 +77,21 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 
 - `core`: branded ids, ports, `AccessService.authorise` (isolation rule 2), `mapStatus` (the state-mapping table, with `unmapped` for a state nobody has placed yet), event kinds and severities.
 - `core/src/mail`: `checkMailSettings`, `checkMailPassword` (kept apart, because the password is), and the mail presets as plain data (`preset-data.ts`). They are in `core` because the browser needs them too.
-- `upstream-adapter`: `buildJobEnvironment` (isolation rule 5), the supported-version list, the read-only `state.json` reader (`src/state`), the client that runs upstream's MCP server for one job (`src/mcp`), the sandbox that each job runs in (`src/sandbox`), the check that asks a mail server before the first letter of a send (`src/mail-check`, [decision 0014](decisions/0014-ask-the-mail-server-first.md)), and the gateway (`src/gateway`, one file per method). The server has a stub until #170.
+- `upstream-adapter`: `buildJobEnvironment` (isolation rule 5), the supported-version list, the read-only `state.json` reader (`src/state`), the client that runs upstream's MCP server for one job (`src/mcp`), the sandbox that each job runs in (`src/sandbox`), the check that asks a mail server before the first letter of a send (`src/mail-check`, [decision 0014](decisions/0014-ask-the-mail-server-first.md)), and the gateway (`src/gateway`, one file per method, `chosen-companies.ts` for who may get a first letter, and `send-watch.ts`, which ends a send between two letters). The server has a stub until #170.
 - `server`: configuration with `_FILE` secrets, `AesGcmSecretBox`, `compose`, `buildApp` with `/healthz`, and `startServer`, which opens the database, says what limits the jobs on this system (`src/job-isolation`, also as a command), listens and stops cleanly. `main.ts` also logs an error that nothing caught, and ends the process.
 - `web`: the shared parts of the look in `src/ui`, a page for developers that shows them (`parts.html`, `src/showcase`, not in the build for users), and a placeholder shell that proves the shared types reach the browser. No screens yet.
 - `db`: tables for every entity in the design, `openDatabase` (checks the migration history, backs up, migrates) and the access repositories.
 - `core/src/people`: `checkProfile` (the details that letters state), `People`, which every request about a person goes through and which asks `AccessService` first, and `NewPersonFolders`, which makes the folders that were missing when the app stopped. Nothing uses them yet: #171 adds the routes and #170 the start.
 - `core/src/requests`: `RequestReadModel`, which copies upstream's record into the database, and `statusOf`, which gives the status of a stored request at this moment ([decision 0011](decisions/0011-stored-requests.md)). Nothing uses them yet: #175 rebuilds after each job, and #179 adds the routes.
 - `core/src/replies`: `Replies`, which every request about a stored reply goes through and which asks `AccessService` first, and `ReplyKeeper`, which stores what a look into a mailbox found and deletes what is too old ([decision 0013](decisions/0013-stored-replies.md)). Nothing uses them yet: #183 reads the mailbox and adds the routes, and #170 has to call `ReplyKeeper.removeOld` at the start.
+- `core/src/audit`: every action that the audit trail can have, with its details (`AUDIT_ACTIONS`, checked by `checkAuditEntry`), and which entries go when there is a limit (`removableBefore`, [decision 0015](decisions/0015-audit-entries-never-change.md)). `core/src/auth` writes entries, and so will other features (#164, #171, #178, #183). Nothing uses the limit yet: #423 does.
+- `core/src/auth`: `Accounts` (who has one, who is an admin, passwords), `PasswordSignIn` with `SignInLimits`, `FailedSignIns`, which counts failures for the audit trail, and `Sessions` ([decision 0017](decisions/0017-passwords-and-sessions.md)). `SignInSetup` in `testing` puts them together with fakes. Nothing uses them yet: #74 adds the routes. It has to call `FailedSignIns.stop` before the database is closed, and `Sessions.removeEnded` at the start and once a day.
 - `core/src/record-check`: `RecordCheck`, which goes around the handlers of the jobs and the queue, and lets no job start on another copy of a person's folder. The gateway tells its `RunRecords` what each call of upstream left there ([decision 0012](decisions/0012-no-job-on-another-copy.md)). Nothing uses it yet: #170 puts it around the handlers, and #354 adds "use what is there" for admins.
 - `core/src/errors`: `describeError`, which says what the log may know about something that was thrown. The server and the job runner use it too.
 - `core/src/jobs`: what a job is, what its handler must do (`JobHandler`), and `checkJobArguments`, which keeps text out of job records.
 - `jobs`: `DiskPersonFolders` (isolation rule 1), `JobQueue` for requests that start a job, and `JobRunner`, which runs the jobs (isolation rule 4). Nothing uses them yet: the server starts the runner once there is a real handler (#170).
 - `testing`: fakes for each existing port, and local SMTP and IMAP servers (`FakeSmtpServer`, `FakeImapServer`) for testing mail without a real mailbox, and the guard that keeps tests from reaching other machines (`src/egress`). Its tests of the server as a process (`src/server-process`) are here because tests in the apps may not start one.
-- `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow; the leak scan and the licence check, which run as tests (`src/checks`); the rules of the dependency audit (`src/audit`), which its workflow runs with Node alone, without installing anything.
+- `repo-automation`: dependency parsing and the issue tracker port behind the "mark unblocked issues ready" workflow; the leak scan and the licence check, which run as tests (`src/checks`); the rules of the dependency audit (`src/audit`), which its workflow runs with Node alone, without installing anything; and which test files GitHub runs side by side (`src/ci`).
 
 ## Build order
 

@@ -1,5 +1,11 @@
-import type { SendOptions, SendResult, UpstreamRecord, WaitingLetter } from '@unlisted/core';
-import { HELD, heldUntil, NEVER_STOPS } from '@unlisted/testing';
+import type {
+  LetterId,
+  SendOptions,
+  SendResult,
+  UpstreamRecord,
+  WaitingLetter,
+} from '@unlisted/core';
+import { EVERY_BROKER, HELD, heldUntil, NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import {
   requestIn,
@@ -25,9 +31,38 @@ const send = (
   gateway.sendQueued(
     person,
     mailbox(),
-    { approved, acceptFirstLetterWarning: true, ...more },
+    { approved, acceptFirstLetterWarning: true, chosen: EVERY_BROKER, ...more },
     hold,
   );
+
+/** A reminder to each of these brokers waits, in this order, and nothing else. */
+async function reminders(
+  harness: GatewayHarness,
+  ...names: readonly string[]
+): Promise<readonly WaitingLetter[]> {
+  const { gateway, person, addBroker, writeLetters } = harness;
+  // The two that are there have a result by now.
+  for (const { ref } of await twoLetters(harness)) {
+    await harness.letterWent(ref);
+    const text = 'We have deleted your personal information.';
+    await gateway.addReply(person, { ref, text }, NEVER_STOPS);
+  }
+  for (const name of names) await addBroker(name);
+  await writeLetters();
+  for (const { ref } of (await gateway.readRecord(person)).waiting) await harness.letterWent(ref);
+  harness.waitingTimeIsOver();
+  await gateway.prepare(person, { ...EVERY_BROKER, letters: 0, forms: 0 }, NEVER_STOPS);
+  const { waiting } = await gateway.readRecord(person);
+  expect(waiting.map(({ kind, brokerName }) => [kind, brokerName])).toEqual(
+    names.map((name) => ['reminder', name]),
+  );
+  return waiting;
+}
+
+const idOf = ({ ref, followUp }: WaitingLetter): LetterId => ({
+  ref,
+  ...(followUp === undefined ? {} : { followUp }),
+});
 
 /** An answer to one broker waits, and the first letter to another. */
 async function answerAndLetter(
@@ -108,7 +143,9 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       const approved = await answerAndLetter(harness);
       const before = await gateway.readRecord(person);
 
-      expect(await send(harness, approved, { acceptFirstLetterWarning: false })).toEqual({
+      expect(
+        await send(harness, approved, { acceptFirstLetterWarning: false, chosen: EVERY_BROKER }),
+      ).toEqual({
         ...NOTHING_WENT,
         heldForConsent: 1,
         mayHaveGone: 'none',
@@ -123,7 +160,9 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       const [answer, letter] = await answerAndLetter(harness);
       await harness.letterWent(letter.ref);
 
-      expect(await send(harness, [answer], { acceptFirstLetterWarning: false })).toMatchObject({
+      expect(
+        await send(harness, [answer], { acceptFirstLetterWarning: false, chosen: EVERY_BROKER }),
+      ).toMatchObject({
         sent: [{ ref: answer.ref, followUp: 'answer-wants_id' }],
         heldForConsent: 0,
       });
@@ -137,7 +176,7 @@ export function describeSendContract(create: CreateGatewayHarness): void {
         gateway.sendQueued(
           newPerson,
           mailbox(),
-          { approved: [], acceptFirstLetterWarning: true },
+          { approved: [], acceptFirstLetterWarning: true, chosen: EVERY_BROKER },
           HELD,
         ),
       ).rejects.toMatchObject({ problem: 'refused' });
@@ -380,7 +419,11 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       const { gateway, person } = harness;
       const [answer, letter] = await answerAndLetter(harness);
       harness.waitingTimeIsOver();
-      await gateway.prepare(person, { brokers: 'all', letters: 0, forms: 0 }, NEVER_STOPS);
+      await gateway.prepare(
+        person,
+        { brokers: 'all', workContacts: false, mayHaveGone: [], letters: 0, forms: 0 },
+        NEVER_STOPS,
+      );
       const { waiting } = await gateway.readRecord(person);
       expect(waiting).toMatchObject([
         answer,
@@ -400,5 +443,64 @@ export function describeSendContract(create: CreateGatewayHarness): void {
       expect((await gateway.readRecord(person)).waiting).toEqual([]);
       expect(harness.delivered()).toEqual([letter.to]);
     });
+
+    it('stops after two reminders in a row to addresses that are refused, and those to come still wait', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person } = harness;
+      const letters = await reminders(harness, 'Charlie', 'Delta Gone', 'Echo Gone', 'Foxtrot');
+      await harness.mailServerRefuses('-gone.');
+      const lost = letters.slice(1, 3).map(idOf);
+      expect(await send(harness, letters)).toEqual({
+        ...NOTHING_WENT,
+        sent: letters.slice(0, 1).map(idOf),
+        bounced: lost,
+        doubtfulBounces: lost,
+        stopped: 'addresses-refused',
+        mayHaveGone: 'none',
+      });
+      const { waiting } = await gateway.readRecord(person);
+      expect(waiting).toEqual(letters.slice(3));
+      expect(await send(harness, waiting)).toEqual({
+        ...NOTHING_WENT,
+        sent: letters.slice(3).map(idOf),
+        mayHaveGone: 'none',
+      });
+      expect(harness.delivered()).toEqual([letters[0], letters[3]].map((letter) => letter?.to));
+    });
+  });
+
+  describe('[consent] sendQueued', () => {
+    it('sends nothing once the consent was taken back', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person } = harness;
+      const letters = await answerAndLetter(harness);
+      const before = await gateway.readRecord(person);
+      harness.consentEndsAfter(0);
+      expect(await send(harness, letters)).toEqual({
+        ...NOTHING_WENT,
+        stopped: 'no-consent',
+        mayHaveGone: 'none',
+      });
+      expect(await gateway.readRecord(person)).toEqual(before);
+      expect(harness.delivered()).toEqual([]);
+    });
+
+    it.for([undefined, 'and is given again'] as const)(
+      'ends before the next reminder when the consent ends after the second (%s)',
+      async (again, test) => {
+        const harness = await create(test.onTestFinished);
+        const { gateway, person } = harness;
+        const letters = await reminders(harness, 'Charlie', 'Delta', 'Echo', 'Foxtrot');
+        harness.consentEndsAfter(2, again);
+        expect(await send(harness, letters)).toEqual({
+          ...NOTHING_WENT,
+          sent: letters.slice(0, 2).map(idOf),
+          stopped: 'no-consent',
+          mayHaveGone: 'none',
+        });
+        expect((await gateway.readRecord(person)).waiting).toEqual(letters.slice(2));
+        expect(harness.delivered()).toEqual(letters.slice(0, 2).map(({ to }) => to));
+      },
+    );
   });
 }

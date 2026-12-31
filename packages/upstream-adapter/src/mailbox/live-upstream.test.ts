@@ -6,7 +6,7 @@ import { checkMailPassword } from '@unlisted/core';
 import { FakeImapServer, FakeSmtpServer } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
 import type { MailEnvironment } from '../job-environment.js';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import {
   EMAIL,
   installUpstream,
@@ -61,7 +61,7 @@ describe
   .skipIf(upstreamDirectory === undefined)
   .concurrent(
     '[contract-tests] upstream mailbox (skipped unless UNLISTED_UPSTREAM_DIR is set)',
-    { timeout: 60_000 },
+    { timeout: LIVE_TEST_LIMIT_MS },
     () => {
       let upstream: Installation;
 

@@ -1,7 +1,7 @@
 import { networkInterfaces } from 'node:os';
 import { mapStatus, type StatusView, type UpstreamRequest } from '@unlisted/core';
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
-import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import {
   installUpstream,
   Person,
@@ -33,7 +33,7 @@ describe
   .skipIf(upstreamDirectory === undefined)
   .concurrent(
     '[contract-tests] what is read of answers and reminders (skipped unless UNLISTED_UPSTREAM_DIR is set)',
-    { timeout: 60_000 },
+    { timeout: LIVE_TEST_LIMIT_MS },
     () => {
       let upstream: Installation;
 
@@ -153,7 +153,7 @@ describe
         expect(skipped).toMatchObject({ reminder: 'no_further' });
         expect(status(skipped, later)).toMatchObject({
           bucket: 'waiting_on_broker',
-          note: 'No further reminder will go to this broker.',
+          note: 'No further reminder will go to this company.',
         });
         // Upstream names the regulator no more either.
         person.editState(({ requests }) => {
@@ -170,7 +170,7 @@ describe
         expect(request).toMatchObject({ reminder: 'none', remindedAt: expect.any(Date) as Date });
         expect(status(request)).toMatchObject({
           bucket: 'waiting_on_broker',
-          note: 'No reminder will go to this broker.',
+          note: 'No reminder will go to this company.',
         });
         await person.call('fdb_send');
         expect(person.delivered).toEqual([]);
@@ -289,7 +289,7 @@ describe
         expect(request).toMatchObject({ state: 'answered', answer: 'sent', reminder: 'none' });
         expect(status(request)).toMatchObject({
           bucket: 'waiting_on_broker',
-          note: 'No reminder will go to this broker.',
+          note: 'No reminder will go to this company.',
         });
 
         // Nothing is left that upstream could send or ask for.

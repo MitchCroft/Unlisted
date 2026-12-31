@@ -1,0 +1,178 @@
+import type { Actor } from '../access/authorise.js';
+import { asAuditEntryId, type AuditEntryId } from '../audit/audit-entry.js';
+import type { Secret } from '../credentials/secret.js';
+import { asAccountId, type AccountId } from '../ids.js';
+import type { AccountRole } from '../ports/access-repository.js';
+import type {
+  AccountChanged,
+  AccountRepository,
+  WaysToSignIn,
+} from '../ports/account-repository.js';
+import type { IdGenerator } from '../ports/id-generator.js';
+import type { PasswordHasher } from '../ports/password-hasher.js';
+import {
+  accountProblem,
+  checkNewLogin,
+  passwordProblems,
+  type AccountProblem,
+  type NewLogin,
+} from './new-login.js';
+
+interface Invalid {
+  readonly ok: false;
+  readonly reason: 'invalid';
+  readonly problems: readonly AccountProblem[];
+}
+/** Only an admin may do that. */
+interface NotAllowed {
+  readonly ok: false;
+  readonly reason: 'not-allowed';
+}
+
+export type AddAccountResult =
+  | { readonly ok: true; readonly accountId: AccountId }
+  | Invalid
+  | NotAllowed
+  /** Only from `addFirstAdmin`. */
+  | { readonly ok: false; readonly reason: 'has-admin' };
+
+export type ChangeAccountResult =
+  | { readonly ok: true }
+  | NotAllowed
+  | { readonly ok: false; readonly reason: Exclude<AccountChanged, 'changed' | 'unchanged'> };
+
+export interface AccountsParts {
+  readonly repository: AccountRepository;
+  readonly hasher: PasswordHasher;
+  readonly ids: IdGenerator;
+  readonly ways: WaysToSignIn;
+}
+
+const NOT_ALLOWED: NotAllowed = { ok: false, reason: 'not-allowed' };
+const invalid = (problems: readonly AccountProblem[]): Invalid => ({
+  ok: false,
+  reason: 'invalid',
+  problems,
+});
+
+/**
+ * The accounts of the app: who has one, who is an admin, and their passwords. Each change is in the audit
+ * trail, with who made it, and never with a name, an address or anything about the password.
+ *
+ * Being an admin says nothing about the people whose data is removed: only `AccessService` decides who may
+ * see those, and no change here touches them.
+ */
+export class Accounts {
+  constructor(private readonly parts: AccountsParts) {}
+
+  /** An account with a password. */
+  async add(by: Actor, typed: NewLogin, role: AccountRole): Promise<AddAccountResult> {
+    if (by.role !== 'admin') return NOT_ALLOWED;
+    return this.save(typed, role, by.accountId, (...added) =>
+      this.parts.repository.addLocal(...added),
+    );
+  }
+
+  /** Whether `addFirstAdmin` can still make one. */
+  async needsFirstAdmin(): Promise<boolean> {
+    return !(await this.parts.repository.hasLocalAdmin());
+  }
+
+  /**
+   * For whoever has shown that the app is theirs, for example with the code from its log. Works only while
+   * no active admin has a password, also when it is asked several times at the same moment.
+   */
+  addFirstAdmin(typed: NewLogin): Promise<AddAccountResult> {
+    return this.save(typed, 'admin', undefined, (...added) =>
+      this.parts.repository.addFirstAdmin(...added),
+    );
+  }
+
+  /** Counts at once, in open sessions too. An admin can give up their own right as well. */
+  async setRole(by: Actor, accountId: AccountId, role: AccountRole): Promise<ChangeAccountResult> {
+    if (by.role !== 'admin') return NOT_ALLOWED;
+    const { repository, ways } = this.parts;
+    const entry = {
+      ...this.entryOf(by.accountId),
+      action: role === 'admin' ? 'admin-right-given' : 'admin-right-taken',
+      details: { account: accountId },
+    } as const;
+    return answer(await repository.setRole(accountId, role, ways, entry));
+  }
+
+  /** Nobody can sign in with it any more, and its sessions end. */
+  async disable(by: Actor, accountId: AccountId): Promise<ChangeAccountResult> {
+    if (by.role !== 'admin') return NOT_ALLOWED;
+    const { repository, ways } = this.parts;
+    const entry = {
+      ...this.entryOf(by.accountId),
+      action: 'account-disabled',
+      details: { account: accountId },
+    } as const;
+    return answer(await repository.disable(accountId, ways, entry));
+  }
+
+  async enable(by: Actor, accountId: AccountId): Promise<ChangeAccountResult> {
+    if (by.role !== 'admin') return NOT_ALLOWED;
+    const entry = {
+      ...this.entryOf(by.accountId),
+      action: 'account-enabled',
+      details: { account: accountId },
+    } as const;
+    return answer(await this.parts.repository.enable(accountId, entry));
+  }
+
+  /**
+   * Replaces the password of an account that has one, and signs it out everywhere. The caller has made sure
+   * that this is allowed: with the old password, or with a link for a new one.
+   */
+  async setPassword(
+    accountId: AccountId,
+    password: Secret,
+    by: AccountId | undefined,
+  ): Promise<
+    { readonly ok: true } | Invalid | { readonly ok: false; readonly reason: 'no-password' }
+  > {
+    const problems = passwordProblems(password);
+    if (problems.length > 0) return invalid(problems);
+    const hash = await this.parts.hasher.hash(password);
+    const entry = {
+      ...this.entryOf(by),
+      action: 'password-changed',
+      details: { account: accountId },
+    } as const;
+    const isSet = await this.parts.repository.setPassword(accountId, hash, entry);
+    return isSet ? { ok: true } : { ok: false, reason: 'no-password' };
+  }
+
+  private async save(
+    typed: NewLogin,
+    role: AccountRole,
+    by: AccountId | undefined,
+    add: AccountRepository['addLocal'],
+  ): Promise<AddAccountResult> {
+    const checked = checkNewLogin(typed);
+    if (!checked.ok) return invalid(checked.problems);
+    const { displayName, email, loginName } = checked;
+    const id = asAccountId(this.parts.ids.newId());
+    const passwordHash = await this.parts.hasher.hash(typed.password);
+    const added = await add(
+      { id, displayName, email, role, loginName, passwordHash },
+      { ...this.entryOf(by), action: 'account-added', details: { account: id, role } },
+    );
+    if (added === 'login-name-taken') return invalid([accountProblem('email', 'addressTaken')]);
+    return added === 'added' ? { ok: true, accountId: id } : { ok: false, reason: added };
+  }
+
+  /** What all entries of this service have in common. */
+  private entryOf(accountId: AccountId | undefined): {
+    readonly id: AuditEntryId;
+    readonly personId: undefined;
+    readonly accountId: AccountId | undefined;
+  } {
+    return { id: asAuditEntryId(this.parts.ids.newId()), personId: undefined, accountId };
+  }
+}
+
+const answer = (changed: AccountChanged): ChangeAccountResult =>
+  changed === 'changed' || changed === 'unchanged' ? { ok: true } : { ok: false, reason: changed };
