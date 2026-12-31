@@ -956,6 +956,24 @@ describe('[consent] more companies that get the name and address', () => {
     expect(await repository.find(zoe.id)).toMatchObject({ profile: BEN, workContacts: false });
   });
 
+  it('need another yes when another choice is saved between the count and the save', async () => {
+    const { people, repository, zoe } = await worldWithZoe();
+    const [all, sellers] = await Promise.all([
+      people.changeSettings(owner, zoe.id, {
+        startingSet: 'all',
+        moreCompaniesConfirmed: yesTo('startingSet'),
+      }),
+      people.changeSettings(owner, zoe.id, {
+        workContacts: true,
+        moreCompaniesConfirmed: yesTo('workContacts'),
+      }),
+    ]);
+    const now = { ...zoe, startingSet: 'all' };
+    expect(all).toEqual({ ok: true, person: now });
+    expect(sellers).toEqual({ ok: false, reason: 'changed-since', person: now });
+    expect(await repository.find(zoe.id)).toEqual(now);
+  });
+
   it('need a yes that says which details were on the screen', async () => {
     const { people, repository, zoe } = await worldWithZoe();
     // Somebody else moved the person since, so the number on the screen is that of another place.

@@ -85,6 +85,23 @@ describe('[isolation-rule-2] who gets to a person', () => {
     },
   );
 
+  it.each(REQUESTS)(
+    'a helper who %s just when it is no longer shared gets the same as for nobody',
+    async (_name, method, path, body) => {
+      const it = await world();
+      await it.addPerson(ZOE, { consent: consentBy(owner) });
+      const nobodys = await it.ask(manager, method, at(path, NOBODY), body);
+      const grants = [{ right: 'manage', permissions: ['take-back-consent'] }] as const;
+      let looks = 0;
+      it.people.findGrant = () => Promise.resolve(grants[looks++]);
+      const response = await it.ask(manager, method, at(path), body);
+      expect(looks).toBeGreaterThan(1);
+      expect(response.statusCode).toBe(404);
+      expect(response.json()).toEqual(nobodys.json());
+      expect(it.written()).toEqual([]);
+    },
+  );
+
   it.each(REQUESTS.filter(([, method]) => method !== 'GET'))(
     'a viewer who %s is refused',
     async (_name, method, path, body) => {
@@ -470,12 +487,20 @@ describe('[people] saving the details', () => {
     expect(it.jobRepository.queued).toHaveLength(2);
   });
 
-  it('starts no job for details that the folder has already, and one for those that it has not', async () => {
+  it('starts no job for details that the folder has already, and one for new ones', async () => {
     const it = await world();
     await it.addPerson();
     await it.folderDetails.noteVersion(ZOE, 1);
     expect((await save(it, 1, DETAILS)).statusCode).toBe(200);
     expect(it.jobRepository.queued).toEqual([]);
+    // The most common case: the folder has the details from before.
+    expect((await save(it, 1, leeds)).statusCode).toBe(200);
+    expect(it.jobRepository.queued).toMatchObject([{ personId: ZOE, kind: 'update_profile' }]);
+  });
+
+  it('starts a job when the same details are saved again and the folder has none', async () => {
+    const it = await world();
+    await it.addPerson();
     // The job before this one failed. Saving again is what somebody does then.
     await it.folderDetails.noteVersion(ZOE, undefined);
     expect((await save(it, 1, DETAILS)).statusCode).toBe(200);
@@ -627,6 +652,51 @@ describe('[consent] more companies', () => {
     const same = await choose(it, { startingSet: 'all', moreCompanies: yes });
     expect(same.json()).toMatchObject({ statusCode: 409, reason: 'changed-since' });
     expect(await it.people.find(ZOE)).toMatchObject({ startingSet: 'people-search' });
+  });
+
+  const sellersToo = {
+    workContacts: true,
+    moreCompanies: { settings: ['workContacts'], companies: 0, basedOn: 1 },
+  };
+
+  it('take one yes of two at the same moment, because each number was counted without the other', async () => {
+    const it = await world();
+    await it.addPerson();
+    const [all, sellers] = await Promise.all([
+      choose(it, { startingSet: 'all', moreCompanies: yes }),
+      choose(it, sellersToo),
+    ]);
+    expect(all.statusCode).toBe(200);
+    expect(sellers.json()).toMatchObject({ statusCode: 409, reason: 'changed-since' });
+    expect(await it.people.find(ZOE)).toMatchObject({ startingSet: 'all', workContacts: false });
+    expect(it.written()).toMatchObject([{ details: { companies: 707, workContacts: false } }]);
+  });
+
+  /** Does something right before the choices are read for the last time. */
+  const beforeTheSave = (it: World, act: () => Promise<unknown>) => {
+    const find = it.people.find.bind(it.people);
+    let looks = 0;
+    it.people.find = async (id) => {
+      looks += 1;
+      if (looks === 3) await act();
+      return find(id);
+    };
+  };
+
+  it('are asked about again when somebody goes back to fewer right before the save', async () => {
+    const it = await world();
+    await it.addPerson(ZOE, { startingSet: 'all' });
+    beforeTheSave(it, () => it.people.changeSettings(ZOE, { startingSet: 'people-search' }));
+    const both = { startingSet: 'all', workContacts: true };
+    const asked = await choose(it, {
+      ...both,
+      moreCompanies: { ...sellersToo.moreCompanies, companies: 8 },
+    });
+    expect(asked.json()).toMatchObject(question(['startingSet', 'workContacts'], 715));
+    expect(await it.people.find(ZOE)).toMatchObject({
+      startingSet: 'people-search',
+      workContacts: false,
+    });
   });
 
   it('can become fewer again without a yes, also by a helper', async () => {
