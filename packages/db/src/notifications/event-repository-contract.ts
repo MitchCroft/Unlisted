@@ -46,7 +46,8 @@ export const CONTRACT_PEOPLE: readonly (readonly [PersonId, AccountId])[] = [
 export const START = new Date('2026-12-31T08:12:00.123Z');
 export const minutesLater = (minutes: number): Date => new Date(START.getTime() + minutes * 60_000);
 export const id = asEventId;
-export const ref = (number: number): RequestRef => asRequestRef(`req-${String(number).padStart(8, '0')}`);
+export const ref = (number: number): RequestRef =>
+  asRequestRef(`req-${String(number).padStart(8, '0')}`);
 
 /** An event about Ann that happened so many minutes after the start, about these requests. */
 export const event = (
