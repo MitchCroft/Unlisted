@@ -136,12 +136,22 @@ describe.skipIf(upstreamDirectory === undefined)(
       expect(result).toEqual({ ok: false, reason: expect.stringMatching(/place|live/i) as string });
     });
 
-    it('fdb_write_letters writes nothing, without an error, before the broker list is imported', async () => {
+    it('fdb_write_letters loads the list that upstream came with when the person has none', async () => {
       const written = await run(async (session) => {
         await call(session, 'fdb_setup', PROFILE);
         return call(session, 'fdb_write_letters', { limit: '2' });
       });
-      expect(written).toMatchObject({ written: 0, letters: [] });
+      expect(written).toMatchObject({ written: 2 });
+      expect(await states()).toEqual(['draft', 'draft']);
+      expect(server.messages).toEqual([]);
+    });
+
+    it('fdb_forms loads the list too', async () => {
+      const { forms } = (await run(async (session) => {
+        await call(session, 'fdb_setup', PROFILE);
+        return call(session, 'fdb_forms', { limit: '2' });
+      })) as { readonly forms: unknown };
+      expect(forms).toHaveLength(2);
     });
 
     it('fdb_write_letters writes drafts and sends nothing', async () => {

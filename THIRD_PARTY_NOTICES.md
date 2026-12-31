@@ -10,6 +10,7 @@ Unlisted runs the open-source tool [gary23w/f-ck_data_brokers](https://github.co
 | [`fixtures/reply-corpus/corpus.json`](fixtures/reply-corpus/corpus.json)                                                                               | The 875 reply texts whose `id` starts with `upstream-`, from upstream's tests, some with names, addresses and links replaced |
 | [`packages/upstream-adapter/src/jurisdictions/jurisdictions.generated.json`](packages/upstream-adapter/src/jurisdictions/jurisdictions.generated.json) | Law names, regulators, waiting times and full explanations of how to complain                                                |
 | [`docs/research/jurisdiction-coverage.md`](docs/research/jurisdiction-coverage.md)                                                                     | Law names, regulators and waiting times                                                                                      |
+| [`packages/upstream-adapter/src/mail-check/check_sender.py`](packages/upstream-adapter/src/mail-check/check_sender.py)                                 | The words by which it tells what a mail server's refusal is about                                                            |
 | [`docs/design.md`](docs/design.md), [`docs/research/upstream-findings.md`](docs/research/upstream-findings.md)                                         | Short quotations, such as the warning shown before first letters                                                             |
 
 Upstream's README says that its broker list is a public record published by the State of California and is not covered by its licence. It also says that the list has entries from the Oregon and Texas registries, and entries that upstream reviewed itself. Everything here that upstream wrote or compiled is used under its MIT licence:
@@ -38,4 +39,4 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-This text is an exact copy of the `LICENSE` file in the package `fuck-data-brokers` `1.0.0.post202612281558`. Check it against the pinned version whenever the pin changes, and add a row above whenever more of upstream's data or wording is copied here.
+This text is an exact copy of the `LICENSE` file in the package `fuck-data-brokers` `1.0.0.post202612301158`. Check it against the pinned version whenever the pin changes, and add a row above whenever more of upstream's data or wording is copied here.

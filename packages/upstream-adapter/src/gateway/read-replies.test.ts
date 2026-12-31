@@ -126,6 +126,24 @@ describe('[mail-contract] what reading the mailbox gives', () => {
     expect(await read(upstream)).toMatchObject({ takenAsSent: [] });
   });
 
+  it('tells once of a reply that upstream wrote down and then failed on', async () => {
+    const upstream = inbox((_args, { edit }) => {
+      edit((state) => {
+        addLines(state, SENT, 'Reply: wants_id.');
+      });
+      const unreadable = { ref: SENT, kind: 'unreadable' };
+      const other = { ref: WAITING, kind: 'unreadable' };
+      return { ok: true, value: { replies: [other, unreadable, unreadable] } };
+    });
+    expect(await read(upstream)).toEqual({
+      ...NOTHING_READ,
+      replies: [{ ref: SENT, kind: 'wants_id' }],
+      // Two others changed nothing.
+      unconfirmed: [{ ref: WAITING }, { ref: SENT }],
+    });
+    expect(problems(upstream)).toMatchObject([{ fields: { count: 3 } }]);
+  });
+
   it('adds a reply that is in the record and not in the answer', async () => {
     const upstream = inbox((_args, { edit }) => {
       edit((state) => {
