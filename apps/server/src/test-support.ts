@@ -131,7 +131,7 @@ export class FakeBrowser {
   }
 
   async ask(
-    method: 'GET' | 'POST' | 'DELETE',
+    method: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'DELETE',
     url: string,
     payload?: object,
     headers: InjectOptions['headers'] = {},
@@ -143,7 +143,7 @@ export class FakeBrowser {
       remoteAddress: this.remoteAddress,
       headers: {
         ...(cookie === '' ? {} : { cookie }),
-        ...(method === 'GET' ? {} : { origin: this.address }),
+        ...(method === 'GET' || method === 'HEAD' ? {} : { origin: this.address }),
         ...(this.pageToken === undefined ? {} : { [PAGE_HEADER]: this.pageToken }),
         ...headers,
       },

@@ -1,0 +1,55 @@
+import { CONSENT_WORDINGS } from '@unlisted/core';
+import type { Entries } from './check-route.test-helper.js';
+
+const DETAILS = {
+  name: 'Zoe Example',
+  email: 'zoe@example.org',
+  city: 'Leeds',
+  country: 'United Kingdom',
+  place: 'uk',
+};
+
+/**
+ * Every route of the server, with who may use it and a request that works. The matrix sends that request as
+ * everybody who can be different for an access check. A route that is missing here fails the tests.
+ *
+ * How to add one is in docs/architecture/testing.md, "A new route".
+ */
+export const ENTRIES: Entries = {
+  'GET /healthz': { who: 'anyone' },
+
+  'GET /api/door': { who: 'anyone' },
+  'POST /api/first-admin': {
+    who: 'anyone',
+    body: {
+      code: 'made-up',
+      displayName: 'Zoe Example',
+      email: 'zoe@example.org',
+      password: 'a long enough password',
+    },
+    // There is an admin already.
+    answer: { statusCode: 409, reason: 'nothing-to-set-up' },
+  },
+  'POST /api/session': {
+    who: 'anyone',
+    // It signs nobody in, so that it stays the same for everybody. The tests of the sign-in have the rest.
+    body: { email: 'nobody@example.org', password: 'made-up' },
+    answer: { statusCode: 401, reason: 'wrong-login' },
+  },
+  'GET /api/session': { who: 'each-their-own' },
+  'DELETE /api/session': { who: 'signed-in' },
+
+  'GET /api/places': { who: 'signed-in' },
+  'GET /api/consent-wording': { who: 'signed-in', query: { givenFor: 'self' } },
+  'GET /api/people': { who: 'each-their-own' },
+  'POST /api/people': { who: 'each-their-own', body: { displayName: 'Zoe', details: DETAILS } },
+  'GET /api/people/:personId': { who: 'view' },
+  'PUT /api/people/:personId/details': { who: 'manage', body: { basedOn: 1, details: DETAILS } },
+  'PUT /api/people/:personId/choices': { who: 'manage', body: { displayName: 'Zoe' } },
+  'GET /api/people/:personId/consents': { who: 'view' },
+  'POST /api/people/:personId/consent': {
+    who: 'owner',
+    body: { wordingId: CONSENT_WORDINGS.self.id, givenFor: 'self', basedOn: 1 },
+  },
+  'DELETE /api/people/:personId/consent': { who: 'take-back-consent' },
+};
