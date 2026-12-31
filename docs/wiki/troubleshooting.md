@@ -474,7 +474,7 @@ The limit does not close everything. It is on TCP, which mail and websites use. 
 
 **What it means.** The computer with Unlisted did not get through to the mail server, lost the connection, or found no encrypted way to sign in with a password. `reason` says which it was. Outlook.com, Hotmail and Live are always like this, because Microsoft takes only its own sign-in there.
 
-If `reason` says that the mail server hung up during the sign-in, the most likely reason is a wrong password. Gmail hangs up when it gets a wrong one. Unlisted cannot be sure, because a connection that breaks at that moment looks the same. Go to MAILBOX-02 first. In all other cases, this problem says nothing about the password.
+If `reason` says that the mail server hung up during the sign-in, the most likely reason is a wrong password. Gmail does that on port 587. Port 465 was not tried. Unlisted cannot be sure, because a connection that breaks at that moment looks the same. Go to MAILBOX-02 first. In all other cases, this problem says nothing about the password.
 
 If a connection was lost while a letter was on its way, nobody knows whether that letter went. Unlisted then names the letter. Look into the folder of sent mail before you send it again.
 

@@ -16,11 +16,11 @@ export type Meaning =
 export function meaningOf(output: string, asked: readonly string[]): Meaning {
   const told = read(output);
   if (told === undefined) return NOT_UNDERSTOOD;
-  const { step, logins, sender, addresses, failure } = told;
+  const { step, sender, addresses, failure } = told;
   if (failure !== undefined) {
     // A server that hangs up after its answer has still given it. That is never a yes.
     const answer = failure.kind === 'lost' ? ofAddresses(addresses, asked) : undefined;
-    return answer?.outcome === 'stopped' ? answer : ofFailure(step, failure, logins);
+    return answer?.outcome === 'stopped' ? answer : ofFailure(told, failure);
   }
   if (step !== 'ask' || sender === undefined) return NOT_UNDERSTOOD;
   if (sender.code !== 250) {
@@ -109,7 +109,7 @@ function ofAddresses(replies: readonly Reply[], asked: readonly string[]): Meani
 const HUNG_UP =
   'the mail server hung up during the sign-in, most likely because of a wrong password';
 
-function ofFailure(step: Step, failure: Failure, logins: readonly Reply[]): Meaning {
+function ofFailure({ step, logins, passwordSent }: Told, failure: Failure): Meaning {
   const isLogin = step === 'login';
   if (isLogin && (failure.kind === 'lost' || failure.kind === 'slow')) {
     // It refused one way to sign in, and is gone at the next one. The refusal still holds.
@@ -122,7 +122,11 @@ function ofFailure(step: Step, failure: Failure, logins: readonly Reply[]): Mean
     case 'no-connection':
       return stop('server-unreachable', MAIL_WORDS.noConnection, failure.number);
     case 'lost':
-      return stop('server-unreachable', isLogin ? HUNG_UP : MAIL_WORDS.lost, failure.number);
+      return stop(
+        'server-unreachable',
+        isLogin && passwordSent ? HUNG_UP : MAIL_WORDS.lost,
+        failure.number,
+      );
     case 'not-offered':
       return stop('server-unreachable', MAIL_WORDS.notOffered);
     case 'slow':
@@ -184,6 +188,8 @@ interface Told {
   readonly step: Step;
   /** Its answer to each way to sign in that it did not take, in order. */
   readonly logins: readonly Reply[];
+  /** Whether the password, or what is made from it, went to the server in the last way that was tried. */
+  readonly passwordSent: boolean;
   readonly sender: Reply | undefined;
   readonly addresses: readonly Reply[];
   readonly failure: Failure | undefined;
@@ -209,11 +215,15 @@ function read(output: string): Told | undefined {
   const replies = readReplies(addresses);
   const bySender = sender === null ? undefined : readReply(sender);
   const failed = failure === null ? undefined : readFailure(failure);
-  if (step === undefined || !refusals || !replies) return undefined;
+  const [passwordSent] = marks(told, 'password_sent');
+  if (step === undefined || !refusals || !replies || passwordSent === undefined) return undefined;
   if ((sender !== null && bySender === undefined) || (failure !== null && failed === undefined)) {
     return undefined;
   }
-  return { step, logins: refusals, sender: bySender, addresses: replies, failure: failed };
+  return {
+    ...{ step, logins: refusals, passwordSent },
+    ...{ sender: bySender, addresses: replies, failure: failed },
+  };
 }
 
 function readReplies(value: unknown): readonly Reply[] | undefined {

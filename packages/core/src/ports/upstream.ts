@@ -475,7 +475,7 @@ export type MailProblem =
   /**
    * The mail server does not answer, went away in the middle, or does not offer the encryption and the
    * login that the settings ask for. It says nothing about the password, except when the check before a send
-   * finds that it hung up during the sign-in: a wrong password is then the most likely reason.
+   * finds that it hung up right after it got the password: a wrong password is then the most likely reason.
    */
   | 'server-unreachable'
   | 'bad-certificate'

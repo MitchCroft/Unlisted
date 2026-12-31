@@ -362,8 +362,8 @@ The owner tried the pinned release (`1.0.0.post202612281558`) with a new Gmail a
 What follows from it:
 
 - **The check before a send does no harm at Gmail, and finds no wrong address there.** Gmail says yes to every address, so one that does not exist can only show later, as a mail that comes back.
-- **A server that hangs up during the sign-in has most likely got a wrong password.** Python's `smtplib` tries each way to sign in that the server offers (`CRAM-MD5`, `PLAIN`, `LOGIN`), each once, and tells only how the last one ended. So a refusal of the first way is lost when the server is gone at the second. Whether Gmail refuses first is not known. The app's check notes each refusal. With one it says `wrong-password`. Without one it says `server-unreachable`, and names the password as the most likely reason. Tested with made-up servers in `mail-check/subprocess-mail-check.test.ts`.
-- When the server hangs up before the first try to sign in, or is only silent, the check does not blame the password.
+- **A server that hangs up right after it got the password has most likely got a wrong one.** Python's `smtplib` tries each way to sign in that the server offers (`CRAM-MD5`, `PLAIN`, `LOGIN`), each once, and tells only how the last one ended. So a refusal of the first way is lost when the server is gone at the second. Whether Gmail refuses first is not known. The app's check notes each refusal. With one it says `wrong-password`. Without one it says `server-unreachable`, and names the password as the most likely reason. Tested with made-up servers in `mail-check/subprocess-mail-check.test.ts`.
+- When the server hangs up before the password was sent, or is only silent, the check does not blame the password. `PLAIN` sends it in its first line. `LOGIN` sends only the username there, and `CRAM-MD5` nothing.
 
 ## 10. Jurisdictions and Australia
 
@@ -389,7 +389,7 @@ What follows from it:
 
 ## Not verified
 
-- Gmail with an app password: whether it accepts an address per broker (`alias_domain`), its sending limit, what it says to the normal password of an account, and how a letter to an address that does not exist comes back. Everything else that [#117](https://github.com/MitchCroft/Unlisted/issues/117) asked is in [section 9](#gmail-with-an-app-password). An address per broker is now [#434](https://github.com/MitchCroft/Unlisted/issues/434).
+- Gmail with an app password: whether it accepts an address per broker (`alias_domain`), its sending limit, what it does with a wrong password for sending on port 465, what it says to the normal password of an account, and how a letter to an address that does not exist comes back. Everything else that [#117](https://github.com/MitchCroft/Unlisted/issues/117) asked is in [section 9](#gmail-with-an-app-password). An address per broker is now [#434](https://github.com/MitchCroft/Unlisted/issues/434).
 - Gmail and Microsoft OAuth sending and reading. The code was read, but trying it needs an app registration of the owner's. Version 1 does not use it.
 - What the lock does on a particular network drive. What upstream does when a drive has no locks is known (section 3). A drive that accepts a lock without honouring it on other machines would look the same to upstream as a good one. The app keeps people's folders on a local disk.
 - Whether a later upstream version changes the meaning of a key in `state.json`, or adds a version field. This can only be checked on each upgrade.
