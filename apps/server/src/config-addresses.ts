@@ -33,7 +33,7 @@ const VISITORS_IPV6 = ['001'];
 export function parseAddress(text: string): IpAddress | undefined {
   const version = isIP(text);
   if (version === 0) return undefined;
-  const address = text.replace(/%.*$/, '');
+  const [address = ''] = text.split('%', 1);
   if (version === 4) return { text: address, bits: IPV4 + toBits(address.split('.'), 10, 8) };
 
   // The standard form: small letters, no zeros in front, and no IPv4 notation.
