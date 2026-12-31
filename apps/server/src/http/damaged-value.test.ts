@@ -99,10 +99,11 @@ describe('[logging] a damaged value that a request reads', () => {
     expect((await app.inject(`/people/${ann}`)).statusCode).toBe(200);
     db.run('pragma foreign_keys = off');
     db.run(`update person set owner_account_id = cast('${MARKER}' as blob)`);
-    expect((await app.inject(`/people/${ann}`)).statusCode).toBe(500);
+    // Nobody can recognise the owner now, so it is as for a stranger: see access/damaged-person.test.ts.
+    expect((await app.inject(`/people/${ann}`)).statusCode).toBe(404);
     expect(logger.entries).toMatchObject([
       {
-        message: 'Access check failed, request refused',
+        level: 'error',
         fields: { code: 'UNREADABLE_VALUE', column: 'person.owner_account_id' },
       },
     ]);

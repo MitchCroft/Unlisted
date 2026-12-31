@@ -6,21 +6,41 @@ Upstream is [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_bro
 
 Upstream publishes every broker-list update as a PyPI post-release (for example `1.0.0.post202612281558`) while the code's own `VERSION` stays `1.0.0`. There are no git tags. The identity of a release is the **full post-release string**, and the lock file, [`upstream.lock.json`](../../upstream.lock.json), records that exact string and the hash of its wheel.
 
-The verified version is listed in `packages/upstream-adapter/src/supported-versions.ts`. The app refuses to start jobs on any other version: `VersionCheckedGateway` reads the installed version from the files of the package before every job, without running any of it. A test keeps the lock file and that list in agreement, so change both together.
+The verified version is listed in `packages/upstream-adapter/src/supported-versions.ts`. The app refuses to start jobs on any other version: `VersionCheckedGateway` reads the installed version from the files of the package before every job, without running any of it, and compares all these files with the list of the installation ([below](#a-damaged-or-mixed-installation)). A test keeps the lock file and that list in agreement, so change both together.
 
 ## Installing the pinned version
 
 ```
 npx tsx packages/upstream-adapter/src/install/cli.ts requirement > upstream-requirements.txt
-pip install --require-hashes --only-binary :all: --no-deps --target <package folder> -r upstream-requirements.txt
+pip install --require-hashes --only-binary :all: --no-deps --no-compile --target <package folder> -r upstream-requirements.txt
 ```
 
-pip refuses a file whose hash differs. The app needs two paths, and both have to be absolute:
+pip refuses a file whose hash differs. `--no-compile` leaves out the compiled files, which no job uses ([below](#a-damaged-or-mixed-installation)). The app needs two paths, and both have to be absolute:
 
 - **The package folder**, which holds `fuck_data_brokers` and its `.dist-info`. That is the `--target` above, or the `site-packages` of a virtual environment. Give `PackageFolderVersionReader` and the sandbox the same folder, so that the version that was checked is the one that runs. A job can read everything in it, so nothing else should be there.
 - **The system's own Python**, such as `/usr/bin/python3`, and not the one of a virtual environment. The launcher starts it with nothing but its standard library, limits it, and only then lets it load the package folder.
 
 **Start with an empty folder each time.** pip leaves an older version in a `--target` folder and says all the same that it has installed the new one. The app refuses such a folder.
+
+### A damaged or mixed installation
+
+pip and uv write a list of all files with their sizes and hashes, `RECORD`, into the `.dist-info` folder. Before every job the app compares the files with it. It refuses the job if one is missing, is a link or has other content, if the code folder has a file that the list does not have, or if the list itself is not what pip or uv writes. This takes 0.05 to 0.1 seconds, and more on a slow computer. The log then says:
+
+> Upstream was not started, because something is wrong with its installation: fuck_data_brokers/replies.py is not the file that was installed. Install it again, into an empty folder
+
+To fix it, stop the app, take the package folder away and install the pinned version again as above.
+
+Two cases need something else:
+
+- **A file "cannot be read (EACCES)".** The app may not read it, for example because root installed it with a closed `umask`. Installing it again gives the same error. Let the user that the app runs as read the folder and everything in it.
+- **A file that "was not installed with it" comes back.** Some systems add files of their own to every folder: `.DS_Store` and `._…` (macOS), `desktop.ini` and `Thumbs.db` (Windows), `@eaDir` (Synology), `.nfs…` and `.fuse_hidden…` (network and other drives). Put the package folder in a place where that does not happen, such as a disk of this computer that is not shared.
+
+What this does not cover:
+
+- **Somebody who changes the list as well.** Only the hash that pip checks when it installs shows that the release is the real one. The folder should belong to another user than the one that the app runs as, or be read-only.
+- **A change after the check.** It is made before a job, not during it, and upstream reads some of its files only while it works. So stop the app before you install again.
+- **Compiled files** in `__pycache__`. pip lists them without a hash, and Python makes more of them. No job uses them: the launcher has Python read the code itself each time.
+- **Other packages in the same folder.** Upstream loads nothing but itself and Python's own library.
 
 ## Tests that run the real release
 
@@ -55,7 +75,7 @@ UNLISTED_UPSTREAM_DIR=<package folder> unshare -rn sh -c 'ip link set lo up && e
 1. A scheduled job checks PyPI once a day for the newest release and opens one pull request for it (not one per release).
 2. The job compares the new wheel with the pinned one. Only JSON files under `data/` changed: a **data-only** release. Anything else changed: a **code** release. The rules are below.
 3. CI runs the adapter contract tests against the new version, using the fixtures in `fixtures/upstream-states` and the reply corpus.
-4. A data-only release that passes merges on its own. A code release waits for a human to read the diff, with attention to network calls, credential handling and anything on the send path. If the release uses another folder in `FDB_HOME` than `outbox`, add its name to `USED_FOLDERS` in `packages/upstream-adapter/src/sandbox/launcher.py`: upstream closes its folders itself, which a job may not do.
+4. A data-only release that passes merges on its own. A code release waits for a human to read the diff, with attention to network calls, credential handling and anything on the send path. If the release uses another folder in `FDB_HOME` than `outbox`, add its name to `USED_FOLDERS` in `packages/upstream-adapter/src/sandbox/launcher.py`: upstream closes its folders itself, which a job may not do. **Look also at how it connects to a mail server, signs in and sends** (`smtp_send` in `outbound.py` now), and at the words in which it sees a limit or a full mailbox. The app asks the mail server before each send with a script of its own, `packages/upstream-adapter/src/mail-check/check_sender.py`, which has to do and read the same. The owner chose that script, and asked to watch whether upstream changes its way of sending ([decision 0014](../architecture/decisions/0014-ask-the-mail-server-first.md)). A test compares the two, but it cannot see what only happens with a real provider.
 5. The deployment rebuilds the image. Before any job runs on the new version, the app snapshots every person's folder, so a bad release can be rolled back.
 6. The first run after an upgrade is a dry run (`prepare` without sending) with a health check on the read model.
 

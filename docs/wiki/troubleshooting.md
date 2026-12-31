@@ -285,12 +285,14 @@ Some providers turn `fsync` or `full_page_writes` off because their storage does
 | `code`                               | What it usually means                                                                                                                                               |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `EACCES`, `EPERM`                    | The user that the app runs as may not use a file or a folder. Often another user has made it, such as `root` with `sudo`.                                           |
-| `EROFS`                              | The disk can only be read. Linux also sets a disk to that by itself when it finds a fault.                                                                          |
-| `ENOSPC`, `SQLITE_FULL`              | The disk is full.                                                                                                                                                   |
+| `EROFS`, `30`                        | The disk can only be read. Linux also sets a disk to that by itself when it finds a fault.                                                                          |
+| `ENOSPC`, `SQLITE_FULL`, `28`        | The disk is full.                                                                                                                                                   |
 | `EIO`, `SQLITE_IOERR_READ` and so on | The disk cannot read or save something. It may be wearing out, or the connection to it is broken. With a code that begins with `SQLITE_IOERR`, it can also be full. |
-| No code                              | The app's user has used up the room that it may have (its quota), although the disk is not full.                                                                    |
+| `122`, or no code                    | The app's user has used up the room that it may have (its quota), although the disk is not full.                                                                    |
 
 If the entry is about copies of the database, the app works as usual. If it could not read a copy, that copy can still be good.
+
+If the entry says that something could not be taken out of the files of the database at once, it is deleted, and the app does not show it any more. Somebody who gets hold of the files could still find it there. When the disk is in order again, stop Unlisted and start it again: that takes it out.
 
 **How to check.** On Linux, the first command shows the number of the user who owns each file, and what that user may do. The second one shows how much room is left. The third one shows `rw` if the disk can be changed, and `ro` if it can only be read. If the entry is about copies of the database, look at the folder `backups` in it in the same way:
 
@@ -309,8 +311,8 @@ findmnt -T /path/to/the/folder
   sudo chmod -R u+rwX /path/to/the/folder
   ```
 
-- `EROFS`: in a compose file, take `:ro` off the end of the line under `volumes:`. If it is not there, the disk may have a fault.
-- `ENOSPC`, `SQLITE_FULL`, or no code: make room on the disk, or let the user have more of it. In the folder with the data, delete nothing but old copies of the database. The end of BACKUP-01 says which ones to keep, and how to delete the others.
+- `EROFS` or `30`: in a compose file, take `:ro` off the end of the line under `volumes:`. If it is not there, the disk may have a fault.
+- `ENOSPC`, `SQLITE_FULL`, `28`, `122`, or no code: make room on the disk, or let the user have more of it. In the folder with the data, delete nothing but old copies of the database. The end of BACKUP-01 says which ones to keep, and how to delete the others.
 - `EIO`, or a code that begins with `SQLITE_IOERR`: look first whether the disk is full. If it is not, copy the whole folder to another disk, while it can still be read. The app must not run while you do that: a copy that is made while it saves something can be of no use. Then look at the cable or the network, and replace the disk if it happens again.
 
 ## Jobs
@@ -363,8 +365,8 @@ If `reason` is about Landlock and you cannot change the system, you can accept w
 
 - `Python could not be started`: there is no Python at `/usr/bin/python3`, or it cannot be run. On Windows it is always so, because jobs need Linux: see JOB-01.
 - `a temporary folder could not be made`: the app may not write to the folder for temporary files, which is usually `/tmp`. Only the check needs it.
-- `the check of the sandbox ended without saying why`: it was stopped, or took longer than 30 seconds, because the computer is too busy or short of memory. It is also so when something else than a working Python is at `/usr/bin/python3`, or when a part of Unlisted is damaged.
-- `the check of the sandbox did not end`: what is at `/usr/bin/python3` is not Python itself but starts another program, and that one hangs. The app has stopped waiting for it.
+- `the check of the sandbox ended without saying why`: something stopped it, for example because the computer is short of memory. It is also so when something else than a working Python is at `/usr/bin/python3`, or when a part of Unlisted is damaged.
+- `the check of the sandbox did not end`: it took longer than 30 seconds, and the app has stopped waiting for it. The computer is too busy, or what is at `/usr/bin/python3` is not Python itself but starts another program, and that one hangs.
 - `Could not start`, with a path: Python is not there, or cannot be run. The name after the path is the system's own, such as `ENOENT` for a missing file.
 - `this Python lacks a module that the launcher needs`: only a part of Python is installed, as with the package `python3-minimal` of Debian and Ubuntu.
 - `Python could not open the launcher, which is a part of Unlisted`: a file of the app is missing, or the user that the app runs as may not read it.
@@ -394,7 +396,7 @@ Other folders in there stop nothing. If one belongs to another user, the log has
 - No Python, or only a part of it: install all of it. On Debian and Ubuntu, that is the package `python3`.
 - No temporary folder: with `read_only: true` in the compose file, add `tmpfs: /tmp` beside it. Otherwise, let the user that the app runs as write to `/tmp`.
 - The check ended without saying why: start the app again when the computer has less to do. If that does not help, run `/usr/bin/python3 --version` where the app runs. If it does not answer with a version, install Python again. If it does, install Unlisted again.
-- The check did not end: put the Python of the system itself at `/usr/bin/python3`, as its package does.
+- The check did not end: start the app again when the computer has less to do. If it is the same then, put the Python of the system itself at `/usr/bin/python3`, as its package does.
 - The wrong owner or rights: give the folders back to the user that the app runs as, and close them to others. Replace `1000` with the number of that user:
 
   ```sh
@@ -459,6 +461,80 @@ The limit does not close everything. It is on TCP, which mail and websites use. 
 **How to check.** Compare the port in the settings of that mailbox with `PORT`, and with the port in `DATABASE_URL`. Without a number there, Unlisted uses 3000 and Postgres 5432.
 
 **How to fix it.** Most often the port is a typing mistake. The page of your mail provider says which one is right. Usual ones are 465 or 587 for sending, and 993 for reading. If the mail server really listens on that port, give Unlisted or the database another one.
+
+### MAILBOX-02: The mail server does not accept the username and password
+
+**What it means.** The mail server said no to the sign-in, so nothing went and nothing was read at that moment. If it gave a number, such as 535, it is in `code`. Many providers do not take the password of their website here. They want an app password, which is a long one that they make for one program. App passwords can end when the normal password changes. Another number, such as 550, often means that the provider has closed the account, or has not opened it for programs like Unlisted.
+
+**How to check.** Sign in to the website of the mail provider as usual. If that works, most often only the password for programs is wrong or missing. With a number such as 550, look also for a message from the provider about the account. Search the help pages of the provider for "app password".
+
+**How to fix it.** Make a new app password there, and save it in the settings of the mailbox. If the username is wrong, correct that too: most providers want the whole address. Do not try the same password again and again. Some providers lock an account after a few wrong ones. With a number such as 550, a new password does not help: ask the provider to open the account again, or to allow programs to sign in to it.
+
+### MAILBOX-03: The mail server cannot be reached, or does not offer what Unlisted needs
+
+**What it means.** The computer with Unlisted did not get through to the mail server, lost the connection, or found no encrypted way to sign in with a password. `reason` says which it was. It says nothing about the password. Outlook.com, Hotmail and Live are always like this, because Microsoft takes only its own sign-in there.
+
+If a connection was lost while a letter was on its way, nobody knows whether that letter went. Unlisted then names the letter. Look into the folder of sent mail before you send it again.
+
+**How to check.** Run this on the computer with Unlisted, with the server and port from the settings of the mailbox. For port 465 or 993, leave out `-starttls smtp`. Press Ctrl and C to end it.
+
+```sh
+openssl s_client -starttls smtp -verify_hostname smtp.example.org -connect smtp.example.org:587
+```
+
+`CONNECTED` and a certificate mean that the server is there and that the connection can be encrypted. `Connection refused`, or no answer at all, means that the name or the port is wrong, that the server is down, or that something in between blocks it. Some home internet providers and many rented servers block the ports for sending mail.
+
+**How to fix it.** Correct the server, the port and the kind of encryption. The help pages of the provider have them. If the port is blocked, ask whoever runs the network or the server to open it. For a mailbox at Outlook.com, Hotmail or Live, use an address of another provider.
+
+### MAILBOX-04: The certificate of the mail server cannot be verified
+
+**What it means.** With its certificate, a mail server shows that it is the one that it says it is. This one could not show it, so Unlisted did not give it the password. The name in the settings can be another one than in the certificate, the certificate can be too old, or the server can have made it itself. Somebody could also be between you and the server.
+
+**How to check.** Run the command of MAILBOX-03. Near the end, `Verify return code: 0 (ok)` means that the certificate is good. `62 (hostname mismatch)` means that it belongs to another name, and `18 (self-signed certificate)` that the server made it itself. Check the date and time of the computer as well: with a wrong date, good certificates look too old or too new.
+
+**How to fix it.** Use the name of the server that the provider gives. If the server is your own, get a certificate for it that computers trust already, for example from Let's Encrypt. If the server of a big provider has a bad certificate, do not go on from this network.
+
+### MAILBOX-05: The mail server takes no more letters for now
+
+**What it means.** Most providers limit how many mails somebody can send in an hour or a day, and new accounts often get much less. The mail server can also say "not now" for another reason, for example because of one address. The letters that it did not take still wait, and `code` has the number that it gave, if that is known.
+
+**How to check.** Search the help pages of the provider for "sending limit". If Unlisted names a letter at which it stopped, and stops at the same one a day later, the problem is the address of that company, and not a limit.
+
+**How to fix it.** Wait, usually for a day, and then send the rest. It helps to send fewer letters at a time. If it is always the same letter, leave it out. The others can go then.
+
+### MAILBOX-06: The mail server does not let this person send
+
+**What it means.** The sign-in worked, but the mail server takes no letters from this person, or not from this address. Often the address in the person's details is not the one of the mailbox. It can also be a new account that the provider has not opened for sending yet, or one that it has closed. All letters that wait are still there, unless Unlisted says that it sent some before.
+
+**How to check.** Compare the address in the person's details with the one of the mailbox. Then write a mail to a friend with the website of the provider. If that does not go either, it is the account. `code` has the number that the server gave.
+
+**How to fix it.** Use the address of the mailbox in the person's details. If it has to be another address, add it at the provider first. Many call that an alias, or "send mail as". If the account itself cannot send, ask the provider.
+
+### MAILBOX-07: The mail server does not take the addresses of the companies
+
+**What it means.** The mail server took none of the last addresses that it was asked about. Most often it refused them. It can also have given an answer that is neither a clear yes nor a clear no, and `reason` says so then. Unlisted does not send after such an answer, because the letter would be lost. It can be that these companies have given up their addresses. When it is about several of them, the mail server more often refuses everybody, for example because it does not accept the person's own address.
+
+`reason` tells how far it got. If it is about addresses that the server "was asked about", that was before the first letter. Then nothing went and nothing is lost. Otherwise, letters were already going out. Each one that was refused then is off the list and does not go again, and Unlisted names those whose address may well be right.
+
+**How to check.** Write a mail with the website of the provider to somebody you know. If that does not go, it is not about the companies: see MAILBOX-06. If it does go, search the website of one of the companies for its address.
+
+**How to fix it.** If the account is the problem, fix that first and then send again. If only these few addresses are gone, leave out those letters and send the rest. That can take several tries, because Unlisted stops at the first address that is refused until the mail server has taken a letter. Each try takes one of them off the list, and the other letters keep waiting. You can also send all the same, without asking the mail server first. Do that only when you know that the account can send. If it cannot, one letter to a company and every reminder and answer that waits can be lost.
+
+### MAILBOX-08: The mail server cannot use an address with special characters
+
+**What it means.** An address has a letter such as "ü" or "é" in it. Only some mail servers can use such an address. It is the address of a company or the person's own. Nothing after that letter was tried.
+
+**How to check.** If Unlisted names a letter at which it stopped, look at the address of that company. Otherwise, look at the address in the person's details.
+
+**How to fix it.** Leave out the letter to that company, and then the others can go. You can write to it from another mailbox, or through a form on its website. If it is the person's own address, use one with only plain letters.
+
+### MAILBOX-09: Unlisted cannot tell whether the mail server takes letters from this person
+
+**What it means.** Before the first letter, Unlisted asks the mail server whether it takes letters from this person. This time it did not get an answer that it understands, or something went wrong while it asked. That does not mean no. Nothing went, and every letter still waits.
+
+**How to check.** Try again after some minutes. If it stays like that, write a mail with the website of the provider to somebody you know. `reason` says what was odd, and `code` can have a number from the server.
+
+**How to fix it.** Often it goes away by itself. If it does not, and the account can send, you can send all the same, without asking first. The risk is the one in MAILBOX-07, so try it with few letters waiting. Please also open an issue with the log entry, because then Unlisted does not understand this mail server yet. The entry has no address and no password in it.
 
 ## Starting the server
 

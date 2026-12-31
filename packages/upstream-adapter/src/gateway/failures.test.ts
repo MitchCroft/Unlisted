@@ -78,7 +78,21 @@ describe('[failure-contract] why sending stopped', () => {
     ],
     ['interrupted', 'untouched', "It failed: (554, b'5.7.1 marker')"],
     // The server took the login, and then does not take the person's address.
-    ['interrupted', 'untouched', "It failed: (530, b'5.7.0 marker', 'marker@example.org')"],
+    ['sender-refused', 'untouched', "It failed: (530, b'5.7.0 marker', 'marker@example.org')"],
+    [
+      'sender-refused',
+      'untouched',
+      `It failed: (553, b"5.1.8 marker isn't", 'marker@example.org')`,
+    ],
+    [
+      'sender-refused',
+      'untouched',
+      `It failed: (550, b'5.7.1 "a\\'marker', "o'marker@example.org")`,
+    ],
+    ['sender-refused', 'untouched', `It failed: (550, b'', 'marker@example.org')`],
+    // The mail server chooses these words, and they do not make it another refusal.
+    ['interrupted', 'untouched', `It failed: (554, b"5.7.1 a', 'marker@example.org")`],
+    ['interrupted', 'untouched', `It failed: (554, b'5.7.1 a", "marker@example.org')`],
     ['interrupted', 'unclear', "It failed: (250, b'marker')"],
     ['interrupted', 'unclear', "It failed: [Errno 13] Permission denied: '/marker'"],
     ['interrupted', 'unclear', 'marker'],
