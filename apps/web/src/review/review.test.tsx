@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ErrorAnswer,
@@ -169,8 +169,8 @@ describe('[review-approve] the letters that wait', () => {
   it('have those that nobody sends from here apart, with the way to their steps', async () => {
     await openApp(page());
     expect(heading('3 letters to check')).toBeInTheDocument();
-    expect(rows(/You send these yourself/)).toEqual(['Sample Directory']);
-    await follow('Sample Directory');
+    expect(rows(/You send these yourself/)).toEqual(['Sample Directory First letter']);
+    await follow(/^Sample Directory/);
     expect(heading('First letter to Sample Directory', 2)).toBeInTheDocument();
     expect(window.location.pathname).toBe(`${page()}/by-hand/${refOf(1)}`);
   });
@@ -1080,8 +1080,8 @@ describe('[send-result] what came of them', () => {
   it('says "went" only for those of which the server says so', async () => {
     await ended(ENDS.partly);
     expect(heading('10 of 12 letters went')).toBeInTheDocument();
-    expect(rows(/^Not delivered/)).toEqual(['Fernfield Data']);
-    expect(rows(/^Not taken, still waits/)).toEqual(['Irisfield People Search']);
+    expect(rows(/^Not delivered/)).toEqual(['Fernfield Data First letter']);
+    expect(rows(/^Not taken, still waits/)).toEqual(['Irisfield People Search First letter']);
     expect(rows(/^Went/)).toHaveLength(10);
     expect(heading('Two letters did not go', 2)).toBeInTheDocument();
     expect(heading('Fernfield Data: the address does not work', 3)).toBeInTheDocument();
@@ -1110,7 +1110,7 @@ describe('[send-result] what came of them', () => {
       '6 letters went and 5 still wait. For one, nobody knows. (MAILBOX-03)',
     );
     expect(heading('Did the first letter to Grovefield Finder go?', 3)).toBeInTheDocument();
-    expect(rows(/^Nobody knows/)).toEqual(['Grovefield Finder']);
+    expect(rows(/^Nobody knows/)).toEqual(['Grovefield Finder First letter']);
     await press('It did not go');
     expect(app.changes().at(-1)?.body).toEqual({
       sendId: of.sending.state === 'ended' ? of.sending.id : '',
@@ -1289,7 +1289,7 @@ describe('[send-result] what came of them', () => {
     app.unmount();
     await openApp(page(), pretend);
     expect(heading('6 of 12 letters went')).toBeInTheDocument();
-    expect(rows(/^Being noted, as somebody said/)).toEqual(['Grovefield Finder']);
+    expect(rows(/^Being noted, as somebody said/)).toEqual(['Grovefield Finder First letter']);
     expect(rows(/^Went/)).toHaveLength(6);
     expect(heading('Noting that the letter to Grovefield Finder went', 3)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Close the question|Try again/ })).toBeNull();
@@ -1356,6 +1356,39 @@ describe('[send-result] what came of them', () => {
     await later(2);
     await press('Try again');
     expect(app.changes().at(-1)?.body).toMatchObject({ said: 'count-as-sent' });
+  });
+
+  it('says of each one what it is, first letters too, while they go and after', async () => {
+    const { pretend, of } = withLetters(4);
+    const list = () =>
+      within(screen.getByRole('list', { name: 'What happened to each' }))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent);
+    await openApp(page(), pretend);
+    await press('Send all 4 letters…');
+    const sending = {
+      ...{ state: 'running', id: 'send-1', of: 4 },
+      went: [of.letters[0], of.letters[3]].flatMap((one) =>
+        one === undefined ? [] : [nameOf(one)],
+      ),
+    };
+    pretend.behave({ kind: 'answers', status: 200, body: sending }, 'sendLetters');
+    pretend.behave({ kind: 'answers', status: 200, body: sending }, 'sending');
+    await answer(/^Send/);
+    expect(list()).toEqual([
+      `${COMPANY.answer} Answer, went`,
+      `${COMPANY.first} First letter, went`,
+      `${COMPANY.reminder} Reminder, not yet`,
+      expect.stringMatching(/ Reminder, not yet$/),
+    ]);
+    cleanup();
+    await ended(ENDS.partly);
+    for (const item of screen
+      .getAllByRole('listitem')
+      .filter((one) => one.querySelector('a.ui-row'))) {
+      expect(item).toHaveTextContent(/(Answer|Reminder|Final notice|First letter)$/);
+    }
+    expect(rows(/^Went/)).toContain(`${COMPANY.first} First letter`);
   });
 
   it('does not say from which address they went, because it can be another one by now', async () => {

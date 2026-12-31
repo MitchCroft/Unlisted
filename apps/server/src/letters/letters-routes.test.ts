@@ -87,7 +87,7 @@ describe('[review-approve] the letters that wait', () => {
     const print = expect.stringMatching(/^[0-9a-f]{64}$/) as string;
     expect(rest).toEqual({
       ...{ listVersion: (await it.requests.load(ZOE))?.lettersVersion, detailsVersion: 1 },
-      ...{ consent: print, mailbox: print, hasLetters: true, damaged: 0 },
+      ...{ consent: print, mailbox: print, hasLetters: true, damaged: 0, hasMailbox: true },
       today: { limit: 50, left: 50, isOneMoreUsed: false },
     });
   });
@@ -146,6 +146,14 @@ describe('[review-approve] why "Send" is off', () => {
       expect(answer.whyNotSend).toBe('only-the-owner');
       expect([answer.consent, answer.mailbox]).toEqual([undefined, undefined]);
     }
+  });
+
+  it('has whether a mailbox is connected beside it, for whoever may look at the mailbox', async () => {
+    const it = await ready();
+    const has = async (who = owner) => (await page(it, who)).hasMailbox;
+    expect([await has(), await has(manager), await has(viewer)]).toEqual([true, true, undefined]);
+    await it.credentialRepository.removeMailConnection(ZOE, 'mailbox-1');
+    expect([await has(), await has(manager), await has(viewer)]).toEqual([false, false, undefined]);
   });
 
   it('is the agreement, the mailbox, or its test', async () => {

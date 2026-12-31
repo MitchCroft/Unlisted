@@ -137,8 +137,8 @@ describe('[manual-send] sending a letter yourself', () => {
   });
 
   it.each([
-    ['mark-sent', 'Not noted as sent', 'that they sent this letter themselves'],
-    ['set-aside', 'Not set aside', 'Do not send it if it should not go.'],
+    ['mark-sent', 'not noted as sent', 'that they sent this letter themselves'],
+    ['set-aside', 'not set aside', 'Do not send it if it should not go.'],
   ] as const)('says that something did not work: %s', async (didNotWork, end, says) => {
     const pretend = new PretendServer();
     const of = pretend.world.of(ZOE);
@@ -146,7 +146,11 @@ describe('[manual-send] sending a letter yourself', () => {
       letter.ref === refOf(1) ? { ...letter, didNotWork } : letter,
     );
     await openApp(one, pretend);
-    expect(within(main()).getByRole('link', { name: `Sample Directory ${end}` })).toBeVisible();
+    expect(
+      within(main()).getByRole('link', {
+        name: new RegExp(`^Sample Directory .*First letter, ${end}$`),
+      }),
+    ).toBeVisible();
     expect(pane().getByRole('alert')).toHaveTextContent(says);
     await press('I sent it');
     expect(main()).toHaveTextContent('Letter to Sample Directory sent by you');
@@ -159,7 +163,9 @@ describe('[manual-send] sending a letter yourself', () => {
     await press('I sent it');
     expect(screen.getByRole('alert')).toHaveTextContent('It is not noted yet that you sent it');
     expect(
-      within(main()).getByRole('link', { name: 'Sample Directory Not noted as sent' }),
+      within(main()).getByRole('link', {
+        name: /^Sample Directory .*First letter, not noted as sent$/,
+      }),
     ).toBeVisible();
   });
 
@@ -192,6 +198,52 @@ describe('[manual-send] sending a letter yourself', () => {
     await openApp(`${byHand(BEN)}/${refOf(1)}`, pretend);
     expect(screen.queryByRole('button', { name: 'I sent it' })).toBeNull();
     expect(main()).toHaveTextContent('change nothing');
+  });
+
+  const groups = () =>
+    within(main())
+      .queryAllByRole('region')
+      .filter((group) => group.className.includes('ui-group'));
+
+  it('has two groups with a mailbox, which say who can send them', async () => {
+    const pretend = new PretendServer();
+    await openApp(byHand(), pretend);
+    const [cannot, can, ...more] = groups();
+    expect(more).toEqual([]);
+    expect(cannot).toHaveAccessibleName(/^Unlisted cannot send these/);
+    expect(cannot).toHaveTextContent('Nobody has checked these addresses yet.');
+    expect(within(cannot ?? main()).getAllByRole('link')).toHaveLength(1);
+    expect(can).toHaveAccessibleName(/^Unlisted can send these, or you can/);
+    expect(can).toHaveTextContent('They go when somebody sends them under “Check and send”.');
+    expect(main()).not.toHaveTextContent('Address not checked yet');
+  });
+
+  it('says what is missing while the mailbox has not passed its test', async () => {
+    const pretend = new PretendServer();
+    pretend.world.of(ZOE).whyNotSend = 'mailbox-not-ready';
+    await openApp(byHand(), pretend);
+    expect(groups()[1]).toHaveTextContent('First the mailbox has to pass its test.');
+  });
+
+  it.each([
+    ['without a mailbox', ZOE, 'everything'],
+    ['for somebody who only looks, and does not learn about the mailbox', BEN, 'view'],
+  ] as const)('has one list %s, and each says what is not checked', async (_, who, mayDo) => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(who);
+    const { letters } = pretend.world.of(ZOE);
+    Object.assign(of, { letters, person: { ...of.person, mayDo } });
+    if (who === ZOE) of.mailbox = pretend.world.of(BEN).mailbox;
+    await openApp(byHand(who), pretend);
+    expect(groups()).toEqual([]);
+    expect(main()).not.toHaveTextContent('Unlisted can');
+    const items = within(screen.getByRole('list', { name: 'Letters that you send yourself' }))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent);
+    expect(items).toHaveLength(letters.length);
+    expect(items.filter((item) => item.includes('Address not checked yet'))).toEqual([
+      'Sample Directory Address not checked yet First letter',
+    ]);
   });
 
   it('says so when there is none, or the letter has gone', async () => {
