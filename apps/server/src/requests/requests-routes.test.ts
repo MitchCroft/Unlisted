@@ -397,17 +397,19 @@ describe('[dashboard] why nothing goes on', () => {
     expect(await stuckOf(otherKey)).toBe('reconnect-mailbox');
   });
 
-  it('is a password that the mailbox refused, and no other result of a test', async () => {
-    const stuckAfter = async (result: MailTestResult) => {
+  it('is a password that the mailbox refused, a test that failed otherwise, or none at all', async () => {
+    const stuckAfter = async (result: MailTestResult | undefined) => {
       const it = await world();
       await it.addPerson(ZOE, { consent });
-      await connect(it, { lastTest: storeMailTest(result, at(4)) });
+      await connect(it, { lastTest: result && storeMailTest(result, at(4)) });
       return stuckOf(it);
     };
     const failedWith = (problem: 'wrong-password' | 'server-unreachable') =>
       ({ state: 'failed', about: 'reading', refused: 1, problem }) as const;
     expect(await stuckAfter(failedWith('wrong-password'))).toBe('mailbox-refused');
-    expect(await stuckAfter(failedWith('server-unreachable'))).toBeUndefined();
+    expect(await stuckAfter(failedWith('server-unreachable'))).toBe('mailbox-not-ready');
+    expect(await stuckAfter({ state: 'never', refused: 0 })).toBe('mailbox-not-ready');
+    expect(await stuckAfter(undefined)).toBe('mailbox-not-ready');
     expect(await stuckAfter({ state: 'passed', refused: 0 })).toBeUndefined();
   });
 
