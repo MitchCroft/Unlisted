@@ -12,7 +12,7 @@ import { Problem } from '../../ui/index.js';
 import { Server, type Sent } from '../send.js';
 import { PretendPage } from './page.js';
 import { PretendServer } from './pretend-server.js';
-import { BEN, ZOE } from './world.js';
+import { BEN, NOW, ZOE } from './world.js';
 
 function setup() {
   const onWhoChanged = vi.fn();
@@ -246,12 +246,17 @@ describe('[pretend-server] what it answers', () => {
         ...(followUp === undefined ? {} : { followUp }),
         fingerprint,
       }));
-    const send = (letters: typeof names, basedOn = shown.detailsVersion) =>
+    const { consent, mailbox } = shown;
+    const send = (letters: typeof names, basedOn = shown.detailsVersion, more = {}) =>
       server.send(ROUTES.sendLetters, {
         params,
         body: {
           listVersion: shown.listVersion,
           basedOn,
+          ...(consent === undefined || mailbox === undefined
+            ? { consent: 'none', mailbox: 'none' }
+            : { consent, mailbox }),
+          ...more,
           letters,
           setAside: names.slice(0, 1),
         },
@@ -261,12 +266,121 @@ describe('[pretend-server] what it answers', () => {
     expect(await send(names.slice(1), shown.detailsVersion + 1)).toMatchObject({
       error: { reason: 'letters-changed' },
     });
+    for (const more of [{ consent: 'another' }, { mailbox: 'another' }]) {
+      expect(await send(names.slice(1), undefined, more)).toMatchObject({
+        error: { reason: 'letters-changed' },
+      });
+    }
     expect(await send(names.slice(2))).toMatchObject({ error: { reason: 'letters-changed' } });
     expect(await send(names.slice(1))).toMatchObject({ ok: true, answer: { state: 'running' } });
     expect(await send(names.slice(1))).toMatchObject({ ok: true, answer: { state: 'running' } });
     const ended = await answered(server.send(ROUTES.sending, { params }));
     expect(ended).toMatchObject({ state: 'ended', setAside: [{ ref: names[0]?.ref }] });
     expect(ended.state === 'ended' && ended.went).toHaveLength(names.length - 1);
+  });
+
+  describe('[review-approve] what the pages with letters go through', () => {
+    /** What the page sends for all letters that it shows. */
+    async function pressSend(server: Server, yes: readonly string[] = []) {
+      const shown = await answered(server.send(ROUTES.letters, { params }));
+      const letters = shown.letters
+        .filter(({ byHandOnly }) => !byHandOnly)
+        .map(({ ref, followUp, fingerprint }) => ({
+          ...{ ref, fingerprint, mayArriveTwice: yes.includes(ref) },
+          ...(followUp === undefined ? {} : { followUp }),
+        }));
+      const { consent = 'none', detailsVersion: basedOn, listVersion, mailbox = 'none' } = shown;
+      const body = { listVersion, basedOn, consent, mailbox, letters, setAside: [] };
+      return server.send(ROUTES.sendLetters, { params, body });
+    }
+    const whyNot = async (server: Server) =>
+      (await answered(server.send(ROUTES.letters, { params }))).whyNotSend;
+
+    it('asks about a letter that somebody closed, by its name', async () => {
+      const { server, pretend } = await signedIn();
+      const of = pretend.world.of(ZOE);
+      const [first] = of.letters;
+      if (first === undefined) throw new Error('No letter');
+      of.cannotBeTold = true;
+      of.sending = {
+        ...{ state: 'ended', id: 'send-1', at: NOW, mayHaveGone: 'one', canCloseAnyway: false },
+        ...{ went: [], notDelivered: [], doubtful: [], refused: [], refusedWhenAsked: [] },
+        ...{ setAside: [], stillWait: [], toTell: [] },
+        stopped: { why: 'interrupted', problemCode: 'MAILBOX-03', letter: undefined },
+        open: [{ ref: first.ref, company: first.company, kind: first.kind, said: 'nothing' }],
+      };
+      const say = (said: 'went' | 'close-anyway' | 'count-as-sent') =>
+        server.send(ROUTES.sayWhatWent, {
+          params,
+          body: { sendId: 'send-1', letters: [{ ref: first.ref }], said },
+        });
+      expect(await pressSend(server)).toMatchObject({ error: { reason: 'open-question' } });
+      expect(await say('count-as-sent')).toMatchObject({ error: { reason: 'letters-changed' } });
+      expect(await say('went')).toMatchObject({
+        answer: { open: [], toTell: [{ company: first.company }] },
+      });
+      expect(await say('close-anyway')).toMatchObject({ error: { reason: 'still-telling' } });
+      expect(await whyNot(server)).toBe('still-telling');
+      const now = await answered(server.send(ROUTES.sending, { params }));
+      expect(now).toMatchObject({ canCloseAnyway: true });
+      expect(await say('close-anyway')).toMatchObject({ answer: { toTell: [] } });
+      expect(await pressSend(server)).toMatchObject({
+        error: { reason: 'may-arrive-twice', details: { letters: [{ company: first.company }] } },
+      });
+      expect(await pressSend(server, [first.ref])).toMatchObject({ answer: { state: 'running' } });
+    });
+
+    it('keeps letters that could not be set aside or marked, and says so', async () => {
+      const { server, pretend } = await signedIn();
+      const of = pretend.world.of(ZOE);
+      const [first, second] = of.letters.filter(({ byHandOnly }) => !byHandOnly);
+      if (first === undefined || second === undefined) throw new Error('No letters');
+      of.cannotAct = true;
+      const old = await answered(server.send(ROUTES.letters, { params }));
+      const shown = ({ ref, followUp, fingerprint }: typeof first) => ({
+        ...{ ref, fingerprint },
+        ...(followUp === undefined ? {} : { followUp }),
+      });
+      const body = { letters: [shown(first)] };
+      await answered(server.send(ROUTES.setAsideLetters, { params, body }));
+      await answered(server.send(ROUTES.markLetterSent, { params, body: shown(second) }));
+      const now = await answered(server.send(ROUTES.letters, { params }));
+      const problems = new Map(now.letters.map(({ didNotWork, ref }) => [ref, didNotWork]));
+      expect([problems.get(first.ref), problems.get(second.ref)]).toEqual([
+        'set-aside',
+        'mark-sent',
+      ]);
+      expect(now.listVersion).not.toBe(old.listVersion);
+      expect(await pressSend(server)).toMatchObject({
+        error: { reason: 'may-arrive-twice', details: { letters: [{ company: second.company }] } },
+      });
+      expect(await pressSend(server, [second.ref])).toMatchObject({ answer: { state: 'running' } });
+    });
+
+    it('says that the removal tool has other details, until one press hands them over', async () => {
+      const { server, pretend } = await signedIn();
+      pretend.world.of(ZOE).folderBehind = true;
+      expect(await whyNot(server)).toBe('folder-behind');
+      await answered(server.send(ROUTES.takeOutNotChosen, { params }));
+      expect(await whyNot(server)).toBeUndefined();
+    });
+
+    it('stops for a company that is not chosen, until its letters are taken out', async () => {
+      const { server, pretend } = await signedIn();
+      const of = pretend.world.of(ZOE);
+      const before = of.letters.length;
+      of.notChosen = of.letters.slice(0, 1);
+      expect(await whyNot(server)).toBeUndefined();
+      await answered(pressSend(server));
+      const ended = await answered(server.send(ROUTES.sending, { params }));
+      expect(ended).toMatchObject({ went: [], stopped: { why: 'not-chosen' } });
+      expect(await whyNot(server)).toBe('not-chosen');
+      expect(await answered(server.send(ROUTES.takeOutNotChosen, { params }))).toMatchObject({
+        kind: 'prepare',
+      });
+      expect(of.letters).toHaveLength(before - 1);
+      expect(await whyNot(server)).toBeUndefined();
+    });
   });
 
   it('takes a decision only about what is there now, and some only from the owner', async () => {

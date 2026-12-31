@@ -4,6 +4,7 @@ import {
   type Job,
   type JobKind,
   type RunAnswer,
+  type RunNeeds,
 } from '@unlisted/core';
 
 /** What a job did when nothing went wrong. Nothing of the company or of the mail is known here. */
@@ -18,7 +19,8 @@ const DONE: Readonly<Record<JobKind, string>> = {
   test_mailbox: 'The test has ended. The page of the mailbox says what came out.',
 };
 
-export function runAnswer(job: Job): RunAnswer {
+/** `needs` comes from `RunsNeed`. A job that was only just queued needs nothing. */
+export function runAnswer(job: Job, needs?: RunNeeds): RunAnswer {
   const { id, kind, state, createdAt, startedAt, finishedAt, failure } = job;
   return {
     id,
@@ -27,10 +29,12 @@ export function runAnswer(job: Job): RunAnswer {
     at: (finishedAt ?? startedAt ?? createdAt).toISOString(),
     outcome: state === 'done' ? DONE[kind] : state === 'failed' ? whyJobFailed(failure) : undefined,
     problemCode: failure === 'wrong-password' ? mailProblemCode(failure) : undefined,
-    // Pasted replies (#183) and letters that are set aside (#184) will say more.
-    needs: undefined,
+    needs,
   };
 }
+
+export const isOpen = ({ state }: Pick<Job, 'state'>): boolean =>
+  state === 'queued' || state === 'running';
 
 /** The one that is at work. Otherwise the one that comes next, of those that are given newest first. */
 export const openJobOf = (jobs: readonly Job[]): Job | undefined =>

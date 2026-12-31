@@ -564,7 +564,7 @@ describe('[timeline] one request', () => {
       bouncedTo: 'old@company-a.example.org',
     });
     const hash = new NodeTextHash();
-    const both = { ref: 'req-0000000a', company: 'Company a', law: UK_LAW, isChosen: true };
+    const both = { ref: 'req-0000000a', company: 'Company a', law: UK_LAW };
     expect(answer.waiting).toEqual([
       {
         ...both,
@@ -589,7 +589,7 @@ describe('[timeline] one request', () => {
     ]);
   });
 
-  it('does not say that a letter went already when it went to another address', async () => {
+  it('says that a letter went already, also when it went to another address', async () => {
     const it = await ready();
     const { to: _, byHandOnly: __, ...went } = waits('a');
     await store(it, {
@@ -599,7 +599,8 @@ describe('[timeline] one request', () => {
     });
     const [letter] = (await one(it, 'a')).waiting;
     expect(letter?.kind).toBe('first-letter');
-    expect(letter?.wentAlready).toBeUndefined();
+    // They get the same text twice, wherever it went.
+    expect(letter?.wentAlready).toEqual({ at: undefined });
   });
 });
 

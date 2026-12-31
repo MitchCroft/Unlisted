@@ -8,8 +8,11 @@ import {
   asSendId,
   consentFingerprint,
   fingerprintOf,
+  idOf,
+  JobArgumentError,
   letterName,
   mayBeSent,
+  whatToAct,
 } from '@unlisted/core';
 import type {
   AccountId,
@@ -18,12 +21,14 @@ import type {
   AuditRepository,
   Consent,
   JobEnd,
+  JobId,
   JobRepository,
   JobToQueue,
   LetterPart,
   LetterState,
   NewAuditEntry,
   PersonId,
+  SaidOnPage,
   RequestRepository,
   Said,
   SendingBegin,
@@ -738,7 +743,7 @@ export function describeSendingRepositoryContract(
             approvalOf(number, await listVersion(), more),
             jobOf(number),
             approvedEntry(),
-            mayArriveTwice,
+            { mayArriveTwice },
           );
 
         it('can be closed only when no job is open that tells upstream', async () => {
@@ -887,6 +892,172 @@ export function describeSendingRepositoryContract(
           await harness.sendings.answer(ann, says('did-not-go', [FIRST]), jobOf(2), entry),
         ).toBe('answered');
         expect(statesOf(await harness.sendings.findLast(ann))[FIRST.ref]).toBe('waits');
+      });
+    });
+
+    describe('[review-approve] [manual-send] letters that somebody sent by hand or set aside', () => {
+      const act = async (
+        number: number,
+        action: 'mark-sent' | 'set-aside',
+        letters: readonly WaitingLetter[],
+        person = ann,
+      ): Promise<string> => {
+        const shown = letters.map((each) => ({
+          ...idOf(each),
+          fingerprint: fingerprintOf(each, testHash),
+        }));
+        return harness.sendings.act(person, whatToAct(action, shown), jobOf(number));
+      };
+      /** The job begins, and the app is killed. */
+      const cutOff = async (number: number): Promise<void> => {
+        await run(number);
+        await finish(number);
+      };
+      const press = async (
+        number: number,
+        said?: SaidOnPage,
+        more: Partial<Omit<Approval, 'fingerprint'>> = {},
+      ) => {
+        const approval = approvalOf(number, await listVersion(more.personId), more);
+        const entry = approvedEntry(more.personId);
+        return harness.sendings.approve(approval, jobOf(number), entry, said);
+      };
+      const shownOf = (...numbers: readonly number[]): { undoneShown: readonly JobId[] } => ({
+        undoneShown: numbers.map((number) => jobOf(number).id),
+      });
+
+      it('are not approved while a job tells upstream, and nothing of that is saved', async () => {
+        expect(await act(1, 'mark-sent', [FIRST])).toBe('queued');
+        const { id, createdAt } = jobOf(1);
+        expect(await harness.jobs.find(ann, id)).toMatchObject({
+          ...{ kind: 'act', state: 'queued', requestedBy: owner, createdAt },
+          arguments: {
+            ...{ action: 'mark-sent', letters: [FIRST.ref] },
+            shown: [fingerprintOf(FIRST, testHash)],
+          },
+        });
+        const yes = { ...shownOf(1), mayArriveTwice: TO_SEND.map(idOf) };
+        expect(await press(2, yes)).toEqual({ result: 'still-telling' });
+        await run(1);
+        expect(await press(2, yes)).toEqual({ result: 'still-telling' });
+        expect(await harness.sendings.findLast(ann)).toBeUndefined();
+        expect(await harness.jobs.find(ann, jobOf(2).id)).toBeUndefined();
+        expect(await auditActions()).toEqual([]);
+        // Nobody else has anything to do with it, and a job of another kind says nothing about it.
+        await harness.jobs.add({ ...jobOf(3), kind: 'prepare', arguments: {}, personId: ben });
+        expect(await press(4, {}, { personId: ben })).toEqual({ result: 'approved' });
+        await finish(1, 'done');
+        expect(await press(2)).toEqual({ result: 'approved' });
+      });
+
+      it('go only after a yes for that very letter when marking them did not work', async () => {
+        await act(1, 'mark-sent', [FIRST, REMINDER]);
+        await cutOff(1);
+        expect(await harness.sendings.listUndone(ann)).toEqual(
+          [FIRST, REMINDER].map((each) => ({
+            ...{ jobId: jobOf(1).id, action: 'mark-sent' },
+            letter: idOf(each),
+          })),
+        );
+        expect(await harness.sendings.listUndone(ben)).toEqual([]);
+        // A page from before that.
+        const all = TO_SEND.map(idOf);
+        expect(await press(2)).toEqual({ result: 'look-again' });
+        expect(await press(2, { mayArriveTwice: all })).toEqual({ result: 'look-again' });
+        expect(await press(2, shownOf(1))).toEqual({
+          result: 'may-arrive-twice',
+          letters: [FIRST, REMINDER].map(idOf),
+        });
+        const some = { ...shownOf(1), mayArriveTwice: [SECOND, REMINDER].map(idOf) };
+        expect(await press(2, some)).toEqual({
+          result: 'may-arrive-twice',
+          letters: [idOf(FIRST)],
+        });
+        expect(await harness.sendings.findLast(ann)).toBeUndefined();
+        const yes = { ...shownOf(1), mayArriveTwice: [FIRST, REMINDER].map(idOf) };
+        expect(await press(2, yes)).toEqual({ result: 'approved' });
+      });
+
+      it('need that yes also when they say something else by now, and none to be left out', async () => {
+        await act(1, 'mark-sent', [REMINDER]);
+        await cutOff(1);
+        const { letters } = approvalOf(2, 'list');
+        const others = letters.map((each) => ({
+          ...each,
+          fingerprint: testHash.sha256(`other words for ${each.ref}`),
+        }));
+        expect(await press(2, shownOf(1), { letters: others })).toEqual({
+          result: 'may-arrive-twice',
+          letters: [idOf(REMINDER)],
+        });
+        const leftOut = letters.map((each) =>
+          each.ref === REMINDER.ref ? { ...each, part: 'set-aside' as const } : each,
+        );
+        expect(await press(2, {}, { letters: leftOut })).toEqual({ result: 'approved' });
+      });
+
+      it('go after setting them aside did not work only when the page showed that', async () => {
+        await act(1, 'set-aside', [SECOND]);
+        await cutOff(1);
+        await act(2, 'set-aside', [LEFT_OUT]);
+        await cutOff(2);
+        for (const shown of [{}, shownOf(2), { mayArriveTwice: TO_SEND.map(idOf) }]) {
+          expect(await press(3, shown)).toEqual({ result: 'look-again' });
+        }
+        // The other one is left out here as well, so nobody has to know about it.
+        expect(await press(3, shownOf(1))).toEqual({ result: 'approved' });
+      });
+
+      it('have nothing open once a job has done it', async () => {
+        await act(1, 'mark-sent', [FIRST]);
+        await cutOff(1);
+        await act(2, 'set-aside', [SECOND]);
+        await cutOff(2);
+        await act(3, 'mark-sent', [FIRST]);
+        await run(3);
+        await finish(3, 'done');
+        const left = [{ jobId: jobOf(2).id, action: 'set-aside', letter: idOf(SECOND) }];
+        expect(await harness.sendings.listUndone(ann)).toEqual(left);
+        expect(await press(4, shownOf(2))).toEqual({ result: 'approved' });
+      });
+
+      it('get no job while a send is on or a letter is in doubt', async () => {
+        const both = async (number: number) => [
+          await act(number, 'mark-sent', [FIRST]),
+          await act(number, 'set-aside', [SECOND]),
+        ];
+        await approve(1);
+        expect(await both(2)).toEqual(['on-their-way', 'on-their-way']);
+        await run(1);
+        await harness.sendings.begin(ann, send(1), await beginOf(harness.sendings, 1));
+        expect(await both(2)).toEqual(['on-their-way', 'on-their-way']);
+        await finish(1);
+        expect(await both(2)).toEqual(['open-question', 'open-question']);
+        const went = says('went', TO_SEND);
+        await harness.sendings.answer(ann, went, jobOf(3), answeredEntry('went'));
+        expect(await both(2)).toEqual(['still-telling', 'still-telling']);
+        expect(await harness.jobs.find(ann, jobOf(2).id)).toBeUndefined();
+        expect(await act(2, 'mark-sent', [FIRST], ben)).toBe('queued');
+      });
+
+      it('get one after a send that was lost before anything went, and none without the person', async () => {
+        await approve(1);
+        await cutOff(1);
+        expect(await act(2, 'mark-sent', [FIRST])).toBe('queued');
+        await harness.removePerson(ann);
+        expect(await act(3, 'mark-sent', [FIRST])).toBe('no-such-person');
+        expect(await harness.sendings.listUndone(ann)).toEqual([]);
+        await expect(
+          harness.sendings.act(ben, { action: 'mark-sent', letters: ['Zoe Example'] }, jobOf(4)),
+        ).rejects.toThrow(JobArgumentError);
+      });
+
+      it('are approved or marked, never both, when two people press at the same moment', async () => {
+        const [pressed, acted] = await Promise.all([press(1), act(2, 'mark-sent', [FIRST])]);
+        expect([
+          ['approved', 'on-their-way'],
+          ['still-telling', 'queued'],
+        ]).toContainEqual([pressed.result, acted]);
       });
     });
 

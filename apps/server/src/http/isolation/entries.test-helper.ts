@@ -1,5 +1,7 @@
 import { CONSENT_WORDINGS } from '@unlisted/core';
+import type { Things } from './callers.test-helper.js';
 import type { Entries } from './check-route.test-helper.js';
+import { withAnOpenQuestion } from './stored.test-helper.js';
 
 const DETAILS = {
   name: 'Zoe Example',
@@ -14,6 +16,11 @@ const MAIL_SETTINGS = {
   sending: { host: 'smtp.example.org', port: 465, security: 'ssl' },
   reading: { host: 'imap.example.org', port: 993, security: 'ssl' },
 };
+
+const letterOf = ({ letter: fingerprint, ref }: Things) => ({
+  ...{ ref, fingerprint },
+  followUp: 'reminder',
+});
 
 /**
  * Every route of the server, with who may use it and a request that works. The matrix sends that request as
@@ -77,4 +84,26 @@ export const ENTRIES: Entries = {
   'GET /api/people/:personId/requests': { who: 'view' },
   'GET /api/people/:personId/requests/:ref': { who: 'view' },
   'GET /api/people/:personId/runs': { who: 'view' },
+
+  'GET /api/people/:personId/letters': { who: 'view' },
+  'GET /api/people/:personId/letters/sending': { who: 'view' },
+  'GET /api/people/:personId/letters/sent': { who: 'view' },
+  'POST /api/people/:personId/letters/send': {
+    who: 'owner',
+    body: (its) => {
+      const { consent, listVersion, mailbox } = its;
+      return { listVersion, basedOn: 1, consent, mailbox, letters: [letterOf(its)], setAside: [] };
+    },
+  },
+  'POST /api/people/:personId/letters/open': {
+    who: 'owner',
+    before: withAnOpenQuestion,
+    body: ({ ref, sendId }) => ({ sendId, letters: [{ ref, followUp: 'reminder' }], said: 'went' }),
+  },
+  'POST /api/people/:personId/letters/set-aside': {
+    who: 'owner',
+    body: (its) => ({ letters: [letterOf(its)] }),
+  },
+  'POST /api/people/:personId/letters/sent': { who: 'manage', body: (its) => letterOf(its) },
+  'POST /api/people/:personId/letters/not-chosen': { who: 'manage' },
 };

@@ -142,7 +142,13 @@ describe('[http-messages] the list of routes', () => {
   });
 
   it.each([
-    ['sendLetters', { listVersion: 'v', basedOn: 1, letters: [{ ref: 'r' }], setAside: [] }],
+    [
+      'sendLetters',
+      {
+        ...{ listVersion: 'v', basedOn: 1, consent: 'c', mailbox: 'm' },
+        ...{ letters: [{ ref: 'r' }], setAside: [] },
+      },
+    ],
     ['setAsideLetters', { letters: [{ ref: 'r' }] }],
     ['markLetterSent', { ref: 'r' }],
     ['sayWhatWent', { letters: [{ ref: 'r' }], said: 'went' }],
@@ -154,6 +160,31 @@ describe('[http-messages] the list of routes', () => {
       ok: false,
       problems: [{ field: expect.stringMatching(/fingerprint$|^sendId$/) as string }],
     });
+  });
+
+  it('[review-approve] takes no approval that does not say for which agreement and mailbox', () => {
+    const body = { listVersion: 'v', basedOn: 1, letters: [], setAside: [] };
+    expect(checkShape(ROUTES.sendLetters.body, body)).toMatchObject({
+      ok: false,
+      problems: [{ field: 'consent' }, { field: 'mailbox' }],
+    });
+  });
+
+  it('[review-approve] takes a yes to a second letter only beside one that is to go', () => {
+    const letter = { ref: 'r', fingerprint: 'f', mayArriveTwice: true };
+    const body = { listVersion: 'v', basedOn: 1, consent: 'c', mailbox: 'm' };
+    const check = (letters: object[], setAside: object[]) =>
+      checkShape(ROUTES.sendLetters.body, { ...body, letters, setAside }).ok;
+    expect([check([letter], []), check([], [letter])]).toEqual([true, false]);
+  });
+
+  it('says of each route with a list of hundreds of letters that it takes more than others', () => {
+    const long = routes.filter(([, { takesLongLists }]) => takesLongLists === true);
+    expect(long.map(([name]) => name).sort()).toEqual([
+      'sayWhatWent',
+      'sendLetters',
+      'setAsideLetters',
+    ]);
   });
 
   it('is open to strangers only for signing in', () => {

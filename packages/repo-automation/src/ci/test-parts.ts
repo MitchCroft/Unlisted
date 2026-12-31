@@ -37,6 +37,7 @@ export const TEST_PARTS: readonly (readonly string[])[] = [
   [
     // And every file that is not named above.
     'packages/testing/src/server-process/killed-while-sending.test.ts', // 95
+    'packages/testing/src/server-process/letters-live-upstream.test.ts', // 47
     'packages/db/src/people/taken-back-consents.test.ts', // 44
     'packages/upstream-adapter/src/mcp/live-upstream.test.ts', // 39
     'packages/testing/src/server-process/crash.test.ts', // 30

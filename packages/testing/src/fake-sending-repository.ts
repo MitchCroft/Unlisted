@@ -5,11 +5,13 @@ import {
   changesBySettling,
   checkAuditEntry,
   cutOff,
+  decideAct,
   decideApproval,
   inDoubt,
   isYesFor,
   keptOf,
   letterName,
+  undoneDecisions,
 } from '@unlisted/core';
 import type {
   Answer,
@@ -17,14 +19,15 @@ import type {
   Approval,
   ApproveResult,
   AuditRepository,
+  JobArguments,
   JobId,
   JobToQueue,
   KeptLetter,
-  LetterId,
   LetterInDoubt,
   NewAuditEntry,
   Person,
   PersonId,
+  SaidOnPage,
   SendingBegin,
   SendingEnd,
   SendingLetter,
@@ -34,6 +37,7 @@ import type {
   StateChange,
   StoredSending,
   Tries,
+  UndoneDecision,
   WaitingLetter,
 } from '@unlisted/core';
 import type { FakeJobRepository } from './fake-job-repository.js';
@@ -84,7 +88,7 @@ export class FakeSendingRepository implements SendingRepository {
     approval: Approval,
     job: JobToQueue,
     entry: NewAuditEntry,
-    mayArriveTwice: readonly LetterId[] = [],
+    said: SaidOnPage = {},
   ): Promise<ApproveResult> {
     return this.alone(async () => {
       const { audit, jobs, people, requests } = this.parts;
@@ -99,10 +103,12 @@ export class FakeSendingRepository implements SendingRepository {
           closed: this.of(personId).flatMap(({ sending }) =>
             sending.letters.filter(({ said }) => said === 'close-anyway'),
           ),
+          isActing: await jobs.hasOpenJobs(personId, 'act'),
+          undone: await this.listUndone(personId),
           unfinished: unfinished && { isJobOpen: await this.isJobOpen(unfinished.sending) },
         },
         approval,
-        mayArriveTwice,
+        said,
       );
       if (result === 'may-arrive-twice') return { result, letters };
       if (result === 'on-their-way' && unfinished !== undefined) {
@@ -135,6 +141,30 @@ export class FakeSendingRepository implements SendingRepository {
       });
       return { result };
     });
+  }
+
+  act(
+    personId: PersonId,
+    about: JobArguments,
+    job: JobToQueue,
+  ): Promise<ReturnType<typeof decideAct>> {
+    return this.alone(async () => {
+      const { jobs, people } = this.parts;
+      const unfinished = this.of(personId).find(({ sending }) => sending.ended === undefined);
+      const result = decideAct({
+        isPersonThere: (await people.find(personId)) !== undefined,
+        isSendOpen: unfinished !== undefined && (await this.isJobOpen(unfinished.sending)),
+        inDoubt: this.inDoubt(personId).map(({ state }) => state),
+      });
+      if (result === 'queued') {
+        await jobs.add({ ...job, personId, kind: 'act', arguments: about });
+      }
+      return result;
+    });
+  }
+
+  async listUndone(personId: PersonId): Promise<readonly UndoneDecision[]> {
+    return undoneDecisions(await this.parts.jobs.listInTurn(personId, 'act'));
   }
 
   find(personId: PersonId, sendId: SendId): Promise<StoredSending | undefined> {

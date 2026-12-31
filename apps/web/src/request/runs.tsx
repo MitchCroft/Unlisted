@@ -61,7 +61,7 @@ function daysOf(runs: readonly RunAnswer[], now: Date) {
       key: run.id,
       time: clock(run.at),
       says: <RunLine run={run} />,
-      look: run.state === 'failed' ? texts.failed : undefined,
+      look: run.state === 'failed' && run.needs?.reason !== 'your-ok' ? texts.failed : undefined,
     })),
   }));
 }
@@ -102,5 +102,7 @@ function needsOf(needs: NonNullable<RunAnswer['needs']>): string {
       return texts.needs['still-waits'];
     case 'letters-stayed':
       return texts.needs['letters-stayed'](needs.letters.map(({ company }) => company).join(', '));
+    case 'your-ok':
+      return texts.needs['your-ok'];
   }
 }
