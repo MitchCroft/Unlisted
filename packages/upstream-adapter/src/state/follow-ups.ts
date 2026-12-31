@@ -1,4 +1,4 @@
-import type { AnswerProgress, ReminderProgress, WaitingLetter } from '@unlisted/core';
+import type { AnswerProgress, ReminderProgress, WaitingLetter, WentLine } from '@unlisted/core';
 import { DamagedStateError } from './errors.js';
 import { flag, isRecord, isString, isStrings, own, type JsonRecord } from './json.js';
 import type { RequestView, UpstreamStateView } from './state-view.js';
@@ -183,4 +183,18 @@ function wasRecordedAlong(lines: readonly string[], at: number): boolean {
   let before = at - 1;
   while (before >= 0 && FOLLOW_UP_SENT.test(lines[before] ?? '')) before -= 1;
   return REQUEST_SENT.test(lines[before] ?? '');
+}
+
+/**
+ * The lines that say that a letter or a follow-up went. A form that was submitted counts as the first
+ * letter: when that goes right after another letter of its request bounced, upstream notes it like this.
+ */
+export function wentLines(log: readonly string[]): readonly WentLine[] {
+  const lines = log.map((line) => line.replace(DAY, ''));
+  return lines.flatMap((text, line): WentLine[] => {
+    if (REQUEST_SENT.test(text)) return [{ line, what: 'first-letter' }];
+    if (!FOLLOW_UP_SENT.test(text) || wasRecordedAlong(lines, line)) return [];
+    if (text === 'Reminder sent.') return [{ line, what: 'reminder' }];
+    return [{ line, what: text === 'Final notice sent.' ? 'final-notice' : 'answer' }];
+  });
 }

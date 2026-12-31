@@ -1,0 +1,131 @@
+import {
+  statusOf,
+  waitsToBeRead,
+  wordingIdOf,
+  type AccessService,
+  type Accounts,
+  type AccountId,
+  type Actor,
+  type Clock,
+  type ConsentAnswer,
+  type ConsentFor,
+  type MayDo,
+  type People,
+  type Person,
+  type PersonAnswer,
+  type PersonId,
+  type PersonLine,
+  type RecordedConsent,
+  type Replies,
+  type ReplyTexts,
+  type RequestRepository,
+  type SetUpStep,
+} from '@unlisted/core';
+import type { KnownPlaces } from './known-places.js';
+
+export interface PersonAnswersParts {
+  readonly access: AccessService;
+  readonly accounts: Pick<Accounts, 'find'>;
+  readonly people: Pick<People, 'listConsents'>;
+  readonly replies: Pick<Replies, 'list' | 'keepsContent'>;
+  readonly requests: Pick<RequestRepository, 'list'>;
+  readonly places: KnownPlaces;
+  readonly clock: Clock;
+}
+
+/**
+ * What the pages get to know about a person, for somebody whom `People` has let see them. Each answer is
+ * chosen field by field, and never a whole stored record.
+ */
+export class PersonAnswers {
+  constructor(private readonly parts: PersonAnswersParts) {}
+
+  async line(actor: Actor, person: Person): Promise<PersonLine> {
+    const { id, displayName, consent } = person;
+    return {
+      id,
+      displayName,
+      mayDo: await this.mayDo(actor, id),
+      setUp: setUpOf(person),
+      hasConsent: consent !== undefined,
+      givenFor: consent?.givenFor ?? (await this.newestGivenFor(actor, id)),
+      needsYou: await this.needsYou(actor, id),
+    };
+  }
+
+  async person(actor: Actor, person: Person): Promise<PersonAnswer> {
+    const { consent, profile, profileVersion, startingSet, workContacts } = person;
+    return {
+      ...(await this.line(actor, person)),
+      details: profile,
+      detailsVersion: profileVersion,
+      wordingId: consent && wordingIdOf(consent),
+      startingSet,
+      workContacts,
+      hasLetters: this.parts.places.of(profile)?.hasLetters ?? false,
+      replyTexts: await this.replyTexts(actor, person.id),
+    };
+  }
+
+  /** Newest first, with names in place of the ids of accounts. */
+  async consents(consents: readonly RecordedConsent[]): Promise<readonly ConsentAnswer[]> {
+    const ids = consents.flatMap(({ givenBy, takenBack }) => [
+      givenBy,
+      ...(takenBack === undefined ? [] : [takenBack.by]),
+    ]);
+    const names = new Map<AccountId, string | undefined>();
+    for (const id of new Set(ids)) {
+      names.set(id, (await this.parts.accounts.find(id))?.displayName);
+    }
+    return consents
+      .map(({ givenBy, givenAt, givenFor, wording, takenBack }) => ({
+        givenBy: names.get(givenBy),
+        givenAt: givenAt.toISOString(),
+        givenFor,
+        wording,
+        takenBack: takenBack && { by: names.get(takenBack.by), at: takenBack.at.toISOString() },
+      }))
+      .reverse();
+  }
+
+  async mayDo(actor: Actor, personId: PersonId): Promise<MayDo> {
+    const decision = await this.parts.access.authorise(actor, personId, 'manage');
+    if (!decision.allowed) return 'view';
+    return decision.via === 'owner' ? 'everything' : 'manage';
+  }
+
+  private async newestGivenFor(actor: Actor, personId: PersonId): Promise<ConsentFor | undefined> {
+    const result = await this.parts.people.listConsents(actor, personId);
+    return result.ok ? result.consents.at(-1)?.givenFor : undefined;
+  }
+
+  /** What is damaged is not counted. The next look at upstream's record repairs a request. */
+  private async needsYou(actor: Actor, personId: PersonId): Promise<number> {
+    const { clock, places, replies, requests } = this.parts;
+    // Nothing sends by itself yet, so what waits always waits for somebody.
+    const context = { now: clock.now(), regulatorOf: places.regulatorOf, autopilotSendsIt: false };
+    const waiting = new Set(
+      (await requests.list(personId)).requests
+        .filter((request) => {
+          const status = statusOf(request, context);
+          return status.kind === 'mapped' && status.bucket === 'needs_you';
+        })
+        .map(({ ref }) => ref),
+    );
+    const received = await replies.list(actor, personId);
+    if (received.ok) {
+      for (const reply of received.replies) if (waitsToBeRead(reply)) waiting.add(reply.ref);
+    }
+    return waiting.size;
+  }
+
+  /** When nobody can tell, the app keeps none either. */
+  private async replyTexts(actor: Actor, personId: PersonId): Promise<ReplyTexts> {
+    const kept = await this.parts.replies.keepsContent(actor, personId);
+    return kept.ok && kept.keepsContent ? 'read-by-the-app' : 'nothing';
+  }
+}
+
+/** #173 goes on from the mailbox: nothing says yet that somebody has finished. */
+const setUpOf = ({ profile, consent }: Person): SetUpStep =>
+  profile === undefined ? 'details' : consent === undefined ? 'consent' : 'mailbox';

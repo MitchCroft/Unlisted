@@ -16,9 +16,11 @@ export function Agreement(props: {
     ? undefined
     : about.newWording
       ? texts.newWording
-      : about.isStale
-        ? texts.agreeAgain
-        : undefined;
+      : about.isOlderWording
+        ? texts.newerWording
+        : about.isStale
+          ? texts.agreeAgain
+          : undefined;
   return (
     <StepPart
       id={id}

@@ -50,6 +50,7 @@ const ENTITIES = [
   'sending',
   'sending_letter',
   'session',
+  'untold_news',
 ];
 
 interface TableShape {

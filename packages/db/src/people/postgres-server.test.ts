@@ -245,6 +245,29 @@ describe.skipIf(serverUrl === undefined)(
       },
     );
 
+    it.each(['read committed', 'repeatable read'])(
+      '[consent] saves one of two choices that were counted at the same moment (%s)',
+      async (isolation) => {
+        await withProcesses(async (...databases) => {
+          const [one, two] = databases.map(createPersonRepository) as Three<PersonRepository>;
+          await one.add(newPerson(ann, { owner: owner.accountId }));
+          const fewest = { startingSet: 'people-search', workContacts: false } as const;
+          for (let round = 1; round <= ROUNDS; round += 1) {
+            await one.changeSettings(ann, fewest);
+            const [all, sellers] = await Promise.all([
+              one.changeSettings(ann, { startingSet: 'all' }, 1, fewest),
+              two.changeSettings(ann, { workContacts: true }, 1, fewest),
+            ]);
+            expect(all).toBe(!sellers);
+            expect(await one.find(ann)).toMatchObject({
+              startingSet: all ? 'all' : 'people-search',
+              workContacts: sellers,
+            });
+          }
+        }, isolation);
+      },
+    );
+
     it.each(OLDER_VERSIONS)(
       '[migrations] keeps a consent and a share in an upgrade from version %i by several at once',
       async (version) => {

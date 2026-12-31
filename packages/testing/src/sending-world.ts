@@ -128,6 +128,7 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
   people.grant(zoe, helper.accountId, 'manage');
   await requests.save(zoe, '', {
     readAt: NOW,
+    readFrom: undefined,
     changed: [],
     removed: [],
     waiting,

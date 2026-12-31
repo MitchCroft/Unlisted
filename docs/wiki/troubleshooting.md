@@ -333,7 +333,7 @@ findmnt -T /path/to/the/folder
 
 ### DISK-02: The folders of the people are not there, or cannot be trusted
 
-**What it means.** Unlisted keeps a folder for each person, with the letters that were written and sent. They are all in a folder named `people`, in the folder that `DATA_ROOT` names. When the app started, that was not as it has to be. So no letters are written, and everything else works. If a job ran all the same, it would take everybody for new and write to every company again. `reason` says what is wrong:
+**What it means.** Unlisted keeps a folder for each person, with the letters that were written and sent. They are all in a folder named `people`, in the folder that `DATA_ROOT` names. When the app started, that was not as it has to be. So no letters are written, and everything else works, except that nobody can be added. The same code also comes when somebody is added and there is no folder for them. If a job ran all the same, it would take everybody for new and write to every company again. `reason` says what is wrong:
 
 - `is not there`: most often the disk with the data is not connected, or `DATA_ROOT` names another folder than before. It is also so when a backup of the database was put back without the folders.
 - Anything else is about who may use the folder: it is a link, it belongs to another user than the one that the app runs as, or others may change it. This can happen after files were copied.
@@ -357,7 +357,7 @@ sudo ls -ldn /path/to/the/data /path/to/the/data/people
   sudo chmod -R u+rwX,go= /path/to/the/data/people
   ```
 
-Then start Unlisted again. It looks at this only when it starts.
+Then start Unlisted again. It looks at this only when it starts. Somebody who could not be added is not there, so add them again.
 
 ## Jobs
 
@@ -527,6 +527,19 @@ Then start the job again. You do not have to start the app again.
 **How to check.** Look at the value in the compose file. The section "See which settings the app gets" at the top of this page shows what really reaches the app. Typical mistakes are `python3` in place of `/usr/bin/python3`, a path that begins with `./` or `~`, and quotes that became a part of the value.
 
 **How to fix it.** Most people do not need these settings: take the line out, and the app uses the usual path. Otherwise write the whole path, from the first `/` on and without quotes. In a container it is the path inside the container.
+
+### JOB-07: What people see of their requests is out of date, or a message to them is late
+
+**What it means.** After each job, Unlisted reads the record in the folder of the person again, saves what it shows of their requests, and tells the person what changed. One of these steps did not work. The record itself is not changed by this, and no letter is lost or sent twice because of it. The list goes on showing what it had before, with the time of the last update. Unlisted tries again every 15 seconds, also after a restart, so one such entry by itself is nothing to worry about. The same cause is in the log only once.
+
+**How to check.** Look at the rest of the entry:
+
+- `error` and `code` are about the database: it did not answer, or refused something. Other entries of the same moment say the same. See whether the database runs, and whether its disk is full.
+- The message says that the requests could not be read from the folder, or that the record is gone, older or another one than expected. Then the trouble is in the folder of that person. `personId` is the name of the folder.
+- The message says that what a job did could not be saved. Then no other job of that person starts until it is saved, and each one that is tried fails with a message to them. Nobody else is held up.
+- The message says that what a person has to be told is damaged in the database. Nobody is told of that one change. The list of requests has it all the same.
+
+**How to fix it.** When the database was away, start it again. Nothing else is needed. When the folder is the trouble, restore the newest copy of it from your backups, together with the database of the same time. Jobs do not start for that person before that, and another entry says why. When what a job did could not be saved and the database works again, wait a minute, and restart Unlisted if the next job of that person still does not start. Their jobs then start again. The letters that went stay in the history, but the address and the time of the last ones can be missing. When the list is still out of date a few minutes after everything works again, restart Unlisted once and look at the log.
 
 ## Mailboxes
 

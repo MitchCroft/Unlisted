@@ -1,9 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
-import { UnreadableRequestError, keepOnce } from '@unlisted/core';
+import { UnreadableRequestError, checkEvent, keepOnce } from '@unlisted/core';
 import type {
   Damage,
   KeptLetter,
   KnownRequest,
+  News,
   PersonId,
   RecordMark,
   RequestChanges,
@@ -14,6 +15,7 @@ import type {
   RequestWithLetters,
   StoredMark,
   StoredRequests,
+  UntoldNews,
   WaitingLetter,
 } from '@unlisted/core';
 
@@ -28,6 +30,7 @@ interface FakePerson {
   readonly version: number;
   readonly lettersVersion: string;
   readonly readAt: Date | undefined;
+  readonly readFrom: string | undefined;
   readonly mark: StoredMark;
   readonly requests: readonly Stored<KnownRequest>[];
   readonly waiting: readonly Stored<WaitingLetter>[];
@@ -38,6 +41,7 @@ const NOTHING: FakePerson = {
   version: 0,
   lettersVersion: '',
   readAt: undefined,
+  readFrom: undefined,
   mark: { kind: 'none' },
   requests: [],
   waiting: [],
@@ -52,6 +56,8 @@ export class FakeRequestRepository implements RequestRepository {
   private readonly stored = new Map<PersonId, FakePerson>();
   private readonly people: ReadonlySet<PersonId> | undefined;
   private readonly deleted = new Set<PersonId>();
+  private news: readonly UntoldNews[] = [];
+  private numbers = 0;
   private lists = 0;
 
   constructor(people?: Iterable<PersonId>) {
@@ -62,6 +68,7 @@ export class FakeRequestRepository implements RequestRepository {
   deletePerson(personId: PersonId): this {
     this.deleted.add(personId);
     this.stored.delete(personId);
+    this.news = this.news.filter((each) => each.personId !== personId);
     return this;
   }
 
@@ -88,6 +95,12 @@ export class FakeRequestRepository implements RequestRepository {
 
   damageMark(personId: PersonId): this {
     this.stored.set(personId, { ...this.person(personId), mark: { kind: 'damaged' } });
+    return this;
+  }
+
+  /** From now on this news cannot be read. */
+  damageNews(id: number): this {
+    this.news = this.news.map((each) => (each.id === id ? { ...each, news: undefined } : each));
     return this;
   }
 
@@ -122,12 +135,13 @@ export class FakeRequestRepository implements RequestRepository {
 
   load(personId: PersonId): Promise<StoredRequests | undefined> {
     if (!this.isThere(personId)) return Promise.resolve(undefined);
-    const { version, lettersVersion, readAt, mark, requests, waiting, sent } =
-      this.person(personId);
+    const person = this.person(personId);
+    const { lettersVersion, readAt, readFrom, mark, requests, waiting, sent } = person;
     return answer({
-      version: version === 0 ? '' : String(version),
+      version: versionOf(person),
       lettersVersion,
       readAt,
+      readFrom,
       mark,
       requests: whole(requests),
       waiting: whole(waiting),
@@ -150,12 +164,18 @@ export class FakeRequestRepository implements RequestRepository {
     });
   }
 
+  // Async, so that refused news is a rejection as with the real ones. It never waits after the check.
   async save(personId: PersonId, basedOn: string, given: RequestChanges): Promise<boolean> {
-    const { readAt, changed, removed, waiting, sent, isOtherCopy } = structuredClone(given);
-    if ((await this.load(personId))?.version !== basedOn) return false;
+    await Promise.resolve();
+    const { readAt, readFrom, changed, removed, waiting, sent, news, isOtherCopy } =
+      structuredClone(given);
+    news?.happened.forEach(checkEvent);
+    if (!this.isThere(personId) || versionOf(this.person(personId)) !== basedOn) return false;
     const gone = new Set([...(removed === 'all' ? [] : removed), ...changed.map(({ ref }) => ref)]);
+    if (news !== undefined) this.keepNews(personId, news);
     return this.change(personId, (person) => ({
       readAt,
+      readFrom,
       requests: [
         ...(removed === 'all' ? [] : person.requests.filter(({ item }) => !gone.has(item.ref))),
         ...changed.map((item) => ({ item })),
@@ -212,6 +232,38 @@ export class FakeRequestRepository implements RequestRepository {
     return `list-${String(this.lists)}`;
   }
 
+  listBehind(): Promise<readonly PersonId[]> {
+    return answer(
+      [...this.stored]
+        .filter(([, { mark, readFrom }]) => mark.kind === 'left' && mark.fingerprint !== readFrom)
+        .map(([personId]) => personId)
+        .sort(),
+    );
+  }
+
+  // Async, so that refused news is a rejection as with the real ones.
+  async addNews(personId: PersonId, news: News): Promise<boolean> {
+    await Promise.resolve();
+    news.happened.forEach(checkEvent);
+    if (!this.isThere(personId)) return false;
+    this.keepNews(personId, news);
+    return true;
+  }
+
+  listNews(personId?: PersonId): Promise<readonly UntoldNews[]> {
+    return answer(this.news.filter((each) => personId === undefined || each.personId === personId));
+  }
+
+  removeNews(ids: readonly number[]): Promise<void> {
+    this.news = this.news.filter(({ id }) => !ids.includes(id));
+    return Promise.resolve();
+  }
+
+  private keepNews(personId: PersonId, news: News): void {
+    this.numbers += 1;
+    this.news = [...this.news, { id: this.numbers, personId, news: structuredClone(news) }];
+  }
+
   private isThere(personId: PersonId): boolean {
     return !this.deleted.has(personId) && this.people?.has(personId) !== false;
   }
@@ -236,6 +288,8 @@ const REQUEST = 'request_view.reminder';
 const CHECKSUM = 'request_view.checksum';
 const LETTER = 'letter.kind';
 
+const versionOf = ({ version }: FakePerson): string => (version === 0 ? '' : String(version));
+
 const answer = <Answer>(value: Answer): Promise<Answer> => Promise.resolve(structuredClone(value));
 const unreadable = (personId: PersonId, damage: Damage): Promise<never> =>
   Promise.reject(new UnreadableRequestError(personId, damage));
@@ -258,6 +312,7 @@ const ofRequest = <Item extends { readonly ref: RequestRef }>(
 
 function toSummary({
   log: _log,
+  lastLetterId: _lastLetterId,
   theirRef: _theirRef,
   bouncedTo: _bouncedTo,
   formText: _formText,

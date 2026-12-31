@@ -1,7 +1,7 @@
 import type { PersonSettings } from './person.js';
 
 /** The settings that decide how many companies get the name and address. */
-type Reach = Pick<PersonSettings, 'startingSet' | 'workContacts'>;
+export type Reach = Pick<PersonSettings, 'startingSet' | 'workContacts'>;
 
 /** A setting that was changed so that more companies get them. */
 export type AddsCompanies = keyof Reach;

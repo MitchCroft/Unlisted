@@ -13,7 +13,7 @@ import { seedPeople, testDatabases } from './test-support.js';
 async function harness(open: typeof openTestSqlite): Promise<RequestRepositoryHarness> {
   const database = await open();
   const { db, schema, close } = database;
-  const { letter, person, readModel, requestView } = schema;
+  const { letter, person, readModel, requestView, untoldNews } = schema;
   await seedPeople(database, CONTRACT_PEOPLE);
   return {
     repository: createRequestRepository(database),
@@ -40,6 +40,12 @@ async function harness(open: typeof openTestSqlite): Promise<RequestRepositoryHa
         .set({ fingerprint: 'marker' })
         .where(eq(readModel.personId, personId));
     },
+    damageNews: async (id) => {
+      await db
+        .update(untoldNews)
+        .set({ happened: sql`'"marker"'` })
+        .where(eq(untoldNews.id, id));
+    },
     close,
   };
 }
@@ -58,6 +64,10 @@ function fakeHarness(): RequestRepositoryHarness {
     },
     damageMark: (personId) => {
       repository.damageMark(personId);
+      return Promise.resolve();
+    },
+    damageNews: (id) => {
+      repository.damageNews(id);
       return Promise.resolve();
     },
     close: () => Promise.resolve(),

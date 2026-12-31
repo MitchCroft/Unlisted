@@ -42,6 +42,11 @@ export interface PersonAnswer extends PersonLine {
   readonly details: PersonProfile | undefined;
   /** Send it back as `basedOn`. 0 without details. */
   readonly detailsVersion: number;
+  /**
+   * Which wording the consent that counts was given to, as in `ConsentWording`. Undefined without one, and
+   * when the text was an older one, which `consents` has in full: then the page asks again.
+   */
+  readonly wordingId: string | undefined;
   readonly startingSet: PersonSettings['startingSet'];
   readonly workContacts: boolean;
   /** Letters can be written for where they live. */

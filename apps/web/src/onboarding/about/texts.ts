@@ -122,6 +122,7 @@ export const texts = {
   guardian: 'They are for a child, or somebody I look after',
   guardianSmall: 'You are the parent or guardian and answer for the letters.',
   agreeAgain: 'You changed the details since you agreed, so please agree again.',
+  newerWording: 'There is a newer text since you agreed. Read it, and agree again.',
   newWording: 'The text has changed since it was on this page. Read it, and agree again.',
   onlyOwner:
     'Only the owner of these requests can agree. Nothing is sent until the owner agrees to the details as they are now.',

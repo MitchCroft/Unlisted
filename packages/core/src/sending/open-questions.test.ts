@@ -192,6 +192,19 @@ describe('[review-approve] what the record tells about letters in doubt', () => 
     ]);
   });
 
+  it('settles nothing from a record that is older than what the app has read', async () => {
+    const it = await afterCrash();
+    it.inFolder.record = record([requestOf(FIRST), sentOf(SECOND), requestOf(BY_HAND)], [FIRST]);
+    // The request that is not in the first one makes that an older one.
+    const older = record([sentOf(FIRST)], []);
+    expect(await it.readModel.rebuild(zoe)).toMatchObject({ ok: true });
+    const before = await statesIn(it);
+    expect(before.slice(0, 2)).toEqual(['open', 'went']);
+    it.inFolder.record = older;
+    expect(await it.readModel.rebuild(zoe)).toEqual({ ok: false, problem: 'older' });
+    expect(await statesIn(it)).toEqual(before);
+  });
+
   it.each<readonly [string, readonly UpstreamRequest[], readonly WaitingLetter[]]>([
     ['it still waits, although one went before', [sentOf(FIRST, { state: 'draft' })], [FIRST]],
     ['its request is gone', [], []],

@@ -1,11 +1,12 @@
 import {
   describeError,
+  folderProblemCode,
   PersonFolderError,
   type Logger,
   type NewPersonFolders,
   type PersonFolders,
-  type ProblemCode,
   type ReplyKeeper,
+  type UpToDate,
 } from '@unlisted/core';
 import type { JobRunner } from '@unlisted/jobs';
 
@@ -15,6 +16,8 @@ export interface WorkerParts {
   readonly replies: Pick<ReplyKeeper, 'removeOld'>;
   /** Its handlers and its queue are the guarded ones (`RecordCheck.guard`). */
   readonly runner: Pick<JobRunner, 'start' | 'stop'>;
+  /** The one that the handlers use. Alone it does what they could not. */
+  readonly upToDate: Pick<UpToDate, 'start' | 'stop'>;
   readonly logger: Logger;
 }
 
@@ -40,7 +43,7 @@ export class Worker {
       await folders.setUp();
     } catch (error) {
       if (!(error instanceof PersonFolderError)) throw error;
-      const problemCode: ProblemCode = error.problem === 'disk' ? 'DISK-01' : 'DISK-02';
+      const problemCode = folderProblemCode(error);
       logger.error(
         'No job can start, because the folders of the people cannot be used. So no letters are ' +
           'written. Everything else works. Start the app again once that is solved. The ' +
@@ -55,14 +58,17 @@ export class Worker {
 
   /** Starts no job unless `setUp` has found all that it needs. */
   start(): void {
-    if (this.canStart) this.parts.runner.start();
+    if (!this.canStart) return;
+    this.parts.upToDate.start();
+    this.parts.runner.start();
   }
 
   /**
    * Starts no more jobs, tells the running ones to stop, and waits for them, for 6.5 seconds at most. False
    * when one has not ended by then. It ends together with the process, so end that soon.
    */
-  stop(): Promise<boolean> {
-    return this.parts.runner.stop();
+  async stop(): Promise<boolean> {
+    const [allEnded] = await Promise.all([this.parts.runner.stop(), this.parts.upToDate.stop()]);
+    return allEnded;
   }
 }

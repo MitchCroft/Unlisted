@@ -27,7 +27,7 @@ import type { JobLimits } from './job-isolation/find-job-limits.js';
 import { whatWentWrong } from './what-went-wrong.js';
 
 export interface ServerParts
-  extends Omit<Adapters, UsedByRequests | 'allowedMailServers'>, JobAdapters {
+  extends Omit<Adapters, UsedByRequests | 'allowedMailServers' | 'folders'>, JobAdapters {
   /** Recorded in the database with each migration. */
   readonly appVersion: string;
   readonly openDatabase: (options: DatabaseOptions) => Promise<OpenRepositories>;
@@ -111,10 +111,11 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     // Without limits the server starts all the same, so that everybody can still read what is there.
     logJobLimits(jobLimits, config.jobIsolation, logger);
     if (config.isSignInWithoutEncryption) alwaysLogger.warn(...WITHOUT_ENCRYPTION);
-    const container = compose(config, { ...adapters, ...database });
+    const folders = createFolders(database.knownPeople);
+    const container = compose(config, { ...adapters, ...database, folders });
     const worker = composeWorker({
       ...adapters,
-      createFolders,
+      folders,
       createGateway,
       access: container.access,
       mailServers: container.mailServers,

@@ -10,13 +10,14 @@
 
 **When the record is not the newest one.** The rows then stay as they are, the log says why, once, and the caller gets the reason. The page goes on showing when the record was read last.
 
-| Reason        | When                                                                                                           |
-| ------------- | -------------------------------------------------------------------------------------------------------------- |
-| `cannot-read` | The folder or the record cannot be read: missing, damaged, in use                                              |
-| `lost`        | There is no record, and there was one before                                                                   |
-| `older`       | A request that a letter went for is not in the record, went at another time, or has lost a line of its history |
-| `gone`        | There is no such person any more, for example because they were deleted during a job                           |
-| `busy`        | Other rebuilds of the same person were faster five times                                                       |
+| Reason        | When                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `cannot-read` | The folder or the record cannot be read: missing, damaged, in use. When the database does not answer, `rebuild` throws that instead (#175) |
+| `lost`        | There is no record, and there was one before                                                                                               |
+| `older`       | A request that a letter went for is not in the record, went at another time, or has lost a line of its history                             |
+| `other`       | Only for a look between two jobs: it is another record than the last job left ([0026](0026-the-list-and-what-people-are-told.md))          |
+| `gone`        | There is no such person any more, for example because they were deleted during a job                                                       |
+| `busy`        | Other rebuilds of the same person were faster five times                                                                                   |
 
 - `older` works without a stored copy of the record, because upstream never does any of this itself. A test on the pinned release checks that ([upstream findings](../../research/upstream-findings.md), section 3). It has to be looked at again with each new release.
 - It cannot see an older copy that differs only in letters that never went, in what waits, in who is left out or in the person's details. No job starts on such a copy all the same: [decision 0012](0012-no-job-on-another-copy.md) compares the whole record.

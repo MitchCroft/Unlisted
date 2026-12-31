@@ -94,8 +94,11 @@ export class EventError extends Error {
 
 /** Such as `req-549c0580`. */
 const REFERENCE = /^req-[0-9a-f]{8}$/;
+/** Whether an event can name this request. */
+export const isEventRequest = (value: unknown): value is RequestRef =>
+  typeof value === 'string' && REFERENCE.test(value);
 const isList = (value: unknown): value is readonly RequestRef[] =>
-  Array.isArray(value) && value.every((each) => typeof each === 'string' && REFERENCE.test(each));
+  Array.isArray(value) && value.every(isEventRequest);
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 

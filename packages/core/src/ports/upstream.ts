@@ -269,6 +269,13 @@ export interface UpstreamRecord {
   readonly mailRead: readonly string[];
 }
 
+/** A line in the history of a request that says that something went. */
+export interface WentLine {
+  /** Its place in `log`, from 0. */
+  readonly line: number;
+  readonly what: 'first-letter' | 'answer' | 'reminder' | 'final-notice';
+}
+
 /** A request as read from upstream; `state` is upstream's own state name, not yet mapped. */
 export interface UpstreamRequest {
   readonly ref: RequestRef;
@@ -311,6 +318,12 @@ export interface UpstreamRequest {
   readonly sentLetter?: SentLetter | 'unknown';
   /** The `Message-ID` of each letter that upstream sent, the last ten at most. Left out when it has none. */
   readonly letterIds?: readonly string[];
+  /**
+   * The lines of `log` that say that something went, in their order. Left out when there are none. Upstream
+   * writes the same line for a letter that the person marked as sent, and for one that a company answered
+   * while it waited. Only a new one of `letterIds` says that a letter was mailed.
+   */
+  readonly wentLines?: readonly WentLine[];
   /** What goes into the broker's form, or went into it. */
   readonly formText?: string;
   /** Upstream's dated history lines, oldest first, exactly as written. */

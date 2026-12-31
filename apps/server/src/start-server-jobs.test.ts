@@ -139,6 +139,12 @@ async function world(settings: Environment = {}) {
     await database.jobRepository.add({ id, personId, kind, arguments: {}, requestedBy, createdAt });
     return async () => (await database.jobRepository.find(personId, id))?.state;
   };
+  /** What Ann's owner finds in the message centre, as kind and lists. */
+  const messages = async (): Promise<unknown[]> => {
+    const wanted = { onlyUnread: false, after: undefined, atMost: 10 };
+    const page = await database.events.list(owner.accountId, [ann], wanted);
+    return (page?.messages ?? []).map(({ kind, payload }) => [kind, payload]);
+  };
   /** A job of Ann that stays in upstream until it is told to stop, and then as long as a test wants. */
   const holdUpstream = () => {
     let begun: () => void = () => undefined;
@@ -158,6 +164,7 @@ async function world(settings: Environment = {}) {
     folders,
     holdUpstream,
     logger,
+    messages,
     parts,
     queue,
     start,
@@ -188,6 +195,34 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
     expect(upstream.calls.filter(({ method }) => method === 'prepare')).toHaveLength(1);
   });
 
+  it('brings saved details into the folder, the newest ones last, also when a job runs already', async () => {
+    const { database, holdUpstream, start, timers, upstream } = await world();
+    const { container } = await start();
+    const profile = {
+      name: 'Ann',
+      email: 'ann@example.org',
+      country: 'United Kingdom',
+      place: 'uk',
+    };
+    const save = async (basedOn: number, city: string) => {
+      const input = { basedOn, profile: { ...profile, city } };
+      const result = await container.people.changeProfile(owner, ann, input);
+      if (!result.ok) throw new Error(`Refused: ${result.reason}`);
+      await container.detailsHandOver.start(owner, result.person);
+    };
+    const { hasBegun, end } = holdUpstream();
+    await save(1, 'Leeds');
+    await timers.advance(POLL_MS);
+    await hasBegun;
+    await save(2, 'York');
+    end();
+    await timers.advance(2 * POLL_MS);
+    const handedOver = upstream.calls.filter(({ method }) => method === 'setProfile');
+    expect(handedOver).toHaveLength(2);
+    // The version of the second change.
+    expect(await database.folderDetails.versionIn(ann)).toBe(3);
+  });
+
   // The approved limit of this version: it writes letters and sends none.
   it.each<Environment>([{}, { JOB_ISOLATION: 'weaker' }, { LOG_LEVEL: 'debug' }])(
     'sends no letter and reads no mail, whatever waits and is set: %j',
@@ -207,20 +242,43 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
     },
   );
 
-  it('tells the owner once why a job failed, and says nothing of one that is done', async () => {
-    const { database, queue, start, timers } = await world();
+  it('tells the owner once why a job failed, and what one did that is done', async () => {
+    const { messages, queue, start, timers } = await world();
     await queue('chase');
     await queue('prepare');
     await start();
     await timers.advance(60_000);
-    const page = await database.events.list(owner.accountId, [ann], {
-      onlyUnread: false,
-      after: undefined,
-      atMost: 10,
-    });
-    expect(page?.messages).toMatchObject([
-      { personId: ann, kind: 'job_failed', payload: { reason: 'not-started' }, isRead: false },
-    ]);
+    const told = await messages();
+    expect(told).toHaveLength(3);
+    expect(told).toEqual(
+      expect.arrayContaining([
+        ['job_failed', { reason: 'not-started' }],
+        ['letters_ready', { firstLetters: ['req-00000001', 'req-00000002'] }],
+        ['action_needed', { forms: ['req-00000003'] }],
+      ]),
+    );
+  });
+
+  it('has the list up to date after a job, with the time, and tells after a crash what is left', async () => {
+    const { database, messages, queue, start, timers } = await world();
+    vi.spyOn(database.events, 'add').mockRejectedValue(new Error('No answer'));
+    await queue('prepare');
+    const first = await start();
+    await timers.advance(POLL_MS);
+    const { readAt, requests } = await database.requests.list(ann);
+    expect(readAt).toBeInstanceOf(Date);
+    expect(requests).toHaveLength(3);
+    expect(await messages()).toEqual([]);
+    await first.stop();
+    expect(timers.count).toBe(0);
+
+    vi.restoreAllMocks();
+    // No job comes.
+    await start();
+    await timers.advance(0);
+    expect(await messages()).toHaveLength(2);
+    await timers.advance(60_000);
+    expect(await messages()).toHaveLength(2);
   });
 
   it('says after a crash whom to ask, because the job that is started again fails too', async () => {
@@ -303,6 +361,34 @@ describe('[review-approve] while nobody knows whether a letter went', () => {
     expect(prepare.mock.calls.map(([, { mayHaveGone }]) => mayHaveGone)).toEqual([
       [],
       [letter.ref],
+    ]);
+  });
+
+  it('still tells what the job before did, when that could not be saved right after it', async () => {
+    const { database, messages, queue, start, timers, upstream } = await world();
+    await queue('update_profile');
+    await start();
+    await timers.advance(0);
+    const save = vi.spyOn(database.requests, 'save');
+    upstream.whileRunning = () => {
+      upstream.whileRunning = undefined;
+      save.mockRejectedValueOnce(new Error('No answer'));
+      return Promise.resolve();
+    };
+    const wrote = await queue('prepare');
+    await timers.advance(POLL_MS);
+    expect(await wrote()).toBe('done');
+    expect(await messages()).toEqual([]);
+
+    vi.spyOn(database.sendings, 'listInDoubt').mockResolvedValue([letter]);
+    const stateOf = await queue('prepare');
+    await timers.advance(POLL_MS);
+    expect(await stateOf()).toBe('failed');
+    await timers.advance(60_000);
+    expect((await messages()).map((message) => (message as unknown[])[0]).sort()).toEqual([
+      'action_needed',
+      'job_failed',
+      'letters_ready',
     ]);
   });
 });
