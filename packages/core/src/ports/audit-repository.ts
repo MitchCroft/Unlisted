@@ -17,8 +17,9 @@ export interface AuditTrail {
 }
 
 /**
- * Who did what, and when. An entry can be added, read, and removed when it is old. Nothing changes one:
- * there is no method for it, and the database refuses it too, whatever part of the app asks.
+ * Who did what, and when. An entry can be added and read, and it can be removed when whoever runs the app
+ * has set a limit. Nothing changes one: there is no method for it, and the database refuses it too,
+ * whatever part of the app asks.
  *
  * An entry stays when the person or the account that it names is deleted. Their ids are random, so it
  * then says only that there was somebody. It does not check who may see what: ask `AccessService` first.
@@ -32,6 +33,8 @@ export interface AuditRepository {
   /** Everything that is about this person, and nothing about another one. */
   list(personId: PersonId): Promise<AuditTrail>;
   /**
+   * For a limit that whoever runs the app has set. Without one, nothing may call this: entries stay.
+   *
    * Removes the entries that are older than so many days, and answers with how many these were. The days
    * count back as `removableBefore` says, so a clock that jumps ahead does not remove what is newer. Fails,
    * and removes nothing, when the days are not from 7 to 36,500 whole days. An entry from before 2026 stays,

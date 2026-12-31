@@ -10,7 +10,8 @@ const APART_DAYS = 3;
 const daysBefore = (time: Date, days: number): Date => new Date(time.getTime() - days * DAY_MS);
 
 /**
- * The time before which the entries of the audit trail can go. Undefined when nobody can tell yet.
+ * The time before which the entries of the audit trail can go, when whoever runs the app has set a limit.
+ * Undefined when nobody can tell yet.
  * `newestUntil` gives the time of the newest entry from `FIRST_ENTRIES` on that is not later than the time
  * that it is asked for. `days` are from 7 to 36,500 whole days, as for replies.
  *
@@ -27,7 +28,8 @@ export async function removableBefore(
   now: Date,
   newestUntil: (time: Date) => Promise<Date | undefined>,
 ): Promise<Date | undefined> {
-  if (!isKeptFor(days)) throw new RangeError('Audit entries are kept for 7 to 36,500 whole days');
+  if (!isKeptFor(days))
+    throw new RangeError('A limit for audit entries is from 7 to 36,500 whole days');
   const written = await newestUntil(daysBefore(now, APART_DAYS));
   const confirmed = written && (await newestUntil(daysBefore(written, APART_DAYS)));
   return confirmed && daysBefore(confirmed, days);

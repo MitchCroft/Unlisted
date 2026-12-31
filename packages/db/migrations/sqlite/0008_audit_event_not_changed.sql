@@ -1,6 +1,6 @@
 -- Written by hand, because drizzle-kit knows no triggers. An entry of the audit trail is never changed
--- and never replaced. It can be removed, because entries are kept only for some time. A later migration
--- that makes the table anew has to make both triggers again.
+-- and never replaced. It can be removed, because whoever runs the app can limit how long entries stay. A
+-- later migration that makes the table anew has to make both triggers again.
 CREATE TRIGGER `audit_event_not_changed` BEFORE UPDATE ON `audit_event` BEGIN
 	SELECT RAISE(ABORT, 'An audit entry cannot be changed');
 END;

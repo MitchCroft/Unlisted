@@ -1,6 +1,6 @@
 -- Written by hand, because drizzle-kit knows no triggers. An entry of the audit trail is never changed.
--- It can be removed, because entries are kept only for some time. A later migration that makes the table
--- anew has to make both triggers again.
+-- It can be removed, because whoever runs the app can limit how long entries stay. A later migration that
+-- makes the table anew has to make both triggers again.
 CREATE FUNCTION "audit_event_not_changed"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
 	RAISE EXCEPTION 'An audit entry cannot be changed, and not all of them can be removed at once';
