@@ -103,7 +103,7 @@ export async function across(needs: Needs): Promise<Across> {
   const options = { url: databaseUrl, clock, timers, logger, appVersion: '0.0.0-test' };
   const repositories = await openRepositories(options);
   await addAccounts(options);
-  const { credentials, folderDetails, jobRepository: jobs, people, requests } = repositories;
+  const { credentialRepository, folderDetails, jobRepository: jobs, people, requests } = repositories;
   const { sendings } = repositories;
   const zoe = asPersonId(randomUUID());
   await people.add({
@@ -120,7 +120,7 @@ export async function across(needs: Needs): Promise<Across> {
   needs.write(home);
 
   const ids = { newId: randomUUID };
-  const store = new CredentialStore(credentials, new AesGcmSecretBox(KEY), ids);
+  const store = new CredentialStore(credentialRepository, new AesGcmSecretBox(KEY), ids);
   const saved = { personId: zoe, id: undefined, kind: 'smtp', preset: undefined } as const;
   await store.saveMailConnection({
     ...{ ...saved, settings: { ...needs.mail }, secret: new Secret(PASSWORD) },

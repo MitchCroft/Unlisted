@@ -4,15 +4,18 @@ import {
   asPersonId,
   asRequestRef,
   consentFingerprint,
+  CredentialStore,
   fingerprintOf,
   letterName,
   mailboxFingerprint,
   mayBeSent,
   Sendings,
+  storeMailTest,
   type Actor,
   type IdGenerator,
   type MailSettings,
   type Person,
+  type SecretBox,
   type SendId,
   type SendingNow,
   type ShownOnPage,
@@ -76,8 +79,13 @@ export const MAIL_SETTINGS: MailSettings = {
   sending: { host: 'smtp.example.org', port: 465, security: 'ssl' },
   reading: { host: 'imap.example.org', port: 993, security: 'ssl' },
 };
+export const PASSWORD = 'made-up-app-password';
+/** Opens everything that is sealed for a mailbox. Nothing here is about how it is sealed. */
+export const box: SecretBox = { seal: () => 'sealed', open: () => PASSWORD };
+/** What is stored of the test of a mailbox that works. */
+export const PASSED = storeMailTest({ state: 'passed', refused: 0 }, NOW);
 export const MAILBOX_ID = 'mailbox-1';
-/** Of the one mailbox that is connected. */
+/** Of the one mailbox that is connected and has passed its test. */
 export const MAILBOX = mailboxFingerprint(MAILBOX_ID, MAIL_SETTINGS, testHash);
 
 export interface World {
@@ -124,7 +132,7 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
   const mailboxes = new FakeCredentialRepository();
   await mailboxes.addMailConnection({
     ...{ id: MAILBOX_ID, personId: zoe, kind: 'smtp', preset: undefined, settings: MAIL_SETTINGS },
-    ...{ lastTest: undefined, sealedSecret: 'sealed' },
+    ...{ lastTest: PASSED, sealedSecret: 'sealed' },
   });
   people.grant(zoe, helper.accountId, 'manage');
   await requests.save(zoe, '', {
@@ -139,7 +147,8 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
   const access = new AccessService(people);
   const ids = new UuidsInOrder();
   const service = new Sendings({
-    ...{ access, people, mailboxes, requests, sendings, clock, ids },
+    ...{ access, people, requests, sendings, clock, ids },
+    mailboxes: new CredentialStore(mailboxes, box, ids),
     hash: testHash,
   });
 

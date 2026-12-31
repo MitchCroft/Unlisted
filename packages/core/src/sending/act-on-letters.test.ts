@@ -243,6 +243,20 @@ describe('[failure-contract] telling the removal tool what the person said about
     expect(it.delivered().slice(before)).toEqual(waiting.slice(2));
   });
 
+  it('marks none of which the person said nothing, or that they cannot tell', async () => {
+    const it = await sendJob();
+    const waiting = await it.waiting();
+    const { say, tell } = await cutOff(it);
+    await say('went', 1);
+    await say('cannot-tell', 2);
+    expect(await tell()).toMatchObject({ outcome: 'done' });
+    expect(await it.waiting()).toEqual([waiting[0], waiting[2]]);
+    expect((await it.sendings.listInDoubt(zoe)).map(({ state }) => state)).toEqual([
+      'open',
+      'cannot-tell',
+    ]);
+  });
+
   it('marks an answer before the first letter of the same request', async () => {
     const it = await sendJob({ first: 0, answers: 1 });
     const [answer] = await it.waiting();
@@ -305,6 +319,8 @@ describe('[failure-contract] telling the removal tool what the person said about
     const { say, tell } = await cutOff(it);
     await say('went', 0);
     await say('did-not-go', 1);
+    // The job that tells the tool may still do it.
+    expect(await say('close-anyway', 0)).toEqual({ ok: false, reason: 'still-telling' });
     const markSent: UpstreamGateway['markSent'] = () =>
       Promise.reject(new UpstreamError('refused', 'It does not take this'));
     const waiting = await it.waiting();
@@ -329,6 +345,82 @@ describe('[failure-contract] telling the removal tool what the person said about
     expect(await sayOther('close-anyway', 0)).toEqual({ ok: false, reason: 'look-again' });
     expect(await sayOther('cannot-tell', 0)).toEqual({ ok: true });
     expect(await sayOther('close-anyway', 0)).toEqual({ ok: false, reason: 'look-again' });
+  });
+
+  describe('[review-approve] a letter whose question was closed that way', () => {
+    /** The first letter went, and the removal tool has it waiting all the same. */
+    const closed = async () => {
+      const it = await sendJob({ first: 2 });
+      const { say, tell } = await cutOff(it);
+      it.gateway.cutOff = undefined;
+      await say('went', 0);
+      await say('did-not-go', 1);
+      const refuses = () => Promise.reject(new UpstreamError('refused', 'It does not take this'));
+      await tell(gatewayOf(it, { markSent: refuses }));
+      expect(await say('close-anyway', 0)).toEqual({ ok: true });
+      const [first, second] = await it.waiting();
+      if (first === undefined || second === undefined) throw new Error('No letters');
+      const before = it.delivered().length;
+      return { it, first, second, wentSince: () => it.delivered().slice(before) };
+    };
+    const refused = ({ ref }: WaitingLetter) => ({
+      ...{ ok: false, reason: 'may-arrive-twice' },
+      letters: [{ ref }],
+    });
+
+    it('cannot be approved again unless the person says of this very letter that it may', async () => {
+      const { it, first, second, wentSince } = await closed();
+      const press = async (letters: Parameters<typeof it.page>[0]) =>
+        it.service.approve(owner, zoe, await it.page(letters));
+      expect(await press({})).toEqual(refused(first));
+      // Said of another one.
+      const other = [shown(first), { ...shown(second), mayArriveTwice: true }];
+      expect(await press({ letters: other })).toEqual(refused(first));
+      const no = [{ ...shown(first), mayArriveTwice: false }, shown(second)];
+      expect(await press({ letters: no })).toEqual(refused(first));
+      expect(await it.jobs.hasOpenJobs(zoe)).toBe(false);
+
+      const yes = [{ ...shown(first), mayArriveTwice: true }, shown(second)];
+      expect(await press({ letters: yes })).toMatchObject({ ok: true });
+      expect(await it.run()).toMatchObject({ outcome: 'done' });
+      expect(wentSince()).toEqual([first, second]);
+    });
+
+    it('keeps no other one from going when it is set aside', async () => {
+      const { it, first, second, wentSince } = await closed();
+      await it.approved({ letters: [shown(second)], setAside: [shown(first)] });
+      expect(await it.run()).toMatchObject({ outcome: 'done' });
+      expect(wentSince()).toEqual([second]);
+    });
+
+    it('is the same one when the tool has written it anew: the company has a first letter', async () => {
+      const { it, first } = await closed();
+      await it.rewriteLetters();
+      await it.readModel.rebuild(zoe);
+      expect((await it.waiting())[0]?.text).not.toBe(first.text);
+      expect(await it.service.approve(owner, zoe, await it.page())).toEqual(refused(first));
+    });
+
+    it('is no reason to refuse another answer to the same company, but the same one is', async () => {
+      const it = await sendJob({ first: 0, answers: 1 });
+      const [answer] = await it.waiting();
+      if (answer === undefined) throw new Error('No answer');
+      const { say, tell } = await cutOff(it);
+      it.gateway.cutOff = undefined;
+      await say('went', 0);
+      const refuses = () => Promise.reject(new UpstreamError('refused', 'It does not take this'));
+      await tell(gatewayOf(it, { markSent: refuses }));
+      await say('close-anyway', 0);
+      const { followUp, ref } = answer;
+      expect(await it.service.approve(owner, zoe, await it.page())).toEqual({
+        ...{ ok: false, reason: 'may-arrive-twice', letters: [{ ref, followUp }] },
+      });
+      const { version = '' } = (await it.requests.load(zoe)) ?? {};
+      const waiting = [{ ...answer, text: 'An answer to another question' }];
+      const nothing = { readAt: it.clock.now(), readFrom: undefined, changed: [], removed: [] };
+      await it.requests.save(zoe, version, { ...nothing, waiting, sent: [] });
+      expect(await it.service.approve(owner, zoe, await it.page())).toMatchObject({ ok: true });
+    });
   });
 
   it('has nothing to do when the removal tool knows it by now', async () => {

@@ -412,11 +412,12 @@ describe('[review-approve] a server with letters that somebody approved', () => 
     await timers.advance(0);
     const [hash, ids] = [new NodeTextHash(), new RandomUuidGenerator()];
     const { clock } = it.parts;
-    const store = new CredentialStore(database.credentials, container.secretBox, ids);
-    const mailbox = await store.saveMailConnection({
-      ...{ id: undefined, personId: ann, kind: 'smtp', preset: undefined, settings },
-      secret: new Secret(PASSWORD),
-    });
+    const store = new CredentialStore(database.credentialRepository, container.secretBox, ids);
+    await container.mailboxes.save(owner, ann, { settings, password: PASSWORD });
+    // Its test is a job.
+    await timers.advance(POLL_MS);
+    const [mailbox] = await store.listMailConnections(ann);
+    if (mailbox === undefined) throw new Error('No mailbox');
     const { people, requests, sendings } = database;
     const consent = { givenBy: owner.accountId, givenFor: 'self', wording: 'Yes' } as const;
     await people.addConsent(ann, 1, { ...consent, givenAt: clock.now() });
@@ -471,6 +472,35 @@ describe('[review-approve] a server with letters that somebody approved', () => 
     for (const personal of [PASSWORD, 'example.org', 'Example Broker']) {
       expect(logger.contains(personal)).toBe(false);
     }
+  });
+
+  it('[mail-connection] asks for another password once the mail server refused this one', async () => {
+    const { approve, container, messages, timers, upstream, waiting } = await withLetters();
+    const stateOf = async () => {
+      const found = await container.mailboxes.find(owner, ann);
+      return found.ok ? found.mailbox.state : undefined;
+    };
+    expect(await stateOf()).toBe('saved');
+    upstream.mailProblem = 'wrong-password';
+    expect(await approve()).toBe('approved');
+    await timers.advance(2 * POLL_MS);
+    expect(upstream.delivered).toEqual([]);
+    expect(await stateOf()).toBe('reconnect');
+    expect(await messages()).toContainEqual(['credentials_failed', {}]);
+    // The same password is not tried again, although the server would take it now.
+    upstream.mailProblem = undefined;
+    const calls = upstream.calls.filter(({ method }) => method === 'sendQueued').length;
+    expect(await approve()).toBe('mailbox-not-ready');
+    await timers.advance(2 * POLL_MS);
+    expect(upstream.calls.filter(({ method }) => method === 'sendQueued')).toHaveLength(calls);
+
+    await container.mailboxes.save(owner, ann, { settings, password: `${PASSWORD}-2` });
+    expect(await approve()).toBe('mailbox-not-ready');
+    await timers.advance(POLL_MS);
+    expect(await approve()).toBe('approved');
+    await timers.advance(2 * POLL_MS);
+    expect(await waiting()).toEqual([]);
+    expect(upstream.delivered).toHaveLength(2);
   });
 
   it('counts the letters of a day by LETTERS_A_DAY, and tells the job which are left out', async () => {

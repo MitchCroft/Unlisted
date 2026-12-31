@@ -4,13 +4,14 @@ import {
   RequestReadModel,
   SendApproved,
   StoredMailboxes,
+  type Account,
+  type AccountId,
   type JobArguments,
   type JobHold,
   type JobResult,
   type LetterState,
   type NewConsent,
   type PersonSettings,
-  type SecretBox,
   type SendApprovedParts,
   type StoredSending,
   type WaitingLetter,
@@ -19,15 +20,10 @@ import { FakeFolderDetails } from './fake-folder-details.js';
 import { EVERY_BROKER, FakeUpstreamGateway } from './fake-upstream-gateway.js';
 import type { KillSteps } from './kill-steps.js';
 import { HELD, NEVER_STOPS } from './never-stops.js';
-import { helper, owner, world, zoe, type World } from './sending-world.js';
+import { box, helper, owner, world, zoe, type World } from './sending-world.js';
 import { testHash } from './test-hash.js';
 
 /** Helpers for the tests of the job that sends what was approved. All data is synthetic. */
-
-export const PASSWORD = 'made-up-app-password';
-
-/** Opens everything that is sealed for this mailbox. Nothing here is about how it is sealed. */
-const box: SecretBox = { seal: () => 'sealed', open: () => PASSWORD };
 
 export interface SendJob extends World {
   readonly gateway: FakeUpstreamGateway;
@@ -55,6 +51,8 @@ export interface SendJob extends World {
   readonly choose: (settings: Partial<PersonSettings>) => Promise<unknown>;
   /** Whoever approved can still see the person, and does not own them any more. */
   readonly giveAway: () => Promise<unknown>;
+  /** An admin disables the account of the owner, who approved. */
+  readonly disableOwner: () => Promise<unknown>;
 }
 
 export interface RunOptions {
@@ -78,6 +76,7 @@ export async function sendJob({ first = 3, answers = 0 }: Letters = {}): Promise
   const it = await world([]);
   const { clock, jobs, logger, mailboxes, people, requests, sendings } = it;
   let isGivenAway = false;
+  let status: Account['status'] = 'active';
   const access = new AccessService({
     findOwner: (id) => (isGivenAway ? Promise.resolve(helper.accountId) : people.findOwner(id)),
     findGrant: (id, account) =>
@@ -85,6 +84,14 @@ export async function sendJob({ first = 3, answers = 0 }: Letters = {}): Promise
         ? Promise.resolve({ right: 'manage', permissions: [] })
         : people.findGrant(id, account),
   });
+  const accounts = {
+    find: (id: AccountId): Promise<Account | undefined> =>
+      Promise.resolve(
+        id === owner.accountId
+          ? { id, displayName: 'Zoë', email: 'zoe@example.org', role: 'user', status }
+          : undefined,
+      ),
+  };
   const gateway = new FakeUpstreamGateway(undefined, clock, people);
   gateway.brokers = Array.from({ length: first + answers }, (_, index) => ({
     key: `fake-${String(index + 1)}`,
@@ -106,7 +113,7 @@ export async function sendJob({ first = 3, answers = 0 }: Letters = {}): Promise
   await readModel.rebuild(zoe);
 
   const parts = (more: Partial<SendApprovedParts> = {}): SendApprovedParts => ({
-    ...{ access, clock, folderDetails, gateway, logger, people, requests, sendings },
+    ...{ access, accounts, clock, folderDetails, gateway, logger, people, requests, sendings },
     mailboxes: new StoredMailboxes(mailboxes, reader, testHash),
     hash: testHash,
     ids: it.ids,
@@ -174,6 +181,10 @@ export async function sendJob({ first = 3, answers = 0 }: Letters = {}): Promise
     isGivenAway = true;
     return Promise.resolve();
   };
+  const disableOwner = (): Promise<unknown> => {
+    status = 'disabled';
+    return Promise.resolve();
+  };
   const last = async (): Promise<StoredSending> => {
     const found = await sendings.findLast(zoe);
     if (found === undefined) throw new Error('Nothing was approved');
@@ -182,7 +193,7 @@ export async function sendJob({ first = 3, answers = 0 }: Letters = {}): Promise
   return {
     ...it,
     ...{ access, takeConsentBack, agreeAgain, changeDetails, choose, giveAway, rewriteLetters },
-    ...{ gateway, folderDetails, readModel, parts, run, last },
+    ...{ disableOwner, gateway, folderDetails, readModel, parts, run, last },
     waiting: async () => (await gateway.readRecord(zoe)).waiting,
     delivered: () => gateway.delivered.slice(before).map(({ letter }) => letter),
     states: async () =>

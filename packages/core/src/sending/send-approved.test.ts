@@ -8,10 +8,12 @@ import {
   type UpstreamGateway,
   type WaitingLetter,
 } from '../ports/upstream.js';
+import { storeMailTest } from '../mailbox/mail-test-result.js';
 import { fingerprintOf } from './fingerprints.js';
+import { NO_CALL_AFTER_MS } from './send-approved.js';
 
-const { MAIL_SETTINGS, MAILBOX_ID, owner, shown, zoe } = sendingWorld;
-const { PASSWORD, sendJob } = sendJobWorld;
+const { MAIL_SETTINGS, MAILBOX_ID, NOW, PASSED, PASSWORD, owner, shown, zoe } = sendingWorld;
+const { sendJob } = sendJobWorld;
 
 type SendJob = Awaited<ReturnType<typeof sendJob>>;
 
@@ -29,6 +31,18 @@ const expectNothingWent = async (it: SendJob, stopped: string): Promise<void> =>
   expect(await it.sendings.listInDoubt(zoe)).toEqual([]);
 };
 const NOTHING_SENT = { outcome: 'failed', failure: 'nothing-sent' };
+
+const mailbox = {
+  ...{ id: MAILBOX_ID, personId: zoe, kind: 'smtp', preset: undefined, lastTest: PASSED },
+  ...{ settings: MAIL_SETTINGS, sealedSecret: 'sealed' },
+};
+/** The mail server refused the password so often. */
+const refusedTimes = (refused: number) => {
+  const failed = { state: 'failed', about: 'sending', problem: 'wrong-password' } as const;
+  return storeMailTest({ ...failed, refused }, NOW);
+};
+const saveAnew = (it: SendJob, lastTest = undefined as typeof mailbox.lastTest | undefined) =>
+  it.mailboxes.replaceMailConnection({ ...mailbox, lastTest });
 
 describe('[review-approve] the job that sends what was approved', () => {
   it('sends each letter once, word for word as it was shown, and says so', async () => {
@@ -101,10 +115,6 @@ describe('[review-approve] the job that sends what was approved', () => {
   });
 
   const settings = { ...MAIL_SETTINGS, username: 'other@example.org' };
-  const mailbox = {
-    ...{ id: MAILBOX_ID, personId: zoe, kind: 'smtp', preset: undefined, lastTest: undefined },
-    ...{ settings: MAIL_SETTINGS, sealedSecret: 'sealed' },
-  };
   const changes: readonly [string, string, (it: SendJob) => Promise<unknown>][] = [
     ['the agreement was taken back', 'no-consent', (it) => it.takeConsentBack()],
     ['somebody agreed again', 'consent-changed', (it) => it.agreeAgain()],
@@ -134,9 +144,21 @@ describe('[review-approve] the job that sends what was approved', () => {
       'mailbox-changed',
       (it) => it.mailboxes.removeMailSecret(zoe, MAILBOX_ID),
     ],
+    ['the password was saved anew and not tested yet', 'mailbox-changed', (it) => saveAnew(it)],
+    [
+      'the password was refused once',
+      'mailbox-changed',
+      (it) => saveAnew(it, refusedTimes(1)),
+    ],
+    [
+      'the password was refused twice',
+      'mailbox-changed',
+      (it) => saveAnew(it, refusedTimes(2)),
+    ],
     ['the list is another one', 'list-changed', (it) => it.requests.addSent(zoe, [])],
     ['the removal tool has another letter', 'letters-differ', (it) => it.rewriteLetters()],
     ['whoever approved is not the owner any more', 'not-allowed', (it) => it.giveAway()],
+    ['an admin disabled the account that approved', 'not-allowed', (it) => it.disableOwner()],
   ];
   it.each(changes)('sends nothing when %s', async (_what, reason, change) => {
     const it = await sendJob();
@@ -145,6 +167,19 @@ describe('[review-approve] the job that sends what was approved', () => {
     expect(await it.run()).toMatchObject(NOTHING_SENT);
     await expectNothingWent(it, reason);
     expect(Object.values(await it.states())).toEqual(['waits', 'waits', 'waits']);
+  });
+
+  it('sends nothing with settings that changed just while the password was opened', async () => {
+    const it = await sendJob();
+    await it.approved();
+    const find = it.mailboxes.findMailConnection.bind(it.mailboxes);
+    // Found by the settings that were approved, and saved with others before it is opened.
+    it.mailboxes.findMailConnection = async (...given) => {
+      await it.mailboxes.replaceMailConnection({ ...mailbox, settings });
+      return find(...given);
+    };
+    expect(await it.run()).toMatchObject(NOTHING_SENT);
+    await expectNothingWent(it, 'mailbox-changed');
   });
 
   it('sends from the mailbox that was approved, when there is more than one', async () => {
@@ -279,7 +314,9 @@ describe('[review-approve] letters that the person set aside', () => {
       ['letters-differ', (it) => it.rewriteLetters()],
       ['no-consent', (it) => it.takeConsentBack()],
       ['mailbox-changed', (it) => it.mailboxes.removeMailConnection(zoe, MAILBOX_ID)],
+      ['mailbox-changed', (it) => saveAnew(it)],
       ['not-allowed', (it) => it.giveAway()],
+      ['not-allowed', (it) => it.disableOwner()],
     ];
     for (const [reason, change] of cases) {
       const it = await sendJob();
@@ -417,7 +454,9 @@ describe('[review-approve] a change while letters go', () => {
       'mailbox-changed',
       (it) => it.mailboxes.removeMailConnection(zoe, MAILBOX_ID),
     ],
+    ['a new password that is not tested yet', 'mailbox-changed', (it) => saveAnew(it)],
     ['giving the person away', 'not-allowed', (it) => it.giveAway()],
+    ['disabling the account that approved', 'not-allowed', (it) => it.disableOwner()],
     ['another letter', 'letters-differ', (it) => it.rewriteLetters()],
   ];
   it.each(changes)('%s ends the send', async (_what, reason, change) => {
@@ -433,6 +472,95 @@ describe('[review-approve] a change while letters go', () => {
       'Company 2': 'waits',
       'Company 3': 'waits',
     });
+  });
+
+  it('ends the send when the person takes back the choice for work contacts', async () => {
+    const it = await sendJob();
+    await it.choose({ workContacts: true });
+    await it.approved();
+    const change = () => it.choose({ workContacts: false });
+    const gateway = { ...bound(it.gateway), sendQueued: oneByOne(it, change) };
+    expect(await it.run({ parts: { gateway } })).toMatchObject({ failure: 'sending-stopped' });
+    expect(it.delivered()).toHaveLength(1);
+    expect((await it.last()).ended).toMatchObject({ stopped: 'not-chosen', mayHaveGone: 'none' });
+  });
+
+  it('lets no other letter go when the job has lost its person', async () => {
+    const it = await sendJob();
+    await it.approved();
+    let hasPerson = true;
+    const hold: JobHold = { ...HELD, confirm: () => Promise.resolve(hasPerson) };
+    const loses = (): Promise<void> => {
+      hasPerson = false;
+      return Promise.resolve();
+    };
+    const gateway = { ...bound(it.gateway), sendQueued: oneByOne(it, loses) };
+    await it.run({ hold, parts: { gateway } });
+    expect(it.delivered()).toHaveLength(1);
+    expect((await it.last()).ended).toMatchObject({ stopped: 'interrupted', mayHaveGone: 'none' });
+  });
+
+  it('lets no other letter go when the job loses its person while the app looks', async () => {
+    const it = await sendJob();
+    await it.approved();
+    const parts = it.parts();
+    let [hasPerson, isSending] = [true, false];
+    const hold: JobHold = { ...HELD, confirm: () => Promise.resolve(hasPerson) };
+    // Another process takes the job over during the look before the second letter.
+    const people = {
+      find: (...given: Parameters<typeof it.people.find>) => {
+        if (isSending) hasPerson = false;
+        return parts.people.find(...given);
+      },
+    };
+    const begins = (): Promise<void> => {
+      isSending = true;
+      return Promise.resolve();
+    };
+    const gateway = { ...bound(it.gateway), sendQueued: oneByOne(it, begins) };
+    await it.run({ hold, parts: { gateway, people } });
+    expect(it.delivered()).toHaveLength(1);
+    expect((await it.last()).ended).toMatchObject({ stopped: 'interrupted', mayHaveGone: 'none' });
+  });
+
+  it('lets no other letter go when the time of the job runs out, and leaves nothing in doubt', async () => {
+    for (const [passed, count] of [
+      [NO_CALL_AFTER_MS - 1, 3],
+      [NO_CALL_AFTER_MS, 1],
+    ] as const) {
+      const it = await sendJob();
+      await it.approved();
+      const passes = (): Promise<void> => {
+        it.clock.advanceMs(passed);
+        return Promise.resolve();
+      };
+      const gateway = { ...bound(it.gateway), sendQueued: oneByOne(it, passes) };
+      await it.run({ parts: { gateway } });
+      expect(it.delivered()).toHaveLength(count);
+      const { ended } = await it.last();
+      expect([ended?.stopped, ended?.mayHaveGone]).toEqual([
+        count === 3 ? undefined : 'time-limit',
+        'none',
+      ]);
+      expect(await it.sendings.listInDoubt(zoe)).toEqual([]);
+      // The rest goes only with another approval.
+      if (count === 3) continue;
+      expect(await it.waiting()).toHaveLength(2);
+      await it.approved();
+      expect(await it.run()).toMatchObject({ outcome: 'done' });
+      expect(it.delivered()).toHaveLength(3);
+    }
+  });
+
+  it('gives the removal tool the signal with which the job is told to stop', async () => {
+    const it = await sendJob();
+    await it.approved();
+    const stop = new AbortController().signal;
+    const signals: unknown[] = [];
+    const gateway = watching(it, (_personId, _login, _options, hold) => signals.push(hold.stop));
+    await it.run({ hold: { ...HELD, stop }, parts: { gateway } });
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toBe(stop);
   });
 
   it('goes on when nothing changed', async () => {

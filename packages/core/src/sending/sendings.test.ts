@@ -1,6 +1,7 @@
 import { sendingWorld, testHash } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { asRequestRef } from '../ids.js';
+import { storeMailTest } from '../mailbox/mail-test-result.js';
 
 const {
   BY_HAND,
@@ -137,6 +138,32 @@ describe('[review-approve] approving what is on the page', () => {
     // The password typed in again is no other mailbox.
     await mailboxes.addMailConnection({ ...stored, sealedSecret: 'sealed again' });
     expect(await press()).toMatchObject({ ok: true });
+  });
+
+  it('does not count while the mailbox has not passed its test, and says so', async () => {
+    const { service, mailboxes, sendings, page } = await world();
+    const seen = await page();
+    const [stored] = await mailboxes.listMailConnections(zoe);
+    if (stored === undefined) throw new Error('Expected a mailbox');
+    const failed = { state: 'failed', about: 'sending', problem: 'wrong-password' } as const;
+    const tests = [
+      undefined,
+      storeMailTest({ state: 'never', refused: 0 }, NOW),
+      storeMailTest({ ...failed, refused: 1 }, NOW),
+      storeMailTest({ ...failed, refused: 2 }, NOW),
+    ];
+    for (const lastTest of tests) {
+      await mailboxes.replaceMailConnection({ ...stored, lastTest });
+      expect(await service.approve(owner, zoe, seen)).toEqual({
+        ok: false,
+        reason: 'mailbox-not-ready',
+      });
+    }
+    await mailboxes.replaceMailConnection({ ...stored, sealedSecret: undefined });
+    expect(await service.approve(owner, zoe, seen)).toMatchObject({ reason: 'mailbox-not-ready' });
+    expect(await sendings.findLast(zoe)).toBeUndefined();
+    await mailboxes.replaceMailConnection(stored);
+    expect(await service.approve(owner, zoe, seen)).toMatchObject({ ok: true });
   });
 
   it.each(['', 'mailbox', 'F'.repeat(64), `${'a'.repeat(64)}\n`, undefined, 7])(
