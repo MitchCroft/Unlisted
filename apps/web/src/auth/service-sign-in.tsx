@@ -12,6 +12,8 @@ const WAITS_FOR_SERVICE = 10_000;
 
 /** The button that leads to the sign-in service. Why it did not work stands right above it. */
 export function ServiceSignIn(props: {
+  /** What it is for: signing in, or connecting the account of whoever is signed in. */
+  readonly route?: typeof ROUTES.beginAtService | typeof ROUTES.beginToConnect;
   /** What whoever runs the app calls the service. */
   readonly name: string | undefined;
   readonly look: 'main' | 'plain';
@@ -20,7 +22,7 @@ export function ServiceSignIn(props: {
   /** There is no service any more. */
   readonly onGone: () => Promise<void>;
 }): ReactElement {
-  const { name, look, label, onGone } = props;
+  const { name, look, label, onGone, route = ROUTES.beginAtService } = props;
   const server = useServer();
   const leaveTo = useLeaveTo();
   const { save, saving } = useSaving();
@@ -37,7 +39,7 @@ export function ServiceSignIn(props: {
   const begin = () => {
     save(async () => {
       setNo(undefined);
-      const sent = await server.send(ROUTES.beginAtService, {});
+      const sent = await server.send(route, {});
       if (sent.ok) {
         keepPlace();
         leaveTo(sent.answer.goTo);

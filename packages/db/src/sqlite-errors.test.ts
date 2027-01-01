@@ -146,6 +146,8 @@ describe('[logging] stored values stay out of SQLite errors', () => {
       emailVerified: true,
     };
     db.insert(schema.identity).values(identity).run();
+    const other = { ...markedAccount, id: `${MARKER}-2` };
+    db.insert(schema.account).values(other).run();
     const account = (id: string | null, name: string | null, role: string): SQL =>
       sql`insert into account values (${id}, ${name}, ${MARKER}, ${role}, 'active', 0, 0)`;
 
@@ -155,8 +157,19 @@ describe('[logging] stored values stay out of SQLite errors', () => {
         { code: 'SQLITE_CONSTRAINT_PRIMARYKEY', table: 'account', column: 'id' },
       ],
       [
-        () => db.insert(schema.identity).values({ ...identity, id: 'identity-2' }),
+        // Of an account of its own, which has nobody yet.
+        () => {
+          const second = { ...identity, id: 'identity-2', accountId: other.id };
+          return db.insert(schema.identity).values(second);
+        },
         { code: 'SQLITE_CONSTRAINT_UNIQUE', table: 'identity', column: 'issuer, subject' },
+      ],
+      [
+        () => {
+          const second = { ...identity, id: 'identity-2', subject: `${MARKER}-2` };
+          return db.insert(schema.identity).values(second);
+        },
+        { code: 'SQLITE_CONSTRAINT_UNIQUE', table: 'identity', column: 'account_id, issuer' },
       ],
       [
         () => db.run(account(MARKER, null, 'user')),

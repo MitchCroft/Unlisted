@@ -3,11 +3,14 @@ import {
   DEFAULT_SESSION_LIMITS,
   FailedSignIns,
   FirstAdmin,
+  ForAWhile,
   PasswordSignIn,
   RefreshTokens,
   Secret,
   ServiceAccounts,
+  ServiceConnections,
   ServiceSessions,
+  ServiceSignIn,
   Sessions,
   SignInLimits,
   asAccountId,
@@ -17,11 +20,13 @@ import type {
   AccountRole,
   NewAuditEntry,
   NewLogin,
+  ServiceAuthProvider,
   ServiceRules,
   ServiceSessionsParts,
   SessionLimits,
   SignInResult,
   VouchesForSessions,
+  WaitingPerson,
   WaysToSignIn,
 } from '@unlisted/core';
 import { FakeAuditRepository } from '../fake-audit-repository.js';
@@ -115,6 +120,28 @@ export class SignInSetup {
       ways: { ...ways, service: SERVICE },
       rules: { automaticAccounts: true, ...rules },
     });
+  }
+
+  /** Signing in through this service, and connecting accounts with it. */
+  serviceWith(
+    provider: ServiceAuthProvider,
+    rules: Partial<ServiceRules> = {},
+    ways: WaysToSignIn = { password: true, service: SERVICE },
+  ): { readonly signIn: ServiceSignIn; readonly connections: ServiceConnections } {
+    const { sessions, tokens, hasher, browsers, limits, failed, logger, timers } = this;
+    const { accountRepository, refreshTokens } = this;
+    const service = this.serviceAccountsWith(rules, ways);
+    const waiting = new ForAWhile<WaitingPerson>(timers);
+    const signIn = new ServiceSignIn({
+      ...{ provider, accounts: service, sessions, refreshTokens, tokens, waiting, logger, timers },
+    });
+    return {
+      signIn,
+      connections: new ServiceConnections({
+        ...{ accounts: accountRepository, service, sessions, refreshTokens, waiting, ways },
+        ...{ signIn, hasher, browsers, limits, failed, logger, timers },
+      }),
+    };
   }
 
   /** Who stays in from the made-up service, which is asked again after 15 minutes. */

@@ -3,10 +3,10 @@ import type { SignInSettingsAnswer } from '@unlisted/core';
 import type { AppConfig } from '../config.js';
 
 /** What the operator has set, for an admin to compare with the service. It never has the client secret. */
-export function describeSignIn({
-  service,
-  waysToSignIn,
-}: Pick<AppConfig, 'service' | 'waysToSignIn'>): SignInSettingsAnswer {
+export function describeSignIn(
+  { service, waysToSignIn }: Pick<AppConfig, 'service' | 'waysToSignIn'>,
+  accountsOfOthers: number,
+): SignInSettingsAnswer {
   const takesPasswords = waysToSignIn.password;
   if (service === undefined) return { takesPasswords };
   const { name, connection, rules, allowsPrivateAddress, askAgainAfterMs } = service;
@@ -14,6 +14,7 @@ export function describeSignIn({
   return {
     takesPasswords,
     service: {
+      accountsOfOthers,
       name,
       address: issuer,
       clientId,

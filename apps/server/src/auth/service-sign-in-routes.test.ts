@@ -540,6 +540,7 @@ describe('[oidc-admin] what an admin sees of the settings', () => {
     expect(answer.json<SignInSettingsAnswer>()).toEqual({
       takesPasswords: true,
       service: {
+        accountsOfOthers: 0,
         name: 'Our home',
         address: 'https://id.example.org/',
         clientId: 'unlisted-client',

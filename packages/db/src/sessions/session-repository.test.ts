@@ -169,6 +169,16 @@ describe.each(accountHarnesses())('[contract-tests] SessionRepository: %s', (_na
       }
     });
 
+    it('has the time at which the service spoke when that was a while before it began', async () => {
+      const { clock, sessions } = harness;
+      clock.advanceMs(900);
+      await sessions.add({ ...fromService('a1', 'sealed-1'), answerAgeMs: 600 }, entry());
+      expect(await read('a1')).toMatchObject({ startedAt: later(900), answeredAt: later(300) });
+      // Also without a token, because the time for that counts from there too.
+      await sessions.add({ ...fromService('a2'), answerAgeMs: 600 }, entry());
+      expect(await read('a2')).toMatchObject({ startedAt: later(900), answeredAt: later(300) });
+    });
+
     it('is asked about once by those who read the same', async () => {
       const { clock, sessions } = harness;
       await sessions.add(fromService('a1', 'sealed-1'), entry());

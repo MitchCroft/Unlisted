@@ -96,6 +96,7 @@ export const PROBLEM_CODES = {
   'START-34': 'With these settings, nobody could sign in or become an admin',
   'START-35': 'The sign-in service is asked without encryption',
   'START-36': 'Passwords are switched off, and some accounts have no other way to sign in',
+  'START-37': 'Some accounts belong to another sign-in service than the one that is set',
 
   // What the app keeps about the requests of a person, in their folder.
   'RECORD-01': 'Mail in the mailbox made the record of the requests unusable',
@@ -126,6 +127,7 @@ export const PROBLEM_CODES = {
   'SIGNIN-13': 'A sign-in through the service could not be finished',
   'SIGNIN-14': 'The sign-in service gives Unlisted no refresh token',
   'SIGNIN-15': 'The sign-in service does not vouch for somebody any more',
+  'SIGNIN-16': 'An account could not be connected with somebody from the sign-in service',
 
   // Messages outside the app.
   'MESSAGES-01': 'Messages do not get through to a channel outside the app',

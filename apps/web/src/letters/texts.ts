@@ -25,6 +25,14 @@ type NotSaid = Known<
   | 'no-service'
   | 'service-not-ready'
   | 'page-out-of-date'
+  // Connecting an account with the sign-in service
+  | 'wrong-password'
+  | 'nothing-to-connect'
+  | 'person-has-account'
+  | 'account-has-service'
+  | 'not-let-in'
+  | 'loses-admin-right'
+  | 'no-other-way'
   // People, their details and settings
   | 'changed-since'
   | 'already-added'

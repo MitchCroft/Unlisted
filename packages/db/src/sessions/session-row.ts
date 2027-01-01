@@ -16,12 +16,12 @@ type SessionValues = SessionRow['session'];
  * no refresh token. Sessions from before the app asked for one have no such time.
  */
 export const addedSession = (
-  { tokenHash, accountId, method, refreshToken }: NewSession,
+  { tokenHash, accountId, method, refreshToken, answerAgeMs = 0 }: NewSession,
   now: Date,
 ): SessionValues => ({
   ...{ tokenHash, accountId, method, startedAt: now, lastSeenAt: now },
   encryptedRefreshToken: refreshToken ?? null,
-  answeredAt: method === 'service' ? now : null,
+  answeredAt: method === 'service' ? new Date(now.getTime() - answerAgeMs) : null,
   askedAt: null,
 });
 

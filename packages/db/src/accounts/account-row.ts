@@ -56,8 +56,8 @@ const addressValues = ({
 });
 
 export const addedIdentity = (
-  { id, identityId, address }: NewServiceAccount,
-  { issuer, subject }: ServicePerson,
+  { id, identityId, address }: Pick<NewServiceAccount, 'id' | 'identityId' | 'address'>,
+  { issuer, subject }: Pick<ServicePerson, 'issuer' | 'subject'>,
 ): IdentityRow => ({
   id: identityId,
   accountId: id,
@@ -102,6 +102,11 @@ export const isAdminWhoCanSignIn = (ways: WaysToSignIn): SQL =>
 
 export const isActiveWithoutWay = (ways: WaysToSignIn): SQL =>
   sql`account.status = 'active' and not ${canSignIn(ways)}`;
+
+export const isOnlyOfOtherServices = (service: string): SQL =>
+  sql`account.status = 'active'
+    and exists (select 1 from identity where identity.account_id = account.id)
+    and not ${canSignIn({ password: false, service })}`;
 
 function canSignIn({ password, service }: WaysToSignIn): SQL {
   const ways = [

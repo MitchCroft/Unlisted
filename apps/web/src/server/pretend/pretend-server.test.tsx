@@ -127,6 +127,11 @@ describe('[pretend-server] what it can do', () => {
 describe('[pretend-server] what it answers', () => {
   it('[isolation-rule-6] has something for every question, and never a password, token or key', async () => {
     const { server, pretend } = await signedIn();
+    Object.assign(pretend.world, {
+      service: { name: 'Our home' },
+      waits: { email: 'zoe@example.org', isVerified: true, displayName: 'Zoe Example' },
+      connectedWith: { email: 'zoe@example.org' },
+    });
     const { requests, replies } = pretend.world.of(ZOE);
     const values: Readonly<Record<string, string>> = {
       personId: ZOE,

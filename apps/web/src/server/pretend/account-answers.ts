@@ -26,6 +26,18 @@ function channel(world: World, id: string): ChannelAnswer {
   return found;
 }
 
+function connect(
+  world: World,
+  typed: { readonly password: string; readonly withoutAdminRight?: boolean },
+): void {
+  const { waits, losesAdminRight } = world;
+  if (waits === undefined) throw refuse('nothing-to-connect');
+  if (typed.password === WRONG) throw refuse('wrong-password', 403);
+  if (losesAdminRight && typed.withoutAdminRight !== true) throw refuse('loses-admin-right');
+  if (losesAdminRight) world.role = 'user';
+  Object.assign(world, { connectedWith: { email: waits.email }, waits: undefined });
+}
+
 /** Where the button of the sign-in service leads. */
 export const AT_THE_SERVICE = 'https://auth.example.org/login?state=made-up';
 
@@ -40,6 +52,12 @@ export const accountAnswers: Answers<
   | 'makeFirstAdmin'
   | 'beginAtService'
   | 'signInSettings'
+  | 'whoWaits'
+  | 'connectAndSignIn'
+  | 'ownService'
+  | 'beginToConnect'
+  | 'connectOwn'
+  | 'disconnectOwn'
   | 'messages'
   | 'openMessage'
   | 'markMessage'
@@ -137,6 +155,41 @@ export const accountAnswers: Answers<
     return { goTo: AT_THE_SERVICE };
   },
   signInSettings: ({ world }) => world.signInSettings,
+
+  whoWaits: ({ world }) => {
+    if (world.service === undefined) throw refuse('no-service');
+    return { waits: world.waits };
+  },
+
+  connectAndSignIn: ({ world, asks: { body } }) => {
+    connect(world, body);
+    Object.assign(world, { signedIn: true, signedInWith: 'service' });
+    return undefined;
+  },
+
+  ownService: ({ world: { service, connectedWith, canDisconnect, takesPasswords, waits } }) => ({
+    service: service && {
+      ...{ name: service.name, connectedWith, waits },
+      canDisconnect: connectedWith !== undefined && canDisconnect && takesPasswords,
+    },
+  }),
+
+  beginToConnect: ({ world }) => {
+    if (world.service === undefined) throw refuse('no-service');
+    return { goTo: AT_THE_SERVICE };
+  },
+
+  connectOwn: ({ world, asks: { body } }) => {
+    connect(world, body);
+    return undefined;
+  },
+
+  disconnectOwn: ({ world, asks: { body } }) => {
+    if (!world.takesPasswords || !world.canDisconnect) throw refuse('no-other-way');
+    if (body.password === WRONG) throw refuse('wrong-password', 403);
+    Object.assign(world, { connectedWith: undefined, signedInWith: 'local' });
+    return undefined;
+  },
 
   messages: ({ world, asks: { query } }) => {
     const [newest] = world.messages;

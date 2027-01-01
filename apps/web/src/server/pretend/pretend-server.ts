@@ -28,6 +28,13 @@ export type Behaviour =
 
 const ANSWERS: Answers<RouteName> = { ...accountAnswers, ...peopleAnswers, ...requestAnswers };
 const FROM_THIS_PAGE = 'made-up-for-this-page';
+/** With the answers to these, a page gets what it has to bring along with each change. */
+const BEGIN_OR_SAY_WHO: ReadonlySet<Route> = new Set([
+  ROUTES.whoIsSignedIn,
+  ROUTES.signIn,
+  ROUTES.connectAndSignIn,
+  ROUTES.disconnectOwn,
+]);
 
 interface Found {
   readonly name: RouteName;
@@ -110,10 +117,10 @@ export class PretendServer {
     // The checks above are what the types of the answers rely on.
     const answers = ANSWERS as Readonly<Record<RouteName, (asked: unknown) => unknown>>;
     const answer = answers[name]({ world, of, asks: { params, query, body } });
-    const isAboutWho = route === ROUTES.whoIsSignedIn || route === ROUTES.signIn;
+    const isAboutWho = BEGIN_OR_SAY_WHO.has(route);
     const headers = isAboutWho ? { [PAGE_HEADER]: FROM_THIS_PAGE } : {};
     return answer === undefined
-      ? new Response(null, { status: 204 })
+      ? new Response(null, { status: 204, headers })
       : new Response(JSON.stringify(answer), { headers });
   }
 }
