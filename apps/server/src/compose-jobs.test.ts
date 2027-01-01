@@ -1,6 +1,7 @@
-import { MailServerCheck, NO_MAIL_SERVER_ALLOWED } from '@unlisted/core';
+import { MailServerCheck } from '@unlisted/core';
 import type * as UpstreamAdapter from '@unlisted/upstream-adapter';
 import {
+  FakeAllowedMailServers,
   FakeNameLookup,
   FakePersonFolders,
   FakePersonRepository,
@@ -65,7 +66,7 @@ function upstreamFor(settings: Environment) {
     timers: new FakeTimers(),
     mailServers: new MailServerCheck({
       names: new FakeNameLookup(),
-      allowed: NO_MAIL_SERVER_ALLOWED,
+      allowed: new FakeAllowedMailServers(),
       timers: new FakeTimers(),
       logger: new RecordingLogger(),
     }),

@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import {
   asRequestRef,
   MailServerCheck,
-  NO_MAIL_SERVER_ALLOWED,
   Secret,
   type MailboxLogin,
   type MailServerInUse,
   type StopSignal,
 } from '@unlisted/core';
 import {
+  FakeAllowedMailServers,
   FakeImapServer,
   FakeNameLookup,
   FakeSmtpServer,
@@ -152,7 +152,7 @@ describe.each(JOBS)('[outbound-urls] a mail server that may not be used: %s', (_
     const logger = new RecordingLogger();
     const mailServers = new MailServerCheck({
       names: new FakeNameLookup().set('localhost', [LOOPBACK]),
-      allowed: NO_MAIL_SERVER_ALLOWED,
+      allowed: new FakeAllowedMailServers(),
       timers: new FakeTimers(),
       logger,
     });
