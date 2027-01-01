@@ -45,7 +45,8 @@ import {
  * lets each test of it end that way.
  * `helper=manage` or `helper=view` gives Ben 12 letters, and the account that right about him.
  * `letters=700` gives her so many letters to check. `ends` names what a send ends with, as in `ENDS`, and
- * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone.
+ * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone. With `left=4`,
+ * only so many more may go today.
  * With `undone`, the fourth letter was to be set aside and the fifth was sent by somebody, and that did not
  * work. `acting` shows such work that goes on. `behind` has details that the letters do not have yet, and
  * `behind=now` shows them being put in.
@@ -141,6 +142,10 @@ if (asked.has('servers')) {
 }
 const letters = asked.get('letters');
 if (letters !== null && zoe !== undefined) giveLetters(zoe, Number(letters));
+const left = asked.get('left');
+if (left !== null && zoe !== undefined) {
+  zoe.today = { limit: 50, left: Number(left), isOneMoreUsed: false };
+}
 const ends = Object.entries(ENDS).find(([name]) => name === asked.get('ends'))?.[1];
 if (ends !== undefined && zoe !== undefined) zoe.sendEnds = ends;
 const why = asked.get('why');
@@ -160,7 +165,10 @@ if ((helper === 'manage' || helper === 'view') && zoe !== undefined && ben !== u
 const going = asked.get('going');
 if (going !== null && zoe !== undefined) {
   const went = zoe.letters.slice(0, Number(going)).map(nameOf);
-  zoe.sending = { state: 'running', id: 'send-1', went, of: zoe.letters.length };
+  const of = Math.min(zoe.today?.left ?? zoe.letters.length, zoe.letters.length);
+  const later = zoe.letters.length - of;
+  const held = later === 0 ? {} : { forAnotherDay: later };
+  zoe.sending = { state: 'running', id: 'send-1', went, of, ...held };
 }
 if (asked.has('undone') && zoe !== undefined) {
   const [aside, sent] = zoe.letters.slice(3, 5);

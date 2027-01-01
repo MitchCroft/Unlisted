@@ -19,6 +19,7 @@ import {
 import { WhenLoaded } from '../../server/when-loaded.js';
 import { ReplyTextsChoice } from '../../replies/reply-texts.js';
 import { ConnectForm } from './connect-form.js';
+import { NotUsable } from './not-usable.js';
 import { mailboxTexts, texts } from './texts.js';
 import { isWithMicrosoft, type MailboxPart } from './use-mailbox.js';
 import { WhatCame } from './what-came.js';
@@ -120,15 +121,17 @@ export function YourMailbox(props: {
                     : texts.notSaved
               }
             >
-              {no.what === 'wait'
-                ? texts.wait(no.time)
-                : no.what === 'microsoft'
-                  ? words.microsoftText
-                  : no.what === 'unreadable'
-                    ? texts.unreadable
-                    : no.what === 'server'
-                      ? texts.notUsable
-                      : no.message}
+              {no.what === 'wait' ? (
+                texts.wait(no.time)
+              ) : no.what === 'microsoft' ? (
+                words.microsoftText
+              ) : no.what === 'unreadable' ? (
+                texts.unreadable
+              ) : no.what === 'server' ? (
+                <NotUsable />
+              ) : (
+                no.message
+              )}
             </Note>
           )}
           {failure === undefined ? null : (
