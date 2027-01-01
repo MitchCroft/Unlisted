@@ -1487,6 +1487,29 @@ In a container, the page shows the folder as it is inside the container. On the 
 
 If there is no newer copy, or the person is still in the list with the newest one, open the person on that page and press **Use what is there**. The page says before what follows: letters that wait have to be checked again, and companies that got a letter after the copy was made may get a second one. If nothing is there, the person begins from nothing, and every company is written to again. This cannot be undone. It does not work while the last job is not over, which takes a few minutes at most, and not when the folder cannot be read: then a copy has to be put back.
 
+### RECORD-03: The record of the requests of somebody is very large, or grew a lot at once
+
+**What it means.** Unlisted keeps one file with the requests of each person, and reads it up to 33554432 bytes (32 MiB). It only ever grows. This message comes from the half of that on, long before anything stops. Above the limit, Unlisted cannot read the file any more, and then it does nothing more for that person: no list, no letters and no replies.
+
+The message says one of two things:
+
+- **The record is getting very large.** Somebody who wrote to every company on the list needs about eight years to fill it. If it went faster, mail has filled it: an id of each mail that Unlisted reads is kept there.
+- **One look for replies added a lot,** which is more than 1 MiB. An ordinary mail adds about 80 bytes. So there were more than 13,000 new ones, for example at the first look into a large mailbox, or a few with an extremely long id, which only a broken or hostile program makes.
+
+The log has the message once for each person, and again after a week, after another MiB, and after each start. The person sees on their own page that the history is getting very large. An admin sees it in the check of the settings too.
+
+**How to check.** `personId` in the entry says whose record it is, and is the name of the folder. `bytes` is its size. `addedBytes` is what one look added. To see the sizes of all of them, the fifth thing in each line:
+
+```sh
+sudo sh -c 'ls -ln /path/to/the/data/people/*/state.json'
+```
+
+**How to fix it.** Nothing has to be done at once, and letters and replies go on as before.
+
+1. If one look added a lot, ask the person to look into their mailbox for many or odd mails from about that time, and to delete them, or to move them to a folder that Unlisted does not look into. What is in the record already stays there, but the next ones can be stopped: block whoever sends them.
+2. Look again after some days whether it still grows.
+3. Unlisted has no way to make a record smaller yet. Please open an issue, and write the size in it and how fast it grows, but never the record itself: it has the person's name and address. Never change or delete the file yourself. Unlisted would stop the work for this person ([RECORD-02](#record-02-the-work-for-a-person-is-on-hold-because-their-folder-is-not-as-unlisted-left-it)), or companies could get a letter a second time.
+
 ## Saved passwords
 
 ### KEY-01: A saved password or token does not open with this SECRET_KEY

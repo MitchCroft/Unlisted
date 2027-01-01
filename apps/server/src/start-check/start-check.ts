@@ -5,6 +5,7 @@ import {
   problemCodeOf,
   type Actor,
   type CredentialStore,
+  type LargeRecords,
   type Logger,
   type PersonFolders,
   type PersonRepository,
@@ -27,6 +28,7 @@ export interface StartCheckParts {
   readonly people: Pick<PersonRepository, 'listWithFolder' | 'listWithoutFolder'>;
   /** Only says whether a saved password opens. */
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
+  readonly largeRecords: Pick<LargeRecords, 'largest'>;
   readonly findJobLimits: () => Promise<JobLimits>;
   /** The one that goes before each job. */
   readonly checkUpstream: () => Promise<void>;
@@ -38,7 +40,8 @@ export interface StartCheckParts {
 
 /**
  * Says whether what the app needs is right, for the admin who has just installed it. Whatever it says, it has
- * looked at in that moment, and it keeps nothing for the next time. A setting that is no use at all, such as a
+ * looked at in that moment, and it keeps nothing for the next time. Only how large the records of the people are
+ * it has from the daily look and the jobs. A setting that is no use at all, such as a
  * key that is none, never gets here: the app does not start with one.
  */
 export class StartCheck {
@@ -128,7 +131,7 @@ export class StartCheck {
   }
 
   private async data(): Promise<Finding> {
-    const { folders, worker } = this.parts;
+    const { folders, largeRecords, worker } = this.parts;
     // The jobs start only together with the app.
     const startAgain = worker.hasSetUp ? '' : ' Once that is solved, start Unlisted again.';
     try {
@@ -137,7 +140,10 @@ export class StartCheck {
       if (!(error instanceof PersonFolderError)) throw error;
       return problem('wrong', folderProblemCode(error), `${error.message}.${startAgain}`);
     }
-    if (worker.hasSetUp) return RIGHT;
+    if (worker.hasSetUp) {
+      const largest = largeRecords.largest();
+      return largest === undefined ? RIGHT : problem('weaker', 'RECORD-03', aboutLarge(largest));
+    }
     return problem(
       'wrong',
       'DISK-02',
@@ -187,4 +193,22 @@ export class StartCheck {
       return problem('wrong', error.problemCode, detail);
     }
   }
+}
+
+const mib = (bytes: number): string => (bytes / (1024 * 1024)).toFixed(1);
+
+/** Nobody is named: the log has the ids. */
+function aboutLarge({
+  people,
+  bytes,
+  limitBytes,
+}: NonNullable<ReturnType<LargeRecords['largest']>>): string {
+  const whose =
+    people === 1
+      ? `The record of one person has ${mib(bytes)} MiB.`
+      : `The records of ${String(people)} people are large. The largest has ${mib(bytes)} MiB.`;
+  return (
+    `${whose} Above ${mib(limitBytes)} MiB, Unlisted cannot read one, and then it does nothing more for that ` +
+    'person. The log says whose it is, as personId.'
+  );
 }

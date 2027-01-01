@@ -3,6 +3,7 @@ import {
   asAuditEntryId,
   asPersonId,
   type Actor,
+  type LargeRecords,
   type NewAuditEntry,
   type NewJob,
   type NewPerson,
@@ -19,6 +20,7 @@ import {
   FakePastedAnswerRepository,
   FakePersonFolders,
   FakePersonRepository,
+  FakeRecordSizes,
   FakeMailboxLookRepository,
   FakeReplyRepository,
   FakeRequestRepository,
@@ -90,6 +92,9 @@ export interface World {
   readonly events: FakeEventRepository;
   readonly requestAnswers: RequestAnswers;
   readonly lettersSoFar: LettersSoFar;
+  /** Nobody has a record until a test sets a size, and `largeRecords` has to look. */
+  readonly recordSizes: FakeRecordSizes;
+  readonly largeRecords: LargeRecords;
   /** The operator starts the app again with another `LETTERS_A_DAY`. */
   readonly changeLettersADay: (letters: number) => void;
   readonly clock: FakeClock;
@@ -130,6 +135,7 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
     requests,
     replies: new FakeReplyRepository(),
     looks: new FakeMailboxLookRepository(),
+    recordSizes: new FakeRecordSizes(),
     pastedAnswers,
     waitingForms: new FakeWaitingFormRepository(),
     events: new FakeEventRepository(people, []),
@@ -204,10 +210,10 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
   const written = () => setup.audit.written.splice(0).map(({ id: _, ...entry }) => entry);
   written();
   const { clock, logger, timers } = setup;
-  const { lettersSoFar, requestAnswers } = container;
+  const { largeRecords, lettersSoFar, requestAnswers } = container;
   return {
     ...{ ...parts, clock, timers, logger, ask, addPerson, written },
-    ...{ lettersSoFar, requestAnswers },
+    ...{ largeRecords, lettersSoFar, requestAnswers },
     changeLettersADay: (letters) => {
       daily.letters = letters;
     },
