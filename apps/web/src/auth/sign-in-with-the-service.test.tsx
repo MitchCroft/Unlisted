@@ -85,6 +85,20 @@ describe('[oidc-login] the page to sign in', () => {
     expect(changes()).toHaveLength(1);
   });
 
+  it('can be pressed again when the service never came, such as after somebody has stopped it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const { left } = await openApp('/', signedOut());
+    await press(BUTTON);
+    expect(button(BUTTON)).toBeNull();
+    // Nothing tells a page that the browser stays. So it waits for a while.
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    await press(BUTTON);
+    expect(left).toEqual([AT_THE_SERVICE, AT_THE_SERVICE]);
+  });
+
   it.each<[string, Behaviour, RegExp]>([
     [
       'the service is not there',
@@ -172,7 +186,7 @@ describe('[first-start] the first page before there is an admin', () => {
     expect(heading('Welcome to Unlisted')).toHaveFocus();
     expect(screen.getByLabelText('Code')).toBeInTheDocument();
     expect(document.body).toHaveTextContent(
-      `With ${NAME}, you become an admin only if you are in the group for admins that is set for Unlisted.`,
+      `With ${NAME}, you become an admin only if a group for admins is set for Unlisted and you are in it.`,
     );
     await press(BUTTON);
     expect(left).toEqual([AT_THE_SERVICE]);
@@ -291,6 +305,16 @@ describe('[oidc-login] coming back from the service', () => {
     expect(window.location.search).toBe('');
   });
 
+  it.each(['//', '//elsewhere.example.org/'])(
+    'has a page also where the path alone would lead elsewhere: %s',
+    async (path) => {
+      const { origin } = window.location;
+      await openApp(`${origin}${path}?service=denied`, signedOut());
+      expect(heading(`${NAME} did not let you in`)).toBeInTheDocument();
+      expect(window.location.href).toBe(`${origin}${path}`);
+    },
+  );
+
   it('leads back to the page that was asked for, and tells the other tabs', async () => {
     const pretend = signedOut();
     const before = await openApp(
@@ -322,6 +346,54 @@ describe('[oidc-login] coming back from the service', () => {
     await press(BUTTON);
     expect(left).toEqual([AT_THE_SERVICE]);
     expect(window.sessionStorage.getItem(PLACE)).toBe(`/people/${BEN}/set-up`);
+  });
+
+  it('forgets that page when somebody gives up at the service and opens the first page', async () => {
+    const pretend = signedOut();
+    const before = await openApp(`/people/${BEN}/set-up`, pretend);
+    await press(BUTTON);
+    before.unmount();
+    const { tabs } = await openApp('/', pretend);
+    expect(heading('Sign in')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/');
+    pretend.world.signedIn = true;
+    act(() => {
+      tabs.say('signed-in');
+    });
+    await settled();
+    expect(heading('6 things to do')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('forgets that page when somebody comes back and signs in another way', async () => {
+    const pretend = signedOut();
+    const before = await openApp(`/people/${BEN}/set-up`, pretend);
+    await press(BUTTON);
+    pretend.world.signedIn = true;
+    act(() => {
+      before.tabs.say('signed-in');
+    });
+    await settled();
+    expect(heading(/Ben Example/)).toBeInTheDocument();
+    expect(window.sessionStorage).toHaveLength(0);
+  });
+
+  it('leads back also when the server does not answer at first', async () => {
+    window.sessionStorage.setItem(PLACE, `/people/${BEN}/set-up`);
+    const pretend = new PretendServer();
+    pretend.behave({ kind: 'no-connection' }, 'whoIsSignedIn');
+    await openApp('/', pretend);
+    pretend.behave({ kind: 'works' }, 'whoIsSignedIn');
+    await press('Try again');
+    expect(window.location.pathname).toBe(`/people/${BEN}/set-up`);
+    expect(heading(/Ben Example/)).toBeInTheDocument();
+  });
+
+  it('tells the other tabs nothing after a refusal, when somebody is still signed in', async () => {
+    window.sessionStorage.setItem(PLACE, `/people/${BEN}/set-up`);
+    const { tabs } = await openApp('/?service=denied');
+    expect(heading(/Ben Example/)).toBeInTheDocument();
+    expect(tabs.told).toEqual([]);
   });
 
   it('leads a new admin to the check, whatever was asked for before', async () => {
@@ -368,6 +440,15 @@ describe('[oidc-login] coming back from the service', () => {
     await settled();
     // Somebody has changed their mind at the service, and can press again.
     expect(button(BUTTON)).toBeInTheDocument();
+  });
+
+  it('does not say again that it did not work when the browser brings the page back', async () => {
+    await openApp('/?service=denied', signedOut());
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    await settled();
+    expect(heading('Sign in')).toBeInTheDocument();
   });
 });
 

@@ -9,7 +9,7 @@ import {
 import { Server, type Fetch, type Sent } from '../server/send.js';
 import type { Failure } from '../ui/index.js';
 import type { OtherTabs } from './tabs.js';
-import { arriveFromService } from './way-back.js';
+import { arriveFromService, forgetPlace } from './way-back.js';
 
 /** Why the page to sign in is there. */
 export type WhyOut =
@@ -67,7 +67,7 @@ export function useWho({
   // As it was when the page was loaded. The address does not have it for long.
   const [outcome] = useState(() => outcomeOfService(window.location.search));
   const cameBack = useRef(outcome);
-  const wasAtService = useRef(false);
+  const goBack = useRef<() => void>(undefined);
   // The server tells of a change through this, and the question itself needs the server.
   const askAgain = useRef<() => void>(() => undefined);
   const [server] = useState(
@@ -89,9 +89,17 @@ export function useWho({
       const sent = await server.send(ROUTES.whoIsSignedIn, {}, given.signal);
       if (given.signal.aborted) return;
       const ended = cameBack.current;
+      const back = goBack.current;
+      const status = sent.ok ? 200 : sent.error?.statusCode;
+      // Without an answer it is still open whether the service has signed somebody in.
+      if (status === 200 || status === 401 || status === 403) goBack.current = undefined;
+      if (sent.ok) {
+        forgetPlace();
+        // Before the screens are there, which look at the address.
+        back?.();
+      }
       setWho((before) => next(before, sent, { hasJustSignedIn, cameBack: ended }));
-      if (sent.ok && wasAtService.current && ended === undefined) tabs.tell('signed-in');
-      wasAtService.current = false;
+      if (sent.ok && back !== undefined) tabs.tell('signed-in');
     },
     [server, tabs],
   );
@@ -100,6 +108,7 @@ export function useWho({
   const leave = useCallback(() => {
     asking.current?.abort();
     server.forget();
+    goBack.current = undefined;
     setWho({ state: 'out', why: 'left' });
     // Whoever signs in next does not begin at the page of somebody else.
     window.history.replaceState(null, '', '/');
@@ -111,7 +120,7 @@ export function useWho({
   }, [ask]);
 
   useEffect(() => {
-    wasAtService.current = arriveFromService() || wasAtService.current;
+    goBack.current = arriveFromService() ?? goBack.current;
     askAgain.current = () => void ask();
     void ask();
     const stopListening = tabs.listen((news) => {

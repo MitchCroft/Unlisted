@@ -48,6 +48,8 @@ describe('[auth-config] the guide for a sign-in service', () => {
     expect(service?.name).toBe('Our home');
     expect(service?.connection.redirectUri).toBe('https://unlisted.example.org/api/oidc/callback');
     expect(guide).toContain(service?.connection.redirectUri);
+    // Most services at home are at an address that the app refuses without this.
+    expect(service?.allowsPrivateAddress).toBe(true);
     expect(waysToSignIn.password).toBe(true);
     expect(load({ ...example, PASSWORD_SIGN_IN: 'false' }).waysToSignIn.password).toBe(false);
   });

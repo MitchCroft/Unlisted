@@ -81,7 +81,13 @@ describe('[oidc-admin] the page "Signing in" of an admin', () => {
       'a list of domains',
       { userGroup: undefined, allowedDomains: ['example.org', 'mail.example.org'] },
       true,
-      /Everybody whom Our home signs in with an address at example\.org or mail\.example\.org gets an account/,
+      /Everybody whom Our home signs in with a verified address at example\.org or mail\.example\.org gets an account/,
+    ],
+    [
+      'groups and a list of domains',
+      { allowedDomains: ['example.org'] },
+      true,
+      /Whoever is in unlisted-admins or unlisted-users with a verified address at example\.org gets an account/,
     ],
     [
       'no limit at all',

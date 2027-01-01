@@ -464,8 +464,8 @@
     background: var(--colour-rail);
   }
   /* Without room for all of it, the word goes to a second line, which is out of sight. The name of the person
-     goes to several lines first, and breaks inside a word only when nothing else is left to give way: 200px are
-     for the sign of the app and three icons. */
+     goes to several lines first, and breaks inside a word only when nothing else is left to give way: 248px are
+     for the sign of the app, and for the four icons of an admin with the space between them. */
   .ui-top > .ui-brand {
     flex-wrap: wrap;
     min-width: 22px;
@@ -476,7 +476,7 @@
     display: inline-flex;
     flex-shrink: 1000;
     min-width: auto;
-    max-width: calc(100vw - 200px);
+    max-width: calc(100vw - 248px);
     align-items: center;
     gap: 4px;
     min-height: 40px;
@@ -685,5 +685,15 @@
   }
   .ui-door .ui-title :is(h1, h2) {
     font-size: 1.625rem;
+  }
+}
+
+/* The narrowest phones have no space to spare between the icons, so that the last one stays in sight. */
+@media (max-width: 400px) {
+  .ui-frame > .ui-top {
+    gap: 0;
+  }
+  .ui-top-person {
+    max-width: calc(100vw - 208px);
   }
 }

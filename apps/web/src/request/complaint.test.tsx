@@ -70,10 +70,10 @@ describe('[dashboard] putting a complaint away', () => {
     expect(said()).toEqual(['Specimen Contacts is among the things to do again.']);
   });
 
-  it('says so too where nothing is left beside the overview', async () => {
+  it('stays beside the overview too, where nobody chose it and nothing is left to do', async () => {
     await openApp(OVERVIEW, onlyComplaint());
     await press(PUT_AWAY);
-    expect(inPane().queryByRole('button')).toBeNull();
+    expect(inPane().getByRole('button', { name: BRING_BACK })).toBeVisible();
     expect(said()).toEqual(['Specimen Contacts is put away. You find it under “Companies”.']);
   });
 

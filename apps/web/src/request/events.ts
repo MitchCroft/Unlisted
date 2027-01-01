@@ -35,7 +35,9 @@ export function happenedIn({ timeline, waiting }: RequestAnswer): readonly Happe
   return [
     ...timeline.flatMap((entry, at) => {
       const one = happened(entry);
-      return one === undefined ? [] : [{ key: `${String(at)} ${entry.kind}`, ...one }];
+      // A reply keeps its key when another one comes before it.
+      const key = entry.kind === 'reply' ? entry.reply.id : `${String(at)} ${entry.kind}`;
+      return one === undefined ? [] : [{ key, ...one }];
     }),
     ...waiting.map((letter, at) => ({
       key: `waits ${String(at)}`,
@@ -77,7 +79,13 @@ function happened(entry: TimelineEntry): Omit<Happened, 'key'> | undefined {
       return {
         at: entry.at,
         title: meaningOf(entry.reply.kind),
-        small: hasText(entry.reply) ? undefined : whyNoText(entry.reply),
+        small:
+          [
+            hasText(entry.reply) ? undefined : whyNoText(entry.reply),
+            entry.reply.mayBeTwice === true ? texts.mayBeTwice : undefined,
+          ]
+            .filter((words) => words !== undefined)
+            .join(' ') || undefined,
         sign: 'wrote',
         text: undefined,
         reply: entry.reply,

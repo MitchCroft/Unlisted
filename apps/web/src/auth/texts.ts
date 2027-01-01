@@ -74,7 +74,7 @@ export const texts = {
   haveCode: 'I have the code from the log',
   backToSignIn: 'Back to signing in',
   adminByService: (service: string) =>
-    `With ${service}, you become an admin only if you are in the group for admins that is set for Unlisted.`,
+    `With ${service}, you become an admin only if a group for admins is set for Unlisted and you are in it.`,
 
   // Back from it, and not signed in
   again: 'Signing in was not finished',
