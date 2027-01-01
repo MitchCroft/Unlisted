@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { createElement, useState } from 'react';
 import {
   ROUTES,
   MAIL_PRESETS,
@@ -18,6 +18,7 @@ import type { Sent } from '../../server/send.js';
 import { useLookAgain } from '../../server/use-look-again.js';
 import { useAnswer, useSaving, useServer, type Loaded } from '../../server/use-server.js';
 import type { Failure, FieldError } from '../../ui/index.js';
+import { NotUsable } from './not-usable.js';
 import {
   hasServers,
   isSameMailbox,
@@ -186,7 +187,7 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
     if (why.what === 'server' && error?.reason === 'mail-server-unusable') {
       const name = `${error.details.server}.host` as const;
       if (typed.provider === 'custom' && isOpen && isMailField(name)) {
-        setErrors({ [name]: { sentence: texts.notUsable, code: 'MAILBOX-10' } });
+        setErrors({ [name]: { sentence: createElement(NotUsable), code: 'MAILBOX-10' } });
         setRefusals((before) => before + 1);
         return undefined;
       }

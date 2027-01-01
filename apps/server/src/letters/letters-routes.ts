@@ -8,19 +8,12 @@ import {
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { askToWait } from '../http/ask-to-wait.js';
 import { addRoute, refuse, withStatus } from '../http/shared-route.js';
-import type { HoldOf } from '../requests/request-answers.js';
-import type { LetterAnswers, WentSoFar } from './letter-answers.js';
+import type { LetterAnswers, LettersFromJobs } from './letter-answers.js';
 import type { DecisionRefusal, LetterDecisions, Started } from './letter-decisions.js';
 
 export interface LettersRoutesDependencies {
   readonly letterAnswers: LetterAnswers;
   readonly letterDecisions: LetterDecisions;
-}
-
-/** Both come from the jobs. */
-export interface LettersFromJobs {
-  readonly holdOf: HoldOf;
-  readonly wentSoFar: WentSoFar;
 }
 
 /**
@@ -30,14 +23,14 @@ export interface LettersFromJobs {
 export function installLettersRoutes(
   app: FastifyInstance,
   { letterAnswers, letterDecisions }: LettersRoutesDependencies,
-  { holdOf, wentSoFar }: LettersFromJobs,
+  fromJobs: LettersFromJobs,
 ): void {
   addRoute(app, ROUTES.letters, async ({ actor, personId, reply }) =>
-    answer(reply, await letterAnswers.letters(actor, personId, holdOf)),
+    answer(reply, await letterAnswers.letters(actor, personId, fromJobs.holdOf)),
   );
 
   addRoute(app, ROUTES.sending, async ({ actor, personId, reply }) =>
-    answer(reply, await letterAnswers.sending(actor, personId, wentSoFar)),
+    answer(reply, await letterAnswers.sending(actor, personId, fromJobs)),
   );
 
   addRoute(app, ROUTES.sentLetters, async ({ actor, personId, query, reply }) =>
@@ -56,7 +49,7 @@ export function installLettersRoutes(
       sendAllTheSame: sendAllTheSame ?? false,
     });
     if (!result.ok) return refuseDecision(reply, result);
-    const now = await letterAnswers.sending(actor, personId, wentSoFar);
+    const now = await letterAnswers.sending(actor, personId, fromJobs);
     return answer(
       reply,
       now.ok && result.startedBefore ? { ok: true, answer: { ...now.answer, ...BEFORE } } : now,
@@ -68,7 +61,7 @@ export function installLettersRoutes(
     const about = { sendId, said, letters: letters.map(asLetterId) };
     const result = await letterDecisions.answer(actor, personId, about);
     if (!result.ok) return refuseDecision(reply, result);
-    return answer(reply, await letterAnswers.sending(actor, personId, wentSoFar));
+    return answer(reply, await letterAnswers.sending(actor, personId, fromJobs));
   });
 
   addRoute(app, ROUTES.setAsideLetters, async ({ actor, personId, body, reply }) =>

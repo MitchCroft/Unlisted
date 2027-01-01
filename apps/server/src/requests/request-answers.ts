@@ -135,6 +135,10 @@ export class RequestAnswers {
       hold,
       damaged,
       damagedReplies,
+      // What cannot be read may have gone.
+      canFindReplies:
+        (damaged > 0 || lines.some(({ sentAt }) => sentAt !== undefined)) &&
+        (await this.parts.mailboxes.listMailConnections(personId)).length > 0,
     } as const;
     return { ok: true, answer };
   }

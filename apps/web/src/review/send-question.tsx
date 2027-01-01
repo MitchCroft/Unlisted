@@ -71,7 +71,7 @@ export function SendQuestion(props: {
                   name: texts.whoLearns,
                   value: (
                     <>
-                      <b>{texts.firstTime(firstTime)}</b> {texts.firstTimeMore}
+                      <b>{texts.firstTime(firstTime)}</b> {texts.firstTimeMore(firstTime)}
                       <span>
                         <mark>{details.name}</mark> <mark>{details.email}</mark>{' '}
                         <mark>{placeOf(details)}</mark>

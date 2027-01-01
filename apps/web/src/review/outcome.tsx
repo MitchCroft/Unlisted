@@ -62,7 +62,7 @@ export function OutcomeList(props: {
 }): ReactElement {
   const { personId, ended, isOther, open, now } = props;
   const narrow = useNarrow();
-  const { elsewhere, title } = endingOf(ended);
+  const { elsewhere, later, title } = endingOf(ended);
   const counted = onlyCounted(ended);
   const isCounted = new Set(counted.map(partOf));
   const groups: Readonly<Record<keyof typeof texts.group, readonly NamedLetter[]>> = {
@@ -97,7 +97,11 @@ export function OutcomeList(props: {
         return letters.length === 0 ? null : (
           <RowGroup
             key={name}
-            title={texts.group[name]}
+            title={
+              name === 'stillWait' && later === letters.length
+                ? texts.groupAnotherDay
+                : texts.group[name]
+            }
             icon={icon}
             indent={false}
             count={letters.length}
@@ -283,7 +287,9 @@ export function OutcomePane(props: {
         <Card title={texts.restWaits(ended.stillWait.length, false)}>
           <p>
             {stopped === undefined
-              ? texts.restNoTurn
+              ? ending.later === ended.stillWait.length
+                ? texts.restAnotherDay
+                : texts.restNoTurn
               : saysItself
                 ? texts.restLater
                 : texts.restText}
