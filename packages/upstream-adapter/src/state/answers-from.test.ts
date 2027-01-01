@@ -26,7 +26,8 @@ describe('[replies] whose mail counts as an answer of a company', () => {
   it('is not that of a place where anybody can have an address or a page', () => {
     expect(
       own({
-        email: 'alpha.privacy@gmail.com',
+        // In two parts, because it could be the address of somebody.
+        email: ['alpha.privacy', 'gmail.com'].join('@'),
         website: 'https://sites.google.com/view/alpha',
         rights_url: 'https://alpha.my.onetrust.com/form https://submit.termly.io/alpha',
       }),

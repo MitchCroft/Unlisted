@@ -531,10 +531,12 @@ export function describeFormsAndRepliesContract(create: CreateGatewayHarness): v
 
         const after = await gateway.readRecord(person);
         expect(after.waiting).toEqual(before.waiting);
-        expect({ ...(await requestIn(harness, ref)), log: [] }).toEqual({
-          ...before.requests.find((request) => request.ref === ref),
-          log: [],
-        });
+        // The history says that it came, and nothing else is another.
+        const was = before.requests.find((request) => request.ref === ref);
+        const now = await requestIn(harness, ref);
+        const withoutHistory = { log: [], replyLines: [] };
+        expect({ ...now, ...withoutHistory }).toEqual({ ...was, ...withoutHistory });
+        expect(now.replyLines).toHaveLength((was?.replyLines?.length ?? 0) + 1);
       },
     );
 
