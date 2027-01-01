@@ -137,7 +137,7 @@ export function TextsKeptFor(props: {
               />
             ),
           },
-          { value: 'until-deleted', label: texts.untilDeleted, small: texts.untilDeletedSmall },
+          { value: 'until-deleted', label: texts.untilIDelete, small: texts.untilIDeleteSmall },
         ]}
         onChange={(chosen) => {
           if (chosen === '' || saving) return;

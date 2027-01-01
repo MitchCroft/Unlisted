@@ -207,20 +207,20 @@ export const texts = {
   howLong: 'How long',
   chooseTime: 'Choose a time',
   asBefore: (keptFor: KeptFor) =>
-    keptFor === 'until-deleted'
+    typeof keptFor !== 'number'
       ? 'Until you choose one, they are kept until you delete them, as before.'
       : `Until you choose one, they are kept for ${time(keptFor)}, as before.`,
-  untilDeleted: 'Until I delete them',
-  untilDeletedSmall: 'They go when you choose that no text is kept.',
+  untilIDelete: 'Until I delete them',
+  untilIDeleteSmall: 'They go when you choose that no text is kept.',
   whatStays:
     'Your letters to the companies stay, and so does the fact that they answered. Attachments are never kept.',
   timeForHelper: (keptFor: KeptFor) =>
-    keptFor === 'until-deleted'
+    typeof keptFor !== 'number'
       ? 'The texts are kept until the owner of these requests deletes them.'
       : `The texts are kept for ${time(keptFor)}.`,
   timeDamagedText: 'No text goes until the owner of these requests chooses again.',
   savedTime: (keptFor: KeptFor, before: KeptFor | undefined) =>
-    keptFor === 'until-deleted'
+    typeof keptFor !== 'number'
       ? 'Saved. All texts that are still there stay until you delete them.'
       : typeof before === 'number' && keptFor > before
         ? `Saved. All texts that are still there are kept for ${time(keptFor)}.`
