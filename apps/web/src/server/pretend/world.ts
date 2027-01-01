@@ -24,6 +24,8 @@ import type {
   Sending,
   SendingEnded,
   SentLine,
+  SignInMethod,
+  SignInSettingsAnswer,
   StartCheckPoint,
   StatusView,
   WaitingLetterAnswer,
@@ -560,7 +562,15 @@ export const pointsWith = (wrong: Checked): readonly StartCheckPoint[] =>
 export class World {
   signedIn = true;
   needsFirstAdmin = false;
+  /** Undefined for the same as `needsFirstAdmin`. */
+  takesCode: boolean | undefined;
   takesPasswords = true;
+  /** The sign-in service, with what its button calls it. */
+  service: { readonly name?: string } | undefined;
+  /** How whoever is signed in did it. */
+  signedInWith: SignInMethod = 'local';
+  /** For the page of the admins. */
+  signInSettings: SignInSettingsAnswer = { takesPasswords: true };
   needsHttps = false;
   accountId = 'account-1';
   displayName = 'Zoe';

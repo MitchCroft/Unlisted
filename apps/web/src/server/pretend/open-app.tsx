@@ -17,6 +17,8 @@ export interface OpenedApp {
   readonly asked: readonly Asked[];
   /** Only what changes something. */
   readonly changes: () => readonly Asked[];
+  /** Where the page has sent the browser, outside of the app. */
+  readonly left: readonly string[];
   readonly unmount: () => void;
 }
 
@@ -28,10 +30,14 @@ export interface OpenedApp {
 export async function openApp(address: string, pretend = new PretendServer()): Promise<OpenedApp> {
   const asked: Asked[] = [];
   const tabs = new PretendTabs();
+  const left: string[] = [];
   window.history.replaceState(null, '', address);
   const { unmount } = render(
     <App
       tabs={tabs}
+      leaveTo={(elsewhere) => {
+        left.push(elsewhere);
+      }}
       fetch={(url, init) => {
         const body: unknown = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
         asked.push({ method: init.method ?? 'GET', url, body });
@@ -45,6 +51,7 @@ export async function openApp(address: string, pretend = new PretendServer()): P
     tabs,
     asked,
     changes: () => asked.filter(({ method }) => method !== 'GET'),
+    left,
     unmount,
   };
 }

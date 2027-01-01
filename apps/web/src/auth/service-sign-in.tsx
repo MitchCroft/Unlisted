@@ -1,0 +1,67 @@
+import { useState, type ReactElement } from 'react';
+import { ROUTES } from '@unlisted/core';
+import { useSaving, useServer } from '../server/use-server.js';
+import { Button, Buttons, Note, WithCode } from '../ui/index.js';
+import { useLeaveTo } from './leave-to.js';
+import { Refusal, type No } from './refusal.js';
+import { texts } from './texts.js';
+import { keepPlace } from './way-back.js';
+
+/** The button that leads to the sign-in service. Why it did not work stands right above it. */
+export function ServiceSignIn(props: {
+  /** What whoever runs the app calls the service. */
+  readonly name: string | undefined;
+  readonly look: 'main' | 'plain';
+  /** In place of the usual words. */
+  readonly label: string | undefined;
+  /** There is no service any more. */
+  readonly onGone: () => Promise<void>;
+}): ReactElement {
+  const { name, look, label, onGone } = props;
+  const server = useServer();
+  const leaveTo = useLeaveTo();
+  const { save, saving } = useSaving();
+  const [no, setNo] = useState<No>();
+  const service = texts.theService(name);
+
+  const begin = () => {
+    save(async () => {
+      setNo(undefined);
+      const sent = await server.send(ROUTES.beginAtService, {});
+      if (sent.ok) {
+        keepPlace();
+        leaveTo(sent.answer.goTo);
+        // The page is about to go. Another press would begin a second login, which ends the first.
+        return new Promise(() => undefined);
+      }
+      if (sent.error?.reason === 'no-service') await onGone();
+      else setNo(sent);
+      return undefined;
+    });
+  };
+
+  return (
+    <>
+      {no === undefined ? null : <WhyNot no={no} service={service} />}
+      <Buttons>
+        <Button icon="key" look={look} size="big" wide onClick={begin}>
+          {saving ? texts.goingTo(service) : (label ?? texts.signInWith(name))}
+        </Button>
+      </Buttons>
+    </>
+  );
+}
+
+function WhyNot({ no, service }: { readonly no: No; readonly service: string }): ReactElement {
+  const { reason, problemCode } = no.error ?? {};
+  if (reason !== 'service-not-ready') return <Refusal no={no} signingIn={false} />;
+  const title = texts.notReady(service);
+  return (
+    <Note
+      kind="error"
+      title={problemCode === undefined ? title : <WithCode sentence={title} code={problemCode} />}
+    >
+      <p>{texts.notReadyText}</p>
+    </Note>
+  );
+}

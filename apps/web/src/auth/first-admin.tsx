@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 import {
   LONGEST_SETUP_CODE,
   ROUTES,
@@ -23,6 +23,10 @@ type Errors = Readonly<Partial<Record<AccountField, string>>>;
  * together with the account, so a wrong one shows at the end, and leads back to the first step.
  */
 export function FirstAdmin(props: {
+  /** Another way to become the first admin, below the code. */
+  readonly otherWay: ReactNode;
+  /** For whoever can also just sign in. */
+  readonly onBack: (() => void) | undefined;
   readonly onSignedIn: (email: string) => Promise<void>;
   /** The account is there, and signing in did not work. */
   readonly onMade: (email: string) => Promise<void>;
@@ -120,8 +124,14 @@ export function FirstAdmin(props: {
             <Button type="submit" look="main" size="big">
               {texts.goOn}
             </Button>
+            {props.onBack === undefined ? null : (
+              <Button look="link" onClick={props.onBack}>
+                {texts.backToSignIn}
+              </Button>
+            )}
           </Buttons>
         </form>
+        {props.otherWay}
       </DoorPage>
     );
   }

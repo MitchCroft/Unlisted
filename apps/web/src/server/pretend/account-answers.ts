@@ -4,11 +4,12 @@ import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
 import { pointsWith, type World } from './world.js';
 
-const who = ({ accountId, displayName, role }: World): WhoIsSignedIn => ({
+const who = ({ accountId, displayName, role, signedInWith }: World): WhoIsSignedIn => ({
   id: accountId,
   displayName,
   email: 'zoe@example.org',
   role,
+  signedInWith,
 });
 
 function changeMessage(world: World, id: string, isRead: boolean): MessageAnswer {
@@ -24,6 +25,9 @@ function channel(world: World, id: string): ChannelAnswer {
   if (found === undefined) throw new Refused(404);
   return found;
 }
+
+/** Where the button of the sign-in service leads. */
+export const AT_THE_SERVICE = 'https://auth.example.org/login?state=made-up';
 
 /** The password and the code that are always wrong here. Every other one is right. */
 export const WRONG = 'wrong';
@@ -100,9 +104,9 @@ export const accountAnswers: Answers<
 
   door: ({ world }) => ({
     needsFirstAdmin: world.needsFirstAdmin,
-    // All admins of this one have a password.
-    takesCode: world.needsFirstAdmin,
+    takesCode: world.takesCode ?? world.needsFirstAdmin,
     takesPasswords: world.takesPasswords,
+    service: world.service,
     needsHttps: world.needsHttps,
   }),
 
@@ -111,7 +115,7 @@ export const accountAnswers: Answers<
   signIn: ({ world, asks: { body } }) => {
     if (!world.takesPasswords) throw refuse('passwords-off', 403);
     if (body.password === WRONG) throw refuse('wrong-login', 401);
-    world.signedIn = true;
+    Object.assign(world, { signedIn: true, signedInWith: 'local' });
     return who(world);
   },
 
@@ -128,11 +132,11 @@ export const accountAnswers: Answers<
     return undefined;
   },
 
-  // There is no sign-in service here until the pages for it are (#176).
-  beginAtService: () => {
-    throw refuse('no-service');
+  beginAtService: ({ world }) => {
+    if (world.service === undefined) throw refuse('no-service');
+    return { goTo: AT_THE_SERVICE };
   },
-  signInSettings: ({ world }) => ({ takesPasswords: world.takesPasswords }),
+  signInSettings: ({ world }) => world.signInSettings,
 
   messages: ({ world, asks: { query } }) => {
     const [newest] = world.messages;

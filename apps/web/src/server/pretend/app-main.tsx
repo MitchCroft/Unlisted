@@ -30,6 +30,9 @@ import {
  * The whole app with the pretend server, for developers: `/pretend-app.html`. In the address,
  * `at` is the page to begin with, `new` begins without any people, and `slow` waits for each answer.
  * `out` begins signed out, and `first` before there is an admin. Any password and code but "wrong" is right.
+ * `with=Our home` has a sign-in service of that name, and `with` one without a name. `only` has no passwords, and
+ * `code` takes the code although there is an admin. Its button signs somebody in at once. `at=/?service=denied`
+ * comes back from it, with one of the words in `SERVICE_OUTCOMES`, and `away` has a service that is not there.
  * `companies=900` gives Zoe so many, none of them with `companies=0`. `work` is `running`, `held`, or a
  * reason why nothing goes on, such as `no-mailbox`. `on-hold` is the reason on the page of the admins, such as
  * `cut-off`, or several with commas between, each of another person.
@@ -56,6 +59,15 @@ const pretend = new PretendServer();
 if (asked.has('new')) pretend.world.people.clear();
 if (asked.has('out')) pretend.world.signedIn = false;
 if (asked.has('first')) Object.assign(pretend.world, { signedIn: false, needsFirstAdmin: true });
+const service = asked.get('with');
+if (service !== null) pretend.world.service = service === '' ? {} : { name: service };
+if (asked.has('only')) pretend.world.takesPasswords = false;
+if (asked.has('code')) pretend.world.takesCode = true;
+if (asked.has('away')) {
+  const away = { reason: 'service-not-ready', details: {}, problemCode: 'APP-01' };
+  const body = { statusCode: 503, error: 'Error', message: 'No', ...away };
+  pretend.behave({ kind: 'answers', status: 503, body }, 'beginAtService');
+}
 if (asked.has('slow')) pretend.behave({ kind: 'slow', ms: 1500 });
 const companies = asked.get('companies');
 const zoe = pretend.world.people.get(ZOE);
@@ -206,12 +218,25 @@ window.history.replaceState(null, '', asked.get('at') ?? '/');
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('Missing #root element');
-createRoot(root).render(
-  <StrictMode>
-    {/* It tells the tabs of the real app nothing, and hears nothing from them. */}
-    <App fetch={pretend.fetch} tabs={NO_OTHER_TABS} />
-  </StrictMode>,
-);
+const drawn = createRoot(root);
+const draw = (time: number): void => {
+  drawn.render(
+    <StrictMode>
+      {/* It tells the tabs of the real app nothing, and hears nothing from them. */}
+      <App
+        key={time}
+        fetch={pretend.fetch}
+        tabs={NO_OTHER_TABS}
+        leaveTo={() => {
+          // There is no page of a service here, so this is already the way back.
+          Object.assign(pretend.world, { signedIn: true, signedInWith: 'service' });
+          draw(time + 1);
+        }}
+      />
+    </StrictMode>,
+  );
+};
+draw(0);
 
 function workLike(work: string, isFirst: boolean): NonNullable<PersonWorld['work']> {
   if (work === 'running') {

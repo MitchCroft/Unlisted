@@ -1,16 +1,25 @@
 import { useState, type ReactElement } from 'react';
-import { ROUTES, isSameMachine, type Door as AboutTheDoor } from '@unlisted/core';
+import {
+  ROUTES,
+  isSameMachine,
+  type Door as AboutTheDoor,
+  type ServiceOutcome,
+} from '@unlisted/core';
 import { useAnswer, type Again } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
-import { DoorFrame, Note } from '../ui/index.js';
+import { Button, DoorFrame, Note, Or } from '../ui/index.js';
+import { CameBack } from './came-back.js';
 import { DoorPage } from './door-page.js';
 import { FirstAdmin } from './first-admin.js';
+import { ServiceSignIn } from './service-sign-in.js';
 import { SignIn } from './sign-in.js';
 import { texts } from './texts.js';
 import type { WhyOut } from './use-who.js';
 
 interface DoorProps {
   readonly why: WhyOut;
+  /** How a sign-in through the service ended that did not work. */
+  readonly cameBack: ServiceOutcome | undefined;
   readonly onSignedIn: () => Promise<void>;
 }
 
@@ -32,40 +41,109 @@ export function Door(props: DoorProps): ReactElement {
   );
 }
 
+/** What happened here, since the page was loaded. */
+interface Since {
+  readonly why: 'made' | 'taken' | 'off' | 'gone';
+  readonly email?: string;
+}
+
 function OpenDoor(
   props: DoorProps & { readonly door: AboutTheDoor; readonly askAgain: Again },
 ): ReactElement {
   const { door, askAgain, why, onSignedIn } = props;
-  const [first, setFirst] = useState<{ readonly why: 'made' | 'taken'; readonly email?: string }>();
+  const { service, takesPasswords } = door;
+  const [since, setSince] = useState<Since>();
+  const [cameBack, setCameBack] = useState(props.cameBack);
+  const [hasCode, setHasCode] = useState(false);
 
   if (door.needsHttps && window.location.protocol === 'http:') {
     const { origin, hostname } = window.location;
     // What goes to this computer itself is in no network. The server takes no password there all the same.
-    const [title, lead] = isSameMachine(hostname.replace(/^\[|\]$/g, ''))
-      ? [texts.elsewhere, texts.needsHttpsText(origin)]
-      : [texts.notSafe, texts.notSafeText(origin)];
+    const isHere = isSameMachine(hostname.replace(/^\[|\]$/g, ''));
+    const [title, lead] = takesPasswords
+      ? isHere
+        ? [texts.elsewhere, texts.needsHttpsText(origin)]
+        : [texts.notSafe, texts.notSafeText(origin)]
+      : isHere
+        ? [texts.elsewhere, texts.needsHttpsForServiceText(origin)]
+        : [texts.notSafeForService, texts.notSafeForServiceText(origin)];
     return (
       <DoorPage title={title} lead={lead}>
         <p>{texts.notSafeAsk}</p>
       </DoorPage>
     );
   }
-  if (!door.takesPasswords) return <DoorPage title={texts.off} lead={texts.offText} />;
+  if (!takesPasswords && service === undefined) {
+    return <DoorPage title={texts.off} lead={texts.offText} />;
+  }
+
+  const byService = (look: 'main' | 'plain', label?: string) =>
+    service === undefined ? null : (
+      <ServiceSignIn
+        name={service.name}
+        look={look}
+        label={label}
+        onGone={async () => {
+          setCameBack(undefined);
+          setSince({ why: 'gone' });
+          await askAgain();
+        }}
+      />
+    );
+  if (cameBack !== undefined && service !== undefined) {
+    return (
+      <CameBack
+        outcome={cameBack}
+        door={door}
+        byService={byService}
+        onAnotherWay={() => {
+          setCameBack(undefined);
+        }}
+      />
+    );
+  }
+
+  const note = <Why why={why === 'not-kept' ? why : (since?.why ?? why)} service={service} />;
+  if (!takesPasswords) {
+    return (
+      <DoorPage title={texts.signIn} lead={texts.useAccount(service?.name)}>
+        {note}
+        {byService('main')}
+      </DoorPage>
+    );
+  }
   // What happened here counts also when the server cannot be asked again.
-  if (door.needsFirstAdmin && first === undefined) {
+  const isMade = since?.why === 'made' || since?.why === 'taken';
+  if ((door.needsFirstAdmin || (door.takesCode && hasCode)) && !isMade) {
     return (
       <FirstAdmin
+        otherWay={
+          door.needsFirstAdmin && service !== undefined ? (
+            <>
+              <Or>{texts.or}</Or>
+              {byService('plain')}
+              <p className="ui-below">{texts.adminByService(texts.theService(service.name))}</p>
+            </>
+          ) : undefined
+        }
+        onBack={
+          door.needsFirstAdmin
+            ? undefined
+            : () => {
+                setHasCode(false);
+              }
+        }
         onSignedIn={async (email) => {
           await onSignedIn();
           // Still here if the browser has kept nothing. The account is there, whatever `door` said before.
-          setFirst({ why: 'made', email });
+          setSince({ why: 'made', email });
         }}
         onMade={async (email) => {
-          setFirst({ why: 'made', email });
+          setSince({ why: 'made', email });
           await askAgain();
         }}
         onTaken={async () => {
-          setFirst({ why: 'taken' });
+          setSince({ why: 'taken' });
           await askAgain();
         }}
       />
@@ -73,11 +151,31 @@ function OpenDoor(
   }
   return (
     <SignIn
-      why={<Why why={why === 'not-kept' ? why : (first?.why ?? why)} />}
-      email={first?.email}
+      why={note}
+      email={since?.email}
       onSignedIn={onSignedIn}
-      onChanged={askAgain}
-    />
+      onOff={async () => {
+        setSince({ why: 'off' });
+        await askAgain();
+      }}
+    >
+      {service === undefined ? null : (
+        <>
+          <Or>{texts.or}</Or>
+          {byService('plain')}
+        </>
+      )}
+      {door.takesCode ? (
+        <Button
+          look="link"
+          onClick={() => {
+            setHasCode(true);
+          }}
+        >
+          {texts.haveCode}
+        </Button>
+      ) : null}
+    </SignIn>
   );
 }
 
@@ -87,14 +185,22 @@ const NOTES = {
   'not-kept': { kind: 'warning', title: texts.notKept, text: texts.notKeptText },
   made: { kind: 'done', title: texts.made, text: texts.madeText },
   taken: { kind: 'stopped', title: texts.taken, text: texts.takenText },
+  off: { kind: 'stopped', title: texts.off, text: texts.offText },
+  gone: { kind: 'stopped', title: texts.serviceGone, text: texts.serviceGoneText },
 } as const;
 
-function Why({ why }: { readonly why: WhyOut | 'made' | 'taken' }): ReactElement | null {
+function Why(props: {
+  readonly why: WhyOut | Since['why'];
+  readonly service: AboutTheDoor['service'];
+}): ReactElement | null {
+  const { why, service } = props;
   if (why === 'not-yet') return null;
   const { kind, title, text } = NOTES[why];
+  const name = service && texts.theService(service.name);
   return (
     <Note kind={kind} title={title}>
-      <p>{text}</p>
+      <p>{why === 'off' && name !== undefined ? texts.offUseService(name) : text}</p>
+      {why === 'left' && name !== undefined ? <p>{texts.leftAtService(name)}</p> : null}
     </Note>
   );
 }

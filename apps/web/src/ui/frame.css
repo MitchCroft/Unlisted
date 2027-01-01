@@ -421,6 +421,19 @@
 .ui-door .ui-buttons {
   margin-block: 18px;
 }
+.ui-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block: 20px;
+  color: var(--colour-text-quiet);
+}
+.ui-or::before,
+.ui-or::after {
+  flex: 1;
+  border-top: 1px solid var(--colour-rule);
+  content: '';
+}
 
 @media (max-width: 1080px) {
   .ui-frame {

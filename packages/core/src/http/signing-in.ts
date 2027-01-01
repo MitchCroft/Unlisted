@@ -1,4 +1,5 @@
 import type { AccountRole } from '../ports/access-repository.js';
+import type { SignInMethod } from '../ports/auth-provider.js';
 
 /**
  * What the browser and the server say to each other about signing in. What is typed goes only one way: no
@@ -54,6 +55,8 @@ export interface WhoIsSignedIn {
   readonly displayName: string;
   readonly email: string;
   readonly role: AccountRole;
+  /** How this session began. An account that the service made has no password that anybody could change. */
+  readonly signedInWith: SignInMethod;
 }
 
 /** Where the page has to send the browser. It is at the sign-in service, and for this browser only. */

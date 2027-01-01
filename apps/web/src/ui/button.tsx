@@ -58,6 +58,11 @@ export function Button({
   );
 }
 
+/** Between two ways to do the same, each with a button of its own. */
+export function Or({ children }: { readonly children: string }): ReactElement {
+  return <p className="ui-or">{children}</p>;
+}
+
 /** Several buttons beside each other, which wrap on a phone. */
 export function Buttons({ children }: { readonly children: ReactNode }): ReactElement {
   return <div className="ui-buttons">{children}</div>;

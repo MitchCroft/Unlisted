@@ -1,8 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ROUTES, type ErrorAnswer, type WhoIsSignedIn } from '@unlisted/core';
+import {
+  ROUTES,
+  outcomeOfService,
+  type ErrorAnswer,
+  type ServiceOutcome,
+  type WhoIsSignedIn,
+} from '@unlisted/core';
 import { Server, type Fetch, type Sent } from '../server/send.js';
 import type { Failure } from '../ui/index.js';
 import type { OtherTabs } from './tabs.js';
+import { arriveFromService } from './way-back.js';
 
 /** Why the page to sign in is there. */
 export type WhyOut =
@@ -23,7 +30,12 @@ export type Who =
       readonly error: ErrorAnswer | undefined;
     }
   | { readonly state: 'in'; readonly who: WhoIsSignedIn }
-  | { readonly state: 'out'; readonly why: WhyOut }
+  | {
+      readonly state: 'out';
+      readonly why: WhyOut;
+      /** They come from the sign-in service, and it did not work. */
+      readonly cameBack?: ServiceOutcome | undefined;
+    }
   /** The server knows who it is, and they may not use the app. */
   | { readonly state: 'no-access' };
 
@@ -52,6 +64,10 @@ export function useWho({
 }): UseWho {
   const [who, setWho] = useState<Who>({ state: 'asking' });
   const asking = useRef<AbortController>(undefined);
+  // As it was when the page was loaded. The address does not have it for long.
+  const [outcome] = useState(() => outcomeOfService(window.location.search));
+  const cameBack = useRef(outcome);
+  const wasAtService = useRef(false);
   // The server tells of a change through this, and the question itself needs the server.
   const askAgain = useRef<() => void>(() => undefined);
   const [server] = useState(
@@ -71,9 +87,13 @@ export function useWho({
       const given = new AbortController();
       asking.current = given;
       const sent = await server.send(ROUTES.whoIsSignedIn, {}, given.signal);
-      if (!given.signal.aborted) setWho((before) => next(before, sent, hasJustSignedIn));
+      if (given.signal.aborted) return;
+      const ended = cameBack.current;
+      setWho((before) => next(before, sent, { hasJustSignedIn, cameBack: ended }));
+      if (sent.ok && wasAtService.current && ended === undefined) tabs.tell('signed-in');
+      wasAtService.current = false;
     },
-    [server],
+    [server, tabs],
   );
 
   /** At once, without asking: an answer that is on its way must not bring anything back. */
@@ -91,6 +111,7 @@ export function useWho({
   }, [ask]);
 
   useEffect(() => {
+    wasAtService.current = arriveFromService() || wasAtService.current;
     askAgain.current = () => void ask();
     void ask();
     const stopListening = tabs.listen((news) => {
@@ -99,7 +120,9 @@ export function useWho({
     });
     // A page that the browser has kept in its memory comes back as it was, whatever has happened since.
     const comeBack = ({ persisted }: PageTransitionEvent) => {
-      if (persisted) startAgain();
+      if (!persisted) return;
+      cameBack.current = undefined;
+      startAgain();
     };
     window.addEventListener('pageshow', comeBack);
     return () => {
@@ -121,13 +144,22 @@ export function useWho({
   return { server, who, startAgain, signedIn, signedOut };
 }
 
-function next(before: Who, sent: Sent<WhoIsSignedIn>, hasJustSignedIn: boolean): Who {
+function next(
+  before: Who,
+  sent: Sent<WhoIsSignedIn>,
+  {
+    hasJustSignedIn,
+    cameBack,
+  }: { readonly hasJustSignedIn: boolean; readonly cameBack: ServiceOutcome | undefined },
+): Who {
   if (sent.ok) return { state: 'in', who: sent.answer };
   const { failure, error } = sent;
   if (error?.statusCode === 401) {
     if (hasJustSignedIn) return { state: 'out', why: 'not-kept' };
     if (before.state === 'out') return before;
-    return { state: 'out', why: before.state === 'in' ? 'ended' : 'not-yet' };
+    return before.state === 'in'
+      ? { state: 'out', why: 'ended' }
+      : { state: 'out', why: 'not-yet', cameBack };
   }
   if (error?.statusCode === 403) return { state: 'no-access' };
   // Without an answer nobody knows whether anything has changed.

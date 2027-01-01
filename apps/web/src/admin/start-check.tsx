@@ -22,7 +22,8 @@ import { texts } from './start-check-texts.js';
 
 /** The last step of the first start: whether the settings are right. Only an admin can see it. */
 export function StartCheck(): ReactElement {
-  const isAdmin = useAccount().who.role === 'admin';
+  const { role, signedInWith } = useAccount().who;
+  const isAdmin = role === 'admin';
   // The server refuses everybody else as well.
   const loaded = useAnswer(
     ROUTES.startCheck,
@@ -33,7 +34,14 @@ export function StartCheck(): ReactElement {
   const answer = loaded.state === 'there' ? loaded.answer : undefined;
   const [title, lead] = answer === undefined ? [texts.tab, texts.looking] : saysOf(answer);
   return (
-    <DoorFrame aside={<DoorSteps name={firstStart} steps={steps} current={steps.length - 1} />}>
+    <DoorFrame
+      // Whoever came through the sign-in service has entered no code.
+      aside={
+        signedInWith === 'local' ? (
+          <DoorSteps name={firstStart} steps={steps} current={steps.length - 1} />
+        ) : undefined
+      }
+    >
       <PageTitle lead={loaded.state === 'failed' ? undefined : lead}>{title}</PageTitle>
       <WhenLoaded from={loaded} what={texts.what}>
         {(found) =>

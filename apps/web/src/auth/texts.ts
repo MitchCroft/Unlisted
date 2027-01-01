@@ -1,3 +1,6 @@
+/** At the beginning of a sentence. */
+const upper = (words: string): string => words.replace(/^the /, 'The ');
+
 /** What the pages before the app say, and the one about one's own account. */
 export const texts = {
   tabTitle: (page: string) => `${page} - Unlisted`,
@@ -34,19 +37,73 @@ export const texts = {
   someMinutes: 'a few minutes',
   elsewhere: 'Signing in does not work at this address',
   elsewhereText: (address: string) =>
-    `You are at ${address}. Unlisted takes a password only at the address that was set for it. Open that one. If it looks the same to you, ask your admin and give them the code.`,
+    `You are at ${address}. Nobody can sign in there, only at the address that was set for Unlisted. Open that one. If it looks the same to you, ask your admin and give them the code.`,
   loadAgain: 'Unlisted could not tell that this came from its own page',
   loadAgainText: 'Load this page again, and try once more.',
 
   // Pages that take no password
   off: 'Signing in with a password is switched off',
   offText: 'Ask your admin how to sign in here.',
+  offUseService: (service: string) => `Sign in with ${service}.`,
   notSafe: 'This address is not safe for a password',
   notSafeText: (address: string) =>
     `You are at ${address}, without encryption, so others in the network could read what you type. Open Unlisted at its own address. It begins with https://.`,
   needsHttpsText: (address: string) =>
     `You are at ${address}. Unlisted takes a password only at its own address. It begins with https://.`,
+  notSafeForService: 'This address is not safe for signing in',
+  notSafeForServiceText: (address: string) =>
+    `You are at ${address}, without encryption, so others in the network could take over your sign-in. Open Unlisted at its own address. It begins with https://.`,
+  needsHttpsForServiceText: (address: string) =>
+    `You are at ${address}. Signing in works only at the address of Unlisted. It begins with https://.`,
   notSafeAsk: 'If you do not know it, ask your admin. It is what they set as BASE_URL.',
+
+  // With the sign-in service. It has the name that was set for it, or none
+  theService: (name: string | undefined) => name ?? 'the sign-in service',
+  or: 'or',
+  signInWith: (name: string | undefined) =>
+    name === undefined ? 'Use the sign-in service' : `Sign in with ${name}`,
+  goingTo: (service: string) => `Going to ${service}...`,
+  useAccount: (name: string | undefined) =>
+    name === undefined ? undefined : `Use your ${name} account.`,
+  notReady: (service: string) => `Signing in with ${service} does not work at the moment`,
+  notReadyText: 'Try again in a few minutes. If it goes on, ask your admin and give them the code.',
+  serviceGone: 'The sign-in service was taken out of the settings',
+  serviceGoneText: 'Sign in another way, or ask your admin.',
+  leftAtService: (service: string) =>
+    `If you signed in with ${service}, you are still signed in there. On a computer that others use, sign out there too.`,
+  haveCode: 'I have the code from the log',
+  backToSignIn: 'Back to signing in',
+  adminByService: (service: string) =>
+    `With ${service}, you become an admin only if you are in the group for admins that is set for Unlisted.`,
+
+  // Back from it, and not signed in
+  again: 'Signing in was not finished',
+  againWhy: 'It took too long, or began in another browser',
+  againText:
+    'Sign in again. If this happens each time, allow cookies for this address in the settings of your browser.',
+  denied: (service: string) => `${upper(service)} did not let you in`,
+  deniedWhy: (service: string) => `${upper(service)} refused the sign-in`,
+  deniedText:
+    'Perhaps you pressed Cancel there. Try again. If it happens again, ask your admin and give them the code.',
+  waitAnHour: 'Try again in an hour.',
+  noAccount: 'There is no account for you yet',
+  noAccountLead: 'Your sign-in worked.',
+  noAccountWhy: 'Unlisted made no account for you',
+  noAccountText: 'Ask your admin and give them the code. After that, sign in the same way.',
+  addressTaken: 'Your email address is taken already',
+  addressTakenWhy: 'There is an account with it, and Unlisted cannot tell whether it is yours',
+  addressTakenText: 'So you are not signed in. Ask your admin and give them the code.',
+  notPossible: 'Signing in did not work',
+  notPossibleText:
+    'It is nothing that you did. Try again later. If it goes on, ask your admin and give them the code.',
+  anotherWay: 'Sign in another way',
+  anotherAccount: 'Sign in with another account',
+  anotherAccountHow: (service: string) =>
+    `If that leads you straight back here, sign out of ${service} first.`,
+  noAdminYet:
+    'There is no admin yet. If you run this Unlisted, make the first one with the code from its log.',
+  enterCode: 'Enter the code',
+
   noAccess: 'You do not have access',
   noAccessText: 'Your sign-in worked, but this account may not use Unlisted. Ask your admin.',
 
@@ -81,6 +138,10 @@ export const texts = {
   // One's own account
   account: 'Your account',
   signedInAs: (name: string, email: string) => `You are signed in as ${name}, ${email}.`,
+  howYouSignIn: 'How you sign in',
+  withPassword: 'You sign in with your email address and a password.',
+  withService: (service: string) =>
+    `You sign in with ${service}. Your password is changed there, and not here.`,
   signOut: 'Sign out',
   notOut: 'You are not signed out yet',
   toStart: 'Go to the start page',

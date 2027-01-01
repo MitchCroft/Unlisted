@@ -2,6 +2,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { ROUTES, type WhoIsSignedIn } from '@unlisted/core';
 import { DoorPage } from '../auth/door-page.js';
 import { Door } from '../auth/door.js';
+import { LeaveToContext, type LeaveTo } from '../auth/leave-to.js';
 import { SignOut } from '../auth/sign-out.js';
 import type { OtherTabs } from '../auth/tabs.js';
 import { texts as authTexts } from '../auth/texts.js';
@@ -21,6 +22,7 @@ import { texts } from './texts.js';
 export function SignedIn(props: {
   readonly fetch: Fetch;
   readonly tabs: OtherTabs;
+  readonly leaveTo: LeaveTo;
   readonly children: ReactNode;
 }): ReactElement {
   const { server, who, startAgain, signedIn, signedOut } = useWho(props);
@@ -33,7 +35,7 @@ export function SignedIn(props: {
           </WithPeople>
         );
       case 'out':
-        return <Door why={who.why} onSignedIn={signedIn} />;
+        return <Door why={who.why} cameBack={who.cameBack} onSignedIn={signedIn} />;
       case 'no-access':
         return (
           <DoorPage title={authTexts.noAccess} lead={authTexts.noAccessText}>
@@ -66,7 +68,9 @@ export function SignedIn(props: {
   };
   return (
     <ServerContext value={server}>
-      <SignedOutContext value={signedOut}>{page()}</SignedOutContext>
+      <SignedOutContext value={signedOut}>
+        <LeaveToContext value={props.leaveTo}>{page()}</LeaveToContext>
+      </SignedOutContext>
     </ServerContext>
   );
 }

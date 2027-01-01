@@ -9,6 +9,12 @@ if (root === null) throw new Error('Missing #root element');
 const tabs = new BrowserTabs();
 createRoot(root).render(
   <StrictMode>
-    <App fetch={(url, init) => window.fetch(url, init)} tabs={tabs} />
+    <App
+      fetch={(url, init) => window.fetch(url, init)}
+      tabs={tabs}
+      leaveTo={(address) => {
+        window.location.assign(address);
+      }}
+    />
   </StrictMode>,
 );

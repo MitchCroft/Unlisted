@@ -1,6 +1,6 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { ROUTES } from '@unlisted/core';
-import { useSaving, useServer, type Again } from '../server/use-server.js';
+import { useSaving, useServer } from '../server/use-server.js';
 import { Button, Buttons, TextField } from '../ui/index.js';
 import { DoorPage } from './door-page.js';
 import { useFocusOnWrong } from './focus-wrong.js';
@@ -19,7 +19,9 @@ export function SignIn(props: {
   readonly email?: string | undefined;
   readonly onSignedIn: () => Promise<void>;
   /** The server does not take passwords any more. */
-  readonly onChanged: Again;
+  readonly onOff: () => Promise<void>;
+  /** Other ways to sign in, below the form. */
+  readonly children: ReactNode;
 }): ReactElement {
   const server = useServer();
   const { save, saving } = useSaving();
@@ -45,7 +47,7 @@ export function SignIn(props: {
       setPassword('');
       form.current?.querySelector<HTMLElement>('[type="password"]')?.focus();
       setNo(sent);
-      if (sent.error?.reason === 'passwords-off') await props.onChanged();
+      if (sent.error?.reason === 'passwords-off') await props.onOff();
       return undefined;
     });
   };
@@ -86,6 +88,7 @@ export function SignIn(props: {
           </Button>
         </Buttons>
       </form>
+      {props.children}
     </DoorPage>
   );
 }
