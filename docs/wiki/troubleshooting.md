@@ -1603,7 +1603,7 @@ If people have signed in through the service before, look what has changed in th
 
 **How to check.** Let somebody sign in once more, and look whether the entry comes again. It comes at most once an hour. For the time, compare the output of `date` on both computers.
 
-**How to fix it.**
+**How to fix it.** What to do depends on `problem`:
 
 - `no-email`: give the person an address in the service, and have `email` among the scopes. If the address is in another field, name that one in `OIDC_EMAIL_CLAIM`.
 - `claim-unusable`: look at the fields that are set for the email address, the name and the groups.
