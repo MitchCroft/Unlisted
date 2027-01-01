@@ -53,6 +53,8 @@ export function PasteText(props: {
   const [notDone, setNotDone] = useState<NotDone>();
   /** The newest text that this page has shown. Only that one is replaced. */
   const [seen, setSeen] = useState(props.before);
+  /** An answer was lost, or the newest text could not be shown. */
+  const [isUnsure, setIsUnsure] = useState(false);
   const isChange = props.before !== undefined;
   const day = longDay(reply.receivedAt);
   const params = { personId: person.id, replyId: reply.id };
@@ -60,6 +62,7 @@ export function PasteText(props: {
   const showNewest = async (no: No) => {
     const sent = await server.send(ROUTES.reply, { params });
     if (sent.ok) setSeen(sent.answer);
+    setIsUnsure(!sent.ok);
     setNotDone({ no, now: sent.ok ? sent.answer.content?.text : undefined });
   };
   return (
@@ -68,6 +71,7 @@ export function PasteText(props: {
         label={texts.textLabel}
         below={isChange ? texts.changeBelow : texts.textBelow}
         before={seen?.content?.text}
+        isUnsure={isUnsure}
         save={texts.saveText}
         saving={texts.saving}
         isSaving={saving}
@@ -85,6 +89,7 @@ export function PasteText(props: {
             const reason = sent.error?.reason;
             if (reason === 'text-changed') await showNewest(sent);
             else setNotDone({ no: sent });
+            if (isLost(sent)) setIsUnsure(true);
             if (isLost(sent) || reason === 'has-text' || reason === 'text-changed') onChanged();
             return undefined;
           });

@@ -26,20 +26,24 @@ export function PasteForm(props: {
   readonly isSaving: boolean;
   /** The text that is changed. Left out for a new one. */
   readonly before?: string | undefined;
+  /** Another text can be there than `before`, so the same words are sent too. */
+  readonly isUnsure?: boolean | undefined;
   /** Called only with a text that the server takes. */
   readonly onSave: (text: string) => void;
   readonly onCancel: () => void;
   /** Why it is not saved, between the field and the buttons. */
   readonly children: ReactNode;
 }): ReactElement {
-  const { label, below, save, saving, isSaving, before, onSave, onCancel, children } = props;
+  const { label, below, save, saving, isSaving, before, isUnsure, onSave, onCancel, children } =
+    props;
   const [text, setText] = useState(before ?? '');
   const [wrong, setWrong] = useState<string>();
   const [isAsking, setIsAsking] = useState(false);
   const place = useRef<HTMLDivElement>(null);
   const isEmpty = text.trim() === '';
+  const isSame = text === before && isUnsure !== true;
   /** There is nothing to lose. */
-  const isNothing = isEmpty || text === before;
+  const isNothing = isEmpty || isSame;
   useUnsaved(!isNothing);
   // Somebody pressed a button to come here.
   useEffect(() => {
@@ -67,7 +71,7 @@ export function PasteForm(props: {
           onClick={() => {
             const found = wrongWith(text);
             setWrong(found);
-            if (text === before) onCancel();
+            if (isSame) onCancel();
             else if (found === undefined) onSave(text);
             else place.current?.querySelector('textarea')?.focus();
           }}

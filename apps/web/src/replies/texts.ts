@@ -131,7 +131,7 @@ export const texts = {
   changeBelow:
     'This changes only the text in the timeline. The request stays as it is, also where Unlisted read the old text to decide what comes next.',
   throwChangeAway: 'Throw your change away?',
-  throwChangeAwayText: 'The old text stays.',
+  throwChangeAwayText: 'The text that is saved now stays.',
   textChanged:
     'Another text was saved here after you opened this one. If you save again, yours takes its place. This is there now:',
   textChangedUnseen:

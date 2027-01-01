@@ -259,7 +259,7 @@ describe('[reply-text] a text that somebody added by hand', () => {
     type(NEW);
     await press('Cancel');
     const question = screen.getByRole('dialog', { name: 'Throw your change away?' });
-    expect(question).toHaveTextContent('The old text stays.');
+    expect(question).toHaveTextContent('The text that is saved now stays.');
     fireEvent.click(within(question).getByRole('button', { name: 'Throw it away' }));
     await settled();
     expect(wordsOn()).toHaveTextContent(OLD);
@@ -306,6 +306,41 @@ describe('[reply-text] a text that somebody added by hand', () => {
       expect(wordsOn()).toHaveTextContent(NEW);
     },
   );
+
+  it('[failure-contract] can be put back after an answer that got lost, and not without a word', async () => {
+    const pretend = withWords(5);
+    await open(5, pretend);
+    await press(CHANGE);
+    type(NEW);
+    pretend.behave({ kind: 'loses-answer' }, 'pasteReplyText');
+    await press(SAVE);
+    pretend.behave({ kind: 'works' }, 'pasteReplyText');
+    type(OLD);
+    await press('Cancel');
+    const question = screen.getByRole('dialog', { name: 'Throw your change away?' });
+    expect(question).toHaveTextContent('The text that is saved now stays.');
+    fireEvent.click(within(question).getByRole('button', { name: 'Go back' }));
+    await press(SAVE);
+    expect(inPane().getByRole('alert')).toHaveTextContent(NEW);
+    expect(field()).toHaveValue(OLD);
+    await press(SAVE);
+    expect(inPane().queryByRole('textbox')).toBeNull();
+    expect(wordsOn()).toHaveTextContent(OLD);
+  });
+
+  it('[failure-contract] is put back also when the newest one could not be shown', async () => {
+    const pretend = withWords(5);
+    const { changes } = await open(5, pretend);
+    await press(CHANGE);
+    type(NEW);
+    say(pretend, 5, 'What Ben wrote');
+    pretend.behave({ kind: 'no-connection' }, 'reply');
+    await press(SAVE);
+    type(OLD);
+    await press(SAVE);
+    expect(changes()).toHaveLength(2);
+    expect(field()).toHaveValue(OLD);
+  });
 
   it('is not written over unseen when somebody changed it in between', async () => {
     const pretend = withWords(5);

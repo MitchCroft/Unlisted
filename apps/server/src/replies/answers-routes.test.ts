@@ -445,6 +445,14 @@ describe('[reply-text] words pasted beside a reply, over HTTP', () => {
     expect(it.logger.contains(NEWER)).toBe(false);
   });
 
+  it('are not written over by somebody whose page showed older ones', async () => {
+    const { it, insteadOf } = await withWords();
+    await it.ask(owner, 'PUT', `${REPLY}/text`, { text: NEWER, insteadOf });
+    const late = await it.ask(owner, 'PUT', `${REPLY}/text`, { text: 'Late', insteadOf });
+    expect(late.json()).toMatchObject({ statusCode: 409, reason: 'text-changed' });
+    expect(await wordsIn(it)).toBe(NEWER);
+  });
+
   it('are not written over by somebody whose page showed none', async () => {
     const { it } = await withWords();
     const response = await it.ask(owner, 'PUT', `${REPLY}/text`, { text: NEWER });
