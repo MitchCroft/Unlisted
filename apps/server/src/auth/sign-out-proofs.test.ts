@@ -67,7 +67,6 @@ describe('[oidc-sign-out] what the app keeps to sign somebody out at the service
         expect(await container.accounts.disable(admin, accountId)).toMatchObject({ ok: true });
       },
     ],
-    ['because nobody has used it for a week', ({ setup }) => setup.clock.advanceMs(7 * DAY)],
     [
       'by the daily look after a month',
       async ({ container, setup }) => {
@@ -98,6 +97,22 @@ describe('[oidc-sign-out] what the app keeps to sign somebody out at the service
     expect([204, 401]).toContain(answer.statusCode);
     expect(answer.body).not.toContain('goTo');
     expect(service.signedOut).toEqual([]);
+  });
+
+  it('is gone within a minute after a week without use, before anybody notices that it is over', async () => {
+    const { browser, kept, pass, service, setup } = await world();
+    setup.clock.advanceMs(7 * DAY - 1);
+    await pass(MINUTE - 1);
+    expect(kept()).toBe(1);
+    await pass(MINUTE);
+    expect([kept(), setup.data.sessions.size]).toEqual([0, 1]);
+    // They press the button in a page from back then, so they still go there. There is no way back any more.
+    const { goTo, sentBackWith } = (await signOut(browser)).json<SignOutAtService>();
+    expect([goTo, sentBackWith]).toEqual([
+      `${service.addressOf('/end-session')}?client_id=${service.clientId}`,
+      undefined,
+    ]);
+    expect(setup.data.sessions.size).toBe(0);
   });
 
   it('is gone within a minute when they choose a first password', async () => {

@@ -606,6 +606,18 @@ export class FakeSessionRepository implements SessionRepository {
     });
   }
 
+  whichGoOn(tokenHashes: readonly string[], over: SessionsOver): Promise<ReadonlySet<string>> {
+    return later(() => {
+      const { accounts, sessions } = this.data;
+      const goesOn = (tokenHash: string): boolean => {
+        const session = sessions.get(tokenHash);
+        if (session === undefined || this.data.isOver(session, over)) return false;
+        return accounts.get(session.accountId)?.status === 'active';
+      };
+      return new Set(tokenHashes.filter(goesOn));
+    });
+  }
+
   cameWithoutRefreshToken(): Promise<boolean> {
     return later(() => {
       const [last] = [...this.data.sessions.values()]

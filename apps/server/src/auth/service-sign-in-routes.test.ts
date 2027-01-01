@@ -437,6 +437,7 @@ describe('[oidc-sign-out] signing out at the service too', () => {
   /** Somebody who came in through the service, and is about to sign out. */
   const signedIn = async (...options: Parameters<typeof serviceWorld>) => {
     const its = await world(...options);
+    its.service.hasDetailsInProof = false;
     expect(sentTo(await signInAtService(its.service, its.browser))).toEqual([303, '/']);
     await its.browser.ask('GET', SESSION_ADDRESS);
     return its;
@@ -461,15 +462,14 @@ describe('[oidc-sign-out] signing out at the service too', () => {
         state: sentBackWith,
       },
     ]);
-    // It knew the address already.
-    expect(service.asked).toHaveLength(questions);
+    // It asks once more where that is, and nothing else. So it knows that the service is there.
+    expect(service.asked.slice(questions)).toEqual(['/.well-known/openid-configuration']);
   });
 
   it('ends the session here first, whatever the service does', async () => {
     const { browser, names, service, setup } = await signedIn();
     const copied = browser.copy();
-    // The app has to ask anew, and the service takes the question and never answers.
-    await setup.timers.advance(60 * MINUTE);
+    // The service takes the question and never answers.
     service.hangsAt('/.well-known/openid-configuration');
     const isAsked = service.isAsked('/.well-known/openid-configuration');
     const answer = signOut(browser);
@@ -486,7 +486,6 @@ describe('[oidc-sign-out] signing out at the service too', () => {
     service.answersWith('/.well-known/openid-configuration', undefined);
     await signInAtService(service, browser);
     await browser.ask('GET', SESSION_ADDRESS);
-    await setup.timers.advance(60 * MINUTE);
     names.set('localhost', []);
     expect((await signOut(browser)).statusCode).toBe(204);
     expect(await browser.status()).toBe(401);

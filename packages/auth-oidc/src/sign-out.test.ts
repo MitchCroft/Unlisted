@@ -93,12 +93,12 @@ describe('[oidc-sign-out] where a browser signs out at the service', () => {
     const proof = await proofOfLogin();
     service.hangsAt('/.well-known/openid-configuration');
     const isAsked = service.isAsked('/.well-known/openid-configuration');
-    const waits = provider.signOutAddress(proof);
+    const refused = refusalOf(provider.signOutAddress(proof));
     await isAsked;
     // What the service said before is still known to a login that begins now.
     await provider.startLogin();
     await its.timers.advance(10_000);
-    expect((await refusalOf(waits)).problem).toBe('no-answer');
+    expect((await refused).problem).toBe('no-answer');
   });
 
   it('learns from it what everybody else uses then', async () => {

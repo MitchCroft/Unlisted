@@ -25,9 +25,10 @@ export interface FinishedLogin {
   readonly who: ExternalIdentity;
   /**
    * What the service has signed about them, as it came. Some services want to see it again before they send a
-   * browser back that signs out. It has their name and address in it, so it is never stored or logged.
+   * browser back that signs out, and take it only in an address. So it is undefined as soon as anything in it says
+   * who somebody is. It is never stored or logged all the same.
    */
-  readonly proof: Secret;
+  readonly proof: Secret | undefined;
   /**
    * To ask the service about them again while they are signed in, see `askAgain`. Whoever has it and the
    * client secret can do the same, so it is stored sealed. Undefined when the service gives none.
@@ -267,7 +268,8 @@ export interface ServiceAuthProvider {
   /**
    * Where a browser signs out at the service. Undefined when the service names no address for it. The browser
    * comes back only with the `proof` of its login: without it, the app does not ask for that, because a service
-   * can refuse the whole question then. Throws a `ServiceSignInError` when the service is at fault.
+   * can refuse the whole question then. It asks the service anew each time, so that nobody is sent to one that is
+   * not there any more. Throws a `ServiceSignInError` when the service is at fault.
    */
   signOutAddress(proof: Secret | undefined): Promise<ServiceSignOutAddress | undefined>;
   /**

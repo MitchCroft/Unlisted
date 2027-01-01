@@ -32,6 +32,7 @@ import {
   type TokenEndpointResponseHelpers,
 } from 'openid-client';
 import { fieldsFor, isComplete, whatIsSaid, type Claims } from './claims.js';
+import { saysNothingPersonal } from './nothing-personal.js';
 import {
   checkSettings,
   REFRESH_SCOPE,
@@ -81,8 +82,8 @@ interface Login {
 interface Given {
   /** The ID token. Its signature and all that the standard asks for were checked. */
   readonly proof: Claims | undefined;
-  /** The same as it came. */
-  readonly idToken: Secret | undefined;
+  /** The same as it came, if nothing in it says something about a person. */
+  readonly impersonal: Secret | undefined;
   readonly accessToken: string;
   readonly refreshToken: Secret | undefined;
 }
@@ -164,17 +165,16 @@ export class OidcSignIn implements ServiceAuthProvider {
     if (subject === '' || subject.length > LONGEST_SUBJECT) {
       throw new ServiceSignInError('claim-unusable');
     }
-    if (given.idToken === undefined) throw new ServiceSignInError('answer-unusable');
     return {
       who: await this.whoIsIn(given, subject, service),
-      proof: given.idToken,
+      proof: given.impersonal,
       refreshToken: given.refreshToken,
       signedInAgoMs: signedInAgoMs(given.proof),
     };
   }
 
   async signOutAddress(proof: Secret | undefined): Promise<ServiceSignOutAddress | undefined> {
-    const service = await this.describedService();
+    const service = await this.describedAnew();
     if (service.serverMetadata().end_session_endpoint === undefined) return undefined;
     const sentBackWith = proof && this.parts.tokens.newToken().reveal();
     // The library looks at the address as it does at the others, and adds the client id.
@@ -287,6 +287,17 @@ export class OidcSignIn implements ServiceAuthProvider {
     return described.service;
   }
 
+  /**
+   * The same, asked for at this moment. Everybody else goes by the last answer until there is a new one, so they do
+   * not wait for this.
+   */
+  private async describedAnew(): Promise<Configuration> {
+    const at = this.parts.timers.now();
+    const service = await this.askForDescription();
+    this.described = { at, service: Promise.resolve(service) };
+    return service;
+  }
+
   private async askForDescription(): Promise<Configuration> {
     const { issuer, address, clientId } = this.settings;
     const service = await withoutSecrets({ withSecret: false }, () =>
@@ -320,7 +331,10 @@ export class OidcSignIn implements ServiceAuthProvider {
 
 const givenIn = (answer: TokenEndpointResponse & TokenEndpointResponseHelpers): Given => ({
   proof: answer.claims(),
-  idToken: answer.id_token === undefined ? undefined : new Secret(answer.id_token),
+  impersonal:
+    answer.id_token !== undefined && saysNothingPersonal(answer.id_token)
+      ? new Secret(answer.id_token)
+      : undefined,
   accessToken: answer.access_token,
   refreshToken: answer.refresh_token === undefined ? undefined : new Secret(answer.refresh_token),
 });

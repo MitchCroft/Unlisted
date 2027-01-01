@@ -9,7 +9,7 @@ import type {
   StoredSession,
   WaysToSignIn,
 } from '@unlisted/core';
-import { and, desc, eq, lt, lte, not, or } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, lt, lte, not, or } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
 import { beganInAnotherWay, toSession } from './session-row.js';
@@ -96,6 +96,26 @@ export class SqliteSessionRepository implements SessionRepository {
       .orderBy(desc(session.startedAt), desc(session.tokenHash))
       .limit(1);
     return last?.token === null && last.answeredAt !== null;
+  }
+
+  async whichGoOn(
+    tokenHashes: readonly string[],
+    over: SessionsOver,
+  ): Promise<ReadonlySet<string>> {
+    const found = await this.db
+      .select({ tokenHash: session.tokenHash })
+      .from(session)
+      .innerJoin(account, eq(account.id, session.accountId))
+      .where(
+        and(
+          inArray(session.tokenHash, [...tokenHashes]),
+          eq(account.status, 'active'),
+          gt(session.startedAt, over.startedBefore),
+          gt(session.lastSeenAt, over.seenBefore),
+          over.ways && not(beganInAnotherWay(over.ways)),
+        ),
+      );
+    return new Set(found.map(({ tokenHash }) => tokenHash));
   }
 
   async touch(tokenHash: string): Promise<void> {

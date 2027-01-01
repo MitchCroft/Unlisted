@@ -529,9 +529,10 @@ describe('connecting a password account with the service', () => {
     });
 
     it('goes with whoever waits when nobody gives the password in time', async () => {
-      await waitsAfter();
+      const waiting = await waitsAfter();
       await app.timers.advance(15 * 60_000);
-      expect([proofs.size, app.timers.count]).toEqual([0, 0]);
+      expect(await connect(waiting)).toEqual(no('nothing-waits'));
+      expect(proofs.size).toBe(0);
     });
 
     it('is not kept when the login gave none', async () => {

@@ -21,7 +21,7 @@ import type { ServiceRefusal } from './decide-account.js';
 import { ForAWhile } from './for-a-while.js';
 import type { RefreshTokens } from './refresh-tokens.js';
 import type { ServiceAccounts } from './service-accounts.js';
-import type { ServiceSignOut } from './service-sign-out.js';
+import type { SignOutProofs } from './sign-out-proofs.js';
 
 /** So many logins at once can one visitor begin, and then one more each time a part of the time has passed. */
 export const LOGINS = { perVisitor: 30, inMs: 15 * 60_000 } as const;
@@ -62,6 +62,8 @@ export type WaitingPerson = { readonly who: ExternalIdentity } & (
       readonly disconnectedFrom: AccountId | undefined;
       /** For the session that begins after the password. Undefined when the service gave none. */
       readonly refreshToken: Secret | undefined;
+      /** As `FinishedLogin.proof`, for when that session signs out. */
+      readonly proof: Secret | undefined;
       /** When the service proved it, in the time of `Timers`. */
       readonly since: number;
     }
@@ -135,7 +137,8 @@ export interface ServiceSignInParts {
   /** The same one as that of `FirstPassword`. Apart from the others, so that neither works for the other. */
   readonly signedInAnew: ForAWhile<SignedInAnew>;
   readonly refreshTokens: Pick<RefreshTokens, 'sealInto'>;
-  readonly signOut: Pick<ServiceSignOut, 'keep' | 'forget'>;
+  /** The same one as that of `ServiceConnections` and `ServiceSignOut`. */
+  readonly proofs: Pick<SignOutProofs, 'keep'>;
   readonly logger: Logger;
   readonly timers: Pick<Timers, 'now' | 'after'>;
 }
@@ -281,7 +284,7 @@ export class ServiceSignIn {
   }
 
   async finish({ login, returned, from, session }: Returned): Promise<ServiceSignInResult> {
-    const { provider, accounts, sessions, refreshTokens, signOut, timers, tokens } = this.parts;
+    const { provider, accounts, sessions, refreshTokens, proofs, timers, tokens } = this.parts;
     const own = this.own.find(login);
     if (login !== undefined) this.own.forget(login);
     let finished;
@@ -296,7 +299,7 @@ export class ServiceSignIn {
       }
       return { ok: false, outcome: outcomeOf(problem) };
     }
-    const { who, refreshToken, signedInAgoMs } = finished;
+    const { who, refreshToken, proof, signedInAgoMs } = finished;
     const { subject } = who;
     // They have signed out since, or somebody else has signed in.
     if (own !== undefined && (!session || tokens.hashOf(session) !== own.sessionHash)) {
@@ -328,13 +331,15 @@ export class ServiceSignIn {
     let isNewAdmin = false;
     let outcome: ServiceOutcome | undefined = 'not-possible';
     let disconnectedFrom: AccountId | undefined;
+    let signedIn: AccountId | undefined;
     try {
       const result = await accounts.accountFor(who, (accountId, becomesAdmin) => {
         isNewAdmin = becomesAdmin;
         return refreshTokens.sealInto(of(accountId), { token: refreshToken, subject });
       });
       outcome = result.ok ? undefined : REFUSED[result.reason];
-      if (!result.ok) ({ disconnectedFrom } = result);
+      if (result.ok) signedIn = result.accountId;
+      else ({ disconnectedFrom } = result);
     } finally {
       if (outcome === undefined || !SAYS_WHO_HAS_ACCOUNT.has(outcome)) {
         this.withoutAccount.giveBack(subject);
@@ -342,14 +347,13 @@ export class ServiceSignIn {
     }
     if (outcome === 'address-taken' || outcome === 'disconnected') {
       this.noteRefreshToken(refreshToken);
-      const more = { disconnectedFrom, refreshToken, since: now };
+      const more = { disconnectedFrom, refreshToken, proof, since: now };
       return { ok: false, outcome, waiting: this.letWait({ who, of: 'sign-in', ...more }) };
     }
     if (outcome !== undefined) return { ok: false, outcome };
     this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
     this.noteRefreshToken(refreshToken);
-    if (session !== undefined) signOut.forget(session);
-    signOut.keep(token, finished.proof);
+    if (signedIn !== undefined) await proofs.keep(token, signedIn, proof);
     return { ok: true, token, isNewAdmin };
   }
 
