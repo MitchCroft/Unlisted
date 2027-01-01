@@ -25,6 +25,7 @@ import type { AppConfig, JobIsolation, JobSettings } from './config.js';
 import { checkKeyIsClosed } from './job-isolation/check-key-is-closed.js';
 import { describeJobLimits } from './job-isolation/describe-job-limits.js';
 import type { JobLimits } from './job-isolation/find-job-limits.js';
+import { OpenConnections, everythingThatIsHere } from './open-connections.js';
 import { whatWentWrong } from './what-went-wrong.js';
 
 export interface ServerParts extends Omit<Adapters, UsedByRequests | 'folders'>, JobAdapters {
@@ -187,6 +188,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     const checked = { folders, worker, repositories: database, findJobLimits, checkUpstream };
     const startCheck = composeStartCheck(container, checked);
     const app = buildApp(container, { ...fromJobs, startCheck });
+    const connections = new OpenConnections(app.server);
     // Before the first request, so that nobody finds the setup closed.
     const setupCode = await container.firstAdmin.open(config.setupToken);
     const isCodeChosen = setupCode === undefined && (await container.firstAdmin.isOpen());
@@ -218,7 +220,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
         dailyLook.stop();
         // At the same moment, because the jobs need most of the time that there is.
         const [requests, jobs] = await Promise.allSettled([
-          closeApp(app, stopLimits, logger),
+          closeApp(app, connections, stopLimits, logger),
           worker.stop(),
         ]);
         // Only now, because a request or a job that has just ended still writes that down.
@@ -306,17 +308,25 @@ function explainListenError(origin: ErrorFields): ProblemError {
 /** Stops accepting, lets the requests in progress finish, and cuts what is left after the limit. */
 async function closeApp(
   app: FastifyInstance,
+  connections: OpenConnections,
   { requestsMs, closeMs }: StopLimits,
   logger: Logger,
 ): Promise<void> {
-  const closing = app.close().catch((error: unknown) => {
+  const close = async (): Promise<void> => {
+    await everythingThatIsHere();
+    await app.close();
+  };
+  const closing = close().catch((error: unknown) => {
     throw notClosed('The server could not finish its requests and close', error);
   });
   if (await settlesWithin(requestsMs, closing)) return;
   const problemCode: ProblemCode = 'APP-02';
-  logger.warn('Cut the connections that were still open when the server had to stop', {
-    problemCode,
-  });
+  // Without an entry if all answers are sent, and the other side only keeps its connection.
+  if (connections.isInUse()) {
+    logger.warn('Cut the connections that were still open when the server had to stop', {
+      problemCode,
+    });
+  }
   app.server.closeAllConnections();
   if (await settlesWithin(closeMs, closing)) return;
   logger.warn('The server did not close in time, although its connections were cut', {

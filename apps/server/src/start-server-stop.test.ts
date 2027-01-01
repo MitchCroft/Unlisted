@@ -113,9 +113,10 @@ function addRoutes(app: FastifyInstance): void {
     return reply.header('content-length', '11').send(stream);
   });
   // Answered before the rest of the request is there, as a file that is too large.
-  const refuse = { config, bodyLimit: LARGE, onRequest: async () => Promise.resolve() };
+  const schema = { body: { type: 'object', properties: {}, additionalProperties: false } };
   app.post('/early', {
-    ...refuse,
+    config,
+    schema,
     onRequest: async (_request, reply) => {
       reached += 1;
       await released;
@@ -124,7 +125,8 @@ function addRoutes(app: FastifyInstance): void {
     handler: () => 'never',
   });
   app.post('/early-in-parts', {
-    ...refuse,
+    config,
+    schema,
     onRequest: (_request, reply, _done) => {
       stream.write('first');
       void reply.code(413).header('content-length', '11').send(stream);
@@ -319,9 +321,9 @@ describe('[deployment] a stop while the server still answers', { timeout: 30_000
       const open = await start();
       const client = open();
       client.socket.write(
-        `POST ${path} HTTP/1.1\r\n${KEPT_OPEN}Content-Length: ${String(LARGE)}\r\n`,
+        `POST ${path} HTTP/1.1\r\n${KEPT_OPEN}Origin: http://localhost:3000\r\nContent-Length: ${String(LARGE)}\r\n`,
       );
-      client.socket.write('Content-Type: text/plain\r\n\r\n');
+      client.socket.write('Content-Type: application/json\r\n\r\n');
       if (path === '/early') await expect.poll(() => reached).toBe(1);
       else await client.has('first');
       const stopped = stop();
@@ -359,11 +361,13 @@ describe('[deployment] a stop that somebody holds up', { timeout: 30_000 }, () =
   });
 
   it('says nothing about a connection whose answer is out, and that the other side keeps', async () => {
-    const open = await start(stopLimits);
+    // Enough for the answer, also on a slow machine.
+    const open = await start({ ...stopLimits, requestsMs: 2_000 });
     const client = open({ allowHalfOpen: true });
     client.socket.write(get('/slow/one'));
     await expect.poll(() => reached).toBe(1);
     const stopped = stop();
+    await isStopping(open);
     release();
     await stopped;
     await client.has('one');
