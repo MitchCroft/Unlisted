@@ -1,7 +1,7 @@
 type Check = (value: unknown) => boolean;
 
-/** Without a space, an @ or quotes, so no name of somebody with two words, and no address. */
-const isWord: Check = (value) => typeof value === 'string' && /^[!#-?A-Z[\]^-~]+$/.test(value);
+/** Of the signs of an address on the web. So it has no space, no @ and no letter beyond a to z. */
+const isWord: Check = (value) => typeof value === 'string' && /^[\w\-./:~+=|]+$/.test(value);
 const isListOfWords: Check = (value) => Array.isArray(value) && value.every(isWord);
 const isTime: Check = (value) => typeof value === 'number';
 /** Long enough that the service has made it up. */

@@ -85,6 +85,7 @@ describe('[oidc-sign-out] whether an ID token may stand in an address', () => {
     ['amr', [['pwd']]],
     ['aud', ['unlisted-client', 'Ada Example']],
     ['azp', 'Ada Example'],
+    ['azp', 'ada%40example.org'],
     ['iss', 'https://ada@auth.example.org/'],
     ['auth_time', 'yesterday'],
     ['exp', null],
