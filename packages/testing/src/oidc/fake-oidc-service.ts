@@ -33,9 +33,18 @@ export type ServicePath =
   | '/token'
   | '/keys'
   | '/userinfo'
-  | '/end-session';
+  | '/end-session'
+  /** Its page that a browser sees for a moment when it has signed out. */
+  | '/goodbye';
 /** What only the browser asks for. */
-const FOR_BROWSERS: readonly ServicePath[] = ['/authorize', '/end-session'];
+const FOR_BROWSERS: readonly ServicePath[] = ['/authorize', '/end-session', '/goodbye'];
+/** The same for everybody: what the browser came with is still in its address. */
+const GOODBYE = `<!doctype html><title>Signed out</title><h1>Signed out here</h1><script>
+const asked = new URLSearchParams(location.search);
+const back = new URL(asked.get('post_logout_redirect_uri'));
+if (asked.has('state')) back.searchParams.set('state', asked.get('state'));
+location.assign(back);
+</script>`;
 
 type Fields = Readonly<Record<string, unknown>>;
 type Answer = (request: IncomingMessage, response: ServerResponse) => void;
@@ -77,6 +86,11 @@ export class FakeOidcService {
   };
   /** What it says when it is asked for more about the same person. Its `sub` is that of the proof. */
   userInfo: Fields = {};
+  /**
+   * When false, it says everything about `person` only when it is asked for more, and their `sub` is a hash. That
+   * is Authentik without "Include claims in id_token" (docs/research/sign-in-services.md).
+   */
+  hasDetailsInProof = true;
 
   /** Sends that as a token too, signed like the proof. */
   signsUserInfo = false;
@@ -239,7 +253,10 @@ export class FakeOidcService {
     return goTo.href;
   }
 
-  /** The same for a real browser. */
+  /**
+   * The same for a real browser. As Authentik, it sends it to a page of its own first, with all that it came with.
+   * So that address is in the history of the browser, also when everything goes well.
+   */
   private signBrowserOut(asked: URL, response: ServerResponse): void {
     let back: string | undefined;
     try {
@@ -248,7 +265,8 @@ export class FakeOidcService {
       sendJson(response, 400, { error: 'invalid_request' });
       return;
     }
-    if (back !== undefined) response.writeHead(302, { location: back }).end();
+    const page = `${this.addressOf('/goodbye')}${asked.search}`;
+    if (back !== undefined) response.writeHead(302, { location: page }).end();
     else response.writeHead(200, { 'content-type': 'text/html' }).end('<h1>Signed out here</h1>');
   }
 
@@ -333,6 +351,9 @@ export class FakeOidcService {
         return;
       case '/end-session':
         this.signBrowserOut(address, response);
+        return;
+      case '/goodbye':
+        response.writeHead(200, { 'content-type': 'text/html' }).end(GOODBYE);
         return;
       case '/userinfo':
         this.sayMore(request, response);
@@ -460,7 +481,7 @@ export class FakeOidcService {
       // They have signed in right before.
       auth_time: now,
       nonce,
-      ...this.person,
+      ...(this.hasDetailsInProof ? this.person : { sub: hashOf(this.person['sub']) }),
       ...this.idToken,
     };
   }
@@ -487,7 +508,11 @@ export class FakeOidcService {
       sendJson(response, 401, { error: 'invalid_token' });
       return;
     }
-    const more = { sub: this.accessTokens.get(token), ...this.userInfo };
+    const more = {
+      ...(this.hasDetailsInProof ? {} : this.person),
+      sub: this.accessTokens.get(token),
+      ...this.userInfo,
+    };
     if (!this.signsUserInfo) sendJson(response, 200, more);
     else {
       const claims = { iss: this.issuer, aud: this.clientId, ...more };
@@ -501,6 +526,9 @@ export class FakeOidcService {
     return secret;
   }
 }
+
+const hashOf = (subject: unknown): string =>
+  createHash('sha256').update(String(subject)).digest('hex');
 
 /** JSON as the service sends it. */
 export function sendJson(response: ServerResponse, status: number, body: unknown): void {

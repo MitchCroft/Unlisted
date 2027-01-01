@@ -1,4 +1,4 @@
-import { SignInSetup, type FakeServiceAuthProvider } from '@unlisted/testing';
+import { SERVICE, SignInSetup, type FakeServiceAuthProvider } from '@unlisted/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Secret } from '../../credentials/secret.js';
 import {
@@ -17,6 +17,7 @@ import {
   type ServiceSignInResult,
 } from './service-sign-in.js';
 import type { ServiceSignOut } from './service-sign-out.js';
+import { LOOK_EVERY_MS, type SignOutProofs } from './sign-out-proofs.js';
 
 /** All data is synthetic. */
 const HERE = '192.0.2.1';
@@ -26,11 +27,12 @@ describe('signing in through the service', () => {
   let app: SignInSetup;
   let provider: FakeServiceAuthProvider;
   let signOut: ServiceSignOut;
+  let proofs: SignOutProofs;
   let signIn: ServiceSignIn;
 
   const withRules = (rules: Partial<ServiceRules>): ServiceSignIn => {
     const all = app.serviceWith(provider, rules);
-    ({ signOut } = all);
+    ({ signOut, proofs } = all);
     return all.signIn;
   };
   beforeEach(() => {
@@ -85,7 +87,19 @@ describe('signing in through the service', () => {
       expect(await proofOf(first.token)).toBe('proof-1');
       expect(await proofOf(again.token)).toBe('proof-3');
       // That session ended when the browser signed in again.
+      await app.timers.advance(LOOK_EVERY_MS);
       expect(await proofOf(other.token)).toBeNull();
+    });
+
+    it('has nothing kept for it when the login gives no proof', async () => {
+      provider.givesProof = false;
+      const result = await comeIn();
+      if (!result.ok) throw new Error(result.outcome);
+      expect(proofs.size).toBe(0);
+      expect(await signOut.addressFor(result.token)).toEqual({
+        redirectUrl: `${SERVICE}sign-out`,
+        sentBackWith: undefined,
+      });
     });
 
     it('is told apart when they become an admin with it', async () => {

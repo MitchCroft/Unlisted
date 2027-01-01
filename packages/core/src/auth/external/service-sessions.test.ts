@@ -34,7 +34,7 @@ describe('[service-sessions] a session from the sign-in service', () => {
       accounts: app.serviceAccountsWith(RULES),
       waiting: new ForAWhile(timers),
       signedInAnew: new ForAWhile(timers),
-      signOut: app.serviceWith(provider).signOut,
+      proofs: app.serviceWith(provider).proofs,
     });
   });
 

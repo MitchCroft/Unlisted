@@ -14,6 +14,8 @@ import {
   type ServiceSignIn,
   type ServiceSignInResult,
 } from './service-sign-in.js';
+import type { ServiceSignOut } from './service-sign-out.js';
+import type { SignOutProofs } from './sign-out-proofs.js';
 
 /** All data is synthetic. */
 const HERE = '192.0.2.1';
@@ -30,10 +32,12 @@ describe('connecting a password account with the service', () => {
   let provider: FakeServiceAuthProvider;
   let signIn: ServiceSignIn;
   let connections: ServiceConnections;
+  let signOut: ServiceSignOut;
+  let proofs: SignOutProofs;
   let ann: AccountId;
 
   const withRules = (rules: Partial<ServiceRules>, ways?: WaysToSignIn): void => {
-    ({ signIn, connections } = app.serviceWith(provider, rules, ways));
+    ({ signIn, connections, signOut, proofs } = app.serviceWith(provider, rules, ways));
   };
   beforeEach(async () => {
     app = new SignInSetup();
@@ -500,6 +504,44 @@ describe('connecting a password account with the service', () => {
       // The one from before still gets nothing by themselves.
       person({ subject: 'person-7' });
       expect(await visit()).toMatchObject({ ok: false, outcome: 'disconnected' });
+    });
+  });
+
+  describe('[oidc-sign-out] the proof of the login before the password', () => {
+    const begun = async (waiting: Secret | undefined): Promise<Secret> => {
+      const answer = await connect(waiting);
+      if (!answer.ok || answer.signedIn === undefined) throw new Error('refused');
+      return answer.signedIn.token;
+    };
+    const wayBack = async (token: Secret) => (await signOut.addressFor(token))?.sentBackWith;
+
+    it('is for the session that begins after it', async () => {
+      const waiting = await waitsAfter();
+      // Nobody is signed in yet, so there is no session that it could be for.
+      expect(proofs.size).toBe(0);
+      expect(await connect(waiting, { password: new Secret('wrong') })).toMatchObject({
+        ok: false,
+      });
+      expect(proofs.size).toBe(0);
+      const token = await begun(waiting);
+      expect(proofs.size).toBe(1);
+      expect(await wayBack(token)).toBeDefined();
+    });
+
+    it('goes with whoever waits when nobody gives the password in time', async () => {
+      await waitsAfter();
+      await app.timers.advance(15 * 60_000);
+      expect([proofs.size, app.timers.count]).toEqual([0, 0]);
+    });
+
+    it('is not kept when the login gave none', async () => {
+      provider.givesProof = false;
+      expect(await wayBack(await begun(await waitsAfter()))).toBeUndefined();
+    });
+
+    it('is not kept when somebody who is signed in connects, because no session begins', async () => {
+      expect(await connect(await waitsAfter(ann), inSession(ann))).toEqual({ ok: true });
+      expect(proofs.size).toBe(0);
     });
   });
 

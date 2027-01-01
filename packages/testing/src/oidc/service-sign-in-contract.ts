@@ -20,6 +20,11 @@ export interface ServiceSignInHarness {
   readonly issuer: string;
   /** What the browser does: it goes there, and comes back with these fields. */
   visit(redirectUrl: string): Promise<Readonly<Record<string, string>>>;
+  /**
+   * From now on, what the service signs for the login has nothing in it about the person. Until then, it has all that
+   * `signsIn` was given.
+   */
+  keepDetailsOutOfProof(): void;
   /** From now on the service says no to everybody, and repeats what it knows about them. */
   refuse(): void;
   /** From now on no refresh token works that the service has given out. */
@@ -205,7 +210,7 @@ export function describeServiceSignInContract(
       const without = await visit(await its.provider.startLogin({ withoutRefresh: true }));
       expect(await its.provider.completeLogin(without)).toEqual({
         who: ada(),
-        proof: expect.any(Secret) as unknown,
+        proof: undefined,
         refreshToken: undefined,
         signedInAgoMs: 0,
       });
@@ -240,10 +245,20 @@ export function describeServiceSignInContract(
       expect(allOf(refused)).not.toContain('ada@example.org');
     });
 
-    it('says where to sign out, and asks for the way back only with the proof', async () => {
+    it('[oidc-sign-out] gives no proof that says something about the person', async () => {
+      const proof = async () =>
+        (await its.provider.completeLogin(await visit(await its.provider.startLogin()))).proof;
+      expect(await proof()).toBeUndefined();
+      its.keepDetailsOutOfProof();
+      expect(await proof()).toBeInstanceOf(Secret);
+    });
+
+    it('[oidc-sign-out] says where, and asks for the way back only with the proof', async () => {
+      its.keepDetailsOutOfProof();
       const { proof } = await its.provider.completeLogin(
         await visit(await its.provider.startLogin()),
       );
+      if (proof === undefined) throw new Error('There is no proof');
       const [first, second] = [
         await its.provider.signOutAddress(proof),
         await its.provider.signOutAddress(proof),

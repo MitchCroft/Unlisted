@@ -78,6 +78,21 @@ describe('[oidc-login] FakeOidcService', () => {
     expect(signature).not.toBe('');
   });
 
+  // As Authentik without "Include claims in id_token": see docs/research/sign-in-services.md.
+  it('can keep the person out of the proof, and say it only to whoever asks', async () => {
+    await start();
+    service.hasDetailsInProof = false;
+    const tokens = (await (await exchange()).json()) as Record<'id_token' | 'access_token', string>;
+    const claims = Buffer.from(tokens.id_token.split('.')[1] ?? '', 'base64url').toString();
+    const sub = createHash('sha256').update('person-7').digest('hex');
+    const names = ['iss', 'sub', 'aud', 'iat', 'exp', 'auth_time', 'nonce'];
+    expect(Object.keys(JSON.parse(claims) as object).sort()).toEqual(names.sort());
+    expect(claims).toContain(sub);
+    const headers = { authorization: `Bearer ${tokens.access_token}` };
+    const more = await fetch(service.addressOf('/userinfo'), { headers });
+    expect(await more.json()).toMatchObject({ sub, email: 'ada@example.org', name: 'Ada Example' });
+  });
+
   it.each([
     [{ code: 'made-up' }, 400, 'invalid_grant'],
     [{ code_verifier: 'another' }, 400, 'invalid_grant'],
@@ -123,10 +138,12 @@ describe('[oidc-login] FakeOidcService', () => {
       post_logout_redirect_uri: service.signedOutUri,
       state: 'state-2',
     };
-    const answer = await fetch(signOutWith(query), { redirect: 'manual' });
-    expect(answer.status).toBe(302);
-    expect(answer.headers.get('location')).toBe(`${service.signedOutUri}?state=state-2`);
-    expect(service.signedOut).toEqual([query]);
+    expect(service.signOut(signOutWith(query))).toBe(`${service.signedOutUri}?state=state-2`);
+    // A real browser goes through a page of the service, as at Authentik. Its address has everything in it.
+    const answer = await fetch(signOutWith(query));
+    expect(answer.url).toBe(signOutWith(query).replace('/end-session?', '/goodbye?'));
+    expect(await answer.text()).toContain('location.assign(back)');
+    expect(service.signedOut).toEqual([query, query]);
   });
 
   it('keeps a browser that asks for no way back', async () => {
