@@ -178,6 +178,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       unclearMail: container.unclearMail,
       secretBox: container.secretBox,
       access: container.access,
+      largeRecords: container.largeRecords,
       lettersSoFar: container.lettersSoFar,
       mailServers: container.mailServers,
       daily: config.daily,

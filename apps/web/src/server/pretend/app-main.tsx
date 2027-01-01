@@ -49,7 +49,8 @@ import {
  * `cut-off`, or several with commas between, each of another person.
  * `servers` has some mail servers that an admin allowed, one of which cannot be read.
  * `written=44` says how many letters there are while `work=running`. `check=data` has something wrong there on
- * the page with the settings (`/admin/start-check`), and `check=limits` something that could be safer.
+ * the page with the settings (`/admin/start-check`), and `check=limits` something that could be better, as `check=large` does.
+ * `large` shows an overview whose record gets too large.
  * With `damaged`, the reply to one of her requests cannot be read, no answer went to another one, and jobs say
  * what they brought. With `unfinished`, her set-up is not finished.
  * `mailbox=none` shows Zoe's set-up before there is one, and `mailbox=wrong-password`, or another problem,
@@ -129,6 +130,8 @@ if (written !== null && zoe?.work?.running !== undefined) {
 }
 const check = asked.get('check');
 if (check === 'data') pretend.world.checks = [{ data: ['wrong', 'DISK-02'] }];
+if (check === 'large') pretend.world.checks = [{ data: ['weaker', 'RECORD-03'] }];
+if (asked.has('large') && zoe !== undefined) zoe.work = { ...zoe.work, isHistoryLarge: true };
 if (check === 'limits') pretend.world.checks = [{ limits: ['weaker', 'JOB-03'] }];
 if (asked.has('unfinished') && zoe !== undefined) zoe.person.setUp = 'reply-texts';
 if (asked.has('damaged') && zoe !== undefined) {

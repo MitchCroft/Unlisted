@@ -28,6 +28,7 @@ import {
   Mailboxes,
   NewPersonFolders,
   KeptBackReminders,
+  LargeRecords,
   OpenQuestions,
   OwnPassword,
   PasswordSignIn,
@@ -81,6 +82,7 @@ import {
   type PersonFolders,
   type PersonRepository,
   type MailboxLookRepository,
+  type RecordSizes,
   type ReplyRepository,
   type ReplyTextReader,
   type RequestRepository,
@@ -126,6 +128,7 @@ import {
   checkSandbox,
   readHistoryLine,
   PackageFolderVersionReader,
+  StateFileSizes,
   SubprocessMailCheck,
   SubprocessReplyTextReader,
   SubprocessUpstreamGateway,
@@ -236,6 +239,8 @@ export interface Container {
   readonly auditAnswers: AuditAnswers;
   /** The job that writes them counts them, and the overview shows it. The same one for both. */
   readonly lettersSoFar: LettersSoFar;
+  /** The jobs, the daily look and the pages use the same one. It is in memory only. */
+  readonly largeRecords: LargeRecords;
   /** The only way for a request to see the letters of a person. */
   readonly letterAnswers: LetterAnswers;
   /** The only way for a request to let letters go, or to decide anything else about them. */
@@ -255,6 +260,8 @@ export interface Adapters extends Pick<Repositories, UsedByRequests> {
   readonly ids: IdGenerator;
   /** The same ones as for the jobs. */
   readonly folders: PersonFolders;
+  /** Optional: defaults to asking the disk. */
+  readonly recordSizes?: RecordSizes;
   /** Optional: defaults to AES-256-GCM with the configured master key. */
   readonly secretBox?: SecretBox;
   /** Optional: defaults to asking the system. */
@@ -432,6 +439,10 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const { openJobs, sendings } = adapters;
   const hash = new NodeTextHash();
   const lettersSoFar = new LettersSoFar();
+  const largeRecords = new LargeRecords({
+    ...{ people: adapters.people, timers, logger },
+    sizes: adapters.recordSizes ?? new StateFileSizes(folders),
+  });
   const credentials = new CredentialStore(adapters.credentialRepository, secretBox, ids);
   const remindersWait = new RemindersWait({ looks: adapters.looks, mailboxes: credentials });
   const keptBackReminders = new KeptBackReminders({ repository: requests, logger });
@@ -511,8 +522,10 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       keptForDays: config.auditKeptForDays,
     }),
     lettersSoFar,
+    largeRecords,
     requestAnswers: new RequestAnswers({
       lettersSoFar,
+      largeRecords,
       access,
       people,
       requests,
@@ -723,8 +736,9 @@ export interface WorkerNeeds extends Omit<JobAdapters, 'createFolders' | 'checkU
   readonly timers: Timers;
   readonly logger: Logger;
   readonly ids: IdGenerator;
-  /** `access`, `lettersSoFar`, `mailServers` and `secretBox` are the ones of the `Container`. */
+  /** `access`, `largeRecords`, `lettersSoFar`, `mailServers` and `secretBox` are the ones of the `Container`. */
   readonly access: AccessService;
+  readonly largeRecords: LargeRecords;
   readonly lettersSoFar: LettersSoFar;
   readonly secretBox: SecretBox;
   readonly mailServers: MailServerCheck;
@@ -857,7 +871,8 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   );
   const guarded = check.guard(
     // Around all that, so that the number stays until the list of the requests has the letters.
-    lettersSoFar.around(handlers),
+    // Around that too, and it changes nothing in how a job goes or ends.
+    needs.largeRecords.around(lettersSoFar.around(handlers)),
     pastedAnswers.forgetWith(repositories.jobRepository),
   );
   const worker = new Worker({
@@ -906,15 +921,16 @@ function composeMailboxTests(
   });
 }
 
-/** What deletes by itself what is over. `keeper` is the one of the jobs. */
+/** What the app does by itself once a day. `keeper` is the one of the jobs. */
 export function composeDailyLook(
-  { config, logger, sessions, timers }: Container,
+  { config, largeRecords, logger, sessions, timers }: Container,
   audit: AuditRepository,
   keeper: JobParts['keeper'],
 ): DailyLook {
   const { auditKeptForDays } = config;
   return new DailyLook({
     cleanUps: cleanUpsFor({ sessions, replies: keeper, audit, auditKeptForDays, logger }),
+    looks: [{ what: 'The sizes of the records of the people', look: () => largeRecords.look() }],
     timers,
     logger,
   });
@@ -922,7 +938,7 @@ export function composeDailyLook(
 
 /** `worker` and `folders` are the ones of the jobs. */
 export function composeStartCheck(
-  { config, ids, logger, secretBox, signInService, timers }: Container,
+  { config, ids, largeRecords, logger, secretBox, signInService, timers }: Container,
   needs: Pick<JobAdapters, 'checkUpstream'> & {
     readonly folders: PersonFolders;
     readonly worker: Pick<Worker, 'hasSetUp'>;
@@ -934,7 +950,7 @@ export function composeStartCheck(
   const { credentialRepository, people } = repositories;
   const { service } = config;
   return new StartCheck({
-    ...{ checkUpstream, config, folders, logger, people, timers, worker },
+    ...{ checkUpstream, config, folders, largeRecords, logger, people, timers, worker },
     mailboxes: new CredentialStore(credentialRepository, secretBox, ids),
     findJobLimits: () => findJobLimits(config),
     lookAtService: service && signInService && (() => lookAtService(signInService, service)),

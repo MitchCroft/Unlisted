@@ -27,7 +27,10 @@ const press = async (name: string | RegExp) => {
 };
 const pane = () => screen.getByRole('region', { name: 'What you chose' });
 const work = (
-  more: Pick<Partial<Overview>, 'running' | 'stuck' | 'hold' | 'damaged' | 'damagedReplies'>,
+  more: Pick<
+    Partial<Overview>,
+    'running' | 'stuck' | 'hold' | 'damaged' | 'damagedReplies' | 'isHistoryLarge'
+  >,
 ) => {
   const pretend = new PretendServer();
   pretend.world.of(ZOE).work = more;
@@ -401,6 +404,20 @@ describe('[dashboard] why somebody cannot go on', () => {
     expect(links.map((link) => link.getAttribute('href'))).toEqual(
       href === undefined ? [] : [href],
     );
+  });
+
+  it('[record-size-warning] says when the history gets very large, and whom to tell, also to somebody who only looks', async () => {
+    const pretend = new PretendServer();
+    const ben = pretend.world.of(BEN);
+    ben.work = { isHistoryLarge: true };
+    ben.person.mayDo = 'view';
+    const { unmount } = await openApp(`/people/${BEN}`, pretend);
+    const says = /getting very large \(RECORD-03\).*Nothing has stopped.*Tell your admin/;
+    expect(document.body).toHaveTextContent(says);
+    unmount();
+    // Then the work has stopped, and the page says that.
+    await openApp(`/people/${ZOE}`, work({ isHistoryLarge: true, stuck: 'on-hold' }));
+    expect(document.body).not.toHaveTextContent('RECORD-03');
   });
 
   it('offers a helper no fix that only the owner can do', async () => {

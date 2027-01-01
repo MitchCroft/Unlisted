@@ -20,8 +20,8 @@ export const texts = {
   weaker: 'Unlisted is ready',
   weakerText: (count: number) =>
     count === 1
-      ? 'It works, and one thing could be safer.'
-      : 'It works, and some things could be safer.',
+      ? 'It works, and one thing could be better.'
+      : 'It works, and some things could be better.',
   wrong: (count: number) =>
     count === 1 ? 'One thing is not right yet' : `${String(count)} things are not right yet`,
   wrongText: (count: number) =>
