@@ -46,7 +46,7 @@ import {
   type Read,
 } from './request-row.js';
 
-const { letter, person, readModel, requestView, untoldNews } = schema;
+const { complaintPutAway, letter, person, readModel, requestView, untoldNews } = schema;
 
 const { personId: _ofPerson, nextAction: _unused, ...DETAILS } = getTableColumns(requestView);
 const {
@@ -272,6 +272,48 @@ export class SqliteRequestRepository implements RequestRepository {
       for (const portion of inPortions(ids)) {
         tx.delete(untoldNews).where(inArray(untoldNews.id, portion)).run();
       }
+    });
+  }
+
+  listPutAway(personId: PersonId): Promise<ReadonlyMap<RequestRef, string>> {
+    const { about, personId: of, requestRef } = complaintPutAway;
+    return answered(() => {
+      const rows = this.db
+        .select({ ref: sql<unknown>`${requestRef}`, about: sql<unknown>`${about}` })
+        .from(complaintPutAway)
+        .where(eq(of, personId))
+        .all();
+      return new Map(
+        rows.flatMap((row) =>
+          typeof row.ref === 'string' && typeof row.about === 'string'
+            ? [[asRequestRef(row.ref), row.about]]
+            : [],
+        ),
+      );
+    });
+  }
+
+  putAway(personId: PersonId, ref: RequestRef, about: string): Promise<boolean> {
+    return this.alone((tx) => {
+      if (!isThere(tx, personId)) return false;
+      tx.insert(complaintPutAway)
+        .values({ personId, requestRef: ref, about })
+        .onConflictDoUpdate({
+          target: [complaintPutAway.personId, complaintPutAway.requestRef],
+          set: { about },
+        })
+        .run();
+      return true;
+    });
+  }
+
+  bringBack(personId: PersonId, ref: RequestRef): Promise<void> {
+    const { personId: of, requestRef } = complaintPutAway;
+    return answered(() => {
+      this.db
+        .delete(complaintPutAway)
+        .where(and(eq(of, personId), eq(requestRef, ref)))
+        .run();
     });
   }
 

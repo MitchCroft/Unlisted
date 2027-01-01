@@ -38,7 +38,15 @@ import type { KnownPlaces } from '../people/known-places.js';
 import type { LettersSoFar } from '../worker/letters-so-far.js';
 import { DamageReports } from './damage-reports.js';
 import { formAnswer } from './form-answer.js';
-import { filtered, lineOf, linesOf, sorted, summaryOf, type Wanted } from './request-lines.js';
+import {
+  complaintOf,
+  filtered,
+  lineOf,
+  linesOf,
+  sorted,
+  summaryOf,
+  type Wanted,
+} from './request-lines.js';
 import { isOpen, openJobOf, runAnswer } from './run-answer.js';
 import { RunResults } from './run-results.js';
 import { RunsNeed } from './runs-need.js';
@@ -47,7 +55,10 @@ import { timelineOf } from './timeline.js';
 export interface RequestAnswersParts {
   readonly access: AccessService;
   readonly people: Pick<People, 'find'>;
-  readonly requests: Pick<RequestRepository, 'list' | 'find'>;
+  readonly requests: Pick<
+    RequestRepository,
+    'list' | 'find' | 'listPutAway' | 'putAway' | 'bringBack'
+  >;
   readonly replies: Pick<Replies, 'list'>;
   readonly jobs: Pick<JobRepository, 'listNewest'>;
   readonly sendings: Pick<
@@ -73,6 +84,14 @@ type DenyReason = Refused['reason'];
 type Answer<Value> =
   | { readonly ok: true; readonly answer: Value }
   | { readonly ok: false; readonly reason: DenyReason };
+interface NoRequest {
+  readonly ok: false;
+  readonly reason: 'no-such-request' | 'unreadable';
+}
+export type PutAwayResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: DenyReason | 'changed-since' }
+  | NoRequest;
 
 const MOST_RUNS = 100;
 
@@ -134,10 +153,7 @@ export class RequestAnswers {
     actor: Actor,
     personId: PersonId,
     ref: RequestRef,
-  ): Promise<
-    | Answer<AnswerOf<typeof ROUTES.request>>
-    | { readonly ok: false; readonly reason: 'no-such-request' | 'unreadable' }
-  > {
+  ): Promise<Answer<AnswerOf<typeof ROUTES.request>> | NoRequest> {
     if (!CAN_BE_REF.test(ref)) return NO_SUCH_REQUEST;
     const received = await this.parts.replies.list(actor, personId, ref);
     if (!received.ok) return received;
@@ -148,11 +164,12 @@ export class RequestAnswers {
     const { replies } = received;
     const { state, law, theirRef, bouncedTo } = request;
     const undone = await this.parts.sendings.listUndone(personId);
+    const putAway = await this.parts.requests.listPutAway(personId);
     const history = request.log.map(this.parts.readHistoryLine);
     return {
       ok: true,
       answer: {
-        ...lineOf(request, waiting, replies, this.context(), received.damaged),
+        ...lineOf(request, waiting, replies, this.context(), received.damaged, putAway),
         timeline: timelineOf({ request, sent, replies, history }),
         waiting: waiting.map((letter) =>
           waitingLetterAnswer(this.parts, letter, law, sent, undone),
@@ -169,6 +186,34 @@ export class RequestAnswers {
         expert: { state, law, theirRef, bouncedTo },
       },
     };
+  }
+
+  /** A complaint that somebody does not want to make, or has made, is no thing to do until they say so. */
+  async putComplaintAway(
+    actor: Actor,
+    personId: PersonId,
+    ref: RequestRef,
+    isPutAway: boolean,
+  ): Promise<PutAwayResult> {
+    const { access, replies, requests } = this.parts;
+    const decision = await access.authorise(actor, personId, 'manage');
+    if (!decision.allowed) return { ok: false, reason: decision.reason };
+    if (!CAN_BE_REF.test(ref)) return NO_SUCH_REQUEST;
+    const received = await replies.list(actor, personId, ref);
+    if (!received.ok) return received;
+    const found = await this.find(personId, ref);
+    if (found === 'unreadable') return { ok: false, reason: 'unreadable' };
+    if (found === undefined) return NO_SUCH_REQUEST;
+    if (!isPutAway) {
+      await requests.bringBack(personId, ref);
+      return { ok: true };
+    }
+    const { request, waiting } = found;
+    const { toDo } = lineOf(request, waiting, received.replies, this.context(), received.damaged);
+    if (toDo !== 'complain') return { ok: false, reason: 'changed-since' };
+    const about = complaintOf(request, received.replies, received.damaged);
+    const isKept = await requests.putAway(personId, ref, about);
+    return isKept ? { ok: true } : { ok: false, reason: 'no_such_person' };
   }
 
   async runs(actor: Actor, personId: PersonId): Promise<Answer<AnswerOf<typeof ROUTES.runs>>> {
@@ -191,7 +236,8 @@ export class RequestAnswers {
     const { readAt, damaged, ...list } = await this.parts.requests.list(personId);
     this.damage.report(`the list of ${personId}`, personId, damaged);
     const { replies, damaged: damagedReplies } = received;
-    const lines = linesOf({ ...list, replies, damagedReplies }, this.context());
+    const putAway = await this.parts.requests.listPutAway(personId);
+    const lines = linesOf({ ...list, replies, damagedReplies, putAway }, this.context());
     const answer = {
       lines,
       readAt: readAt?.toISOString(),

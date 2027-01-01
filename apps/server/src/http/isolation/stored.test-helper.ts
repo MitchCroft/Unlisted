@@ -30,6 +30,7 @@ import {
   credentialRepositoryFor,
   type SqliteAppDatabase,
 } from '@unlisted/db';
+import { eq } from 'drizzle-orm';
 import { NodeTextHash } from '../../infrastructure/node-text-hash.js';
 import {
   ANN,
@@ -283,4 +284,10 @@ export const formOf = (ref: string): string =>
   formFingerprint({ ref: asRequestRef(ref), formText: FORM_TEXT }, new NodeTextHash());
 export async function withAForm({ db, schema }: SqliteAppDatabase): Promise<void> {
   await db.update(schema.requestView).set({ state: 'draft', via: 'form', formText: FORM_TEXT });
+}
+
+/** Every request ended with a refusal, and no letter waits, so all that is left is to complain. */
+export async function withAComplaint({ db, schema }: SqliteAppDatabase): Promise<void> {
+  await db.update(schema.requestView).set({ state: 'refused' });
+  await db.delete(schema.letter).where(eq(schema.letter.status, 'waiting'));
 }
