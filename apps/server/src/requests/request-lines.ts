@@ -7,6 +7,7 @@ import {
   type AnswerOf,
   type Bucket,
   type ReplyDamage,
+  type RequestRef,
   type ShownSummary,
   type RequestLine,
   type RequestSummary,
@@ -35,11 +36,14 @@ export interface LineFacts {
   readonly waiting: readonly WaitingNote[];
   readonly replies: readonly ShownSummary[];
   readonly damagedReplies: readonly ReplyDamage[];
+  /** The complaints that somebody has put away (`complaintOf`). */
+  readonly putAway: PutAway;
 }
+type PutAway = ReadonlyMap<RequestRef, string>;
 
 /** Each request with what it asks somebody to do now, in the order in which they are given. */
 export function linesOf(
-  { requests, waiting, replies, damagedReplies }: LineFacts,
+  { requests, waiting, replies, damagedReplies, putAway }: LineFacts,
   context: StatusContext,
 ): RequestLine[] {
   const waitingFor = byRef(waiting);
@@ -52,6 +56,7 @@ export function linesOf(
       repliesTo.get(request.ref) ?? [],
       context,
       damagedTo.get(request.ref),
+      putAway,
     ),
   );
 }
@@ -74,19 +79,25 @@ export function lineOf(
   waiting: readonly WaitingNote[],
   replies: readonly ShownSummary[],
   context: StatusContext,
-  damagedReplies: readonly Pick<ReplyDamage, 'isRead'>[] = [],
+  damagedReplies: readonly Pick<ReplyDamage, 'id' | 'isRead'>[] = [],
+  putAway: PutAway = new Map(),
 ): RequestLine {
   const facts = statusOf(request, context);
   const first = replyFirst(facts, replies, damagedReplies);
   const { ref, brokerName: company, via, sentAt, reminder, remindedAt } = request;
   const answered = replies.map(({ receivedAt }) => receivedAt.getTime());
   const hasReminded = reminder === 'sent' || reminder === 'no_further';
+  const toDo = first?.toDo ?? toDoOf(request, facts, waiting);
+  const before = toDo === 'complain' ? putAway.get(ref) : undefined;
+  const isPutAway =
+    before !== undefined && !hasNews(before, complaintOf(request, replies, damagedReplies));
   return {
     ref,
     company,
     // Reading takes a minute, and what waits to be sent may not fit any more after it. So it comes first.
     status: first?.status ?? facts,
-    toDo: first?.toDo ?? toDoOf(request, facts, waiting),
+    toDo: isPutAway ? undefined : toDo,
+    ...(isPutAway ? { complaintPutAway: true } : {}),
     via,
     sentAt: sentAt?.toISOString(),
     answeredAt: answered.length === 0 ? undefined : new Date(Math.max(...answered)).toISOString(),
@@ -94,6 +105,56 @@ export function lineOf(
     next: first === undefined ? nextOf(request, facts, context) : undefined,
   };
 }
+
+/** What is known about a complaint, as it is kept when somebody puts it away. */
+type Complaint = readonly [standing: string, replies: number, ids: readonly string[]];
+
+/**
+ * What a complaint about this request is about: where it stands, and the replies that are there, by their ids.
+ * The dates of those say nothing: the sender writes them, and a text that comes later brings another one.
+ */
+export function complaintOf(
+  { state, sentAt, remindedAt, noticeDueAt }: RequestSummary,
+  replies: readonly Pick<ShownSummary, 'id'>[],
+  damaged: readonly Pick<ReplyDamage, 'id'>[],
+): string {
+  const all = [...replies, ...damaged];
+  const complaint: Complaint = [
+    JSON.stringify([state, sentAt, remindedAt, noticeDueAt]),
+    all.length,
+    all.flatMap(({ id }) => id ?? []),
+  ];
+  return JSON.stringify(complaint);
+}
+
+/**
+ * Whether there is something new since it was put away, so that it shows again. That is another standing of the
+ * request, or another reply. One that is gone, or that is read or damaged by now, is not new. Of a reply
+ * whose id is damaged only the number tells that it came.
+ */
+function hasNews(putAway: string, now: string): boolean {
+  const [before, after] = [readComplaint(putAway), readComplaint(now)];
+  if (before === undefined || after === undefined) return true;
+  const [standing, replies, ids] = before;
+  const known = new Set(ids);
+  return after[0] !== standing || after[1] > replies || after[2].some((id) => !known.has(id));
+}
+
+/** Undefined when it is damaged. */
+function readComplaint(text: string): Complaint | undefined {
+  try {
+    const said: unknown = JSON.parse(text);
+    if (!Array.isArray(said)) return undefined;
+    const [standing, replies, ids] = said as readonly unknown[];
+    return typeof standing === 'string' && typeof replies === 'number' && isTexts(ids)
+      ? [standing, replies, ids]
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const isTexts = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every((each) => typeof each === 'string');
 
 type ReplyFirst = Pick<RequestLine, 'status' | 'toDo'>;
 const TO_READ: ReplyFirst = {

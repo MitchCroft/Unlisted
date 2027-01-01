@@ -1,4 +1,4 @@
-import { asPersonId } from '@unlisted/core';
+import { asPersonId, asRequestRef } from '@unlisted/core';
 import type {
   KeptLetter,
   News,
@@ -43,7 +43,7 @@ import {
   type StoredLetterRow,
 } from './request-row.js';
 
-const { letter, person, readModel, requestView, untoldNews } = schema;
+const { complaintPutAway, letter, person, readModel, requestView, untoldNews } = schema;
 
 const { personId: _ofPerson, nextAction: _unused, ...DETAILS } = getTableColumns(requestView);
 const {
@@ -249,6 +249,33 @@ export class PostgresRequestRepository implements RequestRepository {
     for (const portion of inPortions(ids)) {
       await this.db.delete(untoldNews).where(inArray(untoldNews.id, portion));
     }
+  }
+
+  async listPutAway(personId: PersonId): Promise<ReadonlyMap<RequestRef, string>> {
+    const rows = await this.db
+      .select()
+      .from(complaintPutAway)
+      .where(eq(complaintPutAway.personId, personId));
+    return new Map(rows.map(({ requestRef, about }) => [asRequestRef(requestRef), about]));
+  }
+
+  async putAway(personId: PersonId, ref: RequestRef, about: string): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      if (!(await lock(tx, personId))) return false;
+      await tx
+        .insert(complaintPutAway)
+        .values({ personId, requestRef: ref, about })
+        .onConflictDoUpdate({
+          target: [complaintPutAway.personId, complaintPutAway.requestRef],
+          set: { about },
+        });
+      return true;
+    }, COMMITTED);
+  }
+
+  async bringBack(personId: PersonId, ref: RequestRef): Promise<void> {
+    const { personId: of, requestRef } = complaintPutAway;
+    await this.db.delete(complaintPutAway).where(and(eq(of, personId), eq(requestRef, ref)));
   }
 }
 

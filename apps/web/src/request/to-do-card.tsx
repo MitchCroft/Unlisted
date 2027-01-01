@@ -12,11 +12,12 @@ import { isOwner, pageOf } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/leads-to.js';
 import { MarkRead, canMarkRead } from '../replies/mark-read.js';
 import { Card, Facts, Section, SmallText } from '../ui/index.js';
+import { Complaint } from './complaint.js';
 import { texts } from './texts.js';
 
 /**
  * What the request asks somebody to do, and the way there. The second part of #186 puts the steps for a form in
- * here. Until they and those for a complaint are there, the card says so.
+ * here. Until they are there, the card says so.
  */
 export function ToDoCard(props: {
   readonly person: PersonLine;
@@ -38,8 +39,16 @@ export function ToDoCard(props: {
       {more}
     </Card>
   );
-  if (toDo === undefined) return <WhatTheySay request={request} mailbox={mailbox} />;
+  const complaint = <Complaint person={person} request={request} onChanged={onChanged} />;
+  if (toDo === undefined) {
+    return request.complaintPutAway === true && person.mayDo !== 'view' ? (
+      complaint
+    ) : (
+      <WhatTheySay request={request} mailbox={mailbox} />
+    );
+  }
   if (person.mayDo === 'view') return null;
+  if (toDo === 'complain') return complaint;
   const wantsLink = whatReplyNeeds(reply?.kind ?? '') === 'link';
   const notHere = <SmallText>{texts.notHere}</SmallText>;
   const send = (label: string, page: (id: string) => string) =>
@@ -127,8 +136,6 @@ export function ToDoCard(props: {
       return null;
     case 'identity':
       return card(texts.identityTitle, texts.identityText, null);
-    case 'complain':
-      return card(texts.complainTitle, texts.complainText, notHere);
     case 'look':
       return card(texts.lookTitle, texts.lookText, null);
   }

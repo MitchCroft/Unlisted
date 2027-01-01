@@ -16,9 +16,11 @@ import {
   ListPart,
   PageTitle,
   Points,
+  Said,
   Section,
   SmallText,
   useNarrow,
+  useSaid,
 } from '../ui/index.js';
 import { OpenThing, RestPane } from './overview-pane.js';
 import { texts } from './texts.js';
@@ -36,6 +38,7 @@ export function Overview(props: {
   const { personId, open } = props;
   const now = useNow();
   const narrow = useNarrow();
+  const [said, say] = useSaid();
   const loaded = useAnswer(ROUTES.overview, useAskAbout(personId));
   const overview = loaded.state === 'there' ? loaded.answer : undefined;
   const failed = useLookAgain(
@@ -114,37 +117,41 @@ export function Overview(props: {
         );
         if (isEmpty && open === undefined) return <Columns list={list} />;
         return (
-          <Columns
-            list={list}
-            width="wide"
-            pane={{
-              name: texts.chosen,
-              back: { href: pageOf.overview(personId), label: texts.overview },
-              open: open !== undefined,
-            }}
-          >
-            {/* A phone shows nothing here until somebody opens it, so nothing is loaded for it. */}
-            {narrow && open === undefined ? null : shown === undefined ? (
-              overview === undefined ? null : (
-                <RestPane overview={overview} />
-              )
-            ) : (
-              // Another thing can come into its place when this one is done.
-              <KeepKeys>
-                <OpenThing
-                  key={shown}
-                  person={person}
-                  open={shown}
-                  overview={overview}
-                  things={all}
-                  now={now}
-                  onChanged={() => {
-                    if (loaded.state === 'there') void loaded.again();
-                  }}
-                />
-              </KeepKeys>
-            )}
-          </Columns>
+          <>
+            <Columns
+              list={list}
+              width="wide"
+              pane={{
+                name: texts.chosen,
+                back: { href: pageOf.overview(personId), label: texts.overview },
+                open: open !== undefined,
+              }}
+            >
+              {/* A phone shows nothing here until somebody opens it, so nothing is loaded for it. */}
+              {narrow && open === undefined ? null : shown === undefined ? (
+                overview === undefined ? null : (
+                  <RestPane overview={overview} />
+                )
+              ) : (
+                // Another thing can come into its place when this one is done.
+                <KeepKeys>
+                  <OpenThing
+                    key={shown}
+                    person={person}
+                    open={shown}
+                    overview={overview}
+                    things={all}
+                    now={now}
+                    onChanged={() => {
+                      if (loaded.state === 'there') void loaded.again();
+                    }}
+                    say={say}
+                  />
+                </KeepKeys>
+              )}
+            </Columns>
+            <Said>{said}</Said>
+          </>
         );
       }}
     </PersonFrame>
