@@ -6,6 +6,8 @@ import { PersonFrame } from '../navigation/person-frame.js';
 import { EACH_SECOND, useLookAgain } from '../server/use-look-again.js';
 import { useAnswer } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
+import { CheckNow } from '../replies/check-now.js';
+import { KeepKeys } from '../replies/keep-keys.js';
 import { longDay, moment, until } from '../time/dates.js';
 import { useNow } from '../time/use-now.js';
 import {
@@ -73,6 +75,9 @@ export function Overview(props: {
               {(answer) => (
                 <>
                   <WhenUpdated person={person} readAt={answer.readAt} now={now} />
+                  {isEmpty || loaded.state !== 'there' ? null : (
+                    <CheckNow person={person} overview={answer} again={loaded.again} now={now} />
+                  )}
                   <WhyStuck person={person} overview={answer} now={now} />
                   <SetUpNotFinished person={person} stuck={answer.stuck} />
                   <Running running={answer.running} failed={failed} />
@@ -128,18 +133,21 @@ export function Overview(props: {
                   <RestPane overview={overview} />
                 )
               ) : (
-                <OpenThing
-                  key={shown}
-                  person={person}
-                  open={shown}
-                  overview={overview}
-                  things={all}
-                  now={now}
-                  onChanged={() => {
-                    if (loaded.state === 'there') void loaded.again();
-                  }}
-                  say={say}
-                />
+                // Another thing can come into its place when this one is done.
+                <KeepKeys>
+                  <OpenThing
+                    key={shown}
+                    person={person}
+                    open={shown}
+                    overview={overview}
+                    things={all}
+                    now={now}
+                    onChanged={() => {
+                      if (loaded.state === 'there') void loaded.again();
+                    }}
+                    say={say}
+                  />
+                </KeepKeys>
               )}
             </Columns>
             <Said>{said}</Said>

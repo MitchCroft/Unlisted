@@ -1,29 +1,57 @@
 import type { ReactElement } from 'react';
-import { ROUTES, type ReplyLine } from '@unlisted/core';
-import { useAnswer } from '../server/use-server.js';
+import { ROUTES, type ReplyAnswer, type ReplyLine } from '@unlisted/core';
+import { useAnswer, type Loaded } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import { Facts, PlainText, SmallText } from '../ui/index.js';
+import { domainsIn } from '../replies/links.js';
 import { hasText, whyNoText } from './events.js';
 import { texts } from './texts.js';
+
+/** A mail with many links is mostly an advertisement, and the first ones say enough. */
+const MOST_DOMAINS = 10;
+
+/** Asks for what a reply says, if there is something to ask for. */
+export const useWords = (personId: string, reply: ReplyLine | undefined): Loaded<ReplyAnswer> =>
+  useAnswer(
+    ROUTES.reply,
+    reply !== undefined && hasText(reply) ? { params: { personId, replyId: reply.id } } : undefined,
+  );
+
+/** Where somebody can read it: here only if the text is there. Undefined while nobody knows yet. */
+export function readInOf(
+  reply: ReplyLine,
+  from: Loaded<ReplyAnswer>,
+): 'app' | 'mailbox' | undefined {
+  if (!hasText(reply) || from.state === 'failed') return 'mailbox';
+  if (from.state === 'loading') return undefined;
+  return from.answer.content === undefined ? 'mailbox' : 'app';
+}
+
+/** The same as `ShownWords`, and asks for it. */
+export function ReplyWords(props: {
+  readonly personId: string;
+  readonly reply: ReplyLine;
+  readonly onlyWords?: boolean;
+}): ReactElement {
+  const { personId, reply, onlyWords = false } = props;
+  return <ShownWords reply={reply} from={useWords(personId, reply)} onlyWords={onlyWords} />;
+}
 
 /**
  * What a company wrote. A stranger decided what is in it, so every part of it is plain text, and no link in
  * it can be pressed.
  */
-export function ReplyWords(props: {
-  readonly personId: string;
+export function ShownWords(props: {
   readonly reply: ReplyLine;
+  /** From `useWords`. */
+  readonly from: Loaded<ReplyAnswer>;
   /** Without who wrote it and about what, where the page says that already. */
   readonly onlyWords?: boolean;
 }): ReactElement {
-  const { personId, reply, onlyWords = false } = props;
-  const loaded = useAnswer(
-    ROUTES.reply,
-    hasText(reply) ? { params: { personId, replyId: reply.id } } : undefined,
-  );
+  const { reply, from, onlyWords = false } = props;
   if (!hasText(reply)) return <p>{whyNoText(reply)}</p>;
   return (
-    <WhenLoaded from={loaded} what={texts.reply}>
+    <WhenLoaded from={from} what={texts.reply}>
       {({ content }) =>
         content === undefined ? (
           <p>{texts.noTextHere}</p>
@@ -38,11 +66,29 @@ export function ReplyWords(props: {
               />
             )}
             <PlainText text={content.text} />
+            <Hints text={content.text} />
             {content.isCut ? <SmallText>{texts.isCut}</SmallText> : null}
             {content.hasAttachments ? <SmallText>{texts.attachment}</SmallText> : null}
           </>
         )
       }
     </WhenLoaded>
+  );
+}
+
+/** What the text does not show by itself. Each is quiet, because it is true of every mail. */
+function Hints({ text }: { readonly text: string }): ReactElement {
+  const { domains, hasUncertain } = domainsIn(text);
+  const more = domains.length - MOST_DOMAINS;
+  return (
+    <>
+      {domains.length === 0 ? null : (
+        <SmallText>
+          {texts.linksLeadTo(domains.slice(0, MOST_DOMAINS).join(', '), Math.max(0, more))}
+        </SmallText>
+      )}
+      {hasUncertain ? <SmallText>{texts.linkUncertain(domains.length === 0)}</SmallText> : null}
+      <SmallText>{texts.notChecked}</SmallText>
+    </>
   );
 }

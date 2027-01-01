@@ -25,9 +25,11 @@ import type {
   KeptLetter,
   LetterInDoubt,
   NewAuditEntry,
+  PastedAnswer,
   Person,
   PersonId,
   SaidOnPage,
+  SameTextBefore,
   SendingBegin,
   SendingEnd,
   SendingLetter,
@@ -41,6 +43,7 @@ import type {
   WaitingLetter,
 } from '@unlisted/core';
 import type { FakeJobRepository } from './fake-job-repository.js';
+import type { FakePastedAnswerRepository } from './fake-pasted-answer-repository.js';
 import type { FakeRequestRepository } from './fake-request-repository.js';
 
 export interface FakeSendingParts {
@@ -51,6 +54,8 @@ export interface FakeSendingParts {
   readonly jobs: FakeJobRepository;
   readonly requests: FakeRequestRepository;
   readonly audit: Pick<AuditRepository, 'add'>;
+  /** Only for a test that pastes an answer. */
+  readonly pastedAnswers?: FakePastedAnswerRepository;
 }
 
 interface Entry {
@@ -147,17 +152,34 @@ export class FakeSendingRepository implements SendingRepository {
     personId: PersonId,
     about: JobArguments,
     job: JobToQueue,
-  ): Promise<ReturnType<typeof decideAct>> {
+    answer?: Pick<PastedAnswer, 'ref' | 'text'>,
+  ): Promise<ReturnType<typeof decideAct> | SameTextBefore> {
     return this.alone(async () => {
-      const { jobs, people } = this.parts;
+      const { jobs, pastedAnswers, people } = this.parts;
       const unfinished = this.of(personId).find(({ sending }) => sending.ended === undefined);
       const result = decideAct({
         isPersonThere: (await people.find(personId)) !== undefined,
         isSendOpen: unfinished !== undefined && (await this.isJobOpen(unfinished.sending)),
         inDoubt: this.inDoubt(personId).map(({ state }) => state),
       });
-      if (result === 'queued') {
+      if (result !== 'queued') return result;
+      const { createdAt: pastedAt, id: jobId, requestedBy: pastedBy } = job;
+      if (answer !== undefined) {
+        if (pastedAnswers === undefined) throw new Error('This test has no place for an answer');
+        const given = { ...answer, jobId, pastedAt, pastedBy };
+        const stored = await pastedAnswers.add(personId, given);
+        if (!stored.added) {
+          const { because } = stored;
+          if (because === 'no-such-person') return because;
+          return { result: because, ...(stored.for === undefined ? {} : { for: stored.for }) };
+        }
+      }
+      try {
         await jobs.add({ ...job, personId, kind: 'act', arguments: about });
+      } catch (error) {
+        // As the database does it: both, or none of them.
+        await pastedAnswers?.remove(personId, jobId);
+        throw error;
       }
       return result;
     });

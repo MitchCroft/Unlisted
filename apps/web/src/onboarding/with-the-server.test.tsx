@@ -76,6 +76,10 @@ describe('[onboarding] the set-up with the real server', { timeout: 60_000 }, ()
     expect(screen.getByRole('radio', { name: /^All companies/ })).toBeChecked();
 
     press('I send every letter myself', 'radio');
+    press(/^No text is kept/, 'radio');
+    await waitFor(() => {
+      expect(screen.getByRole('radio', { name: /^No text is kept/ })).toBeChecked();
+    }, SOON);
     await text(/^Everything is there/);
     press('Write the first letters');
     await waitFor(() => {

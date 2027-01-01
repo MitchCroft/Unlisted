@@ -718,8 +718,28 @@ describe('[dashboard] replies that are damaged', () => {
       [ref('a'), 'reply-damaged'],
     ]);
     expect(await list(it)).toMatchObject({ damagedReplies: 1, damaged: 0, total: 2 });
-    expect(await one(it, 'a')).toMatchObject({ toDo: 'reply-damaged', damagedReplies: 1 });
-    expect(await one(it, 'b')).toMatchObject({ toDo: 'read-reply', damagedReplies: 0 });
+    expect(await one(it, 'a')).toMatchObject({
+      toDo: 'reply-damaged',
+      damagedReplies: 1,
+      damagedToRead: ['reply-a'],
+    });
+    expect(await one(it, 'b')).toMatchObject({
+      toDo: 'read-reply',
+      damagedReplies: 0,
+      damagedToRead: [],
+    });
+  });
+
+  it('are still counted once somebody has looked in the mailbox, and wait for nobody', async () => {
+    const it = await ready();
+    await store(it, { changed: [request('a')] });
+    await addReply(it, 'a', 'unclear');
+    it.replies.damage(asReplyId('reply-a'));
+    // It cannot be given back, and is marked all the same. The page counts on that.
+    const marked = await it.ask(owner, 'POST', page('replies/reply-a/read'));
+    expect(marked.json()).toMatchObject({ statusCode: 409, reason: 'unreadable' });
+    const now = await one(it, 'a');
+    expect([now.toDo, now.damagedReplies, now.damagedToRead]).toEqual([undefined, 1, []]);
   });
 
   it('hide nothing else that waits, and are still counted, with one number everywhere', async () => {

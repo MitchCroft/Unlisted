@@ -2,9 +2,11 @@ import { FIRST_LETTERS, MOST_TRIES, asReplyId, asRequestRef, retentionStep } fro
 import type {
   ChosenReplyTexts,
   FetchedTexts,
+  PasteResult,
   PersonId,
   ReadInLook,
   Reply,
+  ReplyContent,
   ReplyId,
   ReplyList,
   ReplyRepository,
@@ -33,6 +35,7 @@ import {
   toList,
   toReply,
   toReplyTexts,
+  whatToPaste,
   whatToSave,
   withDoubt,
   withoutText,
@@ -200,6 +203,26 @@ export class PostgresReplyRepository implements ReplyRepository {
   async find(personId: PersonId, id: ReplyId): Promise<Reply | undefined> {
     const [row] = await this.db.select(WHOLE).from(reply).where(itsReply(personId, id));
     return row === undefined ? undefined : toReply(personId, row);
+  }
+
+  async pasteText(
+    personId: PersonId,
+    id: ReplyId,
+    content: ReplyContent,
+    storedAt: Date,
+  ): Promise<PasteResult> {
+    return this.db.transaction(async (tx) => {
+      const its = await lock(tx, personId);
+      const [row] = await tx
+        .select({ origin: reply.origin, hasText: CONTENT })
+        .from(reply)
+        .where(itsReply(personId, id));
+      const { columns, result } = whatToPaste(personId, its?.texts, row, content, storedAt);
+      if (columns !== undefined) {
+        await tx.update(reply).set(columns).where(itsReply(personId, id));
+      }
+      return result;
+    }, COMMITTED);
   }
 
   async markRead(personId: PersonId, id: ReplyId, readAt: Date): Promise<boolean> {

@@ -25,11 +25,12 @@ const press = async (name: string) => {
   fireEvent.click(inPane().getByRole('button', { name }));
   await settled();
 };
+/** What the page says, without the line about the last look into the mailbox, which is always there. */
 const said = () =>
   screen
     .getAllByRole('status')
     .map(({ textContent }) => textContent)
-    .filter((text) => text !== '');
+    .filter((text) => text !== '' && !text.startsWith('Last look for replies'));
 /** The pretend server where all that Zoe has is a complaint. */
 const onlyComplaint = () => {
   const pretend = new PretendServer();

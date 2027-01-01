@@ -55,7 +55,7 @@ export function installLettersRoutes(
       setAside: setAside.map(asShown),
       sendAllTheSame: sendAllTheSame ?? false,
     });
-    if (!result.ok) return no(reply, result);
+    if (!result.ok) return refuseDecision(reply, result);
     const now = await letterAnswers.sending(actor, personId, wentSoFar);
     return answer(
       reply,
@@ -67,7 +67,7 @@ export function installLettersRoutes(
     const { letters, said, sendId } = body;
     const about = { sendId, said, letters: letters.map(asLetterId) };
     const result = await letterDecisions.answer(actor, personId, about);
-    if (!result.ok) return no(reply, result);
+    if (!result.ok) return refuseDecision(reply, result);
     return answer(reply, await letterAnswers.sending(actor, personId, wentSoFar));
   });
 
@@ -96,7 +96,8 @@ const asShown = (letter: LetterName & { readonly fingerprint: string }): ShownOn
   fingerprint: letter.fingerprint,
 });
 
-const run = (reply: FastifyReply, result: Started) => (result.ok ? result.run : no(reply, result));
+const run = (reply: FastifyReply, result: Started) =>
+  result.ok ? result.run : refuseDecision(reply, result);
 
 function answer<Value>(
   reply: FastifyReply,
@@ -136,7 +137,8 @@ const MESSAGES = {
     'The removal tool is still being told what was said about some letters. Try again in a moment',
 } as const;
 
-function no(reply: FastifyReply, result: DecisionRefusal): FastifyReply {
+/** The words are for whoever has no page that says it better. */
+export function refuseDecision(reply: FastifyReply, result: DecisionRefusal): FastifyReply {
   switch (result.reason) {
     case 'no_such_person':
     case 'no_access':

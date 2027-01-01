@@ -744,6 +744,7 @@ export const mailboxLook = sqliteTable('mailbox_look', {
 export const pastedReply = sqliteTable(
   'pasted_reply',
   {
+    /** The id of the job that it is for. That one may not be there yet, so there is no foreign key. */
     id: text('id').primaryKey(),
     personId: text('person_id')
       .notNull()

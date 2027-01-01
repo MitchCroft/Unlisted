@@ -3,9 +3,12 @@ import { HOUSEHOLDS, type Things } from './callers.test-helper.js';
 import type { Entries } from './check-route.test-helper.js';
 import {
   afterTheSetUp,
+  formOf,
   withAComplaint,
   withAFailedLook,
+  withAForm,
   withAnOpenQuestion,
+  withoutTheText,
 } from './stored.test-helper.js';
 
 const DETAILS = {
@@ -132,6 +135,27 @@ export const ENTRIES: Entries = {
     who: 'owner',
     before: withAFailedLook,
     body: ({ jobId }) => ({ look: jobId }),
+  },
+
+  'PUT /api/people/:personId/replies/:replyId/text': {
+    who: 'manage',
+    before: withoutTheText,
+    body: { text: 'We need a copy of your ID' },
+  },
+  // Only their jobs are put into the queue, as above.
+  'POST /api/people/:personId/requests/:ref/reply': {
+    who: 'manage',
+    body: { text: 'We need a copy of your ID' },
+  },
+  'POST /api/people/:personId/requests/:ref/form-submitted': {
+    who: 'manage',
+    before: withAForm,
+    body: ({ ref }) => ({ fingerprint: formOf(ref) }),
+  },
+  'POST /api/people/:personId/requests/:ref/form-problem': {
+    who: 'manage',
+    before: withAForm,
+    body: ({ ref }) => ({ fingerprint: formOf(ref), problem: 'broken' }),
   },
 
   'GET /api/people/:personId/letters': { who: 'view' },

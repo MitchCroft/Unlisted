@@ -16,6 +16,7 @@ import {
   type FakeClock,
   FakeFolderDetails,
   FakeJobRepository,
+  FakePastedAnswerRepository,
   FakePersonFolders,
   FakePersonRepository,
   FakeMailboxLookRepository,
@@ -23,6 +24,7 @@ import {
   FakeRequestRepository,
   type FakeTimers,
   FakeSendingRepository,
+  FakeWaitingFormRepository,
   type RecordingLogger,
   SignInSetup,
 } from '@unlisted/testing';
@@ -82,6 +84,8 @@ export interface World {
   readonly requests: FakeRequestRepository;
   readonly replies: FakeReplyRepository;
   readonly looks: FakeMailboxLookRepository;
+  readonly pastedAnswers: FakePastedAnswerRepository;
+  readonly waitingForms: FakeWaitingFormRepository;
   readonly sendings: FakeSendingRepository;
   readonly events: FakeEventRepository;
   readonly requestAnswers: RequestAnswers;
@@ -109,6 +113,7 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
   const folders = new FakePersonFolders(people);
   await folders.setUp();
   const [jobRepository, requests] = [new RecordingJobs(), new FakeRequestRepository()];
+  const pastedAnswers = new FakePastedAnswerRepository(jobRepository);
   const parts = {
     people,
     folders,
@@ -121,12 +126,15 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
     requests,
     replies: new FakeReplyRepository(),
     looks: new FakeMailboxLookRepository(),
+    pastedAnswers,
+    waitingForms: new FakeWaitingFormRepository(),
     events: new FakeEventRepository(people, []),
     sendings: new FakeSendingRepository({
       people,
       jobs: jobRepository,
       requests,
       audit: setup.audit,
+      pastedAnswers,
     }),
   };
   for (const [who, displayName] of [

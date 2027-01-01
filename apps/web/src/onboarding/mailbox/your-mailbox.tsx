@@ -1,5 +1,10 @@
 import { useEffect, useRef, type ReactElement } from 'react';
-import { MAIL_FIELD_NAMES, type MailSettings } from '@unlisted/core';
+import {
+  MAIL_FIELD_NAMES,
+  type MailSettings,
+  type PersonAnswer,
+  type ReplyTexts,
+} from '@unlisted/core';
 import {
   Button,
   Buttons,
@@ -12,6 +17,7 @@ import {
   StepPart,
 } from '../../ui/index.js';
 import { WhenLoaded } from '../../server/when-loaded.js';
+import { ReplyTextsChoice } from '../../replies/reply-texts.js';
 import { ConnectForm } from './connect-form.js';
 import { mailboxTexts, texts } from './texts.js';
 import { isWithMicrosoft, type MailboxPart } from './use-mailbox.js';
@@ -27,6 +33,9 @@ export function YourMailbox(props: {
   readonly isThere: boolean;
   /** The set-up is over, so nothing saves a choice any more. */
   readonly isFinished: boolean;
+  /** Undefined for somebody who is not saved yet. */
+  readonly person: PersonAnswer | undefined;
+  readonly onTextsSaved: (replyTexts: ReplyTexts) => void;
 }): ReactElement {
   const { id, number, part, forOther, isThere } = props;
   const words = forOther ? mailboxTexts.them : mailboxTexts.you;
@@ -124,6 +133,13 @@ export function YourMailbox(props: {
           )}
           {failure === undefined ? null : (
             <Problem failure={failure.failure} title={failure.title} />
+          )}
+          {props.person === undefined || mailbox === undefined ? null : (
+            <ReplyTextsChoice
+              person={props.person}
+              isByHand={how === 'by-hand' && mailbox.state === 'none'}
+              onSaved={props.onTextsSaved}
+            />
           )}
         </div>
       )}

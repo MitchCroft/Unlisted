@@ -3,21 +3,27 @@ import {
   Allowance,
   OneAtATime,
   asSendId,
+  canReport,
   fingerprintOf,
+  formFingerprint,
+  isFormWaiting,
   letterName,
   whatToAct,
   type AccessService,
   type Actor,
   type Answer,
+  type FormProblem,
   type Job,
   type JobArguments,
   type JobRepository,
   type LetterId,
   type NamedLetter,
   type NewJob,
+  type PastedAnswer,
   type PersonId,
   type RequestRepository,
   type RunAnswer,
+  type SameTextBefore,
   type SendingRepository,
   type Sendings,
   type ShownOnPage,
@@ -25,6 +31,7 @@ import {
   type Timers,
   type WhatWasShown,
 } from '@unlisted/core';
+import type { HistoryLine } from '@unlisted/upstream-adapter';
 import { isOpen, runAnswer } from '../requests/run-answer.js';
 import type { JobStarts, StartableKind } from '../worker/job-starts.js';
 import { lastSend, type LastSendParts } from './last-send.js';
@@ -38,6 +45,7 @@ export interface LetterDecisionsParts {
   readonly jobs: Pick<JobRepository, 'find' | 'listNewest'>;
   readonly jobStarts: Pick<JobStarts, 'add'>;
   readonly hash: TextHash;
+  readonly readHistoryLine: (line: string) => Pick<HistoryLine, 'isIdDemandOfForm'>;
   readonly timers: Pick<Timers, 'now'>;
 }
 
@@ -75,12 +83,15 @@ export type DecisionRefusal =
     }
   | { readonly ok: false; readonly reason: 'too-often'; readonly seconds: number };
 
-type WhyNoJob = 'no_such_person' | 'letters-on-their-way' | 'open-question' | 'still-telling';
+type WhyNoJob =
+  'no_such_person' | 'letters-changed' | 'letters-on-their-way' | 'open-question' | 'still-telling';
 
 export type Decided = { readonly ok: true } | DecisionRefusal;
 /** With `startedBefore`, letters were on their way already, and this press let none go. */
 export type Pressed = { readonly ok: true; readonly startedBefore?: true } | DecisionRefusal;
 export type Started = { readonly ok: true; readonly run: RunAnswer } | DecisionRefusal;
+
+export type FormResult = Started | { readonly ok: false; readonly reason: 'no-such-request' };
 
 /** As many as `RequestAnswers` shows. Those that wait or run are among the newest. */
 const MOST_RUNS = 100;
@@ -230,25 +241,92 @@ export class LetterDecisions {
   ): Promise<Started> {
     const inOrder = [...shown].sort((a, b) => (letterName(a) < letterName(b) ? -1 : 1));
     const about = whatToAct(action, inOrder);
+    // The job compares them once more with what the removal tool has then. What is odd does not get there.
+    return this.once(actor, personId, about, () => this.areWaiting(personId, inOrder));
+  }
+
+  /** What the person says about a form, as it was on their screen. */
+  async aboutForm(
+    actor: Actor,
+    personId: PersonId,
+    { fingerprint, ref }: ShownOnPage,
+    said: 'submitted' | FormProblem,
+  ): Promise<FormResult> {
+    const decision = await this.parts.access.authorise(actor, personId, 'manage');
+    if (!decision.allowed) return { ok: false, reason: decision.reason };
+    const isThere = (await this.parts.requests.load(personId))?.requests.some(
+      (each) => each.ref === ref,
+    );
+    if (isThere !== true) return { ok: false, reason: 'no-such-request' };
+    const shown = [{ ref, fingerprint }];
+    const about: JobArguments =
+      said === 'submitted'
+        ? whatToAct('mark-sent', shown)
+        : { ...whatToAct('report-form', shown), problem: said };
+    return this.once(actor, personId, about, async () => {
+      const { hash, readHistoryLine, requests } = this.parts;
+      const form = (await requests.load(personId))?.requests.find((each) => each.ref === ref);
+      if (form?.formText === undefined) return false;
+      const { formText, log, state } = form;
+      const isSame = formFingerprint({ ref: form.ref, formText }, hash) === fingerprint;
+      if (said === 'submitted') return isSame && isFormWaiting(form);
+      const isSaid = log.some((line) => readHistoryLine(line).isIdDemandOfForm);
+      const asItIs = { formText, state, ...(isSaid ? { formDemandsId: true as const } : {}) };
+      return isSame && canReport(said, asItIs);
+    });
+  }
+
+  /** The same press again while it is not done yet gives the run of the first one. */
+  private once(
+    actor: Actor,
+    personId: PersonId,
+    about: JobArguments,
+    isStillSo: () => Promise<boolean>,
+  ): Promise<Started> {
     return this.turns.run(personId, async () => {
       const again = await this.openRun(personId, 'act', about);
       if (again !== undefined) return again;
-      const { inDoubt, isAtWork } = await lastSend(this.parts, personId);
-      if (isAtWork) return ON_THEIR_WAY;
-      if (inDoubt.length > 0) {
-        const isTold = inDoubt.every(({ state }) => state === 'to-mark');
-        return { ok: false, reason: isTold ? 'still-telling' : 'open-question' };
-      }
-      // The job compares them once more with what the removal tool has then. What is odd does not get there.
-      if (!(await this.areWaiting(personId, inOrder))) return LETTERS_CHANGED;
-      // Somebody can approve them at this moment, so the step that saves the job looks once more.
-      return this.start(actor, personId, 'act', about, async (job) => {
-        const result = await this.parts.sendings.act(personId, about, job);
-        if (result === 'queued') return undefined;
-        if (result === 'no-such-person') return 'no_such_person';
-        return result === 'on-their-way' ? ON_THEIR_WAY.reason : result;
-      });
+      const refusal = await this.unlessFree(personId);
+      if (refusal !== undefined) return refusal;
+      return (await isStillSo()) ? this.queueAct(actor, personId, about) : LETTERS_CHANGED;
     });
+  }
+
+  /** Why nothing can be decided now: letters are on their way, or nobody knows yet what became of some. */
+  async unlessFree(personId: PersonId): Promise<DecisionRefusal | undefined> {
+    const { inDoubt, isAtWork } = await lastSend(this.parts, personId);
+    if (isAtWork) return ON_THEIR_WAY;
+    if (inDoubt.length === 0) return undefined;
+    const isTold = inDoubt.every(({ state }) => state === 'to-mark');
+    return { ok: false, reason: isTold ? 'still-telling' : 'open-question' };
+  }
+
+  /** Queues a job `act`, if nobody has approved letters meanwhile: the step that saves the job looks once more. */
+  private queueAct(actor: Actor, personId: PersonId, about: JobArguments): Promise<Started> {
+    return this.start(actor, personId, 'act', about, async (job) =>
+      whyNotQueued(await this.parts.sendings.act(personId, about, job)),
+    );
+  }
+
+  /**
+   * As `queueAct`, and stores the answer that somebody pasted in the same step. The same words that wait
+   * already give the run of the first press.
+   */
+  async queueAnswer(
+    actor: Actor,
+    personId: PersonId,
+    about: JobArguments,
+    answer: Pick<PastedAnswer, 'ref' | 'text'>,
+  ): Promise<Started | { readonly ok: false; readonly reason: 'same-answer' }> {
+    let same: SameTextBefore | undefined;
+    const started = await this.start(actor, personId, 'act', about, async (job) => {
+      const result = await this.parts.sendings.act(personId, about, job, answer);
+      if (typeof result === 'object') same = result;
+      return whyNotQueued(result);
+    });
+    if (started.ok || same === undefined) return started;
+    const first = same.for && (await this.parts.jobs.find(personId, same.for));
+    return first ? { ok: true, run: runAnswer(first) } : { ok: false, reason: 'same-answer' };
   }
 
   /** Whether each of these waits exactly as it was shown, and is there once. */
@@ -350,6 +428,14 @@ export class LetterDecisions {
         kind,
       }));
   }
+}
+
+/** In the words of a refusal. The caller says more about the same text. */
+function whyNotQueued(result: Awaited<ReturnType<SendingRepository['act']>>): WhyNoJob | undefined {
+  if (typeof result === 'object') return LETTERS_CHANGED.reason;
+  if (result === 'queued') return undefined;
+  if (result === 'no-such-person') return 'no_such_person';
+  return result === 'on-their-way' ? ON_THEIR_WAY.reason : result;
 }
 
 /** Not how the app writes one, only what a database can look for. */

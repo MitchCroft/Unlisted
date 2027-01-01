@@ -2,6 +2,7 @@ import type {
   Bucket,
   LetterName,
   NamedLetter,
+  RequestAnswer,
   RequestLine,
   RunAnswer,
   SaidToHaveGone,
@@ -12,7 +13,16 @@ import type {
 } from '@unlisted/core';
 import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
-import { NOW, lineOf, nameOf, run, sameLetter, type PersonWorld, type World } from './world.js';
+import {
+  NOW,
+  lineOf,
+  mapped,
+  nameOf,
+  run,
+  sameLetter,
+  type PersonWorld,
+  type World,
+} from './world.js';
 
 interface Shown extends LetterName {
   readonly fingerprint: string;
@@ -37,6 +47,28 @@ function whyNotSend(of: PersonWorld): WhyNotSend | undefined {
 
 /** What the look is called that reminders wait for. */
 const FAILED_LOOK = 'look-that-failed';
+
+const openLook = ({ runs }: PersonWorld): RunAnswer | undefined =>
+  runs.find(({ kind, state }) => kind === 'read_replies' && isOpen(state));
+
+/** The request, after somebody has read this reply to it. */
+function withRead(request: RequestAnswer, replyId: string): RequestAnswer {
+  const timeline = request.timeline.map((entry) =>
+    entry.kind === 'reply' && entry.reply.id === replyId
+      ? { ...entry, reply: { ...entry.reply, isRead: true, waitsToBeRead: false } }
+      : entry,
+  );
+  const damagedToRead = request.damagedToRead.filter((id) => id !== replyId);
+  const waits =
+    request.toDo === 'reply-damaged'
+      ? damagedToRead.length > 0
+      : timeline.some((entry) => entry.kind === 'reply' && entry.reply.waitsToBeRead);
+  const isOver =
+    !waits && (request.toDo === 'read-reply' || request.toDo === 'reply-damaged')
+      ? { toDo: undefined, status: mapped('waiting_on_broker', 'Sent and waiting') }
+      : {};
+  return { ...request, ...isOver, timeline, damagedToRead };
+}
 
 const isOpen = (state: RunAnswer['state']): boolean => state === 'queued' || state === 'running';
 
@@ -190,7 +222,7 @@ export const requestAnswers: Answers<
       next: lines
         .filter(({ next }) => next !== undefined)
         .sort((a, b) => (a.next?.at ?? '').localeCompare(b.next?.at ?? '')),
-      running: undefined,
+      running: openLook(of),
       stuck:
         of.person.details === undefined
           ? 'no-details'
@@ -253,7 +285,7 @@ export const requestAnswers: Answers<
     today: of.today ?? { limit: 50, left: 50, isOneMoreUsed: false },
     whyNotSend: whyNotSend(of),
     remindersWait: of.remindersWait === true,
-    failedLook: of.remindersWait === true ? FAILED_LOOK : undefined,
+    failedLook: of.remindersWait === true && openLook(of) === undefined ? FAILED_LOOK : undefined,
     damaged: of.damagedLetters ?? 0,
   }),
 
@@ -459,12 +491,30 @@ export const requestAnswers: Answers<
     look: of.runs.find(({ kind }) => kind === 'read_replies'),
     unclearMail: {
       count: 1,
-      subjects: of.person.mayDo === 'everything' ? ['A made-up newsletter'] : undefined,
+      subjects: ['A made-up newsletter'],
+      ...of.unclearMail,
+      ...(of.person.mayDo === 'everything' ? {} : { subjects: undefined }),
     },
-    choiceIsDamaged: false,
+    choiceIsDamaged: of.choiceIsDamaged === true,
   }),
 
-  lookForReplies: ({ world, of }) => start(world, of, 'read_replies'),
+  lookForReplies: ({ world, of }) => {
+    const already = openLook(of);
+    if (already !== undefined) return already;
+    const begun = { ...run(world.newId('run'), 'read_replies'), state: 'running' } as const;
+    of.runs = [{ ...begun, outcome: undefined }, ...of.runs];
+    const finish = (): RunAnswer => {
+      const end = of.lookEnds ?? { state: 'done', outcome: 'There is no new reply.' };
+      const over = { ...begun, ...end };
+      of.runs = of.runs.map((one) => (one.id === begun.id ? over : one));
+      of.remindersWait = over.state === 'failed';
+      of.finishWork = undefined;
+      return over;
+    };
+    if (of.takesLong !== true) return finish();
+    of.finishWork = finish;
+    return begun;
+  },
 
   lookedMyself: ({ of, asks: { body } }) => {
     if (body.look !== FAILED_LOOK) throw refuse('another-look');
@@ -475,10 +525,15 @@ export const requestAnswers: Answers<
   reply: ({ of, asks: { params } }) => found(of.replies.find(({ id }) => id === params.replyId)),
 
   markReplyRead: ({ of, asks: { params } }) => {
-    found(of.replies.find(({ id }) => id === params.replyId));
-    of.replies = of.replies.map((reply) =>
-      reply.id === params.replyId ? { ...reply, isRead: true, waitsToBeRead: false } : reply,
+    const isDamaged = of.requests.some(({ damagedToRead }) =>
+      damagedToRead.includes(params.replyId),
     );
+    if (!isDamaged) found(of.replies.find(({ id }) => id === params.replyId));
+    const read = { isRead: true, waitsToBeRead: false } as const;
+    of.replies = of.replies.map((one) => (one.id === params.replyId ? { ...one, ...read } : one));
+    of.requests = of.requests.map((request) => withRead(request, params.replyId));
+    // As the real server, which has noted it by then.
+    if (isDamaged) throw refuse('unreadable');
     return undefined;
   },
 

@@ -120,10 +120,13 @@ describe('[isolation-rule-5] what the jobs are started with', () => {
     const { gateway } = upstreamFor({});
     // Which job gets what of it is in `worker/writing-gateway.ts`.
     expect(Object.keys(gateway).sort()).toEqual([
+      'addReply',
+      'listForms',
       'markSent',
       'prepare',
       'readRecord',
       'readReplies',
+      'reportForm',
       'sendQueued',
       'setAside',
       'setProfile',

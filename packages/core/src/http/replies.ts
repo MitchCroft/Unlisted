@@ -7,7 +7,7 @@ import type {
 } from '../replies/reply.js';
 import type { RunAnswer } from './requests.js';
 import { route, type IsoTime } from './route.js';
-import { id, object, oneOf, optional, text, type Meant, type Shape } from './shape.js';
+import { id, longText, object, oneOf, optional, type Meant, type Shape } from './shape.js';
 
 export interface ReplyLine {
   readonly id: string;
@@ -24,6 +24,11 @@ export interface ReplyLine {
    * also gets no subject of it.
    */
   readonly text: 'kept' | 'pasted' | NoContentBecause | ForOwnerOnly;
+  /**
+   * Another reply to the same request says the same, and not both came from the mailbox with their text. So both
+   * can be one reply of the company.
+   */
+  readonly mayBeTwice?: true;
 }
 
 /** A stranger wrote it: show it as plain text, and follow no link in it. */
@@ -58,7 +63,7 @@ const meaning = oneOf('done', 'no-record', 'identity', 'details', 'refused', 'fo
 export type ReplyMeaning = Meant<typeof meaning>;
 
 /** As long as the longest text that is kept of a mail. */
-const pasted = text(100_000);
+const pasted = longText(100_000);
 
 const formProblem: Shape<FormProblem> = oneOf('demands-id', 'broken', 'asks-for-more', 'try-again');
 
@@ -101,26 +106,41 @@ export const replyRoutes = {
     access: { person: 'manage' },
     body: object({ meaning }),
   }),
-  /** Words for the history only. The removal tool never gets them. */
+  /**
+   * Words for the history only. The removal tool never gets them. They take the place of words that were
+   * pasted before, and never of a text from the mailbox (`has-text`).
+   */
   pasteReplyText: route<ReplyAnswer>()({
+    takesLongText: true,
     method: 'PUT',
     url: '/api/people/:personId/replies/:replyId/text',
     access: { person: 'manage' },
     body: object({ text: pasted }),
   }),
-  /** A reply for the removal tool, for a person without a mailbox here. */
+  /**
+   * "Add an answer": one that came by post, by phone or in the spam. The removal tool gets it once, and nobody
+   * can say before what it makes of it. For a person with a mailbox, offer "Check now" first: what is found
+   * there as well counts twice.
+   *
+   * Refused with `still-waits` while the letter or form of the request waits here. Ask "Did you send this
+   * yourself?" and show that letter. After a yes, send the same again with its fingerprint as `sentMyself`.
+   * After a no, send nothing. The answer may belong to another request.
+   */
   addReply: route<RunAnswer>()({
+    takesLongText: true,
     method: 'POST',
     url: '/api/people/:personId/requests/:ref/reply',
     access: { person: 'manage' },
-    body: object({ text: pasted }),
+    body: object({ text: pasted, sentMyself: optional(id) }),
   }),
+  /** "I submitted it." */
   sayFormSubmitted: route<RunAnswer>()({
     method: 'POST',
     url: '/api/people/:personId/requests/:ref/form-submitted',
     access: { person: 'manage' },
     body: object({ fingerprint: id }),
   }),
+  /** `demands-id` only while `FormAnswer.canDemandId`, and `try-again` with `RequestAnswer.formOnHold`. */
   reportForm: route<RunAnswer>()({
     method: 'POST',
     url: '/api/people/:personId/requests/:ref/form-problem',

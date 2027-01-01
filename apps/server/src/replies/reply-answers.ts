@@ -10,6 +10,7 @@ import {
   type LastLook,
   type MailboxLookRepository,
   type People,
+  type PasteTextResult,
   type PersonId,
   type Refused,
   type Replies,
@@ -17,6 +18,7 @@ import {
   type RequestRepository,
   type ROUTES,
   type RunAnswer,
+  type ShownReply,
   type ShownSummary,
   type UnclearMail,
   type Unreadable,
@@ -27,7 +29,7 @@ import { replyLine } from '../requests/timeline.js';
 import type { JobStarts } from '../worker/job-starts.js';
 
 export interface ReplyAnswersParts {
-  readonly replies: Pick<Replies, 'list' | 'find' | 'markRead' | 'replyTexts'>;
+  readonly replies: Pick<Replies, 'list' | 'find' | 'markRead' | 'pasteText' | 'replyTexts'>;
   readonly access: Pick<AccessService, 'authorise'>;
   readonly people: Pick<People, 'find'>;
   readonly requests: Pick<RequestRepository, 'list'>;
@@ -102,8 +104,26 @@ export class ReplyAnswers {
     id: ReplyId,
   ): Promise<Answer<AnswerOf<typeof ROUTES.reply>, NoSuchReply | Unreadable>> {
     const found = await this.parts.replies.find(actor, personId, id);
-    if (!found.ok) return found;
-    const { content, ...about } = found.reply;
+    return found.ok ? this.answerOf(personId, found.reply) : found;
+  }
+
+  /** What was pasted comes back as it is stored. */
+  async pasteText(
+    actor: Actor,
+    personId: PersonId,
+    id: ReplyId,
+    text: string,
+  ): Promise<
+    Answer<AnswerOf<typeof ROUTES.reply>> | Exclude<PasteTextResult, { readonly ok: true }>
+  > {
+    const pasted = await this.parts.replies.pasteText(actor, personId, id, text);
+    return pasted.ok ? this.answerOf(personId, pasted.reply) : pasted;
+  }
+
+  private async answerOf(
+    personId: PersonId,
+    { content, ...about }: ShownReply,
+  ): Promise<{ readonly ok: true; readonly answer: AnswerOf<typeof ROUTES.reply> }> {
     const lineOf = await this.linesOf(personId);
     const isThere = typeof content !== 'string';
     return {

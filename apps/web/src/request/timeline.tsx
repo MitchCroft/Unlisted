@@ -1,5 +1,6 @@
 import { useState, type ReactElement } from 'react';
-import type { PersonLine, RequestAnswer } from '@unlisted/core';
+import type { PersonLine, ReplyLine, RequestAnswer } from '@unlisted/core';
+import { MarkRead, canMarkRead } from '../replies/mark-read.js';
 import {
   capital,
   daysBetween,
@@ -23,7 +24,7 @@ import {
   type KeyedEvent,
 } from '../ui/index.js';
 import { happenedIn, type Happened } from './events.js';
-import { ReplyWords } from './reply.js';
+import { ShownWords, readInOf, useWords } from './reply.js';
 import { texts } from './texts.js';
 
 /** A pause that is longer than this stands in the line, so that nobody takes it for a few days. */
@@ -36,8 +37,11 @@ export function Timeline(props: {
   /** The reply whose words stand above, so they are not here a second time. */
   readonly above: string | undefined;
   readonly now: Date;
+  /** Somebody has read a reply. */
+  readonly onRead: (says?: string) => void;
 }): ReactElement {
-  const { person, request, above, now } = props;
+  const { person, request, above, now, onRead } = props;
+  const { damagedToRead } = request;
   /** `rest` is the same as `complete`, asked for with the button that leads to the events before. */
   const [shown, setShown] = useState<'short' | 'complete' | 'rest'>('short');
   const isComplete = shown !== 'short';
@@ -50,13 +54,24 @@ export function Timeline(props: {
     if (reply !== undefined) {
       if (reply.id === above) return { ...event, small: texts.wordsAbove };
       // Then the small words say why, and there is nothing to open.
-      if (small !== undefined) return event;
+      if (small !== undefined) {
+        if (!canMarkRead(person, reply)) return event;
+        const replies = [reply.id];
+        const mark = (
+          <MarkRead personId={person.id} replies={replies} readIn="mailbox" onRead={onRead} />
+        );
+        return { ...event, children: mark };
+      }
       return {
         ...event,
         onToggle: (isOpen) => {
           if (isOpen) setOpened((before) => new Set([...before, key]));
         },
-        children: opened.has(key) ? <ReplyWords personId={person.id} reply={reply} /> : <></>,
+        children: opened.has(key) ? (
+          <OpenReply person={person} reply={reply} onRead={onRead} />
+        ) : (
+          <></>
+        ),
       };
     }
     return text === undefined ? event : { ...event, children: <PlainText text={text} /> };
@@ -87,7 +102,20 @@ export function Timeline(props: {
         </Note>
       )}
       {request.damagedReplies === 0 ? null : (
-        <Note kind="stopped" title={texts.damagedReplies(request.damagedReplies)}>
+        <Note
+          kind="stopped"
+          title={texts.damagedReplies(request.damagedReplies)}
+          actions={
+            damagedToRead.length === 0 || person.mayDo === 'view' ? undefined : (
+              <MarkRead
+                personId={person.id}
+                replies={damagedToRead}
+                readIn="mailbox"
+                onRead={onRead}
+              />
+            )
+          }
+        >
           <p>{texts.damagedRepliesText(request.damagedReplies)}</p>
         </Note>
       )}
@@ -118,6 +146,25 @@ export function Timeline(props: {
             )}
           />
         </>
+      )}
+    </>
+  );
+}
+
+/** What a reply says, and the button that says that somebody has read it. */
+function OpenReply(props: {
+  readonly person: PersonLine;
+  readonly reply: ReplyLine;
+  readonly onRead: (says?: string) => void;
+}): ReactElement {
+  const { person, reply, onRead } = props;
+  const words = useWords(person.id, reply);
+  const readIn = readInOf(reply, words);
+  return (
+    <>
+      <ShownWords reply={reply} from={words} />
+      {readIn === undefined || !canMarkRead(person, reply) ? null : (
+        <MarkRead personId={person.id} replies={[reply.id]} readIn={readIn} onRead={onRead} />
       )}
     </>
   );

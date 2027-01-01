@@ -269,6 +269,8 @@ New with the release of 30 December. Tested in `packages/upstream-adapter/src/ma
 - **A repeated demand or refusal that nobody can have written in answer to ours changes nothing,** since the release of 30 December: one from an automatic responder, or one that arrived before our answer went or within five minutes of it. The history then has "Reply: wants_id." and "Not counted as a second wants_id: …". The time of arrival is the one in the topmost `Received` line. A mail without that line, and a reply that is pasted, count as before.
 - A demand that comes after a broker said "deleted" or "nothing held" changes nothing.
 - `fdb_read_reply` for a letter that is still a draft marks the letter as sent.
+- **The same text given to `fdb_read_reply` twice counts twice.** Upstream does not compare texts, so a demand that somebody pastes again after the answer went brings a final notice. The app keeps a mark of each text for that (`packages/testing/src/server-process/answers-live-upstream.test.ts`).
+- **"Their form demands an ID" leaves the line "Their form demands an identity document." in the history,** and counts as a demand of the company. When the request went before and the company has an address, upstream reads a demand that it writes itself, so a "Reply: wants_id." follows on the same day although nobody wrote. Otherwise no such line follows, and the next one is a real reply (`packages/upstream-adapter/src/state/follow-ups.ts`). Said a second time after our answer went, it can bring a final notice, so the app lets a person say it once.
 - These points are covered by `packages/upstream-adapter/src/reply-rules/live-upstream.test.ts` and `packages/upstream-adapter/src/mailbox/numbers-live-upstream.test.ts`.
 
 ### Reminders, and answers that did not go
