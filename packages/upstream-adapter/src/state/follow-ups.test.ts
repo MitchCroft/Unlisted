@@ -273,10 +273,10 @@ describe('[read-state-defensively] what became of the reminder', () => {
     expect(read({ ...given, state: { skip: ['alpha'] } }).reminder).toBe('none');
   });
 
-  it('is none, and not sent, when its form was never submitted and waits no more', () => {
+  it('never went when its form was not submitted and waits no more', () => {
     const request = { ...REMINDED, ...ANSWERED, via: 'form' };
     const given = { request, log: [...PLACED, ...DEMAND], broker: { email: '' } };
-    expect(read(given)).toMatchObject({ reminder: 'none', answer: 'not_sent' });
+    expect(read(given)).toMatchObject({ reminder: 'never_went', answer: 'not_sent' });
   });
 
   // Upstream leaves `form_previous` behind when the broker writes while the form is on hold.
@@ -298,9 +298,17 @@ describe('[read-state-defensively] what became of the reminder', () => {
       { state: 'sent', via: undefined },
       { log: [...ON_HOLD, 'Reply: moved.', SENT] },
     ],
-  ])('is none when its form was on hold, and then the broker %s', (_what, now, given) => {
+  ])('never went when its form was on hold, and then the broker %s', (_what, now, given) => {
     const request = { ...AS_FORM, form_previous: 'form', ...now };
-    expect(read({ ...given, request }).reminder).toBe('none');
+    expect(read({ ...given, request }).reminder).toBe('never_went');
+  });
+
+  // Upstream names nobody to complain to there, so this is another answer than that one never went.
+  it.each(NO_MORE)('is none when its form waits no more and %s', (_what, given) => {
+    const request = { ...REMINDED, ...ANSWERED, via: 'form', ...given.request };
+    const broker = { email: '', ...given.broker };
+    const placed = { ...given, request, broker, log: [...PLACED, ...DEMAND] };
+    expect(read(placed).reminder).toBe('none');
   });
 
   it.each([

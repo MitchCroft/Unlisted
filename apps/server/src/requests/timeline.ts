@@ -16,6 +16,8 @@ export interface Happened {
   readonly replies: readonly ShownSummary[];
   /** The lines of the request's log. */
   readonly history: readonly HistoryLine[];
+  /** When the person set the reminder aside, if none goes because of that. */
+  readonly reminderLeftOut?: { readonly since: Date | undefined } | undefined;
 }
 
 /**
@@ -24,7 +26,7 @@ export interface Happened {
  */
 export function timelineOf(happened: Happened): TimelineEntry[] {
   const { request, replies, history } = happened;
-  const said = linesForOwnWords(history);
+  const said = new Set([...linesForOwnWords(history), ...linesOfMoreReminders(history)]);
   const shown = history.filter((line) => !said.has(line));
   const alsoStored = linesOfReplies(shown, replies);
   const entries = [
@@ -35,6 +37,7 @@ export function timelineOf(happened: Happened): TimelineEntry[] {
     ]),
     ...inOrder(lettersOf(happened)),
     ...inOrder(formsOf(happened)),
+    ...inOrder(leftOutOf(happened)),
     ...inOrder(
       replies.map((reply) => {
         const line = replyLine(reply, request.brokerName);
@@ -96,6 +99,11 @@ function lettersOf({ request, sent }: Happened): TimelineEntry[] {
   });
 }
 
+function leftOutOf({ reminderLeftOut }: Happened): TimelineEntry[] {
+  if (reminderLeftOut === undefined) return [];
+  return [{ kind: 'reminder-left-out', at: reminderLeftOut.since?.toISOString() }];
+}
+
 /** Upstream keeps only the text of the newest form. */
 function formsOf({ request, sent, history }: Happened): TimelineEntry[] {
   const forms = history.filter(({ isForm }) => isForm);
@@ -124,6 +132,23 @@ function linesForOwnWords(history: readonly HistoryLine[]): ReadonlySet<HistoryL
     }
   }
   return lines;
+}
+
+/**
+ * Upstream writes a reminder again and again when nobody wants it, and the app takes each one out at once. That
+ * is two lines each time, and the first two say it all.
+ */
+function linesOfMoreReminders(history: readonly HistoryLine[]): readonly HistoryLine[] {
+  const pairs: (readonly [HistoryLine, HistoryLine])[] = [];
+  let written: HistoryLine | undefined;
+  for (const line of history) {
+    if (line.reminder === 'written') written = line;
+    else if (line.reminder === 'set-aside' && written !== undefined) {
+      pairs.push([written, line]);
+      written = undefined;
+    }
+  }
+  return pairs.slice(1).flat();
 }
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;

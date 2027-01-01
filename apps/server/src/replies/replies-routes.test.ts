@@ -181,7 +181,7 @@ describe('[retention] how long the texts of replies are kept', () => {
     it.replies.damageKeptFor(ZOE);
     expect(await keptFor(it)).toBeUndefined();
     expect(it.logger.entries).toMatchObject([
-      { level: 'error', fields: { personId: ZOE, problemCode: 'JOB-10' } },
+      { level: 'error', fields: { personId: ZOE, problemCode: 'JOB-11' } },
     ]);
     await it.ask(owner, 'PUT', KEPT_FOR, { keep: 'for-days', days: 365 });
     expect(await keptFor(it)).toBe(365);

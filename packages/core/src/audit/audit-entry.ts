@@ -108,6 +108,8 @@ export const AUDIT_ACTIONS = {
   'mail-server-allowed': { server: 'count' },
   'mail-server-taken-back': { server: 'count', mailboxes: 'count' },
   'letter-skipped': { request: 'request-ref' },
+  /** The owner undid that a reminder to this company was set aside (#289). */
+  'reminder-wanted-again': { request: 'request-ref' },
   /** `texts` is what counts from now on, and `deleted` is how many replies lost their text by it. */
   'reply-storing-switched': {
     texts: ['read-by-the-app', 'pasted', 'nothing'],

@@ -552,7 +552,7 @@ describe('[retention] the choice how long the texts are kept', () => {
     expect(logger.entries).toMatchObject([
       {
         level: 'error',
-        fields: { personId: ann, problemCode: 'JOB-10', column: 'person.reply_texts_kept_for' },
+        fields: { personId: ann, problemCode: 'JOB-11', column: 'person.reply_texts_kept_for' },
       },
     ]);
     await replies.chooseKeptFor(olive, ann, 30);

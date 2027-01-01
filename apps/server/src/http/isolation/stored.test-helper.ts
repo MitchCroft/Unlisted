@@ -14,6 +14,7 @@ import {
   storeMailTest,
   type PasswordHasher,
   type SecretBox,
+  whatToAct,
   type WaitingLetter,
 } from '@unlisted/core';
 import {
@@ -290,4 +291,18 @@ export async function withAForm({ db, schema }: SqliteAppDatabase): Promise<void
 export async function withAComplaint({ db, schema }: SqliteAppDatabase): Promise<void> {
   await db.update(schema.requestView).set({ state: 'refused' });
   await db.delete(schema.letter).where(eq(schema.letter.status, 'waiting'));
+}
+
+/** Everybody set the reminder aside that waits, so none goes to that company until they undo it. */
+export async function withAReminderLeftOut(database: SqliteAppDatabase): Promise<void> {
+  const sendings = createSendingRepository(database, { now: () => NOW });
+  for (const { accountId, things } of HOUSEHOLDS) {
+    const reminder = {
+      ...{ ref: asRequestRef(things.ref), followUp: 'reminder' },
+      fingerprint: things.letter,
+    };
+    await sendings.act(asPersonId(things.personId), whatToAct('set-aside', [reminder]), {
+      ...{ id: asJobId(`set-aside-${things.ref}`), requestedBy: accountId, createdAt: NOW },
+    });
+  }
 }

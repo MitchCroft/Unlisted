@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d7f71c4b-be46-43da-848b-fe42584db928",
+  "id": "bb2101f3-d1c2-4732-9319-4350103a60ba",
   "prevId": "857aad41-9109-4518-a206-d8bfb235597f",
   "tables": {
     "account": {
@@ -1524,14 +1524,6 @@
           "autoincrement": false,
           "default": "'read-by-the-app'"
         },
-        "reply_texts_kept_for": {
-          "name": "reply_texts_kept_for",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false,
-          "default": 365
-        },
         "review_mode": {
           "name": "review_mode",
           "type": "text",
@@ -1763,6 +1755,66 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "reminder_kept_back": {
+      "name": "reminder_kept_back",
+      "columns": {
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_ref": {
+          "name": "request_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "since": {
+          "name": "since",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "checksum": {
+          "name": "checksum",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "reminder_kept_back_person_id_person_id_fk": {
+          "name": "reminder_kept_back_person_id_person_id_fk",
+          "tableFrom": "reminder_kept_back",
+          "tableTo": "person",
+          "columnsFrom": ["person_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "reminder_kept_back_pk": {
+          "columns": ["person_id", "request_ref", "reason"],
+          "name": "reminder_kept_back_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

@@ -535,6 +535,32 @@ export const complaintPutAway = sqliteTable(
 );
 
 /**
+ * Why the app keeps reminders to a company back, one row for each reason (#289, and later #523). Any row
+ * keeps them back, also one whose reason this version does not know. There is no foreign key to
+ * `request_view`, whose rows come and go.
+ */
+export const reminderKeptBack = sqliteTable(
+  'reminder_kept_back',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    /** `KeptBackReason`. */
+    reason: text('reason').notNull(),
+    since: time('since').notNull(),
+    /** Shows when the reference is not the one that was saved: another reminder would go then. */
+    checksum: text('checksum').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'reminder_kept_back_pk',
+      columns: [table.personId, table.requestRef, table.reason],
+    }),
+  ],
+);
+
+/**
  * The letters of each person, with all of their text. The ones that wait are replaced whenever the list
  * is another one. The ones that went are only added, because upstream forgets some of them: these rows
  * are then all there is. There is no foreign key to `request_view`, whose rows come and go.

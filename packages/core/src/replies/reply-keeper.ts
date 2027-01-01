@@ -182,7 +182,7 @@ export class ReplyKeeper {
 }
 
 /** The choice how long the texts are kept is damaged. Choosing again repairs it. */
-export const TIME_DAMAGED: ProblemCode = 'JOB-10';
+export const TIME_DAMAGED: ProblemCode = 'JOB-11';
 
 const toNew = (
   { ref, kind, receivedAt, letterSentAt, content, line, origin }: ReadReply,

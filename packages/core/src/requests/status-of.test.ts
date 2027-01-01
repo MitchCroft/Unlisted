@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { NOTHING_KEPT_BACK, type KeptBack } from './kept-back.js';
 import type { RequestSummary } from './request.js';
 import { statusOf, type StatusContext } from './status-of.js';
 import { ref } from './test-support.js';
@@ -27,6 +28,8 @@ const context = (more: Partial<StatusContext> = {}): StatusContext => ({
   now: REMINDED_AT,
   regulatorOf: (law) => (law === 'australia' ? 'the Example Commissioner' : null),
   autopilotSendsIt: false,
+  keptBack: NOTHING_KEPT_BACK,
+  isOwner: true,
   ...more,
 });
 
@@ -84,5 +87,85 @@ describe('[read-model] the status of a stored request', () => {
     expect(
       statusOf({ ...written, byHandOnly: true }, context({ autopilotSendsIt: true })),
     ).toMatchObject({ bucket: 'needs_you' });
+  });
+});
+
+describe('[status-mapping] the status of a request whose reminder the app keeps back', () => {
+  const { remindedAt: _, ...base } = reminded;
+  const written: RequestSummary = { ...base, reminder: 'queued' };
+  const leftOut: KeptBack = {
+    requests: new Map([[base.ref, { reason: 'left-out', since: REMINDED_AT }]]),
+    damaged: [],
+  };
+  const shown = (request: RequestSummary, more: Partial<StatusContext> = {}) =>
+    statusOf(request, context({ keptBack: leftOut, ...more }));
+  const NOTE = 'You set the reminder aside. None goes to this company until you undo that.';
+
+  it('is the same whether upstream has written it again or not', () => {
+    for (const reminder of ['queued', 'not_written'] as const) {
+      for (const byHandOnly of [true, false]) {
+        const request = { ...written, reminder, byHandOnly };
+        expect(shown(request)).toEqual({
+          kind: 'mapped',
+          bucket: 'waiting_on_broker',
+          label: 'Sent and waiting',
+          note: NOTE,
+        });
+      }
+    }
+    const late = new Date(REMINDED_AT.getTime() + 14 * DAY + 1);
+    expect(shown(written, { now: late })).toMatchObject({
+      bucket: 'needs_escalation',
+      label: 'No result, and no reminder went',
+      note: 'No reminder went to this company. You can complain to the Example Commissioner.',
+    });
+  });
+
+  it('names the regulator still when that is undone, until a reminder went', () => {
+    const late = new Date(REMINDED_AT.getTime() + 14 * DAY + 1);
+    const undone = (reminder: RequestSummary['reminder']) =>
+      shown({ ...written, reminder }, { now: late, keptBack: NOTHING_KEPT_BACK });
+    const named = expect.stringContaining(
+      'You can complain to the Example Commissioner.',
+    ) as string;
+    expect(undone('not_written')).toMatchObject({ bucket: 'needs_escalation', note: named });
+    expect(undone('queued')).toMatchObject({ bucket: 'needs_you', note: named });
+  });
+
+  it('tells others than the owner that only the owner can undo it', () => {
+    expect(shown(written, { isOwner: false })).toMatchObject({
+      note: 'The reminder was set aside. Only the owner of these requests can undo that.',
+    });
+  });
+
+  it('is as before for every other request, and where the reminder went or none comes', () => {
+    const other = { ...written, ref: ref('bravo') };
+    expect(shown(other)).toEqual(statusOf(other, context()));
+    for (const reminder of ['sent', 'never_went', 'none', 'no_further', 'unknown'] as const) {
+      const request = { ...reminded, reminder };
+      expect(shown(request)).toEqual(statusOf(request, context()));
+    }
+  });
+
+  it('says that nobody can tell, for each request, when what is stored is damaged', () => {
+    const keptBack: KeptBack = { ...leftOut, damaged: ['reminder_kept_back.request_ref'] };
+    expect(shown({ ...written, ref: ref('bravo') }, { keptBack })).toMatchObject({
+      bucket: 'waiting_on_broker',
+      note: expect.stringMatching(/^We cannot tell any more whether you set/) as string,
+    });
+    expect(shown(written, { keptBack })).toMatchObject({ note: NOTE });
+  });
+
+  it('still says who sends the answer or the first letter', () => {
+    const byHand = { ...written, byHandOnly: true };
+    expect(shown({ ...byHand, state: 'answered', answer: 'queued' })).toMatchObject({
+      label: 'Answer drafted',
+      note: expect.stringContaining('send it yourself') as string,
+    });
+    expect(shown({ ...byHand, state: 'refused' })).toEqual({
+      kind: 'mapped',
+      bucket: 'needs_escalation',
+      label: 'Refused twice',
+    });
   });
 });

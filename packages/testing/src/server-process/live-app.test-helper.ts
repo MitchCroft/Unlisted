@@ -226,6 +226,10 @@ async function make(
     zoe,
     /** Where the app keeps everything. */
     folder,
+    /** The folder of the person, which the removal tool works with. */
+    home,
+    /** An admin has looked at a folder that something else has changed, and says that it is right. */
+    useWhatIsThere,
     personId,
     letters: of<LettersToCheck>('/letters'),
     sending: of<Sending>('/letters/sending'),

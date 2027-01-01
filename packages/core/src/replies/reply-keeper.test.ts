@@ -341,7 +341,7 @@ describe('[retention] replies that are too old', () => {
       level: 'error',
       message: expect.stringContaining('None of them is deleted') as string,
       fields: {
-        ...{ personId: ann, problemCode: 'JOB-10', error: 'UnreadableReplyError' },
+        ...{ personId: ann, problemCode: 'JOB-11', error: 'UnreadableReplyError' },
         ...{ code: 'UNREADABLE_VALUE', column: 'person.reply_texts_kept_for' },
       },
     };

@@ -32,7 +32,7 @@
 | An approval               | Refused with `look-failed` if a reminder or a final notice is to go. With those set aside, the others can go                             |
 | The job that sends        | Asks again before each call of the removal tool ([0028](0028-the-job-that-sends.md)), so a look that fails after the approval counts too |
 
-- **Why the other letters wait too,** until the reminder is set aside: upstream sends everything that waits, and cannot hold one letter back. It can only leave it out. A reminder that was set aside is written again by a later `prepare`, so nothing is lost by that.
+- **Why the other letters wait too,** until the reminder is set aside: upstream sends everything that waits, and cannot hold one letter back. It can only leave it out. A reminder that was set aside stays away until the owner undoes that on the page of the company (#289).
 - **The row is saved before the mailbox is opened, as a look that did not get to its end.** So a look that was cut off, also by a power cut, counts as one that failed. Nothing has to run afterwards for that.
 - **"I looked myself" is for one failed look,** and names it (`failedLook` of the page with the letters). If another look has begun since, or this one is still on, it does not count, and the answer is `another-look`: a company may have answered after the owner looked. The next look that fails makes them wait again. Only the owner can say it: a helper does not see that mailbox, and only the owner lets letters go.
 - **Nothing waits for somebody without a mailbox in the app.** They send by hand and look themselves. Nothing waits either as long as nobody has looked yet.

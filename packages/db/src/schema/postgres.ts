@@ -432,6 +432,25 @@ export const complaintPutAway = pgTable(
   ],
 );
 
+export const reminderKeptBack = pgTable(
+  'reminder_kept_back',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    reason: text('reason').notNull(),
+    since: time('since').notNull(),
+    checksum: text('checksum').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'reminder_kept_back_pk',
+      columns: [table.personId, table.requestRef, table.reason],
+    }),
+  ],
+);
+
 export const letter = pgTable(
   'letter',
   {

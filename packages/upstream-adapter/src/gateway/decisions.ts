@@ -1,11 +1,14 @@
 import {
   areSameLetters,
+  isKeptBack,
+  type KeptBack,
   type LetterId,
   type RequestRef,
   type ShownLetter,
   type UpstreamRecord,
   type UpstreamRequest,
 } from '@unlisted/core';
+import type { McpSession } from '../mcp/index.js';
 import { isStrings, own } from '../state/json.js';
 import { refused, unexpected } from './decisions-refusal.js';
 import { ask, decide, requestOf, requestWithLetters } from './decisions-upstream.js';
@@ -36,13 +39,31 @@ export async function setAside(job: PersonJob, shown: ShownLetter): Promise<void
     if (isFirst && isMoreWaitingFor(record, request)) {
       throw refused('something of another request waits for the same broker');
     }
+    if (!isFirst) return setFollowUpAside(upstream, letter);
     const answer = await ask(upstream, 'fdb_skip_brokers', { text: nameOf(letter) });
     const brokers = own(answer, 'brokers');
-    const isDone = isFirst
-      ? isStrings(brokers) && brokers.length === 1
-      : isOnly(own(answer, 'set_aside'), nameInAnswer(letter));
-    if (!isDone) throw unexpected('fdb_skip_brokers');
+    if (!isStrings(brokers) || brokers.length !== 1) throw unexpected('fdb_skip_brokers');
   });
+}
+
+/** For a follow-up that waits in the record as the last call left it. */
+async function setFollowUpAside(upstream: McpSession, letter: LetterId): Promise<void> {
+  const answer = await ask(upstream, 'fdb_skip_brokers', { text: nameOf(letter) });
+  if (!isOnly(own(answer, 'set_aside'), nameInAnswer(letter))) throw unexpected('fdb_skip_brokers');
+}
+
+/**
+ * Sets aside each reminder that waits and must not go, and gives their requests. Upstream writes them again
+ * each time. One that became a form waits nowhere, and nothing sends it.
+ */
+export async function setRemindersAside(
+  job: PersonJob,
+  upstream: McpSession,
+  keptBack: KeptBack,
+): Promise<ReadonlySet<string>> {
+  const letters = job.leftRecord().waiting.filter((letter) => isKeptBack(keptBack, letter));
+  for (const letter of letters) await setFollowUpAside(upstream, letter);
+  return new Set<string>(letters.map(({ ref }) => ref));
 }
 
 export async function markSent(job: PersonJob, shown: ShownLetter): Promise<void> {

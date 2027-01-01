@@ -14,6 +14,7 @@ import { NO_OTHER_TABS } from '../../auth/tabs.js';
 import { giveLetters, giveRequests } from './many-requests.js';
 import { ENDS } from './made-up-sends.js';
 import { PretendServer } from './pretend-server.js';
+import { keepRemindersBack } from './request-answers.js';
 import {
   BEN,
   NOW,
@@ -22,6 +23,7 @@ import {
   nameOf,
   newPerson,
   onHold,
+  refOf,
   run,
   type PersonWorld,
 } from './world.js';
@@ -59,6 +61,8 @@ import {
  * goes on until the page is loaded again. `link` has a reply that wants a link opened, and `damaged-choice`
  * what is stored of the choice about the texts cannot be read. With `old-texts`, her replies came in November, so
  * a shorter time for the texts asks first.
+ * With `left-out`, she set the reminder to `Quiet Example Lists` aside. With `left-out=unclear` nobody can tell
+ * any more whether she did, and with `left-out=over` the time after it is over too.
  * Loading the page again leads to the real app, because the address is that of a page then.
  */
 const asked = new URLSearchParams(window.location.search);
@@ -259,6 +263,20 @@ if (asked.has('old-texts') && zoe !== undefined) {
 if (asked.has('damaged-choice') && zoe !== undefined) {
   zoe.person.replyTexts = 'nothing';
   zoe.choiceIsDamaged = true;
+}
+const leftOut = asked.get('left-out');
+if (leftOut !== null && zoe !== undefined) {
+  if (leftOut === 'over') {
+    // Its letter went so long ago that the 30 days before a reminder and the 14 after it are over.
+    const sentAt = '2026-11-02T10:00:00.000Z';
+    zoe.requests = zoe.requests.map((one) =>
+      one.ref === refOf(10)
+        ? { ...one, sentAt, timeline: one.timeline.map((entry) => ({ ...entry, at: sentAt })) }
+        : one,
+    );
+  }
+  const why = leftOut === 'unclear' ? 'unclear' : 'left-out';
+  keepRemindersBack(zoe, [{ ref: refOf(10), followUp: 'reminder' }], why);
 }
 window.history.replaceState(null, '', asked.get('at') ?? '/');
 

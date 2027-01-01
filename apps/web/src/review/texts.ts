@@ -155,7 +155,7 @@ export const texts = {
     answer: (name) =>
       `${name} gets no answer. The request stays open, and there is a new answer only if they write again.`,
     reminder: (name) =>
-      `${name} gets no reminder this time. A new one is written the next time Unlisted looks for what is due.`,
+      `${name} gets no reminder until you undo that, on the page of this company.`,
     'final-notice': (name) => `${name} gets no final notice this time.`,
     other: (name) => `${name} does not get this letter.`,
     'first-letter': (name) =>
@@ -163,7 +163,7 @@ export const texts = {
   } as Record<LetterKind, (name: string) => string>,
   asideShort: {
     answer: (name) => `${name} gets no answer.`,
-    reminder: (name) => `${name} gets no reminder this time.`,
+    reminder: (name) => `${name} gets no reminder until you undo that.`,
     'final-notice': (name) => `${name} gets no final notice this time.`,
     other: (name) => `${name} does not get this letter.`,
     'first-letter': (name) => `Unlisted does not write to ${name} from now on.`,

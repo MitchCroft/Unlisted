@@ -30,6 +30,7 @@ import {
   useSaid,
 } from '../ui/index.js';
 import { hasText, meaningOf, notesIn } from './events.js';
+import { ReminderLeftOut } from './reminder-left-out.js';
 import { ShownWords, readInOf, useWords } from './reply.js';
 import { Timeline } from './timeline.js';
 import { ToDoCard } from './to-do-card.js';
@@ -181,6 +182,7 @@ function Whole(props: {
         again={again}
         onChanged={changed}
       />
+      <ReminderLeftOut person={person} request={request} onChanged={changed} />
       {pasting === undefined ? null : (
         <PasteText
           person={person}

@@ -569,7 +569,15 @@ If you have to stay with the older version, whoever looks after the person can c
 
 If somebody looked for replies with a version that does not have this message yet, after another place was chosen: the answers to the earlier requests count as read, and the newer version does not note them afterwards. Look into the mailbox, and add those answers by hand once the newer version runs.
 
-### JOB-10: Unlisted cannot tell for how long it keeps the texts of replies
+### JOB-10: Unlisted cannot tell which reminders somebody set aside
+
+**What it means.** When somebody sets a reminder aside, Unlisted remembers that, and no reminder goes to that company until they undo it. What is stored about that for this person is damaged. To be safe, no reminder goes to any company for them. All other letters go as before, and nobody else is affected.
+
+**How to check.** The log names the person by their id, and says it once until it is repaired. The page of each company that would get a reminder says that Unlisted cannot tell whether it was set aside.
+
+**How to fix it.** Look for the reason first: a full or failing disk, or somebody who changed the database by hand. If you have a backup of the database and of the folders from before, you can put both back. Otherwise, whoever added the person opens the page of a company that should get its reminder, and presses "Let the reminder go". Do that for each such company. Unlisted writes the reminder the next time it looks for what is due, and it waits for a check before it goes.
+
+### JOB-11: Unlisted cannot tell for how long it keeps the texts of replies
 
 **What it means.** Each person chooses for how long the texts of replies are kept. For one person, that choice is damaged in the database, so nobody can tell what it was. To be safe, Unlisted deletes none of their texts because of their age. New replies are still kept, and everybody else goes on as before.
 

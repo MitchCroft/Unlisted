@@ -1,5 +1,5 @@
 {
-  "id": "ef16a415-fd37-4807-ab37-58ce5d16c440",
+  "id": "a1946406-927d-40a8-a338-13d3c6fe55ff",
   "prevId": "e44d1ee0-b5c1-4b28-a262-3d40306c215c",
   "version": "7",
   "dialect": "postgresql",
@@ -1708,13 +1708,6 @@
           "notNull": true,
           "default": "'read-by-the-app'"
         },
-        "reply_texts_kept_for": {
-          "name": "reply_texts_kept_for",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "default": 365
-        },
         "review_mode": {
           "name": "review_mode",
           "type": "text",
@@ -1958,6 +1951,64 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.reminder_kept_back": {
+      "name": "reminder_kept_back",
+      "schema": "",
+      "columns": {
+        "person_id": {
+          "name": "person_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_ref": {
+          "name": "request_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "since": {
+          "name": "since",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "checksum": {
+          "name": "checksum",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "reminder_kept_back_person_id_person_id_fk": {
+          "name": "reminder_kept_back_person_id_person_id_fk",
+          "tableFrom": "reminder_kept_back",
+          "tableTo": "person",
+          "columnsFrom": ["person_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "reminder_kept_back_pk": {
+          "name": "reminder_kept_back_pk",
+          "columns": ["person_id", "request_ref", "reason"]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
