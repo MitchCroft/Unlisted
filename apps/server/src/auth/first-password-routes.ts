@@ -76,7 +76,7 @@ export function installFirstPasswordRoutes(
       const accountId = asking(request);
       const why = await firstPassword.whyNot(accountId);
       if (why !== undefined) return refuse(reply, REFUSALS[why]);
-      const begun = await serviceSignIn.begin(request.visitorAddress, accountId, 'first-password');
+      const begun = await serviceSignIn.begin(request.visitorAddress, accountId, 'sign-in-anew');
       if (!begun.ok) {
         return begun.reason === 'wait' ? askToWait(reply, begun.seconds) : refuse(reply, NOT_READY);
       }

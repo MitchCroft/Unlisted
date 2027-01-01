@@ -29,7 +29,7 @@ describe('[own-password] the first password of an account from the service', () 
 
   /** To the service and back. `takesMs` is how long they are there. */
   const goThere = async (takesMs = 0) => {
-    const begun = await signIn.begin(HERE, ada, 'first-password');
+    const begun = await signIn.begin(HERE, ada, 'sign-in-anew');
     if (!begun.ok) throw new Error(begun.reason);
     const { login, redirectUrl } = begun;
     await app.timers.advance(takesMs);
@@ -56,9 +56,9 @@ describe('[own-password] the first password of an account from the service', () 
     it('has to be after they pressed the button, however long they take', async () => {
       // They were at the page of the service for three minutes, and signed in two minutes ago.
       provider.signedInAgoMs = 2 * MINUTE;
-      expect(await outcome(3 * MINUTE)).toBe('first-password');
+      expect(await outcome(3 * MINUTE)).toBe('sign-in-anew');
       provider.signedInAgoMs = 3 * MINUTE + roundedMs;
-      expect(await outcome(3 * MINUTE)).toBe('first-password');
+      expect(await outcome(3 * MINUTE)).toBe('sign-in-anew');
       provider.signedInAgoMs = 3 * MINUTE + roundedMs + 1000;
       expect(await outcome(3 * MINUTE)).toBe('not-anew');
     });
@@ -146,7 +146,7 @@ describe('[own-password] the first password of an account from the service', () 
     });
 
     it('while the service had them sign in', async () => {
-      const begun = await signIn.begin(HERE, ada, 'first-password');
+      const begun = await signIn.begin(HERE, ada, 'sign-in-anew');
       if (!begun.ok) throw new Error(begun.reason);
       app.data.identities.splice(0);
       const result = await signIn.finish({
@@ -192,7 +192,7 @@ describe('[own-password] the first password of an account from the service', () 
     for (let time = 0; time <= LOGINS.perVisitor; time += 1) await signedIn();
     provider.signedInAgoMs = undefined;
     for (let time = 0; time < LOGINS.perVisitor; time += 1) await outcome();
-    expect(await signIn.begin(HERE, ada, 'first-password')).toMatchObject({
+    expect(await signIn.begin(HERE, ada, 'sign-in-anew')).toMatchObject({
       ok: false,
       reason: 'wait',
     });

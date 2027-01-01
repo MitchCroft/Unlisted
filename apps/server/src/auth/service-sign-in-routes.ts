@@ -145,7 +145,7 @@ export function installServiceSignInRoutes(
         return reply.redirect(result.isNewAdmin ? PAGE_OF_NEW_ADMIN : FIRST_PAGE, 303);
       }
       if (result.waiting !== undefined) signInCookies.keepWaiting(reply, result.waiting);
-      if (result.outcome === 'connect' || result.outcome === 'first-password') {
+      if (result.outcome === 'connect' || result.outcome === 'sign-in-anew') {
         return reply.redirect(PAGE_OF_ACCOUNT, 303);
       }
       // Whoever may not use the app is not to stay in it as somebody else.

@@ -77,8 +77,11 @@ export interface SignedInAnew {
   readonly until: number;
 }
 
-/** What a login of somebody who is signed in already is for. */
-export type OwnPurpose = 'connect' | 'first-password';
+/**
+ * What a login of somebody who is signed in already is for. `sign-in-anew` allows choosing a first password, see
+ * `SignedInAnew`, and nothing else.
+ */
+export type OwnPurpose = 'connect' | 'sign-in-anew';
 interface OwnLogin {
   readonly accountId: AccountId;
   readonly isFor: OwnPurpose;
@@ -280,9 +283,9 @@ export class ServiceSignIn {
     }
     const { who, refreshToken, signedInAgoMs } = finished;
     const { subject } = who;
-    if (own?.isFor === 'first-password') {
+    if (own?.isFor === 'sign-in-anew') {
       const result = await this.signedInFor(own, who, signedInAgoMs);
-      if (result.outcome === 'first-password') {
+      if (result.outcome === 'sign-in-anew') {
         this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
       }
       return result;
@@ -353,7 +356,7 @@ export class ServiceSignIn {
     if (result.accountId !== accountId) return this.notAnew('another-person');
     const waiting = tokens.newToken();
     signedInAnew.keep(waiting, { accountId, subject: who.subject, until: now - agoMs + withinMs });
-    return { ok: false, outcome: 'first-password', waiting };
+    return { ok: false, outcome: 'sign-in-anew', waiting };
   }
 
   private notAnew(why: NotAnew): { readonly ok: false; readonly outcome: NotAnew } {
