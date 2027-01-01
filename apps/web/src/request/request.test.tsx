@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NoContentBecause, ReplyAnswer, RequestAnswer } from '@unlisted/core';
 import { openApp, settled } from '../server/pretend/open-app.js';
@@ -317,11 +317,12 @@ describe('[untrusted-content] what a company wrote', () => {
 
   it('says so when nothing but its text names the request', async () => {
     const says = 'Only the text of this mail names the request';
-    await openApp(address(5));
-    expect(pane()).not.toHaveTextContent(says);
     await openApp(address(5), changed(5, {}, { text: 'kept', content, namedOnlyInText: true }));
     expect(pane()).toHaveTextContent(says);
     expect(pane()).toHaveTextContent(content.sender);
+    cleanup();
+    await openApp(address(5), changed(5, {}, { text: 'kept', content }));
+    expect(pane()).not.toHaveTextContent(says);
   });
 
   it.each<[NoContentBecause | 'not-for-you', RegExp]>([

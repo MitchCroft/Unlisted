@@ -198,7 +198,7 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | `sending` | id, person id, number, job id, what was approved (versions of the list and the details, fingerprints of the agreement and the mailbox), approved by, when it was approved, began and ended, why it stopped, tries, whether it took one more first letter than the limit of the day | An approval, which counts once, and what came of it. Never deleted before the person is ([decision 0024](architecture/decisions/0024-approvals-and-open-questions.md)) |
 | `sending_letter` | send id, number, request ref, follow-up, kind, broker name, fingerprint of what was shown, whether it is to go, state, what the person said, address and text while nobody knows whether it went | Each letter that was on the page of an approval |
 | `untold_news` | person id, job id, start of the job, what happened (references of requests) | What people have to be told of a job, from the step that changed the list until they were told ([decision 0026](architecture/decisions/0026-the-list-and-what-people-are-told.md)) |
-| `reply` | person id, request ref, received time, class, sender, subject, text | Stored text of matched broker replies, never their attachments, with a choice for each person between three ways, and a retention period |
+| `reply` | person id, request ref, received time, class, sender, subject, text, whether only the owner gets it | Stored text of matched broker replies, never their attachments, with a choice for each person between three ways, and a retention period |
 | `mailbox_look` | person id, start, whether it got to its end, why not, counts, when the owner looked themselves | How the last look into the mailbox went, and nothing of any mail |
 
 ### Isolation rules

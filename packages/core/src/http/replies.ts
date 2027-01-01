@@ -34,6 +34,11 @@ export interface ReplyLine {
 /** A stranger wrote it: show it as plain text, and follow no link in it. */
 export interface ReplyAnswer extends ReplyLine {
   readonly content: ReplyContent | undefined;
+  /**
+   * Nothing but the text of the mail names the request, so the rest of it can be about something else. Only
+   * the owner of the person gets such a text, and with it this.
+   */
+  readonly namedOnlyInText?: true;
   /** The removal tool wrote an answer, and knows no address for it. The person can send it. Not told yet. */
   readonly answerToSendByHand: { readonly subject: string; readonly text: string } | undefined;
 }

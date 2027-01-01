@@ -65,6 +65,15 @@
 
 Everything else says "read it in your mailbox". A wrong text beside a request is worse than none, because somebody acts on it.
 
+**A mail that names the request only in its text** ([0022](0022-text-of-replies.md), [#474](https://github.com/MitchCroft/Unlisted/issues/474)) has to fit more than that, and only the owner of the person gets its text (`reply.for_owner_only`):
+
+- One reply of the request waits for a text, and this look brought it and the mail. So there is no second try when the text could not be fetched at once.
+- No other mail that the app looked for names the request, whoever wrote it, and the app got to all mail.
+- Its sender is at a domain of the company itself (`AnswersFrom.ownDomains`). A service that answers for many companies does not count, and neither does an address where anybody can have one.
+- No letter of the request ever came back.
+
+The server leaves the text out of every answer to a helper, in `Replies`, through which all of them go. The owner sees who wrote it, and that only the text names the request.
+
 **A doubt counts for every later look as well.** Upstream names a mail that it does not take for an answer only in the look that reads it, and the texts can come later: after a lost connection, or because there are more than 300. So step 3 stores the doubt together with the replies, as a row in `seen_mail` ([0013](0013-stored-replies.md)), and the replies of that request which wait for a text get none any more. When upstream stopped early, or the app ended between step 2 and step 3, nobody knows whether there was a doubt. Then none of the mails that upstream read in that look is ever shown.
 
 **This gives fewer texts than the plan.** The plan compared only senders and numbers. Here, any other mail of the same company in the same look, such as a newsletter, takes the text away from the replies of that company for good, and so does a stranger who names the request. The person reads these answers in their mailbox.

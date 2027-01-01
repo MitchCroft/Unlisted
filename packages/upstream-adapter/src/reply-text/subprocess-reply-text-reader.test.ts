@@ -201,6 +201,24 @@ describe.skipIf(!machine?.landlock)(
       expect(JSON.stringify(bench.logger.entries)).not.toContain('marker');
     });
 
+    it('is not there when the text has the id of a letter of another request as well', async () => {
+      const [first, second] = LETTERS;
+      if (first === undefined || second === undefined) throw new Error('Two letters went');
+      const letters = [first, { ...second, mailIds: ['<letter-9@example.org>'] }];
+      const body = (letter: string): string => `You wrote: [${REF}]\nMessage-ID: ${letter}`;
+      const mails = ['<letter-9@example.org>', LETTER].map((letter, at) =>
+        mail(`<${String(at)}@alpha.example.net>`, body(letter), { subject: 'Hello' }),
+      );
+      const { port } = await bench.server({ inbox: mails });
+      const mailIds = ['<0@alpha.example.net>', '<1@alpha.example.net>'];
+      const question = { mailIds, letters };
+      const found = await bench.reader().read(mailboxAt(port), question, NEVER_STOPS);
+      expect(found.mails).toMatchObject([
+        { because: 'only-in-text', ref: REF },
+        { outcome: 'named-in-text', ref: REF },
+      ]);
+    });
+
     it('is not that of a mail whose id only has the wanted one in it', async () => {
       const server = await bench.server({
         inbox: [
@@ -324,10 +342,9 @@ describe.skipIf(!machine?.landlock)(
       ];
       const server = await bench.server({ inbox: [mail(quoted, THANKS)] });
       const { mails } = await bench.read(server, [...odd, quoted]);
-      expect(mails.map((each) => (each.outcome === 'read' ? each.outcome : each.because))).toEqual([
-        ...odd.map(() => 'odd-id'),
-        'read',
-      ]);
+      expect(
+        mails.map((each) => (each.outcome === 'not-read' ? each.because : each.outcome)),
+      ).toEqual([...odd.map(() => 'odd-id'), 'read']);
       const asked = server.talk.filter((line) => line.startsWith('UID SEARCH'));
       const inQuotes = quoted.replace(/["\\]/g, '\\$&');
       expect(new Set(asked)).toEqual(new Set([`UID SEARCH HEADER Message-ID "${inQuotes}"`]));
@@ -353,7 +370,7 @@ describe.skipIf(!machine?.landlock)(
           });
         }),
       );
-      return found.map((each) => (each.outcome === 'read' ? each.content.text : each.because));
+      return found.map((each) => (each.outcome === 'not-read' ? each.because : each.content.text));
     };
 
     it('shows a page as plain text, and nothing that a person would not see', async () => {

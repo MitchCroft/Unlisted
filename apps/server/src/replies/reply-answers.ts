@@ -131,6 +131,7 @@ export class ReplyAnswers {
       answer: {
         ...lineOf({ ...about, content: isThere ? 'kept' : content }),
         content: isThere ? content : undefined,
+        ...(isThere && about.forOwnerOnly ? { namedOnlyInText: true } : {}),
         // Only the job that read the reply knew it (#386).
         answerToSendByHand: undefined,
       },

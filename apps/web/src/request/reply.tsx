@@ -52,12 +52,12 @@ export function ShownWords(props: {
   if (!hasText(reply)) return <p>{whyNoText(reply)}</p>;
   return (
     <WhenLoaded from={from} what={texts.reply}>
-      {({ content }) =>
+      {({ content, namedOnlyInText = false }) =>
         content === undefined ? (
           <p>{texts.noTextHere}</p>
         ) : (
           <>
-            {onlyWords ? null : (
+            {onlyWords && !namedOnlyInText ? null : (
               <Facts
                 facts={[
                   { name: texts.from, value: content.sender },
@@ -65,6 +65,7 @@ export function ShownWords(props: {
                 ]}
               />
             )}
+            {namedOnlyInText ? <SmallText>{texts.onlyInText}</SmallText> : null}
             <PlainText text={content.text} />
             <Hints text={content.text} />
             {content.isCut ? <SmallText>{texts.isCut}</SmallText> : null}

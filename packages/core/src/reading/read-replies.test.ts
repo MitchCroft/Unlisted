@@ -417,11 +417,11 @@ describe('[replies] [reply-text] a reply that names the request only in its text
     const senderAddress = world.gateway.brokers[0]?.email ?? '';
     const about = { mailId, withThisId: 1, ref: alpha, receivedAt: NOW, senderAddress };
     world.reader.mails.set(mailId, [{ ...about, ...inText }]);
-    const { readRecord } = world.gateway;
+    const readRecord = world.gateway.readRecord.bind(world.gateway);
     let isRead = false;
     const gateway = {
       readRecord: async (...given: Parameters<typeof readRecord>) => {
-        const record = await readRecord.apply(world.gateway, given);
+        const record = await readRecord(...given);
         return isRead ? { ...record, mailRead: [...record.mailRead, mailId] } : record;
       },
       readReplies: (...given: Parameters<typeof world.gateway.readReplies>) => {
