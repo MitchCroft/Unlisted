@@ -66,6 +66,15 @@ describe('[outbound-urls] the mail servers that the app may use', () => {
     expect(names.filter((name) => /MAIL|SMTP|IMAP|ALLOW|PRIVATE/.test(name)).sort()).toEqual([
       'ALLOW_HTTP_SIGN_IN',
       'MAIL_CERTIFICATES',
+      // For messages through ntfy only, see the next test.
+      'OUTBOUND_ALLOW',
     ]);
+  });
+
+  it('are not opened by the setting that allows servers for messages', async () => {
+    const allowed = ['https://mail.home', 'http://mail.home:587', 'https://mail.home:587'];
+    const settings = { ...SETTINGS, OUTBOUND_ALLOW: allowed.join() };
+    const { mailServers } = compose(loadConfig(settings), adapters);
+    expect(await mailServers.check([atHome])).toMatchObject({ usable: false });
   });
 });
