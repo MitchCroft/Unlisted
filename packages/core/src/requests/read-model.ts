@@ -21,7 +21,7 @@ import { fromRecord } from './from-record.js';
 
 export interface RequestReadModelParts {
   readonly gateway: Pick<UpstreamGateway, 'readRecord'>;
-  readonly repository: Pick<RequestRepository, 'load' | 'save'>;
+  readonly repository: Pick<RequestRepository, 'load' | 'save' | 'listKeptBack'>;
   readonly sendings: Pick<SendingRepository, 'listInDoubt' | 'settle'>;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -158,7 +158,9 @@ export class RequestReadModel {
       const before = isFirst ? undefined : stored;
       const { requests, waiting } = read;
       const happened =
-        tell === undefined || problem !== undefined ? [] : whatHappened(before, read);
+        tell === undefined || problem !== undefined
+          ? []
+          : whatHappened(before, read, await repository.listKeptBack(personId));
       const changes: RequestChanges = {
         readAt,
         readFrom: record.fingerprint,

@@ -4,6 +4,7 @@ import type { Person } from '../people/person.js';
 import type { TextHash } from '../ports/text-hash.js';
 import type { WaitingLetter } from '../ports/upstream.js';
 import { saysNoAnswerCame } from '../reading/last-look.js';
+import { isKeptBack, type KeptBack } from '../requests/kept-back.js';
 import { storedLetter } from '../requests/stored-text.js';
 import { approvalFingerprint, consentFingerprint, fingerprintOf } from './fingerprints.js';
 import {
@@ -37,6 +38,11 @@ export interface SendingNow {
   readonly inDoubt: readonly Pick<LetterInDoubt, 'sendId'>[];
   /** From `RemindersWait`. */
   readonly remindersWait: boolean;
+  /**
+   * From `KeptBackReminders`. One that still waits although nobody was shown it has to be gone after `start`:
+   * a job can have ended between writing it and setting it aside.
+   */
+  readonly keptBack: KeptBack;
   /** What upstream has waiting now, and not what is stored. */
   readonly waiting: readonly WaitingLetter[];
 }
@@ -135,9 +141,20 @@ const isReminderToSend = (letter: ApprovedLetter): boolean =>
 
 function areTheApproved(
   approved: readonly ApprovedLetter[],
-  { stage, waiting }: SendingNow,
+  { keptBack, stage, waiting: all }: SendingNow,
   hash: TextHash,
 ): boolean {
+  const parts = new Map(approved.map((each) => [letterName(each), each.part]));
+  const keptBackHere = all.filter((letter) => isKeptBack(keptBack, letter));
+  // None of them is to go, and after `start` none may wait.
+  const allowed: readonly (LetterPart | undefined)[] =
+    stage === 'start' ? ['set-aside', undefined] : [];
+  if (!keptBackHere.every((letter) => allowed.includes(parts.get(letterName(letter))))) {
+    return false;
+  }
+  const waiting = all.filter(
+    (letter) => parts.has(letterName(letter)) || !keptBackHere.includes(letter),
+  );
   const expected = approved.filter(({ part }) => stage === 'start' || part !== 'set-aside');
   const fingerprints = new Map(expected.map((each) => [letterName(each), each.fingerprint]));
   const names = new Set(waiting.map(letterName));

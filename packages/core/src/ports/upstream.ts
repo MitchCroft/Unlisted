@@ -3,6 +3,7 @@ import type { PersonId, RequestRef } from '../ids.js';
 import type { JobHold, StopSignal } from '../jobs/job-handler.js';
 import type { MailSettings } from '../mail/mail-settings.js';
 import { ProblemError, type ProblemCode } from '../problems/problems.js';
+import type { KeptBack } from '../requests/kept-back.js';
 import type { AnswerProgress, ReminderProgress } from '../status/status-mapping.js';
 
 /**
@@ -62,7 +63,7 @@ export interface UpstreamGateway {
   /**
    * Throws a waiting letter away. For a first letter this also leaves the broker out from now on. For
    * an answer the request stays, and no new one comes before the broker writes again. A reminder is
-   * written again by the next `prepare`.
+   * written again by the next `prepare`, unless that is told to keep it back (`PrepareOptions.keptBack`).
    *
    * `refused` if it does not wait, or not as it was `shown`. Also for what upstream has no way to set
    * aside: a letter that goes again (its request has a `sentAt`), a form that the broker asked for or
@@ -175,6 +176,11 @@ export interface PrepareOptions extends ChosenCompanies {
   readonly forms?: number;
   /** Write none for now. Those that wait already stay. See `RemindersWait`. */
   readonly withoutReminders?: boolean;
+  /**
+   * The reminders that must not go. Upstream writes them all the same, so each of them is set aside before
+   * this ends, also one that waits from a job that was cut off. None of them is counted.
+   */
+  readonly keptBack?: KeptBack;
 }
 
 /** Is told how many new first letters one `prepare` has written so far. Forms and reminders are not among them. */

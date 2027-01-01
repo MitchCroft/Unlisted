@@ -1,6 +1,9 @@
 import {
+  DAYS_AFTER_REMINDER,
+  mapStatus,
   mayGoToday,
   type Bucket,
+  type KeptBackReason,
   type LetterName,
   type LettersToCheck,
   type NamedLetter,
@@ -144,6 +147,65 @@ function takeOut(of: PersonWorld, letters: readonly LetterName[]): void {
   of.listVersion += 1;
 }
 
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
+/** How long the removal tool waits before a reminder. */
+const WAIT_DAYS = 30;
+type ShownRequest = PersonWorld['requests'][number];
+
+/** What the page of a request without a reminder says, made as on the real server. */
+function withoutReminder(one: ShownRequest, isOwner: boolean): ShownRequest {
+  const { reminderKeptBack: why, sentAt } = one;
+  const dueAt =
+    sentAt === undefined ? undefined : new Date(Date.parse(sentAt) + WAIT_DAYS * DAY_IN_MS);
+  const now = new Date(NOW);
+  const status = mapStatus({
+    ...{ upstreamState: 'sent', hasFormSheet: false, ownPhoneCompany: false, byHandOnly: false },
+    ...{ answer: 'not_sent', reminderAfterDays: WAIT_DAYS, regulator: 'the Example Commissioner' },
+    ...(why === undefined
+      ? { reminder: 'not_written', dueAt, now }
+      : { reminder: 'kept_back', keptBackBecause: why, isOwner, dueAt, now }),
+  });
+  const canComplain = bucketOf({ ...one, status }) === 'needs_escalation';
+  const complainAt = dueAt && new Date(dueAt.getTime() + DAYS_AFTER_REMINDER * DAY_IN_MS);
+  const isToCome = why === undefined && dueAt !== undefined && now <= dueAt;
+  const next = isToCome
+    ? ({ what: 'reminder', at: dueAt.toISOString() } as const)
+    : complainAt && ({ what: 'complain', at: complainAt.toISOString() } as const);
+  const isPutAway = one.complaintPutAway === true;
+  return {
+    ...one,
+    status,
+    toDo: canComplain && !isPutAway ? 'complain' : undefined,
+    next: canComplain ? undefined : next,
+  };
+}
+
+/** As the real server, which writes no reminder to a company again after somebody set one aside. */
+export function keepRemindersBack(
+  of: PersonWorld,
+  letters: readonly LetterName[],
+  why: KeptBackReason = 'left-out',
+): void {
+  const refs = letters.filter(({ followUp }) => followUp === 'reminder').map(({ ref }) => ref);
+  of.requests = of.requests.map((one) =>
+    !refs.includes(one.ref)
+      ? one
+      : withoutReminder(
+          {
+            ...one,
+            waiting: [],
+            reminderKeptBack: why,
+            // Where nobody can tell whether the person did it, the history does not say that they did.
+            timeline:
+              why === 'left-out'
+                ? [...one.timeline, { kind: 'reminder-left-out', at: NOW }]
+                : one.timeline,
+          },
+          true,
+        ),
+  );
+}
+
 function notDone(
   of: PersonWorld,
   letters: readonly LetterName[],
@@ -188,6 +250,7 @@ export const requestAnswers: Answers<
   | 'requests'
   | 'request'
   | 'putComplaintAway'
+  | 'letReminderGo'
   | 'runs'
   | 'letters'
   | 'sendLetters'
@@ -263,7 +326,12 @@ export const requestAnswers: Answers<
     };
   },
 
-  request: ({ of, asks: { params } }) => found(of.requests.find(({ ref }) => ref === params.ref)),
+  request: ({ of, asks: { params } }) => {
+    const shown = found(of.requests.find(({ ref }) => ref === params.ref));
+    return shown.reminderKeptBack === undefined
+      ? shown
+      : withoutReminder(shown, of.person.mayDo === 'everything');
+  },
 
   putComplaintAway: ({ of, asks: { params, body } }) => {
     const shown = found(of.requests.find(({ ref }) => ref === params.ref));
@@ -275,6 +343,16 @@ export const requestAnswers: Answers<
     const now: PersonWorld['requests'][number] = body.isPutAway
       ? { ...rest, toDo: undefined, complaintPutAway: true }
       : { ...rest, toDo: 'complain' };
+    of.requests = of.requests.map((one) => (one === shown ? now : one));
+  },
+
+  letReminderGo: ({ of, asks: { params } }) => {
+    if (of.person.mayDo !== 'everything') throw refuse('only-the-owner', 403);
+    const shown = found(of.requests.find(({ ref }) => ref === params.ref));
+    const { reminderKeptBack, ...rest } = shown;
+    if (reminderKeptBack === undefined) return;
+    const timeline = rest.timeline.filter(({ kind }) => kind !== 'reminder-left-out');
+    const now = withoutReminder({ ...rest, timeline }, true);
     of.requests = of.requests.map((one) => (one === shown ? now : one));
   },
 
@@ -350,12 +428,14 @@ export const requestAnswers: Answers<
       const those = list
         .filter((one) => isAmong(approved, one))
         .map((one) => ({ ...nameOf(one), fingerprint: one.fingerprint }));
+      keepRemindersBack(of, setAside);
       const result = { went: [], setAside, stopped: undefined, ...of.sendEnds(those) };
       const gone = [...result.went, ...result.setAside, ...(result.notDelivered ?? [])];
       of.sent = [...list.filter((one) => isAmong(result.went, one)).map(sentLine), ...of.sent];
       takeOut(of, gone);
       ended.set(of, result.stopped === undefined ? { ...result, ...held } : result);
     } else {
+      keepRemindersBack(of, setAside);
       of.sent = [...list.filter((one) => isAmong(went, one)).map(sentLine), ...of.sent];
       takeOut(of, [...went, ...setAside]);
       ended.set(of, { went, setAside, stopped: undefined, ...held });
@@ -462,6 +542,7 @@ export const requestAnswers: Answers<
     const letters = shownLetters(of, body.letters);
     return work(world, of, 'act', {
       done: () => {
+        keepRemindersBack(of, letters);
         takeOut(of, letters);
       },
       failed: () => {

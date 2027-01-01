@@ -73,6 +73,7 @@ describe.each(testDatabases())('[read-model] recorded states in %s', (_name, ope
             ...parts,
             repository: {
               load: (person) => repository.load(person),
+              listKeptBack: (person) => repository.listKeptBack(person),
               save: (person, basedOn, changes) => {
                 written.push(changes);
                 return repository.save(person, basedOn, changes);

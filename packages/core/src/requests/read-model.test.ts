@@ -690,6 +690,20 @@ describe('[events] what a rebuild notes for the person', () => {
     expect(await storedOf(it.repository)).toMatchObject({ readFrom: 'both' });
   });
 
+  it('has nothing of a reminder that is kept back', async () => {
+    const repository = new FakeRequestRepository();
+    const it = world(repository);
+    it.put(record([sent(first)]));
+    await it.model.rebuild(zoe);
+    repository.keepBack(zoe, [ref(first)], START);
+    const reminder = waits(first, { kind: 'reminder', followUp: 'reminder' });
+    it.put(record([sent(first, { reminder: 'queued' })], [reminder], 'reminded'));
+    await it.model.rebuild(zoe, { tell });
+    expect(await newsOf(it)).toEqual([]);
+    // What the removal tool has is stored all the same: that is what a send would take.
+    expect((await storedOf(it.repository)).waiting).toHaveLength(1);
+  });
+
   it('is nothing when nobody says which job it was', async () => {
     const it = world();
     it.put(one);
@@ -729,6 +743,7 @@ describe('[events] what a rebuild notes for the person', () => {
           );
         },
         save: (...given) => it.repository.save(...given),
+        listKeptBack: (...given) => it.repository.listKeptBack(...given),
       },
       clock: it.clock,
       logger: it.logger,

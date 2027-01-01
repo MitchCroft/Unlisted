@@ -1,5 +1,6 @@
 import { asPersonId, asRequestRef } from '@unlisted/core';
 import type {
+  KeptBack,
   KeptLetter,
   News,
   PersonId,
@@ -20,6 +21,7 @@ import { toRow } from '../audit/audit-row.js';
 import { fromJson } from '../notifications/stored-json.js';
 import * as schema from '../schema/sqlite.js';
 import { damagedPlace } from '../sqlite-errors.js';
+import { keptBackRow, rowsWithout, toKeptBack, type RawKeptBackRow } from './kept-back-row.js';
 import { newsRow, toUntoldNews } from './news-row.js';
 import {
   HIGHEST_VERSION,
@@ -46,7 +48,16 @@ import {
   type Read,
 } from './request-row.js';
 
-const { complaintPutAway, letter, person, readModel, requestView, untoldNews } = schema;
+const {
+  auditEvent,
+  complaintPutAway,
+  letter,
+  person,
+  readModel,
+  reminderKeptBack,
+  requestView,
+  untoldNews,
+} = schema;
 
 const { personId: _ofPerson, nextAction: _unused, ...DETAILS } = getTableColumns(requestView);
 const {
@@ -317,6 +328,26 @@ export class SqliteRequestRepository implements RequestRepository {
     });
   }
 
+  listKeptBack(personId: PersonId): Promise<KeptBack> {
+    return answered(() => toKeptBack(personId, keptBackOf(this.db, personId)));
+  }
+
+  letReminderGo(
+    personId: PersonId,
+    ref: RequestRef,
+    others: readonly RequestRef[],
+    { at, entry }: Parameters<RequestRepository['letReminderGo']>[3],
+  ): Promise<boolean> {
+    return this.alone((tx) => {
+      const left = rowsWithout(personId, keptBackOf(tx, personId), ref, others, at);
+      if (left === undefined) return false;
+      tx.delete(reminderKeptBack).where(eq(reminderKeptBack.personId, personId)).run();
+      for (const rows of inPortions(left)) tx.insert(reminderKeptBack).values(rows).run();
+      tx.insert(auditEvent).values(toRow(entry, at)).run();
+      return true;
+    });
+  }
+
   /** Everything that `work` reads is from the same moment, whatever other processes write. */
   private atOnce<Result>(work: (tx: Transaction) => Result): Promise<Result> {
     return answered(() => this.db.transaction(work));
@@ -339,6 +370,36 @@ export const answered = <Result>(work: () => Result): Promise<Result> =>
 
 const isThere = (tx: Transaction, personId: PersonId): boolean =>
   tx.select({ id: person.id }).from(person).where(eq(person.id, personId)).get() !== undefined;
+
+/** As they are stored: Drizzle fails for the whole query when one of them is damaged. */
+const keptBackOf = (db: Pick<Database, 'select'>, personId: PersonId): readonly RawKeptBackRow[] =>
+  db
+    .select({
+      requestRef: sql<unknown>`${reminderKeptBack.requestRef}`,
+      reason: sql<unknown>`${reminderKeptBack.reason}`,
+      since: sql<unknown>`${reminderKeptBack.since}`,
+      checksum: sql<unknown>`${reminderKeptBack.checksum}`,
+    })
+    .from(reminderKeptBack)
+    .where(eq(reminderKeptBack.personId, personId))
+    .all()
+    .map((row) => ({
+      ...row,
+      since: typeof row.since === 'number' ? new Date(row.since) : undefined,
+    }));
+
+/** From now on no reminder goes to the companies of these requests. */
+export function keepRemindersBack(
+  tx: Transaction,
+  personId: PersonId,
+  refs: readonly string[],
+  since: Date,
+): void {
+  for (const ref of refs) {
+    const row = keptBackRow(personId, ref, 'left-out', since);
+    tx.insert(reminderKeptBack).values(row).onConflictDoNothing().run();
+  }
+}
 
 export function modelOf(tx: Transaction, personId: PersonId): ModelRow {
   const { readAt } = readModel;

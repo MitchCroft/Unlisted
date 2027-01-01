@@ -3,6 +3,7 @@ import { checkEvent } from '../events/events.js';
 import type { Happened } from '../events/raise-events.js';
 import type { StoredRequests } from '../ports/request-repository.js';
 import type { UpstreamRequest, WaitingLetter } from '../ports/upstream.js';
+import { NOTHING_KEPT_BACK, type KeptBack } from '../requests/kept-back.js';
 import { fromRecord, type ReadRequests } from '../requests/from-record.js';
 import {
   SENT_AT,
@@ -57,6 +58,31 @@ const answer = (followUp: string): WaitingLetter => waits(A, { kind: 'answer', f
 const reminder = waits(A, { kind: 'reminder', followUp: 'reminder' });
 const notice = waits(A, { kind: 'final-notice', followUp: 'final-notice' });
 const waiting = stored([sent(A)]);
+
+describe('[events] a reminder that is kept back', () => {
+  const keptBack: KeptBack = {
+    requests: new Map([[ref(A), { reason: 'left-out', since: SENT_AT }]]),
+    damaged: [],
+  };
+  const before = stored([sent(A), sent(B)]);
+  const newsOf = (after: Known, kept = keptBack) => said(whatHappened(before, after, kept));
+
+  it('is no news when it waits after a job that was cut off, and every other one is', () => {
+    const queued = { reminder: 'queued' } as const;
+    const waitsAgain = stored([sent(A, queued)], [reminder]);
+    expect(newsOf(waitsAgain)).toEqual([]);
+    expect(newsOf(waitsAgain, NOTHING_KEPT_BACK)).toEqual([`request_overdue.requests: req-${A}`]);
+    const other = waits(B, { kind: 'reminder', followUp: 'reminder' });
+    expect(newsOf(stored([sent(A, queued), sent(B, queued)], [reminder, other]))).toEqual([
+      `request_overdue.requests: req-${B}`,
+    ]);
+  });
+
+  it('is news when it became a form, which the person sees', () => {
+    const form = stored([sent(A, { state: 'form', via: 'form', reminder: 'queued' })]);
+    expect(newsOf(form)).toEqual([`request_overdue.requests: req-${A}`]);
+  });
+});
 
 describe('[events] what happened to the requests of a person', () => {
   it.each<[string, StoredRequests, Known, string[]]>([

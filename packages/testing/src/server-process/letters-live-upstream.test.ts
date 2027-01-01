@@ -1,7 +1,16 @@
 import { fork } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { LettersToCheck, Sending, SendingEnded } from '@unlisted/core';
+import {
+  asJobId,
+  type LettersToCheck,
+  type RequestAnswer,
+  type Sending,
+  type SendingEnded,
+} from '@unlisted/core';
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
 // By path, not by name: this package does not depend on the other ones, only these tests do.
 import {
@@ -251,6 +260,79 @@ describe.skipIf(upstreamFolder === undefined)(
       const others = now.letters.filter(({ ref }) => ref !== first.ref && ref !== second.ref);
       expect(others).toHaveLength(2);
       expect(recipients(got())).toEqual(recipients(others));
+    });
+
+    it('has no reminder among them that somebody left out, also after a crash, until they undo that', async (test) => {
+      const its = await world(test);
+      const { ask, got, home, idle, letters, personId, post, repositories, useWhatIsThere } = its;
+      await post('send', approval(await letters()));
+      await untilItEnded(its);
+      await idle();
+      expect(got()).toHaveLength(4);
+      const stateFile = join(home, 'state.json');
+      const tool = () =>
+        JSON.parse(readFileSync(stateFile, 'utf8')) as {
+          readonly requests: Record<string, { due_at?: number }>;
+          readonly mail: readonly unknown[];
+        };
+      // Nobody has answered, and the time of all of them is over.
+      const late = tool();
+      for (const request of Object.values(late.requests)) request.due_at = 1;
+      writeFileSync(stateFile, JSON.stringify(late));
+      await useWhatIsThere();
+      const lookForDue = async () => {
+        const [before] = await repositories.jobRepository.listNewest(personId, 1);
+        if (before?.requestedBy === undefined) throw new Error('No job');
+        const { requestedBy } = before;
+        await repositories.jobRepository.add({
+          ...{ id: asJobId(randomUUID()), personId, kind: 'prepare', createdAt: new Date() },
+          ...{ requestedBy, arguments: { atMostLetters: 0, atMostForms: 0 } },
+        });
+        expect((await idle())[0]).toMatchObject({
+          kind: 'prepare',
+          state: 'done',
+        });
+      };
+      await lookForDue();
+      const due = (await letters()).letters;
+      expect(due.map(({ kind }) => kind)).toEqual(Array(due.length).fill('reminder'));
+      expect(due.length).toBeGreaterThan(1);
+      const [left, ...others] = due;
+      if (left === undefined) throw new Error('No reminder');
+
+      const asWritten = readFileSync(stateFile);
+      const { fingerprint, followUp, ref } = left;
+      const aside = { letters: [{ ref, followUp, fingerprint }] };
+      expect((await post('set-aside', aside)).statusCode).toBe(200);
+      expect((await idle())[0]).toMatchObject({ kind: 'act', state: 'done' });
+      for (const _ of [1, 2]) {
+        await lookForDue();
+        expect(companies((await letters()).letters)).toEqual(companies(others));
+        expect(tool().mail).toHaveLength(others.length);
+      }
+
+      // As when a job was stopped right after the tool wrote it again.
+      writeFileSync(stateFile, asWritten);
+      await useWhatIsThere();
+      expect(tool().mail).toHaveLength(due.length);
+      const now = await letters();
+      // The copy has the same details as before.
+      await repositories.folderDetails.noteVersion(personId, now.detailsVersion);
+      expect(companies(now.letters)).toEqual(companies(others));
+      expect((await post('send', approval(now))).statusCode).toBe(200);
+      const { ended } = await untilItEnded(its);
+      expect([companies(ended.went), ended.stopped]).toEqual([companies(others), undefined]);
+      await idle();
+      expect(recipients(got().slice(4))).toEqual(recipients(others));
+
+      const page = `/api/people/${personId}/requests/${ref}`;
+      const shown = (await ask('GET', page)).json<RequestAnswer>();
+      expect(shown.reminderKeptBack).toBe('left-out');
+      expect(shown.timeline.filter(({ kind }) => kind === 'reminder-left-out')).toHaveLength(1);
+      expect((await ask('DELETE', `${page}/reminder-left-out`)).statusCode).toBe(204);
+      await lookForDue();
+      expect(companies((await letters()).letters)).toEqual([left.company]);
+      expect(got()).toHaveLength(4 + others.length);
     });
 
     it('are asked about when the line is cut, and the rest goes once after that', async (test) => {

@@ -1,3 +1,5 @@
+import type { KeptBackReason } from '../requests/kept-back.js';
+
 /**
  * Maps upstream request states to the dashboard buckets (docs/design.md, Status model, State
  * mapping). The app says "they say" for broker claims and never "deleted" on its own authority.
@@ -54,6 +56,11 @@ export type ReminderProgress =
   /** It waits: the next send takes it, the person sends it by hand, or it is a form to submit. */
   | 'queued'
   | 'sent'
+  /**
+   * One was there for the person to submit, and a reply took the request on before they did. So none went,
+   * and upstream writes no other. It names the regulator all the same, as if the broker had been reminded.
+   */
+  | 'never_went'
   /** None went, and none will go, for example because the person skipped the broker. */
   | 'none'
   /** One went, and upstream does no more about it, because the broker was skipped or taken off since. */
@@ -86,14 +93,30 @@ export interface RequestFacts {
 
 /** Each stage of the reminder asks for what decides the list, so that a caller cannot forget it. */
 export type ReminderFacts =
-  | { readonly reminder: Exclude<ReminderProgress, 'not_written' | 'queued' | 'sent'> }
+  | {
+      readonly reminder: Exclude<
+        ReminderProgress,
+        'not_written' | 'queued' | 'sent' | 'never_went'
+      >;
+    }
   | {
       readonly reminder: Extract<ReminderProgress, 'not_written'>;
+      /** When it is written, if somebody looks for what is due then. Until they do, it can be long over. */
+      readonly dueAt: Date | undefined;
+      readonly now: Date;
+    }
+  | {
       /**
-       * True only where the app itself knows that the person set the last one aside. Upstream's record
-       * does not tell: upstream sets reminders aside too, and notes it in the same words.
+       * The app keeps it back, whatever upstream writes (`KeptBack`). Upstream's record does not tell:
+       * upstream sets reminders aside too, and notes it in the same words.
        */
-      readonly setAsideByPerson?: boolean;
+      readonly reminder: 'kept_back';
+      readonly keptBackBecause: KeptBackReason;
+      /** Whether this is for the owner of the person, who set it aside and alone can undo it. */
+      readonly isOwner: boolean;
+      /** When it would have been written. */
+      readonly dueAt: Date | undefined;
+      readonly now: Date;
     }
   | {
       readonly reminder: Extract<ReminderProgress, 'queued'>;
@@ -103,21 +126,38 @@ export type ReminderFacts =
        * does not count where `byHandOnly` is true, as autopilot sends nothing then.
        */
       readonly autopilotSendsIt: boolean;
+      /** When it was due, which can be long ago if nobody has approved it. */
+      readonly dueAt: Date | undefined;
+      readonly now: Date;
     }
   | {
-      readonly reminder: Extract<ReminderProgress, 'sent'>;
-      /** When it went: upstream sets its time again on sending. Undefined where it has none. */
+      readonly reminder: Extract<ReminderProgress, 'sent' | 'never_went'>;
+      /**
+       * When it went: upstream sets its time again on sending. For one that never went, when it was written,
+       * or when the letter went again after that. Undefined where upstream has no time.
+       */
       readonly remindedAt: Date | undefined;
       readonly now: Date;
     };
 
 export type StatusInput = RequestFacts & ReminderFacts;
 
-/** How long upstream waits after the reminder went before it names the regulator. */
+/** How long upstream waits after the reminder before it names the regulator. */
 export const DAYS_AFTER_REMINDER = 14;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 const GOES_BY_HAND = 'does not go by itself: you have to send it yourself.';
+const KEPT_BACK: Readonly<Record<KeptBackReason, string>> = {
+  'left-out': 'You set the reminder aside. None goes to this company until you undo that.',
+  unclear:
+    'We cannot tell any more whether you set the reminder aside. So none goes to this company until you say that it may.',
+};
+const KEPT_BACK_FOR_OTHERS: Readonly<Record<KeptBackReason, string>> = {
+  'left-out': 'The reminder was set aside. Only the owner of these requests can undo that.',
+  unclear:
+    'We cannot tell any more whether the reminder was set aside. So none goes to this company until the owner of these requests says that it may.',
+};
+const COMES_NEXT_TIME = 'A reminder is written the next time Unlisted looks for what is due.';
 const ONLY_OPTED_OUT = 'So far they say only that you are opted out.';
 
 export function mapStatus(input: StatusInput): StatusView {
@@ -244,7 +284,9 @@ function answered(input: StatusInput): StatusView {
 
 /** What else the person should know of a request that is theirs because of its answer. */
 function besideTheAnswer(input: StatusInput): string | undefined {
-  return input.reminder === 'queued' ? reminderWaits(input) : complaint(input);
+  return input.reminder === 'queued'
+    ? joined(reminderWaits(input), complaint(input))
+    : complaint(input);
 }
 
 /**
@@ -253,27 +295,54 @@ function besideTheAnswer(input: StatusInput): string | undefined {
  */
 function movedByReminder(input: StatusInput, known?: string): StatusView | undefined {
   if (input.reminder === 'queued' && (input.byHandOnly || !input.autopilotSendsIt)) {
-    return mapped('needs_you', 'Reminder ready', joined(known, reminderWaits(input)));
+    return mapped(
+      'needs_you',
+      'Reminder ready',
+      joined(known, reminderWaits(input), complaint(input)),
+    );
   }
   const next = complaint(input);
   return next === undefined
     ? undefined
-    : mapped('needs_escalation', 'No result after the reminder', joined(known, next));
+    : mapped(
+        'needs_escalation',
+        input.reminder === 'sent'
+          ? 'No result after the reminder'
+          : 'No result, and no reminder went',
+        joined(known, next),
+      );
 }
 
 /**
  * Who to complain to once the days after the reminder are over. As upstream does, this counts whole
  * days of 24 hours from the sending, whatever the broker wrote in between, and names nobody where
- * the place has no regulator or an answer still waits to go.
+ * the place has no regulator or an answer still waits to go. For a reminder that never went, upstream
+ * says that the broker was reminded, so these are never its words. Without any reminder it says nothing: the
+ * days count from when one was due, whether it is kept back, not written yet, or waits for approval.
  */
 function complaint(input: StatusInput): string | undefined {
-  if (input.reminder !== 'sent' || input.regulator === null || input.answer === 'queued') return;
+  if (!isCounted(input)) return;
+  if (input.regulator === null || input.answer === 'queued') return;
   // Without a readable date this is NaN, which is never more than the 14 days.
-  const waited = input.now.getTime() - (input.remindedAt?.getTime() ?? Number.NaN);
+  const waited = input.now.getTime() - (startOf(input)?.getTime() ?? Number.NaN);
   const isOver = waited > DAYS_AFTER_REMINDER * DAY_IN_MS;
   if (!isOver) return;
-  return `The reminder went more than ${String(DAYS_AFTER_REMINDER)} days ago. You can complain to ${input.regulator}.`;
+  const what =
+    input.reminder === 'sent'
+      ? `The reminder went more than ${String(DAYS_AFTER_REMINDER)} days ago.`
+      : 'No reminder went to this company.';
+  const named = `${what} You can complain to ${input.regulator}.`;
+  return input.reminder === 'not_written' ? `${named} ${COMES_NEXT_TIME}` : named;
 }
+
+type Counted = Extract<StatusInput, { readonly now: Date }>;
+type Written = Extract<Counted, { readonly remindedAt: Date | undefined }>;
+const isCounted = (input: StatusInput): input is Counted =>
+  input.reminder !== 'none' && input.reminder !== 'no_further' && input.reminder !== 'unknown';
+const isWritten = (input: Counted): input is Written =>
+  input.reminder === 'sent' || input.reminder === 'never_went';
+const startOf = (input: Counted): Date | undefined =>
+  isWritten(input) ? input.remindedAt : input.dueAt;
 
 function reminderWaits(input: Extract<StatusInput, { reminder: 'queued' }>): string {
   if (input.byHandOnly) {
@@ -286,18 +355,21 @@ function reminderWaits(input: Extract<StatusInput, { reminder: 'queued' }>): str
 function whatComesNext(input: StatusInput): string {
   switch (input.reminder) {
     case 'not_written':
-      if (input.setAsideByPerson === true) {
-        return 'You set the reminder aside. A new one is written the next time Unlisted looks for replies.';
+      if (input.dueAt !== undefined && input.now > input.dueAt) {
+        return `The time before a reminder is over. ${COMES_NEXT_TIME}`;
       }
       return input.reminderAfterDays === undefined
         ? 'We wait before a reminder.'
         : `We wait ${String(input.reminderAfterDays)} days before a reminder.`;
+    case 'kept_back':
+      return (input.isOwner ? KEPT_BACK : KEPT_BACK_FOR_OTHERS)[input.keptBackBecause];
     case 'queued':
       return reminderWaits(input);
     case 'sent':
       return input.regulator === null
         ? 'The reminder has gone. We have no regulator to name for this place.'
         : `The reminder has gone. We wait ${String(DAYS_AFTER_REMINDER)} days after it for a result, then tell you who to complain to: ${input.regulator}.`;
+    case 'never_went':
     case 'none':
       return 'No reminder will go to this company.';
     case 'no_further':
