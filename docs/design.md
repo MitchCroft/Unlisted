@@ -542,11 +542,11 @@ Schedule: per person, default weekly, with a Run now button. Upstream writes 20 
 - Each job that writes letters takes such a reminder out again, before it ends.
 - The job that sends looks as well, and takes out one that is there all the same, for example because a job was stopped right after upstream wrote it. No other letter waits because of that.
 - No page and no message shows one that upstream still has. The history says once that the person set it aside.
-- The owner of the person can undo it on the page of the company. Then it is written again the next time the app looks for what is due, and it waits for approval as any other.
+- The owner of the person can undo it on the page of the company. Then it is written again the next time the app looks for what is due, and it waits for approval as any other. Until it has gone, the app names the regulator as it did before. Helpers read that only the owner can undo it.
 - If what is stored is damaged, no reminder of that person goes, and the log says JOB-10. Undoing it for one company keeps the others back.
 - It is about reminders that go by mail. Where the company takes only forms, the reminder is a form, and nothing goes by itself.
 
-Each row has its reason, so that the app can later keep a reminder back for another one (#523).
+Each row has its reason, so that the app can later keep a reminder back for another one (#523). An undo takes away only that the person set the reminder aside. Any other reason for that request stays, also one that only a later version knows, and so does every row of another request.
 
 **What the page says of a send.** While it goes on, it counts only the letters that may go today, and says how many wait for another day. Afterwards those are not counted as letters that did not go (#546). After a crash, letters that upstream has noted as sent are shown as sent, also while the person's work is still on hold. Of the others the page says that nobody knows, and never that no letter went (#550).
 
@@ -644,7 +644,7 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 | You can complain | `refused` | Refused twice | Approve the final notice, or send it where it goes by hand only, then follow the complaint guide |
 | You can complain | `id_wall` | Their only form demands ID | Follow the complaint guide |
 | You can complain | A waiting request, more than 14 days after its reminder went, where the place has a regulator | No result after the reminder | Follow the complaint guide |
-| You can complain | A waiting request whose reminder never went, more than 14 days after upstream wrote it, where the place has a regulator ([#292](https://github.com/MitchCroft/Unlisted/issues/292)) | No result, and no reminder went | Follow the complaint guide |
+| You can complain | A waiting request for which no reminder went, more than 14 days after one was due or upstream wrote the one that never went, where the place has a regulator. One that is written and waits for approval is under “Needs you” ([#292](https://github.com/MitchCroft/Unlisted/issues/292)) | No result, and no reminder went | Follow the complaint guide |
 | Closed | `bounced` | Your letter could not be delivered | Use the form if one exists, otherwise nothing more can be done |
 
 **Putting a complaint away.** Nobody has to complain. Whoever may manage the person can put a complaint away, and bring it back in the same place. Then it is not among the things to do, and the request stays under “You can complain” in every number and list. It shows again by itself when there is something new: another reply, another letter or reminder, a day for the final notice, or another state. A reply counts by its id and not by its date, so one that gets its text later, or that is pasted, damaged or deleted, brings nothing back. This is for what the app would show as a complaint: an identity document that a form demands stays.
@@ -654,9 +654,10 @@ Each waiting request has a note that says what happens next. Upstream reminds **
 | Reminder | Note |
 | --- | --- |
 | Not written | “We wait N days before a reminder.” |
-| Set aside by the person ([#289](https://github.com/MitchCroft/Unlisted/issues/289)). The app remembers that, because upstream's record does not tell who set it aside | “You set the reminder aside. None goes to this company until you undo that.” More than 14 days after it was due, where the place has a regulator: “No reminder went to this company. You can complain to …”, and the request is under “You can complain” as “No result, and no reminder went” |
-| Nobody can tell whether the person set it aside, because what is stored is damaged | “We cannot tell any more whether you set the reminder aside. So none goes to this company until you say that it may.” After 14 days as above |
-| Written, and still in the mail queue | “A reminder is written and waits to be sent. You have to approve it first.” The request is under “Needs you”. If autopilot will send the reminder, the second sentence is left out, and the request stays under “Waiting for them” |
+| Not written although it is due, because nobody has looked for what is due since, for example after an undo | “The time before a reminder is over. A reminder is written the next time Unlisted looks for what is due.” More than 14 days after it was due, where the place has a regulator: “No reminder went to this company. You can complain to …”, with the same second sentence, and the request is under “You can complain” |
+| Set aside by the person ([#289](https://github.com/MitchCroft/Unlisted/issues/289)). The app remembers that, because upstream's record does not tell who set it aside | “You set the reminder aside. None goes to this company until you undo that.” For a helper: “The reminder was set aside. Only the owner of these requests can undo that.” More than 14 days after it was due, where the place has a regulator: “No reminder went to this company. You can complain to …”, and the request is under “You can complain” as “No result, and no reminder went” |
+| Nobody can tell whether the person set it aside, because what is stored is damaged | “We cannot tell any more whether you set the reminder aside. So none goes to this company until you say that it may.” For a helper: “… until the owner of these requests says that it may.” After 14 days as above |
+| Written, and still in the mail queue | “A reminder is written and waits to be sent. You have to approve it first.” The request is under “Needs you”. If autopilot will send the reminder, the second sentence is left out, and the request stays under “Waiting for them”. More than 14 days after it was due, where the place has a regulator, the note also names the regulator, until the reminder has gone |
 | Written, for a broker whose letters go by hand only | “A reminder is written. This one does not go by itself: you have to send it yourself.” The request is under “Needs you” |
 | Gone, up to 14 days ago | “The reminder has gone. We wait 14 days after it for a result, then tell you who to complain to: …” Where the place has no regulator: “The reminder has gone. We have no regulator to name for this place.”, however long ago it went |
 | Gone, more than 14 days ago, where the place has a regulator | “The reminder went more than 14 days ago. You can complain to …” The request is under “You can complain” |

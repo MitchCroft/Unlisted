@@ -133,7 +133,7 @@ export const texts = {
     'Unlisted cannot tell any more whether you set it aside, because what is stored about that is damaged. If you let it go, Unlisted writes a new one the next time it looks for what is due. It waits for your check before it goes.',
   letReminderGo: 'Let the reminder go',
   reminderMayGo: (company: string) =>
-    `${company} can get a reminder again. It waits for your check before it goes.`,
+    `${company} can get a reminder again. Unlisted writes one the next time it looks for what is due. It waits for your check before it goes.`,
   reminderStaysOut: 'It is not undone',
   lookTitle: 'Look at this request',
   lookText:
@@ -189,6 +189,7 @@ export const texts = {
   to: (address: string) => `To ${address}`,
   formSent: 'Their form was filled in',
   reminderLeftOut: 'You set the reminder aside, so none went',
+  reminderLeftOutByOwner: 'The reminder was set aside, so none went',
   meaning: {
     bounced: 'The letter could not be delivered',
     click_link: 'They want a link opened',

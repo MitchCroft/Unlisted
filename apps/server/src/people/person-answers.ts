@@ -128,6 +128,8 @@ export class PersonAnswers {
       // Nothing sends by itself yet, so what waits always waits for somebody.
       autopilotSendsIt: false,
       keptBack: await keptBackReminders.of(personId),
+      // Only the group of a request counts here, and that is the same for everybody.
+      isOwner: false,
     };
     const waiting = new Set<RequestRef>();
     const quiet = new Set<RequestRef>();

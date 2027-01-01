@@ -30,11 +30,15 @@ export const whyNoText = ({ text }: ReplyLine): string => {
 /**
  * Everything that happened, the oldest first, and then what is written and waits. The lines that the
  * removal tool wrote are not among them: they stand under the details for experts, in its own words.
+ * `isOwner` is whether this is for the owner of the person, who alone sets a reminder aside.
  */
-export function happenedIn({ timeline, waiting }: RequestAnswer): readonly Happened[] {
+export function happenedIn(
+  { timeline, waiting }: RequestAnswer,
+  isOwner: boolean,
+): readonly Happened[] {
   return [
     ...timeline.flatMap((entry, at) => {
-      const one = happened(entry);
+      const one = happened(entry, isOwner);
       // A reply keeps its key when another one comes before it.
       const key = entry.kind === 'reply' ? entry.reply.id : `${String(at)} ${entry.kind}`;
       return one === undefined ? [] : [{ key, ...one }];
@@ -51,7 +55,7 @@ export function happenedIn({ timeline, waiting }: RequestAnswer): readonly Happe
   ];
 }
 
-function happened(entry: TimelineEntry): Omit<Happened, 'key'> | undefined {
+function happened(entry: TimelineEntry, isOwner: boolean): Omit<Happened, 'key'> | undefined {
   switch (entry.kind) {
     case 'note':
       return undefined;
@@ -69,7 +73,7 @@ function happened(entry: TimelineEntry): Omit<Happened, 'key'> | undefined {
     case 'reminder-left-out':
       return {
         at: entry.at,
-        title: texts.reminderLeftOut,
+        title: isOwner ? texts.reminderLeftOut : texts.reminderLeftOutByOwner,
         small: undefined,
         sign: 'app',
         text: undefined,

@@ -30,8 +30,11 @@ interface Stored<Item> {
   readonly isUnsure?: boolean;
 }
 
-interface FakeKeptBack extends KeptBackReminder {
+interface FakeKeptBack {
   readonly ref: RequestRef;
+  /** Also one that only a later version knows. */
+  readonly reason: string;
+  readonly since: Date | undefined;
 }
 
 interface FakePerson {
@@ -315,10 +318,12 @@ export class FakeRequestRepository implements RequestRepository {
     personId: PersonId,
     refs: readonly RequestRef[],
     since: Date,
-    reason: KeptBackReason = 'left-out',
+    reason: KeptBackReason | 'of-a-later-version' = 'left-out',
   ): this {
     const before = this.keptBack.get(personId) ?? [];
-    const added = refs.filter((ref) => !before.some(({ item }) => item.ref === ref));
+    const isThere = (ref: RequestRef) =>
+      before.some(({ item }) => item.ref === ref && item.reason === reason);
+    const added = refs.filter((ref) => !isThere(ref));
     this.keptBack.set(personId, [
       ...before,
       ...added.map((ref) => ({ item: { ref, reason, since } })),
@@ -347,10 +352,22 @@ export class FakeRequestRepository implements RequestRepository {
 
   listKeptBack(personId: PersonId): Promise<KeptBack> {
     const stored = this.keptBack.get(personId) ?? [];
+    const requests = new Map<RequestRef, KeptBackReminder>();
+    for (const { ref, reason, since } of whole(stored)) {
+      if (reason === 'left-out') requests.set(ref, { reason, since });
+      else if (!requests.has(ref)) requests.set(ref, { reason: 'unclear', since });
+    }
     return answer({
-      requests: new Map(whole(stored).map(({ ref, reason, since }) => [ref, { reason, since }])),
+      requests,
       damaged: stored.some(({ isDamaged }) => isDamaged) ? ['reminder_kept_back.request_ref'] : [],
     });
+  }
+
+  /** Each request and reason that is stored, in their order. */
+  keptBackRows(personId: PersonId): readonly string[] {
+    return (this.keptBack.get(personId) ?? [])
+      .map(({ item }) => `${item.ref} ${item.reason}`)
+      .sort();
   }
 
   // Async, so that a refused entry is a rejection as with the real ones.
@@ -361,15 +378,16 @@ export class FakeRequestRepository implements RequestRepository {
     { at, entry }: Parameters<RequestRepository['letReminderGo']>[3],
   ): Promise<boolean> {
     const { damaged, requests } = await this.listKeptBack(personId);
-    if (damaged.length === 0 && !requests.has(ref)) return false;
+    const stored = (this.keptBack.get(personId) ?? []).filter(({ isDamaged }) => !isDamaged);
+    const left = stored.filter(
+      ({ item }) => item.ref !== ref || (item.reason !== 'left-out' && item.reason !== 'unclear'),
+    );
+    if (damaged.length === 0 && left.length === stored.length) return false;
     checkAuditEntry(entry);
     this.audited.push(entry);
-    const left = [...requests].map(([other, kept]) => ({ item: { ref: other, ...kept } }));
-    this.keptBack.set(
-      personId,
-      left.filter(({ item }) => item.ref !== ref),
-    );
-    if (damaged.length > 0) this.keepBack(personId, others, at, 'unclear');
+    this.keptBack.set(personId, left);
+    const unknown = others.filter((other) => !requests.has(other));
+    if (damaged.length > 0) this.keepBack(personId, unknown, at, 'unclear');
     return true;
   }
 

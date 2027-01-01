@@ -180,7 +180,7 @@ export class RequestAnswers {
     if (found === 'unreadable') return { ok: false, reason: 'unreadable' };
     if (found === undefined) return NO_SUCH_REQUEST;
     const { request, sent, damaged } = found;
-    const context = await this.context(personId);
+    const context = await this.context(personId, received);
     const waiting = withoutKeptBack(found.waiting, context.keptBack);
     const { replies } = received;
     const { state, law, bouncedTo } = request;
@@ -242,7 +242,7 @@ export class RequestAnswers {
       return { ok: true };
     }
     const { request } = found;
-    const context = await this.context(personId);
+    const context = await this.context(personId, received);
     const waiting = withoutKeptBack(found.waiting, context.keptBack);
     const { toDo } = lineOf(request, waiting, received.replies, context, received.damaged);
     if (toDo !== 'complain') return { ok: false, reason: 'changed-since' };
@@ -304,7 +304,7 @@ export class RequestAnswers {
     this.damage.report(`the list of ${personId}`, personId, damaged);
     const { replies, damaged: damagedReplies } = received;
     const putAway = await this.parts.requests.listPutAway(personId);
-    const context = await this.context(personId);
+    const context = await this.context(personId, received);
     const waiting = withoutKeptBack(list.waiting, context.keptBack);
     const lines = linesOf({ ...list, waiting, replies, damagedReplies, putAway }, context);
     const answer = {
@@ -317,13 +317,17 @@ export class RequestAnswers {
   }
 
   /** Nothing sends by itself yet, so what waits always waits for somebody. */
-  private async context(personId: PersonId): Promise<StatusContext> {
+  private async context(
+    personId: PersonId,
+    { isOwner }: Pick<StatusContext, 'isOwner'>,
+  ): Promise<StatusContext> {
     const { clock, keptBackReminders, places } = this.parts;
     return {
       now: clock.now(),
       regulatorOf: places.regulatorOf,
       autopilotSendsIt: false,
       keptBack: await keptBackReminders.of(personId),
+      isOwner,
     };
   }
 

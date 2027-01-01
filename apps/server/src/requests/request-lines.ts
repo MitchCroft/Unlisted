@@ -210,13 +210,17 @@ function nextOf(request: RequestSummary, status: StatusView, context: StatusCont
   const { law, dueAt, reminder, remindedAt } = request;
   if (status.kind !== 'mapped' || status.bucket !== 'waiting_on_broker') return undefined;
   const isKeptBack = keptBackFor(request, context) !== undefined;
-  if (reminder === 'not_written' && !isKeptBack) {
+  const hasRegulator = law !== undefined && context.regulatorOf(law) !== null;
+  const isToWrite = reminder === 'not_written' && !isKeptBack;
+  // Once it is overdue, the days until somebody can complain count already.
+  const isOverdue = isToWrite && dueAt !== undefined && context.now > dueAt;
+  if (isToWrite && !(isOverdue && hasRegulator)) {
     return dueAt && { what: 'reminder', at: dueAt.toISOString() };
   }
   // Without somebody to complain to, nothing comes after the reminder.
-  if (reminder !== 'sent' && reminder !== 'never_went' && !isKeptBack) return undefined;
-  const from = isKeptBack ? dueAt : remindedAt;
-  const hasRegulator = law !== undefined && context.regulatorOf(law) !== null;
+  const isWithout = isKeptBack || isOverdue;
+  if (reminder !== 'sent' && reminder !== 'never_went' && !isWithout) return undefined;
+  const from = isWithout ? dueAt : remindedAt;
   if (from === undefined || !hasRegulator) return undefined;
   const at = new Date(from.getTime() + DAYS_AFTER_REMINDER * DAY_IN_MS);
   return { what: 'complain', at: at.toISOString() };

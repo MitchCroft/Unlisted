@@ -248,8 +248,9 @@ export interface RequestRepository {
    */
   listKeptBack(personId: PersonId): Promise<KeptBack>;
   /**
-   * The person undoes it: from now on a reminder to this company may be written again. `audited` is saved with
-   * it. False, with nothing saved, when none is kept back or there is no such person.
+   * The person undoes that they set it aside (`left-out`, or `unclear` in its place). Any other reason for this
+   * request stays, and so does everything about the other requests. `audited` is saved with it. False, with
+   * nothing saved, when it was not set aside or there is no such person.
    *
    * When something was damaged, nobody can tell which other ones were set aside. So those of `others`, which
    * are all other requests of the person, are kept back as `unclear` in its place, and can be undone one by

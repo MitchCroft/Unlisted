@@ -261,21 +261,17 @@ if (asked.has('damaged-choice') && zoe !== undefined) {
 }
 const leftOut = asked.get('left-out');
 if (leftOut !== null && zoe !== undefined) {
-  keepRemindersBack(zoe, [{ ref: refOf(10), followUp: 'reminder' }]);
-  const more: Partial<PersonWorld['requests'][number]> =
-    leftOut === 'unclear'
-      ? { reminderKeptBack: 'unclear' }
-      : leftOut === 'over'
-        ? {
-            toDo: 'complain',
-            status: mapped(
-              'needs_escalation',
-              'No result, and no reminder went',
-              'No reminder went to this company. You can complain to the Information Commissioner.',
-            ),
-          }
-        : {};
-  zoe.requests = zoe.requests.map((one) => (one.ref === refOf(10) ? { ...one, ...more } : one));
+  if (leftOut === 'over') {
+    // Its letter went so long ago that the 30 days before a reminder and the 14 after it are over.
+    const sentAt = '2026-11-02T10:00:00.000Z';
+    zoe.requests = zoe.requests.map((one) =>
+      one.ref === refOf(10)
+        ? { ...one, sentAt, timeline: one.timeline.map((entry) => ({ ...entry, at: sentAt })) }
+        : one,
+    );
+  }
+  const why = leftOut === 'unclear' ? 'unclear' : 'left-out';
+  keepRemindersBack(zoe, [{ ref: refOf(10), followUp: 'reminder' }], why);
 }
 window.history.replaceState(null, '', asked.get('at') ?? '/');
 

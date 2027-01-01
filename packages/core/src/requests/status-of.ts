@@ -11,6 +11,8 @@ export interface StatusContext {
   readonly autopilotSendsIt: boolean;
   /** The reminders of this person that do not go. */
   readonly keptBack: KeptBack;
+  /** Whether the owner of the person asks. Others get told who can undo that a reminder was set aside. */
+  readonly isOwner: boolean;
 }
 
 /**
@@ -18,13 +20,13 @@ export interface StatusContext {
  * changes although nothing happened (docs/architecture/decisions, 0011).
  */
 export function statusOf(request: RequestSummary, context: StatusContext): StatusView {
-  const { now, regulatorOf, autopilotSendsIt } = context;
-  const { answer, state } = request;
+  const { now, regulatorOf, autopilotSendsIt, isOwner } = context;
+  const { answer, dueAt, state } = request;
   const why = keptBackFor(request, context);
   const reminder: ReminderFacts =
     why === undefined
-      ? { reminder: request.reminder, remindedAt: request.remindedAt, autopilotSendsIt, now }
-      : { reminder: 'kept_back', keptBackBecause: why.reason, dueAt: request.dueAt, now };
+      ? { reminder: request.reminder, remindedAt: request.remindedAt, dueAt, autopilotSendsIt, now }
+      : { reminder: 'kept_back', keptBackBecause: why.reason, isOwner, dueAt, now };
   // A reminder that nobody gets to see asks nobody to send it by hand.
   const isHiddenOnly = why !== undefined && request.reminder === 'queued' && answer !== 'queued';
   return mapStatus({
