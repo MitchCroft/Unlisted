@@ -1,9 +1,16 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PersonAnswer, Refusal, RunAnswer, SentLine } from '@unlisted/core';
+import type {
+  PersonAnswer,
+  Refusal,
+  ReplyLine,
+  RunAnswer,
+  SentLine,
+  WaitingLetterAnswer,
+} from '@unlisted/core';
 import { openApp, settled } from '../server/pretend/open-app.js';
 import { PretendServer } from '../server/pretend/pretend-server.js';
-import { BEN, NOW, ZOE, day, refOf, run } from '../server/pretend/world.js';
+import { BEN, NOW, ZOE, day, refOf, run, waitingLetter } from '../server/pretend/world.js';
 import { setNarrow } from '../ui/narrow.test-helper.js';
 
 beforeEach(() => {
@@ -253,6 +260,91 @@ describe('[manual-send] sending a letter yourself', () => {
     expect(heading('No letter to send yourself')).toBeInTheDocument();
     expect(heading('This letter is not here any more', 2)).toBeInTheDocument();
   });
+});
+
+describe('[review-approve] a reminder that is sent by hand, to a company that did answer', () => {
+  const SAYS =
+    'This company did answer, on 12 December. ' +
+    'Read the answer, and check whether the reminder is still right.';
+  const reminderPage = `${one}--reminder`;
+  const AT = '2026-12-12T10:00:00.000Z';
+  /** Sample Directory answered something unclear, which somebody has read. */
+  const answered = () => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(ZOE);
+    const reminder = waitingLetter(1, {
+      ...{ kind: 'reminder', followUp: 'reminder', byHandOnly: true },
+      ...{ answeredUnclearly: { at: AT } },
+    });
+    const line: ReplyLine = {
+      id: 'reply-3',
+      ref: refOf(1),
+      company: reminder.company,
+      receivedAt: AT,
+      kind: 'unclear',
+      isRead: true,
+      waitsToBeRead: false,
+      text: 'kept',
+    };
+    const clear: ReplyLine = { ...line, id: 'reply-4', receivedAt: day(14), kind: 'received' };
+    const content = { sender: '', subject: '', isCut: false, hasAttachments: false };
+    of.replies = [
+      { ...line, content: { ...content, text: 'We moved.' }, answerToSendByHand: undefined },
+      { ...clear, content: { ...content, text: 'We got it.' }, answerToSendByHand: undefined },
+    ];
+    of.letters = of.letters.map((letter) => (letter.ref === refOf(1) ? reminder : letter));
+    of.requests = of.requests.map((request) =>
+      request.ref !== refOf(1)
+        ? request
+        : {
+            ...request,
+            waiting: [reminder],
+            timeline: [
+              ...request.timeline,
+              { kind: 'reply', at: AT, reply: line },
+              { kind: 'reply', at: clear.receivedAt, reply: clear },
+            ],
+          },
+    );
+    return pretend;
+  };
+
+  it('says so above the steps, with the way to the answer, which has its words', async () => {
+    const app = await openApp(reminderPage, answered());
+    expect(pane().getByRole('alert')).toHaveTextContent(SAYS);
+    expect(screen.getByRole('button', { name: 'I sent it' })).toBeEnabled();
+    await follow('Read the answer');
+    expect(window.location.pathname).toBe(`/people/${ZOE}/${refOf(1)}`);
+    expect(main()).toHaveTextContent('We moved.');
+    expect(app.changes()).toEqual([]);
+  });
+
+  it('says so on the page of the company, where the words of that answer stand above it', async () => {
+    await openApp(`/people/${ZOE}/${refOf(1)}`, answered());
+    const said = main().textContent;
+    expect(said).toContain(SAYS);
+    expect(said).not.toContain('We got it.');
+    expect(said.indexOf('We moved.')).toBeGreaterThan(-1);
+    expect(said.indexOf('We moved.')).toBeLessThan(said.indexOf(SAYS));
+    expect(screen.queryByRole('link', { name: 'Read the answer' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'I sent it' })).toBeEnabled();
+  });
+
+  it.each([reminderPage, `/people/${ZOE}/${refOf(1)}`])(
+    'says nothing of it without such an answer: %s',
+    async (address) => {
+      const pretend = answered();
+      const of = pretend.world.of(ZOE);
+      const without = ({ answeredUnclearly: _, ...letter }: WaitingLetterAnswer) => letter;
+      of.letters = of.letters.map(without);
+      of.requests = of.requests.map((each) => ({ ...each, waiting: each.waiting.map(without) }));
+      await openApp(address, pretend);
+      expect(screen.getByRole('button', { name: 'I sent it' })).toBeEnabled();
+      expect(main()).not.toHaveTextContent(/did answer, on/);
+      expect(main()).not.toHaveTextContent('We moved.');
+      expect(screen.queryByRole('link', { name: 'Read the answer' })).toBeNull();
+    },
+  );
 });
 
 const went = (at: number, change: Partial<SentLine> = {}): SentLine => ({

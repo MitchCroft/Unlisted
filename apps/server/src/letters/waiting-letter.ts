@@ -2,7 +2,10 @@ import {
   fingerprintOf,
   goneBefore,
   isAbout,
+  isNotClear,
   type KeptLetter,
+  type ReplySummary,
+  type RequestRef,
   type TextHash,
   type UndoneDecision,
   type WaitingLetter,
@@ -15,6 +18,12 @@ export interface WaitingLetterParts {
   readonly hash: TextHash;
 }
 
+/** When the newest answer came whose meaning is not clear, by request. Give it the oldest first. */
+export const unclearAnswers = (
+  replies: readonly Pick<ReplySummary, 'kind' | 'receivedAt' | 'ref'>[],
+): ReadonlyMap<RequestRef, Date> =>
+  new Map(replies.filter(isNotClear).map(({ receivedAt, ref }) => [ref, receivedAt]));
+
 /** A letter that waits, as every page shows it. */
 export function waitingLetterAnswer(
   { hash, places }: WaitingLetterParts,
@@ -25,12 +34,15 @@ export function waitingLetterAnswer(
   sent: readonly (KeptLetter | 'unreadable')[],
   /** From `SendingRepository.listUndone`. */
   undone: readonly UndoneDecision[],
+  /** From `unclearAnswers`. Only a reminder says something about it. */
+  unclear: ReadonlyMap<RequestRef, Date>,
 ): WaitingLetterAnswer {
   const { ref, followUp, kind, brokerName: company, to, subject, text, byHandOnly } = letter;
   const before = sent.findLast(
     (one) => one !== 'unreadable' && goneBefore([letter], [one]).length > 0,
   );
   const its = undone.filter((each) => isAbout(each, letter)).map(({ action }) => action);
+  const answeredAt = kind === 'reminder' ? unclear.get(ref) : undefined;
   // Of the two, this one needs an answer before the letter goes.
   const didNotWork = its.find((action) => action === 'mark-sent') ?? its[0];
   return {
@@ -49,5 +61,6 @@ export function waitingLetterAnswer(
         ? undefined
         : { at: before.sentAt?.toISOString() },
     ...(didNotWork === undefined ? {} : { didNotWork }),
+    ...(answeredAt && { answeredUnclearly: { at: answeredAt.toISOString() } }),
   };
 }

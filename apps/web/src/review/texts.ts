@@ -150,9 +150,6 @@ export const texts = {
   toLetters: 'The letters',
   setAside: 'Set this one aside',
   putBack: 'Put it back',
-  didAnswer: (day: string) =>
-    `This company did answer, on ${day}. Read the answer, and check whether the reminder is still right.`,
-  readAnswer: 'Read the answer',
   theyWrote: (day: string) => `What they wrote on ${day}`,
   asideMeans: {
     answer: (name) =>

@@ -41,7 +41,7 @@ import {
   readMailTest,
 } from '@unlisted/core';
 import type { HistoryLine } from '@unlisted/upstream-adapter';
-import { waitingLetterAnswer } from '../letters/waiting-letter.js';
+import { unclearAnswers, waitingLetterAnswer } from '../letters/waiting-letter.js';
 import type { KnownPlaces } from '../people/known-places.js';
 import type { LettersSoFar } from '../worker/letters-so-far.js';
 import { DamageReports } from './damage-reports.js';
@@ -187,6 +187,7 @@ export class RequestAnswers {
     const showsNumber = showsTheirNumber(received);
     const theirRef = showsNumber ? request.theirRef : undefined;
     const undone = await this.parts.sendings.listUndone(personId);
+    const unclear = unclearAnswers(replies);
     const putAway = await this.parts.requests.listPutAway(personId);
     const history = request.log
       .map(this.parts.readHistoryLine)
@@ -205,7 +206,7 @@ export class RequestAnswers {
         }),
         ...(keptBack === undefined ? {} : { reminderKeptBack: keptBack.reason }),
         waiting: waiting.map((letter) =>
-          waitingLetterAnswer(this.parts, letter, law, sent, undone),
+          waitingLetterAnswer(this.parts, letter, law, sent, undone, unclear),
         ),
         damagedLetters: damaged.length,
         damagedReplies: received.damaged.length,
