@@ -43,6 +43,12 @@ const mailbox = () => part('Your mailbox');
 const provider = (id: string) => {
   type('Mail provider', id);
 };
+/** The pretend server signs in an admin otherwise. */
+const asUser = (pretend: PretendServer): PretendServer => {
+  pretend.world.role = 'user';
+  return pretend;
+};
+const servers = () => within(mailbox()).queryByRole('link', { name: 'Servers' });
 const byHand = () => press('I send every letter myself', 'radio');
 /** The page asks once more every five seconds. */
 const later = async () => {
@@ -263,7 +269,7 @@ describe('[onboarding] [plain-language] each result of a test in words of its ow
     ['interrupted', /did not come to an end/, 'APP-01'],
   ];
   it.each(RESULTS)('%s', async (problem, words, code) => {
-    await openSetUp(atTheMailbox({}, saved(failed(problem, 'reading'))));
+    await openSetUp(asUser(atTheMailbox({}, saved(failed(problem, 'reading')))));
     const alert = within(mailbox()).getByRole('alert');
     expect(alert).toHaveTextContent(words);
     expect(alert).toHaveTextContent(`(${code})`);
@@ -351,15 +357,50 @@ describe('[onboarding] [plain-language] each result of a test in words of its ow
       },
       'saveMailbox',
     );
+    const tries = async () => {
+      await openSetUp(pretend);
+      provider('custom');
+      type(NAMES['sending.host'], 'smtp.example.org');
+      type(NAMES['reading.host'], 'mail.local');
+      type('Password', PASSWORD);
+      await press(TEST);
+      expect(field(NAMES['reading.host'])).toHaveFocus();
+      expect(field(NAMES['sending.host'])).not.toHaveAttribute('aria-invalid');
+      return said(NAMES['reading.host']);
+    };
+    expect(await tries()).toContain('allow it under Servers. (MAILBOX-10)');
+    expect(servers()).toHaveAttribute('href', '/admin/servers');
+    cleanup();
+    asUser(pretend);
+    expect(await tries()).toContain('your admin has to allow it. (MAILBOX-10)');
+    expect(servers()).toBeNull();
+  });
+
+  it('[mailbox] a server that is not allowed: names the port too, and only an admin gets the way to allow it', async () => {
+    const pretend = atTheMailbox({}, saved(failed('server-not-usable')));
     await openSetUp(pretend);
-    provider('custom');
-    type(NAMES['sending.host'], 'smtp.example.org');
-    type(NAMES['reading.host'], 'mail.local');
-    type('Password', PASSWORD);
+    const alert = () => within(mailbox()).getByRole('alert');
+    expect(alert()).toHaveTextContent('Check the name and the port.');
+    expect(alert()).toHaveTextContent('allow it under Servers.');
+    expect(alert()).not.toHaveTextContent('your admin');
+    expect(servers()).toHaveAttribute('href', '/admin/servers');
+    cleanup();
+    await openSetUp(asUser(pretend));
+    expect(alert()).toHaveTextContent('Check the name and the port.');
+    expect(alert()).toHaveTextContent('your admin has to allow it.');
+    expect(servers()).toBeNull();
+  });
+
+  it('[mailbox] says the same beside the form when the page shows no field for the server', async () => {
+    const pretend = atTheMailbox();
+    const refusal = { reason: 'mail-server-unusable', details: { server: 'sending' } } as const;
+    pretend.behave({ kind: 'refuses', refusal }, 'saveMailbox');
+    await openSetUp(pretend);
+    provider('gmail');
+    type('App password', PASSWORD);
     await press(TEST);
-    expect(field(NAMES['reading.host'])).toHaveFocus();
-    expect(said(NAMES['reading.host'])).toContain('your admin has to allow it. (MAILBOX-10)');
-    expect(field(NAMES['sending.host'])).not.toHaveAttribute('aria-invalid');
+    expect(within(mailbox()).getByRole('alert')).toHaveTextContent('allow it under Servers.');
+    expect(servers()).toBeInTheDocument();
   });
 
   it('folders that are not there: names them, and reads the usual ones after a press', async () => {
