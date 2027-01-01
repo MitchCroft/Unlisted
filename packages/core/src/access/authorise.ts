@@ -77,16 +77,15 @@ export class AccessService {
   }
 
   /**
-   * The same as if the account were active. **Only for whom a message is kept,** so that somebody whose
-   * account is enabled again finds what happened meanwhile. It allows nobody to see, start or send
-   * anything: for that, and before the message is shown, `authorise` is asked.
+   * Whether a message about the person is stored for this account: if it may manage them, or could if it
+   * were not disabled. So somebody whose account is enabled again finds what happened meanwhile.
+   *
+   * **A yes allows nobody to see, start or send anything.** For that, and before the message is shown,
+   * `authorise` is asked. Only `raise-events.ts` may ask this, and a test in `packages/repo-automation`
+   * fails when another file does. Fails like `authorise`.
    */
-  async authoriseOnceActive(
-    actor: Actor,
-    personId: PersonId,
-    required: PersonAction,
-  ): Promise<AccessDecision> {
-    return this.decide(actor, personId, required, true);
+  async isMessageKeptFor(actor: Actor, personId: PersonId): Promise<boolean> {
+    return (await this.decide(actor, personId, 'manage', true)).allowed;
   }
 
   private async decide(

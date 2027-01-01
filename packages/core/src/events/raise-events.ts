@@ -91,8 +91,7 @@ export class Events {
     for (const actor of await repository.accountsNear(personId)) {
       try {
         // A disabled account is told too. It sees that only once an admin has enabled it again.
-        const decision = await access.authoriseOnceActive(actor, personId, 'manage');
-        if (!decision.allowed) continue;
+        if (!(await access.isMessageKeptFor(actor, personId))) continue;
         inside.push(actor.accountId);
         outside.push(actor);
       } catch (error) {
