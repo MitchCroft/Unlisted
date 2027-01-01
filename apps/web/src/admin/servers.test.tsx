@@ -39,6 +39,8 @@ const fill = (host: string, port: string, use = '') => {
 };
 const rows = () => within(page()).queryAllByRole('listitem');
 const question = () => screen.getByRole('dialog');
+const ON_THE_INTERNET =
+  'But if this server is on the internet, its mailboxes go on as before, because it needs no permission at this port.';
 
 describe('[access] the page "Servers" of an admin', () => {
   it('is in the menu, and says what is allowed', async () => {
@@ -122,22 +124,36 @@ describe('[outbound-urls] taking a mail server back on the page', () => {
     expect(question()).toHaveTextContent(
       '2 mailboxes use it. Unlisted then sends nothing from there and reads no replies there',
     );
-    await press('Go back', question());
+    expect(question()).toHaveTextContent(ON_THE_INTERNET);
+    await press('Keep it', question());
     expect(pretend.world.allowedServers.servers).toEqual([SEND, READ]);
 
     await press(/Take back mail.example.org, Reading/);
     await press('Take back', question());
     expect(pretend.world.allowedServers.servers).toEqual([SEND]);
     expect(rows()).toHaveLength(1);
-    expect(page()).toHaveTextContent('mail.example.org is not allowed any more.');
+    expect(page()).toHaveTextContent('mail.example.org is not on the list any more.');
     // The button that was pressed is gone.
-    expect(document.activeElement).toHaveTextContent('is not allowed any more');
+    expect(document.activeElement).toHaveTextContent('is not on the list any more');
+  });
+
+  it.each<[what: string, more: Partial<AllowedServerAnswer>, goesOn: boolean]>([
+    ['a usual port for sending', { port: 465, use: 'sending' }, true],
+    ['the usual port for reading', { port: 993, use: 'reading' }, true],
+    ['an unusual port', { port: 2525, use: 'sending' }, false],
+    ['a port that is usual only for the other use', { port: 993, use: 'sending' }, false],
+  ])('says for %s whether a public server goes on', async (_what, more, goesOn) => {
+    await openApp(PAGE, allowing([{ ...SEND, mailboxes: 2, ...more }]));
+    await press(/Take back/);
+    expect(question()).toHaveTextContent('2 mailboxes use it. Unlisted then sends nothing');
+    expect(question().textContent.includes(ON_THE_INTERNET)).toBe(goesOn);
   });
 
   it('says that nothing stops when nobody uses it', async () => {
     await openApp(PAGE, allowing([SEND]));
     await press(/Take back/);
     expect(question()).toHaveTextContent('No mailbox uses it, so nothing stops.');
+    expect(question()).not.toHaveTextContent(ON_THE_INTERNET);
   });
 
   it('asks again with the new number when that has changed', async () => {

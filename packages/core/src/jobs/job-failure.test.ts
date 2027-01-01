@@ -35,8 +35,8 @@ describe('[job-cycle] why a job failed', () => {
         'Connect the mailbox, or test it again.',
       'server-not-usable':
         'Unlisted cannot use the mail server of this mailbox, so there may be replies that it does not know ' +
-        'of. The name of the server is not known, or an admin has to allow it. Look at the settings of the ' +
-        'mailbox, or ask your admin.',
+        'of. If it worked before, look again later. If this stays so, the name of the server is not known, ' +
+        'or an admin has to allow it: look at the settings of the mailbox, or ask your admin.',
       'mailbox-not-read':
         'Unlisted could not read the mailbox to the end, so there may be replies that it does not know ' +
         'of. Look again later. If this stays so, let Unlisted read fewer folders of the mailbox.',
