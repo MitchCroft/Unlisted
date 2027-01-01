@@ -234,7 +234,8 @@ describe('[review-approve] a reminder to a company that did answer', () => {
           : letter,
       );
     });
-  const SAYS = 'did answer, on 12 December. Read whether the reminder still fits.';
+  const SAYS =
+    'did answer, on 12 December. Read the answer, and check whether the reminder is still right.';
 
   it('says so beside the letter, with the way to the answer and to set it aside', async () => {
     const { pretend } = answered(COMPANY.reminder);
@@ -269,7 +270,7 @@ describe('[review-approve] a reminder to a company that did answer', () => {
     await press('Send all 12 letters…');
     expect(screen.getByRole('dialog')).toHaveTextContent(
       `${COMPANY.reminder} did answer, on 12 December. ${COMPANY.other} did answer, on 12 December. ` +
-        'Read whether the reminders still fit.',
+        'Read the answers, and check whether the reminders are still right.',
     );
     await answer('Go back');
     await setAside(COMPANY.reminder);
@@ -642,7 +643,7 @@ describe('[review-approve] sending', () => {
     expect(rows(/^Went/)).toHaveLength(4);
     expect(rows(/^Still wait/)).toHaveLength(36);
     expect(main()).toHaveTextContent(
-      '36 letters had no turn and still wait, for another press on Send. Only so many can go in one day.',
+      '36 letters were not sent yet and still wait, for another press on Send. Only so many can go in one day.',
     );
     expect(main()).not.toHaveTextContent(/did not go|of 40|every letter|All of them went/);
     expect(button('Check the 36 letters that wait')).toBeEnabled();
@@ -657,7 +658,7 @@ describe('[review-approve] sending', () => {
         [
           ...screen.getAllByRole('heading').map(({ textContent }) => textContent),
           ...rows(/^Still wait/),
-          /36 letters had no turn.*?one day\./.exec(main().textContent)?.[0],
+          /36 letters were not sent yet.*?one day\./.exec(main().textContent)?.[0],
         ].filter((text) => text !== undefined);
       const before = says();
       app.unmount();
@@ -720,7 +721,7 @@ describe('[review-approve] sending', () => {
     expect(heading('3 of 4 letters went')).toBeInTheDocument();
     expect(heading('One letter did not go', 2)).toBeInTheDocument();
     expect(main()).toHaveTextContent('3 letters went. Nothing is sent again by itself.');
-    expect(main()).toHaveTextContent('36 letters had no turn and still wait');
+    expect(main()).toHaveTextContent('36 letters were not sent yet and still wait');
   });
 
   it('counts only those that have gone, and lets nobody stop them', async () => {

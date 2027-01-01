@@ -151,7 +151,7 @@ export const texts = {
   setAside: 'Set this one aside',
   putBack: 'Put it back',
   didAnswer: (day: string) =>
-    `This company did answer, on ${day}. Read whether the reminder still fits.`,
+    `This company did answer, on ${day}. Read the answer, and check whether the reminder is still right.`,
   readAnswer: 'Read the answer',
   theyWrote: (day: string) => `What they wrote on ${day}`,
   asideMeans: {
@@ -200,11 +200,13 @@ export const texts = {
   goesAnyway: (name: string) =>
     `${name} was to be set aside, and that did not work. If you send now, the letter goes.`,
   moreNotAside: (count: number) => `The same is true for ${letters(count)} more.`,
-  haveAnswered: 'Who did answer',
+  haveAnswered: 'Who has answered',
   hasAnswered: (name: string, day: string) => `${name} did answer, on ${day}.`,
   moreAnswered: (count: number) => `So did ${String(count)} more.`,
   stillFits: (count: number) =>
-    count === 1 ? 'Read whether the reminder still fits.' : 'Read whether the reminders still fit.',
+    count === 1
+      ? 'Read the answer, and check whether the reminder is still right.'
+      : 'Read the answers, and check whether the reminders are still right.',
   waits: 'What waits',
   noWayBack: 'No way back',
   noWayBackText: 'Once sending starts, nobody can stop it, and no letter can be called back.',
@@ -340,7 +342,7 @@ export const texts = {
     `Of ${letters(count)}, somebody said that ${count === 1 ? 'it' : 'they'} went.`,
   /** The limit of that day is not stored, so this does not say that it was the reason. */
   hadNoTurn: (count: number) =>
-    `${letters(count)} had no turn and still ${count === 1 ? 'waits' : 'wait'}, for another press on Send. Only so many can go in one day.`,
+    `${letters(count)} ${count === 1 ? 'was not sent yet and still waits' : 'were not sent yet and still wait'}, for another press on Send. Only so many can go in one day.`,
   onlyCounted: (count: number) =>
     count === 1
       ? '1 counts as sent, because somebody said so, and the company may never have got it.'
