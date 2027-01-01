@@ -15,7 +15,6 @@ function world(fail: Readonly<Record<string, Error>> = {}, hasEnded = true) {
   const worker = new Worker({
     folders: { setUp: call('setUp') },
     newFolders: { makeMissing: call('makeMissing') },
-    replies: { removeOld: call('removeOld') },
     pastedAnswers: { removeLeft: call('removeLeft') },
     runner: {
       start: () => {
@@ -44,9 +43,9 @@ describe('[job-cycle] the start of the jobs', () => {
   it('sets up the folders first, then those of new people, and only then looks and starts jobs', async () => {
     const { calls, logger, worker } = world();
     await worker.setUp();
-    expect(calls).toEqual(['removeOld', 'removeLeft', 'setUp', 'makeMissing']);
+    expect(calls).toEqual(['removeLeft', 'setUp', 'makeMissing']);
     worker.start();
-    expect(calls.slice(4)).toEqual(['look', 'start']);
+    expect(calls.slice(3)).toEqual(['look', 'start']);
     expect(logger.entries).toEqual([]);
   });
 
@@ -58,7 +57,7 @@ describe('[job-cycle] the start of the jobs', () => {
     const { calls, logger, worker } = world({ setUp: problem(kind) });
     await worker.setUp();
     worker.start();
-    expect(calls).toEqual(['removeOld', 'removeLeft', 'setUp']);
+    expect(calls).toEqual(['removeLeft', 'setUp']);
     expect(logger.entries).toEqual([
       {
         level: 'error',

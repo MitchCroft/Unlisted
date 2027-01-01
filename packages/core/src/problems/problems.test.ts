@@ -81,6 +81,7 @@ const KNOWN = [
   'START-35: The sign-in service is asked without encryption',
   'START-36: Passwords are switched off, and some accounts have no other way to sign in',
   'START-37: Some accounts belong to another sign-in service than the one that is set',
+  'START-38: AUDIT_KEPT_FOR_DAYS is not a number of days that Unlisted can use',
   'RECORD-01: Mail in the mailbox made the record of the requests unusable',
   'RECORD-02: The work for a person is on hold, because their folder is not as Unlisted left it',
   'KEY-01: A saved password or token does not open with this SECRET_KEY',

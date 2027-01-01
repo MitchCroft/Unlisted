@@ -661,11 +661,11 @@ describe('[isolation-rule-2] a route added too late is never served', () => {
     expect(errorHandler).not.toHaveBeenCalled();
   });
 
-  // It starts the server 180 times, which takes a slow machine longer than the usual limit.
+  // It starts the server 240 times, which takes a slow machine longer than the usual limit.
   it('at any moment while the server is starting', { timeout: 30_000 }, async () => {
     const statuses = new Set<number>();
     // The more routes there are, the longer the start takes.
-    for (let wait = 0; wait < 90; wait += 1) {
+    for (let wait = 0; wait < 120; wait += 1) {
       for (const pause of [
         () => Promise.resolve(),
         () =>

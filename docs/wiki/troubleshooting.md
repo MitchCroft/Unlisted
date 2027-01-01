@@ -1405,6 +1405,16 @@ If you want more time for it, also take `PASSWORD_SIGN_IN` out and start again: 
 - **It is the same service as before:** put the old address back into `OIDC_ISSUER`, and start Unlisted again. Everybody is known again.
 - **It is another service on purpose:** whoever has a password for their account signs in with the new service, is asked for the password once, and then the account is connected. That needs the same address there. With another one, they sign in with the password and connect under "Your account" first, and do not press the button before that (SIGNIN-16). An account that was made by the old service has no password, and there is no way yet to connect it. Keep the old service for these people for now.
 
+### START-38: AUDIT_KEPT_FOR_DAYS is not a number of days that Unlisted can use
+
+**What it means.** The audit trail says who did what in Unlisted, and when. Its entries stay for good, unless you set `AUDIT_KEPT_FOR_DAYS`. It says after how many days old entries are removed, and takes a whole number from 7 to 36500. Unlisted does not start with anything else, because what was removed does not come back. Nothing has been removed.
+
+**How to check.** Look at it in the output of `docker compose config`. `0`, `never`, `12 months` and `36,500` do not work.
+
+**How to fix it.** Write a number such as `730`, which is two years. In the `.env` of the compose files it is `UNLISTED_AUDIT_KEPT_FOR_DAYS`. To keep everything, take the setting out, or leave it empty.
+
+With a limit, Unlisted looks for old entries at each start and once a day, and the log says how many it removed. An entry goes about a week after its time, and later if Unlisted is hardly used. The texts of replies have a time of their own, and this setting does not change it.
+
 ## The record of a person's requests
 
 ### RECORD-01: Mail in the mailbox made the record of the requests unusable

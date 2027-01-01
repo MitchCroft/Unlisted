@@ -292,7 +292,9 @@ describe('[retention] replies that are too old', () => {
     expect(await keeper.save(ann, [mail('<1@example.org>')])).toEqual(['id-1']);
     await keeper.removeOld();
     expect((await first())?.content).toEqual(content());
-    expect(logger.entries).toMatchObject([{ level: 'error', fields: { error: 'Error' } }]);
+    expect(logger.entries).toMatchObject([
+      { level: 'error', fields: { problemCode: 'APP-01', error: 'Error' } },
+    ]);
     expect(logger.contains(MARKER)).toBe(false);
 
     repository.removeOld = remove;
