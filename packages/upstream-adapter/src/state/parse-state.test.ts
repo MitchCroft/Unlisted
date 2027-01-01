@@ -232,6 +232,7 @@ describe('[status-mapping] states read from upstream', () => {
       reminder: request.reminder,
       reminderAfterDays: request.reminderAfterDays,
       remindedAt: request.remindedAt,
+      dueAt: request.dueAt,
       regulator: null,
       autopilotSendsIt: false,
       now: new Date('2027-01-05T12:00:00Z'),

@@ -44,7 +44,15 @@ export interface RequestRepositoryHarness {
   /** Puts something in place of what happened that is none. */
   damageNews(id: number): Promise<void>;
   /** As a decision of somebody saves it. */
-  keepBack(personId: PersonId, ref: RequestRef, reason: KeptBackReason, since: Date): Promise<void>;
+  /** Also with a reason that this version does not know, as a later one saves it. */
+  keepBack(
+    personId: PersonId,
+    ref: RequestRef,
+    reason: KeptBackReason | 'of-a-later-version',
+    since: Date,
+  ): Promise<void>;
+  /** Each request and reason that is stored, in their order. */
+  keptBackRows(personId: PersonId): Promise<readonly string[]>;
   /** Puts something in place of this part of what keeps a reminder back. */
   damageKeptBack(
     personId: PersonId,
@@ -726,6 +734,45 @@ export function describeRequestRepositoryContract(
         await expect(repository.letReminderGo(ann, alpha, [], broken)).rejects.toThrow();
         expect((await repository.listKeptBack(ann)).requests.size).toBe(1);
         expect(await harness.auditIds(ann)).toEqual([]);
+      });
+
+      it('lose only that they were set aside, and no other reason and no other request', async () => {
+        const later = 'of-a-later-version';
+        await keep(alpha, 1);
+        await harness.keepBack(ann, alpha, later, at(2));
+        await keep(bravo, 3);
+        await harness.keepBack(ann, bravo, later, at(4));
+        expect((await repository.listKeptBack(ann)).requests.get(alpha)).toEqual(leftOut(1));
+
+        expect(await repository.letReminderGo(ann, alpha, [bravo], undone())).toBe(true);
+        const rows = [`${alpha} ${later}`, `${bravo} left-out`, `${bravo} ${later}`];
+        expect(await harness.keptBackRows(ann)).toEqual(rows);
+        expect(await repository.listKeptBack(ann)).toEqual({
+          requests: new Map([
+            [alpha, { reason: 'unclear', since: at(2) }],
+            [bravo, leftOut(3)],
+          ]),
+          damaged: [],
+        });
+        // The other reason is nobody's choice here, so there is nothing to undo.
+        expect(await repository.letReminderGo(ann, alpha, [bravo], undone())).toBe(false);
+        expect(await harness.keptBackRows(ann)).toEqual(rows);
+        expect(await harness.auditIds(ann)).toHaveLength(1);
+      });
+
+      it('keep another reason also when something else is damaged', async () => {
+        const later = 'of-a-later-version';
+        await keep(alpha, 1);
+        await harness.keepBack(ann, alpha, later, at(2));
+        await harness.keepBack(ann, other, later, at(3));
+        await keep(bravo, 4);
+        await harness.damageKeptBack(ann, bravo, 'checksum');
+        expect(await repository.letReminderGo(ann, alpha, [bravo, other], undone())).toBe(true);
+        expect(await harness.keptBackRows(ann)).toEqual([
+          `${alpha} ${later}`,
+          `${bravo} unclear`,
+          `${other} ${later}`,
+        ]);
       });
 
       it('stay back when the reason is one that nobody knows, and can be undone', async () => {

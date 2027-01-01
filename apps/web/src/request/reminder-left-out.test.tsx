@@ -23,10 +23,10 @@ const press = async (name: string) => {
   fireEvent.click(inPane().getByRole('button', { name }));
   await settled();
 };
-const leftOut = (): PretendServer => {
+const leftOut = (why?: 'unclear'): PretendServer => {
   const pretend = new PretendServer();
   const reminder = waitingLetter(10, { kind: 'reminder', followUp: 'reminder' });
-  keepRemindersBack(pretend.world.of(ZOE), [reminder]);
+  keepRemindersBack(pretend.world.of(ZOE), [reminder], why);
   return pretend;
 };
 
@@ -45,22 +45,22 @@ describe('[review-approve] a reminder that somebody set aside', () => {
       },
     ]);
     expect(
-      screen.getByText(/can get a reminder again. It waits for your check before it goes.$/),
+      screen.getByText(
+        /can get a reminder again. Unlisted writes one the next time it looks for what is due. It waits for your check before it goes.$/,
+      ),
     ).toBeInTheDocument();
     expect(inPane().queryByRole('button', { name: UNDO })).toBeNull();
     expect(pane()).not.toHaveTextContent('You set the reminder aside');
   });
 
   it('says so in other words when nobody can tell any more', async () => {
-    const pretend = leftOut();
-    const of = pretend.world.of(ZOE);
-    of.requests = of.requests.map((one) =>
-      one.reminderKeptBack === undefined ? one : { ...one, reminderKeptBack: 'unclear' },
-    );
+    const pretend = leftOut('unclear');
     const { changes } = await openApp(AT, pretend);
     expect(
       inPane().getByRole('heading', { name: 'No reminder goes to this company' }),
     ).toBeVisible();
+    expect(pane()).toHaveTextContent('We cannot tell any more whether you set the reminder aside.');
+    expect(pane()).not.toHaveTextContent('You set the reminder aside');
     await press('Let the reminder go');
     expect(changes()).toHaveLength(1);
   });
@@ -70,7 +70,11 @@ describe('[review-approve] a reminder that somebody set aside', () => {
       const pretend = leftOut();
       pretend.world.of(ZOE).person.mayDo = mayDo;
       const { unmount } = await openApp(AT, pretend);
-      expect(pane()).toHaveTextContent('None goes to this company until you undo that.');
+      expect(pane()).toHaveTextContent(
+        'The reminder was set aside. Only the owner of these requests can undo that.',
+      );
+      expect(pane()).toHaveTextContent('The reminder was set aside, so none went');
+      expect(pane()).not.toHaveTextContent(/you set the reminder aside|until you/i);
       expect(inPane().queryByRole('button', { name: UNDO })).toBeNull();
       unmount();
     }

@@ -55,6 +55,11 @@ async function harness(open: typeof openTestSqlite): Promise<RequestRepositoryHa
     keepBack: async (personId, ref, reason, since) => {
       await db.insert(reminderKeptBack).values(keptBackRow(personId, ref, reason, since));
     },
+    keptBackRows: async (personId) => {
+      const its = eq(reminderKeptBack.personId, personId);
+      const rows = await db.select().from(reminderKeptBack).where(its);
+      return rows.map(({ requestRef, reason }) => `${requestRef} ${reason}`).sort();
+    },
     damageKeptBack: async (personId, ref, what) => {
       const damage = {
         reference: { requestRef: 'marker' },
@@ -99,6 +104,7 @@ function fakeHarness(): RequestRepositoryHarness {
       repository.keepBack(personId, [ref], since, reason);
       return Promise.resolve();
     },
+    keptBackRows: (personId) => Promise.resolve(repository.keptBackRows(personId)),
     damageKeptBack: (personId, ref, what) => {
       repository.damageKeptBack(personId, ref, what);
       return Promise.resolve();

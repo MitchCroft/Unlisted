@@ -29,6 +29,7 @@ const context = (more: Partial<StatusContext> = {}): StatusContext => ({
   regulatorOf: (law) => (law === 'australia' ? 'the Example Commissioner' : null),
   autopilotSendsIt: false,
   keptBack: NOTHING_KEPT_BACK,
+  isOwner: true,
   ...more,
 });
 
@@ -117,6 +118,23 @@ describe('[status-mapping] the status of a request whose reminder the app keeps 
       bucket: 'needs_escalation',
       label: 'No result, and no reminder went',
       note: 'No reminder went to this company. You can complain to the Example Commissioner.',
+    });
+  });
+
+  it('names the regulator still when that is undone, until a reminder went', () => {
+    const late = new Date(REMINDED_AT.getTime() + 14 * DAY + 1);
+    const undone = (reminder: RequestSummary['reminder']) =>
+      shown({ ...written, reminder }, { now: late, keptBack: NOTHING_KEPT_BACK });
+    const named = expect.stringContaining(
+      'You can complain to the Example Commissioner.',
+    ) as string;
+    expect(undone('not_written')).toMatchObject({ bucket: 'needs_escalation', note: named });
+    expect(undone('queued')).toMatchObject({ bucket: 'needs_you', note: named });
+  });
+
+  it('tells others than the owner that only the owner can undo it', () => {
+    expect(shown(written, { isOwner: false })).toMatchObject({
+      note: 'The reminder was set aside. Only the owner of these requests can undo that.',
     });
   });
 

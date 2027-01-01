@@ -20,6 +20,7 @@ interface Facts {
   readonly answer: AnswerProgress;
   readonly reminder: ReminderProgress | 'kept_back';
   readonly keptBackBecause: KeptBackReason;
+  readonly isOwner: boolean;
   readonly dueAt: Date | undefined;
   readonly reminderAfterDays: number | undefined;
   readonly regulator: string | null;
@@ -41,6 +42,7 @@ const base: Facts = {
   answer: 'not_sent',
   reminder: 'not_written',
   keptBackBecause: 'left-out',
+  isOwner: true,
   dueAt: undefined,
   reminderAfterDays: 30,
   regulator: REGULATOR,
@@ -420,6 +422,18 @@ describe('[status-mapping] a reminder that the app keeps back', () => {
     }
   });
 
+  it('does not tell a helper that they did it, or that they can undo it', () => {
+    for (const [keptBackBecause, note] of [
+      ['left-out', 'The reminder was set aside. Only the owner of these requests can undo that.'],
+      [
+        'unclear',
+        'We cannot tell any more whether the reminder was set aside. So none goes to this company until the owner of these requests says that it may.',
+      ],
+    ] as const) {
+      expect(mapStatus(keptBack({ keptBackBecause, isOwner: false }))).toMatchObject({ note });
+    }
+  });
+
   it.each(WAITING)(
     'names the regulator 14 days after it was due, and not before: %s',
     (_name, input, before) => {
@@ -447,6 +461,65 @@ describe('[status-mapping] a reminder that the app keeps back', () => {
       bucket: 'needs_you',
       label: 'Answer drafted',
     });
+  });
+});
+
+describe('[status-mapping] a reminder that is not there yet although it is due', () => {
+  const DUE_AT = new Date('2026-11-20T08:00:00Z');
+  const due = (days: number, more: Partial<Facts> = {}): Facts => ({
+    ...base,
+    dueAt: DUE_AT,
+    now: new Date(DUE_AT.getTime() + days * DAY + 1000),
+    ...more,
+  });
+  const COMPLAIN = `No reminder went to this company. You can complain to ${REGULATOR}.`;
+  const COMES = 'A reminder is written the next time Unlisted looks for what is due.';
+
+  it.each(WAITING)(
+    'says no more that we wait once the time is over: %s',
+    (_name, input, before) => {
+      const { bucket, label } = mapStatus({ ...base, ...input }) as {
+        bucket: string;
+        label: string;
+      };
+      const known = input.upstreamState === 'suppressed' ? '' : before;
+      const shown = { kind: 'mapped', bucket, label };
+      expect(mapStatus(due(-1, input))).toEqual({ ...shown, note: `${known}${WAIT}` });
+      for (const more of [input, { ...input, now: new Date(DUE_AT.getTime() + 14 * DAY) }]) {
+        expect(mapStatus(due(0, more))).toEqual({
+          ...shown,
+          note: `${known}The time before a reminder is over. ${COMES}`,
+        });
+      }
+    },
+  );
+
+  it.each(WAITING)('names the regulator 14 days after that: %s', (_name, input, before) => {
+    expect(mapStatus(due(14, input))).toEqual({
+      kind: 'mapped',
+      bucket: 'needs_escalation',
+      label: 'No result, and no reminder went',
+      note: `${before}${COMPLAIN} ${COMES}`,
+    });
+  });
+
+  it('still names the regulator while it is written and waits', () => {
+    const queued = { reminder: 'queued' } as const;
+    const WAITS = 'A reminder is written and waits to be sent. You have to approve it first.';
+    const ready = { kind: 'mapped', bucket: 'needs_you', label: 'Reminder ready' };
+    expect(mapStatus(due(13, queued))).toEqual({ ...ready, note: WAITS });
+    expect(mapStatus(due(14, queued))).toEqual({ ...ready, note: `${WAITS} ${COMPLAIN}` });
+    expect(
+      mapStatus(due(14, { ...queued, upstreamState: 'answered', answer: 'unknown' })),
+    ).toMatchObject({ note: expect.stringContaining(`${WAITS} ${COMPLAIN}`) as string });
+  });
+
+  it('names nobody without a regulator or a date', () => {
+    expect(mapStatus(due(400, { regulator: null }))).toMatchObject({
+      bucket: 'waiting_on_broker',
+      note: `The time before a reminder is over. ${COMES}`,
+    });
+    expect(mapStatus(due(400, { dueAt: undefined }))).toMatchObject({ note: WAIT });
   });
 });
 
@@ -687,7 +760,7 @@ describe('[honest-wording] mapStatus', () => {
                       regulator,
                     },
                     ...{ autopilotSendsIt, now, remindedAt: REMINDED_AT, reminderAfterDays: 30 },
-                    ...{ dueAt: REMINDED_AT, keptBackBecause },
+                    ...{ dueAt: REMINDED_AT, keptBackBecause, isOwner: byHandOnly },
                   })),
                 ),
               ),
@@ -737,7 +810,7 @@ describe('[honest-wording] mapStatus', () => {
     const named = shown.filter(({ text }) => text.includes('You can complain to'));
     expect(named).not.toEqual([]);
     for (const { input } of named) {
-      expect(['sent', 'never_went', 'kept_back']).toContain(input.reminder);
+      expect(['none', 'no_further', 'unknown']).not.toContain(input.reminder);
       expect(input).toMatchObject({ regulator: REGULATOR, now: later(15 * DAY) });
     }
   });

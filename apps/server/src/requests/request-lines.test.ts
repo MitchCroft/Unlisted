@@ -19,6 +19,7 @@ const context: StatusContext = {
   regulatorOf: (law) => (law === 'uk' ? 'the ICO' : null),
   autopilotSendsIt: false,
   keptBack: NOTHING_KEPT_BACK,
+  isOwner: true,
 };
 const ref = asRequestRef('req-0000000a');
 
@@ -204,6 +205,16 @@ describe('[dashboard] what comes next', () => {
   it('is the reminder on its day', () => {
     expect(line({}).next).toEqual({ what: 'reminder', at: daysAgo(-20).toISOString() });
     expect(line({ dueAt: undefined } as object).next).toBeUndefined();
+  });
+
+  it('is the day to complain once a reminder is overdue, where there is somebody to complain to', () => {
+    const overdue = { dueAt: daysAgo(4) };
+    expect(line(overdue).next).toEqual({ what: 'complain', at: daysAgo(-10).toISOString() });
+    expect(line({ ...overdue, law: 'nowhere' }).next).toEqual({
+      what: 'reminder',
+      at: daysAgo(4).toISOString(),
+    });
+    expect(line({ dueAt: daysAgo(15) })).toMatchObject({ toDo: 'complain', next: undefined });
   });
 
   it('is the end of the days after the reminder, where there is somebody to complain to', () => {

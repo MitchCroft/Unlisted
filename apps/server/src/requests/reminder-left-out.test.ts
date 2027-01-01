@@ -234,6 +234,35 @@ describe('[status-mapping] a request whose reminder somebody left out', () => {
     });
   });
 
+  it('can still be complained about after an undo, until a reminder went', async () => {
+    const it = await withOne({ dueAt: at(2) });
+    expect((await undo(it, owner)).statusCode).toBe(204);
+    const undone = await one(it);
+    expect(undone).toMatchObject({
+      toDo: 'complain',
+      status: { bucket: 'needs_escalation', label: 'No result, and no reminder went' },
+    });
+    expect(undone).not.toHaveProperty('reminderKeptBack');
+    expect(JSON.stringify(undone.status)).not.toContain('We wait');
+
+    await stored(it, [late({ dueAt: at(2) })], [reminder()]);
+    expect(await one(it)).toMatchObject({
+      toDo: 'check-letter',
+      status: { note: expect.stringContaining('You can complain to') as string },
+    });
+  });
+
+  it('tells a helper who can undo it, and not that they did it', async () => {
+    const it = await withOne({ dueAt: at(28) });
+    const noteFor = async (who: Actor) => JSON.stringify((await one(it, COMPANY, who)).status);
+    expect(await noteFor(owner)).toContain('You set the reminder aside.');
+    for (const who of [manager, viewer]) {
+      const note = await noteFor(who);
+      expect(note).toContain('Only the owner of these requests can undo that.');
+      expect(note).not.toMatch(/\byou\b/i);
+    }
+  });
+
   it('has no button for it once it is settled, or once the reminder went', async () => {
     for (const more of [
       { state: 'done', answeredAt: at(22) },

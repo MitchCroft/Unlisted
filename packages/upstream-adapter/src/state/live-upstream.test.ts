@@ -80,6 +80,7 @@ describe
           reminder: request.reminder,
           reminderAfterDays: request.reminderAfterDays,
           remindedAt: request.remindedAt,
+          dueAt: request.dueAt,
           regulator: 'the Example Privacy Commissioner',
           autopilotSendsIt: false,
           now,
