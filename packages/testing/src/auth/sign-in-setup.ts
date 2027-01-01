@@ -4,8 +4,10 @@ import {
   FailedSignIns,
   FirstAdmin,
   PasswordSignIn,
+  RefreshTokens,
   Secret,
   ServiceAccounts,
+  ServiceSessions,
   Sessions,
   SignInLimits,
   asAccountId,
@@ -16,14 +18,17 @@ import type {
   NewAuditEntry,
   NewLogin,
   ServiceRules,
+  ServiceSessionsParts,
   SessionLimits,
   SignInResult,
+  VouchesForSessions,
   WaysToSignIn,
 } from '@unlisted/core';
 import { FakeAuditRepository } from '../fake-audit-repository.js';
 import { FakeClock } from '../fake-clock.js';
 import { FakeTimers } from '../fake-timers.js';
-import { SERVICE } from '../oidc/fake-service-auth-provider.js';
+import { TestBox } from '../mailbox-world.js';
+import { FakeServiceAuthProvider, SERVICE } from '../oidc/fake-service-auth-provider.js';
 import { RecordingLogger } from '../recording-logger.js';
 import {
   FakeAccountData,
@@ -71,9 +76,13 @@ export class SignInSetup {
   readonly tokens = new FakeTokenGenerator();
   readonly browsers = new FakeKnownBrowsers(this.clock);
   readonly audit = new RecordingAudit(this.clock);
+  readonly service = new FakeServiceAuthProvider();
+  readonly refreshTokens = new RefreshTokens(new TestBox(), SERVICE);
 
   readonly limits = new SignInLimits(this.timers);
   readonly failed = new FailedSignIns(this);
+  /** Of an app in which a service can be asked again. Without other rules, everybody may stay. */
+  readonly serviceSessions = this.serviceSessionsWith();
   readonly sessions = this.sessionsWith(DEFAULT_SESSION_LIMITS);
   readonly accounts = new Accounts({
     repository: this.accountRepository,
@@ -108,6 +117,21 @@ export class SignInSetup {
     });
   }
 
+  /** Who stays in from the made-up service, which is asked again after 15 minutes. */
+  serviceSessionsWith(
+    rules: Partial<ServiceRules> = {},
+    parts: Partial<ServiceSessionsParts> = {},
+  ): ServiceSessions {
+    const { service: provider, sessionRepository: repository } = this;
+    const { refreshTokens, clock, timers, logger } = this;
+    return new ServiceSessions({
+      ...{ provider, repository, refreshTokens, clock, timers, logger },
+      accounts: this.serviceAccountsWith(rules),
+      askAgainAfterMs: 15 * 60_000,
+      ...parts,
+    });
+  }
+
   /** What somebody types to get an account with this address. */
   typed(email: string): NewLogin {
     return { displayName: 'Ann Example', email, password: new Secret(this.password) };
@@ -117,9 +141,10 @@ export class SignInSetup {
   sessionsWith(
     limits: SessionLimits,
     ways: WaysToSignIn = { password: true, service: SERVICE },
+    service: VouchesForSessions = this.serviceSessions,
   ): Sessions {
     const { sessionRepository: repository, tokens, ids, clock, logger } = this;
-    return new Sessions({ repository, tokens, ids, clock, logger, limits, ways });
+    return new Sessions({ repository, tokens, ids, clock, logger, limits, ways, service });
   }
 
   /** An account that signs in with this address. */

@@ -1,5 +1,5 @@
 // @vitest-environment page-and-server
-import { FakeOidcService } from '@unlisted/testing';
+import { FakeOidcService, sendJson } from '@unlisted/testing';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -173,6 +173,29 @@ describe('[first-start] the pages with the real server and a service', { timeout
     await heading('Everything is ready');
     open('/account');
     expect(await screen.findByText(/email address and a password/)).toBeInTheDocument();
+  });
+
+  it('signs out while the service is away for hours, and says so only because it is true', async () => {
+    const { pass } = await start(ADMINS);
+    service.person = person('ada', 'unlisted-admins');
+    open('/');
+    await heading('Welcome to Unlisted');
+    await goThere();
+    await heading('Everything is ready');
+    open('/account');
+    await heading('Your account');
+    service.answersWith('/token', (_request, response) => {
+      sendJson(response, 503, {});
+    });
+    pass(2 * 60 * 60_000);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await heading('Sign in');
+    expect(document.body).toHaveTextContent('You are signed out');
+    // The next person at this computer, when the service is back.
+    service.answersWith('/token', undefined);
+    pass(60_000);
+    open('/');
+    await heading('Sign in');
   });
 
   it('says that the service is not there, and leaves the reason to the log', async () => {

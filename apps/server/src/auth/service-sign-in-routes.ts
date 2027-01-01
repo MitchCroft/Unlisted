@@ -57,8 +57,9 @@ type ReturnQuery = Readonly<Partial<Record<(typeof FIELDS)[number], string>>>;
  * Signing in through the sign-in service: the way there and the way back. Like `installSignInRoutes`, it
  * always gives the browser a new session.
  *
- * The return address sends the browser only to the few pages that are written here. Nothing that comes in
- * says where to, so nobody can use the address of the app to lead somebody elsewhere.
+ * The return address sends the browser only to the few pages that are written here, or once more to the
+ * service in the settings. Nothing that comes in says where to, so nobody can use the address of the app to
+ * lead somebody elsewhere.
  *
  * Both are limited by how often a visitor can begin (`LOGINS` in core). A return that no login here belongs
  * to is over before anything is asked, and each one that does uses its login up.
@@ -120,6 +121,11 @@ export function installServiceSignInRoutes(
         );
         return { ok: false, outcome: 'not-possible' };
       });
+      if (!result.ok && result.outcome === 'begin-again') {
+        // In the place of the one that is over. The service asks the person nothing twice.
+        signInCookies.keepBegun(reply, result.begun.login);
+        return reply.redirect(result.begun.redirectUrl, 303);
+      }
       signInCookies.dropBegun(reply);
       if (result.ok) {
         signInCookies.keepSession(reply, result.token);

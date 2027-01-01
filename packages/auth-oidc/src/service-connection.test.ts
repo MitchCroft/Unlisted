@@ -309,7 +309,7 @@ describe('[oidc-login] the connection to the service', () => {
     const { service, provider } = await overHttps();
     const { login, redirectUrl } = await provider.startLogin();
     const answer = { login, returned: service.visit(redirectUrl) };
-    expect(await provider.completeLogin(answer)).toMatchObject({ issuer: service.issuer });
+    expect(await provider.completeLogin(answer)).toMatchObject({ who: { issuer: service.issuer } });
   });
 
   it.each([undefined, '0'])('does not work with one that nobody trusts (%s)', async (setting) => {

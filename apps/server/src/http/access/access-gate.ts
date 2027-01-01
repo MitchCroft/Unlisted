@@ -48,7 +48,11 @@ export interface Asker extends Actor {
 
 /** Says which account a request comes from. In the app, that is `SessionActorSource`. */
 export interface ActorSource {
-  actorFor(request: { readonly headers: IncomingHttpHeaders }): Promise<Asker | undefined>;
+  /** With `asItIs`, also for a session that lets nobody in at this moment, and without asking anybody. */
+  actorFor(
+    request: { readonly headers: IncomingHttpHeaders },
+    how: { readonly asItIs: boolean },
+  ): Promise<Asker | undefined>;
 }
 
 /**
@@ -64,7 +68,7 @@ declare module 'fastify' {
     [RECORD]?: RegisteredRoute;
   }
   interface FastifyRequest {
-    /** The account asking. Null on public routes, which do not look it up. */
+    /** The account asking. Null on public routes, which do not look it up, and when somebody signs out. */
     actor: Actor | null;
   }
   interface FastifyInstance {
@@ -411,10 +415,14 @@ async function check(
 ): Promise<Refusal | undefined> {
   if (declared === 'public') return undefined;
 
-  const answer: unknown = await actorSource.actorFor(request);
+  const answer: unknown = await actorSource.actorFor(request, {
+    asItIs: declared === 'own-session',
+  });
   const actor = parseActor(answer);
   if (actor === undefined) return REFUSALS.notSignedIn;
   if (changesSomething(request) && !hasPageToken(request, answer)) return REFUSALS.outOfDate;
+  // Nobody is signed in by this, so the handler knows nobody.
+  if (declared === 'own-session') return undefined;
   // Without the token, which no handler needs.
   request.actor = actor;
 

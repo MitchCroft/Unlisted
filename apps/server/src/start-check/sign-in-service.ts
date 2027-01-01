@@ -7,6 +7,11 @@ import {
 import type { ServiceSettings } from '../config-sign-in.js';
 import { RIGHT, problem, type Finding } from './finding.js';
 
+const NO_REFRESH =
+  'The service does not name offline_access among the scopes that it knows, so it gives Unlisted no refresh ' +
+  'token. People can sign in. But a change of their groups there counts only when they sign in again, which ' +
+  'they have to after 8 hours at most. Switch the scope offline_access on for Unlisted in the service.';
+
 /**
  * Whether the sign-in service can be asked, and calls itself by the address in the settings. It cannot tell
  * whether the client id and the secret are right: the service looks at those only when somebody signs in.
@@ -16,8 +21,8 @@ export async function lookAtService(
   settings: Pick<ServiceSettings, 'connection'>,
 ): Promise<Finding> {
   try {
-    await service.check();
-    return RIGHT;
+    const { givesRefreshTokens } = await service.check();
+    return givesRefreshTokens ? RIGHT : problem('weaker', 'SIGNIN-14', NO_REFRESH);
   } catch (error) {
     if (!(error instanceof ServiceSignInError)) throw error;
     return problem('wrong', problemCodeOfService(error.problem), whatToDo(error, settings));

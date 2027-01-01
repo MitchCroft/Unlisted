@@ -8,10 +8,11 @@ import type {
 import { FakeServiceAuthProvider, RecordingLogger, SERVICE } from '@unlisted/testing';
 import { TransactionRollbackError } from 'drizzle-orm';
 import pg from 'pg';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
 import { createSessionRepository } from '../sessions/index.js';
 import { APP } from '../test-support.js';
+import { processOn, signInAgo, storedAbout } from './asking-test-support.js';
 import { createAccountRepository, createServiceAccountRepository } from './index.js';
 import { PASSWORD_ONLY, ann, entry, local, serviceAccountsOn, session } from './test-support.js';
 
@@ -241,6 +242,32 @@ describe
       });
     });
 
+    it('[service-sessions] asks the service once about a session that both use at the same moment', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        const [here, there] = [processOn(one.database), processOn(two.database)];
+        await one.service.accountFor(fromService('other', 'admins'));
+        for (const round of rounds.slice(0, 20)) {
+          // With the older one nobody gets in without an answer, so all wait for it.
+          const needsAnswer = Number(round) % 2 === 0;
+          await signInAgo(one.database, round, (needsAnswer ? 120 : 20) * 60_000);
+          const group = Number(round) % 4 < 2 ? 'users' : 'admins';
+          const all = await Promise.all(
+            [here, there, here, there].map((each) => each.use(round, [group])),
+          );
+          expect(all.flatMap(({ asked }) => asked)).toEqual([round]);
+          expect(all.flatMap(({ problems }) => problems)).toEqual([]);
+          const role = group === 'users' ? 'user' : 'admin';
+          if (needsAnswer) expect(all.map((each) => each.role)).toEqual(all.map(() => role));
+          const isStored = { token: `${round}-next`, isAnswered: true };
+          // One that did not have to wait can be ahead of the answer.
+          await vi.waitFor(async () => {
+            expect(await storedAbout(one.database, round)).toEqual(isStored);
+          });
+          expect(await there.use(round, [group])).toEqual({ role, asked: [], problems: [] });
+        }
+      });
+    });
+
     it('[sessions] leaves 20 sessions after many sign-ins from two processes at once', async () => {
       await withProcesses(isolation, async (one, two) => {
         await one.accounts.addLocal(local(ann), entry());
@@ -290,6 +317,28 @@ describe.skipIf(serverUrl === undefined)('real Postgres server', { timeout: 60_0
         ]);
         expect([first, second]).toEqual([true, true]);
         expect(await count(one)).toBeLessThanOrEqual(20);
+      }
+    });
+  });
+
+  it('[service-sessions] leaves no session when it ends while an answer comes', async () => {
+    await withProcesses('read committed', async (one, two) => {
+      const here = processOn(one.database);
+      await one.service.accountFor(fromService('other', 'admins'));
+      for (const round of rounds) {
+        await signInAgo(one.database, round, 120 * 60_000);
+        const session = await two.sessions.find(round);
+        if (session === undefined) throw new Error('There is no session');
+        const using = here.use(round, ['users']);
+        await after(18 + (Number(round) % 8));
+        const ways = { password: true, service: SERVICE };
+        await [
+          () => two.sessions.remove(round),
+          () => two.sessions.removeAll(session.accountId),
+          () => two.accounts.disable(session.accountId, ways, entry()),
+        ][Number(round) % 3]?.();
+        expect((await using).problems).toEqual([]);
+        expect(await count(one)).toBe(0);
       }
     });
   });

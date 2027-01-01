@@ -5,7 +5,7 @@ import type { SignInCookies } from './sign-in-cookies.js';
 
 export interface SessionActorSourceParts {
   readonly cookies: SignInCookies;
-  readonly sessions: Pick<Sessions, 'find'>;
+  readonly sessions: Pick<Sessions, 'find' | 'look'>;
   readonly tokens: Pick<TokenGenerator, 'hashOf'>;
 }
 
@@ -13,9 +13,13 @@ export interface SessionActorSourceParts {
 export class SessionActorSource implements ActorSource {
   constructor(private readonly parts: SessionActorSourceParts) {}
 
-  async actorFor(request: { readonly headers: IncomingHttpHeaders }): Promise<Asker | undefined> {
-    const token = this.parts.cookies.sessionOf(request);
-    const signedIn = token && (await this.parts.sessions.find(token));
+  async actorFor(
+    request: { readonly headers: IncomingHttpHeaders },
+    { asItIs }: { readonly asItIs: boolean },
+  ): Promise<Asker | undefined> {
+    const { cookies, sessions } = this.parts;
+    const token = cookies.sessionOf(request);
+    const signedIn = token && (await (asItIs ? sessions.look(token) : sessions.find(token)));
     if (token === undefined || signedIn === undefined) return undefined;
     const { accountId, role } = signedIn;
     return { accountId, role, pageToken: this.pageTokenOf(token) };

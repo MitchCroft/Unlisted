@@ -3,15 +3,16 @@ import type {
   Clock,
   NewAuditEntry,
   NewSession,
+  SessionQuestion,
   SessionRepository,
   SessionsOver,
   StoredSession,
   WaysToSignIn,
 } from '@unlisted/core';
-import { and, eq, inArray, lt, lte, not, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt, lte, not, or } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { account, localLogin, session } from '../schema/postgres.js';
-import { addSession } from './postgres-session-steps.js';
+import { addSession, isAskedWith, isAsRead } from './postgres-session-steps.js';
 import { beganInAnotherWay, toSession } from './session-row.js';
 
 export class PostgresSessionRepository implements SessionRepository {
@@ -69,6 +70,42 @@ export class PostgresSessionRepository implements SessionRepository {
         ),
       );
     return row && toSession(row);
+  }
+
+  async beginQuestion(read: StoredSession): Promise<SessionQuestion | undefined> {
+    const askedAt = this.clock.now();
+    const begun = await this.db.transaction(
+      (tx) =>
+        tx
+          .update(session)
+          .set({ askedAt })
+          .where(isAsRead(read))
+          .returning({ tokenHash: session.tokenHash }),
+      // Two that begin at once wait for each other, and the second one sees what the first one did.
+      { isolationLevel: 'read committed' },
+    );
+    return begun.length === 0 ? undefined : { tokenHash: read.tokenHash, askedAt };
+  }
+
+  async keepRefreshToken(question: SessionQuestion, refreshToken: string): Promise<void> {
+    await this.db.transaction(
+      (tx) =>
+        tx
+          .update(session)
+          .set({ encryptedRefreshToken: refreshToken })
+          .where(isAskedWith(question)),
+      { isolationLevel: 'read committed' },
+    );
+  }
+
+  async cameWithoutRefreshToken(): Promise<boolean> {
+    const [last] = await this.db
+      .select({ token: session.encryptedRefreshToken, answeredAt: session.answeredAt })
+      .from(session)
+      .where(eq(session.method, 'service'))
+      .orderBy(desc(session.startedAt), desc(session.tokenHash))
+      .limit(1);
+    return last?.token === null && last.answeredAt !== null;
   }
 
   async touch(tokenHash: string): Promise<void> {

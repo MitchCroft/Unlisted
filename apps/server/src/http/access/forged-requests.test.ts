@@ -91,7 +91,7 @@ describe('[csrf] every route of the app that changes something', () => {
 });
 
 describe('[csrf] a route that somebody adds later', () => {
-  it.each(['public', 'signed-in', 'admin', 'person'] as const)(
+  it.each(['public', 'own-session', 'signed-in', 'admin', 'person'] as const)(
     'is protected without doing anything, for any method, when it is for: %s',
     async (who) => {
       const handler = vi.fn(() => 'done');

@@ -92,6 +92,9 @@ export const session = pgTable(
     method: text('method').$type<SignInMethod>().notNull(),
     startedAt: time('started_at').notNull(),
     lastSeenAt: time('last_seen_at').notNull(),
+    encryptedRefreshToken: text('encrypted_refresh_token'),
+    answeredAt: time('answered_at'),
+    askedAt: time('asked_at'),
   },
   (table) => [
     index('session_account_idx').on(table.accountId),

@@ -55,6 +55,11 @@ describe('[encryption-at-rest] AesGcmSecretBox', () => {
     channelId,
   });
   const provider = (providerId: string): SecretContext => ({ kind: 'auth-provider', providerId });
+  const signedIn = (accountId: string, tokenHash: string): SecretContext => ({
+    kind: 'service-session',
+    accountId: asAccountId(accountId),
+    tokenHash,
+  });
 
   // Each pair differs in one part only, so leaving that part out of what is tied fails its test.
   it.each<[string, SecretContext, SecretContext]>([
@@ -63,7 +68,10 @@ describe('[encryption-at-rest] AesGcmSecretBox', () => {
     ['another account', channel('a', '1'), channel('b', '1')],
     ['another channel of the same account', channel('a', '1'), channel('a', '2')],
     ['another login provider', provider('1'), provider('2')],
+    ['a session of another account', signedIn('a', '1'), signedIn('b', '1')],
+    ['another session of the same account', signedIn('a', '1'), signedIn('a', '2')],
     ['another purpose with the same ids', mail('a', '1'), channel('a', '1')],
+    ['a session with the ids of a channel', channel('a', '1'), signedIn('a', '1')],
     ['mailbox ids that are the same when joined', mail('a', 'bc'), mail('ab', 'c')],
     ['channel ids that are the same when joined', channel('a', 'bc'), channel('ab', 'c')],
     ['ids that hold a separator', mail('a","b', 'c'), mail('a', 'b","c')],
@@ -85,6 +93,10 @@ describe('[encryption-at-rest] AesGcmSecretBox', () => {
       channel('account-1', 'record-1'),
     ],
     ['v1.66ouwvFwPeT9OCbA8r2VCiZHAW7VDKNaLKQs8lXF3OWagz0oCTZ9fGG0Od8', provider('record-1')],
+    [
+      'v1.XhU3pp_Vwq-rVw5QvYRhAGsvcldug6AnIKrFK5vKuxyEz5tGSdmE4pfgbLw',
+      signedIn('account-1', 'record-1'),
+    ],
   ])('still opens what version 1 stored: %#', (sealed, context) => {
     const stored = new AesGcmSecretBox(Buffer.alloc(32, 7));
     expect(stored.open(sealed, context)).toBe('synthetic-secret');

@@ -11,6 +11,9 @@ import { OidcSignIn, type OidcSignInParts } from './oidc-sign-in.js';
 
 const LOOPBACK = '127.0.0.1';
 
+/** As for `ServiceAuthProvider.startLogin`. */
+type How = Parameters<OidcSignIn['startLogin']>[0];
+
 export interface Setup {
   readonly service: FakeOidcService;
   readonly names: FakeNameLookup;
@@ -19,9 +22,9 @@ export interface Setup {
   /** Every token that the app made, in order: for each login the state, the nonce, the verifier and the cookie. */
   readonly tokens: readonly Secret[];
   /** Begins a login and goes to the service with it. */
-  begin(): Promise<ServiceAnswer>;
+  begin(how?: How): Promise<ServiceAnswer>;
   /** A whole login. */
-  signIn(): Promise<ExternalIdentity>;
+  signIn(how?: How): Promise<ExternalIdentity>;
 }
 
 /** The names that lead to this machine in these tests. Another name has no address. */
@@ -64,10 +67,11 @@ export async function setUp(
       ...options.parts,
     },
   );
-  const begin = async (): Promise<ServiceAnswer> => {
-    const { login, redirectUrl } = await provider.startLogin();
+  const begin = async (how?: How): Promise<ServiceAnswer> => {
+    const { login, redirectUrl } = await provider.startLogin(how);
     return { login, returned: service.visit(redirectUrl) };
   };
-  const signIn = async (): Promise<ExternalIdentity> => provider.completeLogin(await begin());
+  const signIn = async (how?: How): Promise<ExternalIdentity> =>
+    (await provider.completeLogin(await begin(how))).who;
   return { service, names, timers, provider, tokens, begin, signIn };
 }
